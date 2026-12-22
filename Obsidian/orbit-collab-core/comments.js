@@ -31,7 +31,7 @@ const LOC_FIELDS = ["status", "path", "documentHash", "from", "to", "line", "las
 const TOPIC_LINK_FIELDS = ["documentId", "taskId", "decisionId", "parentId"];
 const SERVICE_MAPS = [
   "bindings", "locations", "removedHints", "hintKeys", "hintQueue", "hintWritten",
-  "confirmations", "lastLines", "chosen", "lifecycleWrites", "pathTopics", "shownTexts", "capturedRanges", "fileTextCache",
+  "confirmations", "lastLines", "chosen", "lifecycleWrites", "pathTopics", "shownTexts", "capturedRanges", "fileTextCache", "misplaced",
 ];
 
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -453,36 +453,48 @@ class CommentsService {
   }
 
   async resolveThreads(threads, pass) {
-    const follower = threads.length ? this.followerOf() : null;
     for (const { root, doc } of threads) {
       if (this.disposed) return false;
-      const path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
+      const path = doc.source.path, hash = doc.source.documentHash;
       (pass.paths.get(path) || pass.paths.set(path, []).get(path)).push(root.id);
-      const mark = follower ? follower.mark(root.id) : "", ext = this.extensionOf(root);
-      const base = `${this.hintsKey(root.id)}:${pass.members}${mark ? `:${mark}` : ""}`;
-      const key = ext ? `${base}:${ext.key}` : base, anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
-      const waiting = ext && !ext.range && ext.key.startsWith("?");
-      const keyHit = cached?.key === key || (waiting && (cached?.key === base || cached?.key === `${base}:${ext.key.slice(1)}`));
-      if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && keyHit) {
-        pass.next.set(root.id, cached);
-        if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, pass.memberSet);
-        continue;
+      try { await this.placeThread(root, doc, pass); this.misplaced.delete(root.id); }
+      catch (e) {
+        this.keepPlace(root, path, pass);
+        if (this.misplaced.get(root.id) === hash) continue;
+        this.misplaced.set(root.id, hash);
+        this.log().error("comments.place-failed", e, { path, topicId: root.id });
       }
-      const text = await this.noteText(doc, pass);
-      if (!text || !this.healthy() || !this.validDocument(doc) || text.hash !== doc.source.documentHash) {
-        if (cached && cached.path === path && cached.anchor === anchorId) pass.next.set(root.id, cached);
-        continue;
-      }
-      const hints = this.hintsFor(root, doc, pass.memberSet);
-      const res = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, ext), hints);
-      if (!this.healthy()) continue;
-      if (res.status === "attached") this.lastLines.set(root.id, res.line);
-      else res.lastLine = res.fallback ? res.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
-      this.confirm(root, res, doc, text.hash, pass.memberSet, hints);
-      pass.next.set(root.id, Object.freeze({ ...res, path, documentHash: text.hash, anchor: anchorId, key }));
-      pass.rebuilt = true;
     }
     return !this.disposed;
+  }
+
+  keepPlace(root, path, pass) {
+    const cached = this.locations.get(root.id);
+    if (cached && cached.path === path && cached.anchor === anchorIdentity(root.values.anchor)) pass.next.set(root.id, cached);
+  }
+
+  async placeThread(root, doc, pass) {
+    const path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
+    const mark = this.followerOf()?.mark(root.id) || "", ext = this.extensionOf(root);
+    const base = `${this.hintsKey(root.id)}:${pass.members}${mark ? `:${mark}` : ""}`;
+    const key = ext ? `${base}:${ext.key}` : base, anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
+    const waiting = ext && !ext.range && ext.key.startsWith("?");
+    const keyHit = cached?.key === key || (waiting && (cached?.key === base || cached?.key === `${base}:${ext.key.slice(1)}`));
+    if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && keyHit) {
+      pass.next.set(root.id, cached);
+      if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, pass.memberSet);
+      return;
+    }
+    const text = await this.noteText(doc, pass);
+    if (!text || !this.healthy() || !this.validDocument(doc) || text.hash !== doc.source.documentHash) return this.keepPlace(root, path, pass);
+    const hints = this.hintsFor(root, doc, pass.memberSet);
+    const res = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, ext), hints);
+    if (!this.healthy()) return this.keepPlace(root, path, pass);
+    if (res.status === "attached") this.lastLines.set(root.id, res.line);
+    else res.lastLine = res.fallback ? res.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
+    this.confirm(root, res, doc, text.hash, pass.memberSet, hints);
+    pass.next.set(root.id, Object.freeze({ ...res, path, documentHash: text.hash, anchor: anchorId, key }));
+    pass.rebuilt = true;
   }
 
   async followed(root, doc, text, result, hints = []) {
@@ -494,7 +506,7 @@ class CommentsService {
     if (!follow || follow.state === "pending") return result;
     const { from, to, ...summary } = follow;
     if (follow.state === "not-followed") return { ...result, follow: summary };
-    if (follow.state === "ended") return { status: "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
+    if (follow.state === "ended") return { status: follow.reason === "ambiguous" ? "ambiguous" : "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
     return {
       status: "attached", from, to, line: lineAt(text.norm, from),
       exact: follow.state === "unchanged" && result.exact === true, quote: text.norm.slice(from, to), strong: true, follow: summary,
@@ -1100,7 +1112,8 @@ class CommentsService {
     }
     const raw = await this.app.vault.read(doc.file);
     if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
-    const hint = this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
+    const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
+    const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
     if (!hint) throw new Error("This passage is too long to keep as a comment range.");
     await this.hints.write(hint);
     this.hintWritten.set(id, Date.now());
@@ -1213,10 +1226,15 @@ class CommentsService {
       const usable = src.text !== null && src.key === loc.documentHash ? src : { text: null, key: "" };
       const document = this.documentOfThread(root, path, loc, states);
       const shownPath = loc.status !== "attached" && document.path && document.path !== path ? document.path : path;
-      models.push(readModel().threadModel(root, replies.get(root.id), {
-        path: shownPath, location: loc, text: usable.text, textKey: usable.key,
+      const describe = ({ text, key }) => readModel().threadModel(root, replies.get(root.id), {
+        path: shownPath, location: loc, text, textKey: key,
         mode: this.extensionOf(root)?.range?.mode || "text", reactionsOf: id => this.reactions(id), document, held: this.heldIn("document", root.id),
-      }));
+      });
+      try { models.push(describe(usable)); }
+      catch (e) {
+        this.log().error("comments.thread-failed", e, { path, topicId: root.id });
+        models.push(describe({ text: null, key: "" }));
+      }
     }
     return models;
   }

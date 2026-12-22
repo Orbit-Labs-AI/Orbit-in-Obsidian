@@ -58,7 +58,7 @@ test("checkpoints stay on the device across a restart, and the walk continues fr
   assert.match(mark, /^c2:\d+$/);
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
-  assert.equal(stored.v, 2); assert.deepEqual(Object.keys(stored.items), [id]);
+  assert.equal(stored.v, 3); assert.deepEqual(Object.keys(stored.items), [id]);
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
   assert.equal(again.mark(id), "c2:0");
   calls.length = 0;
@@ -142,6 +142,113 @@ test("a comment on a selection longer than its journal anchor keeps the whole se
   assert.equal(location.follow.state, "unchanged");
 });
 
+function committed(...texts) {
+  const list = [], git = { list, commit: (text, at = Date.now() + list.length * 1000) => { list.push({ text, at: Math.floor(at / 1000) }); }, head: async () => "head" + list.length };
+  const nul = String.fromCharCode(0), id = (kind, index) => kind + (index + 1).toString(16).padStart(39, "0");
+  git.run = async () => ({ stdout: list.map((item, index) => [nul + "C" + id("c", index) + nul + item.at, "", ":100644 100644 " + (index ? id("a", index - 1) : "0".repeat(40)) + " " + id("a", index) + " " + (index ? "M" : "A") + "\tNotes/a.md"].join("\n")).reverse().join("\n") });
+  git.blobs = async wanted => new Map(wanted.map(blob => [blob, { text: list.find((_, index) => id("a", index) === blob)?.text }]));
+  texts.forEach((text, index) => git.commit(text, Date.now() - (texts.length - index) * 60000));
+  git.source = { ...createGitHistorySource({ git }), revision: () => "head" + list.length };
+  return git;
+}
+
+async function chooseAmong(older, chosen, find, { owner = true, needle = "待定" } = {}) {
+  const members = [{ id: "alice" }, { id: "bob" }], vault = sharedVault({ "Notes/a.md": older }), alice = device(vault, { members }), bob = device(vault, { actor: "bob", members }), git = committed(older);
+  const { id } = await documentThread(alice, vault, spanOf(older, needle));
+  vault.put("Notes/a.md", chosen);
+  const who = owner ? alice : bob;
+  if (!owner) await bob.journal.load();
+  registerHistorySource(who.app, git.source);
+  await who.workspace.scan(); await who.comments.refresh(); await settle(who);
+  const anchor = await who.comments.capture({ path: "Notes/a.md", expectedHash: digest(chosen), ...find });
+  assert.equal((await who.comments.changeRange(id, anchor)).mode, owner ? "anchor" : "hint");
+  return { vault, who, git, id, place: () => who.comments.location(id) };
+}
+
+test("a comment moved to the second of two equal phrases stays there, although no commit holds the version in which it was chosen, whoever chose it", async () => {
+  const older = "# 排期\n\nAlice says: 待定\n\nMeeting on Friday.\n", chosen = older.replace("\n\nMeeting", "\n\nBob says: 待定\n\nMeeting"), later = chosen.replace("Friday", "Monday"), second = spanOf(chosen, "待定", chosen.indexOf("Bob"));
+  for (const owner of [true, false]) {
+    const { vault, who, git, place } = await chooseAmong(older, chosen, second, { owner });
+    await edited(who, vault, later);
+    assert.equal(place().from, second.from, "before the next commit");
+    git.commit(later);
+    await edited(who, vault, later + "\nOne more line.\n");
+    assert.equal(place().from, second.from, "after the next commit");
+    const answered = later.replace("Bob says: 待定", "Bob says: 周四");
+    git.commit(answered);
+    await edited(who, vault, answered);
+    assert.equal(place().quote, "周四");
+  }
+});
+
+test("a version that holds only another line with the same words, or the same line below another heading, is no starting point: the comment keeps its place and says that it is not followed", async () => {
+  for (const [older, chosen, label] of [
+    ["# 排期\n\n甲\n\n待定\n\n结尾。\n", "# 排期\n\n甲\n\n待定\n\n乙\n\n待定\n\n结尾。\n", "乙"],
+    ["## 一\n\n这一行内容完全相同，出现两次。\n\n## 三\n\n别的。\n", "## 一\n\n这一行内容完全相同，出现两次。\n\n## 二\n\n这一行内容完全相同，出现两次。\n\n## 三\n\n别的。\n", "## 二"],
+  ]) {
+    const needle = older.includes("待定") ? "待定" : "这一行内容完全相同，出现两次。", second = spanOf(chosen, needle, chosen.indexOf(label)), later = chosen + "\n再加一行。\n";
+    const { vault, who, git, place } = await chooseAmong(older, chosen, second, { needle });
+    await edited(who, vault, later);
+    assert.equal(place().from, second.from);
+    git.commit(later);
+    await edited(who, vault, later.replace("再加一行", "又加一行"));
+    assert.equal(place().from, second.from);
+  }
+});
+
+test("a comment on text that was not committed yet is followed from the next commit on, also when the lines around it changed first", async () => {
+  const older = "开头。\n\n结尾。\n", chosen = "开头。\n\n上一段还在写\n\n这一段被评论，但还没有提交。\n\n结尾。\n", passage = "这一段被评论，但还没有提交。", next = chosen.replace("上一段还在写", "上一段已经写完了。"), later = next.replace(passage, "这一段后来完全改写成了别的说法。");
+  const vault = sharedVault({ "Notes/a.md": chosen }), node = device(vault), git = committed(older);
+  registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(chosen, passage));
+  git.commit(next); await edited(node, vault, next);
+  assert.equal(node.comments.location(id).quote, passage);
+  git.commit(later); await edited(node, vault, later);
+  assert.equal(node.comments.location(id).quote, "这一段后来完全改写成了别的说法。");
+  assert.equal(node.comments.location(id).follow.changed, true);
+});
+
+test("a long selection keeps its whole length when its version was never committed, and any edit inside it is told as a change", async () => {
+  const body = Array.from({ length: 90 }, (_, index) => "Line " + index + ": " + "words of the long selection ".repeat(2)).join("\n"), long = "Start: 0\n" + body, older = "First.\n\n" + long + "\n\nLast.\n", chosen = "Opening.\n\n" + long + "\n\nClosing.\n";
+  assert.ok(long.length > 5000);
+  const vault = sharedVault({ "Notes/a.md": chosen }), node = device(vault), git = committed(older);
+  registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(chosen, long)), length = () => node.comments.location(id).to - node.comments.location(id).from;
+  const next = chosen.replace("Opening.", "Opening, edited.");
+  await edited(node, vault, next);
+  assert.equal(length(), long.length);
+  git.commit(next);
+  await edited(node, vault, next + "\nMore.\n");
+  assert.equal(length(), long.length);
+  assert.equal(node.comments.location(id).follow.state, "unchanged");
+  for (let at = 7; at < long.length; at += 613) {
+    const inner = next.replace(long, long.slice(0, at) + "#" + long.slice(at + 1));
+    await edited(node, vault, inner);
+    assert.deepEqual([node.comments.location(id).follow.changed, length()], [true, long.length], "at " + at);
+  }
+});
+
+test("a member who does not own a comment cannot move it to a passage that is too long to keep, and learns so", async () => {
+  const long = "很长的一段。".repeat(900), text = "开头。\n\n被评论的一段。\n\n" + long + "\n", members = [{ id: "alice" }, { id: "bob" }], vault = sharedVault({ "Notes/a.md": text }), alice = device(vault, { members }), bob = device(vault, { actor: "bob", members });
+  const { id } = await documentThread(alice, vault, spanOf(text, "被评论的一段。"));
+  await bob.journal.load(); await bob.workspace.scan(); await bob.comments.refresh();
+  const anchor = await bob.comments.capture({ path: "Notes/a.md", expectedHash: digest(text), ...spanOf(text, long) });
+  await assert.rejects(bob.comments.changeRange(id, anchor), /too long to keep/);
+  assert.equal(bob.comments.location(id).quote, "被评论的一段。");
+});
+
+test("a passage that now stands at two equal places is told as such, and is followed again once one place is left", async () => {
+  const passage = "The project is ready for review.", v1 = "Intro.\n\n" + passage + "\n\nMiddle.\n\nEnd.\n", twice = "Intro.\n\nMiddle.\n\n" + passage + "\n\nEnd.\n\nAgain: " + passage + "\n", once = twice.replace("\n\nAgain: " + passage, "");
+  const vault = sharedVault({ "Notes/a.md": v1 }), node = device(vault), git = committed(v1);
+  registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(v1, passage));
+  git.commit(twice); await edited(node, vault, twice);
+  assert.equal(node.comments.location(id).status, "ambiguous");
+  assert.equal(node.comments.location(id).follow.reason, "ambiguous");
+  git.commit(once); await edited(node, vault, once);
+  assert.equal(node.comments.location(id).from, once.indexOf(passage));
+});
+
 test("checkpoints that an earlier build stored are not continued: every thread is walked again from its own version", async () => {
   const { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }]));
   node.comments.follower.dispose();
@@ -169,7 +276,7 @@ test("binding: the newest committed version in which the selection stands exactl
   const v1 = "甲，乙。\n\n丙，丁。\n", v2 = "甲，乙。\n\n丙，丁。\n\n加一段。\n", v3 = "甲，乙。\n\n丙，丁改了。\n\n加一段。\n";
   const { shas, git } = fakeGit([v1, v2, v3]), source = createGitHistorySource({ git });
   const from = v1.indexOf("丙，") + 1, anchor = { kind: "range", from, to: from + 1, quote: "，", prefix: v1.slice(0, from), suffix: "丁。\n" };
-  assert.deepEqual(standsIn(anchor)(v2), { from, to: from + 1 }); assert.equal(standsIn(anchor)(v3), null);
+  assert.deepEqual(standsIn(anchor)(v2), { from, to: from + 1, proof: 3 }); assert.equal(standsIn(anchor)(v3), null); assert.equal(standsIn(anchor)(v3, "earlier").from, from);
   const history = await source.versions("Notes/a.md", { hash: "unknown", quote: "，", locate: standsIn(anchor) });
   assert.equal(history.base.id, shas[1]); assert.deepEqual([history.base.from, history.base.to], [from, from + 1]);
   assert.deepEqual(history.versions.map(item => item.id), [shas[2]]);
