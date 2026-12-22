@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS } = require("../ui/diff.js");
+const { diffKeys, MAX_EDITS } = require("../runtime/diff-keys.js");
+const { words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, LINE_DIFF_CACHE_MAX_CHARS } = require("../ui/diff.js");
 
 function applyHunks(a, b, hunks) {
   const out = [];

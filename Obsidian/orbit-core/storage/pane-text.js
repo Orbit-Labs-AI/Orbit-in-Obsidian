@@ -16,7 +16,7 @@ function smallestChange(a, b) {
 
 function minimalChanges(a, b) {
   if (a === b) return [];
-  const { diffKeys } = require("../ui/diff");
+  const { diffKeys } = require("../runtime/diff-keys");
   const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
   starts[0] = 0;
   for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;

@@ -120,4 +120,3 @@ test("SL-P1-4: staged multi-segment and unstaged case-only folder/file renames c
     assert.equal(s.remoteText("Note.md"), null);
   } finally { s.cleanup(); }
 });
-

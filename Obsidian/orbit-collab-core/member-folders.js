@@ -10,7 +10,6 @@ const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
 const { readDocument } = require("../orbit-core/collab/document-store");
-const { saveOpenNote, shownText } = require("../orbit-core/storage/open-editor");
 const { serialize, pageProperties } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
@@ -227,7 +226,7 @@ class MemberFolders {
     return n.endsWith(` (@${l})`) ? `${pp ? `${pp}/` : ""}${lbl} (@${l})` : e.path;
   }
   async settleEds(a) {
-    const ws = this.app.workspace, v = this.app.vault;
+    const { saveOpenNote, shownText } = require("../orbit-core/storage/open-editor"), ws = this.app.workspace, v = this.app.vault;
     const eds = () => {
       const r = [];
       if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => r.push(l));
