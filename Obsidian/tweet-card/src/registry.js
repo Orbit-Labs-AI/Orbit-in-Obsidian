@@ -39,7 +39,7 @@ function ghLimitFor(ctx) {
 
 function ghTarget(href) {
   const u = tryGet(() => new URL(href));
-  if (!u || !/^https?:$/.test(u.protocol) || u.port || !/^(www\.)?github\.com$/i.test(u.hostname)) return null;
+  if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password || u.port || !/^(www\.)?github\.com$/i.test(u.hostname)) return null;
   const [owner, rawRepo, kind, ref, ...rest] = u.pathname.split('/').filter(Boolean);
   const repo = String(rawRepo || '').replace(/\.git$/i, '');
   if (!GH_NAME.test(owner || '') || !GH_NAME.test(repo) || GH_RESERVED.has(owner.toLowerCase())) return null;
@@ -60,6 +60,11 @@ const ghSuffix = (t, full) => (
 function ghShort(_key, url) {
   const t = ghTarget(url);
   return t ? `${t.owner}/${t.repo}${ghSuffix(t)}` : '';
+}
+
+function ghProjectsUrl(t) {
+  const suffix = { repo: '', issue: `/issues/${t.number}`, pr: `/pull/${t.number}`, commit: `/commit/${t.sha}` }[t.kind];
+  return `https://github.com/${t.owner}/${t.repo}${suffix}`;
 }
 
 function ghProjects(app) {
@@ -159,29 +164,33 @@ const githubProvider = linkProvider({
     return t ? `${t.kind}:${`${t.owner}/${t.repo}`.toLowerCase()}${ghSuffix(t, true)}` : null;
   },
   local(ref, app) {
+    const t = ghTarget(ref.url);
+    if (!t) return null;
     const { enabled, api } = ghProjects(app);
     const hit = enabled && api && (!api.connected || tryGet(() => api.connected()) === true)
-      && tryGet(() => api.lookup(ref.url));
+      && tryGet(() => api.lookup(ghProjectsUrl(t)));
     if (!hit || typeof hit !== 'object') return null;
     const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
     const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ghTtl(ref.key));
     return {
       state: 'ok',
-      data: ghItem(ghTarget(ref.url), hit, false),
+      data: ghItem(t, hit, false),
       stale,
       ...(fetchedAt !== null ? { fetchedAt } : {}),
     };
   },
   async fetch(ref, ctx = {}) {
     const t = ghTarget(ref.url);
+    if (!t) throw new Error('projects-miss');
     const { enabled, api } = ghProjects(ctx.app);
     const connected = Boolean(api && tryGet(() => api.connected?.()) === true);
     if (!enabled || !connected) return ghPublicFetch(t, ctx.previous, ctx, enabled && !connected);
-    const hit = !ctx.force ? tryGet(() => api.lookup(ref.url)) : null;
+    const url = ghProjectsUrl(t);
+    const hit = !ctx.force ? tryGet(() => api.lookup(url)) : null;
     if (hit && typeof hit === 'object' && !hit.stale) return { state: 'ok', data: ghItem(t, hit, false) };
     let ans;
     try {
-      ans = await api.fetchCard(ref.url, ctx.force ? { force: true, status: true } : { status: true });
+      ans = await api.fetchCard(url, ctx.force ? { force: true, status: true } : { status: true });
     } catch (err) {
       if (err?.status === 404 || err?.status === 410) return { state: 'gone' };
       throw err instanceof Error ? err : new Error('projects-miss');
