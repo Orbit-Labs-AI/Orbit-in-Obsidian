@@ -321,6 +321,41 @@ test("confirming a changed passage takes two matching refreshes at least five se
   assert.deepEqual(hints.map(h => [h.source, h.quote]), [["confirmed", passage.replace("some", "a different")]]);
 });
 
+test("a failed automatic position write reaches diagnostics with its topic and no passage text", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const vault = sharedVault(), alice = device(vault), { id } = await documentThread(alice, vault);
+  const errors = [], path = "Notes/a.md", write = vault.adapter.write;
+  alice.comments.logger = { error: (event, error, data) => errors.push([event, error.message, data]), perf() {}, dispose() {} };
+  vault.adapter.write = async (file, text) => {
+    if (file.includes("/anchors/")) throw new Error("ENOSPC");
+    return write(file, text);
+  };
+  alice.comments.noteMapped(id, { path, documentHash: md.digest(vault.files.get(path)), from: 8, to: 23 });
+  await clock.advance(2000);
+  assert.deepEqual(errors, [["comments.hints-write-failed", "ENOSPC", { topicId: id }]]);
+  assert.equal(hintNames(vault, id).length, 0);
+});
+
+test("a held reply can arrive after the first lookup, with one read at a time and at most three tries", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const vault = sharedVault(), alice = device(vault), root = await documentThread(alice, vault);
+  const id = randomUUID(), missing = randomUUID(), file = "replies/late.json", lost = "replies/lost.json";
+  const held = (key, path) => ({ kind: "comment", id: key, key: "comment/" + key, hold: "newer", paths: [path] });
+  vault.put("replies/edit.json", JSON.stringify({ entity: "comment", entityId: id, patch: { text: "later edit" } }));
+  alice.journal.held = () => ({ records: [{ ...held(id, file), paths: [file, "replies/edit.json"] }, held(missing, lost)] });
+  const lookup = () => alice.comments.heldIn("document", root.id);
+  const reads = path => vault.reads.filter(p => p === path).length;
+  lookup(); lookup();
+  await clock.settle();
+  assert.deepEqual([reads(file), reads(lost)], [1, 1]);
+  vault.put(file, JSON.stringify({ entity: "comment", entityId: id, actor: "bob", patch: { documentId: root.id, parentId: root.id } }));
+  for (let i = 0; i < 5; i++) { lookup(); await clock.settle(); }
+  assert.deepEqual(lookup().map(r => [r.id, r.parentId, r.actor]), [[id, root.id, "bob"]]);
+  assert.deepEqual([reads(file), reads(lost)], [2, 3]);
+});
+
 test("hint cleanup runs again only when hints, comments or a time boundary changed", async () => {
   const vault = sharedVault(), alice = device(vault);
   await documentThread(alice, vault);

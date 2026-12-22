@@ -737,7 +737,13 @@ class CommentsService {
     clearTimeout(existing?.timer);
     target = { ...target, intent: this.hintIntent(id) };
     const wait = Math.max(delay, (this.hintWritten.get(id) || 0) + 10000 - Date.now(), this.removedHintWait(id));
-    this.hintQueue.set(id, { target, timer: setTimeout(() => { this.hintQueue.delete(id); void this.persistHint(id, target).catch(() => {}); }, wait) });
+    const timer = setTimeout(() => {
+      this.hintQueue.delete(id);
+      void this.persistHint(id, target).catch(e => {
+        if (!this.disposed) this.log().error("comments.hints-write-failed", e, { topicId: id });
+      });
+    }, wait);
+    this.hintQueue.set(id, { target, timer });
   }
 
   async persistHint(id, target) {
@@ -1290,36 +1296,37 @@ class CommentsService {
   heldComments() {
     const recs = safe(() => ((typeof this.journal?.held === "function" ? this.journal.held() : this.plugin.api?.held?.())?.records || []).filter(e => e.kind === "comment"), []);
     const sig = recs.map(e => `${e.key}:${e.hold}:${(e.paths || []).join(",")}`).join("|");
-    if (this.heldCache?.signature === sig) return this.heldCache.list;
-    const known = this.heldCache?.facts || new Map(), facts = new Map();
-    for (const e of recs) {
-      const prev = known.get(e.id), same = prev && prev.paths.join(",") === (e.paths || []).join(",");
-      facts.set(e.id, { ...(same ? prev : {}), id: e.id, hold: e.hold, reason: e.reason, paths: [...(e.paths || [])] });
+    if (this.heldCache?.signature !== sig) {
+      const known = this.heldCache?.facts, facts = new Map();
+      for (const e of recs) {
+        const prev = known?.get(e.id), paths = e.paths || [];
+        const fact = sameArr(prev?.paths, paths) ? prev : { id: e.id, paths: [...paths] };
+        facts.set(e.id, Object.assign(fact, { hold: e.hold, reason: e.reason }));
+      }
+      this.heldCache = { signature: sig, facts, list: [...facts.values()] };
     }
-    const list = [...facts.values()];
-    this.heldCache = { signature: sig, facts, list };
-    const unread = list.filter(f => !f.read);
-    if (unread.length) void this.readHeld(unread);
+    const { list } = this.heldCache, unread = list.filter(f => !f.read && !f.reading);
+    if (unread.length && !this.disposed) void this.readHeld(unread);
     return list;
   }
 
   async readHeld(list) {
     let changed = false;
+    for (const fact of list) fact.reading = true;
     for (const fact of list) {
-      let ok = false;
+      let complete = true;
       for (const path of fact.paths) {
         try {
           const v = JSON.parse(await this.app.vault.adapter.read(path));
-          ok = true;
           if (v?.entity !== "comment" || v.entityId !== fact.id) continue;
-          if (typeof v.at === "string" && (!fact.at || v.at < fact.at)) fact.at = v.at;
-          if (typeof v.actor === "string" && !fact.actor) fact.actor = v.actor;
+          if (typeof v.at === "string" && (!fact.at || v.at < fact.at)) { fact.at = v.at; changed = true; }
+          if (typeof v.actor === "string" && !fact.actor) { fact.actor = v.actor; changed = true; }
           const p = v.patch && typeof v.patch === "object" ? v.patch : {};
-          for (const f of TOPIC_LINK_FIELDS) if (typeof p[f] === "string" && p[f] && !fact[f]) fact[f] = p[f];
-          changed = true;
-        } catch {}
+          for (const f of TOPIC_LINK_FIELDS) if (typeof p[f] === "string" && p[f] && !fact[f]) { fact[f] = p[f]; changed = true; }
+        } catch { complete = false; }
       }
-      if (ok || (fact.tries = (fact.tries || 0) + 1) >= 3) fact.read = true;
+      fact.reading = false;
+      if (complete || (fact.tries = (fact.tries || 0) + 1) >= 3) fact.read = true;
     }
     if (changed && !this.disposed) {
       this.schedule();
