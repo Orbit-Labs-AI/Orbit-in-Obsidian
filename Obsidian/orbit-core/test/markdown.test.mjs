@@ -366,7 +366,8 @@ describe("orbit-core shared protected-text rules", () => {
       ["> 1. ~~~", ">", ">    ~~~", "> after"],
       ["* > ~~~", "  > body", "  > ~~~", "  after"],
       ["- ```", "  x", "  y", "- next"],
-      ["- parent", "  ~~~", "  x", "outside"],
+      ["- parent", "  ~~~", "pasted", "- next"],
+      ["- parent", "\t~~~", "", "outside"],
     ];
     for (const lines of cases) {
       const track = fences.fenceTracker();

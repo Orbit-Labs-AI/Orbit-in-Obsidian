@@ -2,7 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
-const { parseFenceOpen, isMathFenceLine, scanLineProtection } = require("./fences");
+const { takeColumns, parseFenceOpen, isMathFenceLine, scanLineProtection } = require("./fences");
 const { splitFrontmatter, bodyEquivalent, parseSimpleFrontmatterYaml } = require("./frontmatter");
 let _docAst = null;
 const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeSlice(text, start, end);
@@ -60,17 +60,6 @@ function calloutHeaderOf(line) {
   const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
   return m ? { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() } : null;
 }
-function stripColumns(line, width) {
-  let col = 0, pos = 0;
-  const text = String(line ?? "");
-  while (pos < text.length && col < width) {
-    if (text[pos] === " ") { col++; pos++; }
-    else if (text[pos] === "\t") { col += 4 - (col % 4); pos++; }
-    else break;
-  }
-  return text.slice(pos);
-}
-
 const scanContainerProtection = blockLines => scanLineProtection(Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/));
 
 function hasConflictMarkers(raw) {
@@ -103,7 +92,6 @@ const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
 const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
 const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 const isQuoteLine = line => /^ {0,3}> ?/.test(line);
-const CONTAINER_MARK = /^\s*(?:>|(?:[-*+]|\d+[.)])(?:\s|$))/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
 
 const ORBIT_ID = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/;
@@ -271,12 +259,11 @@ function nameHomes(lines, nodes) {
 function structuralBlocks(lines) {
   const source = Array.from(lines), nodes = [];
   const flags = source.some(l => /```|~~~|\$\$|<!--|%%/.test(l)) ? scanLineProtection(source) : null;
-  const blank = ({ text, line, level = 0 }) => {
+  const blank = ({ text, line }) => {
     const flag = flags?.[line];
     if (!text.trim() || !flag?.inComment) return !text.trim();
     if (flag.hidden && inQuote(flag.comments.reduceRight((rest, [from, to]) => rest.slice(0, from) + rest.slice(to), source[line]))) return false;
-    const { open } = flags[line - 1] || {};
-    return !CONTAINER_MARK.test(text) || Boolean(open && open.scope.length <= level);
+    return text.trim().length <= flag.stripped.trim().length;
   };
   const trimEnd = (rows, start, end) => { while (end > start && blank(rows[end])) end--; return end; };
   const rich = row => flags?.[row.line]?.isFenceEdge && (parseFenceOpen(row.text) || isMathFenceLine(row.text));
@@ -355,7 +342,7 @@ function structuralBlocks(lines) {
         let end = i;
         while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text) || (!rows[end + 1].text.trim() && isQuoteLine(rows[end + 2]?.text || "")))) end++;
         const callout = calloutHeaderOf(text);
-        const children = rows.slice(i, end + 1).map((r, idx) => ({ ...r, text: idx === 0 && callout ? (callout.title || "") : r.text.replace(/^ {0,3}> ?/, ""), level: r.level + 1 }));
+        const children = rows.slice(i, end + 1).map((r, idx) => ({ ...r, text: idx === 0 && callout ? (callout.title || "") : r.text.replace(/^ {0,3}> ?/, "") }));
         const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, { callout: callout || null, ...(ended?.end === rows[i].line - 1 && { home: ended.home || ended }) });
         yield parse(callout ? children.slice(1) : children, node, insideList);
         i = end + 1;
@@ -368,10 +355,10 @@ function structuralBlocks(lines) {
         while (end + 1 < rows.length) { const next = rows[end + 1]; if (!blank(next) && indentWidth(next.text) <= base) break; end++; }
         end = trimEnd(rows, i, end);
         const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const children = rows.slice(i + 1, end + 1).map(r => ({ ...r, text: stripColumns(r.text, width), level: r.level + 1 }));
+        const children = rows.slice(i + 1, end + 1).map(r => ({ ...r, text: takeColumns(r.text, width).rest }));
         const childStart = nodes.length, firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
         const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
-        yield parse(openRich ? [{ text: firstBody, line: rows[i].line, level: rows[i].level + 1 }, ...children] : children, node, true);
+        yield parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
         node.firstEnd = node.start;
         node.ownLines = [node.start];
         for (let idx = childStart; idx < nodes.length; idx++) {
@@ -404,7 +391,7 @@ function structuralBlocks(lines) {
       i = end + 1;
     }
   }
-  const stack = [parse(source.map((text, line) => ({ text, line, level: 0 })), null, false)];
+  const stack = [parse(source.map((text, line) => ({ text, line })), null, false)];
   while (stack.length) {
     const step = stack.at(-1).next();
     if (step.done) stack.pop();
