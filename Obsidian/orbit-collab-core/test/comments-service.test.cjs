@@ -91,6 +91,46 @@ test("a note with a heading inside a numbered step takes comments like any other
   assert.deepEqual((await alice.comments.threads({ path: "Notes/a.md" })).threads[0].anchor.headings, ["步骤"]);
 });
 
+test("a reviewer without page editing rights can explain a requested change and continue an existing discussion", async t => {
+  const { openTaskStore, taskStoreOf } = require("../../orbit-core/collab/document-store");
+  const { canEdit } = require("../permissions");
+  const path = "Notes/a.md", frontmatter = { Owner: "alice", Author: ["alice"], Reviewer: ["carol"] };
+  const raw = "---\nAuthor:\n  - alice\nOwner: alice\nReviewer:\n  - carol\n---\n> [!danger] Agent 撰写 · 待 carol 审阅\n\nThe price is 100.\n";
+  const vault = sharedVault({ [path]: raw }), members = ["alice", "carol"].map(id => ({ id }));
+  const node = device(vault, { actor: "carol", members }), { app, comments, workspace } = node, adapter = app.vault.adapter;
+  app.metadataCache = { getFileCache: () => ({ frontmatter }), on: () => ({}) };
+  adapter.append = async (file, text) => adapter.write(file, (vault.files.get(file) || "") + text);
+  const close = openTaskStore(app, { actor: () => "alice", device: () => "alice-pc", isAdmin: () => false });
+  t.after(close);
+  const store = taskStoreOf(app);
+  await store.whenReady();
+  const from = raw.indexOf("The price"), span = { from, to: from + 17 }, thread = await documentThread(node, vault, span);
+  const documentHash = md.digest(raw);
+  const anchor = await comments.capture({ path, expectedHash: documentHash, from, to: from + 9 });
+  for (const permission of ["owner", "participants"]) {
+    await store.saveDocument(path, { permission }, { frontmatter });
+    workspace.documentsChanged();
+    const readCache = app.metadataCache.getFileCache;
+    app.metadataCache.getFileCache = () => null;
+    assert.equal(comments.canHint(thread.id), false, "the old editor list is not authority while the new page metadata is missing");
+    app.metadataCache.getFileCache = readCache;
+    assert.equal(comments.canHint(thread.id), false, "the new policy already applies before the scheduled scan");
+    await assert.rejects(comments.changeRange(thread.id, anchor), /may edit/);
+    assert.equal(await comments.persistHint(thread.id, { path, documentHash, from, to: from + 9, source: "mapped" }), false);
+    await workspace.scan();
+    assert.equal(workspace.documents.get(path).values.permission, permission);
+    assert.equal(canEdit(workspace.documents.get(path), "carol"), false);
+    assert.equal(comments.canWrite("document", thread.id), true);
+    const post = await documentThread(node, vault, { ...span, text: "Please check the price." });
+    assert.equal(post.values.owner, "carol");
+    const reply = await comments.add({ topicKind: "document", topicId: thread.id, expectedParentHeads: thread.heads, ...comments.revision("document", thread.id), text: "Here is why." });
+    assert.equal(reply.values.parentId, thread.id);
+    assert.equal(comments.canHint(post.id), false);
+  }
+  assert.equal(vault.files.get(path), raw);
+  assert.equal(vault.writes.includes(path), false);
+});
+
 async function rangeChange() {
   const vault = sharedVault(), members = [{ id: "alice" }, { id: "bob" }];
   const alice = device(vault, { members }), bob = device(vault, { members, actor: "bob" });
