@@ -3,6 +3,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { FakeEvents } from "./dom-stub.mjs";
+import { describeView, printsAs } from "../../../orbit-testkit/print.mjs";
 
 export class FakeComponent {
   constructor() {
@@ -181,14 +182,14 @@ export function createObsidianStub() {
     Component: FakeComponent,
     Plugin: class extends FakeComponent {},
     MarkdownView: class {},
-    ItemView: class extends FakeComponent {
+    ItemView: printsAs(class extends FakeComponent {
       constructor(leaf) {
         super();
         this.app = leaf.app;
         this.contentEl = leaf.app.document.createElement("div");
         leaf.app.document.body.appendChild(this.contentEl);
       }
-    },
+    }, describeView),
     Modal: class {},
     MarkdownRenderChild: class extends FakeComponent {
       constructor(container) {

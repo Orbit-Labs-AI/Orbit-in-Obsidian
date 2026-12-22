@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { describeApp, describeDocument, describeElement, printsAs } from "../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
@@ -214,6 +215,7 @@ function createFakeElement(tag, ownerDocument) {
     },
     instanceOf() { return false; },
   };
+  printsAs(el, describeElement);
   return el;
 }
 
@@ -316,6 +318,7 @@ export function createDomHarness() {
       }
     },
   };
+  printsAs(doc, describeDocument);
 
   function isAncestor(parent, node) {
     let cur = node;
@@ -431,6 +434,7 @@ export function createFakeApp({ treeSpec = {}, files = {}, plugins = {}, mermaid
     mermaid,
     markdownRenderCalls,
   };
+  printsAs(app, describeApp);
   return app;
 }
 

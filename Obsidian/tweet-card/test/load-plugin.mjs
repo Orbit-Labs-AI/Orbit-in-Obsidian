@@ -105,8 +105,10 @@ export function fakeWebServer(answer, { address = "93.184.216.34" } = {}) {
             const res = new EventEmitter();
             Object.assign(res, { statusCode: status, headers, destroy() {} });
             onResponse(res);
-            const bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
-            if (bytes.length) res.emit("data", bytes);
+            for (const chunk of Array.isArray(body) ? body : [body]) {
+              const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+              if (bytes.length) res.emit("data", bytes);
+            }
             res.emit("end");
           });
         };

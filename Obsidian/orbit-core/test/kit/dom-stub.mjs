@@ -1,3 +1,4 @@
+import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 const PROPERTY_ATTRIBUTES = Object.freeze({ href: "href", className: "class", rel: "rel", target: "target", type: "type" });
 const BOOLEAN_ATTRIBUTES = Object.freeze(["open", "disabled"]);
 
@@ -64,6 +65,7 @@ export class FakeFragment {
   }
   get textContent() { return this.childNodes.map(node => node.textContent).join(""); }
 }
+printsAs(FakeFragment, describeElement);
 
 export class FakeElement extends FakeEvents {
   constructor(tag = "div", ownerDocument = null) {
@@ -219,6 +221,9 @@ export class FakeElement extends FakeEvents {
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
+printsAs(FakeElement, describeElement);
+printsAs(FakeText, describeElement);
+printsAs(FakeComment, describeElement);
 
 export class FakeDocument extends FakeEvents {
   constructor({ parse = null } = {}) {
@@ -236,6 +241,7 @@ export class FakeDocument extends FakeEvents {
   querySelectorAll(selector) { return this.body.querySelectorAll(selector); }
   querySelector(selector) { return this.body.querySelector(selector); }
 }
+printsAs(FakeDocument, describeDocument);
 
 export function createFakeWindow(options = {}) {
   const win = new FakeEvents();
@@ -247,7 +253,7 @@ export function createFakeWindow(options = {}) {
   const doc = new FakeDocument(options);
   doc.defaultView = Object.assign(win, doc.defaultView);
   win.document = doc;
-  return win;
+  return printsAs(win, describeWindow);
 }
 
 export function installDomGlobals(win = createFakeWindow()) {
