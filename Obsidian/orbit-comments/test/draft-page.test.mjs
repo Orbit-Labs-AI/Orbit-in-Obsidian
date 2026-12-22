@@ -15,7 +15,7 @@ async function desk({ files = { [A]: "plan" }, keys = {}, indexed = true } = {})
   const fileAt = path => vault.get(path) || null, shaOf = count => count.toString(16).padStart(40, "a");
   const commit = (...changes) => commits.push({ sha: shaOf(commits.length + 1), login: "bob", email: "", at: 0, changes: changes.map(([status, path, oldPath = path]) => ({ status, path, oldPath, oldBlob: shaOf(9), newBlob: shaOf(9) })) });
   const at = sha => commits.findIndex(item => item.sha === sha);
-  const git = { available: async () => true, head: async () => commits.at(-1).sha, isAncestor: async () => true, changes: async (base, head) => commits.slice(at(base) + 1, at(head) + 1), dispose() {} };
+  const git = { available: async () => true, head: async () => state.head || commits.at(-1).sha, isAncestor: async () => true, changes: async (base, head) => commits.slice(at(base) + 1, at(head) + 1), dispose() {} };
   commit(...Object.keys(files).map(add));
   const moves = new PathMoves({ app: { vault: { getAbstractFileByPath: fileAt } }, git, index: null });
   if (indexed) await moves.start();
@@ -23,13 +23,21 @@ async function desk({ files = { [A]: "plan" }, keys = {}, indexed = true } = {})
   const scan = () => { docs = [...vault.values()].map(({ path, text }) => ({ path, documentHash: digest(text), documentKey: keys[path] || "" })); };
   scan();
   const comments = { documents: () => docs, document: path => docs.find(doc => doc.path === path) || null, healthy: () => state.healthy, refresh: async () => { state.scans++; scan(); } };
-  const pages = new DraftPages({ comments, fileAt, moves: { ready: () => moves.ready, trail: (path, seen) => moves.trail(path, seen), leftFrom: path => moves.leftFrom(path), current: () => moves.current() } });
+  const pages = new DraftPages({ comments, fileAt, moves: { ready: path => moves.isRead(path), trail: (path, seen) => moves.trail(path, seen), leftFrom: path => moves.leftFrom(path), current: () => moves.current() } });
   return {
     pages, moves, keys, scan, state,
     put: (path, text) => { const file = vault.get(path); if (file) file.text = text; else vault.set(path, { path, text }); },
     drop: path => vault.delete(path),
     move(from, to) { const file = vault.get(from); vault.delete(from); vault.set(to, Object.assign(file, { path: to })); moves.noteRename(from, to); pages.follow(this.bound, from, to); },
     async commit(...changes) { commit(...changes); await moves.refresh(); },
+    async pull(...changes) {
+      state.head = commits.at(-1).sha;
+      commit(...changes);
+      const target = commits.at(-1).sha;
+      moves.pullBegins({ target });
+      await moves.refresh();
+      return async () => { state.head = ""; moves.pullEnds({ after: target }); await moves.refresh(); };
+    },
     bind(path = A) { return (this.bound = pages.bind({ path, documentKey: keys[path] || "" }, "alice")); },
     find: (bound, seen = "plan") => pages.find(bound, digest(seen), async file => file.text),
   };
@@ -110,6 +118,17 @@ describe("where the page is that a comment was begun on", () => {
     const [d, page] = await bound(composed);
     d.drop(composed); d.put("Notes/Cafe\u0301.md", "plan");
     assert.equal(d.pages.placeOf({ ...page, file: null }), "Notes/Cafe\u0301.md");
+  });
+
+  it("is not known while a pull that moves it is landing, so nothing goes to the page that takes its name; a page the pull leaves alone is not held up", async () => {
+    const d = await desk({ files: { [A]: "plan", [C]: "other" } }), other = d.bind(C), bound = d.bind(A);
+    const landed = await d.pull(rename(A, B), add(A));
+    d.put(A, "new plan"); d.put(B, "plan"); d.put(C, "other, edited");
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), d.pages.placeOf(other)], ["", null, C]);
+    await assert.rejects(d.find(bound), { message: PAGE_GONE });
+    assert.equal((await d.find(other, "other")).path, C);
+    await landed();
+    assert.equal((await d.find(bound)).path, B);
   });
 
   it("is not called gone while the comments cannot be read", async () => {

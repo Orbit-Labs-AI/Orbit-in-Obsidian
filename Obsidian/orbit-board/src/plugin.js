@@ -272,9 +272,11 @@ class OrbitBoardPlugin extends Plugin {
       personalLink: m => this.personalLink(m),
       query: f => this.provider()?.workspace?.query(f) || [],
       createTask: values => inWords(require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
-      updateTask: (id, patch, { actor, shown, expectedHeads } = {}) => inWords(
-        require("./task-write").writeTask(this, id, { set: patch, shown, ...(shown ? {} : { heads: expectedHeads }) }, { actor }).then(done => done.task),
-      ),
+      updateTask: (id, patch, { actor, shown, expectedHeads } = {}) => {
+        const { asStored } = require("./task-change"), task = this.provider()?.get?.("task", id);
+        const change = { set: asStored(task, patch), shown: asStored(task, shown), ...(shown ? {} : { heads: expectedHeads }) };
+        return inWords(require("./task-write").writeTask(this, id, change, { actor }).then(done => done.task));
+      },
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
       exportCanvas: async (ids, opts) => (await this.readyProvider(true)).workspace.exportCanvas(ids, opts),
     };
