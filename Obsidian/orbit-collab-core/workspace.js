@@ -1800,8 +1800,7 @@ class WorkspaceService {
     this.assertSourceEditor(rec, file, actor);
     if (digest(raw) !== rec.source.documentHash) fail("Source document changed. Refresh before accepting it.");
   }
-  async refreshPersonal(rec, missingMsg) {
-    if (!rec.source?.personal) return rec;
+  async refreshSource(rec, missingMsg) {
     const file = this.fileAt(rec.source.path);
     if (file instanceof TFile && this.allowedSource(file.path) && digest(await this.vault.read(file)) !== rec.source.documentHash) {
       await this.scan();
@@ -2023,7 +2022,7 @@ class WorkspaceService {
     const actor = this.actor;
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Native task not found; refresh the watched folders.");
-    rec = await this.refreshPersonal(rec, "Native task not found; refresh the watched folders.");
+    rec = await this.refreshSource(rec, "Native task not found; refresh the watched folders.");
     if (patch.links !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link several documents.");
     if (patch.mentions !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link mentions.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before source edits.");
@@ -2101,7 +2100,7 @@ class WorkspaceService {
     const actor = this.actor;
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Refresh the source task first.");
-    rec = await this.refreshPersonal(rec, "Refresh the source task first.");
+    rec = await this.refreshSource(rec, "Refresh the source task first.");
     if (!Array.isArray(expectedHeads) || !sameJson(rec.heads, expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.");
     if (rec.source.checkbox === null && !rec.source.documentTask) fail("Accept this candidate as a task first.");
     const status = rec.values.status === "done" ? "todo" : "done";
