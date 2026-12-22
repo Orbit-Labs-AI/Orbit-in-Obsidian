@@ -267,10 +267,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (this.managedVault === null) void this.detectManagedVault();
     if (this.bindingsProblem) void this.loadBindings();
     void this.collab?.poll();
-    if (this.hasOpenView()) {
-      void this.repoStateStore?.revalidate();
-      for (const v of this.openViews()) v.onWindowFocus?.();
-    }
+    for (const v of this.openViews()) v.onWindowFocus?.();
   }
 
   onOnline(online) {

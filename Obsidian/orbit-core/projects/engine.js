@@ -1703,11 +1703,11 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
   return {
     get,
     load,
-    revalidate: () => (typeof plugin.hasOpenView === "function" && !plugin.hasOpenView()
+    revalidate: repo => (typeof plugin.hasOpenView === "function" && !plugin.hasOpenView()
       ? Promise.resolve([])
       : Promise.allSettled(
         [...touched]
-          .filter(([k]) => now() - (model.repos[k]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS)
+          .filter(([k]) => (!repo || k === repoKey(repo)) && now() - (model.repos[k]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS)
           .map(([k, orig]) => load(model.repos[k]?.repo || orig, { background: true }))
       )),
     clear() {
