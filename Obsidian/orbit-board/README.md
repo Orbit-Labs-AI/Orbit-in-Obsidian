@@ -2,13 +2,13 @@
 
 English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Collaboration Workflows guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Protocol](../orbit-collab-core/CONTRACT.md) · [Changelog](CHANGELOG.md)
 
-Multi-view team task workspace, structured task database viewer, embedded task/decision detail pane, review queue, mention triage, and team Message Board for **Orbit in Obsidian Team** (`0.1.0-dev.20`).
+Multi-view team task workspace, embedded task/decision detail pane, review queue, mention triage, and team Message Board for **Orbit in Obsidian Team** (`0.1.0-dev.20`).
 
 ## Key capabilities
 
 - **Six Board tabs with 1:1 Notify parity (`OC-37 B`, `OC-38 B`)**: **Related to me**, **Tasks**, **Decisions**, **Reviews**, **Mentions**, and **Message board**—with **Related to me** counts kept in strict 1:1 equality with Orbit Notify.
 - **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export).
-- **Structured Task DB & embedded detail views (`OC-39`)**: Stores tasks in `Collaboration/records/tasks-db/` (with lossless, idempotent UUID-preserving migration from legacy `任务与待办.md` preserving handwritten notes). Clicking any task or decision from Board or Orbit Notify opens the embedded Master-Detail pane directly inside Board rather than jumping to raw Markdown lines.
+- **Tasks in members' notes & embedded detail views (`OC-39`)**: A new task is a block in the task note of its first assignee (`任务与待办.md`), a whole-note task and a checkbox stay in their own note, and no second copy exists. Clicking any task or decision from Board or Orbit Notify opens the embedded Master-Detail pane directly inside Board rather than jumping to raw Markdown lines.
 - **Document tasks, relations & Message Board**: Supports opted-in whole-note tasks (`orbit_kind: document-task`), parent/subtask/prerequisite/related graphs with real-time cycle rejection, in-place expanding team notices with multi-sender/agent addressing, and device-local view choices (`orbit-board-view:<login>`) alongside maintainer team defaults.
 - **One tab with Team activity**: Board and Orbit Notify's Team activity share one tab; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
 

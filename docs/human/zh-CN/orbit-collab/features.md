@@ -33,7 +33,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 | 数据存放位置 | 协作记录集中于 `Collaboration/`，团队规则在 `Tools/obsidian/` | 单目录 `Orbit/`（任务、批注、选择日志、历史与缓存） |
 | 同步与冲突 | **Orbit Sync** 自动拉取、词级与结构化三路合并、受保护路径 | 由用户自选同步工具（Obsidian Sync、iCloud、Git） |
 | 目录导航 | **Orbit Split View** 三栏分区（含待审阅开关与目录权限联动） | **Orbit Split View** 三栏与统一视图（含归档与操作撤销） |
-| 任务管理 | **Orbit Board** 六页签四视图 + 结构化任务库 + 团队依赖与留言板 | **Orbit Board** 单人四视图（列表 / 表格 / 看板 / 白板）+ 个人任务库 |
+| 任务管理 | **Orbit Board** 六页签四视图 + 任务存在成员笔记里 + 团队依赖与留言板 | **Orbit Board** 单人四视图（列表 / 表格 / 看板 / 白板）+ 个人任务库 |
 | 收件箱与统计 | **Orbit Notify** 团队待办、Git 动态去重、六维十二组件团队统计 | **Orbit Notify** 个人到期提醒、本地改动日志与个人写作统计 |
 | 页边批注 | **Orbit Comments** 多人页边讨论、多块结构选择、Git 历史追踪 | **Orbit Comments** 单人阅读批注、三源历史追踪（Git / Sync / File Recovery） |
 | 决策与方案记录 | **Orbit Decisions** 多人单选/多选投票、法定人数、平局裁决 | **选择记录 / 方案日志（Choice Log）** 单人方案权衡与复盘提醒（无投票概念） |
@@ -101,7 +101,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 ### 存储托管、诊断采集与缓存维护
 
-- **统一中央协作库托管（`0.1.0-dev.20 升级` / `OC-36 B`）**：**Orbit Identity** 是团队版唯一托管共享事件日志（`Journal`）、任务工作区、历史审计库（`HistoryStore`）、重命名追踪（`PathMoves`）与文档生命周期服务的底座插件。团队中央库严格维持 Layout 2 五大顶层分组（`team/`、`records/`、`log/`、`state/`、`reports/`），其中 `0.1.0-dev.20 升级` 引入参数化单一引擎 `OrbitStore`（`orbit-core/storage/unified-store.js`），将结构化任务库落位在 `Collaboration/records/tasks-db/`（按月、按设备分片纯追加 JSONL + 冷压缩包，零 Git 合并冲突），并用单文件增量索引快照替代分散的多套本地缓存；个人版共用同一引擎挂载至 `Orbit/`。
+- **统一中央协作库托管（`0.1.0-dev.20 升级` / `OC-36 B`）**：**Orbit Identity** 是团队版唯一托管共享事件日志（`Journal`）、任务工作区、历史审计库（`HistoryStore`）、重命名追踪（`PathMoves`）与文档生命周期服务的底座插件。团队中央库严格维持 Layout 2 五大顶层分组（`team/`、`records/`、`log/`、`state/`、`reports/`），其中 `0.1.0-dev.20 升级` 引入参数化单一引擎 `OrbitStore`（`orbit-core/storage/unified-store.js`），把各页面的优先级、权限、编辑者和负责人存放在 `Collaboration/records/tasks-db/`（任务本身仍在成员的笔记里；按月、按设备分片纯追加 JSONL + 冷压缩包，零 Git 合并冲突），并用单文件增量索引快照替代分散的多套本地缓存；个人版共用同一引擎挂载至 `Orbit/`。
 - **跨设备 `AccountState` 与受管成员目录**：成员在多台设备间的已读水位、待办归档、推迟提醒与新手指南进度按设备独立写入 `state/accounts/`，读取时按最新时间戳（LWW）自动折叠且永不冲突；按团队 `memberRoot` 与 `weeklyFolder` 配置自动为有效成员创建个人目录、个人看板链接页与周报目录，通过绑定标记文件追踪移动后的目录，绝不误认手写目录。
 - **单步清理、缓存重建与历史压缩**：运行 `Orbit Identity: 重建缓存与清理`，先展示清单再清理本机过期安装备份、临时文件、切换账号遗留快照与已迁移旧提醒文件，不触碰共享历史与正文；维护者还可执行全库共享清理（清理无构建读取的旧快照与沉默满 180 天的设备记录，单次提交完成），以及历史冷打包命令（将超 30 天已沉淀事件与历史按月压入不可变冷包）。
 - **全局脱敏诊断与性能采集**：通过 `app.orbitDiagnostics` 汇集全套件所有插件的错误、告警与慢操作指标，自动剥离文档正文、令牌与邮箱三类敏感信息后按月写入 `Collaboration/log/diagnostics/YYYY-MM/<login>--<device>.jsonl`，并自动清理 3 个月前的旧日志。
@@ -213,7 +213,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 ---
 
-## 6. 任务看板、结构化任务库与自由白板（Orbit Board）
+## 6. 任务看板与自由白板（Orbit Board）
 
 **Orbit Board** 把分散在全库文档中的勾选待办、结构化任务、文档审阅、团队投票、`@` 提及与公告汇总到一个高频工作台，并通过多视图与依赖连线帮助个人和团队推进落地。
 
@@ -237,9 +237,9 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 - **看板视图（Kanban Board）**：按状态列（待办、进行中、审阅中、已完成，可选展开待规划与已取消）分列展示任务卡片，支持直观拖拽流转状态。
 - **白板视图（Whiteboard）**：在二维自由画布上排布任务卡片、拖拽调整空间位置并可视化查看任务间前置/阻塞依赖连线；各设备画布坐标分设备独立存储，互不冲突，还支持将当前选中任务一键导出为 Obsidian 原生 `.canvas` 快照文件。
 
-### 结构化任务库、内嵌详情页与依赖连线
+### 任务存放位置、内嵌详情页与依赖连线
 
-- **结构化任务库（`0.1.0-dev.20 升级` / `OC-39`）**：告别早期版本难以阅读的纯文本 `任务与待办.md` 块拼接格式，将团队任务统一迁入 `Collaboration/records/tasks-db/` 结构化记录库（旧有成员任务文档与历史单文件任务自动无损迁移兼容），提供可靠的并发合并、字段校验与毫秒级查询。
+- **任务存放在哪里**：每个任务只存一份。新任务是第一位负责人的任务笔记（该成员文件夹里的 `任务与待办.md`）中的一段，由 Orbit 维护，请在看板里编辑；整篇文档任务和勾选待办留在原来的笔记里。你自己在任务笔记里写的文字不会被改写。任务没有第二份副本，也就不会出现两边不一致：`0.1.0-dev.20` 至 `dev.22` 菜单里的 **迁移个人任务到数据库** 会另写一份没有任何地方读取的副本，现已移除。
 - **看板内嵌详情面板（`0.1.0-dev.20 升级` / `OC-39`）**：无论在看板内点击任务或决策卡片，还是从右侧 **Orbit Notify** 收件箱点击待办条目，都在看板内直接展开结构化详情面板，集中编辑标题、说明、状态、负责人、优先级、截止日期、标签、父子任务、阻塞依赖（自动检测循环依赖）、关联文档与内嵌评论线程，不再粗暴跳转原始 `.md` 行号。
 - **全功能任务关联**：任务支持父子层级、多条前后置依赖（`blocks` / `blockedBy`）、多篇关联文档与溯源链接（一键回跳原始讨论段落），并保留完整字段变更轨迹。
 
@@ -450,7 +450,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 - **身份、成员与目录权限**：`identity.get`、`member.list` / `member.setAlias` / `member.folders`、`team.get` / `team.set`、`access.get` / `access.check` / `access.set` / `access.remove`。
 - **文档创建、属性与审阅**：`document.create` / `document.update`、`document.author` / `document.authors` / `document.owner` / `document.reviewers`、`document.normalize` / `document.normalizeAll`、`review.list` / `review.timeline` / `review.request` / `review.revised`。
-- **任务、工作区与历史**：`workspace.query` / `workspace.scan` / `workspace.canvas`、`task.create` / `task.update` / `task.toggle` / `task.accept` / `task.link` / `task.unlink`（`0.1.0-dev.20 升级` 新增结构化任务库迁移 `task.migrate`）、`board.layout.get` / `board.layout.set`、`history.query` / `history.compact`。
+- **任务、工作区与历史**：`workspace.query` / `workspace.scan` / `workspace.canvas`、`task.create` / `task.update` / `task.toggle` / `task.accept` / `task.link` / `task.unlink`、`board.layout.get` / `board.layout.set`、`history.query` / `history.compact`。
 - **页边评论与结构选择**：`comment.query` / `comment.threads` / `comment.thread` / `comment.capture` / `comment.select` / `comment.add` / `comment.post` / `comment.reply` / `comment.edit` / `comment.resolve` / `comment.state` / `comment.reattach` / `comment.open` / `comment.react` / `comment.reactions`（共 15 项操作）。
 - **投票决策**：涵盖发起投票、列表查询、详情读取、投票、修订选项、关闭/归档与平局裁决共 12 项 `decision.*` 操作。
 - **文档生命周期与归档**：`lifecycle.impact` / `lifecycle.scan` / `lifecycle.collect` / `lifecycle.retry` / `lifecycle.settle` / `lifecycle.health` / `lifecycle.log`、`document.archive` / `document.delete` / `document.restore`。

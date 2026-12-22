@@ -1095,7 +1095,6 @@ class OrbitBoardPlugin extends Plugin {
       },
       openReviews: p => this.openReviews(p),
       openNotices: run("Open message board", this.openNotices),
-      migrateTasksToDb: o => this.migrateTasksToDb(o),
       personalLink: m => this.personalLink(m),
       query: f => this.provider()?.workspace?.query(f) || [],
       createTask: values => {
@@ -1507,13 +1506,6 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   linkMention(record, onLinked) { return panelsModule().linkMention(this, record, onLinked); }
-
-  async migrateTasksToDb(options = {}) {
-    const api = options.dryRun === false ? this.writableProvider() : this.liveProvider();
-    return require("./task-db").migratePersonalTasks(this.app, api, options);
-  }
-
-  migrateTasksCommand(view) { this.liveProvider(); require("./task-db").openMigrateModal(this, view); }
 
   async openDecision(id, options = {}) {
     if ((options?.inBoard || options?.view === "detail") && !options?.modal) {

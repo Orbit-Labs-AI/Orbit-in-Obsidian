@@ -33,7 +33,7 @@ Both editions share the same UI craft and core engines while tailoring storage a
 | Data location | Collaboration records in `Collaboration/`; team rules in `Tools/obsidian/` | Single `Orbit/` folder (tasks, comments, choice logs, history, caches) |
 | Sync & conflicts | **Orbit Sync** background pull/push, word & structured 3-way merge, protected paths | User's own sync tool (Obsidian Sync, iCloud, Git, or local-only) |
 | Folder navigation | **Orbit Split View** three-pane layout with review filters & folder permission guards | **Orbit Split View** three-pane & unified views with archiving and change undo |
-| Task management | **Orbit Board** 6 tabs, 4 task views, structured Task DB, dependencies & Message Board | **Orbit Board** solo 4 views (List / Table / Kanban / Whiteboard) + personal tasks |
+| Task management | **Orbit Board** 6 tabs, 4 task views, tasks kept in members' notes, dependencies & Message Board | **Orbit Board** solo 4 views (List / Table / Kanban / Whiteboard) + personal tasks |
 | Inbox & analytics | **Orbit Notify** team to-do queue, deduplicated Git feed, 6-dimension 12-widget stats | **Orbit Notify** due reminders, local change feed & personal writing stats |
 | Margin comments | **Orbit Comments** multi-member discussions, structure selection, Git history tracking | **Orbit Comments** solo reading notes & 3-source history (Git / Sync / File Recovery) |
 | Decisions & options | **Orbit Decisions** decentralized single/multi-choice votes, quorum & tie-breaking | **Choice Log** single-user option records, rationale & review reminders (no voting) |
@@ -101,7 +101,7 @@ To deliver full suite maturity for solo users without sacrificing offline privac
 
 ### Store Hosting, Diagnostics & Cache Maintenance
 
-- **Unified central collaboration store (`0.1.0-dev.20 Upgrade` / `OC-36 B`)**: **Orbit Identity** is the sole host for the shared event journal (`Journal`), task workspace, observation history (`HistoryStore`), rename tracker (`PathMoves`), and document lifecycle service. Team storage remains strictly inside Layout 2's five top-level groups (`team/`, `records/`, `log/`, `state/`, `reports/`), where `0.1.0-dev.20 Upgrade` introduces the parameterized `OrbitStore` engine (`orbit-core/storage/unified-store.js`) placing the structured Task DB at `Collaboration/records/tasks-db/` (monthly per-device append-only JSONL shards plus immutable cold packs for zero Git merge conflicts) and replacing five fragmented local caches with one incremental index snapshot; Personal Edition runs the same engine rooted at `Orbit/`.
+- **Unified central collaboration store (`0.1.0-dev.20 Upgrade` / `OC-36 B`)**: **Orbit Identity** is the sole host for the shared event journal (`Journal`), task workspace, observation history (`HistoryStore`), rename tracker (`PathMoves`), and document lifecycle service. Team storage remains strictly inside Layout 2's five top-level groups (`team/`, `records/`, `log/`, `state/`, `reports/`), where `0.1.0-dev.20 Upgrade` introduces the parameterized `OrbitStore` engine (`orbit-core/storage/unified-store.js`) keeping each page's priority, permission, editors and assignees at `Collaboration/records/tasks-db/` (tasks themselves stay in the members' notes; monthly per-device append-only JSONL shards plus immutable cold packs for zero Git merge conflicts) and replacing five fragmented local caches with one incremental index snapshot; Personal Edition runs the same engine rooted at `Orbit/`.
 - **Cross-device `AccountState` and managed member folders**: Read watermarks, archived to-dos, snooze timers, and onboarding progress write per device under `state/accounts/` and fold newest-wins (LWW) with zero Git conflicts. Managed member folders, personal board links, and weekly folders are provisioned automatically under `memberRoot` / `weeklyFolder` and tracked via binding markers so handwritten folders are never adopted by name.
 - **One-step cache cleanup and history packing**: `Orbit Identity: Rebuild caches and clean up` previews and removes stale local installer backups, old temp files, other-login snapshots, and migrated reminder files while keeping shared records intact; maintainers also receive a shared cleanup pass for obsolete snapshots and 180-day inactive device files, alongside monthly packing of settled events and history older than 30 days.
 - **Sanitized global diagnostics and performance telemetry**: `app.orbitDiagnostics` aggregates errors, warnings, and slow-operation spans across all suite plugins, strips sensitive note prose, tokens, and emails, appends monthly JSONL files under `Collaboration/log/diagnostics/YYYY-MM/<login>--<device>.jsonl`, and prunes logs older than three months automatically.
@@ -213,7 +213,7 @@ Notes rarely stand alone—each document links to tasks, decisions, reviews, com
 
 ---
 
-## 6. Task Board, Structured Task Store & Freeform Whiteboard (Orbit Board)
+## 6. Task Board & Freeform Whiteboard (Orbit Board)
 
 **Orbit Board** pulls checkboxes, structured tasks, agent reviews, team votes, `@` mentions, and announcements across the entire vault into one fast workspace with multiple views and dependency mapping.
 
@@ -237,9 +237,9 @@ Switch between four task visualizations inside the **Tasks** tab at any time:
 - **Kanban Board view**: Columns by workflow status (To do, In progress, In review, Done, plus optional Backlog and Canceled) with smooth drag-and-drop status transitions.
 - **Whiteboard view**: Freeform 2D spatial canvas for arranging task cards and visualizing blocking/dependency edges. Card coordinates store per device without merge conflicts, and any selection exports on demand to a native Obsidian `.canvas` snapshot.
 
-### Structured Task Store, Embedded Detail Views & Dependencies
+### Where Tasks Live, Embedded Detail Views & Dependencies
 
-- **Structured Task DB (`0.1.0-dev.20 Upgrade` / `OC-39`)**: Replaces hard-to-read raw Markdown task concatenation (`任务与待办.md`) with a structured task store inside `Collaboration/records/tasks-db/`—preserving lossless compatibility and migration from legacy member task notes while delivering clean concurrent merges, schema validation, and instant filtering.
+- **Where tasks live**: A task has one home. A new task is a block in the task note of its first assignee (`任务与待办.md` in that member's folder), which Orbit maintains and you edit on the Board; a whole-note task and a checkbox stay in the note where they were written. Text that you add to a task note yourself is never rewritten. There is no second copy of a task that could go out of date: the menu entry **Migrate personal tasks to database** of `0.1.0-dev.20` to `dev.22`, which wrote one that nothing read, is gone.
 - **In-Board embedded detail panels (`0.1.0-dev.20 Upgrade` / `OC-39`)**: Clicking any task or decision card inside Board—or opening one from **Orbit Notify**—opens a rich embedded detail panel directly inside Board rather than dumping you onto a raw Markdown line. Edit title, description, status, assignees, priority, due date, labels, parent/subtasks, blocking dependencies (with cycle detection), linked notes, and embedded comment threads in one place.
 - **Full task graph**: Supports parent-child hierarchies, multi-edge `blocks` / `blockedBy` dependencies, multiple linked documents, source-passage backlinks, and full field-change history.
 
@@ -450,7 +450,7 @@ To make human-agent teamwork reliable and auditable, Orbit exposes a determinist
 
 - **Identity, members, and permissions**: `identity.get`, `member.list` / `member.setAlias` / `member.folders`, `team.get` / `team.set`, `access.get` / `access.check` / `access.set` / `access.remove`.
 - **Documents, properties, and reviews**: `document.create` / `document.update`, `document.author` / `document.authors` / `document.owner` / `document.reviewers`, `document.normalize` / `document.normalizeAll`, `review.list` / `review.timeline` / `review.request` / `review.revised`.
-- **Tasks, workspace, and history**: `workspace.query` / `workspace.scan` / `workspace.canvas`, `task.create` / `task.update` / `task.toggle` / `task.accept` / `task.link` / `task.unlink` (plus `task.migrate` for the `0.1.0-dev.20 Upgrade` structured Task DB), `board.layout.get` / `board.layout.set`, `history.query` / `history.compact`.
+- **Tasks, workspace, and history**: `workspace.query` / `workspace.scan` / `workspace.canvas`, `task.create` / `task.update` / `task.toggle` / `task.accept` / `task.link` / `task.unlink`, `board.layout.get` / `board.layout.set`, `history.query` / `history.compact`.
 - **Margin comments and structure selection**: `comment.query` / `comment.threads` / `comment.thread` / `comment.capture` / `comment.select` / `comment.add` / `comment.post` / `comment.reply` / `comment.edit` / `comment.resolve` / `comment.state` / `comment.reattach` / `comment.open` / `comment.react` / `comment.reactions` (15 operations).
 - **Decisions**: Full 12-operation `decision.*` API covering creation, listing, detail lookup, voting, option revision, closing/archiving, and tie-breaking.
 - **Document lifecycle and archiving**: `lifecycle.impact` / `lifecycle.scan` / `lifecycle.collect` / `lifecycle.retry` / `lifecycle.settle` / `lifecycle.health` / `lifecycle.log`, `document.archive` / `document.delete` / `document.restore`.
