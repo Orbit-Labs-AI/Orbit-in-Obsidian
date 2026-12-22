@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createTeam, build, release, listOf, file, notices, syncFile, SYNC, LIST } from "./held-device.mjs";
 import { configApply } from "./config-fixtures.mjs";
 
@@ -67,6 +68,7 @@ test("when the previous build does not start either, the update stays on the dis
 test("a build that throws while it unloads still makes way for its update", async () => {
   const plugins = { plugins: { tasks: { version: "v1" } }, loadingPluginId: null, async loadManifests() {}, async disablePlugin() {}, async enablePlugin(id) { plugins.plugins[id] ||= { version: "v2" }; return true; } };
   const app = { plugins, workspace: {}, vault: { configDir: ".obsidian", adapter: {} } };
+  printsAs(app, describeApp);
   assert.equal((await configApply.reloadPlugin(app, "tasks")).reloaded, true);
   assert.equal(plugins.plugins.tasks.version, "v2");
 });
