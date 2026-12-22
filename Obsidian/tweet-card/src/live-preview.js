@@ -4,7 +4,7 @@ const { MarkdownRenderChild, editorLivePreviewField, editorInfoField } = require
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
-const { LINE_PREFIX, protectedLines, insideBlock, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = require('./links');
+const { LINE_PREFIX, protectedLines, insideBlock, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, shownWidth, sameUrl, sectionDigest } = require('./links');
 const { setCardWidth, tryGet } = require('./render');
 const { editorTarget, refusalOf } = require('./controls');
 
@@ -201,7 +201,9 @@ function renderLinks(plugin, el, ctx) {
     section = { lineStart: start, lineEnd: end, digest };
   }
   const { resolve } = require('./registry');
-  const inPage = (host) => el.parentElement?.matches?.(TEXT_OF_PAGE) === true || Boolean(tryGet(() => ctx.getSectionInfo(host)));
+  const isTextOfPage = () => el.parentElement?.matches?.(TEXT_OF_PAGE) === true;
+  const inPage = (host) => isTextOfPage() || Boolean(tryGet(() => ctx.getSectionInfo(host)));
+  const hasNoSource = !info && isTextOfPage();
   const where = { sourcePath: ctx?.sourcePath || '', inPage, ...(section ? { section } : {}) };
   const hosts = [];
   for (const anchor of anchors) {
@@ -216,7 +218,7 @@ function renderLinks(plugin, el, ctx) {
     const after = lineEdge(anchor, true);
     if (!after) continue;
     const idx = rawLinks.findIndex((l) => sameUrl(l.url, href) || sameUrl(l.url, ref.url));
-    const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : null;
+    const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : hasNoSource ? shownWidth(anchor.textContent) : null;
     const host = createDiv({ cls: 'tweet-card-host' });
     anchor.replaceWith(host);
     if (after.tagName === 'BR') after.remove();
