@@ -27,7 +27,8 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 ```json
 {
   "schema": 1, "id": "<uuid>", "path": "Projects/Plan.md", "kind": "text", "at": 1798012800000,
-  "line": 4, "from": 18, "to": 37, "quote": "We ship on Friday.\n", "prefix": "# Plan\n\n## Dates\n\n", "suffix": "\n## Risks\n\nNone.\n",
+  "line": 4, "from": 18, "to": 37, "quote": "We ship on Friday.\n",
+  "prefix": "# Plan\n\n## Dates\n\n", "suffix": "\n## Risks\n\nNone.\n",
   "base": "We ship soon.\n", "ours": "We ship on Friday.\n", "theirs": "We ship on Monday.\n",
   "oursLogin": "alice", "theirsLogin": "bob", "copyPath": ""
 }
