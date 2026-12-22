@@ -27,7 +27,6 @@
       "orbit-collab-core/notifications.js",
       "orbit-collab-core/notify-sections.js",
       "orbit-collab-core/permissions.js",
-      "orbit-collab-core/schedule.js",
       "orbit-collab-core/store-layout.js",
       "orbit-core/collab/notification-links.js",
       "orbit-core/collab/notifications.js",

@@ -23,6 +23,7 @@ const STEPS = {
   windows: "Open Settings → System → Notifications and turn on notifications for Obsidian.",
   other: "Allow Obsidian in your system notification settings.",
 };
+const OPEN_IN = ["reuse", "current", "tab"];
 const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity up to date", "ok"], unavailable: ["Git activity unavailable", "warning"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const REFRESH_EVENTS = Object.freeze([
@@ -216,7 +217,7 @@ function cycleRunner(runCycle) {
 module.exports = {
   VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, SNAPSHOT_MAX, HASH,
   REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS, PANES, COLLAB_SECTIONS, SETTINGS_URL, NEEDS, STEPS,
-  FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
+  OPEN_IN, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi, failText,
   workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, activityRows, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph,

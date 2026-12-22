@@ -55,7 +55,7 @@
     ]
   },
   "plugin-private-read": {
-    "orbit-notify/src/plugin.js": [
+    "orbit-notify/src/settings-tab.js": [
       "reads storeReadiness of orbit-identity"
     ]
   },
