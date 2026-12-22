@@ -443,11 +443,15 @@ function compareTasks(sortBy, updatedAt, direction) {
 function between(before, after) {
   const lo = before ? rank(before) : null, hi = after ? rank(after) : null;
   const val = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : lo / 2 + hi / 2;
-  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("There is no space between these positions. Refresh the list and try again.");
   return val;
 }
 const nextRank = tasks => between({ values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.max(m, rank(r)), 0) } }, null);
-const firstRank = tasks => between(null, { values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0) } });
+function firstRank(tasks, id = "") {
+  const lowest = tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0);
+  const offset = (parseInt(id.slice(0, 6), 16) || 0) / 0x40000;
+  return between(null, { values: { rank: lowest } }) - offset;
+}
 
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));

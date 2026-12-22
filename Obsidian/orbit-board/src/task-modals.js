@@ -23,7 +23,7 @@ const {
   renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank, changedFields, assertUnchanged,
   renderConflicts, canShowStatus, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
   openTaskLocation, commentsApi, commentsPlaceholder, localDay, options, collator,
-  followTasks, chip, kitControls, memberLabelMap, compareTasks, between, rank, adminState, MENTION_KINDS,
+  followTasks, chip, kitControls, memberLabelMap, compareTasks, rank, adminState, MENTION_KINDS,
   documentLinks, taskFields, noteName, holdsRelated, plainTitleOf, taskIndexOf, memberTaskNotePath,
   docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, isQuarantinedTask,
 } = require("./ui");
@@ -491,7 +491,7 @@ class TaskEditorModal extends BoardModal {
     this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
     const initial = {
       ...copy(DEFAULT_TASK),
-      ...(record ? this.base : { assignee: snap.actor || "", rank: firstRank(snap.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }),
+      ...(record ? this.base : { assignee: snap.actor || "", rank: firstRank(snap.tasks, this.id), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }),
     };
     const parentTask = !record && this.defaults.parentId ? known.byId.get(this.defaults.parentId) : null;
     if (parentTask) element(this.hero, "p", "orbit-ui-meta").textContent = t("Subtask of {title}", { title: taskTitle(parentTask) });
@@ -987,7 +987,7 @@ class TaskEditorModal extends BoardModal {
   draft() {
     const values = this.inputs();
     if (!values.title) throw new Error("Enter a title.");
-    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks);
+    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks, this.id);
     if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
     return values;
   }
@@ -1404,19 +1404,11 @@ class TaskDetailPane {
     });
   }
 
-  async rankSubtask(children, order, id) {
-    const byId = new Map(children.map(tk => [tk.id, tk])), idx = order.indexOf(id);
-    const write = (tk, value, guarded = true) => this.guardedSave(tk.id, c => !guarded || rank(c) === rank(tk), ({ api: a, current: c }) => {
-      if (rank(c) !== value) return a.mutate("task", tk.id, { rank: value }, { expectedHeads: c.heads });
-    });
-    let value = null;
-    try { value = between(byId.get(order[idx - 1]), byId.get(order[idx + 1])); } catch {}
-    if (value !== null) return write(byId.get(id), value);
-    const api = await this.plugin.readyProvider(true), tasks = order.map(i => byId.get(i));
-    if (tasks.some(tk => conflicted(tk) || !canWriteTask(tk, api.getActor()) || (tk.source && !tk.source.managed))) {
-      throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
-    }
-    for (const [pos, tk] of tasks.entries()) await write(tk, (pos + 1) * 1024, pos === 0);
+  rankSubtask(children, order, id) {
+    const { rankPlan, saveRanks } = require("./task-order");
+    const byId = new Map(children.map(tk => [tk.id, tk])), actor = this.plugin.snapshot().actor;
+    const plan = rankPlan(order.map(key => byId.get(key)), order.indexOf(id));
+    return this.enqueueSave(async () => saveRanks(this.plugin, await this.plugin.readyProvider(true), actor, plan, id));
   }
 
   renderRelated(rec, snap, writable, native, rel) {

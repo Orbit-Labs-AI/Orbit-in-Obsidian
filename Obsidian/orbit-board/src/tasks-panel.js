@@ -8,7 +8,7 @@ const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
-  between, isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
+  isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
   MENTION_KINDS, descendantsOf, documentLinks, noteName, friendly, taskIndexOf, localDay, memberIndex, commentsApi,
   docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask,
 } = require("./ui");
@@ -1575,8 +1575,11 @@ const tasksPanel = {
 
   move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null, field = this.dropField()) {
     if (groupKey === OTHER_ASSIGNEES) return Promise.reject(new Error("Other assignments is a display group, not a member. Choose a member or Unassigned."));
-    const state = copy(this.state);
+    const state = copy(this.state), actor = this.plugin.snapshot().actor;
+    const { rankPlan, saveRanks } = require("./task-order");
+    let requested;
     const patchFor = (task, snapshot) => {
+      let plan = null;
       if (field === "status" && !STATUSES.includes(groupKey) && groupKey !== "archived") throw new Error("Unknown status column.");
       if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
       const patch = { ...(rankOnly || staysInGroup(task, field, from, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
@@ -1587,18 +1590,30 @@ const tasksPanel = {
         const index = beforeId ? order.findIndex(r => r.id === beforeId) : order.length;
         if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
         const level = patch.parentId === "" ? "" : drawnParent(task, ids);
-        const val = between(order.slice(0, index).filter(r => drawnParent(r, ids) === level).at(-1), order.slice(index).find(r => drawnParent(r, ids) === level));
+        const siblings = order.slice(0, index).filter(r => drawnParent(r, ids) === level);
+        const at = siblings.length;
+        plan = rankPlan(siblings.concat(task, order.slice(index).filter(r => drawnParent(r, ids) === level)), at);
+        const val = plan.find(item => item.id === id).value;
         if (val !== task.values.rank) patch.rank = val;
       }
-      return patch;
+      return { patch, plan };
     };
     return this.optimisticMutate(
       id,
       expectedHeads,
-      shown => patchFor(shown, this.plugin.snapshot()),
-      (_api, task) => {
+      shown => {
+        requested = patchFor(shown, this.plugin.snapshot());
+        return requested.patch;
+      },
+      async (api, task) => {
         if (!same(state, copy(this.state))) throw new Error("The board filters, grouping or sort changed during the move. Retry in the current view.");
-        return patchFor(task, this.plugin.snapshot());
+        const move = patchFor(task, this.plugin.snapshot());
+        if (move.plan?.length > 1 || requested?.plan?.length > 1) {
+          if (!same(requested, move)) throw new Error("The target position changed or is filtered out. Retry the move.");
+          await saveRanks(this.plugin, api, actor, move.plan, id, move.patch);
+          return null;
+        }
+        return move.patch;
       },
     );
   },
