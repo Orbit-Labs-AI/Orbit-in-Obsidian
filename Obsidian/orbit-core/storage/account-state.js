@@ -94,7 +94,7 @@ class ReplicatedState {
       prefixes: Object.entries(isObj(days.prefixes) ? days.prefixes : {}).filter(([p, v]) => p && Number(v) > 0)
         .map(([p, v]) => [p, Math.max(1, Number(v)) * DAY]).sort((a, b) => b[0].length - a[0].length),
       forever: foreverList, keep: [...(Array.isArray(keep) ? keep.filter(p => typeof p === "string" && p) : []), ...foreverList],
-      lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, ownText: null, ownStat: null,
+      lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, nextFold: Infinity, ownText: null, ownStat: null,
       own: new Map(), others: new Map(), merged: new Map(), generations: new Map(), loading: null, timer: null, readTimer: null,
       queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: Promise.resolve(), dirty: false, disposed: false, refs: [],
     });
@@ -191,7 +191,6 @@ class ReplicatedState {
       if (this.login && parsed.login !== this.login) return;
       const entries = new Map(), nowMs = this.clock(), marks = [];
       for (const [k, [value, at]] of Object.entries(parsed.entries)) {
-        if (isOwn && at > nowMs + FUTURE) continue;
         if (/^@orbit:clock:\d+$/.test(k) && Array.isArray(value) && value.length === 3 && typeof value[0] === "string" && typeof value[1] === "string" && DEVICE.test(value[1]) && Number.isSafeInteger(value[2])) {
           marks.push([value, at]);
           continue;
@@ -208,7 +207,13 @@ class ReplicatedState {
         this.ownStat = stat || null;
         this.readOnly = false;
         const fromOwn = [];
-        for (const [k, e] of entries) { const cur = this.own.get(k); if (!cur || e.at > cur.at) { this.own.set(k, e); fromOwn.push(k); } }
+        for (const [k, e] of entries) {
+          const cur = this.own.get(k);
+          if (!cur || e.skew?.[this.device] === cur.at || (e.at > cur.at && cur.skew?.[this.device] !== e.at)) {
+            this.own.set(k, e);
+            fromOwn.push(k);
+          }
+        }
         if (fromOwn.length) { const ch = this.applyFold(fromOwn); if (report && ch.size) this.onChange(ch); }
         return;
       }
@@ -232,15 +237,23 @@ class ReplicatedState {
   fold(time = this.clock()) {
     this.merged.clear();
     this.foldedAt = time;
+    this.nextFold = time + DAY;
     const keys = new Set(this.own.keys());
     for (const m of this.others.values()) for (const k of m.keys()) keys.add(k);
     this.applyFold(keys, time);
   }
   applyFold(keys, time = this.clock()) {
+    this.foldedAt = Math.max(this.foldedAt, time);
     const changed = new Set();
     for (const k of keys) {
       const own = this.own.get(k);
-      const live = e => e && e.at <= time + FUTURE && this.keepEntry(k, e, time);
+      const live = e => {
+        if (e?.at > time + FUTURE) {
+          this.nextFold = Math.min(this.nextFold, e.at - FUTURE);
+          return false;
+        }
+        return this.keepEntry(k, e, time);
+      };
       let masked = null;
       const mask = e => {
         if (e?.skew && live(e)) for (const [device, stamp] of Object.entries(e.skew)) (masked ||= new Set()).add(`${device}:${stamp}`);
@@ -263,11 +276,8 @@ class ReplicatedState {
     }
     return changed;
   }
-  trimMerged() {
-    const time = this.clock();
-    if (time - this.foldedAt < DAY) return;
-    this.foldedAt = time;
-    for (const [k, e] of this.merged) if (!this.keepEntry(k, e, time)) this.merged.delete(k);
+  trimMerged(time = this.clock()) {
+    if (time < this.foldedAt || time >= this.nextFold) this.fold(time);
   }
   _live(k) { this.trimMerged(); const e = this.merged.get(k); return e && this.keepEntry(k, e, this.clock()) && e.value !== null ? e : null; }
   get(k) { return this._live(k)?.value; }
@@ -292,23 +302,28 @@ class ReplicatedState {
       if (typeof k !== "string" || !KEY.test(k)) throw new Error("Invalid state key.");
       if (!validValue(v)) throw new Error("Invalid state value.");
     }
+    this.trimMerged(nowMs);
     const keys = [];
     for (const [k, v] of items) {
-      if (explicit && this.merged.get(k)?.at > time) continue;
-      const current = this.merged.get(k), cur = this.own.get(k), curM = explicit ? null : current;
-      if (cur && cur.at >= time && (!curM || cur.at >= curM.at) && sameEntry(cur, { value: v, at: cur.at })) continue;
-      const next = { value: v, at: Math.min(Math.max(time, cur ? cur.at + 1 : 0, curM ? curM.at + 1 : 0), nowMs + FUTURE) };
-      if (this.refreshAfter && current && next.at - current.at < this.refreshAfter && sameEntry(current, { value: v, at: current.at })) continue;
-      if (cur?.skew) for (const [device, stamp] of Object.entries(cur.skew)) if (stamp >= next.at) (next.skew ||= {})[device] = stamp;
+      const current = this.merged.get(k), cur = this.own.get(k);
+      if (explicit && (current?.at > time || cur?.at > nowMs + FUTURE)) continue;
+      const prior = cur?.at <= nowMs + FUTURE ? cur.at : 0;
+      const next = { value: v, at: Math.min(Math.max(time, prior + 1, !explicit && current ? current.at + 1 : 0), nowMs + FUTURE) };
+      if (cur?.skew) for (const [device, stamp] of Object.entries(cur.skew)) {
+        if (stamp > next.at || (stamp === next.at && device !== this.device)) (next.skew ||= {})[device] = stamp;
+      }
+      if (cur?.at > next.at) (next.skew ||= {})[this.device] = cur.at;
       if (!explicit) for (const [name, entries] of this.others) {
         const peer = entries.get(k);
         if (peer?.at >= next.at) (next.skew ||= {})[FILE.exec(name)[2]] = peer.at;
       }
+      const unchanged = current && (current.at >= time || next.at - current.at < (this.refreshAfter || 0)) && sameEntry(current, { value: v, at: current.at });
+      if (unchanged && (!next.skew || Object.entries(next.skew).every(([device, stamp]) => cur?.skew?.[device] === stamp))) continue;
       this.own.set(k, next);
       keys.push(k);
     }
     if (!keys.length) return this;
-    this.applyFold(keys);
+    this.applyFold(keys, nowMs);
     this.dirty = true;
     this.failures = 0;
     this.retrying = false;
