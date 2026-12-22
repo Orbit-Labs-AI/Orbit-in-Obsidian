@@ -281,6 +281,18 @@ class DocumentLifecycle {
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
   }
+  async returned(p, since = 0) {
+    const own = this.byP.get(nfc(p)) || [], i = own.findLastIndex(e => e.event === "deleted" && e.at >= since), gone = own[i];
+    if (!gone || !this.git || !this.head) return false;
+    const next = own.slice(i + 1).find(e => e.event === "restored" || e.event === "created");
+    if (!next && (this.arr.get(nfc(p)) || []).some(e => e.seq > gone.seq)) return false;
+    if (next?.blob) return next.blob === gone.blob;
+    const spec = `${next ? next.commit : this.head}:${p}`;
+    try {
+      const found = (await this.git.blobs([spec], { check: true })).get(spec);
+      return found?.present === true && (!next || found.id === gone.blob);
+    } catch { return false; }
+  }
   history(p) {
     try {
       if (typeof p !== "string" || !p) return [];

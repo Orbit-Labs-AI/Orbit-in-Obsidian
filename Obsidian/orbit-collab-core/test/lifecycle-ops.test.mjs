@@ -214,35 +214,26 @@ describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-fil
     assert.deepEqual(finalized[0].opts.parse, ["Guides/Sub/note.md"]);
   });
 
-  it("SL-P1-7: run keeps folders that still hold hidden files and leaves failed live doc attachments untouched", async () => {
-    const files = new Map([["Dir/a.md", "a"], ["Dir/.gitattributes", "* text\n"], ["Dir/b.md", "b"], ["Attachments/keep.png", "k"], ["Attachments/gone.png", "g"]]);
-    const folders = new Set(["Dir"]);
-    const { svc, trashed } = makeSvc({ files, folders, failOn: new Set(["Dir/b.md"]) });
-    svc.app.metadataCache.resolvedLinks = { "Dir/b.md": { "Attachments/keep.png": 1 }, "Dir/a.md": { "Attachments/gone.png": 1 } };
-    const opSingle = createOperation({
-      id: ID(11), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
-      documents: [{ path: "Dir/a.md" }],
-    });
-    await svc.run(opSingle, { dirs: ["Dir"] });
-    assert.equal(trashed.includes("Dir"), false);
-    assert.equal(files.has("Dir/.gitattributes"), true);
-
-    files.set("Dir/a.md", "a");
-    const opPartial = createOperation({
-      id: ID(12), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
-      documents: [{ path: "Dir/a.md" }, { path: "Dir/b.md" }],
-      attachments: [
-        { path: "Attachments/keep.png", choice: "delete", done: false },
-        { path: "Attachments/gone.png", choice: "delete", done: false },
-      ],
-    });
-    const res = await svc.run(opPartial);
-    assert.equal(res.state, "partial");
-    assert.equal(files.has("Attachments/keep.png"), true);
-    assert.equal(files.has("Attachments/gone.png"), false);
+  it("an emptied folder is removed only when it holds no hidden file either", async () => {
+    const files = new Map([["Dir/.gitattributes", "* text\n"]]), folders = new Set(["Dir", "Empty"]);
+    const { svc, trashed } = makeSvc({ files, folders });
+    await svc.dropEmpty("Dir");
+    await svc.dropEmpty("Empty");
+    assert.deepEqual(trashed, ["Empty"]);
   });
 
-  it("RC-8A & RC-8C: folder archive records one root document entry and docBack revives restored deleted pages without orbit_document_id", async () => {
+  it("an operation without a record of what was confirmed never moves or deletes anything", async () => {
+    const files = new Map([["Dir/a.md", "a"], ["Attachments/a.png", "g"]]);
+    const { svc, trashed } = makeSvc({ files });
+    const op = createOperation({
+      id: ID(12), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
+      documents: [{ path: "Dir/a.md" }], attachments: [{ path: "Attachments/a.png", choice: "delete", done: false }],
+    });
+    assert.equal((await svc.run(op)).state, "rolled-back");
+    assert.deepEqual(trashed, []);
+  });
+
+  it("the record of an archived folder names the folder and its pages, and a page at the old path is not the recorded one by its place alone", async () => {
     const files = new Map([["Bulk/n1.md", "1"], ["Bulk/n2.md", "2"], ["Bulk/n3.md", "3"]]);
     const folders = new Set(["Bulk"]);
     const { svc } = makeSvc({ files, folders });
@@ -267,8 +258,7 @@ describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-fil
     });
     const res = await svc.apply({ action: "archive", paths: ["Bulk"] });
     assert.equal(res.operation.state, "applied");
-    assert.equal(res.operation.documents.length, 1);
-    assert.equal(res.operation.documents[0].path, "Bulk");
+    assert.deepEqual(res.operation.documents.map(entry => entry.path), ["Bulk", "Bulk/n1.md", "Bulk/n2.md", "Bulk/n3.md"]);
     assert.match(res.operation.documents[0].to, /^Archive\/\d{4}-\d{2}-\d{2}-Bulk\/Bulk$/);
 
     files.set("Notes/restored.md", "# Back");
@@ -276,7 +266,7 @@ describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-fil
       id: ID(20), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
       documents: [{ path: "Notes/restored.md", to: "", documentId: "" }],
     }), "applied");
-    assert.equal(svc.docBack(delOp.documents[0], delOp), true);
+    assert.equal(svc.docBack(delOp.documents[0], delOp), false);
 
     const archOp = withState(createOperation({
       id: ID(21), action: "archive", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
@@ -285,6 +275,8 @@ describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-fil
     files.set("Archive/Notes/restored.md", "# Archived copy");
     assert.equal(svc.docBack(archOp.documents[0], archOp), false);
     files.delete("Archive/Notes/restored.md");
+    assert.equal(svc.docBack(archOp.documents[0], archOp), false);
+    svc.plugin.moves.resolve = from => (from === "Archive/Notes/restored.md" ? "Notes/restored.md" : "");
     assert.equal(svc.docBack(archOp.documents[0], archOp), true);
   });
 });

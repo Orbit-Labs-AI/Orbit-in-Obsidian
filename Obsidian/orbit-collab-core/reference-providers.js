@@ -126,7 +126,7 @@ function evaluate(g, { removed = new Set(), pins = new Set(), archived = new Set
   return { live, dead, docLive, livePointers: n => pointersOf(n).filter(docLive).length };
 }
 
-function plan(g, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
+function plan(g, { action = "archive", paths = [], choices = new Map(), facts = {}, refused = () => null } = {}) {
   const rem = new Set();
   for (const t of uniq(paths, pathKey)) {
     if (g.docs.has(t)) rem.add(t);
@@ -174,8 +174,9 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
     const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
     if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
     else {
-      const v = exp.get("attachment:" + k);
-      attachments.collected.push({ key: k, path: n.path, before: ub, after: 0, users, choice: v === "keep" || v === "archive" || (v === "delete" && action === "delete") ? v : "archive" });
+      const v = exp.get("attachment:" + k), no = refused(n.path);
+      const choice = no || v === "keep" ? "keep" : v === "archive" || (v === "delete" && action === "delete") ? v : "archive";
+      attachments.collected.push({ key: k, path: n.path, before: ub, after: 0, users, choice, ...(no ? { locked: true, incharge: A(no.owners)[0] || "" } : {}) });
     }
   }
   const counts = Object.fromEntries(CATEGORIES.map(c => [c, { items: 0, keep: 0, archive: 0, delete: 0 }]));
@@ -183,7 +184,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
   return {
     action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(({ path, state }) => ({ path, state })),
-    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.length > 0,
+    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.some(a => !a.locked),
   };
 }
 
