@@ -422,11 +422,9 @@ test("Projects queries Sync for the device's Git program on each use, including 
   assert.equal(connection.gitBinary(), "");
 });
 
-test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and ProjectsView auto-connect + cross-account chip + tab counts", async () => {
-  const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-empty-bin-"));
-  const prevPath = process.env.PATH;
-  const nonExistentGit = path.join(emptyBin, "no-git");
-  process.env.PATH = emptyBin;
+test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and ProjectsView auto-connect + cross-account chip + tab counts", async t => {
+  const nonExistentGit = "/synthetic/no-git";
+  const unavailable = t.mock.method(require("node:child_process"), "execFile", () => { throw Object.assign(new Error(), { code: "ENOENT" }); });
 
   const app = createMockApp({
     files: {
@@ -510,6 +508,7 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.deepEqual(manualSources, ["token", "gh", "git"]);
     connectModal.contentEl.querySelector('[data-action="connect-auto"]').click();
     const allowMismatchBtn = await waitEl(() => connectModal.contentEl.querySelector('[data-action="allow-mismatch"]'));
+    assert.ok(unavailable.mock.calls.some(call => call.arguments[0] === nonExistentGit), "auto-connect tried the program configured in the earlier Sync build");
     assert.ok(allowMismatchBtn, "Offers explicit cross-account authorization button when viewer !== actor");
     allowMismatchBtn.click();
     await waitEl(() => plugin.connection.state().login === "owner-work");
@@ -541,8 +540,6 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.equal(plugin.projects().length, 0);
   } finally {
     await h.close();
-    process.env.PATH = prevPath;
-    fs.rmSync(emptyBin, { recursive: true, force: true });
   }
 });
 
