@@ -72,6 +72,24 @@ test("a delayed note never borrows proof from a tracked original or gives it to 
   assert.equal(h.audits.length, 0);
 });
 
+test("a note that an import creates with a byte order mark gets its properties before the text, at once or when ready, and no mark in the middle", async t => {
+  const h = await setup(t), [now, later] = ["Notes/Now.md", "Notes/Later.md"];
+  await h.vault.create(now, "\uFEFFPlan\n");
+  h.extension.ready = false;
+  await h.vault.create(later, "\uFEFFPlan\n");
+  h.tracked.add(later);
+  h.extension.ready = true;
+  await h.clock.advance(1600);
+  for (const p of [now, later]) assert.deepEqual([h.properties(p).Owner, h.disk.get(p).split("---\n").at(-1), h.disk.get(p).includes("\uFEFF")], ["alice", "Plan\n", false], p);
+});
+
+test("a maintainer's normalization reaches a note with a byte order mark like any other", async t => {
+  const h = createPageHost({ actor: "carol", files: { [path]: "\uFEFF---\norbit_author: alice\n---\nPlan\n" } });
+  t.after(() => h.extension.dispose());
+  const { totals } = await h.extension.normalizeAll({ dryRun: false });
+  assert.deepEqual([totals.written, totals.skipped, h.properties(path).Author, h.disk.get(path).includes("\uFEFF")], [1, 0, ["alice"], false]);
+});
+
 test("the creation wait ends with the path in a status issue and the note untouched", async t => {
   const h = await setup(t);
   h.extension.ready = false;

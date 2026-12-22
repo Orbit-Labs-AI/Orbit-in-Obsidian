@@ -55,7 +55,7 @@ const dateText = v => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISO
 const loginOf = v => (typeof v === "string" ? v.trim().replace(/^@/, "").toLowerCase() : "");
 const localDate = () => L.dates().todayIso();
 const foldPath = v => String(v ?? "").normalize("NFC").toLowerCase();
-const normLF = s => String(s ?? "").replace(/\r\n/g, "\n");
+const normLF = s => L.openNote().plain(s);
 const listOf = v => (Array.isArray(v) ? v : v === undefined || v === null || v === "" ? [] : [v]);
 const refused = (message, code) => require("../orbit-core/runtime/request-errors").requestRefusal(message, code);
 const peopleChange = (shown, chosen) => ({ add: chosen.filter(l => !shown.includes(l)), remove: shown.filter(l => !chosen.includes(l)) });
@@ -121,11 +121,9 @@ function contributedProperties(fm, actor, today, { people = true, path = "" } = 
 
 function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
   if (!end || !applied) return null;
-  const dropLen = nextChar === "\r" ? 2 : nextChar === "\n" ? 1 : 0;
-  if (plainProps(L.props().ordered(fm)) === plainProps(applied.wrote)) {
-    return applied.front ? { to: end, insert: applied.front } : { to: end + dropLen, insert: "" };
-  }
-  const { before, wrote } = applied;
+  const { before, wrote, front } = applied, bare = !front || front === "\uFEFF";
+  const asBefore = { to: end + (!bare ? 0 : nextChar === "\r" ? 2 : Number(nextChar === "\n")), insert: front };
+  if (plainProps(L.props().ordered(fm)) === plainProps(wrote)) return asBefore;
   const next = { ...fm };
   let touched = false;
   const hasActor = v => listOf(v).some(x => loginOf(x) === actor);
@@ -144,7 +142,7 @@ function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
     if (!has(before, k) && has(wrote, k) && has(next, k) && dateText(next[k]) === dateText(wrote[k])) { delete next[k]; touched = true; }
   }
   if (!touched) return null;
-  if (!Object.keys(next).length && !applied.front) return { to: end + dropLen, insert: "" };
+  if (!Object.keys(next).length && bare) return asBefore;
   return { patch: Object.fromEntries(["Author", "updated", "added", "Owner"].filter(k => has(fm, k) || has(next, k)).map(k => [k, has(next, k) ? next[k] : undefined])) };
 }
 
@@ -773,13 +771,13 @@ class IdentityExtension {
       if (!current()) return;
       const text = await this.vault.read(file);
       const ep = this.episodes.get(file);
-      const local = intent.path === p && intent.original !== undefined && (text === intent.original
+      const local = intent.path === p && intent.original !== undefined && (normLF(text) === normLF(intent.original)
         || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text)))));
       if (!local && !await untracked(adapter.getBasePath(), p)) return;
       if (intent.path && intent.path !== p && intent.original === undefined && !await untrackedSingle(adapter.getBasePath(), intent.path)) return;
       if (!current()) return;
       const written = await this.rewrite(file, (fm, data) => {
-        if (!current() || data !== text || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
+        if (!current() || normLF(data) !== normLF(text) || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
         if (managedKind(fm, p) || drawing(p, fm) || this.ws.personalPaths?.has(p)) return null;
         if (section !== "agent" && hasAttribution(fm)) return null;
         this.assertNoteEdit({ file, path: p, actor }, fm);
@@ -802,10 +800,10 @@ class IdentityExtension {
       if (accessBlocks(this.plugin.access?.can?.("create", p, { actor: intent.actor }))) return data;
       const date = localDate(), section = this.sectionOf(p);
       if (!section) return data;
-      const props = L.props();
-      if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
+      const props = L.props(), under = fields => `${props.serialize({ added: date, updated: date, ...fields })}${data.replace(/^\uFEFF/, "")}`;
+      if (section === "agent") { intent.injected = { agent: true }; return under({}); }
       intent.injected = props.pageProperties(intent.actor);
-      return `${props.serialize({ added: date, updated: date, ...intent.injected })}${data}`;
+      return under(intent.injected);
     } catch { return data; }
   }
   creationTarget(p, actor) {
@@ -981,7 +979,7 @@ class IdentityExtension {
       if (!next) return null;
       const patch = Object.fromEntries(["Author", "updated", "Owner"].filter(k => has(next, k) && JSON.stringify(next[k]) !== JSON.stringify(fm[k])).map(k => [k, next[k]]));
       const r = canonical(text, patch);
-      return r && { to: r.to, insert: r.insert, next: r.frontmatter, front: text.slice(0, end), before: fm };
+      return r && { to: r.to, insert: r.insert, next: r.frontmatter, front: text.slice(0, r.to), before: fm };
     };
     const record = step => { ep.applied = step.revert ? null : ep.applied ? { ...ep.applied, wrote: step.next } : { actor, front: step.front, before: step.before, wrote: step.next }; };
     if (cm) {
@@ -1223,7 +1221,7 @@ class IdentityExtension {
             let written = false;
             await this.vault.process(file, data => {
               const ag = this.planText(data, file.path, { final });
-              if (data !== text || ag.refused || !ag.changed) return data;
+              if (normLF(data) !== normLF(text) || ag.refused || !ag.changed) return data;
               written = true;
               return ag.text;
             });
