@@ -298,7 +298,7 @@ class DecisionRequests {
         ballots: tally.ballots.map(b => ({
           actor: b.actor, choices: b.choices, otherText: b.otherText,
           at: typeof b.at === "number" ? new Date(b.at).toISOString() : b.at || castAt(b.actor),
-          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}),
+          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}), ...(b.late ? { late: b.late } : {}),
         })),
         ...(Array.isArray(tally.void) ? { void: tally.void } : {}),
       },

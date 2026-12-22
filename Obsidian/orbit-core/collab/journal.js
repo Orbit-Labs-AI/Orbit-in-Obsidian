@@ -1531,7 +1531,8 @@ class Journal {
     const dl = bFloor ? voteInfo?.(Date.now()).deadline : "";
     if (bFloor && dl && Date.parse(bFloor) >= Date.parse(dl) - 1) bFloor = Date.parse(dl) - 2;
     const tbFloor = kind === "decision" && prev && (patch.status === "open" || C.DEFINITION.some(f => has(patch, f))) ? this._latestTiebreak(id) : "";
-    const at = C.stampAfter(notBefore, tbFloor, bFloor, after?.event.at || "");
+    const ballotTimes = kind === "decision" && prev ? T.timesBeforeEnd(patch, this.decisionBallots(id)) : C.NONE;
+    const at = C.stampAfter(notBefore, tbFloor, bFloor, ...ballotTimes, after?.event.at || "");
     let extFlag = null;
     if (kind === "ballot") {
       ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
