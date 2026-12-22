@@ -11,7 +11,7 @@ const NOTE = "notes/a.md", MINUTE = 60_000;
 const isRecord = path => path.startsWith("Collaboration/log/lifecycle/") && path.endsWith(".json");
 const files = { "README.md": "init\n", [NOTE]: "one\n", "notes/b.md": "other\n" };
 
-function lifecycleOf(device, { deletes = path => device.disk.outside.remove(path) } = {}) {
+function lifecycleOf(device, { deletes = path => device.disk.outside.remove(path), moves = null } = {}) {
   const sandbox = loader.createSandbox({ Notice: class {} }, { builtins: { fs: device.disk.fs }, globals: device.time.globals() });
   const layout = sandbox.source("orbit-core/collab/store-layout.js");
   layout.setStoreRoot("Collaboration");
@@ -22,7 +22,7 @@ function lifecycleOf(device, { deletes = path => device.disk.outside.remove(path
   const { engine } = device;
   const sync = { hold: (...args) => engine.hold(...args), releaseHold: id => engine.releaseHold(id), status: () => engine.status() };
   const app = printsAs({
-    vault: { adapter, configDir: ".obsidian", getAbstractFileByPath: fileAt, getFiles: () => device.paths().map(fileAt), cachedRead: file => adapter.read(file.path), on: listener, offref() {} },
+    vault: { adapter, configDir: ".obsidian", createFolder: path => adapter.mkdir(path), getAbstractFileByPath: fileAt, getFiles: () => device.paths().map(fileAt), cachedRead: file => adapter.read(file.path), rename: (file, to) => (moves || adapter.rename)(file.path, to), on: listener, offref() {} },
     metadataCache: { resolvedLinks: {}, getFileCache: () => ({ frontmatter: {} }) },
     workspace: { on: listener, offref() {}, trigger() {} },
     fileManager: { trashFile: async file => { await deletes(file.path); engine.touch(file.path); } },
@@ -126,9 +126,16 @@ test("an interrupted deletion that finds sync busy is tried again a minute later
   assert.equal(JSON.parse(bob.text(records()[0])).state, "applied");
 });
 
-test("a hold that a crash left without an operation to resume, as a restore leaves it, ends as soon as Orbit has started", async t => {
-  const { lab, clock, bob } = await vault(t);
-  await clock.until(bob.engine.hold("archiving, deleting or restoring documents", { operationId: "11111111-1111-4111-8111-111111111111" }));
+test("after a restore that was cut off sync waits until Orbit has started again, and no longer, because nothing is left to resume", async t => {
+  let stuck = false;
+  const { lab, clock, bob, service } = await vault(t, { moves: async (from, to) => { if (stuck) await new Promise(() => {}); bob.disk.outside.rename(from, to); } });
+  const { operation } = await clock.until(service.apply({ action: "archive", paths: [NOTE] }));
+  assert.equal(operation.state, "applied");
+  await bob.sync();
+  stuck = true;
+  void service.restore({ operation: operation.id });
+  while (!bob.status().holds.length) await clock.advance(10);
+  service.dispose();
   bob.write("notes/c.md", "mine\n");
   bob.restart();
   bob.start();

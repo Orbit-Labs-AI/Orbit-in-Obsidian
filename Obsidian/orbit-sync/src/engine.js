@@ -743,7 +743,6 @@ class SyncEngine {
         await this.guardRemote(repo, this.lastTips.remote);
         let { ahead, behind } = counts;
         if (behind) {
-          await this.checkPause();
           this.working();
           try { await this.step("integrate", () => this.integrate(repo, ahead)); }
           catch (err) {
