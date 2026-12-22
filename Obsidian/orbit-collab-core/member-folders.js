@@ -10,6 +10,7 @@ const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
 const { readDocument } = require("../orbit-core/collab/document-store");
+const { saveOpenNote, shownText } = require("../orbit-core/storage/open-editor");
 const { serialize, pageProperties } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
@@ -240,12 +241,12 @@ class MemberFolders {
       const f = x.file;
       try { this.guard(a, f.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
       let raw = nTxt(await v.read(f));
-      if (nTxt(x.editor.getValue()) !== raw && typeof x.save === "function") { await x.save(); sv = true; raw = nTxt(await v.read(f)); }
-      if (nTxt(x.editor.getValue()) !== raw) die(E.unsaved());
+      if (nTxt(shownText(x)) !== raw && await saveOpenNote(this.app, f) === "saved") { sv = true; raw = nTxt(await v.read(f)); }
+      if (nTxt(shownText(x)) !== raw) die(E.unsaved());
       sn.set(f, raw);
     }
     if (sv) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
-    return () => { for (const x of eds()) if (sn.has(x.file) && nTxt(x.editor.getValue()) !== sn.get(x.file)) die(E.unsaved()); };
+    return () => { for (const x of eds()) if (sn.has(x.file) && nTxt(shownText(x)) !== sn.get(x.file)) die(E.unsaved()); };
   }
   async renameStatic(a, fr, to, m, k) {
     if (a !== m.login) die(t("Only the member can rename their managed folders after an alias change."));
