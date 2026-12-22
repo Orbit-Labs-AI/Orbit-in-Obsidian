@@ -1,4 +1,10 @@
 {
+  "event-without-sender": {
+    "orbit-identity/src/plugin.js": [
+      "waits for orbit-split-explorer:changed",
+      "waits for orbit-split-explorer:loaded"
+    ]
+  },
   "hand-made-button": {
     "orbit-identity/src/plugin.js": [
       "role=\"button\""
@@ -9,9 +15,22 @@
       "refuses a symlinked vault"
     ]
   },
+  "module-size": {
+    "orbit-identity/src/plugin.js": [
+      "more than 1000 lines"
+    ]
+  },
   "onload-await-before-registration": {
     "orbit-identity/src/plugin.js": [
       "OrbitIdentityPlugin.onload: await this.loadData"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-identity/src/guide.js": [
+      "reads configSync of orbit-sync"
+    ],
+    "orbit-identity/src/tour.js": [
+      "reads ribbon of [id]"
     ]
   },
   "private-control-style": {
@@ -33,6 +52,11 @@
     ],
     "orbit-identity/test/startup.test.cjs": [
       "app app"
+    ]
+  },
+  "unbound-name": {
+    "orbit-identity/src/dialogs.js": [
+      "uses refuse"
     ]
   }
 }

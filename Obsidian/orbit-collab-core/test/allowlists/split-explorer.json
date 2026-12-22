@@ -10,6 +10,12 @@
       "orbit-ui-chip"
     ]
   },
+  "plugin-private-read": {
+    "split-explorer/src/collab/policy.js": [
+      "reads getActor of orbit-identity",
+      "reads settings of orbit-identity"
+    ]
+  },
   "stand-in-printing": {
     "split-explorer/test/explorer-core.test.mjs": [
       "app app",
