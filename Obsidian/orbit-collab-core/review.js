@@ -1,7 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { TFile, parseYaml, Notice } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../orbit-core/storage/open-editor");
+const { saveOpenNote, OPEN_NOTE_CHANGED, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
 const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
@@ -18,8 +18,7 @@ const {
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
-const normText = s => String(s ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-const digest = s => createHash("sha256").update(normText(s)).digest("hex");
+const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { startedAt, homePage, namedPage } = require("./review-pages");
 const notReady = () => Object.assign(new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
@@ -137,12 +136,9 @@ class ReviewService {
   isAdmin(actor) { return Boolean(actor && (this.plugin.isAdmin?.(actor) || this.plugin.api?.isAdmin?.(actor))); }
 
   async settleEditors(file, diskText = null) {
-    const base = diskText === null ? await this.app.vault.read(file) : diskText, expected = digest(base);
-    for (const leaf of this.app.workspace?.getLeavesOfType?.("markdown") || []) {
-      const v = leaf?.view;
-      if (v?.file?.path === file.path && typeof v.editor?.getValue === "function" && digest(v.editor.getValue()) !== expected) {
-        throw new Error(t("The source editor has unsaved or newer text. Save it and refresh before a board/API edit."));
-      }
+    const base = diskText === null ? await this.app.vault.read(file) : diskText;
+    if (hasUnsavedText(this.app.workspace?.getLeavesOfType?.("markdown") || [], file, base)) {
+      throw new Error(t("The source editor has unsaved or newer text. Save it and refresh before a board/API edit."));
     }
     return base;
   }

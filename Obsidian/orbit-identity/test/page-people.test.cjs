@@ -105,6 +105,18 @@ test("the owner of a page hands it over where the rules let the owner edit, and 
   assert.equal(successor.properties(PLAN).Owner, "dave");
 });
 
+test("an author can be added in Reading view after a pull updates only the visible text", async () => {
+  const host = await open(), view = pane(host), old = view.text;
+  view.getMode = () => "preview";
+  view.editor.getValue = () => old;
+  host.disk.set(PLAN, old + "New paragraph.\n");
+  view.reload();
+  await host.request("document.author", { path: PLAN, member: "bob" });
+  assert.deepEqual(host.properties(PLAN).Author, ["alice", "bob"]);
+  assert.match(host.disk.get(PLAN), /New paragraph/);
+  assert.equal(view.saves, 0);
+});
+
 test("choosing people never brings an old text back: a pane that still shows the text from before a pull is not saved, and the choice is refused", async () => {
   for (const field of [0, 1]) {
     const host = await open(), view = pane(host), pulled = `${plan({ Author: ["alice", "dave"], Reviewer: ["bob", "dave"] })}New paragraph.\n`;
