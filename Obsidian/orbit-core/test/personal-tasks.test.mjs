@@ -77,6 +77,15 @@ describe("member task documents", () => {
     }
   });
 
+  it("a fence on a list marker ends with its item without adding an orphan closer for older readers", () => {
+    for (const text of ["- ```sh\n  run", "1. ~~~sh\n   run", "> - ~~~\n>   run"]) {
+      const raw = tasks.appendTask(documentWith(1), task(2), text);
+      assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(t => t.description), [text, "Notes for task 1\nline two"]);
+      const edited = tasks.updatePersonalTask(raw, id(1), { description: text });
+      assert.deepEqual(tasks.parsePersonalTasks(edited).tasks.map(t => t.description), [text, text]);
+    }
+  });
+
   it("the end of a quote, list or unambiguous task body bounds a manually opened fence without changing that task", () => {
     for (const text of ["> ```js\n> body\n\nAfter", "1. ~~~\n   body\n\nAfter", "- step\n  ```\n  body", "```sh\nrun"]) {
       const raw = documentWith(2).replace("Notes for task 2\nline two", text);

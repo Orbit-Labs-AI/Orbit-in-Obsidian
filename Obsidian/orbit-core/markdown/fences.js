@@ -92,7 +92,7 @@ function blockTracker() {
     if (!code) return { scope, content: rest };
     open = {
       ...code, kind: "code", marker: code.char.repeat(code.length), info: code.info.trim(),
-      scope: scope.slice(), indent: indentOf(rest),
+      scope: scope.slice(), indent: indentOf(rest), itemStart: scope.slice(count).some(level => level !== ">"),
     };
     return { code: { open, fenceOpen: true, fenceClose: false } };
   };

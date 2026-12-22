@@ -20,7 +20,7 @@ function closeCodeFence(text, eol) {
   const track = require("../markdown/fences").fenceTracker();
   let open;
   for (const line of text.split(/\r?\n/)) open = track(line)?.open;
-  if (!open) return text;
+  if (!open || open.itemStart) return text;
   const prefix = open.scope.map(level => level === ">" ? "> " : " ".repeat(level)).join("");
   return text + (text.endsWith("\n") ? "" : eol) + prefix + open.marker;
 }
