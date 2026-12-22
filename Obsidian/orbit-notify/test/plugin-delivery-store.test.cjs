@@ -1,292 +1,221 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
-const { DeliveryStore, deliveryFolder, DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE, UNREADABLE_STATE } = require("../src/delivery-store");
-const { NotificationDelivery, initialState, validateState, migrateState } = require("../../orbit-collab-core/notifications");
+const { notifyHost, captureDelivery } = require("./helpers/notify.cjs");
 
-const SHA = "a".repeat(40), OTHER_SHA = "b".repeat(40), ROW = "c".repeat(64);
+const PLUGIN = ".obsidian/plugins/orbit-notify", DATA = PLUGIN + "/data.json", FOLDER = PLUGIN + "/delivery/device-1";
+const STATE = FOLDER + "/state.json", CURSORS = FOLDER + "/cursors.json";
+const SHA = "a".repeat(40), OTHER_SHA = "b".repeat(40), ROW = "c".repeat(64), MENTION = "d".repeat(64);
 const INSTALLED_KEYS = ["actors", "enabled", "foldMinutes", "kinds", "previews", "schema", "threadFoldMinutes"];
 
-function bucket(extra = {}) {
-  return { receipts: { [ROW]: { status: "submitted", at: 1, until: 0 } }, folds: {}, cursor: { head: SHA, at: 5 }, inbox: [], rebaseline: false, feed: 2, recent: [], ...extra };
-}
-function installedData(actors = { bob: bucket() }) {
-  const state = initialState();
-  return { ...state, kinds: { mention: true, comment: true, edit: true, decision: true, review: true, agent: true }, actors };
-}
-function countingFiles() {
-  const calls = [];
-  const files = {};
-  for (const name of ["readFile", "writeFile", "rename", "mkdir", "rm"]) files[name] = async (...args) => { calls.push([name, path.basename(String(args[0]))]); return fs.promises[name](...args); };
-  return { files, calls, writes: () => calls.filter(([name]) => name === "writeFile").map(([, file]) => file) };
-}
-function fixture({ data = installedData(), files } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-notify-delivery-"));
-  const folder = path.join(root, "delivery", "device-1");
-  const disk = { data: data === undefined ? null : JSON.parse(JSON.stringify(data)), dataWrites: 0, failData: false };
-  const counting = files || countingFiles();
-  const make = () => new DeliveryStore({ folder, files: counting.files, initial: initialState,
-    readData: async () => (disk.data ? JSON.parse(JSON.stringify(disk.data)) : null),
-    writeData: async value => { if (disk.failData) throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); disk.dataWrites++; counting.calls.push(["writeData", "data.json"]); disk.data = JSON.parse(JSON.stringify(value)); } });
-  const read = name => JSON.parse(fs.readFileSync(path.join(folder, name), "utf8"));
-  const cleanup = () => fs.rmSync(root, { recursive: true, force: true });
-  return { root, folder, disk, counting, make, read, cleanup };
-}
-async function persist(store, state) {
-  const delivery = new NotificationDelivery({ state, save: value => store.save(value), notify: () => ({ ok: true }), current: () => true });
-  return delivery;
-}
+const bucket = (extra = {}) => ({ receipts: { [ROW]: { status: "submitted", at: 1, until: 0 } }, folds: {}, cursor: { head: SHA, at: 5 }, inbox: [], rebaseline: false, feed: 2, recent: [], ...extra });
+const installedData = (actors = { bob: bucket() }) => ({ schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: { mention: true, comment: true, edit: true, decision: true, review: true, agent: true }, actors });
 
-test("the first start after the update moves the delivery state out of data.json once: the device files first, then data.json keeps only the team preferences", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), state = await store.load();
-    assert.deepEqual(state.actors.bob.cursor, { head: SHA, at: 5 });
-    assert.equal(f.counting.writes().length, 0, "loading writes nothing");
-    const delivery = await persist(store, state);
-    await delivery.settings({ foldMinutes: 30 });
-    const order = f.counting.calls.filter(([name]) => name === "rename" || name === "writeData").map(([, file]) => file);
-    assert.deepEqual(order, [`${DELIVERY_STATE_FILE}.tmp`, "data.json"], "the device file is in place before data.json loses its actors");
-    assert.deepEqual(Object.keys(f.disk.data).sort(), INSTALLED_KEYS);
-    assert.deepEqual(f.disk.data.actors, {});
-    const file = f.read(DELIVERY_STATE_FILE);
-    assert.equal(file.actors.bob.receipts[ROW].status, "submitted");
-    assert.deepEqual(file.cursors.bob, { head: SHA, at: 5 });
-    assert.equal(typeof file.moved, "string");
-    const again = await f.make().load();
-    assert.deepEqual(again.actors.bob.receipts, state.actors.bob.receipts);
-    assert.deepEqual(again.actors.bob.cursor, { head: SHA, at: 5 });
-  } finally { f.cleanup(); }
-});
-
-test("what data.json keeps after the move is a state the installed build reads: its seven keys and no actors", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    await delivery.settings({ previews: true });
-    assert.deepEqual(Object.keys(f.disk.data).sort(), INSTALLED_KEYS);
-    assert.doesNotThrow(() => validateState({ ...f.disk.data, kinds: { ...f.disk.data.kinds, task: true } }));
-    assert.doesNotThrow(() => migrateState(f.disk.data));
-    assert.equal(f.disk.data.previews, true);
-  } finally { f.cleanup(); }
-});
-
-test("the device remembers a row's component IDs without changing the inbox format read by older builds", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    const id = "1".repeat(64), parts = [id, "2".repeat(64)], mentionChange = "3".repeat(64);
-    await delivery.ingest("bob", { rows: [{ id, kind: "mention", reason: "mention", parts, mentionChange }] });
-    const stored = f.read(DELIVERY_STATE_FILE).actors.bob.inbox[0];
-    assert.ok(!("parts" in stored) && !("mentionChange" in stored));
-    const again = (await f.make().load()).actors.bob.inbox[0];
-    assert.deepEqual(again.parts, parts);
-    assert.equal(again.mentionChange, mentionChange);
-    const editHeads = { [parts[1]]: "a".repeat(40) };
-    await delivery.ingest("bob", { rows: [{ id: parts[1], kind: "edit", reason: "edited-your-page", editHeads }] });
-    assert.ok(!f.read(DELIVERY_STATE_FILE).actors.bob.inbox.some(r => r.editHeads));
-    assert.deepEqual((await f.make().load()).actors.bob.inbox.find(r => r.kind === "edit").editHeads, editHeads);
-    let legacy;
-    const fallback = new DeliveryStore({ writeData: async data => { legacy = data; } });
-    await fallback.save(delivery.state);
-    assert.deepEqual(legacy.actors.bob.inbox.find(r => r.id === id), stored);
-    assert.ok(!legacy.actors.bob.inbox.some(r => r.editHeads));
-  } finally { f.cleanup(); }
-});
-
-test("a change of the cursor alone writes only the small cursors file, never data.json and never the large state file", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    await delivery.settings({ foldMinutes: 30 });
-    const before = f.counting.writes().length, dataWrites = f.disk.dataWrites;
-    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
-    assert.deepEqual(f.counting.writes().slice(before), [`${DELIVERY_CURSORS_FILE}.tmp`]);
-    assert.equal(f.disk.dataWrites, dataWrites);
-    const loaded = await f.make().load();
-    assert.deepEqual(loaded.actors.bob.cursor, { head: OTHER_SHA, at: 9 });
-  } finally { f.cleanup(); }
-});
-
-test("a change of the team preferences writes data.json and leaves the device files alone", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    await delivery.settings({ foldMinutes: 30 });
-    const before = f.counting.writes().length;
-    await delivery.settings({ foldMinutes: 45 });
-    assert.equal(f.counting.writes().length, before);
-    assert.equal(f.disk.data.foldMinutes, 45);
-  } finally { f.cleanup(); }
-});
-
-test("a move that wrote the device files but not data.json reads the device files and empties data.json's actors at the next save", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    f.disk.failData = true;
-    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
-    assert.equal(Object.keys(f.disk.data.actors).length, 1, "the failed strip keeps data.json as it was");
-    f.disk.failData = false;
-    const next = f.make(), state = await next.load();
-    assert.deepEqual(state.actors.bob.cursor, { head: OTHER_SHA, at: 9 }, "the device files win over the older copy in data.json");
-    const resumed = await persist(next, state);
-    await resumed.ingest("bob", { cursor: { head: SHA, at: 11 } });
-    assert.deepEqual(f.disk.data.actors, {});
-  } finally { f.cleanup(); }
-});
-
-test("actors that an older build wrote into data.json after the move are newer: they move again and win", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    await delivery.settings({ foldMinutes: 30 });
-    const written = bucket({ cursor: { head: OTHER_SHA, at: 77 }, receipts: {} });
-    f.disk.data = installedData({ bob: written });
-    const next = f.make(), state = await next.load();
-    assert.deepEqual(state.actors.bob.cursor, { head: OTHER_SHA, at: 77 });
-    assert.deepEqual(state.actors.bob.receipts, {});
-    await (await persist(next, state)).settings({ foldMinutes: 30 });
-    assert.deepEqual(f.disk.data.actors, {});
-    assert.deepEqual(f.read(DELIVERY_STATE_FILE).cursors.bob, { head: OTHER_SHA, at: 77 });
-  } finally { f.cleanup(); }
-});
-
-for (const name of [DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE]) {
-  test(`a locked ${name} is retried and can never replace this device's inbox through data.json`, async t => {
-    const { createClock } = await import("../../orbit-testkit/clock.mjs");
-    const { UNREADABLE_RETRY_MS } = require("../../orbit-core/runtime/plugin-data");
-    const f = fixture();
-    t.after(f.cleanup);
-    const old = f.make(), delivery = await persist(old, await old.load());
-    await delivery.ingest("bob", { rows: [{ id: "d".repeat(64), kind: "mention", reason: "mention" }] });
-    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
-    const before = f.counting.writes().length, writes = f.disk.dataWrites;
-    const clock = createClock(), { readFile } = f.counting.files;
-    clock.install(t);
-    let blocked = 1, reads = 0;
-    f.counting.files.readFile = async (file, encoding) => {
-      if (path.basename(file) === name && ++reads <= blocked) throw Object.assign(new Error("locked"), { code: "EBUSY" });
-      return readFile(file, encoding);
-    };
-    const check = state => {
-      assert.equal(state.actors.bob?.cursor?.head, OTHER_SHA);
-      assert.equal(state.actors.bob.inbox[0].id, "d".repeat(64));
-      assert.equal(state.actors.bob.receipts[ROW].status, "submitted");
-    };
-    const start = f.make().load();
-    await clock.advance(UNREADABLE_RETRY_MS - 1);
-    assert.equal(reads, 1);
-    await clock.advance(1);
-    check(await start);
-    assert.equal(reads, 2);
-    blocked = Infinity;
-    const locked = f.make(), refused = locked.load().catch(error => error);
-    await clock.advance(UNREADABLE_RETRY_MS);
-    const error = await refused;
-    assert.equal(error.code, UNREADABLE_STATE);
-    assert.equal(error.file, path.join(f.folder, name));
-    assert.equal(error.cause.code, "EBUSY");
-    await assert.rejects(locked.save(installedData({ bob: bucket({ inbox: [] }) })), { code: UNREADABLE_STATE });
-    assert.equal(f.counting.writes().length, before);
-    assert.equal(f.disk.dataWrites, writes);
-    assert.deepEqual(f.disk.data.actors, {});
-    blocked = 0;
-    check(await f.make().load());
+function installed(t, { data = installedData() } = {}) {
+  const env = notifyHost(t, { files: data ? { [DATA]: JSON.stringify(data) } : {} }), { host, app, clock, source } = env, { disk } = host;
+  const { DeliveryStore, deliveryFolder, ...names } = source("orbit-notify/src/delivery-store.js"), model = source("orbit-collab-core/notifications.js");
+  const { readPluginData, savePluginData, UNREADABLE_RETRY_MS } = source("orbit-core/runtime/plugin-data.js");
+  const plugin = new host.obsidian.Plugin(app, { id: "orbit-notify", dir: PLUGIN });
+  const open = options => new DeliveryStore({
+    folder: deliveryFolder({ basePath: disk.base, pluginDir: PLUGIN, device: "device-1" }), initial: model.initialState,
+    async readData() { const { state, data: read } = await readPluginData(plugin); return state === "unreadable" ? undefined : read; },
+    writeData: value => savePluginData(plugin, value), ...options,
   });
+  const deliver = (store, state) => captureDelivery(t, env, { state, save: value => store.save(value), current: () => true }).delivery;
+  return {
+    ...model, ...names, DeliveryStore, deliveryFolder, UNREADABLE_RETRY_MS, clock, disk, open, deliver,
+    async start(options) { const store = open(options); return deliver(store, await store.load()); },
+    read: path => JSON.parse(disk.text(path)),
+    written: (since = 0) => disk.log.slice(since).filter(entry => entry.op === "writeFile").map(entry => entry.path),
+    kept: async () => (await open().load()).actors.bob,
+  };
 }
 
-test("an unreadable state file fails closed: loading refuses, and nothing is written over it or over data.json", async () => {
-  const f = fixture();
-  try {
-    fs.mkdirSync(f.folder, { recursive: true });
-    fs.writeFileSync(path.join(f.folder, DELIVERY_STATE_FILE), "{ not json", "utf8");
-    const store = f.make();
-    await assert.rejects(store.load(), error => error.code === UNREADABLE_STATE);
-    assert.equal(fs.readFileSync(path.join(f.folder, DELIVERY_STATE_FILE), "utf8"), "{ not json");
-    assert.equal(f.disk.dataWrites, 0);
-  } finally { f.cleanup(); }
+test("the first start after the update moves the delivery state out of data.json once: the device files first, then data.json keeps only the team preferences", async t => {
+  const device = installed(t), { disk } = device, store = device.open(), state = await store.load();
+  assert.deepEqual(state.actors.bob.cursor, { head: SHA, at: 5 });
+  assert.deepEqual(disk.log.filter(entry => entry.write), [], "loading writes nothing");
+  await device.deliver(store, state).settings({ foldMinutes: 30 });
+  const order = disk.log.filter(({ op, path }) => op === "rename" || (op === "writeFile" && path === DATA)).map(entry => entry.to ?? entry.path);
+  assert.deepEqual(order, [STATE, DATA], "the device file is in place before data.json loses its actors");
+  assert.deepEqual(Object.keys(device.read(DATA)).sort(), INSTALLED_KEYS);
+  assert.deepEqual(device.read(DATA).actors, {});
+  const file = device.read(STATE);
+  assert.equal(file.actors.bob.receipts[ROW].status, "submitted");
+  assert.deepEqual(file.cursors.bob, { head: SHA, at: 5 });
+  assert.equal(typeof file.moved, "string");
+  const again = await device.kept();
+  assert.deepEqual(again.receipts, state.actors.bob.receipts);
+  assert.deepEqual(again.cursor, { head: SHA, at: 5 });
 });
 
-test("a device file is on the disk before it takes the place of the last one, so a power cut leaves the old state or the new one", async () => {
-  const counting = countingFiles(), asked = [];
-  const { writeFile, rename } = counting.files;
-  counting.files.writeFile = async (target, text, options) => { asked.push(["write", path.basename(target), options?.flush === true]); return writeFile(target, text, options); };
-  counting.files.rename = async (from, to) => { asked.push(["rename", path.basename(to)]); return rename(from, to); };
-  const f = fixture({ files: counting });
-  try {
-    const delivery = await persist(f.make(), await f.make().load());
-    await delivery.settings({ foldMinutes: 30 });
-    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
-    assert.deepEqual(asked, [DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE].flatMap(name => [["write", `${name}.tmp`, true], ["rename", name]]));
-  } finally { f.cleanup(); }
+test("what data.json keeps after the move is a state the installed build reads: its seven keys and no actors", async t => {
+  const device = installed(t);
+  await (await device.start()).settings({ previews: true });
+  const kept = device.read(DATA);
+  assert.deepEqual(Object.keys(kept).sort(), INSTALLED_KEYS);
+  assert.doesNotThrow(() => device.validateState({ ...kept, kinds: { ...kept.kinds, task: true } }));
+  assert.doesNotThrow(() => device.migrateState(kept));
+  assert.equal(kept.previews, true);
 });
 
-test("a cursors file from before the state was lost does not take back the cursor of the state that was rebuilt", async () => {
-  const f = fixture({ data: null });
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    await delivery.settings({ foldMinutes: 30 });
-    for (let turn = 0; turn < 5; turn += 1) await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 20 + turn } });
-    fs.writeFileSync(path.join(f.folder, DELIVERY_STATE_FILE), "");
-    const next = f.make(), empty = [];
-    next.onEmptyState = file => empty.push(file);
-    const rebuilt = await persist(next, await next.load());
-    assert.deepEqual(empty, [DELIVERY_STATE_FILE]);
-    await rebuilt.ingest("bob", { rows: [{ id: "d".repeat(64), group: "g", kind: "edit", reason: "edited", at: 10, count: 1 }], quiet: true, cursor: { head: SHA, at: 40 } });
-    assert.deepEqual((await f.make().load()).actors.bob.cursor, { head: SHA, at: 40 });
-  } finally { f.cleanup(); }
+test("the device remembers a row's component IDs without changing the inbox format read by older builds", async t => {
+  const device = installed(t), delivery = await device.start();
+  const id = "1".repeat(64), parts = [id, "2".repeat(64)], mentionChange = "3".repeat(64);
+  await delivery.ingest("bob", { rows: [{ id, kind: "mention", reason: "mention", parts, mentionChange }] });
+  const [stored] = device.read(STATE).actors.bob.inbox;
+  assert.ok(!("parts" in stored) && !("mentionChange" in stored));
+  const [again] = (await device.kept()).inbox;
+  assert.deepEqual(again.parts, parts);
+  assert.equal(again.mentionChange, mentionChange);
+  const editHeads = { [parts[1]]: SHA };
+  await delivery.ingest("bob", { rows: [{ id: parts[1], kind: "edit", reason: "edited-your-page", editHeads }] });
+  assert.ok(!device.read(STATE).actors.bob.inbox.some(row => row.editHeads));
+  assert.deepEqual((await device.kept()).inbox.find(row => row.kind === "edit").editHeads, editHeads);
+  let legacy;
+  await new device.DeliveryStore({ writeData: async data => { legacy = data; } }).save(delivery.state);
+  assert.deepEqual(legacy.actors.bob.inbox.find(row => row.id === id), stored);
+  assert.ok(!legacy.actors.bob.inbox.some(row => row.editHeads));
 });
 
-test("a failed write of the device state rejects the save, keeps data.json as it is, and the next save writes again", async () => {
-  const counting = countingFiles();
-  let fail = true;
-  const rename = counting.files.rename;
-  counting.files.rename = async (...args) => { if (fail) throw Object.assign(new Error("busy"), { code: "EBUSY" }); return rename(...args); };
-  const f = fixture({ files: counting });
-  try {
-    const store = f.make(), state = await store.load();
-    await assert.rejects(store.save(validateState(state)), /busy/);
-    assert.equal(Object.keys(f.disk.data.actors).length, 1);
-    assert.equal(fs.existsSync(path.join(f.folder, `${DELIVERY_STATE_FILE}.tmp`)), false, "the temporary file is removed");
-    fail = false;
-    await store.save(validateState(state));
-    assert.deepEqual(f.read(DELIVERY_STATE_FILE).cursors.bob, { head: SHA, at: 5 });
-    assert.deepEqual(f.disk.data.actors, {});
-  } finally { f.cleanup(); }
+test("a change of the cursor alone writes only the small cursors file, never data.json and never the large state file", async t => {
+  const device = installed(t), delivery = await device.start();
+  await delivery.settings({ foldMinutes: 30 });
+  const before = device.disk.log.length;
+  await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+  assert.deepEqual(device.written(before), [CURSORS + ".tmp"]);
+  assert.deepEqual((await device.kept()).cursor, { head: OTHER_SHA, at: 9 });
 });
 
-test("a cursors file older than the state file is ignored; a newer one gives the cursor", async () => {
-  const f = fixture();
-  try {
-    const store = f.make(), delivery = await persist(store, await store.load());
-    await delivery.settings({ foldMinutes: 30 });
-    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
-    assert.deepEqual((await f.make().load()).actors.bob.cursor, { head: OTHER_SHA, at: 9 }, "the newer cursors file gives the cursor");
-    await delivery.ingest("bob", { rows: [{ id: "d".repeat(64), group: "g", kind: "edit", reason: "edited", at: 10, count: 1 }], quiet: true, cursor: { head: SHA, at: 12 } });
-    const stateFile = f.read(DELIVERY_STATE_FILE), cursorsFile = f.read(DELIVERY_CURSORS_FILE);
-    assert.ok(stateFile.seq > cursorsFile.seq);
-    assert.deepEqual((await f.make().load()).actors.bob.cursor, { head: SHA, at: 12 }, "the older cursors file is ignored");
-  } finally { f.cleanup(); }
+test("a change of the team preferences writes data.json and leaves the device files alone", async t => {
+  const device = installed(t), delivery = await device.start();
+  await delivery.settings({ foldMinutes: 30 });
+  const before = device.disk.log.length;
+  await delivery.settings({ foldMinutes: 45 });
+  assert.deepEqual(device.written(before), [DATA]);
+  assert.equal(device.read(DATA).foldMinutes, 45);
 });
 
-test("a device that keeps receipts in data.json refuses to start over an unreadable file", async () => {
-  const store = new DeliveryStore({ readData: async () => undefined, initial: initialState });
-  await assert.rejects(store.load(), /Preserve data.json/);
+test("a move that wrote the device files but not data.json reads the device files and empties data.json's actors at the next save", async t => {
+  const device = installed(t), failed = [];
+  const delivery = await device.start({ onStripFailed: error => failed.push(error.code) });
+  device.disk.faults.fail("writeFile", { path: DATA, code: "ENOSPC" });
+  await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+  assert.deepEqual(failed, ["ORBIT_SETTINGS_NOT_SAVED"]);
+  assert.deepEqual(Object.keys(device.read(DATA).actors), ["bob"], "the failed strip keeps data.json as it was");
+  const next = device.open(), state = await next.load();
+  assert.deepEqual(state.actors.bob.cursor, { head: OTHER_SHA, at: 9 }, "the device files win over the older copy in data.json");
+  await device.deliver(next, state).ingest("bob", { cursor: { head: SHA, at: 11 } });
+  assert.deepEqual(device.read(DATA).actors, {});
 });
 
-test("a device without a vault folder keeps the whole state in data.json, as the installed build does", async () => {
-  const writes = [];
-  const store = new DeliveryStore({ folder: deliveryFolder({ basePath: "", pluginDir: ".obsidian/plugins/orbit-notify", device: "device-1" }), initial: initialState,
-    readData: async () => installedData(), writeData: async value => { writes.push(value); } });
-  const state = await store.load();
-  await store.save(validateState(state));
-  assert.equal(writes.length, 1);
-  assert.equal(Object.keys(writes[0].actors).length, 1);
+test("actors that an older build wrote into data.json after the move are newer: they move again and win", async t => {
+  const device = installed(t);
+  await (await device.start()).settings({ foldMinutes: 30 });
+  device.disk.outside.write(DATA, JSON.stringify(installedData({ bob: bucket({ cursor: { head: OTHER_SHA, at: 77 }, receipts: {} }) })));
+  const next = device.open(), state = await next.load();
+  assert.deepEqual(state.actors.bob.cursor, { head: OTHER_SHA, at: 77 });
+  assert.deepEqual(state.actors.bob.receipts, {});
+  await device.deliver(next, state).settings({ foldMinutes: 30 });
+  assert.deepEqual(device.read(DATA).actors, {});
+  assert.deepEqual(device.read(STATE).cursors.bob, { head: OTHER_SHA, at: 77 });
 });
 
-test("the delivery folder is per device under the plugin's folder, and refuses a device name that could leave it", () => {
-  assert.equal(deliveryFolder({ basePath: "/vault", pluginDir: ".obsidian/plugins/orbit-notify", device: "abc-123" }), path.join("/vault", ".obsidian", "plugins", "orbit-notify", "delivery", "abc-123"));
-  assert.equal(deliveryFolder({ basePath: "/vault", pluginDir: ".obsidian/plugins/orbit-notify", device: "../x" }), "");
-  assert.equal(deliveryFolder({ basePath: "/vault", pluginDir: ".obsidian/plugins/orbit-notify", device: "" }), "");
+for (const file of [STATE, CURSORS]) test("a locked " + file.split("/").at(-1) + " is retried and can never replace this device's inbox through data.json", async t => {
+  const device = installed(t), { disk, clock, UNREADABLE_RETRY_MS, UNREADABLE_STATE } = device, delivery = await device.start();
+  await delivery.ingest("bob", { rows: [{ id: MENTION, kind: "mention", reason: "mention" }] });
+  await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+  const before = disk.log.length, reads = () => disk.log.slice(before).filter(entry => entry.op === "readFile" && entry.path === file).length;
+  const check = ({ cursor, inbox, receipts }) => assert.deepEqual([cursor.head, inbox[0].id, receipts[ROW].status], [OTHER_SHA, MENTION, "submitted"]);
+  disk.faults.fail("readFile", { path: file, code: "EBUSY" });
+  const start = device.kept();
+  await clock.advance(UNREADABLE_RETRY_MS - 1);
+  assert.equal(reads(), 1);
+  await clock.advance(1);
+  check(await start);
+  assert.equal(reads(), 2);
+  disk.faults.fail("readFile", { path: file, code: "EBUSY", times: Infinity });
+  const locked = device.open();
+  await assert.rejects(clock.until(locked.load()), error => {
+    assert.deepEqual([error.code, error.file, error.cause.code], [UNREADABLE_STATE, disk.at(file), "EBUSY"]);
+    return true;
+  });
+  await assert.rejects(locked.save(installedData({ bob: bucket({ inbox: [] }) })), { code: UNREADABLE_STATE });
+  assert.deepEqual(disk.log.slice(before).filter(entry => entry.write), []);
+  assert.deepEqual(device.read(DATA).actors, {});
+  disk.faults.clear();
+  check(await device.kept());
+});
+
+test("an unreadable state file fails closed: loading refuses, and nothing is written over it or over data.json", async t => {
+  const device = installed(t), { disk, clock } = device;
+  disk.outside.write(STATE, "{ not json");
+  await assert.rejects(clock.until(device.open().load()), { code: device.UNREADABLE_STATE });
+  assert.equal(disk.text(STATE), "{ not json");
+  assert.deepEqual(disk.log.filter(entry => entry.write), []);
+});
+
+test("a device file is on the disk before it takes the place of the last one, so a power cut leaves the old state or the new one", async t => {
+  const device = installed(t), { promises } = device.disk.fs, asked = [];
+  const files = { ...promises,
+    writeFile(target, text, options) { asked.push(["write", target, options?.flush === true]); return promises.writeFile(target, text, options); },
+    rename(from, to) { asked.push(["rename", to]); return promises.rename(from, to); } };
+  const delivery = await device.start({ files });
+  await delivery.settings({ foldMinutes: 30 });
+  await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+  assert.deepEqual(asked, [STATE, CURSORS].map(file => device.disk.at(file)).flatMap(file => [["write", file + ".tmp", true], ["rename", file]]));
+});
+
+test("a cursors file from before the state was lost does not take back the cursor of the state that was rebuilt", async t => {
+  const device = installed(t, { data: null }), delivery = await device.start(), empty = [];
+  await delivery.settings({ foldMinutes: 30 });
+  for (let turn = 0; turn < 5; turn += 1) await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 20 + turn } });
+  device.disk.outside.write(STATE, "");
+  const rebuilt = await device.start({ onEmptyState: file => empty.push(file) });
+  assert.deepEqual(empty, ["state.json"]);
+  await rebuilt.ingest("bob", { rows: [{ id: MENTION, group: "g", kind: "edit", reason: "edited", at: 10, count: 1 }], quiet: true, cursor: { head: SHA, at: 40 } });
+  assert.deepEqual((await device.kept()).cursor, { head: SHA, at: 40 });
+});
+
+test("a failed write of the device state rejects the save, keeps data.json as it is, and the next save writes again", async t => {
+  const device = installed(t), { disk, clock } = device, store = device.open(), state = device.validateState(await store.load());
+  disk.faults.fail("rename", { path: STATE, code: "EBUSY", times: Infinity });
+  await assert.rejects(clock.until(store.save(state)), { code: "EBUSY" });
+  assert.deepEqual(Object.keys(device.read(DATA).actors), ["bob"]);
+  assert.equal(disk.exists(STATE + ".tmp"), false, "the temporary file is removed");
+  disk.faults.clear();
+  await store.save(state);
+  assert.deepEqual(device.read(STATE).cursors.bob, { head: SHA, at: 5 });
+  assert.deepEqual(device.read(DATA).actors, {});
+});
+
+test("a cursors file older than the state file is ignored; a newer one gives the cursor", async t => {
+  const device = installed(t), delivery = await device.start();
+  await delivery.settings({ foldMinutes: 30 });
+  await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+  assert.deepEqual((await device.kept()).cursor, { head: OTHER_SHA, at: 9 }, "the newer cursors file gives the cursor");
+  await delivery.ingest("bob", { rows: [{ id: MENTION, group: "g", kind: "edit", reason: "edited", at: 10, count: 1 }], quiet: true, cursor: { head: SHA, at: 12 } });
+  assert.ok(device.read(STATE).seq > device.read(CURSORS).seq);
+  assert.deepEqual((await device.kept()).cursor, { head: SHA, at: 12 }, "the older cursors file is ignored");
+});
+
+test("a device that keeps receipts in data.json refuses to start over an unreadable file", async t => {
+  const device = installed(t);
+  device.disk.outside.write(DATA, "{ not json");
+  await assert.rejects(device.clock.until(device.open({ folder: "" }).load()), /Preserve data.json/);
+  assert.equal(device.disk.text(DATA), "{ not json");
+});
+
+test("a device without a vault folder keeps the whole state in data.json, as the installed build does", async t => {
+  const device = installed(t), folder = device.deliveryFolder({ basePath: "", pluginDir: PLUGIN, device: "device-1" });
+  const store = device.open({ folder }), state = device.validateState(await store.load());
+  await store.save({ ...state, foldMinutes: 45 });
+  assert.deepEqual(device.written(), [DATA]);
+  assert.deepEqual([device.read(DATA).foldMinutes, Object.keys(device.read(DATA).actors)], [45, ["bob"]]);
+});
+
+test("the delivery folder is per device under the plugin's folder, and refuses a device name that could leave it", t => {
+  const { deliveryFolder } = installed(t), folderOf = device => deliveryFolder({ basePath: "/vault", pluginDir: PLUGIN, device });
+  assert.equal(folderOf("abc-123"), "/vault/" + PLUGIN + "/delivery/abc-123");
+  assert.equal(folderOf("../x"), "");
+  assert.equal(folderOf(""), "");
 });
