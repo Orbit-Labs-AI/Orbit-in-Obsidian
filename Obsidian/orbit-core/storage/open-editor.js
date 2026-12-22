@@ -12,7 +12,7 @@ function unsavedTexts(app) {
   const texts = [];
   app.workspace?.iterateAllLeaves?.(({ view }) => {
     if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
-    const text = view.getViewData?.() ?? view.editor?.getValue?.();
+    const text = typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
     if (typeof text === "string") texts.push({ path: view.file.path, text });
   });
   return texts;
