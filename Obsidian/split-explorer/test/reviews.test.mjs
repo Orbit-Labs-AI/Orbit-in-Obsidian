@@ -63,6 +63,18 @@ test("the review switch shows that it is on, and says it is pressed and usable",
   assert.equal(button.getAttribute("aria-disabled"), "false");
 });
 
+test("To review lists and counts every waiting page in the pane, including Agent pages and hidden file types", () => {
+  const waiting = { "Notes/a.md": { state: "pending", waiting: true }, "Notes/b.md": { state: "revised", waiting: true } };
+  const { plugin, button } = reviewPlugin({ waiting });
+  plugin.classifier.sectionOf = file => file.path === "Notes/a.md" ? "agent" : "human";
+  plugin.hidesExtension = file => file.path === "Notes/b.md";
+  plugin.paneTops = pane => new Set(pane === "upper" ? ["Notes"] : ["Other"]);
+  plugin.loadReviews();
+  assert.equal(button.dataset.count, "2");
+  assert.deepEqual(plugin.reviewPages("upper").map(page => page.file.path), Object.keys(waiting));
+  assert.equal(plugin.reviewPages("middle").length, 0);
+});
+
 test("a change of the waiting pages updates the review button without rebuilding the pane's row", () => {
   const { plugin, button, paints } = reviewPlugin({ waiting: { "Notes/a.md": { state: "pending", waiting: true, round: 1 }, "Notes/b.md": { state: "pending", waiting: true, round: 2 } } });
   plugin.loadReviews();

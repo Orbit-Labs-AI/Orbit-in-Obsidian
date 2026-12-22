@@ -104,6 +104,7 @@ function makeObsidian(extra = {}) {
   }
   class Plugin {
     constructor() { this.cleanups = []; this.commands = []; }
+    register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => clearInterval(id)); }
     registerDomEvent(el, name, fn) { el?.addEventListener?.(name, fn); this.cleanups.push(() => el?.removeEventListener?.(name, fn)); }
     registerEvent() {}
@@ -310,6 +311,13 @@ function makeOverrides() {
     "../orbit-collab-core/i18n": i18n,
     "./i18n": i18n,
   };
+}
+
+async function documentsReady(plugin) {
+  plugin.layoutConfirmed = true;
+  await plugin.refreshAdmins();
+  const { taskStoreOf } = require(path.join(coreCollabDir, "document-store.js"));
+  await taskStoreOf(plugin.app).reload();
 }
 
 function loadIdentityPlugin(app, obsidian, opts = {}) {
@@ -896,13 +904,14 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       await p2.restore("rcpt-1");
       assert.deepEqual(createdDocs.map(d => d.docPath), ["Agent/collaboration/decisions/dec-orphan.md"]);
 
+      await documentsReady(p2);
       p2.badgeEl = makeElement("button");
       app2.workspace.getActiveFile = () => app2.vault.getAbstractFileByPath("Notes/high-owner.md");
       p2.renderDocumentBadge();
       assert.equal(p2.badgeEl.hidden, false);
       assert.equal(p2.badgeEl.dataset.priority, "high");
     } finally {
-      p2.onunload();
+      p2.unload();
     }
     assert.equal(app2.orbit.mode, "standalone");
     assert.equal(app2.orbit.has("identity"), false);
@@ -1584,6 +1593,7 @@ test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creatin
   await plugin.refresh({ identity: true });
   await plugin.access.load();
   await plugin.access.ready();
+  await documentsReady(plugin);
 
   const workspaceCalls = [];
   const origWs = plugin.workspaceService;

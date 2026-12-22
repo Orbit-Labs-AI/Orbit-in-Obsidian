@@ -8,6 +8,8 @@ Orbit in Obsidian Team 的测试部件。每个部件可以单独用，也可以
 node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 ```
 
+运行器用 `impact.mjs` 和 `record-inputs.mjs` [筛选受影响的测试并统计各文件耗时](../orbit-collab-core/docs/testing.md#离线测试)，测试文件不必导入这两个模块。
+
 测试按路径导入需要的部件。下面每个例子都是完整的文件，可以直接放进某个包的 `test/` 文件夹；本包有一个测试会把它们全部跑一遍。
 
 | 文件 | 提供什么 |
@@ -167,7 +169,7 @@ test("two members who change different lines of a note keep both changes", async
 });
 ```
 
-`team.random({ seed, steps })` 让各设备随机编辑和同步，检查失败时打印全过程。`device.faults.fail("git push", { code: GIT_FAILURES.offline })` 让某条命令失败，`device.restart()` 退出后重新启动，`team.unchanged(path, text)` 检查成员无权修改的内容没有变。`nothingLost()` 在笔记、冲突记录和保留副本里查找通过 `write` 和 `edit` 写下的每一行。这些设备只运行同步引擎，不含 Orbit Sync 的界面部分、编辑器和编辑规则。
+`team.random({ seed, steps })` 让各设备随机编辑和同步，检查失败时打印全过程。`device.faults.fail("git push", { code: GIT_FAILURES.offline })` 让某条命令失败，`device.restart()` 退出后重新启动，`team.unchanged(path, text)` 检查成员无权修改的内容没有变。`createTeam(t, { land: (device, work) => adapterOf(device).queue(work) })` 让改动文件的 Git 命令在这台设备的文件队列里排队，和 Orbit Sync 在 Obsidian 里的做法一样。`nothingLost()` 在笔记、冲突记录和保留副本里查找通过 `write` 和 `edit` 写下的每一行。这些设备只运行同步引擎，不含 Orbit Sync 的界面部分、编辑器和编辑规则。
 
 ## DOM
 

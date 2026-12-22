@@ -60,14 +60,24 @@ test("without the raw line a card takes the default width instead of guessing fr
   }
 });
 
-test("a rendered anchor from a hidden example is not a card or a source of width", (t) => {
+test("Reading view keeps a visible card when the long note is not parsed yet or the line has a suffix", (t) => {
+  t.after(installGlobals());
+  const card = '[A|480](https://example.com/a "card")';
+  for (const text of ["", card + " ^id", card + " %% comment %%", "---\n" + card, "%%\n" + card]) {
+    const plugin = readingPlugin();
+    renderLinks(plugin, sectionWith("A|480"), {
+      sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart: text ? 0 : 2, lineEnd: 2 }),
+    });
+    assert.equal(plugin.mounted.length, 1, text);
+    assert.equal(plugin.mounted[0].width, null, text);
+  }
+});
+
+test("a hidden example never supplies the width of the visible card in its section", (t) => {
   t.after(installGlobals());
   const plugin = readingPlugin();
   const hidden = '[A|480](https://example.com/a "card")';
   const text = ["%%", hidden, "%%", hidden.replace("480", "320")].join("\n");
-  const section = (lineStart, lineEnd) => ({ sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart, lineEnd }) });
-  renderLinks(plugin, sectionWith("A|480"), section(1, 1));
-  assert.equal(plugin.mounted.length, 0);
-  renderLinks(plugin, sectionWith("A|320"), section(0, 3));
+  renderLinks(plugin, sectionWith("A|320"), { sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart: 0, lineEnd: 3 }) });
   assert.equal(plugin.mounted[0]?.width, 320);
 });

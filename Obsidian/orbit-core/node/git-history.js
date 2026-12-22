@@ -621,14 +621,14 @@ class GitHistory {
     return g;
   }
 
-  async folderHistory(folder) {
+  async folderHistory(folder, head = "HEAD") {
     const spec = repoPath(folder), prefix = `${spec}/`, out = new Map();
-    for (const [p, list] of await this.histories(spec)) if (p.startsWith(prefix)) out.set(p, list);
+    for (const [p, list] of await this.histories(spec, head)) if (p.startsWith(prefix)) out.set(p, list);
     return out;
   }
 
-  async histories(spec) {
-    return this._withHeadRing("histories", "HEAD", spec, async sha => {
+  async histories(spec, head = "HEAD") {
+    return this._withHeadRing("histories", revision(head), spec, async sha => {
       const found = new Map(), add = (p, e) => { let l = found.get(p); if (!l) found.set(p, (l = [])); l.push(e); };
       const tail = ["-z", "--no-renames", ...LOG_CLEAN, FMT_BASE, sha, "--", `:(literal)${spec}`];
       const [plain, merges] = await Promise.all([
@@ -675,12 +675,12 @@ class GitHistory {
     return commits;
   }
 
-  async noteLog(p, limit = 200, { moves = null } = {}) {
+  async noteLog(p, limit = 200, { moves = null, rev = "HEAD" } = {}) {
     const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
     const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
     const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
     const fmt = `${FMT_BASE}%x00%P%x00%B`;
-    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
+    return this._withHeadRing("noteLog", revision(rev), `${file}\0${count}\0${chainKey}`, async sha => {
       if (!chain) {
         const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
         return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];

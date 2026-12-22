@@ -16,7 +16,7 @@ const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const { decisionWaitsFor } = require("../../orbit-collab-core/relevance");
 const { flashElement } = require("../../orbit-core/collab/flash");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
-const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-core/collab/notification-links");
+const { documentLifecycle, deletedThread, deletedDocument, decisionDiscussionHidden } = require("../../orbit-core/collab/notification-links");
 const {
   pluginApi, element, input, titleCase, conflicted, friendly, stripMd, plainLine, fileName,
   inlineMark, richText, renderMarkdown, renderConflicts, hierarchy, assigneesOf, errorText,
@@ -816,7 +816,7 @@ function withoutDeletedPages(app, topics) {
   return topics.filter(tp => {
     const k = kindOf(tp);
     if (k === "document") return !deletedThread(app, tp.id, lc) && !(tp.path && deletedDocument(app, tp.path, lc));
-    return k !== "decision" || !(tp.record && !tp.record.archived && boundDecision(app, tp.record, lc));
+    return k !== "decision" || !decisionDiscussionHidden(app, tp.record, lc);
   });
 }
 

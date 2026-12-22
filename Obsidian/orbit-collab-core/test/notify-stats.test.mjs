@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -605,7 +606,8 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
 
   const { document, host } = uiFixture();
   globalThis.activeDocument = document;
-  document.defaultView.requestAnimationFrame = fn => setTimeout(() => fn(Date.now()), 0);
+  const clock = createClock();
+  Object.assign(document.defaultView, clock.globals());
   const observers = [];
   globalThis.ResizeObserver = class {
     constructor(cb) { this.cb = cb; this.targets = new Set(); observers.push(this); }
@@ -650,7 +652,7 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
 
     board.setScope("alice");
     const figureAfter = wordsTile.querySelector(".orbit-ui-stat-value");
-    assert.equal(figureAfter, figureBefore, "figure tile should update DOM in place on scope switch");
+    assert.ok(figureAfter === figureBefore, "figure tile should update DOM in place on scope switch");
     assert.equal(figureAfter.textContent, "120");
 
     const wordsBody = wordsTile.querySelector(".orbit-ui-widget-body");
@@ -658,10 +660,11 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
     assert.ok(bodyObservers.length >= 1, "tile bodies should be observed for their size");
     for (const obs of bodyObservers) obs.cb([{ target: wordsBody, contentRect: { width: 300, height: 120 } }]);
     for (const obs of bodyObservers) obs.cb([{ target: wordsBody, contentRect: { width: 300, height: 120 } }]);
-    assert.equal(wordsTile.querySelector(".orbit-ui-stat-value"), figureBefore, "a burst of size reports redraws no tile whose drawing does not depend on its size");
-    await new Promise(r => setTimeout(r, 20));
+    await clock.frame();
+    assert.ok(wordsTile.querySelector(".orbit-ui-stat-value") === figureBefore, "a burst of size reports redraws no tile whose drawing does not depend on its size");
   } finally {
     board?.destroy?.();
+    clock.dispose();
     delete globalThis.ResizeObserver;
     delete globalThis.activeDocument;
   }

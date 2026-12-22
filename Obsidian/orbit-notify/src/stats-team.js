@@ -185,7 +185,7 @@ function teamModel({ provider = () => null } = {}) {
     series: stats => (Array.isArray(stats?.series) ? stats.series : []).map(i => ({
       id: i.id, label: i.id === "" ? t("Unrecognized") : i.label || i.id,
       color: i.id === "" ? dataVar("muted") : hueColor(i.hue),
-      icon: face(i.id), counted: i.roster === true, agent: i.agent === true,
+      icon: face(i.id), counted: i.counted, agent: i.agent === true,
     })),
     scopes: stats => model.series(stats).filter(i => i.id !== "").map(i => ({ ...i, hint: String(Math.round(num(scoreOf(stats, i.id)?.score))) })),
     graph(stats, scope = null) {

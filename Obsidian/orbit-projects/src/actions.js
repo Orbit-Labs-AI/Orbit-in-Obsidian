@@ -1,12 +1,12 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const { GitHubError } = require("./github");
 
 const ONE_STEP_ACTIONS = Object.freeze(["assign-me", "request-review", "ready", "close", "reopen", "add-label", "remove-label"]);
 const MAX_REQUESTED_REVIEWERS = 15;
 const MAX_LABEL_LENGTH = 50;
-const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const REPO_RE = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})$/;
 
 const ACTION_LABELS = {
@@ -52,6 +52,18 @@ function failureOf(errors) {
   return new GitHubError("invalid", 422);
 }
 
+function reviewerLogins(logins) {
+  if (!Array.isArray(logins) || !logins.length) throw new Error(t("Choose who should review."));
+  const names = new Set();
+  for (const value of logins) {
+    const login = typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!validLogin(login)) throw new Error(t("Check the GitHub logins before requesting review; no requests were sent."));
+    names.add(login);
+    if (names.size > MAX_REQUESTED_REVIEWERS) throw new Error(t("Choose at most {max} reviewers; no requests were sent.", { max: MAX_REQUESTED_REVIEWERS }));
+  }
+  return [...names];
+}
+
 function actionGuard(plugin) {
   const session = plugin.sessionKey(), login = plugin.githubLogin().toLowerCase();
   return (viewer = login) => {
@@ -66,10 +78,7 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (!ONE_STEP_ACTIONS.includes(action)) throw new Error(t("Unknown action."));
   const repo = REPO_RE.exec(String(project?.repo || ""));
   if (!repo || !Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
-  const wanted = action === "request-review"
-    ? [...new Set((Array.isArray(logins) ? logins : []).map(l => String(l).trim().replace(/^@/, "")).filter(l => LOGIN_RE.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS)
-    : [];
-  if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
+  const wanted = action === "request-review" ? reviewerLogins(logins) : [];
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
   const check = actionGuard(plugin);
@@ -95,8 +104,10 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   const vars = { id: target.id };
   if (action === "assign-me") vars.users = [lookup.data?.viewer?.id].filter(Boolean);
   if (action === "request-review") {
-    vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
-    if (!vars.users.length) throw new Error(t("GitHub user not found."));
+    vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id);
+    const missing = wanted.filter((_, i) => !vars.users[i]);
+    if (missing.length) throw new Error(t("GitHub user not found: {names}; no review requests were sent.", { names: missing.join(", ") }));
+    if (lookup.errors?.length) throw failureOf(lookup.errors);
   }
   if (labelName) {
     vars.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
@@ -106,8 +117,7 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   const key = action === "close" || action === "reopen" ? `${action}-${isPull ? "pull" : "issue"}` : action;
   const [field, inKey, extraDecl, extraArg] = MUT_SPECS[key];
   const answer = await gh.graphql(`mutation($id: ID!${extraDecl}) { ${field}(input: { ${inKey}: $id${extraArg} }) { clientMutationId } }`, vars);
-  if (!answer.data?.[field]) throw failureOf(answer.errors);
-  plugin.data.invalidateItem?.(project.repo, number);
+  if (!answer.data?.[field] || answer.errors?.length) throw failureOf(answer.errors);
   plugin.afterOwnAction(project, number, isPull ? "pull" : "issue");
   return true;
 }
@@ -117,7 +127,6 @@ async function mergePull(plugin, { project, number, method = "squash", revision,
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
   check();
   await plugin.data.mergePull({ repo, number, method, revision });
-  plugin.data.invalidateItem?.(repo, number);
   plugin.afterOwnAction(project, number, "pull");
   return true;
 }

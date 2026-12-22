@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-08
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -40,11 +40,14 @@ To keep pane headers clean and distraction-free, there is no inline file-search 
 - **Pane options on right-click**: Right-click anywhere on a pane header bar, the folder switcher strip, or empty space inside a file list to open **Pane options**. From there you can create a **New folder**, switch sort order (alphabetical, modified time, created time, or natural `YYYY-MM-DD` date-prefix order), **Collapse all**, **Expand all**, or toggle **Auto-reveal current file**.
 - **Full folder context menus**: Right-clicking any folder row or any icon in the 26 px folder switcher opens Obsidian's native folder menu—including peer plugin actions such as **Open project workspace** and **Bind GitHub repository…** from **Orbit Projects**.
 
+- **Change section**: In a team vault, **Move to Agent section** and **Move to Human section** change the rules, not the note. If you cannot edit the rules, you can still move the note into an allowed folder whose section fits. An exact path rule overrides a note's old `workspace` value without removing it. A vault without maintainers still uses the property.
+- **Move or archive**: Relative links and embedded images keep their targets. Your hidden-item settings follow the folder unless the team controls them. If a sync is in progress, Split View waits before saving rules. If a rule save is refused, your draft stays in Settings.
+
 ### Review, Log, and Agent Content Switches
 
 Quick filter switches let you reshape what appears in the file tree without moving files on disk:
 
-- **To review filter**: Highlights pages awaiting human review (such as newly drafted `status: review` notes) so reviewers can clear pending drafts rapidly.
+- **To review**: The number and list include every page in the pane’s folders waiting for you, even in the Agent section or a hidden file type.
 - **Logs visibility**: Shows or tucks away dated chronological log notes when you only want evergreen reference pages.
 - **Agent docs visibility**: Controls whether agent-authored pages inside human folders stand out or blend quietly into your reading flow.
 

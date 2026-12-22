@@ -9,7 +9,6 @@ const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { useSidebarTabs, revealSideView } = require("../../orbit-core/runtime/sidebar-tabs");
 const { inStore, place, placeOf, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
-const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
@@ -31,10 +30,10 @@ const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
 const POLL_INTERVAL_MS = 60000, POLL_MAX_INTERVAL_MS = 600000, MORE_DELAY_MS = 1500, COUNT_DELAY_MS = 250;
 const FOCUS_REFRESH_AFTER_MS = 30000, HELD_RECHECK_MS = 15000, SNOOZE_TIMER_MAX_MS = 86400000;
-const MAINTAINERS_MAX_AGE_MS = 600000, BALLOTS_MAX_AGE_MS = 1000;
+const BALLOTS_MAX_AGE_MS = 1000;
 
 const mdMod = () => require("../../orbit-core/collab/markdown");
-const ptMod = () => require("../../orbit-core/collab/personal-tasks");
+const ptMod = () => require("../../orbit-core/collab/task-note-format");
 const actMod = () => require("../../orbit-core/collab/activity");
 const reqErr = () => require("../../orbit-core/runtime/request-errors");
 const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
@@ -109,7 +108,7 @@ const NOTICE_REFERENCES = Object.freeze({
     delete: "As archive: the notice stays until it expires or its sender withdraws it.",
   }),
 });
-const IDENTITY_READY = "identity:reminders";
+const IDENTITY_READY = "identity:reminders", ROSTER_READY = "identity:journal";
 const QUIET_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -327,6 +326,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }),
       readData: () => this.loadData(), writeData: d => this.saveData(d), initial: initialState,
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
+      onEmptyState: file => this.logger?.warn("notify.state-empty", { file }),
     });
     const [layout, stored] = await Promise.allSettled([
       followLayout(this, async () => {
@@ -363,8 +363,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           seen: (id, act) => { const s = this.store(); return s.get(`b:${id}`) === 1 || s.get(`${act ? "r" : "t"}:${id}`) === 1; },
           snooze: id => { const s = this.store(), u = s.get(`z:${id}`); return Number.isSafeInteger(u) ? { until: u, at: s.stamp(`z:${id}`) } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
-          delivered: ids => safely(() => this.store().setMany(fromEnt(ids.map(id => [`b:${id}`, 1])))),
-          read: row => this.activityRead(row), readReminder: id => this.todoRead(id),
+          delivered: ids => safely(() => this.markDelivered(ids)),
+          read: row => this.activityRead(row), readReminder: (id, since) => this.todoRead(id) && !(this.store().stamp(`t:${id}`) <= since),
           archived: row => this.archivedAt(row, this.store()) !== undefined,
         },
       });
@@ -402,7 +402,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     on("orbit-sync:changed", i => this.onSyncChanged(i));
     on("orbit-sync:pulled", i => { void this.onSyncPulled(i); });
     this.register(changeBus(this.app).subscribe(["git.head"], d => { void this.noteHeadMove(headMoveOf(d)); }));
-    on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.());
+    on("orbit-sync:team-settings", () => { this.settingsTab?.refreshTeam?.(); this.schedule({ releases: true }); });
     on("orbit-references:changed", () => this.registerNoticeReferences());
     this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _d, cache) => {
@@ -449,7 +449,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.registerEvent(this.app.vault.on(name, (file, oldPath) => {
         const paths = [file?.path, oldPath].filter(p => typeof p === "string");
         if (name !== "modify" && (file?.extension === "md" || paths.some(p => p.endsWith(".md")))) this.statsVersion = (this.statsVersion || 0) + 1;
-        if (paths.some(p => p === this.syncConfigPath())) this.maintainersMemo = null;
         if (this.invalidateStorePaths(paths)) this.schedule({ releases: true });
       }));
     }
@@ -485,6 +484,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   syncApi() { return pluginApi(this.app, "orbit-sync"); }
   decisionsApi() { return pluginApi(this.app, "orbit-decisions"); }
   commentsPluginApi() { const api = pluginApi(this.app, "orbit-comments"); return typeof api?.thread === "function" ? api : null; }
+  feedReady(api) { return (!this.startup || this.startup.reached(ROSTER_READY)) && api.workspace?.scopeLoaded !== false; }
   current(actor, api) { return this.active && this.provider() === api && api?.getActor() === actor && !api.errors().length && !api.workspace?.scopeError && !(api.workspace?.diagnostics || []).length; }
   snapshot({ fresh = false } = {}) {
     const api = this.provider(), actor = api?.getActor(), memo = this.snapshotMemo;
@@ -900,10 +900,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const { at: _bAt, ...before } = this.feed?.status || {};
     let changed = false;
     try {
-      const forced = this.forceFeed, runFeed = this.feedPending || this.feed?.status?.actor !== actor, runReleases = this.releasesPending;
+      const forced = this.forceFeed, wantsFeed = this.feedPending || this.feed?.status?.actor !== actor, runReleases = this.releasesPending;
       this.forceFeed = this.feedPending = this.releasesPending = false;
       await this.ensureAccount(actor, api);
-      if (runFeed) await this.runFeed(actor, api, forced);
+      if (wantsFeed && this.feedReady(api)) await this.runFeed(actor, api, forced);
+      else if (wantsFeed) { this.feedPending = true; this.forceFeed ||= forced; }
       await this.ingestReleases(actor, api, { force: forced || runReleases });
       await this.ingestNotices(actor, api, { force: forced || runReleases });
       if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch (e) { this.logger?.warn("notify.journal-refresh-failed", { error: e?.name || "Error" }); } }
@@ -917,8 +918,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }
       this.lastError = "";
       await this.delivery.refresh(actor, {
-        reminders: this.reminderRows(snap.rows), feedHealthy: this.feed.healthy(actor),
-        analyzed: p => this.analyzed(p), held: p => this.feed.held(actor, p),
+        reminders: this.reminderRows(snap.rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, snap.rows, r),
       }, api);
       this.cycled = true;
       this.lastCycleAt = startedAt;
@@ -936,7 +936,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let ran;
     try { ran = await this.feed.run(actor, api, { force }); } finally { release?.(); }
     this.bulletinCheck?.();
-    if (ran?.more || ran?.retry) this.setTimer("moreTimer", () => this.schedule({ feed: true }), ran.more ? MORE_DELAY_MS : feedMod().FEED_BUSY_RETRY_MS);
+    const wait = ran?.more ? MORE_DELAY_MS : ran?.retry ? feedMod().FEED_BUSY_RETRY_MS : ran?.retryIn;
+    if (wait !== undefined) this.setTimer("moreTimer", () => this.schedule({ feed: true }), wait);
   }
   journalBehind(actor, api) {
     const bucket = this.delivery?.state.actors[actor], asked = (this.journalAsked ||= new Set());
@@ -1018,17 +1019,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!path || inStore(path) || ptMod().isPersonalTaskPath(path)) return false;
     return safely(() => { const f = fileOf(this.app, path); return !require("../../orbit-core/collab/properties").boardKindOf(path, f && this.app.metadataCache.getFileCache(f)?.frontmatter); }, false);
   }
-  syncConfigPath() { return safely(() => teamConfigPath(rootNames(this.app), "sync.json"), ""); }
-  maintainerLogins() {
-    const memo = this.maintainersMemo;
-    if (memo && Date.now() - memo.at < MAINTAINERS_MAX_AGE_MS) return memo.promise;
-    const entry = { at: Date.now(), promise: null };
-    entry.promise = (async () => {
-      try { const cfg = JSON.parse(await this.app.vault.adapter.read(this.syncConfigPath())); return isArr(cfg?.maintainers) ? cfg.maintainers.filter(validLogin) : []; }
-      catch { if (this.maintainersMemo === entry) this.maintainersMemo = null; return []; }
-    })();
-    return (this.maintainersMemo = entry).promise;
-  }
+  verifiedMaintainers() { const list = this.teamSettings()?.maintainers; return isArr(list) ? list.filter(validLogin) : null; }
+  async maintainerLogins() { return this.verifiedMaintainers() || (safely(() => this.provider()?.admins?.(), null) || []).filter(validLogin); }
   async resendMentions(path, { notice = true } = {}) {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error(ERR.identity);
@@ -1050,13 +1042,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     const spans = mdMod().mentionSpans(body, api.getMembers());
     if (!spans.length) throw new Error("This page mentions nobody.");
-    const comments = api.comments, doc = api.workspace?.documents?.get?.(file.path);
+    const comments = api.comments;
     if (typeof comments?.capture !== "function" || typeof comments.add !== "function") throw new Error(ERR.identity);
-    if (!doc?.source?.documentHash) throw new Error("Wait until Orbit has read this page, then try again.");
     const names = spans.some(s => s.all) ? ["@所有人"] : [...new Set(spans.filter(s => !s.all && s.login && s.login !== actor).map(s => s.login))].map(l => `@${l}`);
     if (!names.length) throw new Error("This page mentions nobody.");
-    const anchor = await comments.capture({ path: file.path, expectedHash: doc.source.documentHash, from: 0, to: 0 });
-    const rec = await comments.add({ topicKind: "document", text: `${names.join(" ")} ${t("Please read the mentions on this page again.")}`, anchor, expectedHeads: [] });
+    const anchor = await comments.capture({ path: file.path, expectedHash: mdMod().digest(raw), from: 0, to: 0 });
+    if (!this.current(actor, api)) throw new Error(ERR.changed);
+    const rec = await comments.add({ topicKind: "document", text: `${names.join(" ")} ${t("Please read the mentions on this page again.")}`, anchor, expectedSourceHash: anchor.documentHash });
     if (notice) new Notice(t("This page's mentions go out again as a comment on the page."));
     return { path: file.path, commentId: rec?.id || "" };
   }
@@ -1603,8 +1595,8 @@ for (const [load, prop, names] of [
     + " threadOut ackRequest collectAgents knownIdentities identitiesRequest"],
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
-  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries"
-    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo"
+  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
+    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markDelivered markAllTodosRead archiveTodos restoreTodo"
     + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"

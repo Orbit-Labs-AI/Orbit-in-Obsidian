@@ -140,9 +140,9 @@ function workspaceFixture(entries = {}, options = {}) {
         for (const handler of workspaceHandlers.get(name) || []) handler(payload);
       },
       on: (name, handler) => { if (!workspaceHandlers.has(name)) workspaceHandlers.set(name, []); workspaceHandlers.get(name).push(handler); return { name, handler }; },
-      getLeavesOfType: () => [],
+      getLeavesOfType: () => options.leaves || [],
     },
-    plugins: { plugins: { "orbit-identity": { api: { deviceId: () => "11111111-1111-4111-8111-111111111111" } } } },
+    plugins: { plugins: { "orbit-identity": { api: { deviceId: () => "11111111-1111-4111-8111-111111111111" } }, ...(options.plugins || {}) } },
   };
   app[CHANGES_KEY] = Object.freeze({
     revision: 1,
@@ -437,6 +437,49 @@ test("a history query right after a pull that moved the task's records into pack
   f.fireWorkspace("orbit-sync:pulled", { before: "1", after: "2", added, modified: [], deleted, changed: [...added, ...deleted] });
   assert.deepEqual((await f.service.history(taskId, 500)).map(record => record.id).sort(), listed);
   f.service.dispose();
+});
+
+test("a modify that completes a previously unreadable history file makes the task history readable again", async t => {
+  const { f, taskId, listed } = await listedTaskHistory();
+  t.after(() => f.service.dispose());
+  const { path } = recordFromAnotherDevice(f, taskId), record = f.files.get(path);
+  f.files.set(path, "{");
+  f.fire("create", { path });
+  assert.equal((await f.service.history(taskId)).length, listed.length);
+  f.files.set(path, record);
+  f.fire("modify", { path });
+  assert.equal((await f.service.history(taskId)).length, listed.length + 1);
+  assert.equal(f.service.historyStore.problems.size, 0);
+});
+
+test("a failed history lookup postpones the observation instead of duplicating one from another device", async t => {
+  const path = "Notes/a.md", f = workspaceFixture({ [path]: "- [ ] Alpha @alice\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  await f.service.quiet();
+  const baseline = f.service.localIndexPath("alice"), before = f.files.get(baseline);
+  f.put(path, "- [x] Alpha @alice\n");
+  await f.service.scan();
+  await f.service.flushHistory();
+  const files = new Map(f.files);
+  files.set(baseline, before);
+  const other = workspaceFixture({}, { files });
+  t.after(() => other.service.dispose());
+  const records = () => [...files.keys()].filter(p => p.startsWith(`${f.place("history")}/`) && p.endsWith(".json"));
+  assert.equal(records().length, 1);
+  await other.service.scan();
+  await other.service.quiet();
+  assert.ok(other.service.flushPlan);
+  other.failures.read.set(records()[0], Object.assign(new Error("busy"), { code: "EBUSY" }));
+  await other.service.flushHistory().catch(e => other.service.historyFailed(e));
+  assert.equal(records().length, 1);
+  assert.ok(other.service.persistRetryTimer);
+  assert.equal(other.service.persisted.items[0].values.status, "todo");
+  other.failures.read.clear();
+  await other.service.schedulePersist();
+  await other.service.flushHistory();
+  assert.equal(other.service.persisted.items[0].values.status, "done");
+  assert.equal(records().length, 1);
 });
 
 test("a Board edit and its scan never wait for history persistence", async () => {
@@ -937,6 +980,22 @@ test("a member task list whose task data line is damaged is set aside with that 
   assert.deepEqual(f.service.quarantined(), []);
 });
 
+test("the clean-up of a task that a merge left in two notes removes a copy only when no word people wrote would go with it", async () => {
+  const live = memberPath("alice"), page = live.replace("任务与待办.md", "已完成任务 2026 Q3.md"), id = "00000001-0000-4000-8000-000000000001", at = "2026-08-01T00:00:00.000Z";
+  const data = { version: 1, id, owner: "alice", title: "Collect the numbers", status: "done", assignees: ["alice"], editors: [], permission: "team", priority: "none", createdAt: at, updatedAt: at };
+  const note = description => frontmatterNote({ Owner: "alice", orbit_kind: "personal-tasks" }, personal.appendTask("", data, description));
+  for (const [inPage, kept] of [["Numbers of the first week.\n\nResult: 412 sign-ups.", true], ["Numbers of the first week.", false]]) {
+    const f = workspaceFixture({ [live]: note("Numbers of the first week."), [page]: note(inPage) });
+    await f.service.scan();
+    await f.service.tidyTaskFiles({ now: Date.parse("2026-12-22T00:00:00Z") });
+    assert.equal(f.files.get(page).includes(id), kept, inPage);
+    assert.equal(f.files.get(page).includes("412 sign-ups"), kept, inPage);
+    assert.ok(f.files.get(live).includes(id));
+    assert.deepEqual(f.service.setAside().map(entry => [entry.path, entry.stage]), kept ? [[page, "duplicate-id"]] : [], "a page that keeps its copy stays set aside and is named");
+    f.service.dispose();
+  }
+});
+
 test("a flush whose plan a later scan replaced does nothing", async () => {
   const f = workspaceFixture();
   const one = await f.service.createTask({ title: "Task one" });
@@ -983,4 +1042,209 @@ test("the whiteboard drops a position only for a task known to be gone on this d
   await f.service.setBoardLayout({ nodes: [] });
   assert.deepEqual(await ids(), [archived, held].sort(), "the deleted task's position goes; the held and the archived task keep theirs");
   f.service.dispose();
+});
+
+const BOBS = memberPath("bob"), CALL = "00000001-0000-4000-8000-000000000001", ROOM = "00000002-0000-4000-8000-000000000002";
+const bobsNote = (over = {}) => frontmatterNote({ Owner: "bob" }, [[CALL, "Call the printer"], [ROOM, "Book the room"]].reduce((raw, [id, title]) => personal.appendTask(raw, {
+  version: 1, id, owner: "bob", title, status: "todo", assignees: ["bob"], editors: [], permission: "team", priority: "none",
+  createdAt: "2026-12-01T08:00:00.000Z", createdBy: "bob", updatedAt: "2026-12-01T08:00:00.000Z", updatedBy: "bob", ...(id === CALL ? over : {}),
+}), ""));
+const tick = raw => raw.replace("- [ ] Call the printer", "- [x] Call the printer");
+const taskIn = (raw, id = CALL) => { const task = personal.parsePersonalTasks(raw).tasks.find(entry => entry.data.id === id); return [task.data.status, task.checkbox, task.section, task.data.updatedBy]; };
+
+async function taskDevice(login, { sync = "synced", ...options } = {}) {
+  const f = workspaceFixture(options.files ? {} : { [BOBS]: bobsNote() }, {
+    actor: login, members: [{ id: "alice" }, { id: "bob" }, { id: "carol" }], ...options,
+    plugins: sync ? { "orbit-sync": { api: { pause() {}, resume() {}, status: () => ({ state: sync, paused: null }) } } } : {},
+  });
+  f.service.listen();
+  const settled = async () => { await turns(120); await f.service.quiet(); };
+  const pull = async (raw, { failed = false } = {}) => {
+    const lists = { added: [], modified: [BOBS], deleted: [] };
+    f.fireWorkspace("orbit-sync:pulling", { before: "1", target: "2", ...lists });
+    if (!failed) f.put(BOBS, raw);
+    f.fireWorkspace("orbit-sync:pulled", failed ? { before: "1", after: "1", added: [], modified: [], deleted: [], changed: [] } : { before: "1", after: "2", ...lists, changed: [BOBS] });
+    await settled();
+  };
+  if (!options.files) await f.service.scan();
+  await settled();
+  return { ...f, pull, settled, note: () => f.files.get(BOBS), task: id => taskIn(f.files.get(BOBS), id) };
+}
+const minutes = async (t, count, ...devices) => { for (let step = 0; step < count * 4; step++) { t.mock.timers.tick(15000); for (const device of devices) await device.settled(); } };
+const clockAt = (t, at) => t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse(at) });
+
+test("a box ticked by hand is brought into the task by the device it was ticked on; the devices that pull the note write nothing into it", async t => {
+  clockAt(t, "2026-12-22T09:00:00Z");
+  const [bob, alice, carol] = [await taskDevice("bob"), await taskDevice("alice"), await taskDevice("carol")], ticked = tick(bob.note());
+  bob.put(BOBS, ticked);
+  for (const device of [alice, carol]) await device.pull(ticked);
+  await bob.service.scan();
+  assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+  await minutes(t, 10, alice, carol);
+  for (const device of [alice, carol]) {
+    assert.equal(device.note(), ticked, "the note as it arrived");
+    assert.deepEqual(device.service.setAside(), []);
+    await device.service.updateTask(ROOM, { status: "in-progress" });
+    assert.deepEqual([device.task(ROOM).slice(0, 3), device.task().slice(0, 3)], [["in-progress", " ", "in-progress"], ["todo", "x", "todo"]], "other tasks of the note stay editable, and the tick stays");
+    await device.pull(bob.note());
+    assert.equal(device.note(), bob.note());
+    assert.equal(device.service.get(CALL).values.status, "done");
+    device.service.dispose();
+  }
+  bob.service.dispose();
+});
+
+test("boxes that a member ticks in a colleague's note are brought into the tasks at once, in that member's name", async () => {
+  const alice = await taskDevice("alice");
+  alice.put(BOBS, tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room"));
+  await alice.service.scan();
+  assert.deepEqual([alice.task(), alice.task(ROOM)], [["done", "x", "done", "alice"], ["done", "x", "done", "alice"]]);
+  alice.service.dispose();
+});
+
+test("a tick whose own device never finishes it is finished by the note owner's device after two minutes, and by no other", async t => {
+  clockAt(t, "2026-12-22T09:00:00Z");
+  const [late, early, alice] = [await taskDevice("bob"), await taskDevice("bob"), await taskDevice("alice")], ticked = tick(late.note());
+  for (const device of [late, early, alice]) await device.pull(ticked);
+  await minutes(t, 1.5, late, early, alice);
+  assert.equal(late.note(), ticked, "the device that was ticked on has two minutes");
+  const finished = personal.updatePersonalTask(ticked, CALL, { status: "done", updatedBy: "alice" });
+  await early.pull(finished);
+  await minutes(t, 5, late, early, alice);
+  assert.deepEqual(late.task(), ["done", "x", "done", "bob"]);
+  assert.equal(early.note(), finished, "nothing is left to do once the finished task has arrived");
+  assert.equal(alice.note(), ticked);
+  for (const device of [late, early, alice]) device.service.dispose();
+});
+
+test("without a running Orbit Sync, which tells a pull from an edit, only the note's owner brings a tick into the task", async () => {
+  for (const sync of [null, "off"]) for (const [login, expected] of [["bob", ["done", "x", "done", "bob"]], ["alice", ["todo", "x", "todo", "bob"]]]) {
+    const device = await taskDevice(login, { sync });
+    device.put(BOBS, tick(device.note()));
+    await device.service.scan();
+    assert.deepEqual(device.task(), expected, `${login}, Orbit Sync ${sync}`);
+    device.service.dispose();
+  }
+});
+
+test("a member who ticks a box and types on keeps every word and an editable note; the tick follows once the text is saved", async () => {
+  const leaves = [], bob = await taskDevice("bob", { leaves }), ticked = tick(bob.note());
+  bob.put(BOBS, ticked);
+  leaves.push({ view: { file: bob.objects.get(BOBS), editor: { getValue: () => `${ticked}and more` } } });
+  const announced = bob.changes().length;
+  for (let scan = 0; scan < 4; scan++) await bob.service.scan();
+  assert.deepEqual(bob.service.setAside(), []);
+  assert.equal(bob.note(), ticked, "nothing is written under the text being typed");
+  assert.ok(bob.changes().length <= announced + 1, "waiting scans announce nothing new");
+  bob.put(BOBS, `${ticked}and more`);
+  leaves.length = 0;
+  await bob.service.scan();
+  assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+  assert.ok(bob.note().endsWith("and more"));
+  await bob.service.updateTask(ROOM, { status: "done" });
+  assert.deepEqual(bob.task(ROOM), ["done", "x", "done", "bob"]);
+  bob.service.dispose();
+});
+
+test("a tick that waits for a passing problem is brought into the task when the problem is over, without another change to the note", async t => {
+  clockAt(t, "2026-12-22T09:00:00Z");
+  const bob = await taskDevice("bob"), { journal } = bob.plugin, errors = journal.errors.bind(journal);
+  journal.errors = () => ["A journal file cannot be read."];
+  bob.put(BOBS, tick(bob.note()));
+  await bob.service.scan();
+  await minutes(t, 3, bob);
+  assert.deepEqual([bob.task(), bob.service.setAside()], [["todo", "x", "todo", "bob"], []]);
+  journal.errors = errors;
+  await minutes(t, 5, bob);
+  assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+  bob.service.dispose();
+});
+
+test("a write that never reaches the note is tried a few times and then left alone", async t => {
+  clockAt(t, "2026-12-22T09:00:00Z");
+  const bob = await taskDevice("bob"), intents = () => bob.writes.filter(p => p.startsWith(bob.place("history")) && p.endsWith(".tmp")).length;
+  for (const broken of [() => { throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }); }, () => ""]) {
+    const before = intents(), process = bob.app.vault.process;
+    bob.app.vault.process = async (file, edit) => { edit(bob.files.get(file.path)); broken(); };
+    bob.put(BOBS, tick(bob.note()));
+    await bob.service.scan();
+    await minutes(t, 30, bob);
+    assert.ok(intents() > before, "it was tried");
+    assert.ok(intents() - before <= 20, `${intents() - before} history records`);
+    assert.deepEqual(bob.service.setAside(), []);
+    bob.app.vault.process = process;
+    bob.put(BOBS, bobsNote());
+    await bob.service.scan();
+  }
+  bob.service.dispose();
+});
+
+test("a tick that Obsidian quit on is brought into the task after the next start", async t => {
+  clockAt(t, "2026-12-22T09:00:00Z");
+  const leaves = [], before = await taskDevice("bob", { leaves }), ticked = tick(before.note());
+  before.put(BOBS, ticked);
+  leaves.push({ view: { file: before.objects.get(BOBS), editor: { getValue: () => `${ticked}and more` } } });
+  await before.service.scan();
+  before.service.dispose();
+  await before.settled();
+  const after = await taskDevice("bob", { files: before.files, stats: before.stats });
+  await after.service.start();
+  assert.equal(after.note(), ticked);
+  await minutes(t, 3, after);
+  assert.deepEqual(after.task(), ["done", "x", "done", "bob"]);
+  after.service.dispose();
+});
+
+test("two changes to one task that arrive in one pull never set the note aside", async () => {
+  const alice = await taskDevice("alice"), started = personal.updatePersonalTask(alice.note(), CALL, { status: "in-progress" });
+  await alice.pull(tick(started));
+  assert.deepEqual([alice.service.setAside(), alice.task().slice(0, 3)], [[], ["in-progress", "x", "in-progress"]]);
+  await alice.pull(tick(bobsNote()).replace('"status":"todo"', '"status":"in-review"'));
+  assert.deepEqual(alice.service.setAside(), []);
+  await alice.service.updateTask(ROOM, { status: "done" });
+  alice.service.dispose();
+});
+
+test("a pull that failed brought nothing: a box ticked meanwhile is brought into the task at once; a file of an earlier pull that lands late did arrive", async () => {
+  const [ticking, waiting] = [await taskDevice("alice"), await taskDevice("alice")], ticked = tick(ticking.note());
+  await ticking.pull("", { failed: true });
+  ticking.put(BOBS, ticked);
+  await ticking.service.scan();
+  assert.deepEqual(ticking.task(), ["done", "x", "done", "alice"]);
+  waiting.put(BOBS, ticked);
+  waiting.fireWorkspace("orbit-sync:pulled", { before: "2", after: "2", added: [], modified: [BOBS], deleted: [], changed: [BOBS] });
+  await waiting.settled();
+  assert.equal(waiting.note(), ticked);
+  for (const device of [ticking, waiting]) device.service.dispose();
+});
+
+test("words typed into a task's line stay when its box is ticked; the date that the Tasks plugin adds to a ticked line goes", async () => {
+  for (const [line, expected] of [["Call the printer after lunch", "Call the printer after lunch"], ["Call the printer ✅ 2026-12-22", "Call the printer"], ["Call him first ✅ 2026-12-22", "Call him first"]]) {
+    const bob = await taskDevice("bob");
+    bob.put(BOBS, bob.note().replace("- [ ] Call the printer", `- [x] ${line}`));
+    await bob.service.scan();
+    assert.ok(bob.note().includes(`\n- [x] ${expected} ^orbit-${CALL}\n`), line);
+    assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+    bob.service.dispose();
+  }
+});
+
+test("a new title or another status changes only its own part of a task's line", () => {
+  const change = (raw, patch) => /^- \[.\] .*(?= \^orbit-00000001)/m.exec(personal.updatePersonalTask(raw, CALL, patch))[0], ticked = tick(bobsNote());
+  assert.equal(change(ticked, { title: "Call the new printer" }), "- [x] Call the new printer", "a box ticked by hand stays");
+  assert.equal(change(ticked, { status: "in-progress" }), "- [ ] Call the printer");
+  assert.equal(change(bobsNote({ title: "Checked ✅ 2026-11-30" }), { status: "done" }), "- [x] Checked ✅ 2026-11-30", "a date in the title is the title's");
+});
+
+test("a note open in Reading view takes a task edit after a pull changed it, and refuses one while newer text waits to be saved", async () => {
+  const leaves = [], bob = await taskDevice("bob", { leaves }), pulled = bob.note().replace("Book the room", "Book the big room");
+  const view = { file: bob.objects.get(BOBS), shown: bob.note(), getMode: () => "preview", getViewData: () => view.shown, editor: { getValue: () => bobsNote() } };
+  leaves.push({ view });
+  view.shown = pulled;
+  await bob.pull(pulled);
+  await bob.service.updateTask(CALL, { status: "done" });
+  assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+  view.shown = `${bob.note()}typed`;
+  await assert.rejects(bob.service.updateTask(CALL, { status: "todo" }), /unsaved or newer text/);
+  bob.service.dispose();
 });
