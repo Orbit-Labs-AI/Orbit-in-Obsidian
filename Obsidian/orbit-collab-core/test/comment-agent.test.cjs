@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const md = require("../markdown");
 const { envelope } = require("../../orbit-core/collab/core-constants");
 const { eventPath } = require("../../orbit-core/collab/core-constants");
+const { requestError } = require("../../orbit-core/runtime/request-errors");
 const { sharedVault, device, disposeDevices } = require("./comment-service-fixture.cjs");
 
 afterEach(() => disposeDevices());
@@ -117,6 +118,39 @@ test("an agent resolves and reopens a thread with the operator's rights and the 
   await assert.rejects(alice.comments.setState({ id: thread.id, resolved: false, expectedHeads: thread.heads, agent: AGENT }), /changed/);
   const reopened = await alice.comments.setState({ id: thread.id, resolved: false, expectedHeads: resolved.heads, agent: AGENT });
   assert.equal(reopened.state, "open");
+});
+
+test("a refused comment request says why in its code, and never that the result is unknown", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault), bob = device(vault, { actor: "bob" }), path = "Notes/plan.md";
+  await alice.workspace.scan();
+  const { id, heads: old } = await alice.comments.post({ path, selector: { quote: "We ship on Friday." }, text: "Confirm the date.", agent: AGENT });
+  const topic = alice.comments.revision("document", id), liked = await alice.comments.react(id, "like", { ...topic, expectedCommentHeads: old, expectedHeads: [] });
+  assert.ok(liked, "the versions that were just read are accepted");
+  await alice.comments.setState({ id, resolved: true, expectedHeads: old, agent: AGENT });
+  await bob.workspace.scan(); await bob.journal.refresh();
+  const now = alice.comments.revision("document", id), heads = [...alice.comments.comment(id).heads], late = md.digest("an older page");
+  const refusals = {
+    "comment.post with a quote that stands at two places": [() => alice.comments.post({ path, selector: { quote: "foo" }, text: "x", agent: AGENT }), "INVALID_ARGUMENT", "ORBIT_COMMENT_SELECTOR_AMBIGUOUS"],
+    "comment.post with a quote that stands nowhere": [() => alice.comments.post({ path, selector: { quote: "absent text" }, text: "x", agent: AGENT }), "NOT_FOUND", "ORBIT_COMMENT_SELECTOR_NOT_FOUND"],
+    "comment.capture on an older page": [() => alice.comments.capture({ path, expectedHash: late, from: 0, to: 4 }), "CONFLICT"],
+    "comment.capture outside the page": [() => alice.comments.capture({ path, expectedHash: md.digest(PLAN), from: 0, to: PLAN.length + 1 }), "INVALID_ARGUMENT"],
+    "comment.reply with old versions": [() => alice.comments.reply({ threadId: id, text: "x", expectedHeads: old, agent: AGENT }), "CONFLICT"],
+    "comment.reply to a resolved thread": [() => alice.comments.reply({ threadId: id, text: "x", expectedHeads: heads, agent: AGENT }), "CONFLICT"],
+    "comment.add to a thread that changed": [() => alice.comments.add({ topicKind: "document", topicId: id, text: "x", ...topic, expectedParentHeads: old }), "CONFLICT"],
+    "comment.state with old versions": [() => alice.comments.setState({ id, resolved: false, expectedHeads: old, agent: AGENT }), "CONFLICT"],
+    "comment.edit on an older page": [() => alice.comments.edit(id, { text: "x" }, { ...now, expectedSourceHash: late, expectedHeads: heads }), "CONFLICT"],
+    "comment.edit without versions": [() => alice.comments.edit(id, { text: "x" }, {}), "INVALID_ARGUMENT"],
+    "comment.edit of a comment that is gone": [() => alice.comments.edit(OLD_ID, { text: "x" }, { expectedHeads: old }), "NOT_FOUND"],
+    "comment.react with old versions of the comment": [() => alice.comments.react(id, "dislike", { ...now, expectedCommentHeads: old, expectedHeads: liked.heads }), "CONFLICT"],
+    "comment.react with old versions of the own reaction": [() => alice.comments.react(id, "dislike", { ...now, expectedCommentHeads: heads, expectedHeads: [] }), "CONFLICT"],
+    "comment.state on another member's comment": [() => bob.comments.setState({ id, deleted: true, expectedHeads: heads, agent: AGENT }), "FORBIDDEN"],
+    "comment.resolve on another member's thread": [() => bob.comments.resolve(id, false, { ...now, expectedHeads: heads }), "FORBIDDEN"],
+    "comment.edit of another member's words": [() => bob.comments.edit(id, { text: "x" }, { ...now, expectedHeads: heads }), "FORBIDDEN"],
+  };
+  const got = {};
+  for (const [request, [send]] of Object.entries(refusals)) got[request] = await send().then(() => ["accepted"], error => { const { code, detail } = requestError(error); return detail ? [code, detail] : [code]; });
+  assert.deepEqual(got, Object.fromEntries(Object.entries(refusals).map(([request, [, ...codes]]) => [request, codes])));
+  assert.deepEqual([...alice.comments.comment(id).heads], heads, "nothing was written");
 });
 
 test("another device reads the agent tags and the origins from the shared store", async () => {

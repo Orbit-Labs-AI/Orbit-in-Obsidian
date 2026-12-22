@@ -135,16 +135,17 @@ class PageStays {
     };
   }
 
-  placesSince(path, record) {
+  placesSince(path, { here = false, ...record } = {}) {
     const page = this.pageSince(path, record), places = new Map(), seen = new Set();
+    const mayBe = here ? isHere : stay => !stay.left.some(exit => exit.by.sha) || !stay.left.some(exit => exit.to);
     const go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);
       for (const exit of [...stay.left].sort(byStep)) if (exit.to) go(exit.to);
-      if (!stay.left.some(exit => exit.by.sha) || !stay.left.some(exit => exit.to)) places.set(nfc(stay.path), stay.path);
+      if (mayBe(stay)) places.set(nfc(stay.path), stay.path);
     };
     if (page) go(page);
-    return places.size ? [...places.values()] : [path];
+    return places.size || (here && page) ? [...places.values()] : [path];
   }
   departures(path) { return this.at(path).flatMap(stay => stay.left).sort(byStep); }
   way(path) {

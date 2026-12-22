@@ -8,12 +8,13 @@ const { digest } = require("../../orbit-core/markdown/markdown.js");
 const { PathMoves } = require("../../orbit-collab-core/path-moves.js");
 
 const A = "Notes/Plan.md", B = "Notes/Old plan.md", C = "Archive/Plan.md";
-const rename = (from, to) => ["R", to, from], add = path => ["A", path], remove = path => ["D", path];
+const rename = (from, to, text) => ["R", to, from, text], add = (path, text) => ["A", path, path, text], remove = (path, text) => ["D", path, path, text];
 
 async function desk({ files = { [A]: "plan" }, keys = {}, indexed = true } = {}) {
   const vault = new Map(Object.entries(files).map(([path, text]) => [path, { path, text }])), commits = [], state = { scans: 0, healthy: true };
   const fileAt = path => vault.get(path) || null, shaOf = count => count.toString(16).padStart(40, "a");
-  const commit = (...changes) => commits.push({ sha: shaOf(commits.length + 1), login: "bob", email: "", at: 0, changes: changes.map(([status, path, oldPath = path]) => ({ status, path, oldPath, oldBlob: shaOf(9), newBlob: shaOf(9) })) });
+  const blobOf = (text = "plan") => digest(text).slice(0, 40);
+  const commit = (...changes) => commits.push({ sha: shaOf(commits.length + 1), login: "bob", email: "", at: 0, changes: changes.map(([status, path, oldPath = path, text]) => ({ status, path, oldPath, oldBlob: blobOf(text), newBlob: blobOf(text) })) });
   const at = sha => commits.findIndex(item => item.sha === sha);
   const git = { available: async () => true, head: async () => state.head || commits.at(-1).sha, isAncestor: async () => true, changes: async (base, head) => commits.slice(at(base) + 1, at(head) + 1), dispose() {} };
   commit(...Object.keys(files).map(add));
@@ -57,9 +58,48 @@ describe("where the page is that a comment was begun on", () => {
     const d = await desk(), bound = d.bind();
     d.put(A, "new plan");
     await d.commit(remove(A));
-    await d.commit(add(A));
+    await d.commit(add(A, "new plan"));
     assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), d.pages.isAt(bound, B)], ["", null, false]);
     await assert.rejects(d.find(bound), { message: PAGE_GONE });
+  });
+
+  it("is nowhere once it was moved and then deleted there, and not the page that took its last name", async () => {
+    const d = await desk(), bound = d.bind();
+    d.drop(A); d.put(B, "plan");
+    await d.commit(rename(A, B));
+    d.drop(B);
+    await d.commit(remove(B));
+    d.put(B, "another page");
+    await d.commit(add(B, "another page"));
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, B), d.pages.isAt(bound, A)], ["", false, null]);
+    await assert.rejects(d.find(bound), { message: PAGE_GONE });
+  });
+
+  it("is its own name again once it was renamed and renamed back, although the file is a new one and its text has changed", async () => {
+    const d = await desk(), bound = d.bind();
+    d.drop(A); d.put(B, "plan");
+    await d.commit(rename(A, B));
+    d.drop(B); d.put(A, "plan, edited");
+    await d.commit(rename(B, A, "plan, edited"));
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), (await d.find(bound)).raw], [A, true, "plan, edited"]);
+  });
+
+  it("is nowhere when a file was deleted and another one written at its name before anything was committed", async () => {
+    const d = await desk(), bound = d.bind();
+    d.drop(A); d.put(A, "another page");
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A)], ["", null]);
+    await assert.rejects(d.find(bound), { message: PAGE_GONE });
+  });
+
+  it("does not go on with the next page of its name when that one is renamed in this app, also after a restart", async () => {
+    const d = await desk(), bound = d.bind();
+    bound.file = null;
+    d.drop(A);
+    await d.commit(remove(A));
+    d.put(A, "new plan");
+    await d.commit(add(A, "new plan"));
+    d.move(A, C);
+    assert.deepEqual([bound.path, d.pages.placeOf(bound), d.pages.isAt(bound, C)], [A, "", false]);
   });
 
   it("follows a rename in this app at once, and further when a colleague's commit takes the page on", async () => {
