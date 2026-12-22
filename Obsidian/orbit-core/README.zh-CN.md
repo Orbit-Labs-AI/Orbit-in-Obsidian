@@ -26,7 +26,7 @@
 | `stats/` | 纯函数活跃度评分曲线（`sqrt` 边际递减）、每日上限计算、热力分级、高频词排序，以及跨模式复用的统计仪表盘视图与磁贴（`stats-view.js`、`stats-widgets.js`）。 |
 | `tasks/` | 参数化有向无环任务依赖图引擎（`task-graph.js`），带精确签名缓存和 `prepare()`。 |
 | `split-explorer/` | 跨模式共享的分栏文件浏览器核心（`explorer-core.js`、前缀字典树路径分类器 `classifier.js`、右键面板菜单、横向滚动文件夹栏、磁盘移动、隐藏规则与 JSONL 历史记录），由 Collab 与 Personal 轻量适配层继承扩展。 |
-| `collab/` | 协作基础原语（`changes.js` 与 `changes-view.js`、`comment-anchor.js`、`comment-render.js`、`edit-refusal.js`、`flash.js`、`mentions.js`、`personal-tasks.js`、`properties.js` 与 `property-order.js`、`resend.js`、`review-waits.js`、`team-rules.js`（团队规则文件的含义）、`trajectory.js`、`vault-paths.js`）。 |
+| `collab/` | 协作基础原语（`changes.js` 与 `changes-view.js`、`closed-draft.js` 与 `open-draft.js`（关掉的对话框把没保存的内容还给谁，开着的显示给谁）、`comment-anchor.js`、`comment-render.js`、`edit-refusal.js`、`flash.js`、`mentions.js`、`personal-tasks.js`、`properties.js` 与 `property-order.js`、`resend.js`、`review-waits.js`、`team-rules.js`（团队规则文件的含义）、`trajectory.js`、`vault-paths.js`）。 |
 | `locales/` | 按 `shared/`、`collab/` 与 `personal/` 拆分的界面多语言词典。 |
 | `styles/` | 组件库的样式层（`tokens.css`、`panel.css`、`modals.css`、`cards.css`、`markdown.css`、`loading.css`、`overlay.css`、`controls.css`、`collab-people.css`、`structures.css`、`charts.css`、`stats.css`、`date-picker.css`、`pickers.css`、`trajectory.css`、`windowed-list.css`、`changes.css`、`diff-view.css`、`timeline.css`、`split-explorer.css`、`flash.css`），由 `ui/kit-styles.js` 以每个文档一份样式表的方式注入；插件的样式表只含自己的规则。 |
 | `node/` | 基于 `0700` 私有临时目录与 SHA-256 摘要校验的命令行桥接传输层（`agent.mjs`，请求最大 1 MiB），规避 `obsidian eval` 内联长字符串截断损坏问题；Git 读取器（`git-history.js`）、笔记历史共用的改名追踪（`git-lineage.js`）、Git 程序规则（`git-binary.js`：可信位置、干净的环境变量、在 macOS 上一次解析系统转接程序）以及 `git-ignores.js`。 |
