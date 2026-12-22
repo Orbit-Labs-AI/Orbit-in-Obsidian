@@ -57,6 +57,29 @@ describe("a vote its owner ended", () => {
     });
   }
 
+  it("the history of each multiple-choice close uses the options, voters and effective deadline of that round", async () => {
+    const { source } = require("../../orbit-testkit/loader.cjs").createSandbox({ Modal: class {} });
+    const { decisionTimeline } = source("orbit-core/collab/trajectory.js");
+    const options = [{ id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" }];
+    const events = [
+      created({ options, closesAt: at(2) }),
+      event(2, [1], 1.5, { options: options.slice(0, 2), eligible: ["bob", "carol", "dave"] }),
+      event(3, [2], 5, { status: "closed", outcome: "" }),
+      event(4, [3], 6, { status: "open", closesAt: at(8), quorum: 3 }),
+      event(5, [4], 11, { status: "closed", outcome: "" }),
+    ];
+    const votes = [
+      ballot("bob", 1, ["a", "c"]), ballot("carol", 1, ["a"]), ballot("eve", 1, ["b"]),
+      ballotOf("dave", [0, [], 3, ["a"]], [1, [0], 9, ["b"]]),
+    ];
+    const record = project("decision", ID, events);
+    const api = { get: () => record, list: kind => kind === "ballot" ? votes : [], team: () => ({ decisionFormat: 2 }) };
+    const timeline = await decisionTimeline(api, ID);
+    const counts = timeline.events.filter(e => e.type === "ended").map(e => Object.fromEntries(e.counts.map(o => [o.label, o.count])));
+    assert.deepEqual(counts, [{ A: 1, B: 0 }, { A: 1, B: 1 }]);
+    assert.deepEqual(timeline.state.tally.counts, { a: 1, b: 1 });
+  });
+
   it("a ballot cast before the end counts whenever it arrives", () => {
     const events = [created(), event(2, [1], 6, { status: "closed", outcome: "" })];
     assert.deepEqual(stateOf(events, ballots.slice(0, 1)).tally.counts, { a: 1, b: 0 });

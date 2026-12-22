@@ -169,7 +169,7 @@ describe("what an analysis could not read", () => {
     assert.deepEqual([reasons(first), failures(first)], [["comment-mention"], [[file(reply), reply.entityId]]]);
     assert.deepEqual(asked.slice(1), [1], "only the record that is still cold is asked for by itself");
     const last = await run(input, { final: true });
-    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], []]);
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(reply), reply.entityId]]]);
   });
 
   it("a comment that may have been written back from a pack is not announced before the pack was read", async () => {
@@ -177,7 +177,8 @@ describe("what an analysis could not read", () => {
     const input = batchOf([event]);
     input.journal.packedEvent = async () => { throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); };
     assert.deepEqual([reasons(await run(input)), failures(await run(input))], [[], [[file(event), event.entityId]]]);
-    assert.deepEqual(reasons(await run(input, { final: true })), ["comment-mention"]);
+    const last = await run(input, { final: true });
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(event), event.entityId]]]);
   });
 
   it("an admin's change is not credited to its owner because its receipt could not be read once", async () => {

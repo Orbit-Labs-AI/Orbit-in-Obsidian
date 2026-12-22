@@ -1,5 +1,8 @@
 "use strict";
 
+const { parseFenceOpen, isFenceClose } = require("../markdown/fences");
+const { parseParenTarget } = require("../markdown/link-target");
+
 const MAX_HTML = 256 * 1024;
 const MAX_DEPTH = 64;
 const DROP = new Set([
@@ -11,8 +14,8 @@ const KEEP = new Set([
   "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td",
   "details", "summary", "kbd", "sup", "sub",
 ]);
-const INLINE_RE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
-const BLOCK_START = /^```|^~~~|^#{1,6}(?:\s|$)|^\s*>\s?|^\s*[-*+]\s+|^\s*\d+[.)]\s+/;
+const INLINE_RE = /`([^`\n]+)`|\[([^\[\]\n]+)\]\(|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
+const BLOCK_START = /^#{1,6}(?:\s|$)|^\s*>\s?|^\s*[-*+]\s+|^\s*\d+[.)]\s+/;
 
 function httpsUrl(raw) {
   try {
@@ -25,7 +28,19 @@ function httpsUrl(raw) {
   }
 }
 
-const plainTextOf = html => String(html || "").replace(/<[^>]*>/g, " ");
+function plainTextOf(html) {
+  if (!html) return "";
+  let text = "", from = 0;
+  while (true) {
+    const open = html.indexOf("<", from);
+    if (open < 0) break;
+    const close = html.indexOf(">", open + 1);
+    if (close < 0) break;
+    text += html.slice(from, open) + " ";
+    from = close + 1;
+  }
+  return text + html.slice(from);
+}
 
 function linkNode(doc, href, text) {
   const a = Object.assign(doc.createElement("a"), { href, className: "external-link", rel: "noopener noreferrer", target: "_blank" });
@@ -85,22 +100,29 @@ function safeFragment(doc, html) {
 }
 
 function appendInline(doc, parent, text) {
+  const inline = new RegExp(INLINE_RE);
   let last = 0;
-  for (const m of text.matchAll(INLINE_RE)) {
+  for (let m; (m = inline.exec(text));) {
+    const link = m[2] !== undefined ? parseParenTarget(text, inline.lastIndex - 1) : null;
+    if (m[2] !== undefined && !link) {
+      while (inline.lastIndex < text.length && !/\s/.test(text[inline.lastIndex])) inline.lastIndex++;
+      continue;
+    }
     if (m.index > last) parent.appendChild(doc.createTextNode(text.slice(last, m.index)));
-    if (m[2] !== undefined) {
-      const href = httpsUrl(m[3]);
+    if (link) {
+      inline.lastIndex = link.end;
+      const href = httpsUrl(link.target);
       parent.appendChild(href ? linkNode(doc, href, m[2]) : doc.createTextNode(m[2]));
     } else {
       const [tag, val] = m[1] !== undefined ? ["code", m[1]]
-        : m[4] !== undefined ? ["strong", m[4]]
-        : m[5] !== undefined ? ["del", m[5]]
-        : ["em", m[6]];
+        : m[3] !== undefined ? ["strong", m[3]]
+        : m[4] !== undefined ? ["del", m[4]]
+        : ["em", m[5]];
       const el = doc.createElement(tag);
       el.textContent = val;
       parent.appendChild(el);
     }
-    last = m.index + m[0].length;
+    last = inline.lastIndex;
   }
   if (last < text.length) parent.appendChild(doc.createTextNode(text.slice(last)));
 }
@@ -108,12 +130,11 @@ function appendInline(doc, parent, text) {
 function renderLines(doc, host, lines, depth = 0) {
   for (let i = 0; i < lines.length;) {
     if (!lines[i].trim()) { i++; continue; }
-    const fence = /^(```|~~~)/.exec(lines[i]);
+    const fence = parseFenceOpen(lines[i]);
     if (fence) {
-      const mark = fence[1];
       i++;
       const code = [];
-      while (i < lines.length && !lines[i].startsWith(mark)) code.push(lines[i++]);
+      while (i < lines.length && !isFenceClose(lines[i], fence)) code.push(lines[i++]);
       if (i < lines.length) i++;
       const pre = doc.createElement("pre");
       pre.appendChild(Object.assign(doc.createElement("code"), { textContent: code.join("\n") }));
@@ -159,7 +180,7 @@ function renderLines(doc, host, lines, depth = 0) {
       continue;
     }
     const block = [];
-    while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i])) block.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i]) && !parseFenceOpen(lines[i])) block.push(lines[i++]);
     if (!block.length) block.push(lines[i++]);
     const p = Object.assign(doc.createElement("p"), { className: "op-p" });
     appendInline(doc, p, block.join("\n"));

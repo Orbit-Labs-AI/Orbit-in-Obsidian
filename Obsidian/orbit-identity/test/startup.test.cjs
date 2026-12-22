@@ -332,6 +332,20 @@ test("reminders requests before the layout is ready answer not ready at once ins
   assert.equal(outcome, "not-ready");
 });
 
+test("peer APIs read the current member folder and store readiness and delegate edit requests", async t => {
+  const { plugin } = await started();
+  t.after(() => plugin.unload());
+  const { api } = plugin;
+  plugin.settings.memberRoot = "People";
+  assert.equal(api.memberRoot(), "People");
+  plugin.storeReadiness = () => ({ waiting: ["bob"] });
+  assert.deepEqual(api.storeReadiness().waiting, ["bob"]);
+  const calls = [];
+  plugin.access.askToEdit = async (path, owner) => calls.push([path, owner]);
+  await api.access.askToEdit("Notes/a.md", "bob");
+  assert.deepEqual(calls, [["Notes/a.md", "bob"]]);
+});
+
 test("access rules are read in onload, so verdicts need no layout", async t => {
   const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }) };
   const host = await started({ files, folders: ["Notes", "Restricted"] });
