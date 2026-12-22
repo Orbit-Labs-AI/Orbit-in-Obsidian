@@ -19,12 +19,13 @@ const ERRORS = {
   permissions: () => t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions."),
   access: () => t("The repository is private or does not exist for this account."),
   invalid: () => t("GitHub refused the request."),
+  "review-unavailable": () => t("Only an open pull request by someone else can be reviewed here."),
   offline: () => t("GitHub could not be reached."),
 };
 
 class GitHubError extends Error {
   constructor(code, status = 0, reset = 0, detail = "") {
-    super(detail || (ERRORS[code] || (() => t("GitHub answered with an error.")))());
+    super(detail || (Object.hasOwn(ERRORS, code) ? ERRORS[code]() : t("GitHub answered with an error.")));
     this.name = "GitHubError";
     this.code = code;
     this.status = status;
@@ -226,7 +227,9 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
     catch (e) {
       if (e?.code === "session-changed" || e?.name === "AbortError" || e?.code === "ABORT_ERR" || signal?.aborted) throw e;
-      throw new GitHubError("offline");
+      const error = new GitHubError("offline");
+      if (["ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e?.code)) error.notSent = true;
+      throw error;
     }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;

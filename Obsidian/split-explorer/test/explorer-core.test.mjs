@@ -69,7 +69,10 @@ function loadBundle({ locale = "en" } = {}) {
     }
     addSettingTab() { this.settingTabs += 1; }
     async loadData() { return typeof this.app.loadSettings === "function" ? this.app.loadSettings() : null; }
-    async saveData(data) { this.saved.push(data); }
+    async saveData(data) {
+      this.saved.push(data);
+      await this.app.vault.adapter.write(`${this.app.vault.configDir}/plugins/${this.manifest.id}/data.json`, JSON.stringify(data));
+    }
   }
   const obsidian = {
     AbstractInputSuggest: class {},
