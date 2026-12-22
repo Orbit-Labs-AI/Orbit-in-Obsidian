@@ -23,6 +23,7 @@ const readModel = () => require("./comment-read-model");
 
 const DAY = 864e5;
 const HOUR = 3600000;
+const CONFIRM_MS = 5000;
 const OFFSET_MAX = 1048576;
 const QUERY_FILTERS = Object.freeze(["path", "member", "text"]);
 const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
@@ -698,10 +699,10 @@ class CommentsService {
         const cur = this.confirmations.get(root.id);
         if (cur?.timer === timer) cur.timer = null;
         this.schedule();
-      }, 5000);
-      this.confirmations.set(root.id, { key, count: 1, timer });
-    } else if (++seen.count === 2) {
-      if (seen.timer) { clearTimeout(seen.timer); seen.timer = null; }
+      }, CONFIRM_MS);
+      this.confirmations.set(root.id, { key, after: Date.now() + CONFIRM_MS, timer });
+    } else if (Date.now() >= seen.after) {
+      this.clearConfirmation(root.id);
       this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: res.from, to: res.to, source: "confirmed" }, 0);
     }
   }

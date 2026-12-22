@@ -3,6 +3,7 @@ const { afterEach, test } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const md = require("../markdown");
+const { createClock } = require("../../orbit-testkit/clock.mjs");
 const { makeHint, hintPath } = require("../anchor-hints");
 const { anchorHash } = require("../comment-anchor");
 const { sharedVault, device, disposeDevices, documentThread, CommentsService } = require("./comment-service-fixture.cjs");
@@ -292,6 +293,32 @@ test("a comment is written once under the ID its caller chose, as a new thread a
   await assert.rejects(answer(), /changed/);
   await assert.rejects(alice.comments.add({ id: "not-an-id", topicKind: "document", topicId: root.id, parentId: root.id, text: "Refused", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads }), /ID/);
   assert.deepEqual(alice.journal.list("comment").map(comment => comment.values.text).sort(), ["Answered once", "Begun once"]);
+});
+
+test("confirming a changed passage takes two matching refreshes at least five seconds apart", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const path = "Notes/a.md", passage = "A passage of some length that will be edited inside.";
+  const note = "Intro line.\n\n" + passage + "\n\nOutro line.\n";
+  const vault = sharedVault({ [path]: note }), alice = device(vault, { members: [{ id: "alice" }] });
+  const from = note.indexOf(passage), { id } = await documentThread(alice, vault, { from, to: from + passage.length });
+  const change = async word => {
+    vault.put(path, note.replace("some", word));
+    await alice.workspace.scan();
+    await alice.comments.refresh();
+    await alice.comments.refresh();
+  };
+  await change("a certain");
+  await clock.advance(4900);
+  assert.equal(hintNames(vault, id).length, 0);
+  await change("a different");
+  await clock.advance(4999);
+  await alice.comments.refresh();
+  await clock.advance(0);
+  assert.equal(hintNames(vault, id).length, 0);
+  await clock.advance(151);
+  const hints = alice.comments.hints.get(id);
+  assert.deepEqual(hints.map(h => [h.source, h.quote]), [["confirmed", passage.replace("some", "a different")]]);
 });
 
 test("hint cleanup runs again only when hints, comments or a time boundary changed", async () => {
