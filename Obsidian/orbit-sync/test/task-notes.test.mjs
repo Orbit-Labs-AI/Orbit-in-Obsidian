@@ -64,15 +64,16 @@ describe("Orbit Sync merges a member task note task by task", () => {
 });
 
 describe("devices that change one task note at the same time", () => {
-  const FILES = { "README.md": "init\n", [PATH]: note([task(1), task(2), task(3), task(4)]) };
-  const race = async (t, onAlice, onBob) => {
-    const team = await createTeam(t, { devices: ["alice", "bob"], files: FILES }), [alice, bob] = team.devices;
+  const ELSEWHERE = "Notes/发版任务.md";
+  const race = async (t, onAlice, onBob, { path = PATH, movedTo = "", order = ["alice", "bob", "alice"] } = {}) => {
+    const team = await createTeam(t, { devices: ["alice", "bob"], files: { "README.md": "init\n", [path]: note([task(1), task(2), task(3), task(4)]) } }), [alice, bob] = team.devices;
     await team.run(["alice", "bob"]);
-    alice.edit(PATH, onAlice);
-    bob.edit(PATH, onBob);
-    await team.run(["alice", "bob", "alice"]);
+    alice.edit(path, onAlice);
+    if (movedTo) alice.rename(path, movedTo);
+    bob.edit(path, onBob);
+    await team.run(order);
     await team.converged();
-    return { text: alice.text(PATH), records: team.lab.remotePaths().filter(path => path.includes("/conflicts/")).length };
+    return { text: alice.text(movedTo || path), records: team.lab.remotePaths().filter(name => name.includes("/conflicts/")).length };
   };
 
   it("each finishes another task: both tasks are done on both devices, and nobody is asked anything", async t => {
@@ -93,6 +94,20 @@ describe("devices that change one task note at the same time", () => {
     assert.deepEqual(states(text).map(([title]) => title), ["Task 1", "Task 11", "Task 12", "Task 2", "Task 3", "Task 4"]);
     assert.equal(records, 0);
   });
+
+  it("the name of the note makes no difference: one finishes the task that the other cancels in a list that lies in another folder", async t => {
+    const { text, records } = await race(t, change(3, { status: "done" }, "alice", 1), change(3, { status: "canceled" }, "bob", 2), { path: ELSEWHERE });
+    assert.deepEqual(states(text), [["Task 1", "todo", " ", "todo"], ["Task 2", "todo", " ", "todo"], ["Task 3", "canceled", " ", "canceled"], ["Task 4", "todo", " ", "todo"]]);
+    assert.equal(records, 1);
+  });
+
+  for (const [who, order] of [["the member who moved it", ["bob", "alice", "bob"]], ["the other member", ["alice", "bob", "alice"]]]) {
+    it(`a list that one member moves while both change it is still merged task by task, when ${who} merges`, async t => {
+      const { text, records } = await race(t, change(3, { status: "done" }, "alice", 1), change(3, { status: "canceled" }, "bob", 2), { movedTo: ELSEWHERE, order });
+      assert.deepEqual(states(text).map(([title, status]) => [title, status]), [["Task 1", "todo"], ["Task 2", "todo"], ["Task 3", order[0] === "bob" ? "done" : "canceled"], ["Task 4", "todo"]]);
+      assert.equal(records, 1);
+    });
+  }
 
   it("two tasks that become each other's parent at the same time never lock the note", async t => {
     const { text, records } = await race(t, change(1, { parentId: id(4) }, "alice", 1), change(4, { parentId: id(1) }, "bob", 2));
