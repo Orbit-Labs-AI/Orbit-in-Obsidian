@@ -150,6 +150,32 @@ test("Pop out hands the unsaved vote to its dialog and leaves the details open w
   assert.deepEqual([opened, closed], [[["d1", true, 0], ["d1", true, 0], ["d1", true, 0]], 1]);
 });
 
+test("a vote with unsaved words that leaves the Board's details offers them again, and the same vote opened once more keeps them", async t => {
+  const f = await createBoardFixture({ language: "en" });
+  t.after(() => f.cleanup());
+  const mounts = [], draft = Object.freeze([]);
+  f.app.workspace.getLeavesOfType = () => [{ view: f.view }];
+  f.plugin.openBoard = async () => f.view;
+  f.app.plugins.plugins["orbit-decisions"] = { api: {
+    version: 1,
+    mountDecisionDetail: (_box, id, options) => { mounts.push([id, options.editDraft === draft]); return { editDraft: () => draft, leave: async () => (id === "d1" ? draft : null), destroy() {} }; },
+  } };
+  const undo = () => { f.flushRaf(); return f.doc.body.querySelector('[data-action="toast-action"]'); };
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  f.view.openDetail("decision", "d1");
+  f.view.openDetail("decision", "d1");
+  assert.deepEqual(mounts, [["d1", false], ["d1", true]]);
+  for (const leave of [() => f.view.openDetail("decision", "d2"), () => [...f.view.detailEl.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Close").emit("click")]) {
+    leave();
+    await settle();
+    assert.ok(undo());
+    undo().emit("click");
+    await settle();
+    await settle();
+    assert.deepEqual([f.view.activeDetail?.id, mounts.at(-1)], ["d1", ["d1", true]]);
+  }
+});
+
 const UNSAVED = {
   question: { write(h, child, text) { h.click(child.editButton); h.type(child.titleInput, text); }, read: child => (child.titleInput.hidden ? null : child.titleInput.value) },
   context: { write(h, child, text) { h.click(child.contextButton); h.type(child.rationaleInput.editor.input, text); }, read: child => (child.contextEditor.hidden ? null : child.rationaleInput.value) },

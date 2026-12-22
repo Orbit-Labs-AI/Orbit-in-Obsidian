@@ -341,7 +341,7 @@ class OrbitDecisionsPlugin extends Plugin {
     return new (forms().QuickVote)(this.app, {
       title, options, replace: source.replace, anchor: () => cursorRect(source.editor, source.from), owner: this,
       onSubmit: v => this.createInPlace(source, actor, v),
-      onMore: v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true }).open(),
+      onMore: v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true, typed: !!(v.title || v.labels.length) }).open(),
       onCancel: () => restoreEditor(source),
     }).open();
   }
@@ -480,6 +480,11 @@ class OrbitDecisionsPlugin extends Plugin {
       text: t("Decision deleted."), owner: this,
       onUndo: () => this.guard(async () => { await api.restore(receipt); this.notify(t("Decision restored.")); }),
     });
+  }
+
+  offerDraft(target, author, reopen) {
+    if (!this.active) return;
+    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, author, reopen, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
   }
 
   async proposeFromTask(id) {

@@ -1000,9 +1000,10 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   unsavedDrafts() {
     this.readEdit();
-    const unsaved = [...this.drafts.values()].filter(draft => draft.unsaved);
-    return unsaved.length ? unsaved : null;
+    return VoteDraft.unsavedOf(this.drafts.values());
   }
+
+  async written() { for (let seen = null; seen !== this.writes;) await (seen = this.writes); }
 
   takeDrafts(drafts) { for (const draft of Array.isArray(drafts) ? drafts : []) if (draft.id === this.id) this.drafts.set(draft.actor, draft.copy()); }
 
@@ -1420,7 +1421,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     memo(this, "reopen", this.reopenEl, show, show && [this.actor, vote.phase, vote.deadline], box => {
       heading(box, label);
       help(box, draft ? "Choose a deadline in the future." : "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.");
-      const row = el(box, "div", "od-flex", undefined, { on: { change: () => Object.assign(when, { date: this.reopenDate.value, time: this.reopenTime.value }) } });
+      const row = el(box, "div", "od-flex", undefined, { on: { change: () => Object.assign(when, { date: this.reopenDate.value, time: this.reopenTime.value, chosen: true }) } });
       this.reopenDate = dateField(row, { value: when.date, label: t("Deadline") });
       this.reopenTime = el(row, "input", "", undefined, { type: "time", value: when.time, "aria-label": t("Time") });
       const actions = el(box, "div", "od-flex");
@@ -1669,6 +1670,7 @@ function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close =
   if (cid) child.focusComment?.(cid);
   else if (discussion) child.discussionCleanup?.open?.({ scroll: true });
   if (ballot && !cid) child.focusBallot?.();
+  const destroy = () => { child.unload(); containerEl.replaceChildren(); };
   return {
     child,
     editDraft: () => child.unsavedDrafts(),
@@ -1676,7 +1678,14 @@ function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close =
     focusBallot: () => child.focusBallot?.(),
     runPrimary: () => child.runPrimary?.(),
     refresh: () => child.refresh?.(),
-    destroy: () => { child.unload(); containerEl.replaceChildren(); },
+    destroy,
+    leave: async () => {
+      const drafts = child.unsavedDrafts();
+      destroy();
+      await child.written();
+      const api = provider(plugin.app);
+      return !api || api.get("decision", id) ? VoteDraft.unsavedOf(drafts) : null;
+    },
   };
 }
 
@@ -1698,7 +1707,11 @@ class DecisionModal extends Modal {
     this.scope?.register?.(["Mod"], "Enter", () => { this.child?.runPrimary?.(); return false; });
   }
 
-  onClose() { this.pane?.destroy?.(); this.plugin.modals.delete(this); }
+  onClose() {
+    const { plugin, id } = this, author = this.child?.actor;
+    plugin.modals.delete(this);
+    void this.pane?.leave().then(editDraft => { if (editDraft) plugin.offerDraft(this.contentEl, author, () => plugin.openDecision(id, { editDraft })); });
+  }
 }
 
 module.exports = { DecisionRenderChild, DecisionModal, mountDecisionDetail };

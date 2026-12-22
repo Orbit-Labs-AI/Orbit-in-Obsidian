@@ -274,10 +274,10 @@ class OrbitBoardView extends ItemView {
 
   openDetail(kind, id, options = {}) {
     if (!this.board || !id) return false;
-    const { element } = ui(), kit = kitMod();
-    this.closeDetail();
+    const { element } = ui(), kit = kitMod(), shown = this.activeDetail;
+    if (shown?.kind === kind && shown.id === id) { options = { ...this.detailState(), ...options }; this.closeDetail(); } else this.leaveDetail();
     const entry = { kind, id, cleanup: null };
-    const closeSelf = () => { if (this.activeDetail === entry) this.closeDetail(); };
+    const closeSelf = () => { if (this.activeDetail === entry) this.leaveDetail(); };
     this.activeDetail = entry;
     try {
       const split = this.splitEl = this.board.ownerDocument.createElement("div");
@@ -294,7 +294,7 @@ class OrbitBoardView extends ItemView {
           const isDec = kind === "decision";
           void this.plugin.run(isDec ? "Open decision" : "Open task", async () => {
             const opened = await (isDec ? this.plugin.openDecision(id, { modal: true, editDraft: entry.editDraft?.() }) : this.plugin.openTask(id, { modal: true }));
-            if (opened !== false) closeSelf();
+            if (opened !== false && this.activeDetail === entry) this.closeDetail();
           }, null, this);
         },
       });
@@ -317,7 +317,7 @@ class OrbitBoardView extends ItemView {
             embedded: true, ballot: Boolean(options?.ballot), discussion: Boolean(options?.discussion),
             commentId: options?.commentId || "", close: closeSelf, editDraft: options?.editDraft,
           });
-          entry.editDraft = () => mounted?.editDraft?.();
+          Object.assign(entry, { editDraft: () => mounted?.editDraft?.(), leave: () => mounted?.leave?.() });
           entry.cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
         } else {
           const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
@@ -331,6 +331,12 @@ class OrbitBoardView extends ItemView {
       this.closeDetail();
       throw err;
     }
+  }
+
+  leaveDetail() {
+    const { id, leave } = this.activeDetail || {}, author = this.plugin.provider()?.getActor(), left = leave?.();
+    this.closeDetail();
+    void left?.then(editDraft => { if (editDraft) this.plugin.offerDraft(this.contentEl, author, () => this.plugin.openDecision(id, { inBoard: true, editDraft })); });
   }
 
   closeDetail() {
@@ -1570,6 +1576,11 @@ class OrbitBoardPlugin extends Plugin {
     member = this.canonicalMember(member);
     if (!isTab(panel)) throw new Error("This board link names an unknown list.");
     (await this.openBoard())?.selectTab(panel, member, true);
+  }
+
+  offerDraft(target, author, reopen) {
+    if (!this.active) return;
+    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, author, reopen, run: fn => this.run("Undo", fn), actor: () => this.provider()?.getActor() });
   }
 
   async propose(id) {
