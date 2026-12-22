@@ -9,6 +9,11 @@ const GENERIC = "The action could not be completed. Review the current item and 
 const access = answer => ({ can: () => answer });
 const can = (reason, rest = {}) => access({ ok: false, enforced: true, reason, ...rest });
 
+const withStartup = change => ({ app, startup }) => {
+  const own = startup();
+  Object.defineProperty(app, Symbol.for("orbit.startup.v1"), { value: { ...own, ...change(own) } });
+};
+
 async function noteHost(t, path, text, { rules = null, ...options } = {}) {
   const host = await decisionHost(t, { files: { [path]: text }, ...options });
   if (rules) host.api.access = rules;
@@ -47,13 +52,12 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
   it("onload schedules the block index at idle through the startup scheduler and never waits for layout-ready itself", async t => {
     const scheduled = [], marks = [];
     let waits = 0;
-    const host = await decisionHost(t, { prepare: ({ app, startup }) => {
-      const own = startup(), { workspace } = app, { onLayoutReady } = workspace;
-      Object.defineProperty(app, Symbol.for("orbit.startup.v1"), { value: {
-        ...own,
+    const host = await decisionHost(t, { prepare: screen => {
+      withStartup(own => ({
         schedule: (task, options) => { scheduled.push(options); return own.schedule(task, options); },
         mark: label => { marks.push(label); own.mark(label); },
-      } });
+      }))(screen);
+      const { workspace } = screen.app, { onLayoutReady } = workspace;
       workspace.onLayoutReady = callback => { waits += 1; onLayoutReady.call(workspace, callback); };
     } });
     const { signal } = host.plugin.lifetime, own = scheduled.filter(({ label }) => label.startsWith("decisions:"));
@@ -117,14 +121,16 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
   });
 
   it("locate finds a vote nested in a list before the first scan by running the index's scan, reading each note once", async t => {
-    const nested = "- Topic\n" + blockOf(ID).replace(/^(?=.)/gm, "  "), host = await decisionHost(t, { idle: false, files: { "Notes/list.md": nested, "Notes/plain.md": "Nothing here" } });
-    const { vault, plugin } = host, { cachedRead } = vault, reads = [];
+    const nested = "- Topic\n" + blockOf(ID).replace(/^(?=.)/gm, "  "), idleNeverComes = withStartup(own => ({ schedule: (task, options) => (options.label === "decisions:homes" ? new Promise(() => {}) : own.schedule(task, options)) }));
+    const host = await decisionHost(t, { prepare: idleNeverComes, files: { "Notes/list.md": nested, "Notes/plain.md": "Nothing here" } });
+    const { vault, plugin } = host, { homes } = plugin, { cachedRead } = vault, reads = [];
+    for (const known of [homes.byPath, homes.stamps]) known.clear();
+    homes.byId = null;
     vault.cachedRead = file => { reads.push(file.path); return cachedRead.call(vault, file); };
-    await host.app.metadataCache.flush();
-    assert.equal(plugin.homes.scanned, false);
+    assert.deepEqual([homes.scanned, homes.ids().size], [false, 0], "metadata from the last start announces no note");
     assert.deepEqual(await plugin.locate(ID), { path: "Notes/list.md", line: 1 });
     assert.deepEqual(reads, ["Notes/list.md", "Notes/list.md"], "one read by the scan, one by locate for the line");
-    assert.equal(plugin.homes.scanned, true);
+    assert.equal(homes.scanned, true);
   });
 });
 

@@ -77,7 +77,7 @@ function createMember(clock, login, { format, tieBreaker, admins, members }, vau
   };
 }
 
-async function openScreen(clock, member, teardown, { language = "en", identity = true, idle = true, renderer, prepare, another }) {
+async function openScreen(clock, member, teardown, { language = "en", identity = true, renderer, prepare, another }) {
   const dom = createDom({ clock }), before = dom.snapshot(), renders = [], places = [], suggests = [];
   const MarkdownRenderer = { render: renderer ?? (async (_app, markdown, element) => { renders.push(markdown); element.createEl("p", { text: markdown }); }) };
   const host = createObsidian({ clock, dom, vault: member.vault, obsidian: { MarkdownRenderer } });
@@ -178,7 +178,7 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
   await prepare?.(screen);
   await clock.until(host.start([...(identity ? [identityPlugin] : []), decisionsPlugin(source)]));
   screen.plugin = app.plugins.plugins["orbit-decisions"];
-  if (idle) await clock.advance(START_WORK_MS);
+  await clock.advance(START_WORK_MS);
   return screen;
 }
 
