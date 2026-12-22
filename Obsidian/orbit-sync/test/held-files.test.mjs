@@ -377,3 +377,35 @@ test("a refused plugin file that could not be moved stays blocked and the next c
   assert.equal(bob.read(STYLES), null);
   assert.equal(bob.config.problems.has(`restore-${STYLES}`), false);
 }));
+
+test("a refused plugin file is kept once however many pulls follow, and no device removes it for the team", () => withTeam(noStyles, async team => {
+  const devices = [team.device("bob", { enabled: ["tasks"] }), team.device("second", { login: "maint", enabled: ["tasks"] })];
+  for (const device of devices) await device.start();
+  team.push("a member adds a stylesheet", { [STYLES]: ".refused{}\n" }, "carol");
+  for (const device of devices) await device.cycle();
+  for (const n of [1, 2]) {
+    team.push(`a setting and a note, ${n}`, { [APP]: JSON.stringify({ n }), [`Notes/${n}.md`]: "text\n" });
+    for (const device of devices) await device.cycle();
+  }
+  for (const device of devices) {
+    await device.restart();
+    device.write(`Notes/${device.login}.md`, "own\n");
+    await device.cycle();
+    assert.deepEqual([device.read(STYLES), fs.readdirSync(path.join(device.dir, ".git/orbit-sync/kept")).length], [null, 1], device.login);
+  }
+  assert.equal(team.remote(STYLES), ".refused{}\n");
+}));
+
+test("a quit between the record of a refused plugin file and its move is made good at the next start", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start(), { rename } = fs.promises, reached = Promise.withResolvers();
+  team.push("a member adds a stylesheet", { [STYLES]: ".refused{}\n" }, "carol");
+  fs.promises.rename = (from, to) => {
+    if (!String(to).includes(path.join("orbit-sync", "kept"))) return rename(from, to);
+    reached.resolve();
+    return new Promise(() => {});
+  };
+  try { void bob.cycle(); await reached.promise; } finally { fs.promises.rename = rename; }
+  assert.deepEqual([bob.read(STYLES), bob.record().paths[STYLES].disk], [".refused{}\n", ""]);
+  await bob.restart(undefined, { clean: false });
+  assert.equal(bob.read(STYLES), null);
+}));
