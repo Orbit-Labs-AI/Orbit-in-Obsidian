@@ -24,10 +24,6 @@ function changeSet(changes) {
       }
       return pos + delta;
     },
-    touchesRange(from, to = from) {
-      for (const change of placed) if (change.fromA <= to && change.toA >= from) return change.fromA < from && change.toA > to ? "cover" : true;
-      return false;
-    },
   };
 }
 

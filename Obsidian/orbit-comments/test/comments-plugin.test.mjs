@@ -240,25 +240,21 @@ test("A second request for a note's older threads joins the load in flight", asy
 });
 
 test("The interface language is resolved at the first lookup and again only after it changes", async t => {
-  const scene = await busScene(t), i18n = scene.box.source("orbit-core/runtime/i18n.js");
-  scene.obsidian.getLanguage = undefined;
-  let reads = 0;
-  const getConfig = scene.vault.getConfig.bind(scene.vault);
-  t.mock.method(scene.vault, "getConfig", key => { if (key !== "language") return getConfig(key); reads++; return "en"; });
-  const { plugin } = await bootCounting(scene);
+  const scene = await busScene(t), i18n = scene.box.source("orbit-core/runtime/i18n.js"), asked = t.mock.method(scene.obsidian, "getLanguage"), reads = () => asked.mock.callCount();
+  const { plugin } = await bootCounting(scene), lookUp = () => { for (let index = 0; index < 50; index++) i18n.t("Comments"); };
   i18n.t("Comments");
-  const resolved = reads;
+  const resolved = reads();
   assert.ok(resolved <= 1);
-  for (let index = 0; index < 50; index++) i18n.t("Comments");
-  assert.equal(reads, resolved);
+  lookUp();
+  assert.equal(reads(), resolved);
   assert.equal(i18n.language(), "en");
   scene.app.workspace.trigger("orbit-language:changed");
-  for (let index = 0; index < 50; index++) i18n.t("Comments");
-  assert.equal(reads, resolved + 1);
+  lookUp();
+  assert.equal(reads(), resolved + 1);
   scene.app.plugins.plugins["orbit-identity"].settings.language = "zh-CN";
-  for (let index = 0; index < 50; index++) i18n.t("Comments");
+  lookUp();
   assert.equal(i18n.language(), "zh-CN");
-  assert.equal(reads, resolved + 1);
+  assert.equal(reads(), resolved + 1);
   plugin.unload();
 });
 
