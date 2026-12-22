@@ -293,9 +293,11 @@ class OrbitBoardView extends ItemView {
       kit.iconButton(head, {
         icon: "external-link", label: t("Pop out"), size: "small",
         onClick: () => {
-          closeSelf();
           const isDec = kind === "decision";
-          void this.plugin.run(isDec ? "Open decision" : "Open task", () => (isDec ? this.plugin.openDecision(id, { modal: true }) : this.plugin.openTask(id, { modal: true })), null, this);
+          void this.plugin.run(isDec ? "Open decision" : "Open task", async () => {
+            const opened = await (isDec ? this.plugin.openDecision(id, { modal: true, editDraft: entry.editDraft?.() }) : this.plugin.openTask(id, { modal: true }));
+            if (opened !== false) closeSelf();
+          }, null, this);
         },
       });
       kit.iconButton(head, { icon: "x", label: t("Close"), size: "small", onClick: closeSelf });
