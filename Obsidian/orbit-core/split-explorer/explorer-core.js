@@ -2194,14 +2194,83 @@ class SplitExplorerCorePlugin extends Plugin {
     return from ? from !== s : items.some((i) => this.classifier.sectionOf(i) !== s);
   }
 
+  copyPath(file, folder) {
+    const base = isRoot(folder) ? '' : `${folder.path}/`;
+    const name = file.name;
+    const dot = file instanceof TFolder ? -1 : name.lastIndexOf('.');
+    const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : '';
+    const stem = ext ? name.slice(0, dot) : name;
+    return this.app.vault.getAvailablePath?.(base + stem, ext) ?? base + name;
+  }
+
+  async pasteItems(view, { paths, operation }) {
+    const focus = view.tree?.focusedItem?.file;
+    const folder = focus ? (focus instanceof TFolder ? focus : focus.parent)
+      : this.viewSection(view) ? this.targetFolder(this.paneOf(view), { picked: true }) : this.app.vault.getRoot();
+    if (!(folder instanceof TFolder)) {
+      new Notice(getT().dropOnFolder);
+      return [];
+    }
+    if (!Array.isArray(paths) || !paths.length || !paths.every(safeVaultPath)) throw new WriteRefused('paste');
+    const files = paths.map((path) => this.vaultItem(path));
+    if (!files.every(isItem)) throw new WriteRefused('paste');
+    if (operation === 'cut' && view.itemsBeingCut?.length) {
+      const selected = new Map(view.itemsBeingCut.map(({ file }) => [file.path, file]));
+      if (files.some((file) => selected.has(file.path) && selected.get(file.path) !== file)) throw new WriteRefused('paste');
+    }
+    const items = outermostItems(files);
+    if (items.some((file) => file instanceof TFolder && inside(folder.path, file.path))) {
+      new Notice(getT().dropSelf);
+      return [];
+    }
+    const target = folder.path;
+    const picked = items.map((file) => ({ file, path: file.path }));
+    const paste = async () => {
+      if (!isRoot(folder)) this._checkItem(folder, target);
+      for (const { file, path } of picked) this._checkItem(file, path);
+      if (operation === 'cut') {
+        await this.moveToFolder(items, folder);
+        return picked.filter(({ file, path }) => file.path !== path).map(({ file }) => file.path);
+      }
+      const check = (file) => {
+        const to = this.copyPath(file, folder);
+        requireChange(this.mayChange('copy', file, to));
+        return to;
+      };
+      for (const file of items) check(file);
+      const copied = [];
+      for (const { file, path } of picked) {
+        if (!isRoot(folder)) this._checkItem(folder, target);
+        this._checkItem(file, path);
+        const to = check(file);
+        await this.app.vault.copy(file, to);
+        copied.push(to);
+      }
+      return copied;
+    };
+    return typeof view.workQueue?.queue === 'function' ? view.workQueue.queue(paste) : paste();
+  }
+
   _dropDecision(v, node, ev) {
     const t = getT();
     const items = itemsOf(this.app.dragManager?.draggable).filter(isItem);
     const place = this._dropPlace(v, node);
     if (!items.length) {
       const files = Array.from(ev?.dataTransfer?.types ?? []).includes('Files');
-      if (!files || !place.area || this.app.dragManager?.draggable || (place.folder && !isRoot(place.folder))) return null;
-      return this.viewSection(v) ? { refuse: t.dropOnFolder } : this.mayChange('create', null, '') ? { refuse: this.topText(), top: true } : null;
+      if (!files || this.app.dragManager?.draggable) return null;
+      if (place.area && this.viewSection(v)) return { refuse: t.dropOnFolder };
+      const folder = place.area ? this.app.vault.getRoot() : place.folder;
+      const opts = { quiet: ev?.type !== 'drop' };
+      let ref = this.mayChange('create', null, isRoot(folder) ? '' : folder.path, opts);
+      for (const file of Array.from(ev?.dataTransfer?.files ?? [])) {
+        if (ref) break;
+        if (file.name) ref = this.mayChange('create', null, this.copyPath(file, folder), opts);
+      }
+      if (!ref && ev.type === 'drop' && this.app.importAttachments) {
+        this.importTarget = folder;
+        this.later(() => { if (this.importTarget === folder) this.importTarget = null; }, 0);
+      }
+      return ref ? { refuse: this.refusalText(ref), top: true, reason: ref } : null;
     }
     const s = this.viewSection(v);
     const cross = Boolean(s) && this._isCross(items, s);
@@ -2452,6 +2521,7 @@ class SplitExplorerCorePlugin extends Plugin {
       const out = decide(e);
       if (!out) return;
       e.preventDefault();
+      if (out.refuse) e.stopImmediatePropagation?.();
       const mgr = this.app.dragManager;
       if (e.dataTransfer) e.dataTransfer.dropEffect = out.refuse ? 'none' : 'move';
       mgr?.setAction?.(out.refuse ?? out.action);
@@ -2485,7 +2555,9 @@ class SplitExplorerCorePlugin extends Plugin {
         e.stopPropagation();
         this.endDrag();
         if (out.refuse) {
-          if (out.top) this.noticeRefusal(out.reason);
+          e.stopImmediatePropagation?.();
+          if (out.reason) this.noticeRefusal(out.reason);
+          else new Notice(out.refuse);
           return;
         }
         const t = getT();

@@ -3,7 +3,7 @@
 const { FileSystemAdapter, FuzzySuggestModal, TFile, TFolder, debounce, normalizePath } = require('obsidian');
 const { ADAPTER_METHODS, AGENT, CORE_VIEW, EXPLORER_METHODS, GIT_PLUGIN, YIELD_MS, yieldToFrame } = require('./constants');
 const { parentOf, revealHidden } = require('./hidden');
-const { errorInfo, isHiddenPath, nowMs } = require('./settings-core');
+const { errorInfo, isHiddenPath, nowMs, safeVaultPath } = require('./settings-core');
 const { isRoot } = require('./classifier');
 
 const TIME_ORDERS = new Set(['byModifiedTime', 'byModifiedTimeReverse', 'byCreatedTime', 'byCreatedTimeReverse']);
@@ -237,6 +237,30 @@ function patchExplorerPrototype(p, proto) {
       });
       return o.call(this, f, nl);
     },
+    handlePaste: (o) => async function (event) {
+      const raw = p.splitActive && p.suite?.mayChange && event.clipboardData?.getData?.('obsidian/files');
+      if (!raw) return o.call(this, event);
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      try {
+        const paths = await p.pasteItems(this, JSON.parse(raw));
+        if (!paths?.length) return;
+        for (const item of this.itemsBeingCut ?? []) item.selfEl?.removeClass?.('is-cut');
+        this.itemsBeingCut = [];
+        const rows = paths.map((path) => this.fileItems?.[path]).filter(Boolean);
+        this.tree.clearSelectedDoms?.();
+        for (const row of rows) this.tree.selectItem?.(row);
+        if (rows.length) {
+          this.tree.setFocusedItem?.(rows[0], true);
+          this.revealInFolder(rows[0].file);
+        }
+      } catch (err) {
+        if (!p._blockedWrite(err)) {
+          p.report('warn', 'paste.failed', undefined, { error: errorInfo(err) });
+          p.noticeRefusal('paste');
+        }
+      }
+    },
     startRenameFile: (o) => function (f, ...r) {
       const ref = p.splitActive && f ? p.mayChange('rename', f) : null;
       if (ref) {
@@ -311,10 +335,75 @@ function patchCoreRevealCommand(p) {
   });
 }
 
+class CreationRefused extends Error {}
+
+function guardNewPath(p, path, folderOnly = false) {
+  const folder = parentOf(path);
+  let ref = safeVaultPath(path) ? null : 'invalidPath';
+  const vault = p.app.vault;
+  for (let dir = folder; !ref && dir; dir = parentOf(dir)) {
+    if (vault.getAbstractFileByPathInsensitive?.(dir) ?? vault.getAbstractFileByPath(dir)) break;
+    ref = p.mayChange('mkdir', null, dir);
+  }
+  ref ||= p.mayChange('create', null, folder) || (!folderOnly && p.mayChange('create', null, path));
+  if (ref) {
+    p.noticeRefusal(ref);
+    throw new CreationRefused(p.refusalText(ref));
+  }
+}
+
 function watchFileManagerCreation(p) {
   const fm = p.app?.fileManager;
   if (!fm) return;
   const picked = (h, pane) => (pane ? guarded(p, h, () => p.targetFolder(pane, { picked: true }), null) : null);
+  const vault = p.app.vault;
+  const pending = new Set();
+  let creating = null;
+  if (p.suite?.mayChange) {
+    p.register(wrapMethod(vault, 'getAvailablePath', (get) => function (...args) {
+      const path = get.apply(this, args);
+      if (creating && !creating.path) {
+        creating.path = path;
+        guardNewPath(p, path);
+      }
+      for (const request of pending) {
+        if (!request.names) continue;
+        const base = isRoot(request.folder) ? '' : `${request.folder.path}/`;
+        if (!args[0].startsWith(base)) continue;
+        const name = args[0].slice(base.length);
+        if (request.names.has(name) || (request.names.has('Pasted image') && name.startsWith('Pasted image '))) request.roots.add(path);
+      }
+      return path;
+    }));
+    p.register(wrapMethod(p.app, 'importAttachments', (importFiles) => async function (files, folder, ...args) {
+      if (!folder || p.importTarget !== folder) return importFiles.call(this, files, folder, ...args);
+      p.importTarget = null;
+      const request = { folder, names: new Set(files.map((item) => item.name)), roots: new Set() };
+      pending.add(request);
+      try { return await importFiles.call(this, files, folder, ...args); }
+      catch (err) { if (err instanceof CreationRefused) return []; throw err; }
+      finally { pending.delete(request); }
+    }));
+    for (const method of ['create', 'createFolder', 'createBinary']) {
+      p.register(wrapMethod(vault, method, (write) => function (path, ...args) {
+        for (const request of pending) {
+          if (request.folder && method !== 'create') {
+            const base = isRoot(request.folder) ? '' : `${request.folder.path}/`;
+            if (!path.startsWith(base)) continue;
+            const first = path.slice(base.length).split('/')[0];
+            if (request.roots.has(base + first)) {
+              guardNewPath(p, path);
+              break;
+            }
+          } else if (request.path === path || (method === 'createFolder' && request.path?.startsWith(`${path}/`))) {
+            guardNewPath(p, request.path);
+            break;
+          }
+        }
+        return write.call(this, path, ...args);
+      }));
+    }
+  }
   if (typeof fm.getNewFileParent === 'function') {
     p.register(wrapMethod(fm, 'getNewFileParent', (o) => function (...a) {
       return p.allowedParent(picked('getNewFileParent', guarded(p, 'getNewFileParent', () => p.activePane(), null)) || o.apply(this, a));
@@ -326,16 +415,30 @@ function watchFileManagerCreation(p) {
       const pv = act ? p.paneView(act) : null;
       return { pane: act, v: pv, s: pv ? p.viewSection(pv) : null };
     }, {});
-    const chosen = par == null && Boolean(pane);
-    const f = p.allowedParent(par ?? picked(m, pane));
-    const ref = p.createRefusal(kindOf(r), f, s);
+    const named = m === 'createNewFile' && typeof r[0] === 'string' && /[/\\]/.test(r[0]);
+    const chosen = !named && par == null && Boolean(pane);
+    if (p.suite?.teamConfigReady && !p.suite.configReady) await p.suite.teamConfigReady;
+    const f = named ? par : p.allowedParent(par ?? picked(m, pane));
+    const ref = named ? null : p.createRefusal(kindOf(r), f, s);
+    if (named && p.suite?.mayChange) {
+      const base = f && !isRoot(f) ? `${f.path}/` : '';
+      guardNewPath(p, base + normalizePath(r[0].trim()), true);
+    }
     if (ref) {
       p.noticeRefusal(ref);
       throw new Error(p.refusalText(ref));
     }
-    const item = await o.call(this, f, ...r);
-    if (item instanceof TFile || item instanceof TFolder) guarded(p, m, () => p.claimCreated(item, chosen ? v : null, chosen ? s : null));
-    return item;
+    const request = {};
+    const previous = creating;
+    pending.add(request);
+    try {
+      let work;
+      creating = request;
+      try { work = o.call(this, f, ...r); } finally { creating = previous; }
+      const item = await work;
+      if (item instanceof TFile || item instanceof TFolder) guarded(p, m, () => p.claimCreated(item, chosen ? v : null, chosen ? s : null));
+      return item;
+    } finally { pending.delete(request); }
   }));
   watch('createNewFile', ([n, e]) => String(e || (String(n ?? '').includes('.') ? String(n).split('.').pop() : '') || 'md').toLowerCase());
   watch('createNewFolder', () => 'folder');

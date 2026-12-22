@@ -506,9 +506,11 @@ class PolicyController {
     if (!r) return '';
     const k = typeof r === 'string' ? r : r.kind;
     if (r.path) return `${r.path}: ${this.refusalText({ ...r, path: null })}`;
-    if (k === 'loading' || k === 'unknown') {
+    if (['loading', 'unknown', 'paste', 'invalidPath'].includes(k)) {
       prepareKitText();
       const { t } = require('../../../orbit-core/runtime/i18n');
+      if (k === 'paste') return t('Could not finish pasting. Your original files are safe.');
+      if (k === 'invalidPath') return t('The path is invalid, so no file was created.');
       return k === 'unknown'
         ? t('Your account is unknown, so this change was not made. Check Orbit Identity.')
         : t('This change was not made because permissions are not ready. Try again shortly.');
@@ -706,20 +708,27 @@ class PolicyController {
 
   guardMenu(menu, items) {
     if (!Array.isArray(menu?.items) || !items?.length) return;
-    const mem = new Map();
-    const ref = (op) => {
-      if (!mem.has(op)) {
-        const hit = op === 'copy'
-          ? items.some((i) => this.mayChange('create', null, i?.parent && !isRoot(i.parent) ? i.parent.path : '', { quiet: true }))
-          : this.refusalOf(op, items, undefined, { quiet: true });
-        mem.set(op, Boolean(hit));
-      }
-      return mem.get(op);
-    };
+    const ask = (op, quiet) => this.refusalOf(op, items, op === 'copy'
+      ? (i) => this.plugin.copyPath(i, i.parent ?? this.app.vault.getRoot())
+      : undefined, { quiet });
+    const checks = new Map();
     for (const mi of menu.items) {
       if (mi.splitExplorerOwn) continue;
       const op = obsidianMenuOperation(mi);
-      if (op && ((op === 'move' && mi.section === 'action' && !this.allowRootTarget()) || ref(op))) mi.setDisabled?.(true);
+      if (!op) continue;
+      const picker = op === 'move' && mi.section === 'action';
+      if (!checks.has(op)) checks.set(op, ask(op, true));
+      if (checks.get(op) || (picker && !this.allowRootTarget())) {
+        mi.setDisabled?.(true);
+      } else if (picker) {
+        mi.onClick?.(() => this.plugin.pickFolder(items));
+      } else if (typeof mi.callback === 'function') {
+        const run = mi.callback;
+        mi.onClick?.((...args) => {
+          const ref = ask(op, false);
+          return ref ? this.noticeRefusal(ref) : run(...args);
+        });
+      }
     }
   }
 
