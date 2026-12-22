@@ -559,9 +559,13 @@ class OrbitIdentityPlugin extends Plugin {
     if (!await require("../../orbit-collab-core/lifecycle-dialog").openRestoreDialog(service, { path: file.path, plan })) return;
     try {
       const { operations, left = [] } = await service.restore({ path: file.path, dryRun: false, shown: plan });
-      const name = file.name || file.path, errors = [...operations.flatMap(o => o.errors.map(e => t(e.error))), ...left.map(row => row.reason)];
-      if (errors.length) new Notice(t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: errors.slice(0, 3).join("; ") }), 0);
-      else new Notice(t("Restored {name} with what went with it.", { name }));
+      const name = file.name || file.path, errors = new Set([...operations.flatMap(o => o.errors.map(e => t(e.error))), ...left.map(row => t(row.reason))]);
+      if (errors.size) {
+        const lines = [t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: [...errors].slice(0, 3).join("; ") })];
+        const actors = service.retryActors(operations);
+        if (actors.length) lines.push(t("Orbit on the devices of {people} will try again after syncing. A maintainer’s device can take over after a day.", { people: actors.map(a => "@" + a).join(t(", ")) }));
+        new Notice(lines.join("\n"), 0);
+      } else new Notice(t("Restored {name} with what went with it.", { name }));
     } catch (err) {
       new Notice(String(err?.message || err));
     }

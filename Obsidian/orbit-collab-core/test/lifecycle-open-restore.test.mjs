@@ -20,6 +20,22 @@ async function archive(t, paths = [PLAN], { text = files[PLAN], links = [pageLin
   return { alice, bob, sync, operation, path: operation.documents.find(d => d.path === PLAN).to };
 }
 
+it("the menu explains each restore refusal once and says whose device will retry the outstanding decisions", async t => {
+  const alice = await startDevice(t, files, team), bob = await startDevice(t, files, { ...team, login: "bob" });
+  const sync = connect(alice, bob);
+  for (let i = 1; i <= 4; i++) await alice.journal.mutate("decision", uuid(i), decisionAbout(PLAN));
+  const operation = await archiveAgain(alice);
+  sync();
+  await bob.settle();
+  const Plugin = bob.load("orbit-identity/src/plugin.js");
+  t.mock.method(bob.load("orbit-collab-core/lifecycle-dialog.js"), "openRestoreDialog", async () => true);
+  await Plugin.prototype.restoreFromMenu.call({ ensureReferencesStarted: async () => bob.service }, bob.file(operation.documents[0].to));
+  assert.equal(bob.service.operations().find(o => o.action === "restore").errors.length, 4);
+  const message = bob.notices.join("\n");
+  assert.equal(message.split("You can restore only your own decisions.").length - 1, 1);
+  assert.match(message, /@alice.*try again/);
+});
+
 it("the archive owner's next start finishes another member's restore without rewriting it", async t => {
   const { alice, bob, sync, path, operation } = await archive(t);
   const { operations: [partial] } = await bob.service.restore({ path });
@@ -293,7 +309,7 @@ it("a task that a later operation archived with its new page stays with it, alth
 
 it("a step that cannot be finished does not stop Orbit Sync again at every new note", async t => {
   let pauses = 0;
-  const sync = { paused: false, pause: async () => { sync.paused = true; pauses += 1; }, resume: async () => { sync.paused = false; }, status: () => ({ paused: sync.paused }) };
+  const sync = { async hold() { pauses += 1; return { async release() {} }; } };
   const device = await startDevice(t, files, { sync });
   await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
   const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] }), { unarchive } = device.plugin.api;
@@ -301,6 +317,7 @@ it("a step that cannot be finished does not stop Orbit Sync again at every new n
   await device.service.restore({ operation: operation.id });
   await device.settle();
   const before = pauses;
+  assert.ok(before > 0);
   for (let number = 0; number < 5; number += 1) { device.put("Notes/new " + number + ".md", "new\n"); await device.settle(); }
   assert.equal(pauses, before);
   device.plugin.api.unarchive = unarchive;

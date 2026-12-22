@@ -2,8 +2,8 @@
 
 const fs = require("node:fs");
 const nodePath = require("node:path");
-const { archivedPath, hiddenPath, stableId } = require("./markdown");
-const { place, recordAt, monthFolder, inStore, temporaryPath, within: sWithin } = require("./store-layout");
+const { archivedPath, hiddenPath, safePath, stableId } = require("./markdown");
+const { LEGACY_ROOT, place, recordAt, inStore, temporaryPath, within: sWithin } = require("./store-layout");
 const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
 const { teamFileReader } = require("./team-file");
@@ -14,8 +14,12 @@ const {
 } = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
+const { isAbsent } = require("../orbit-core/storage/absent");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
-const { isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
+const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
+const { CanvasLinks } = require("./canvas-links");
+const { info, warn, RecoveryFailures } = require("./lifecycle-diagnostics");
+const { withSyncHold } = require("./sync-hold");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
@@ -24,6 +28,7 @@ const { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, is
 const F = Object.freeze, S = s => s.split(" ");
 const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5;
 const FIRST_RETRY_MS = 15e3, LAST_RETRY_MS = 3e5, MAX_PATH = 400;
+const RESUME_RETRY_MS = 6e4, HOLD_REASON = "archiving, deleting or restoring documents";
 const DEF_EX = ["Archive", "私有", "系统/私有"], MEMBER_MARKER = "orbit-member-folder.json";
 const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
 const ACT_FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/, REG_ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -37,7 +42,7 @@ const promotedKey = (i, bySource) => {
   const id = i.ref || bySource?.(i.id);
   return id ? "task:" + id : "";
 };
-const statK = s => (s?.size !== undefined && s.mtime !== undefined ? s.size + ":" + s.mtime : "");
+const { directories, loadRecords, statK } = require("./lifecycle-load");
 const lsG = (app, k, d = null) => safe(() => app.loadLocalStorage?.(k), d);
 const lsS = (app, k, v) => { try { app.saveLocalStorage?.(k, v); } catch {} };
 const walk = (r, skip) => {
@@ -71,61 +76,6 @@ async function mkdir(app, d, v) {
     c = c ? c + "/" + s : s;
     if (!await ad.exists(c)) try { await (v ? app.vault.createFolder(c) : ad.mkdir(c)); } catch (e) { if (!await ad.exists(c)) throw e; }
   }
-}
-
-async function load(app, { root, dirs, files, records, problems, stamps, parse, onTmp, dead }) {
-  const ad = app?.vault?.adapter;
-  if (dead() || typeof ad?.list !== "function") return null;
-  let list;
-  try {
-    if (!await ad.exists(root)) {
-      const had = Boolean(records.size || problems.size);
-      for (const m of [records, files, problems, stamps]) m.clear();
-      return { changed: had };
-    }
-    list = dirs((await ad.list(root)).folders);
-  } catch { return null; }
-  const seen = new Set(), fresh = [], tmp = [];
-  for (const d of list) {
-    let fs0;
-    try {
-      const ch = app?.vault?.getAbstractFileByPath?.(d)?.children;
-      fs0 = Array.isArray(ch)
-        ? ch.filter(c => !isDir(c)).map(c => ({ path: c.path, size: c.stat?.size, mtime: c.stat?.mtime }))
-        : (await ad.list(d)).files.map(path => ({ path }));
-    } catch { continue; }
-    for (const f of fs0) {
-      const n = base(f.path);
-      if (onTmp && /\.json\.tmp$/.test(n)) { tmp.push(f); continue; }
-      if (!/\.json$/.test(n)) continue;
-      seen.add(f.path);
-      const sm = statK(f);
-      if (!sm || stamps.get(f.path) !== sm || (!files.has(f.path) && !problems.has(f.path))) fresh.push({ ...f, stamp: sm });
-    }
-  }
-  let ch = false;
-  for (let i = 0; i < fresh.length && !dead(); i += 32) {
-    await Promise.all(fresh.slice(i, i + 32).map(async f => {
-      try {
-        const res = await parse(f, ad);
-        if (res.changed) ch = true;
-        records.set(res.id, res.rec);
-        files.set(f.path, res.id);
-        problems.delete(f.path);
-        const sm = f.stamp || res.stamp;
-        if (sm) stamps.set(f.path, sm);
-      } catch (e) {
-        if (!problems.has(f.path)) ch = true;
-        problems.set(f.path, err(e));
-        stamps.delete(f.path);
-      }
-    }));
-  }
-  if (onTmp) for (const f of tmp) await onTmp(f);
-  for (const [m, delRec] of [[files, true], [problems, false]]) {
-    for (const p of [...m.keys()]) if (!seen.has(p)) { if (delRec) records.delete(m.get(p)); m.delete(p); stamps.delete(p); ch = true; }
-  }
-  return { changed: ch };
 }
 
 function returnedIn(op, named, isBack) {
@@ -541,7 +491,7 @@ class LifecycleMonitor {
       if (Date.now() - this.inp < 5000 || this.service.applying || this.plugin.storeMoving) { this.tm = setTimeout(() => this.arm(), 5000); return; }
       const w = this.wanted;
       this.wanted = null;
-      void this.pass(w.reason, { trace: w.trace }).catch(() => {});
+      void this.pass(w.reason, { trace: w.trace }).catch(error => warn(this.plugin, "monitor-failed", error));
     }, Math.max(0, this.wanted.at - Date.now()));
   }
   request(reason, d = 15000, { trace = false } = {}) {
@@ -569,7 +519,7 @@ class LifecycleMonitor {
   async run(reason, { trace }) {
     const t0 = Date.now(), errs = [], dirty = [...this.dirtyNotes];
     this.dirtyNotes.clear();
-    await this.presence().catch(() => null);
+    await this.presence().catch(error => warn(this.plugin, "presence-failed", error));
     const el = this.election();
     let reg = [], exp = [], dec = null;
     try {
@@ -600,6 +550,7 @@ class LifecycleMonitor {
       traced: this.lastTr ? new Date(this.lastTr).toISOString() : "", nextTrace: new Date((this.lastTr || t0) + TRACE_MS).toISOString(), errors: errs,
     });
     this.healthValue = h;
+    info(this.plugin, "health", { state: h.state, findings: h.total, person: h.needPerson, took: h.took, acting: h.acting, registries: reg.length, errors: errs.length });
     try { this.plugin.setIssue?.("lifecycle-monitor", errs.length ? new Error(errs.join("; ")) : null); } catch {}
     const wait = el.acting && reg.some(e => e.state === "pending" && e.reason !== "not-acting");
     this.waitS = wait;
@@ -607,7 +558,7 @@ class LifecycleMonitor {
     else if (!this.disposed && !this.retryTimer) {
       this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, Math.min(this.retryMs * 2 ** this.rSt++, 12e4));
     }
-    if (el.acting && !errs.length) await this.digest(findings).catch(() => {});
+    if (el.acting && !errs.length) await this.digest(findings).catch(error => warn(this.plugin, "digest-failed", error));
     this.app?.workspace?.trigger?.("orbit-lifecycle:health", h);
     return h;
   }
@@ -681,6 +632,13 @@ class LifecycleMonitor {
   }
   ops() { return safe(() => this.service.operations(), []); }
   settleRegistries(opts = {}) { return this.ser("rq", () => this._settleRegistries(opts)); }
+  async awaitingIndex(paths) {
+    for (let i = 0; i < paths.length; i += 16) {
+      const absent = await Promise.all(paths.slice(i, i + 16).map(path => isAbsent(this.app.vault.adapter, path)));
+      if (!absent.every(Boolean)) return true;
+    }
+    return false;
+  }
   async writeRegistry(f, planned, text) {
     const v = this.app.vault, ad = v.adapter, moved = new Error("The registry changed while it was planned.");
     this.selfW.set(f.path, Date.now() + 5000);
@@ -723,12 +681,24 @@ class LifecycleMonitor {
           chk(typeof bef === "string" && bef.length <= 33554432 && sp.format === "teamhub-attachments");
           const man = JSON.parse(bef), rows = man?.assets;
           chk(O(man) && Array.isArray(rows) && rows.length <= 1e5);
-          const mvS = new Set(), cands = [...parse];
+          const mvS = new Set(), cands = [...parse], missing = new Set();
+          const absent = p => {
+            if (sv.exists(p)) return false;
+            if (relOk(p)) missing.add(p);
+            return true;
+          };
           for (const o of this.ops()) if (o.action === "restore" && live(o) && Date.now() - Date.parse(o.at) <= 6048e5) cands.push(...o.documents.map(d => d.path));
           for (const r of rows) if (O(r)) {
-            const to = typeof r.path === "string" && !sv.exists(r.path) ? fwd(r.path) : "";
+            const to = typeof r.path === "string" && absent(r.path) ? fwd(r.path) : "";
             if (to) { mvS.add(norm(to)); cands.push(...A(r.related_notes)); }
-            for (const n of A(r.related_notes)) if (typeof n === "string" && !sv.exists(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
+            for (const n of A(r.related_notes)) if (typeof n === "string" && absent(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
+          }
+          e.rows = rows.length;
+          if (await this.awaitingIndex([...missing])) {
+            e.state = "pending";
+            e.reason = "index";
+            e.findings = [{ type: "registry-pending", registry: sp.id, count: missing.size, written: "derived" }];
+            break;
           }
           if (mvS.size) for (const [fr, ts] of Object.entries(resL)) if (Object.keys(ts || {}).some(k => mvS.has(norm(k)))) cands.push(fr);
           const parsed = new Map(), q = [], seen = new Set();
@@ -746,13 +716,12 @@ class LifecycleMonitor {
               const ts = noteTargets(fl.path, await this.app.vault.cachedRead(fl));
               for (const d of Object.keys(resL[fl.path] || {})) ts.add(norm(d));
               parsed.set(fl.path, ts);
-            } catch {}
+            } catch (error) { warn(this.plugin, "registry-note-failed", error, { path: fl.path }); }
           }));
           const pl = planRegistry(man, sp, {
             exists: cntO.exists, size: p => { const x = sv.fileAt(p); return Number.isInteger(x?.stat?.size) ? x.stat.size : null; },
             forward: fwd, noteForward: fwd, removed: p => rems.has(norm(p)), counted: n => countedNote(n, sp, cntO), parsed, files: walk(sv.fileAt(sp.files)),
           });
-          e.rows = rows.length;
           e.findings = pl.findings;
           if (!pl.changed) { e.state = "current"; break; }
           e.changes = pl.changes.length;
@@ -767,6 +736,7 @@ class LifecycleMonitor {
             break;
           }
           e.state = "updated";
+          info(this.plugin, "registry-updated", { registry: sp.id, changes: pl.changes.length, removed: pl.dropped.length });
           await this.record({
             action: "registry.update", target: f.path, cause, summary: `${f.path}: ${pl.changes.length} updated, ${pl.dropped.length} removed`,
             undo: "Restore before values or revert commit", changes: [...pl.changes, ...pl.dropped.map(r => ({ row: r.path, removed: r }))],
@@ -774,6 +744,7 @@ class LifecycleMonitor {
           break;
         }
       } catch (er) {
+        warn(this.plugin, "registry-failed", er, { registry: sp.id, path: sp.path });
         e.state = "unreadable";
         e.findings = [{ type: "registry-unreadable", registry: sp.id, path: sp.path, reason: err(er).slice(0, 200), written: "person" }];
       }
@@ -788,7 +759,7 @@ class LifecycleMonitor {
         cause: "operation:" + op.id, write: Boolean(a && this.plugin.isAdmin?.(a)), gate: () => this.syncState(),
         extra: [{ ...op, state: op.state === "planned" ? "applied" : op.state }], parse,
       });
-    } catch { return []; }
+    } catch (error) { warn(this.plugin, "finalize-failed", error, { operation: op.id }); return []; }
   }
   async record({ action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
     const actor = this.service.actor(), device = this.service.device();
@@ -800,7 +771,7 @@ class LifecycleMonitor {
         await this.plugin.workspaceService?.ensureFolder?.(dir(p));
         if (typeof ad.append === "function" && await ad.exists(p)) await ad.append(p, ln);
         else await ad.write(p, (await ad.exists(p) ? await ad.read(p) : "") + ln);
-      } catch {}
+      } catch (error) { warn(this.plugin, "action-log-failed", error, { action, path: p }); }
     });
     return entry;
   }
@@ -864,12 +835,6 @@ class LifecycleMonitor {
   }
 }
 
-async function timeout(p, ms, w) {
-  let t0;
-  try { return await Promise.race([p, new Promise((_, j) => { t0 = setTimeout(() => j(new Error(w + " timed out.")), ms); })]); }
-  finally { clearTimeout(t0); }
-}
-
 const ownRecord = (op, i) => stableId(`orbit-lifecycle\0${op.id}\0${ik(i)}`);
 const archiveRef = r => r?.history?.findLast(e => e.patch?.archived !== undefined)?.id || (r?.heads?.length ? stableId(JSON.stringify([...r.heads].sort())) : "");
 const STEP_DO = {
@@ -926,7 +891,7 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, lC: new Map(), judged: new Map(), waits: new Map(), refs: [], monitorValue: null,
+      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), waits: new Map(), refs: [], monitorValue: null,
     });
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
@@ -973,6 +938,7 @@ class LifecycleService {
         const ps = [f?.path, n === "rename" ? o : null].filter(p => typeof p === "string");
         if (ps.some(p => sWithin(p, place("lifecycle")))) return this.sched();
         if (ps.some(p => inStore(p) || hiddenPath(p))) return;
+        if (ps.some(p => /\.canvas$/i.test(p))) this.canvases.changed(f);
         if (n === "modify") { const r = ps.filter(p => /\.(md|json)$/i.test(p)); if (r.length) this.monitorValue?.touched(r); return; }
         this.tick++;
         this.fC = this.tIdx = null;
@@ -988,43 +954,51 @@ class LifecycleService {
     }
     await this.ensureLoaded();
     await this.reconcile();
+    await this.settleHolds();
     this.monitor()?.start();
   }
   lookSoon(ps) {
     const { tracked } = this.facts();
     if (!ps.some(p => tracked.has(nfc(p)))) return;
     clearTimeout(this.lookTm);
-    this.lookTm = setTimeout(() => void this.recognize().catch(() => {}), 0);
+    this.lookTm = setTimeout(() => void this.recognize().catch(error => warn(this.plugin, "recognize-failed", error)), 0);
   }
   sched(d = 2000) {
     if (this.disposed) return;
     clearTimeout(this.tm);
-    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).catch(() => {}); }, d);
+    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).catch(error => warn(this.plugin, "reconcile-failed", error)); }, d);
   }
   announce() {
     if (this.disposed || this.aTm) return;
     this.aTm = setTimeout(() => { this.aTm = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.rev }); }, 200);
   }
 
+  layoutSwitched() {
+    for (const m of [this.records, this.files, this.problems, this.stamps, this.judged]) m.clear();
+    this.loaded = false;
+    this.bump();
+    this.sched(0);
+  }
   async load() {
-    const res = await load(this.app, {
-      root: place("lifecycle"), dirs: fs0 => fs0.filter(f => monthFolder(base(f))),
+    const res = await loadRecords(this.app, {
+      key: "lifecycle", onError: (error, path) => warn(this.plugin, "load-failed", error, { path }),
       files: this.files, records: this.records, problems: this.problems, stamps: this.stamps, dead: () => this.disposed,
       parse: async (f, ad) => {
         const s = await ad.read(f.path), op = operationAt(f.path, s);
         return { id: op.id, rec: op, changed: !this.records.has(op.id) || operationText(this.records.get(op.id)) !== s };
       },
-      onTmp: async f => {
+      onTmp: async (f, current) => {
         const ad = this.app.vault.adapter, tgt = f.path.slice(0, -4);
         try {
           const s = await ad.read(f.path), op = parseOperation(s, base(tgt));
-          if (op.device !== this.device()) return;
-          const cur = this.records.get(op.id);
-          if (!await ad.exists(tgt) || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
+          if (!current() || op.device !== this.device()) return;
+          const exists = await ad.exists(tgt), cur = this.records.get(op.id);
+          if (!current()) return;
+          if (!exists || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
             await this.putOpFile(f.path, tgt, s);
             this.keepOp(op, tgt);
           } else if (Date.now() - (f.mtime || 0) > DAY) await ad.remove(f.path);
-        } catch {}
+        } catch (error) { warn(this.plugin, "recover-file-failed", error, { path: f.path }); }
       },
     });
     if (!res) return;
@@ -1111,7 +1085,7 @@ class LifecycleService {
         const at0 = nfc(entry.path), file = this.fileAt(this.placeNow(entry)), key = op.id + "\0" + at0, known = this.judged.get(key), stamp = statK(file?.stat) + ":" + this.tick;
         if (!file || !this.docLive(file.path) || recorded?.has(at0) || !isTaken(op, at0)) continue;
         if (known?.file === file && (known.isBack || known.stamp === stamp)) continue;
-        const found = await whereIs(op, entry, finder).catch(() => null);
+        const found = await whereIs(op, entry, finder).catch(error => { warn(this.plugin, "recognize-failed", error, { operation: op.id, path: entry.path }); return null; });
         if (this.disposed) return;
         const latest = this.judged.get(key);
         if (!found || (latest?.isBack && latest.file === file)) continue;
@@ -1171,6 +1145,14 @@ class LifecycleService {
     const a = this.actor();
     return live(op) && op.action !== "restore" && a && (op.actor === a || this.plugin.isAdmin?.(a));
   }
+  retryActors(restores) {
+    const { pending } = this.facts(), actors = new Set();
+    for (const restore of restores) for (const id of restore.restores) {
+      const actor = this.records.get(id)?.actor;
+      if (actor && actor !== this.actor() && pending.get(id)?.get(restore.id)?.keys.size) actors.add(actor);
+    }
+    return [...actors];
+  }
   retrySource(op, f) {
     if (!unfinished(op, f)) return null;
     if (op.action !== "restore") return this.mayFinish(op) ? op.id : null;
@@ -1189,22 +1171,43 @@ class LifecycleService {
     if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
     const p = Promise.resolve().then(fn);
     this.applying = p;
-    try { return await p; } finally { if (this.applying === p) this.applying = null; }
+    try { return await p; }
+    catch (error) {
+      if (error?.beforeWork || error?.syncWaits) warn(this.plugin, error.syncWaits ? "sync-waits" : "sync-hold-failed", error);
+      throw error;
+    } finally { if (this.applying === p) this.applying = null; }
   }
-  async withSync(fn) {
-    const s = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    let resume;
-    if (typeof s?.pause === "function" && typeof s?.resume === "function" && !s.status?.()?.paused) {
-      try {
-        await timeout(s.pause(0), 3e4, "Orbit Sync pause");
-        for (const end = Date.now() + 3e4; !s.status?.()?.paused && Date.now() < end;) await new Promise(r => setTimeout(r, 250));
-        resume = async () => {
-          try { await timeout(s.resume(), 3e4, "Orbit Sync resume"); }
-          catch (e) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: err(e) }))); }
-        };
-      } catch {}
+  async withSync(work, { operationId = "" } = {}) {
+    let started = false, finished = false, result;
+    try {
+      await withSyncHold(this.app, { reason: HOLD_REASON, operationId }, async () => {
+        started = true;
+        result = await work();
+        finished = true;
+      });
+      this.plugin.setIssue?.("lifecycle-sync", null);
+      return result;
+    } catch (error) {
+      if (!started) {
+        if (!error?.beforeWork) warn(this.plugin, "sync-hold-failed", error, { operation: operationId });
+        if (!this.tm) this.sched(RESUME_RETRY_MS);
+      }
+      if (!finished) throw error;
+      this.releaseFailure(operationId, error);
+      return result;
     }
-    try { return await fn(); } finally { await resume?.(); }
+  }
+  releaseFailure(operation, error) {
+    warn(this.plugin, "sync-release-failed", error, { operation });
+    this.plugin.setIssue?.("lifecycle-sync", new Error(t("Orbit could not release Orbit Sync after a document operation. Your changes are saved; check the sync status.")));
+  }
+  async settleHolds() {
+    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api, pending = new Set(pendingOn(this.operations(), this.device()).map(o => o.id));
+    for (const h of A(safe(() => sync?.status?.()?.holds, []))) {
+      if (h.dead && h.operationId && h.reason === HOLD_REASON && !pending.has(h.operationId)) {
+        try { await sync.releaseHold(h.operationId); } catch (error) { this.releaseFailure(h.operationId, error); }
+      }
+    }
   }
 
   async retry(id) {
@@ -1253,16 +1256,17 @@ class LifecycleService {
     const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
     const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
     const priv = safe(() => T(pl.access?.context?.()?.protection?.privateFolder), ""), skip = p => hiddenPath(p) || within(p, priv);
-    let canvases = 0, boards = [];
+    const canvasChange = this.canvases.lastChange, unchecked = [];
+    let boards = [];
     for (const f of app.vault.getFiles?.() || []) {
       if (skip(f.path)) continue;
       const ext = low(T(f.extension)), st0 = inStore(f.path) || base(f.path) === MEMBER_MARKER;
       if (!st0 || ext === "md") files.push({ path: f.path, attachment: ext !== "md" && ext !== "canvas", managed: st0 });
-      if (ext === "canvas" && !st0 && canvases++ < 500 && !(f.stat?.size > 2097152)) try {
-        for (const n of JSON.parse(await app.vault.cachedRead(f))?.nodes || []) {
-          if (n?.type === "file" && typeof n.file === "string" && n.file) links.push({ from: f.path, to: n.file, attachment: isAtt(n.file) });
-        }
-      } catch {}
+      if (ext === "canvas" && !st0 && !archivedPath(f.path, app)) {
+        const targets = await this.canvases.targets(app.vault, f);
+        if (!targets) unchecked.push(f.path);
+        else for (const to of targets) links.push({ from: f.path, to, attachment: isAtt(to) });
+      }
     }
     for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!skip(fr) && !inStore(fr)) {
       for (const to of Object.keys(ts || {})) if (to !== fr && !skip(to)) links.push({ from: fr, to, attachment: isAtt(to) });
@@ -1276,8 +1280,11 @@ class LifecycleService {
     } catch {}
     for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
     try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
+    if (canvasChange !== this.canvases.lastChange) unchecked.push(this.canvases.lastChange.path);
+    if (unchecked.length) warn(pl, "canvas-unchecked", null, { count: unchecked.length, paths: unchecked.slice(0, 5) });
     return graphOf({
-      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
+      onProviderError: (kind, error) => warn(pl, "provider-failed", error, { kind }),
+      canvasChange, unchecked, actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
@@ -1326,6 +1333,10 @@ class LifecycleService {
     const given = [], miss = [];
     for (const raw of paths) {
       const p = T(raw).replace(/^\/+|\/+$/g, ""), f = this.fileAt(p);
+      const path = f?.path || p;
+      if (!path || inStore(path) || hiddenPath(path) || archivedPath(path, this.app) || (sWithin(LEGACY_ROOT, path) && await this.onDisk(LEGACY_ROOT))) {
+        throw refused(t("{path} is not a live document or folder outside Orbit's store. Nothing was changed.", { path: path || "/" }), "INVALID_ARGUMENT");
+      }
       f ? given.push(f) : miss.push(p);
     }
     chk(!miss.length, t("No file or folder at {paths}.", { paths: miss.slice(0, 3).join(", ") }));
@@ -1408,7 +1419,7 @@ class LifecycleService {
     this.assertIndexed(disk, files);
     const long = [...disk, ...roots.map(r => r.path)].find(p => p.length > MAX_PATH);
     chk(!long, t("{path} is too long a path for Orbit to keep track of. Shorten it first.", { path: long }));
-    const exp = action === "archive" && paths.length === 1 && typeof to === "string" ? to : "", dest = action === "archive" ? this.archDest(roots, exp) : null;
+    const exp = action === "archive" ? to : "", dest = action === "archive" ? this.archDest(roots, exp) : null;
     this.assertMay(action, [...new Set([...roots.map(r => r.path), ...disk])], dest);
     const attB = exp
       ? p => { const rp = roots[0].path, mir = exp.endsWith("/" + rp), b = mir ? exp.slice(0, exp.length - rp.length - 1) : dir(exp); return (b ? b + "/" : "") + (mir ? p : base(p)); }
@@ -1494,7 +1505,7 @@ class LifecycleService {
         return STEP_DO[i.step](plugin.api, i, { own, sure, isWritten: Boolean(plugin.journal?.written?.(i.kind, i.id, own)), workspace: plugin.workspaceService });
       },
       isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
-      isFree: async (op, p) => { const { g } = await after(op); return !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
+      isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async pages => {
         const store = taskStoreOf(this.app);
         for (const { path, doc } of pages) for (const id of doc.split("+")) {
@@ -1530,12 +1541,16 @@ class LifecycleService {
       catch (e) { await Promise.resolve(this.app.vault.adapter.remove?.(recordAt("lifecycle", op.id, op.at) + ".tmp")).catch(() => {}); throw e; }
       return perform(begin(op), this.stepHost(actor, operationText(op)));
     }, { operationId: id })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
+    if (operation.state === "partial") warn(this.plugin, "apply-partial", null, { operation: operation.id, failed: problems.length, paths: problems.slice(0, 5).map(p => p.target) });
     if (operation.state === "rolled-back") throw new Changed(this.refusalIn(problems) || t("{files} changed in the meantime, so nothing was done. Look at it again, then repeat.", { files: this.namesOf(problems) }));
     this.tellLeft(operation, problems);
     return { dryRun: false, operation, impact };
   }
   async apply({ action, paths, choices = {}, to = "", dryRun = false, agent = null, shown = null } = {}) {
     chk(typeof dryRun === "boolean", t("dryRun is true or false."));
+    if (to !== "" && (action !== "archive" || paths?.length !== 1 || !safePath(to, "", { excludeSpecialFolders: false }) || inStore(to) || !archivedPath(dir(to), this.app))) {
+      throw refused(t("Choose one document or folder and a destination inside the archive. Nothing was changed."), "INVALID_ARGUMENT");
+    }
     const ask = () => this.choose({ action, paths, choices, to }), first = await ask(), tgt = iGraphs.get(shown)?.tgt;
     const confirmed = tgt ? { ...tgt, impact: shown } : first;
     return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(); this.assertShown(confirmed, now); return now; } });
@@ -1603,7 +1618,11 @@ class LifecycleService {
           action: "operation.resume", target: op.id, cause: "start", summary: `Resumed ${op.action}: ${d.state}`,
           undo: `document.restore ${op.id}`, changes: [{ operation: op.id, state: d.state }],
         });
-      } catch (e) { this.plugin.logger?.warn?.("lifecycle.resume-failed", { operation: op.id, error: e?.name || "Error" }); }
+      } catch (e) {
+        warn(this.plugin, "resume-failed", e, { operation: op.id });
+        this.failures.failed(op.id);
+        if (!this.tm) this.sched(RESUME_RETRY_MS);
+      }
     }
     await this.recognize();
     if (this.disposed) return;
@@ -1623,11 +1642,13 @@ class LifecycleService {
       const isDone = await this.finishUndo(op.id, a);
       if (isDone) this.waits.delete(op.id);
       else {
+        this.failures.failed(op.id);
         const delay = Math.min(LAST_RETRY_MS, 2 * (wait?.delay || FIRST_RETRY_MS / 2));
         this.waits.set(op.id, { what, delay, at: Date.now() + delay });
         next = Math.min(next, delay);
       }
     }
+    this.failures.report(pendingOn(this.operations(), dev), this.waits);
     if (dirty) lsS(this.app, key, seen);
     clearTimeout(this.undoTimer);
     if (Number.isFinite(next) && !this.disposed) this.undoTimer = setTimeout(() => this.sched(0), next);
@@ -1654,7 +1675,7 @@ class LifecycleService {
       }, { operationId: id }));
       return !this.facts().pending.has(id);
     } catch (e) {
-      this.plugin.logger?.warn?.("lifecycle.undo-failed", { operation: id, error: e?.name || "Error" });
+      warn(this.plugin, "undo-failed", e, { operation: id });
       return false;
     }
   }
@@ -1727,6 +1748,7 @@ class LifecycleService {
     }
     this.assertGoing(actor);
     if (fresh.length && op.action === "delete") await this.giveBack(op, fresh);
+    if (errs.length) warn(this.plugin, "restore-partial", null, { operation: op.id, failed: errs.length, paths: errs.slice(0, 5).map(e => e.target) });
     const completed = rows => (fresh.length ? rows : rows.filter(r => r.done)), written = completed(lifted), returned = completed(moved);
     if (!fresh.length && !written.length && !returned.length) throw new Error(errs[0]?.error || t("Only an unfinished archive, deletion or restore can be tried again."));
     const placeOf = d => { const now = at0.get(nfc(d.path)); return now && now !== d.path ? now : ""; };
@@ -1735,6 +1757,7 @@ class LifecycleService {
       documents: [...documents, ...whole].map(d => ({ path: d.path, to: placeOf(d), documentId: d.documentId || "" })), items: written, attachments: returned, restores: [op.id],
     }), fresh.length && errs.length ? "partial" : "applied", fresh.length ? errs : []);
     await this.writeOp(w);
+    info(this.plugin, "restored", { operation: op.id, items: written.length, attachments: returned.length, failed: errs.length });
     if (fresh.length || returned.length) await this.monitor()?.finalize(w, { parse: w.documents.map(d => d.to || d.path) });
     if (fresh.length) notes.push(...w.documents.filter(d => d.to && this.exists(d.path)).map(d => taken(d.path, d.to)));
     if (notes.length) this.tell(notes.slice(0, 3).join("\n"));
@@ -1846,7 +1869,7 @@ class LifecycleService {
       if (!run.isBegun) throw refused(left[0]?.reason || t("No archive or deletion of {path} can be restored.", { path: operation || path }), "CONFLICT");
       return { operations, left };
     }, { operationId: newId() }));
-    await this.reconcile().catch(() => {});
+    await this.reconcile().catch(error => warn(this.plugin, "reconcile-failed", error));
     return { dryRun: false, ...result };
   }
   async bringBack({ op, files, back, missing, folders }, run) {
@@ -1967,6 +1990,16 @@ class LifecycleService {
     });
   }
 
+  async forkAtHome(op, path, copy, graph) {
+    const [here, there] = await Promise.all([evidenceOf(this.app, path), evidenceOf(this.app, copy)]);
+    if (!here || !there || here.holds || there.holds) return false;
+    const was = evidenceFor(op, path), same = sameDocument(was, { id: here.id, doc: this.recordAtPath(path) });
+    if (same === false || ((was.words || was.id) && !isSame(was, there))) return false;
+    if (same) return true;
+    const survived = await this.plugin.lifecycle?.survivedArchive?.(path, copy);
+    if (survived != null) return survived;
+    return (was.words !== BLANK && isSame(was, here)) || op.items.some(i => i.done && i.kind === "task" && i.choice === "archive" && graph.nodes.get(ik(i))?.home?.key === pathKey(path));
+  }
   async scan() {
     await this.ensureLoaded();
     const g = await this.graph(), f = this.facts(), ops = this.operations(), fs0 = scan(g, { facts: { kept: f.kept, archived: f.archived } }), now = Date.now();
@@ -1980,9 +2013,17 @@ class LifecycleService {
       const rd = async p => { try { const fl = this.fileAt(p); return fl ? (await this.app.vault.cachedRead(fl)).replace(/\r\n/g, "\n").trim() : null; } catch { return null; } };
       let reads = 0;
       for (const o of ops) if (o.action === "archive" && !f.reverted.has(o.id) && live(o)) for (const d of o.documents) {
-        if (this.exists(d.path) || reads >= 200) continue;
+        if (reads >= 200 || !isTaken(o, d.path) || f.recorded.get(o.id)?.has(nfc(d.path))) continue;
         const cp = this.archCopy(d);
         if (!cp) continue;
+        if (this.exists(d.path)) {
+          if (!isPage(d.path) || !this.docLive(d.path)) continue;
+          reads += 2;
+          try {
+            if (await this.forkAtHome(o, d.path, cp, g)) fs0.push({ type: "forked", operation: o.id, path: d.path, copy: cp, live: d.path, written: "person" });
+          } catch (error) { warn(this.plugin, "fork-check-failed", error, { operation: o.id, path: d.path }); }
+          continue;
+        }
         for (const mv of safe(() => mvs.departures(d.path), [])) {
           const lv = typeof mv?.target === "string" ? this.fileAt(mv.target)?.path || "" : "";
           if (!lv || lv === cp || !this.docLive(lv)) continue;
@@ -1996,6 +2037,7 @@ class LifecycleService {
     if (held) fs0.push({ type: "held-records", count: held, written: "derived" });
     const out = asUnused(fs0, await this.fileDirs()), counts = {};
     out.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
+    info(this.plugin, "scan", { counts, paths: out.filter(f => f.path).slice(0, 5).map(f => f.path) });
     return {
       at: new Date(now).toISOString(), counts,
       findings: out.map(x => {
@@ -2023,20 +2065,24 @@ class LifecycleService {
     const tmp = [];
     try {
       const r = place("lifecycle"), ad = this.app.vault.adapter;
-      if (await ad.exists(r)) for (const folder of (await ad.list(r)).folders) for (const p of (await ad.list(folder)).files) {
+      for (const folder of await directories(ad, r)) for (const p of (await ad.list(folder)).files) {
         if (temporaryPath(p) && Date.now() - ((await ad.stat(p))?.mtime || 0) > DAY) tmp.push(p);
       }
-    } catch {}
+    } catch (error) { warn(this.plugin, "collect-list-failed", error); }
     const pl = { positions: disp.map(f => f.id), temporary: tmp, kept: rep.findings.length - disp.length, ...(hold && disp.length ? { positionsKept: "Held records block position cleanup." } : {}) };
-    if (dryRun) return { dryRun: true, ...pl, findings: rep.counts };
+    if (dryRun) {
+      info(this.plugin, "collect", { dryRun, positions: pl.positions.length, temporary: tmp.length, paths: tmp.slice(0, 5) });
+      return { dryRun: true, ...pl, findings: rep.counts };
+    }
     let positions = 0, removed = 0;
     if (pl.positions.length && !hold && typeof ws?.setBoardLayout === "function") try {
       const r = await ws.setBoardLayout({ nodes: [] }), want = new Set(pl.positions);
       positions = Number.isInteger(r?.removed) ? r.removed
         : typeof ws.boardLayout === "function" ? Math.max(0, pl.positions.length - ((await ws.boardLayout())?.nodes || []).filter(n => n?.id && want.has(n.id)).length)
         : r?.changed ? pl.positions.length : 0;
-    } catch {}
-    for (const f of tmp) try { await this.app.vault.adapter.remove(f); removed++; } catch {}
+    } catch (error) { warn(this.plugin, "collect-positions-failed", error, { count: pl.positions.length }); }
+    for (const f of tmp) try { await this.app.vault.adapter.remove(f); removed++; } catch (error) { warn(this.plugin, "collect-file-failed", error, { path: f }); }
+    info(this.plugin, "collect", { dryRun, positions, temporary: removed, paths: tmp.slice(0, 5) });
     if (positions || removed) {
       await this.monitor()?.record({
         action: "collect", target: place("lifecycle"), cause: "collect", summary: `Removed ${positions} position(s), ${removed} temp file(s)`,
@@ -2050,6 +2096,7 @@ class LifecycleService {
     if (Date.now() - (Number(lsG(this.app, k, 0)) || 0) < DAY) return null;
     lsS(this.app, k, String(Date.now()));
     const rep = await this.scan();
+    info(this.plugin, "summary", { counts: rep.counts });
     return { summary: { at: rep.at, counts: rep.counts }, collected: await this.collect({ dryRun: false, report: rep }) };
   }
 
@@ -2057,7 +2104,13 @@ class LifecycleService {
     const f = this.fileAt(p);
     return isDir(f) ? [...new Set([p, ...walk(f, hiddenPath), ...await filesBelow(this.app, p).catch(() => [])])] : [p];
   }
-  async intercept(action, files, { to = "", quiet = false } = {}) {
+  async applyQuiet({ action, paths, to }, impact) {
+    const choices = Object.fromEntries(impact.attachments.collected.map(e => ["attachment:" + e.key, "keep"]));
+    const { operation } = await this.apply({ action, paths, choices, shown: impact, to });
+    chk(!paths.some(p => this.exists(p)), operation.errors.map(e => `${e.target}: ${e.error}`).join("; "));
+    return true;
+  }
+  async intercept(action, files, { to = "", quiet = false, onTrash = null } = {}) {
     const ps = files.map(f => f?.path).filter(p => typeof p === "string" && p && !hiddenPath(p) && !inStore(p));
     if (this.disposed || !ps.length) return "native";
     const refuse = error => { if (quiet) return { failed: error }; this.tell(err(error)); return "cancelled"; };
@@ -2065,14 +2118,27 @@ class LifecycleService {
     if (!this.actor() || ps.every(p => archivedPath(p, this.app)) || this.plugin.storeMoving || this.applying) return "native";
     if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
     let impact;
-    try { impact = await this.impact({ action, paths: ps }); } catch (error) { return error?.code ? refuse(error) : "native"; }
-    if (!impact.affected) return "native";
+    try { impact = await this.impact({ action, paths: ps }); } catch (error) {
+      warn(this.plugin, "impact-failed", error, { action, paths: ps.slice(0, 5) });
+      return error?.code ? refuse(error) : "native";
+    }
+    if (!impact.affected) {
+      const { tgt } = iGraphs.get(impact);
+      if (action !== "delete" || !tgt.files.some(path => this.recordAtPath(path))) return "native";
+      if (!quiet) {
+        onTrash?.(async path => {
+          const shown = { ...impact }, seen = new Map([[path, tgt.seen.get(path)]]);
+          for (const a of impact.attachments.collected) if (a.users.some(p => sWithin(p, path))) seen.set(a.path, tgt.seen.get(a.path));
+          iGraphs.set(shown, { tgt: { ...tgt, seen } });
+          try { return await this.applyQuiet({ action, paths: [path] }, shown); }
+          catch (error) { this.tell(err(error)); throw error; }
+        });
+        return "native";
+      }
+    }
     if (quiet) {
-      try {
-        const { operation } = await this.apply({ action, paths: ps, choices: Object.fromEntries(impact.attachments.collected.map(e => ["attachment:" + e.key, "keep"])), to, shown: impact });
-        chk(!ps.some(p => this.exists(p)), operation.errors.map(e => `${e.target}: ${e.error}`).join("; "));
-      } catch (error) { return { failed: error }; }
-      return "applied";
+      try { await this.applyQuiet({ action, paths: ps, to }, impact); return "applied"; }
+      catch (error) { warn(this.plugin, "quiet-failed", error, { action, paths: ps.slice(0, 5) }); return { failed: error }; }
     }
     const choices = await require("./lifecycle-dialog").openImpactDialog(this, { action, paths: ps, impact, to });
     if (!choices) return "cancelled";
@@ -2083,7 +2149,7 @@ class LifecycleService {
         this.tell(t("Done with problems: {errors}. Open Rebuild caches and clean up to try again.", { errors }));
       }
       return "applied";
-    } catch (e) { this.tell(err(e)); return "cancelled"; }
+    } catch (e) { warn(this.plugin, "apply-failed", e, { action, paths: ps.slice(0, 5) }); this.tell(err(e)); return "cancelled"; }
   }
   dispose() {
     this.disposed = true;
@@ -2091,6 +2157,7 @@ class LifecycleService {
     this.monitorValue?.dispose();
     this.refs.splice(0).forEach(r => this.app?.vault?.offref?.(r));
     if (this.lRef) this.app?.workspace?.offref?.(this.lRef);
+    this.failures.attempts.clear();
     for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.waits]) m.clear();
   }
 }
@@ -2101,5 +2168,5 @@ module.exports = {
   createAction, actionLine, actionFile, electDevice, buildRank, compareRank, digestOf, lastStamp,
   parseDeclarations, serialize, planRegistry, countedNote, noteTargets, codePointCompare, compareParts,
   movesOfOperations, removalsOfOperations, forwarder, expiredBatches, resolveFrom, maskBackticks,
-  _: { ..._, load, statK },
+  _: { ..._, statK },
 };

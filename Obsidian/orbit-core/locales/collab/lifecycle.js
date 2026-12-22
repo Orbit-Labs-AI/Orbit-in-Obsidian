@@ -3,6 +3,12 @@
 module.exports = Object.assign({}, require("./common"), require("../shared/notify"), require("../shared/reviews"), {
   "{count} lifecycle operation record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期操作记录无法读取，已忽略：{files}",
   "Choose archive or delete.": "请选择归档或删除。",
+  "Orbit still cannot finish {count} document operation(s). The records are safe and Orbit will try again.": "仍有 {count} 次文档操作未能完成。记录已保留，Orbit 会自动重试。",
+  "Orbit could not release Orbit Sync after a document operation. Your changes are saved; check the sync status.": "文档操作后未能解除对 Orbit Sync 的占用。更改已保存，请检查同步状态。",
+  "Orbit on the devices of {people} will try again after syncing. A maintainer’s device can take over after a day.": "{people} 的设备同步后会自动重试。一天后，维护者的设备也可以接手。",
+  "Orbit could not check {files}, so it will keep the attachments that those canvases might use.": "Orbit 无法检查画布 {files}，会保留这些画布可能使用的附件。",
+  "{path} is not a live document or folder outside Orbit's store. Nothing was changed.": "{path} 不是 Orbit 存储目录外的未归档文档或文件夹，没有做任何更改。",
+  "Choose one document or folder and a destination inside the archive. Nothing was changed.": "请选择一个文档或文件夹，并将目标位置设在归档目录内。没有做任何更改。",
   "Name the documents or folders as a list of vault paths.": "请以库内路径列表给出文档或文件夹。",
   "No file or folder at {paths}.": "{paths} 处没有文件或文件夹。",
   "Choices are an object of item keys and keep, archive or delete.": "选择须是以条目键为键、值为 keep、archive 或 delete 的对象。",
