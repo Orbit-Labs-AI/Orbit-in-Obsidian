@@ -426,6 +426,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.archivedChip.hidden = this.archivedEl.hidden = !archived;
     if (archived) this.archivedBanner.set({ tone: "info", text: V.archivedText(api, d.archived) });
     this.review = !stale ? reviewsByDecision(this.app).get(this.id) || null : null;
+    this.isReview = !!this.review || isReviewDecision(v);
     this.reviewWritable = writable && !archived;
     this.historyButton.hidden = !!this.review;
     this.renderDocumentState(d);
@@ -597,7 +598,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }, true);
     const context = explained ? "" : v.rationale || "";
     memo(this, "context", this.contextBody, !!context, context, box => renderMarkdown(this, box, context, this.app, this.sourcePath), true);
-    const editable = this.canManage && !explained && !this.review;
+    const editable = this.canManage && !explained && !this.isReview;
     if (this.editingContext && !editable && !this.busy) { this.editingContext = false; this.releaseKeys(); }
     this.contextBody.hidden = !context || this.editingContext;
     this.contextEditor.hidden = !this.editingContext;
@@ -1086,7 +1087,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   renderLinks(v, api, incoming, writable) {
-    const editable = writable && !!this.format2 && !!this.manages && !this.archived && !this.review, states = documentStates(this.app);
+    const editable = writable && !!this.format2 && !!this.manages && !this.archived && !this.isReview, states = documentStates(this.app);
     const rows = [...outgoingLinks(v).map(l => this.linkRow(l, api, false, null, states)), ...incoming.map(e => this.linkRow({ kind: "decision", target: e.record.id, relation: e.relation }, api, true, e.record))];
     const show = rows.length > 0 || editable;
     memo(this, "links", this.linksBody, show, [rows, editable], box => {
@@ -1174,7 +1175,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.rationaleInput.value !== this.ownerDraft.rationale) this.rationaleInput.value = this.ownerDraft.rationale;
     this.contextSave.disabled = !this.canManage || unavailable;
     this.rationaleInput.disabled = this.contextSave.disabled || this.busy;
-    const status = v.status, phase = vote?.phase || "", frozen = this.archived || !!this.review;
+    const status = v.status, phase = vote?.phase || "", frozen = this.archived || this.isReview;
     const otherWaits = phase === "ended" && vote?.waiting === "owner" && !!vote.result?.other;
     const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
       ? V.endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: V.tieBreakerOf(api), review: !!this.review, stopTie: !!this.format2, admin: !!this.asAdmin }) : null;
