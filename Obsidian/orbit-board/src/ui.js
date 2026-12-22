@@ -5,7 +5,7 @@ const { normalize, blocks, displayLines } = require("../../orbit-collab-core/exc
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
-const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
+const { sanitizeRenderedDom, vaultMediaFilter, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { parentsOf } = require("../../orbit-core/tasks/task-tree");
@@ -31,7 +31,6 @@ const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, i) =>
 const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
 const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
 const FRIENDLY_ID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi;
-const LOCAL_ASSET = /^app:\/\/obsidian\.md\//i;
 const SAFE_LINKS = new Set(["http:", "https:", "mailto:"]);
 const UNSAFE_MEDIA = ["VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"];
 
@@ -128,24 +127,18 @@ function sourceMarkdown(record) {
 
 const urlParts = v => { const c = String(v ?? "").replace(/[\u0000-\u0020\u007f]+/g, ""), m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(c); return { c, s: m ? `${m[1].toLowerCase()}:` : "", rel: c.startsWith("//") }; };
 const safeLink = v => { const u = urlParts(v); return !u.c || (!u.rel && (!u.s || SAFE_LINKS.has(u.s))); };
-const safeMedia = v => { const u = urlParts(v); return Boolean(u.c) && !u.rel && (!u.s || LOCAL_ASSET.test(u.c)); };
-const badSrcset = v => v.split(",").map(p => p.trim().split(/\s+/)[0]).filter(Boolean).some(u => !safeMedia(u));
 
-function sanitizeBoardMarkdown(root) {
+function sanitizeBoardMarkdown(root, app) {
   if (typeof root?.querySelectorAll !== "function") return root;
-  const saved = new WeakMap();
-  for (const img of Array.from(root.querySelectorAll("img"))) {
-    const { c } = urlParts(img.getAttribute?.("src") || "");
-    if (c && LOCAL_ASSET.test(c)) saved.set(img, c);
-  }
-  sanitizeRenderedDom(root, { extraBlockedTags: UNSAFE_MEDIA });
+  let media;
+  const keepMedia = value => (media ||= vaultMediaFilter(app))(value);
+  sanitizeRenderedDom(root, { extraBlockedTags: UNSAFE_MEDIA, vaultMedia: true });
   for (const node of Array.from(root.querySelectorAll("*"))) {
     if (!node?.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (tag === "IMG") {
-      const prev = saved.get(node);
-      if (prev && !node.getAttribute?.("src")) node.setAttribute?.("src", prev);
-      if (!safeMedia(node.getAttribute?.("src") || "") || badSrcset(node.getAttribute?.("srcset") || "")) {
+      node.removeAttribute?.("srcset");
+      if (!keepMedia(node.getAttribute?.("src"))) {
         const alt = String(node.getAttribute?.("alt") || "").trim();
         node.ownerDocument?.createTextNode ? node.replaceWith(node.ownerDocument.createTextNode(alt ? `[${alt}]` : "")) : node.remove();
         continue;
@@ -154,7 +147,7 @@ function sanitizeBoardMarkdown(root) {
     for (const a of Array.from(node.attributes || [])) {
       const n = String(a.name || "").toLowerCase(), val = String(a.value || "");
       if (n === "background" || (["href", "xlink:href", "action", "formaction", "data-href"].includes(n) && !safeLink(val))
-        || (["src", "poster", "data"].includes(n) && !safeMedia(val)) || (n === "srcset" && badSrcset(val))) node.removeAttribute(a.name);
+        || n === "srcset" || (["src", "poster", "data"].includes(n) && !keepMedia(val))) node.removeAttribute(a.name);
     }
     if (tag === "A" && /^https?:/i.test(node.getAttribute?.("href") || "")) node.setAttribute?.("rel", "noopener noreferrer");
   }
@@ -165,7 +158,7 @@ function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   const draw = async () => {
     await MarkdownRenderer.render(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
-    sanitizeBoardMarkdown(target);
+    sanitizeBoardMarkdown(target, plugin.app);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
       if (m.previousSibling?.nodeType === 3) m.previousSibling.textContent = m.previousSibling.textContent.replace(/(?<=[（【「『])\s+$/u, "");

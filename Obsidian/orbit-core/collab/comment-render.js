@@ -2,7 +2,7 @@
 
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
-const { sanitizeRenderedDom, safeUrl, escapeHtmlOutsideCode } = require("../markdown/safe-markdown");
+const { sanitizeRenderedDom, safeUrl, vaultMediaFilter, escapeHtmlOutsideCode } = require("../markdown/safe-markdown");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
@@ -40,13 +40,6 @@ function attributeNames(node) {
   if (attrs && typeof attrs.length === "number") return Array.from(attrs, a => a.name);
   if (attrs && typeof attrs === "object") return Object.keys(attrs);
   return [...URL_ATTRIBUTES].filter(name => node.getAttribute?.(name) != null);
-}
-
-function vaultMediaBase(app) {
-  try {
-    const probe = String(app?.vault?.adapter?.getResourcePath?.("orbit-vault-probe") || ""), at = probe.lastIndexOf("/orbit-vault-probe");
-    return at > 0 && URL_SCHEME.test(probe) ? probe.slice(0, at + 1) : "";
-  } catch { return ""; }
 }
 
 function sanitizeCommentDom(root, { keepMedia = null } = {}) {
@@ -90,8 +83,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { vaultMedia = false 
     try {
       const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
       await MarkdownRenderer.render(app, escapeInlineHtml(text || ""), job.target, path, job.component);
-      const base = vaultMedia ? vaultMediaBase(app) : "";
-      sanitizeCommentDom(job.target, base ? { keepMedia: url => url.startsWith(base) && !/(?:^|\/)\.\.?(?:\/|$)|%2e/i.test(url.slice(base.length).split("?")[0]) } : undefined);
+      sanitizeCommentDom(job.target, vaultMedia ? { keepMedia: vaultMediaFilter(app) } : undefined);
       if (!alive || current !== job) { release(job); return false; }
       target.replaceChildren(); target.appendChild(job.target); swap(job);
       return true;

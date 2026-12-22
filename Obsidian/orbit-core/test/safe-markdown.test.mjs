@@ -7,6 +7,7 @@ const {
   sanitizeRenderedDom,
   escapeHtmlOutsideCode,
   safeUrl,
+  vaultMediaFilter,
   splitPlainTextParagraphs,
 } = require("../markdown/safe-markdown.js");
 
@@ -47,6 +48,16 @@ function makeNode(tag, attrs = {}, children = []) {
 }
 
 describe("orbit-core markdown/safe-markdown", () => {
+  it("the vault media filter checks the adapter's current root and rejects paths outside it", () => {
+    const filter = base => vaultMediaFilter({ vault: { adapter: { getResourcePath: name => base + name + "?1" } } });
+    const base = "app://live/C:/Vault/", allowed = filter(base);
+    assert.ok(allowed(base + "Notes/a%20b.png?123"));
+    for (const path of ["../a.png", "x/./a.png", "%2e%2E/a.png", "a%2f../b.png", "..%5ca.png", "..\\a.png"]) assert.ok(!allowed(base + path), path);
+    assert.ok(!allowed("app://live/C:/Vault2/a.png"));
+    assert.ok(!filter("https://example.org/")("https://example.org/a.png"));
+    assert.ok(!vaultMediaFilter({})(base + "a.png"));
+  });
+
   it("strips dangerous tags, inline event handlers, unsafe URLs, and CSS expressions (V3-22)", () => {
     const script = makeNode("script", {}, []);
     const iframe = makeNode("iframe", { src: "https://evil.test" }, []);
