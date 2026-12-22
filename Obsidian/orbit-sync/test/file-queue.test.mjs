@@ -11,7 +11,8 @@ const require = createRequire(import.meta.url);
 const { execFile } = require("node:child_process");
 const { createGit } = require("../src/git.js");
 const { createLanding } = require("../src/landing.js");
-const { parseProtection, rulesFor } = require("../src/protection.js");
+const { rulesFor } = require("../src/protection.js");
+const { parseProtection } = require("../../orbit-core/collab/team-rules.js");
 const access = require("../../orbit-collab-core/access.js");
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
 

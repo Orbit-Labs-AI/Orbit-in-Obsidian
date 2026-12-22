@@ -183,7 +183,7 @@ class IdentitySettingsTab extends PluginSettingTab {
       "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.",
       { count: rules },
     )
-      .addToggle(c => c.setValue(Boolean(this.plugin.access?.enforce?.())).setDisabled(!maintainer).onChange(v => void this.plugin.access.setEnforce(v).catch(err => { this.plugin.notifyError(err); c.setValue(!v); })));
+      .addToggle(c => this.plugin.access?.enforceSwitch(c.setDisabled(!maintainer)));
     el.createEl("p", {
       cls: "orbit-identity-settings-footnote",
       text: t("The journal refreshes when its store files change, when Orbit Sync pulls and when Git updates; a full check every minute covers the rest and pauses while the window is hidden. A window focus rereads the Git identity only when its configuration changed. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned."),

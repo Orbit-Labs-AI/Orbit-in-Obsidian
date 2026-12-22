@@ -538,6 +538,33 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   assert.ok(dupFx.service.get(grandchildId)?.source.path === memberPath("alice"));
 });
 
+test("a finished task that was opened again moves back only while a settled Orbit Sync is held, and waits in its page when sync is paused, behind or cannot stop", async () => {
+  const task = (title, id = core.newId()) => personal.appendTask("", { version: 1, id, owner: "alice", title, status: "todo", assignees: ["alice"], editors: [], permission: "team", priority: "none" });
+  const page = body => frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, body), pages = { [memberPath("alice")]: page(task("Stays")), [rolledPath("alice")]: page(task("Opened again")) };
+  for (const { status = {}, refuses = false, skipped = "", log = [] } of [
+    { log: ["sync", "hold moving finished tasks", "write", "write", "release"] },
+    { status: { state: "off" }, log: ["hold moving finished tasks", "write", "write", "release"] },
+    { status: { paused: { until: 0 } }, skipped: "sync-paused" }, { status: { behind: 1 }, skipped: "sync-not-settled", log: ["sync"] }, { refuses: true, skipped: "sync-busy", log: ["sync"] },
+  ]) {
+    const f = createServiceFixture(pages), calls = [], { process } = f.app.vault, warned = [];
+    f.app.vault.process = (...change) => { calls.push("write"); return process(...change); };
+    f.service.warn = event => warned.push(event);
+    f.app.plugins.plugins["orbit-sync"] = { api: {
+      status: () => ({ state: "synced", behind: 0, paused: null, ...status }),
+      syncNow: async () => { calls.push("sync"); },
+      hold: async reason => {
+        if (refuses) throw new Error("Orbit Sync could not stop first");
+        calls.push(`hold ${reason}`);
+        return { release: async () => { calls.push("release"); }, leave: () => { calls.push("leave"); } };
+      },
+    } };
+    await f.service.scan();
+    const tidy = await f.service.tidyTaskFiles();
+    assert.deepEqual([tidy.skipped, tidy.returned, calls, warned], [skipped, skipped ? 0 : 1, log, []]);
+    assert.equal(f.files.get(memberPath("alice")).includes("Opened again"), !skipped);
+  }
+});
+
 test("V3-30: blockquote and callout Tasks API toggling strips/restores quote prefixes and rejects failures without leaking intent", async () => {
   const notePath = "Notes/quotes.md";
   const initial = [
