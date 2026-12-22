@@ -187,6 +187,37 @@ for (const together of [true, false]) test(`words for a page that was deleted ar
   assert.deepEqual(scene.comments(), [[PLAN, WORDS]]);
 });
 
+test("a comment begun on the new page while the index of moves is still behind stays with that page", async t => {
+  const scene = await openVault(t);
+  await scene.pull([MOVED_ASIDE, NEW_PLAN], { read: false });
+  await scene.clock.until(scene.api.workspace.scan());
+  await scene.open(PLAN);
+  scene.write(WORDS);
+  await scene.pull([]);
+  await scene.send();
+  assert.deepEqual(scene.comments(), [[PLAN, WORDS]]);
+});
+
+test("a comment on a page whose ID stands in the shared records goes to that page after a pull moved it aside", async t => {
+  const scene = await openVault(t);
+  await scene.giveId(PLAN);
+  await scene.open(PLAN);
+  scene.write(WORDS);
+  await scene.pull([MOVED_ASIDE, NEW_PLAN]);
+  await scene.send();
+  assert.deepEqual(scene.comments(), [[ASIDE, WORDS]]);
+});
+
+for (const [change, path] of [["moves its whole folder", "Team/Plan.md"], ["changes only the case of its name", "Notes/plan.md"]]) test(`a comment follows its page when a pull ${change}`, async t => {
+  const scene = await openVault(t);
+  if (path.startsWith("Team/")) await scene.vault.createFolder("Team");
+  await scene.open(PLAN, LINE);
+  scene.write(WORDS);
+  await scene.pull([[["R", path, LAST, PLAN]]]);
+  await scene.send();
+  assert.deepEqual(scene.comments(), [[path, WORDS]]);
+});
+
 test("a margin card closes once its comment went to the page's new place, and nothing is marked in the page that is shown", async t => {
   const scene = await openVault(t), { rail, marked } = await scene.margin(PLAN);
   await scene.pull([MOVED_ASIDE, NEW_PLAN]);
@@ -261,6 +292,14 @@ test("when another account signs in, an open card closes, its words stay with th
   assert.deepEqual([scene.card().editor.getValue(), scene.shown()], [WORDS, [true, false]]);
   await scene.send();
   assert.deepEqual(scene.journal.list("comment").map(({ values }) => [values.owner, values.text]), [["alice", WORDS]]);
+});
+
+test("an empty card closes when another account signs in, and its author gets no notice about it", async t => {
+  const scene = await openVault(t);
+  await scene.open(PLAN, LINE);
+  await scene.signIn("bob");
+  await scene.signIn("alice");
+  assert.deepEqual(scene.shown(), [false, false]);
 });
 
 for (const when of ["before", "after"]) test(`a comment whose send fails ${when} another account signs in waits for its author and is shown to nobody else`, async t => {
