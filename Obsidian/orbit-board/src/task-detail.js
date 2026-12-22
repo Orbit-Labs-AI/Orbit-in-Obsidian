@@ -208,7 +208,7 @@ class TaskDetailPane {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
       drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
-      pickers: {}, drafts: opts.pickerDrafts || {},
+      pickers: {}, pickersOf: "", drafts: opts.pickerDrafts || {},
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -256,7 +256,8 @@ class TaskDetailPane {
   }
 
   pickerDrafts() {
-    return { ...this.drafts, ...Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()])) };
+    const typed = Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()]));
+    return { ...this.drafts, [this.pickersOf]: { ...this.drafts[this.pickersOf], ...typed } };
   }
 
   releasePickers() {
@@ -637,6 +638,8 @@ class TaskDetailPane {
   renderProperties(rec, snap, writable, native, rel, linked) {
     const v = rec.values, inline = isInlineTask(rec), editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
+    this.pickersOf = snap.actor || "";
+    const drafts = this.drafts[this.pickersOf] ||= {};
     const row = (field, label, fill) => {
       element(list, "dt", "", label).dataset.field = field;
       const cell = element(list, "dd");
@@ -687,8 +690,8 @@ class TaskDetailPane {
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
         if (el.restoreDraft) {
           this.pickers[f] = el;
-          el.restoreDraft(this.drafts[f]);
-          delete this.drafts[f];
+          el.restoreDraft(drafts[f]);
+          delete drafts[f];
         }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");

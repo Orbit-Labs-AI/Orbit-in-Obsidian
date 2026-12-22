@@ -56,6 +56,26 @@ describe("a dialog that closed with unsaved words in it", () => {
     }
   });
 
+  it("keeps them without a limit when their author is not signed in as the dialog closes, and says whose they are", async () => {
+    const s = scene({ authors: ["alice", "carol"] });
+    s.as("bob");
+    s.offer();
+    s.env.tick(MINUTE);
+    assert.deepEqual([s.shown().length, s.waits(), s.log], [1, true, []]);
+    assert.match(s.shown()[0].textContent, /@alice, @carol/);
+    s.as("carol");
+    await s.press("toast-action");
+    assert.deepEqual([s.shown().length, s.log], [0, ["reopened"]]);
+  });
+
+  it("offers them for ten seconds as ever while the account cannot be read", async () => {
+    const s = scene();
+    s.as(null);
+    s.offer();
+    s.env.tick(MINUTE);
+    assert.deepEqual([s.shown().length, s.log], [0, ["expired"]]);
+  });
+
   it("keeps them when they cannot be opened again right now", async () => {
     let fails = true;
     const s = scene({ reopen: async () => { if (fails) throw new Error("Not ready"); } });
