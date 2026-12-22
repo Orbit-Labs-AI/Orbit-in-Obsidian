@@ -264,6 +264,47 @@ test("a refusal or a server error is an answer too: it ends the wait and the off
   }
 });
 
+test("the first answer after an outage names the cards that got none, and no card that GitHub answered with an error", async t => {
+  const h = await session(t);
+  const named = [];
+  h.app.workspace.on("orbit-projects:changed", e => { if (e.reason === "status") named.push(e.keys); });
+  const respond = h.request;
+  h.request = () => answer({}, 403);
+  assert.equal(await h.data.fetchCard("https://github.com/o/r/issues/3"), null);
+  h.request = respond;
+  h.offline = true;
+  for (const address of ["issues/1", "commit/ABC1234", ""]) assert.equal(await h.data.fetchCard("https://github.com/O/R/" + address), null);
+  assert.equal(h.calls.length, 3, "the last card is refused without a request");
+  await turn();
+  assert.deepEqual(named.flat(), []);
+  h.offline = false;
+  await h.data.loadList({ repo });
+  await turn();
+  assert.deepEqual(named.pop(), ["o/r#1", "o/r@abc1234", "o/r"]);
+  await h.data.loadList({ repo });
+  h.plugin.onOnline(false);
+  h.plugin.onOnline(true);
+  await turn();
+  assert.deepEqual(named.flat(), [], "each card is named once");
+});
+
+test("cards that waited for the login are named once the login has passed, whatever held it up", async t => {
+  for (const verify of [() => { throw new Error("getaddrinfo ENOTFOUND api.github.com"); }, () => answer({}, 503)]) {
+    const h = await session(t);
+    const named = [];
+    h.app.workspace.on("orbit-projects:changed", e => { if (e.reason === "status") named.push(...e.keys); });
+    h.verify = verify;
+    h.plugin.connection.resetSession();
+    assert.equal(await h.data.fetchCard(cardUrl), null);
+    assert.equal(h.calls.length, 0);
+    h.verify = null;
+    h.pass(MINUTE);
+    await h.data.loadList({ repo });
+    await turn();
+    assert.deepEqual(named, ["o/r#1"]);
+  }
+});
+
 async function sleepingNetwork(t) {
   const served = [], links = [];
   const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));

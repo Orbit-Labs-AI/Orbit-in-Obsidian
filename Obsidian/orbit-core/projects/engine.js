@@ -629,8 +629,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 9 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages] = clearables;
+  const clearables = Array.from({ length: 10 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages, missedCards] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
@@ -659,7 +659,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     m[n] = v;
     sectionStates.set(k, m);
   };
-  const answered = () => { if (tracker.noteAnswer()) emit("status"); };
+  const backOnline = () => {
+    emit("status", [...missedCards.keys()]);
+    missedCards.clear();
+  };
+  const answered = () => { if (tracker.noteAnswer() || missedCards.size) backOnline(); };
 
   function syncAccount() {
     const cur = curSession();
@@ -1407,6 +1411,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
     syncAccount();
     const key = cardKey(at);
+    const name = at.kind === "repo" ? repoKey(at.repo) : key;
+    const noCard = missed => {
+      if (missed) remember(missedCards, name, true, MAX_SESSION_CARDS);
+      return { card: null };
+    };
     if (!opts?.force) {
       const m = cardMemo.get(key);
       if (m?.gone && now() - m.gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
@@ -1420,7 +1429,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const out = await dedupe(running, `C:${key}`, async () => {
       try {
         const gh = await client({ background: !opts?.force, group: "cards" });
-        if (!gh) return { card: null };
+        if (!gh) return noCard(connection.problem?.()?.transient);
         await ensureCards();
         const rp = gh.repoPath(at.repo);
         const path = at.kind === "repo" ? rp : at.kind === "commit" ? `${rp}/commits/${at.sha}` : `${rp}/issues/${at.number}`;
@@ -1430,7 +1439,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
           db.putCard(key, card, ans.etag || "");
-          if (!sameValue(s?.card, card)) emit("cards", at.kind === "repo" ? repoKey(at.repo) : key);
+          if (!sameValue(s?.card, card)) emit("cards", name);
         }
         return { card: card && lookup(url) };
       } catch (e) {
@@ -1439,7 +1448,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           remember(cardMemo, key, { gone: { at: now(), status: e.status } }, MAX_SESSION_CARDS);
           return { goneStatus: e.status };
         }
-        return { card: null };
+        return noCard(errCode(e) === "offline");
       }
     });
     if (!valid()) return null;
@@ -1631,9 +1640,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     status: () => projectStatus(tracker, graphqlState, db.account, connected()),
     setOnline(v) {
-      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); }
-      else tracker.noteOffline();
-      emit("status");
+      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); backOnline(); }
+      else { tracker.noteOffline(); emit("status"); }
     },
     async clear() {
       await db.clear();
