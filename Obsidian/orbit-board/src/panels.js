@@ -1401,7 +1401,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
     element(props, "dt", "", l);
     element(props, "dd").textContent = rec.conflicts?.[f] ? t("Unresolved") : (f === "closesAt" && closes ? txt : t(txt));
   }
-  if (v.rationale) renderMarkdown(app, element(section(state.key === "closed" ? "Outcome rationale" : "Context"), "div", "orbit-ui-markdown"), v.rationale, "", host.markdownOwner);
+  if (v.rationale) renderMarkdown(plugin, element(section(state.key === "closed" ? "Outcome rationale" : "Context"), "div", "orbit-ui-markdown"), v.rationale, "", host.markdownOwner);
   renderConflicts(host.body, rec, snap);
   const act = (label, fn, icon) => kitButton(host.footerStart, label, () => { void host.attempt(label, fn); }, { icon, mods: ["quiet"] });
   if (v.taskId) act("Open linked task", () => (host.openTask ? host.openTask(v.taskId) : plugin.openTask(v.taskId)), "list-checks");
@@ -1807,7 +1807,7 @@ const noticesPanel = {
     const owner = new Component();
     this.addChild?.(owner);
     const sourcePath = rec?.paths?.[0] || item.paths?.[0] || "";
-    const target = renderMarkdown(app, full, noticeBody(item) || noticeTitle(item), sourcePath, owner);
+    const target = renderMarkdown(this.plugin, full, noticeBody(item) || noticeTitle(item), sourcePath, owner);
     target.classList.add("orbit-board-notice-text");
     full.addEventListener("click", e => {
       const link = e.target?.closest?.("a.internal-link");
