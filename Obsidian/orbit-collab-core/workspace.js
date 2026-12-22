@@ -720,6 +720,7 @@ class WorkspaceService {
       if (this.allowedSource(f.path)) this.schedule();
     }));
     reg(this.vault.on("modify", f => {
+      if (historyPath(f.path)) this.historyStore.invalidate?.(f.path);
       this.boardFileChanged(f.path);
       if (f.path === place("scope")) return onScope();
       if (this.allowedSource(f.path) || f.path === this.scope.rosterSource) this.schedule();
@@ -1435,8 +1436,7 @@ class WorkspaceService {
     for (const [id, pair] of pairs) if (this.movedBetweenTaskFiles(pair)) pairs.delete(id);
     kept = kept.filter(id => !sameId(id) || pairs.has(id));
     if (pairs.size) {
-      let latest = new Map();
-      try { latest = await this.historyStore.latest([...pairs.keys()], actor); } catch (e) { this.warn("history.latest-failed", { error: e.message }); }
+      const latest = await this.historyStore.latest([...pairs.keys()], actor);
       kept = kept.filter(id => !pairs.has(id) || !latest.has(id) || !sameChange(latest.get(id), id, pairs.get(id)));
       check();
     }

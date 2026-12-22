@@ -78,8 +78,7 @@ if (missing.length) fail(`No build of ${missing.join(", ")} in ${fromDir ? path.
 
 const cancellation = new AbortController();
 const cancel = () => cancellation.abort(new Error("Installation interrupted."));
-process.on("SIGINT", cancel);
-process.on("SIGTERM", cancel);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel);
 try {
   const installed = await installPlugins({ sources, vaultPath, configDirName, replace, enable, signal: cancellation.signal });
   for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);

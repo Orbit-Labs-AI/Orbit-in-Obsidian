@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { HistoryStore, entryOf, PACK_ROOT } = require("../history-store.js");
+const sandbox = require("./load.cjs").createSandbox({});
+const { HistoryStore, entryOf, PACK_ROOT } = sandbox.require(require.resolve("../history-store.js"));
+const { compactHistory } = sandbox.require(require.resolve("../history-compact.js"));
 const { recordAt } = require("../../orbit-core/collab/store-layout.js");
 
 const recordOf = (n, id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`) => ({
@@ -17,6 +19,8 @@ function memoryAdapter(records) {
   return {
     files,
     listings,
+    async write(path, text) { files.set(path, text); },
+    async remove(path) { files.delete(path); },
     async exists(path) { return files.has(path) || folders().some(folder => folder === path || folder.startsWith(`${path}/`)); },
     async list(folder) {
       listings.push(folder);
@@ -30,7 +34,124 @@ function memoryAdapter(records) {
   };
 }
 
+function observed(n, ids, from = "todo", to = "done", observedBy = "alice") {
+  const side = status => ids.map(id => ({ id, values: { status } }));
+  return { ...recordOf(n), at: new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString(), observedBy,
+    action: "source-observation", actor: null, taskId: "", before: side(from), after: side(to), changes: "fields" };
+}
+
 describe("HistoryStore", () => {
+  it("compaction keeps a task being checked, reopened and checked again but drops another observer's duplicate per item", async t => {
+    const records = [observed(1, ["task", "other"]), observed(2, ["task"], "done", "todo"), observed(3, ["task", "other"], "todo", "done", "bob")];
+    const store = new HistoryStore(memoryAdapter(records));
+    t.after(() => store.dispose());
+    const result = await compactHistory(store, { ignored: async () => false });
+    assert.deepEqual((await store.query("task")).map(r => r.after[0].values.status), ["done", "todo", "done"]);
+    assert.equal((await store.query("other")).length, 1);
+    assert.deepEqual([result.removed, result.records.duplicateItems, result.records.duplicate], [3, 1, 0]);
+  });
+
+  it("neither a packed change nor an explicit action can be skipped when deciding if an observation is a duplicate", async t => {
+    const ids = ["packed", "explicit", "twice"];
+    const action = { ...recordOf(2), at: observed(2, []).at, action: "task-update-completed", taskId: "explicit" };
+    const store = new HistoryStore(memoryAdapter([observed(1, ids), action, observed(4, ids)]));
+    t.after(() => store.dispose());
+    await store.writePack("alice", [observed(3, ["packed"], "done", "todo")], observed(5, []).at);
+    await compactHistory(store, { ignored: async () => false });
+    assert.deepEqual(await Promise.all(ids.map(async id => (await store.query(id)).length)), [3, 3, 1]);
+  });
+
+  it("a busy loose file never makes a partial listing look current to queries, latest or touched", async t => {
+    const adapter = memoryAdapter([observed(2, ["new"]), observed(3, ["another"])]), store = new HistoryStore(adapter);
+    t.after(() => store.dispose());
+    const pack = await store.writePack("alice", [observed(1, ["old"])], observed(4, []).at);
+    const fresh = new HistoryStore(adapter);
+    t.after(() => fresh.dispose());
+    const read = adapter.read, first = [...adapter.files.keys()][0];
+    adapter.read = async p => {
+      if (p === first) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return read(p);
+    };
+    await assert.rejects(fresh.query(), /busy/);
+    adapter.read = read;
+    assert.equal((await fresh.latest(["old"], "alice")).get("old")?.id, pack.records[0].id);
+    assert.equal((await fresh.touched(["old"])).get("old"), pack.records[0].at);
+    assert.equal((await fresh.query()).length, 3);
+  });
+
+  for (const type of ["loose", "index", "body"]) for (const named of [true, false]) {
+    it(`a ${named ? "named change" : "pull"} retries a half-written ${type} and clears its warning`, async t => {
+      const records = [observed(1, ["old"]), observed(2, ["old"])], adapter = memoryAdapter(type === "loose" ? records : []);
+      const writer = new HistoryStore(adapter);
+      t.after(() => writer.dispose());
+      const pack = type === "loose" ? null : (await writer.writePack("alice", records, observed(3, []).at)).pack;
+      const path = !pack ? [...adapter.files.keys()][0] : type === "index" ? pack.file : pack.body;
+      const whole = adapter.files.get(path), read = adapter.read;
+      let reads = 0;
+      adapter.read = async p => { if (p === path) reads++; return read(p); };
+      adapter.files.set(path, "{");
+      const store = new HistoryStore(adapter);
+      t.after(() => store.dispose());
+      assert.equal((await store.query("old")).length, pack ? 0 : 1);
+      assert.ok(store.problems.has(path));
+      assert.equal(reads, 1, "a damaged pack is not read for each entry");
+      adapter.files.set(path, whole);
+      store.invalidate(named ? path : undefined);
+      assert.equal((await store.query("old")).length, 2);
+      assert.equal(store.problems.size, 0);
+    });
+  }
+
+  it("a bad file is retried when its size changes even if the vault misses the change", async t => {
+    const adapter = memoryAdapter([observed(1, ["task"])]), store = new HistoryStore(adapter);
+    t.after(() => store.dispose());
+    const path = [...adapter.files.keys()][0], whole = adapter.files.get(path);
+    adapter.stat = async p => ({ mtime: 42, size: adapter.files.get(p).length });
+    adapter.files.set(path, "{");
+    assert.equal((await store.query()).length, 0);
+    const listed = adapter.listings.length;
+    await store.query();
+    assert.equal(adapter.listings.length, listed);
+    adapter.files.set(path, whole);
+    assert.equal((await store.query()).length, 1);
+    assert.equal(store.problems.size, 0);
+  });
+
+  it("a later query cannot start until a failed batch's remaining reads have settled", async t => {
+    const { createGate } = await import("../../orbit-testkit/gate.mjs");
+    const gate = createGate(), adapter = memoryAdapter([observed(1, ["one"]), observed(2, ["two"])]), store = new HistoryStore(adapter);
+    t.after(() => store.dispose());
+    const hold = gate.faults.hold("read", { nth: 2 }), read = adapter.read;
+    gate.faults.fail("read", { code: "EBUSY" });
+    adapter.read = p => gate.perform({ op: "read", path: p }, { whole: () => read(p) });
+    const failed = assert.rejects(store.query(), { code: "EBUSY" });
+    let done = false;
+    const next = store.query().then(result => { done = true; return result; });
+    await hold.reached;
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    const early = done;
+    hold.release();
+    await failed;
+    assert.equal((await next).length, 2);
+    assert.equal(early, false);
+  });
+
+  it("a pack index that was busy is retried even without an event", async t => {
+    const adapter = memoryAdapter([]), writer = new HistoryStore(adapter), store = new HistoryStore(adapter);
+    t.after(() => writer.dispose());
+    t.after(() => store.dispose());
+    const { pack } = await writer.writePack("alice", [observed(1, ["old"])], observed(3, []).at);
+    const read = adapter.read;
+    adapter.read = async p => {
+      if (p === pack.file) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return read(p);
+    };
+    await assert.rejects(store.latest(["old"], "alice"), /busy/);
+    adapter.read = read;
+    assert.equal((await store.query("old")).length, 1);
+    assert.equal(store.problems.size, 0);
+  });
+
   it("answers a query from a recent listing that no vault event outdated", async () => {
     const adapter = memoryAdapter([recordOf(1), recordOf(2)]), store = new HistoryStore(adapter);
     assert.equal((await store.query("task-1")).length, 2);

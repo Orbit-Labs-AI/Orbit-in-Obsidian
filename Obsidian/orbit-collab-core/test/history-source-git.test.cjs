@@ -62,6 +62,23 @@ test("a page that another device moved, edited there and merged is never read as
   assert.deepEqual([answer.state, answer.from], ["unchanged", v4.lastIndexOf("待定")]);
 });
 
+for (const side of ["alice", "bob"]) test("a comment made on the other parent's old path follows the merge and the next edit on " + side, async () => {
+  const base = "# 计划\n\n暂不排期。\n\n" + filler + "\n", a = base.replace("暂不排期。", "甲：待定\n\n乙：待定"), b = base.replace("计划", "下周计划"), both = a.replace("计划", "下周计划"), next = both.replace("乙：待定", "乙：周五");
+  const r = repo(), file = "Notes/a.md", moved = "Notes/plan.md";
+  r.put(file, base); r.commit("base");
+  r.g("checkout", "-q", "-b", "bob"); r.put(file, b); r.commit("bob edits title");
+  r.g("mv", file, moved); r.commit("bob moves");
+  r.g("checkout", "-q", "main"); r.put(file, a); const original = r.commit("alice adds pending dates");
+  const comment = thread(file, a, "待定", { at: r.now() + 1000, blob: r.blob(file), from: a.lastIndexOf("待定") });
+  if (side === "bob") r.g("checkout", "-q", "bob");
+  r.merge(side === "alice" ? "bob" : "main");
+  assert.ok(r.g("show", "HEAD:" + moved) === both.trim());
+  r.put(moved, next); r.commit("edit after");
+  const history = await r.source.versions(moved, probe(comment)), answer = await followed(r.source, comment, moved, next);
+  assert.deepEqual(history?.versions.map(x => x.text), [both, next]);
+  assert.deepEqual([history?.base.id, answer.state, answer.from, answer.to], [original, "followed", next.indexOf("周五"), next.indexOf("周五") + 2]);
+});
+
 test("moving a page there and back, and moving its folder, is no deletion; deleting it is one until it comes back", async () => {
   const r = repo(), text = "开头。\n\n这一段会被评论，之后页面搬来搬去。\n\n" + filler + "\n", passage = "这一段会被评论，之后页面搬来搬去。";
   r.put("A/page.md", text); r.commit("base");
