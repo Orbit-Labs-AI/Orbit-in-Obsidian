@@ -59,7 +59,7 @@ async function twoGithubCards() {
   const hosts = [ISSUE_3, ISSUE_4].map((url) => {
     const host = globalThis.createDiv({ cls: "tweet-card-host" });
     globalThis.document.body.appendChild(host);
-    plugin.mount(host, resolve(url, true), null, { sourcePath: "Note.md" }, null);
+    plugin.mount(host, resolve(url, true), null, { sourcePath: "Note.md", inPage: () => true }, null);
     return host;
   });
   renders.length = 0;
@@ -281,7 +281,7 @@ for (const close of ["window-close", "unload"]) test(`a resize stops on ${close}
   parent.clientWidth = 800;
   const host = parent.createDiv({ cls: "tweet-card-host" });
   host.getBoundingClientRect = () => ({ width: 550, left: 0, bottom: 100 });
-  plugin.mount(host, resolve("https://example.com/a", true), null, { sourcePath: "Note.md" });
+  plugin.mount(host, resolve("https://example.com/a", true), null, { sourcePath: "Note.md", inPage: () => true });
   const handle = host.children.find(el => el.classList.contains("mod-end"));
   let pointer;
   handle.setPointerCapture = id => { pointer = id; };

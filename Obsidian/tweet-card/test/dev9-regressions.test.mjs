@@ -121,7 +121,7 @@ test("dev9: consecutive Reading-view resizeCard calls update savedSection.digest
     orbitCard: {
       ref,
       width: null,
-      where: { sourcePath: "Demo.md", section: savedSection },
+      where: { sourcePath: "Demo.md", inPage: () => true, section: savedSection },
     },
   };
 

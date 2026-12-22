@@ -193,7 +193,7 @@ test("a rule change while a card edit waits for vault.process leaves the note al
 test("a click on a card checks the rights again inside the write", async (t) => {
   await denyDuringWrite(t, async (plugin, dom, source) => {
     const host = dom.document.body.createDiv("tweet-card-host");
-    host.orbitCard = { ref: source("registry").resolve(note, false), where: { sourcePath: path } };
+    host.orbitCard = { ref: source("registry").resolve(note, false), where: { sourcePath: path, inPage: () => true } };
     assert.equal(await plugin.switchCard(host, false), false);
   });
 });
