@@ -487,6 +487,10 @@ class ReviewService {
         this.assertRequest(info, parsed.frontmatter, actor);
       };
       const decision = await this.decisionFor(info, actor, { propose, beforeWrite });
+      if (propose && info.state === "pending" && replay(decision, this.ballotsOf(decision)).state === "approved") {
+        await beforeWrite();
+        await this.verdict(decision.id, "pending", actor);
+      }
       if (!existingInfo || decision.id !== info.decisionId || callout?.decisionId !== decision.id) {
         const restart = Boolean(!info.decisionId && callout?.decisionId);
         const nextText = await this.rewrite(file, fm => {
