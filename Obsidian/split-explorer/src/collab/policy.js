@@ -2,7 +2,7 @@
 
 const { Notice, TFile, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
-const { CORE_MENU_SOURCES, GIT_ATTRIBUTES, PLUGIN_ID, YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
+const { CORE_MENU_SOURCES, GIT_ATTRIBUTES, PLUGIN_ID, VAULT_RULES_FILE, YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
 const { inside } = require('../../../orbit-core/split-explorer/disk-move');
 const { isRoot } = require('../../../orbit-core/split-explorer/classifier');
 const { CORE_DEFAULTS, addMenuItem, errorInfo, safeVaultPath, sanitizeCoreSettings } = require('../../../orbit-core/split-explorer/settings-core');
@@ -311,6 +311,7 @@ class PolicyController {
       this.unread = 0;
     }
     this.configReady = this.maintainers !== null;
+    this.plugin.retryDropRecovery?.();
   }
 
   async _readTeamFile() {
@@ -361,6 +362,12 @@ class PolicyController {
   policyState() {
     const { team, maintainers, role } = this._standing();
     return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team) && !(team.editable && ['maintainer', 'off'].includes(role)), maintainers };
+  }
+
+  settingsRecovery() {
+    const { role, team } = this._standing();
+    if (role === 'loading' || role === 'unknown') return 'wait';
+    return team && (role === 'maintainer' || role === 'off') ? 'sync' : 'local';
   }
 
   markSetting(s, pol, ...keys) {
@@ -433,14 +440,13 @@ class PolicyController {
     const { locked, shared } = this.policyState();
     return !locked || !shared.has(key);
   }
-  mayWriteRules() { return this.mayWriteSetting('rules') && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
+  mayWriteRules() { return this.mayWriteSetting('rules') && !this.mayChange('edit', VAULT_RULES_FILE, null, { quiet: true }); }
   allowRootTarget() { const { role } = this._standing(); return role === 'none' || role === 'maintainer'; }
   topText() { return getT().topOnly(this._maintainers().join(', ')); }
   protectedText() { return this.refusalText('protected'); }
 
-  _notReady() {
-    const state = this._standing();
-    const kind = NOT_READY[state.role] ? state.role : this._askAccess(state, 'edit', '', null, { quiet: true })?.kind;
+  _notReady(path = '') {
+    const kind = this.mayChange('edit', path, null, { quiet: true })?.kind;
     return NOT_READY[kind] ? kind : null;
   }
 
@@ -767,6 +773,7 @@ class CollabSuite extends PolicyController {
   constructor(plugin) {
     super(plugin, {
       onLoginResolved: async () => {
+        plugin.retryDropRecovery?.();
         plugin.applySections?.();
         this.reviews.loadReviews();
         await this.showMemberFolders();
@@ -799,7 +806,8 @@ class CollabSuite extends PolicyController {
   }
 
   readyForRecovery() {
-    return Promise.all([this.teamConfigReady, this.loginPromise]);
+    return !this._notReady(VAULT_RULES_FILE)
+      && (!this.isMaintainer() || (this.mayWriteSetting('rules') && this.mayWriteSetting('hidden')));
   }
 
   onStart() {
@@ -860,7 +868,7 @@ class CollabSuite extends PolicyController {
       ['orbit-language:changed', () => this._followLang()],
       ['orbit-reviews:changed', (p) => this.reviews.onReviewEvent(p)],
       ['orbit-collab:changed', () => this.reviews.onCollabChanged()],
-      ['orbit-access:changed', () => this.forgetOwners()],
+      ['orbit-access:changed', () => { this.forgetOwners(); this.plugin.retryDropRecovery?.(); }],
       ['orbit-sync:team-settings', () => {
         this.forgetOwners();
         this.loadConfigs();
