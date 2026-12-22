@@ -261,6 +261,30 @@ test("a comment card of a page that was archived shows the shared Archive chip",
   } finally { env.done(); }
 });
 
+for (const kind of ["edit", "mention"]) test(`archiving a displayed ${kind} leaves new text unread when the feed has updated the row before the inbox redraws`, async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi(), row = activityRow(1, { kind }), actor = api.getActor();
+    const version = head => ({ ...row, head, ...(kind === "edit" ? { editHeads: { [row.id]: head } } : { mentionChange: hex(3) }) });
+    const shown = version(hex(11)), next = version(hex(12));
+    if (kind === "mention") next.parts = [row.id, hex(2)];
+    const plugin = inboxPlugin(env, { api, inbox: [shown] }), view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const archive = () => rowsOf(view)[0].querySelector('[data-action="archive"]').click();
+    await plugin.delivery.ingest(actor, { rows: [next] }, api);
+    assert.equal(plugin.delivery.inbox(actor)[0].head, next.head);
+    archive();
+    await env.advance(1000);
+    assert.equal(plugin.activityRead(shown), true);
+    assert.equal(plugin.activity(actor)[0].read, false);
+    archive();
+    await env.advance(1000);
+    assert.equal(plugin.activity(actor)[0].read, true);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("a focused Activity row keeps the focus when a newer edit joins it and the row's lead changes", async t => {
   const env = await viewsEnv();
   try {

@@ -14,6 +14,7 @@ const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
 const OTHER_ASSIGNEES = "@unregistered";
+const INVOLVED = "@involved";
 const MEMBER_ROOT = "团队/成员与分工";
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const TASK_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission"];
@@ -232,6 +233,11 @@ async function assertNoteAccess(app, api, path, opts = {}) {
   }
   if (ref) throw new Error(ref.text);
   return null;
+}
+
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? path : "项目";
 }
 
 function memberTaskNotePath(app, snapshot, login) {
@@ -552,7 +558,7 @@ function followTasks(api, tasks) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, INVOLVED, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
   MEMBER_ROOT, COMMENTS_MISSING, pluginApi, element, input, options, select, property, titleCase, conflicted, same, copy,
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
@@ -560,6 +566,6 @@ module.exports = {
   documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
   renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
-  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
+  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, projectRootOf, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,
 };

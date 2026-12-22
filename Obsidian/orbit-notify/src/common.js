@@ -81,7 +81,7 @@ const attrs = (el, map) => {
   for (const [k, v] of Object.entries(map)) if (v === null || v === undefined) el.removeAttribute(k); else el.setAttribute(k, String(v));
   return el;
 };
-const rowIds = row => (row.rows || [row]).map(i => i.id);
+const activityRows = row => row.rows || [row];
 const headSigOf = root => require("../../orbit-collab-core/git-history").headSignature(root, { maxAgeMs: 0 }).then(s => (s === "none" ? "" : s));
 const readLocal = (app, key) => safely(() => (
   typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(key) : JSON.parse(globalThis.localStorage?.getItem(`${app?.appId}-${key}`) || "null")
@@ -217,7 +217,7 @@ module.exports = {
   REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS, PANES, COLLAB_SECTIONS, SETTINGS_URL, NEEDS, STEPS,
   FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi,
-  workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
+  workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, activityRows, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph,
   snapshotOf, shareable, dueText, leadingEdge, cycleRunner,
 };

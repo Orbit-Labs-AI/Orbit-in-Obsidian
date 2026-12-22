@@ -14,7 +14,7 @@ const { PAGE, nextCount, sentinel } = require("../../orbit-core/ui/windowed-list
 const {
   VIEW, HOUR, DAY, SHARE_MIN, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS,
   EPOCH_EVENTS, ERR, workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, reviewUi,
-  dueText, safely, sameDeps, commentRef, attrs, rowIds, BoundedMap,
+  dueText, safely, sameDeps, commentRef, attrs, activityRows, BoundedMap,
 } = require("./common");
 const { PROVIDED_KIND } = require("./providers");
 const { ReplyBoxes } = require("./composer");
@@ -44,6 +44,10 @@ const PANE_LABELS = {
 const ACT_CHIPS = {
   comment: ["Comment", "pink"], edit: ["Changed", "yellow"], summary: ["Changed", "yellow"], assignment: ["Assigned", "blue"],
   task: ["Completed", "green"], decision: ["Decision", "purple"], agent: ["Agent", "accent"], release: ["Update", "accent"], notice: ["Notice", "gray"],
+};
+const activityMarks = (plugin, actor, row) => {
+  const rows = activityRows(row);
+  return { archive: () => plugin.markActivity(rows, true, actor), unread: () => plugin.markActivity(rows, false, actor) };
 };
 const isMentionRow = r => MENTION_CATEGORIES.includes(r.category) || MENTION_REASONS.includes(r.reason);
 const actChip = r => (isMentionRow(r) ? (r.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"]) : ACT_CHIPS[r.kind] || ["Notice", "gray"]);
@@ -859,7 +863,7 @@ class ReminderView extends ItemView {
       const src = record(data.api, "task", rem.targetId)?.source;
       return src?.path && Number.isSafeInteger(src.line) ? `mention:${src.path}:${src.line + 1}` : `entry:${row.id}`;
     }
-    const first = (row.rows || [row]).at(-1);
+    const first = activityRows(row).at(-1);
     if (first.kind === "comment" && first.commentId) return `comment:${first.commentId}`;
     if (first.kind === "mention" && first.path && first.line > 0) return `mention:${first.path}:${first.line}`;
     return `entry:${first.id}`;
@@ -918,13 +922,13 @@ class ReminderView extends ItemView {
     return title;
   }
   commentCard(row, data, thread) {
-    const { actor, api } = data, p = this.plugin, idsList = rowIds(row), ref = commentRef(row);
+    const { actor, api } = data, p = this.plugin, count = activityRows(row).length, ref = commentRef(row);
     const target = { ...row, topicKind: "document", topicId: ref.topicId, commentId: ref.commentId };
     const c = thread.comments.find(i => i.id === ref.commentId), a = thread.anchor || {};
     const { item, main, top, meta, error, bar, open, archive, unread } = this.cardShell(row, data, {
       cls: "is-comment", section: row.read ? "read" : activitySection(row), kind: actKind(row), read: row.read, slot: false,
       open: (_c, e) => p.openCommentThread(actor, target, api, e),
-      archive: () => p.markActivity(idsList, true), unread: () => p.markActivity(idsList, false),
+      ...activityMarks(p, actor, row),
     });
     Object.assign(item.dataset, { thread: thread.id, comment: c.id });
     const doc = thread.document && docState().DOCUMENT_STATE_LOOKS[thread.document.state] ? thread.document : null;
@@ -942,9 +946,9 @@ class ReminderView extends ItemView {
     const heads = (a.headings || []).map(e => (typeof e === "string" ? e : e?.text || "")).filter(Boolean);
     const place = [heads.join(" › "), Number.isInteger(a.startLine) ? t("Line {line}", { line: a.startLine }) : ""].filter(Boolean).join(" · ");
     if (place) put("div", place, "orbit-ui-meta orbit-notify-comment-place");
-    if (idsList.length > 1 || people.length > 1) {
+    if (count > 1 || people.length > 1) {
       const line = put("div", undefined, "orbit-ui-meta orbit-notify-thread-line");
-      if (idsList.length > 1) node(line, "span", t("+{count} more", { count: idsList.length - 1 }), "orbit-notify-more");
+      if (count > 1) node(line, "span", t("+{count} more", { count: count - 1 }), "orbit-notify-more");
       if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
     }
     if (c.body) commentCopy().copyCommentButton(bar, () => c.body);
@@ -966,7 +970,7 @@ class ReminderView extends ItemView {
     if (th) {
       const c = th.comments.find(i => i.id === commentRef(row).commentId), a = th.anchor || {};
       return JSON.stringify([
-        "c", language(), data.dayStamp, row.id, Boolean(row.read), (row.rows || []).map(i => i.id), th.path, th.state || "",
+        "c", language(), data.dayStamp, row.id, Boolean(row.read), activityRows(row).map(i => i.id), th.path, th.state || "",
         c.body, c.author, c.authors, c.agent, c.createdAt, a.quote || a.original || "", a.headings || [], a.startLine ?? null,
         displayName(c.author, data.roster), th.document?.state || "", th.document?.path || "", th.comments.map(i => [i.author, i.authors, i.agent, Boolean(i.deleted)]),
       ]);
@@ -977,7 +981,7 @@ class ReminderView extends ItemView {
     const notice = nr ? [nr.id, p.noticeRecipientsOf(nr).map(i => ids().identityKey(i)), p.noticeSendersOf(nr).map(i => ids().identityKey(i))] : "";
     return JSON.stringify([
       "a", language(), data.dayStamp, row.id, row.kind, row.reason, row.category, Boolean(row.read), row.at, row.count, row.path, row.line,
-      row.delivery, row.summary, row.title, row.added, row.removed, (row.rows || []).map(i => i.id), rem?.id || "", rem?.title || "",
+      row.delivery, row.summary, row.title, row.added, row.removed, activityRows(row).map(i => [i.id, i.head, i.parts, i.editHeads, i.mentionChange]), rem?.id || "", rem?.title || "",
       rem?.reason || "", facts.item, facts.note, facts.section, facts.title, facts.outcome, facts.archived, facts.target?.unavailable,
       facts.target?.gone, facts.target?.held, facts.target?.state?.state, facts.target?.state?.path, facts.context, sender,
       rem ? "" : row.rows ? p.headRow(row)?.id || "" : row.id, notice,
@@ -1235,11 +1239,11 @@ class ReminderView extends ItemView {
     const thread = row.kind !== PROVIDED_KIND && row.kind !== "message" ? this.commentThreadOf(row) : null;
     if (thread) return this.commentCard(row, data, thread);
     const prov = row.kind === PROVIDED_KIND, msg = row.kind === "message", rem = row.reminder || null;
-    const idsList = rowIds(row), target = facts.target || { kind: rem?.kind || "none" }, gone = Boolean(target.gone);
+    const target = facts.target || { kind: rem?.kind || "none" }, gone = Boolean(target.gone);
     const { item, main, top, meta, error, bar, open, archive, unread } = this.cardShell(row, data, {
       cls: gone ? "is-gone" : "", section: row.read ? "read" : activitySection(row), kind: actKind(row), read: row.read, slot: !prov,
       open: (_c, e) => (prov ? p.openProvided(actor, row, api, e) : rem ? p.openMention(actor, row, api, e) : p.openActivity(actor, row, api, e)),
-      archive: () => p.markActivity(idsList, true), unread: () => p.markActivity(idsList, false),
+      ...activityMarks(p, actor, row),
     });
     const toggleItem = menuToggle(row.read, archive, unread);
     if (prov) {
@@ -1321,15 +1325,15 @@ class ReminderView extends ItemView {
     const { item, main, top, meta, slot, bar, error, open } = this.cardShell(row, data, {
       cls: `is-todo${snoozed ? " is-snoozed" : ""}${ended || arch ? " is-ended" : ""}`,
       section: arch ? "archived" : todoSection(row) || "tasks", kind: row.kind || "task", read,
-      open: async (_c, e) => { const res = await p.openReminder(actor, row.id, api, row, e); p.markTodos([row.id], true, { quiet: true }); return res; },
+      open: async (_c, e) => { const res = await p.openReminder(actor, row.id, api, row, e); p.settleTodo(actor, row.id); return res; },
     });
     const menu = [], act = fn => this.rowAction(actor, api, error, fn);
-    if (!arch) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => p.markTodos([row.id], !read), read ? "unread" : "read"]);
+    if (!arch) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => act(() => p.markTodos([row.id], !read, { actor }))({}), read ? "unread" : "read"]);
     if (!arch && !ended && row.kind !== "release" && row.kind !== PROVIDED_KIND) {
       menu.push(["Remind in 1 hour", "alarm-clock", () => act(() => p.snooze(row.id, HOUR, actor))({}), "remind-hour"]);
       menu.push(["Remind tomorrow", "alarm-clock", () => act(() => p.snooze(row.id, DAY, actor))({}), "remind-tomorrow"]);
     }
-    const archiveItem = ["Archive", "archive", () => act(() => p.archiveTodos([row.id], data.todo))({}), "archive"];
+    const archiveItem = ["Archive", "archive", () => act(() => p.archiveTodos([row.id], data.todo, actor))({}), "archive"];
     const conflict = row.kind === "sync" && !ended && !arch ? p.syncApi() : null;
     if (typeof conflict?.renderConflict === "function") {
       const box = node(main, "div", undefined, "orbit-notify-conflict");
@@ -1366,7 +1370,7 @@ class ReminderView extends ItemView {
     if (state && facts.review?.incomplete) node(meta, "span", t(revState().HELD_VERDICT_TEXT), "orbit-notify-warning");
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !p.allowed(path, api) || !fileOf(this.app, path), act((_c, e) => p.openTopic(actor, null, { kind: "page", path, line: 0 }, api, e)));
-    if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", () => p.restoreTodo(row.id), { variant: "quiet", action: "restore" }); }
+    if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", act(() => p.restoreTodo(row.id, null, actor)), { variant: "quiet", action: "restore" }); }
     else if (!row.held && (!facts.vote?.result?.incomplete || facts.voteRequested)) this.todoActions(bar, row, data, facts, error, menu);
     if (!arch && !ended) menu.push(archiveItem);
     if (!bar.childElementCount) bar.remove();
@@ -1396,7 +1400,7 @@ class ReminderView extends ItemView {
       const run = this.rowAction(actor, api, error, async (ctrl, e) => {
         const others = ctrl ? qsa(bar, "button").filter(o => o !== ctrl && !o.disabled) : [];
         for (const o of others) o.disabled = true;
-        try { if ((await task(ctrl, e)) === false) return; p.markTodos([row.id], true, { quiet: true }); if (archive) p.archiveTodos([row.id], data.todo); }
+        try { if (await task(ctrl, e) !== false) p.settleTodo(actor, row.id, archive ? data.todo : null); }
         finally { for (const o of others) o.disabled = false; }
       });
       if (!button) return (menu.push([label, icon || "arrow-right", () => run({}), id]), null);
@@ -1416,16 +1420,16 @@ class ReminderView extends ItemView {
       if (cat === "page-revise" || (!steps.length && path)) openRem("open", "Open document", { button: true, primary: !steps.length });
     } else if (cat === "document-review") openRem("open", "Open document");
     else if (cat === "assignment" || cat === "deadline") {
-      const tk = record(api, "task", row.targetId), src = row.sourcePath || tk?.source?.path || "";
+      const tk = facts.task, src = row.sourcePath || tk?.source?.path || "", shown = { status: tk?.values?.status ?? "", due: row.due || "" };
       if (typeof p.boardApi()?.updateTask === "function") {
-        add("complete", "Complete", () => p.completeTask(actor, api, row.targetId), { primary: true, archive: true });
-        if (tk?.values?.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId), { button: true });
+        add("complete", "Complete", () => p.completeTask(actor, api, row.targetId, shown), { primary: true, archive: true });
+        if (shown.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId, shown), { button: true });
         if (!row.due) {
           menu.push(["Set due date", "calendar", () => {
             try {
               p.pickDue(qs(bar, '[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
-                await p.setDue(actor, api, row.targetId, due);
-                p.markTodos([row.id], true, { quiet: true });
+                await p.setDue(actor, api, row.targetId, due, shown);
+                p.settleTodo(actor, row.id);
               })({}));
             } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); }
           }, "due"]);
