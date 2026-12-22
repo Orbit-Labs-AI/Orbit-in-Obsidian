@@ -48,19 +48,19 @@ These files stay on the device:
 1. The maintainers are the GitHub logins in `maintainers` of `sync.json`; everybody else is a member. Orbit Identity names the login of the device. Without it, a GitHub noreply address in Git's `user.email` does.
 2. A version of a team file counts when its author was a maintainer at that point of the history. The list comes from the commits before it, never from the working copy. What a maintainer wrote still counts after they have left the list.
 3. The first `sync.json` counts when it names its own author. A device remembers this beginning. Another one, for example of a second vault that is merged in, changes nothing there.
-4. To take somebody on or off, a maintainer commits `sync.json`. A merge adds nobody who is on neither side and removes nobody who is on both. Where the sides differ, its text decides.
+4. To take somebody on or off, a maintainer commits `sync.json`. A merge adds nobody who is on neither side and removes nobody who is on both. Where the sides differ, its text decides, but somebody whom another maintainer took off does not come back with a late change. If two versions have nobody in common, everybody they name is in charge until one of them saves the right list.
 5. A merge approves nothing that a member wrote, also when a maintainer's device merges by itself. A maintainer who merges a member's branch and rewrites the file in that merge approves it, unless both sides had changed the file.
 6. When a member has changed a team file, every device goes on with the last version that counts. A maintainer's device also brings that version back for the team, at most 3 times for a file and session. Only `allowed_signers` and the lists of approved builds stay as the member wrote them, without effect. A maintainer who then changes such a file approves all that stands in it.
 7. On a maintainer's device the file on the disk counts, so an edit applies there before it is committed.
 8. An invalid `sync.json`, or one with a newer `schema`, leaves the maintainers as they were. No shared setting is applied until it can be read again.
-9. If a device cannot verify the first list, because the history was replaced or a shallow clone ends before it, the maintainers it knows stay in charge and the rules read last stay in force. A device that knows nobody applies nothing.
+9. If a device cannot verify the first list, because the history was replaced or a shallow clone ends before it, the maintainers it knows stay in charge and the rules read last stay in force. A device that knows nobody applies no setting. For it the committed rules and the list `FALLBACK` can only forbid: a change that they restrict and a new top-level folder wait, other notes sync, and the status says once what to do.
 10. While the login is unknown, changes of team files and protected paths wait. After at most 2 minutes the team settings apply all the same; the changes go on waiting.
 11. Without `sync.json` there are no maintainers. Then `protection.json` and `access.json` have no effect, and nobody checks who changed `<config>`.
 
 ## Signatures
 
 1. While `allowed_signers` lists a key, a maintainer's change of a team file counts only with an SSH signature by a listed key. The line of that key names the author by e-mail address, login or GitHub noreply address.
-2. Any other signature counts as none, also the one that GitHub gives to a commit made on its web pages. An unsigned change in a maintainer's name has no effect, but no device takes it back for the team.
+2. Any other signature counts as none, also the one that GitHub gives to a commit made on its web pages. An unsigned change in a maintainer's name has no effect, but no device takes it back for the team. The notice says that the signature is missing.
 3. Each device pins the version of `allowed_signers` that it trusts. A later version counts there only if it follows the pinned one and a key of the version in force has signed it; then the pin moves on. A key that was removed signs nothing more.
 4. What maintainers committed before the first pinned version needs no signature.
 
@@ -157,7 +157,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 
 1. Each entry is judged again at the start, at every sync and after every pull, so it ends by itself.
 2. A kept file is neither committed nor undone. The status lists it under **Not synced**.
-3. Of a plugin file that no maintainer ever committed, the device keeps the version it had. If the file is new to the device, it moves to the kept folder, so that Obsidian cannot load it. Any other file of this kind stays where it is, neither applied nor shared.
+3. Of a plugin file that no maintainer ever committed, the device keeps the version it had, also when Git did not know the file yet. If the file is new to the device, it moves to the kept folder, so that Obsidian cannot load it. Any other file of this kind stays where it is, neither applied nor shared.
 4. A failed check deletes no file, turns off no plugin that runs and stops no note.
 5. A change that a maintainer makes to a kept file on their own device wins: a build goes out, a setting is merged with the team's newer version.
 6. While `held-config.json` cannot be read or saved, changes of settings and builds wait and notes go out. A damaged one is renamed, and the device checks the team files once more.
@@ -254,6 +254,7 @@ The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, 
 | --- | --- |
 | `teamSettings(id)` | `managed`, `editable`, `maintainers`, `local`, `policy` and `keys` for a plugin. When it changes, the workspace gets the event `orbit-sync:team-settings` |
 | `readTeamFile(name)` | The version of `projects.json` or `registries.json` that counts; `null` when there is none |
+| `wroteAsMaintainer(login, line)` | Whether somebody was a maintainer when they wrote this line of the page records (the page `people-and-pages`): `true`, `false`, or `null` when nobody can tell. `line` is the start of its hash, as in `after` |
 | `replaceTeamFile(adapter, path, expected, next, options)` | Writes a team file in one step, only if it still has the text that was read; in `Obsidian/orbit-collab-core/team-file.js` |
 | `onExternalSettingsChange()`, `hasUnsavedWork()` | What a plugin offers so that it takes settings without a reload, and is not reloaded in the middle of work |
 | `status()` | `kept`, `heldAccess`, `heldTotal`, `accessNotes`, `accessError`, `crossed`, `privateSort`, `teamLayoutPending`, `accountTabsPending` |

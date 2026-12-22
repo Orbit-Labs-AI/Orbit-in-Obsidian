@@ -7,7 +7,7 @@ status: review
 
 # Navigation & Rich Content
 
-English | [简体中文](../../zh-CN/orbit-collab/navigation-and-content.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
+English | [简体中文](../../zh-CN/orbit-collab/navigation-and-content.md) · [Architecture](../../../agent/orbit-collab/architecture.md)
 
 > [!CAUTION]
 > This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.

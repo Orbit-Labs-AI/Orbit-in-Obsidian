@@ -7,7 +7,7 @@ status: review
 
 # 三栏导航、图表与智能卡片
 
-[English](../../en-US/orbit-collab/navigation-and-content.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
+[English](../../en-US/orbit-collab/navigation-and-content.md) | 简体中文 · [架构](../../../agent/orbit-collab/architecture.zh-CN.md)
 
 > [!CAUTION]
 > 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
