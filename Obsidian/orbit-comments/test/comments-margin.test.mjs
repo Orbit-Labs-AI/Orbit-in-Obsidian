@@ -159,6 +159,31 @@ test("opening the sidebar moves the margin draft with its capture and text to a 
   assert.ok(!rail.draft);
 });
 
+for (const hidden of ["background tab", "hidden window"]) test(`opening the sidebar offers to reopen a draft in a ${hidden} without taking focus`, async t => {
+  const { scene, rail } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  if (hidden === "background tab") scene.scroller.clientWidth = scene.scroller.clientHeight = 0;
+  else scene.doc.hidden = true;
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 0);
+  assert.deepEqual(keptTexts(scene.plugin), ["A comment worth keeping"]);
+  assert.deepEqual(scene.plugin.unsent, ["A comment worth keeping"]);
+});
+
+test("an empty draft needs no notice when a different draft occupies the popover", async t => {
+  const { scene, rail, editor } = draftScene();
+  t.after(() => rail.destroy());
+  scene.plugin.popover = { current: { capture: {} } };
+  editor.type("  ");
+  rail.setHandedOff(true);
+  await tick();
+  assert.deepEqual(scene.plugin.unsent, []);
+  assert.deepEqual(keptTexts(scene.plugin), []);
+});
+
 test("opening the sidebar never replaces a different draft already open in the popover", async t => {
   const { scene, rail } = draftScene();
   t.after(() => rail.destroy());
