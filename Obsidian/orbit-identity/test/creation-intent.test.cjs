@@ -97,3 +97,30 @@ test("a creation that loses permission while queued does not write or audit", as
   assert.equal(h.disk.get(path), "First");
   assert.equal(h.audits.length, 0);
 });
+
+test("typing in a new note that still waits for its properties never leaves it with the author alone", async t => {
+  const h = await setup(t);
+  h.extension.ready = false;
+  const file = await h.vault.create(path, "");
+  h.extension.ready = true;
+  h.extension.episodes.set(file, { actor: "alice", baseline: "", applied: null, ended: true, changed: true });
+  h.extension.queueContribution(file, 100);
+  await h.clock.advance(3000);
+  assert.equal(h.properties(path).Owner, "alice");
+  assert.deepEqual(h.properties(path).Reviewer, ["alice"]);
+});
+
+test("a new note whose name reads as a Git pattern is not taken for a tracked note", async t => {
+  const { execFileSync } = require("node:child_process"), fs = require("node:fs"), os = require("node:os");
+  const base = fs.realpathSync(fs.mkdtempSync(require("node:path").join(os.tmpdir(), "orbit-new-note-")));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  fs.mkdirSync(base + "/Notes");
+  fs.writeFileSync(base + "/Notes/a.md", "Tracked");
+  for (const args of [["init", "-q"], ["add", "."]]) execFileSync("git", ["-C", base, ...args], { env: { PATH: process.env.PATH, HOME: base, GIT_CONFIG_NOSYSTEM: "1" } });
+  const h = createPageHost({ base });
+  t.after(() => h.extension.dispose());
+  await h.plugin.access.ready();
+  h.extension.installAttribution();
+  await h.app.vault.create("Notes/[ab].md", "New");
+  assert.equal(h.properties("Notes/[ab].md").Owner, "alice");
+});

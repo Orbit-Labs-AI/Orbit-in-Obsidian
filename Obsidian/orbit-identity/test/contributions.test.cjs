@@ -134,3 +134,37 @@ test("a property refresh keeps the episode but a pulled body in both panes ends 
   for (const pane of [two, one]) pane.change(refreshed.replace("Plan B", "Plan from Git"), "set", 0);
   assert.equal(extension.episodes.get(file)?.ended, true);
 });
+
+test("a pull that lands after the edit was saved and before the properties are written keeps its text and gets no author", async t => {
+  const { app, mirrored, clock, disk, writes, issues } = await editors(t, "Plan\n");
+  const process = app.vault.process;
+  let calls = 0;
+  app.vault.process = (file, change) => {
+    if (++calls === 2) disk.set(path, "Plan from Git\n");
+    return process(file, change);
+  };
+  await mirrored("Plan A\n");
+  await clock.advance(1500);
+  assert.equal(disk.get(path), "Plan from Git\n");
+  assert.equal(writes.length, 0);
+  assert.match(issues.contributors, /changed/);
+});
+
+test("typing that Obsidian has not saved yet reaches the file together with its author", async t => {
+  const { leaves, mirrored, clock, disk, properties } = await editors(t, "Plan\n");
+  await mirrored("Plan A\n");
+  disk.set(path, "Plan\n");
+  for (const { view } of leaves) Object.assign(view, { lastSavedData: "Plan\n", dirty: true });
+  await clock.advance(1500);
+  assert.deepEqual(properties(path).Author, ["bob"]);
+  assert.match(disk.get(path), /Plan A\n$/);
+});
+
+test("text typed before an account switch is never credited to the new account", async t => {
+  const { state, mirrored, clock, disk, writes } = await editors(t, "Plan\n");
+  await mirrored("Plan A\n");
+  state.actor = "carol";
+  await clock.advance(1500);
+  assert.equal(disk.get(path), "Plan A\n");
+  assert.equal(writes.length, 0);
+});
