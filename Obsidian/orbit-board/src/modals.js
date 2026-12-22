@@ -63,11 +63,12 @@ function applyStatus(node, msg, tone = "warning") {
 const controlChanges = new WeakMap();
 
 function savingControl(control, previous, action, key = "value") {
-  const submitted = control[key], token = {};
+  const submitted = control[key], token = { submitted };
   const input = control.querySelector?.("input"), typed = input?.value;
   return async () => {
+    const shown = controlChanges.get(control)?.submitted ?? previous;
     controlChanges.set(control, token);
-    try { return await action(submitted); }
+    try { return await action(submitted, shown); }
     catch (error) {
       if (controlChanges.get(control) === token && same(control[key], submitted)) {
         const later = input?.value;

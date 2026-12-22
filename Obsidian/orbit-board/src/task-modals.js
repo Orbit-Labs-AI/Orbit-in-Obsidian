@@ -1622,12 +1622,7 @@ class TaskDetailPane {
       if (!editable && !(f === "labels" ? (v.labels || []).length : v[f])) continue;
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
-        let shown = v[f];
-        const el = makeRichField(f, this.plugin, cell, shown, next => {
-          if (f === "labels") this.changeItems(f, shown || [], next, null, el);
-          else this.saveField(f, next, null, { ...rec, values: { ...v, [f]: shown } }, "", el);
-          shown = next;
-        });
+        const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
         if (el.restoreDraft) {
           this.pickers[f] = el;
           el.restoreDraft(this.drafts[f]);
@@ -1686,15 +1681,18 @@ class TaskDetailPane {
     if (v.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, v.owner, null); });
   }
 
-  changeItems(field, before, after, ctrl = null, input = null) {
+  changeItems(field, before, after, ctrl = null) {
+    void this.attempt(SAVE_LABELS[field], () => this.writeItems(field, before, after), ctrl);
+  }
+
+  writeItems(field, before, after) {
     const removed = before.filter(item => !after.includes(item));
     const added = after.filter(item => !before.includes(item));
-    const save = () => this.guardedSave(this.id, null, ({ api, current }) => {
+    return this.guardedSave(this.id, null, ({ api, current }) => {
       const list = current.values[field] || [];
       const next = [...list.filter(item => !removed.includes(item)), ...added.filter(item => !list.includes(item))];
       if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, { expectedHeads: current.heads });
     });
-    void this.attempt(SAVE_LABELS[field], input ? savingControl(input, before, save) : save, ctrl);
   }
 
   saveField(field, next, ctrl, rec, label = "", input = null) {
@@ -1704,10 +1702,14 @@ class TaskDetailPane {
       : (Array.isArray(tk?.values?.[k]) || ["labels", "blockedBy", "related", "links", "assignees"].includes(k))
         ? (tk?.values?.[k] || [])
         : (tk?.values?.[k] ?? "");
-    const save = () => this.guardedSave(
-      this.id, c => !Object.keys(patch).some(k => !same(shown(c, k), shown(rec, k))),
-      ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
-    );
+    const save = (_value, previous) => {
+      const before = k => k === field && previous !== undefined ? previous : shown(rec, k);
+      if (field === "labels") return this.writeItems(field, before(field), next);
+      return this.guardedSave(
+        this.id, c => Object.keys(patch).every(k => same(shown(c, k), before(k))),
+        ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
+      );
+    };
     const action = input ? savingControl(input, input.dataset.value ?? shown(rec, name), save) : save;
     void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
   }

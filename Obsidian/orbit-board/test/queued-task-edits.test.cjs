@@ -107,6 +107,51 @@ test("Quick label edits apply only each token change, keeping a colleague's addi
   assert.doesNotMatch(modal.banner.textContent, /changed since/);
 });
 
+for (const [field, selector] of [["labels", ".orbit-picker-token-input"], ["project", ".orbit-picker-combo-input"]]) {
+  test(`A refused change to ${field} can be entered again after the control rolls back`, async t => {
+    const { f, gate, create, hold, finish } = await queueFixture(t);
+    const id = await create("Launch");
+    gate.faults.fail("mutate");
+    const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, id);
+    modal.open();
+    t.after(() => modal.close());
+    const enter = () => {
+      const input = modal.side.querySelector(selector);
+      input.value = "Design";
+      input.emit("input");
+      input.emit("keydown", { key: "Enter" });
+    };
+    enter();
+    await hold.reached;
+    await finish();
+    const selected = () => modal.side.querySelector(selector).parentNode.value;
+    assert.deepEqual(selected(), field === "labels" ? [] : "");
+    enter();
+    await f.settle();
+    await modal.pane.saveQueue;
+    assert.deepEqual(f.stored(id).values[field], field === "labels" ? ["Design"] : "Design");
+  });
+}
+
+test("Two refused label changes leave only the last saved labels, not the first failed attempt", async t => {
+  const { f, gate, create, hold, finish } = await queueFixture(t);
+  const id = await create("Launch", { labels: ["saved"] });
+  gate.faults.fail("mutate", { times: 2 });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, id);
+  modal.open();
+  t.after(() => modal.close());
+  const input = modal.side.querySelector(".orbit-picker-token-input");
+  const enter = text => { input.value = text; input.emit("input"); input.emit("keydown", { key: "Enter" }); };
+  enter("a");
+  await hold.reached;
+  enter("b");
+  await finish();
+  await modal.pane.saveQueue;
+  await f.settle();
+  assert.deepEqual(input.parentNode.value, ["saved"]);
+  assert.deepEqual([...f.stored(id).values.labels], ["saved"]);
+});
+
 test("Two prerequisite removals do not restore one another or discard a newly added prerequisite", async t => {
   const { f, gate, create, hold, finish } = await queueFixture(t);
   const a = await create("A"), b = await create("B"), c = await create("C");
