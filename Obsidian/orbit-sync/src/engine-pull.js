@@ -195,6 +195,7 @@ class PullPart {
         }
         left = [...write, ...remove, ...unread];
         if (tried || !left.length) return;
+        this.markSelfWrite([...write, ...remove], 2000, new Map([...write, ...remove].map(p => [p, heads.get(p)?.sha || ""])));
         for (const batch of chunksOf(write)) await this.git.run(["checkout", "HEAD", "--", ...batch], { queued: true }).catch(() => {});
         for (const p of remove) await this._removeWorkFile(p).catch(() => {});
       }

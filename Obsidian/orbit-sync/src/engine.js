@@ -6,7 +6,7 @@ const { randomUUID } = require("node:crypto");
 const {
   classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
   chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
-  isAncestor, revParseHead, loginOf, lf, pathKey,
+  isAncestor, revParseHead, loginOf, lf, pathKey, blobOid,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
@@ -419,10 +419,10 @@ class SyncEngine {
     this.activity();
     if (!this.state.next || this.state.next - this.clock.now() > this.settings.fetchMs) this.schedule(0, reason);
   }
-  markSelfWrite(paths, ttlMs = 2000) {
+  markSelfWrite(paths, ttlMs = 2000, oids = null) {
     if (!Array.isArray(paths) || !paths.length) return;
     const until = this.clock.now() + ttlMs;
-    for (const p of paths) if (typeof p === "string" && p) this.selfWritten.set(p, until);
+    for (const p of paths) if (typeof p === "string" && p) this.selfWritten.set(p, { until, oid: oids?.get(p) });
     this.selfWriteExpiry = Math.min(this.selfWriteExpiry, until);
   }
   isSelfWrite(p) {
@@ -430,12 +430,24 @@ class SyncEngine {
     const now = this.clock.now();
     if (now >= this.selfWriteExpiry) {
       let next = Infinity;
-      for (const [k, u] of this.selfWritten) if (u <= now) this.selfWritten.delete(k); else next = Math.min(next, u);
+      for (const [k, { until }] of this.selfWritten) if (until <= now) this.selfWritten.delete(k); else next = Math.min(next, until);
       this.selfWriteExpiry = next;
     }
-    return (this.selfWritten.get(p) || 0) > now;
+    return (this.selfWritten.get(p)?.until || 0) > now;
   }
-  markDirty(p = "") { if (!this.privatePath(p) && !this.isSelfWrite(p)) this.dirty = true; }
+  async holdsSelfWrite(p) {
+    const { oid } = this.selfWritten.get(p);
+    if (oid === undefined) return false;
+    await Promise.resolve(this.running).catch(() => {});
+    const data = await this.readBounded(p);
+    if (!data) return oid === "" && !await this.lexists(p);
+    return [data, Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1")].some(d => blobOid(d, oid.length) === oid);
+  }
+  onEdit(p, act) {
+    if (this.privatePath(p)) return;
+    if (!this.isSelfWrite(p)) act(); else void this.holdsSelfWrite(p).then(own => { if (!own) act(); });
+  }
+  markDirty(p = "") { this.onEdit(p, () => { this.dirty = true; }); }
   isActive() { try { return this.hooks.active ? this.hooks.active() !== false : true; } catch { return true; } }
   idleDelay(active = this.isActive()) {
     const base = active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
@@ -447,8 +459,8 @@ class SyncEngine {
     this.clock.clearTimeout(this.lazyTimer);
     this.lazyTimer = null;
   }
-  touch(p = "") {
-    if (this.privatePath(p) || this.isSelfWrite(p)) return;
+  touch(p = "") { this.onEdit(p, () => this.noteEdit(p)); }
+  noteEdit(p) {
     this.dirty = true;
     if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
     const waitMs = storeStateWaitMs(p);
@@ -1120,11 +1132,11 @@ class SyncEngine {
       const keptRoot = this._gitRel(keptFolder(this.clock.now()));
       for (const p of attrsReverting) await this._backupKept(p, keptRoot).catch(() => {});
     }
-    if (revert.length) { this.markSelfWrite(revert, 2000); await this.checkoutHead(revert); await this.hooks.afterRevert?.(revert); }
+    if (revert.length) { this.markSelfWrite(revert, 2000, await this.headBlobs(revert)); await this.checkoutHead(revert); await this.hooks.afterRevert?.(revert); }
     if (unstage.length) {
       const removedAttrs = [];
       for (const p of unstage) if (isGitattributes(p)) { removedAttrs.push(p); await this._removeWorkFile(p).catch(() => {}); }
-      if (removedAttrs.length) { this.markSelfWrite(removedAttrs, 2000); await this.hooks.afterRevert?.(removedAttrs); }
+      if (removedAttrs.length) { this.markSelfWrite(removedAttrs, 2000, new Map(removedAttrs.map(p => [p, ""]))); await this.hooks.afterRevert?.(removedAttrs); }
       await this.rmCached(unstage);
     }
     let stage = named(filtered?.stage).filter(p => !reverting.includes(p));
@@ -1332,9 +1344,10 @@ class SyncEngine {
     try { if (!resumed) await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
     catch (err) { try { session?.close?.(); } catch {} throw err; }
     let announced = null;
+    const written = new Map(incoming.entries.map(f => [f.path, f.now?.sha || ""]));
     try {
       const planned = await pullDelta();
-      this.markSelfWrite(planned.paths, 3000);
+      this.markSelfWrite(planned.paths, 3000, written);
       announced = { before, target: targetCommit, added: planned.added, modified: planned.modified, deleted: planned.deleted };
       this.announce("pulling", announced);
       try { session?.holdReload?.(true); } catch {}
@@ -1354,7 +1367,7 @@ class SyncEngine {
     const pull = await pullDelta(), changed = pull.paths;
     const after = targetCommit;
     try { await this.tips(repo); } catch {}
-    this.markSelfWrite(changed, 2000);
+    this.markSelfWrite(changed, 2000, written);
     try {
       try { await this.verifyPulledObsidian(changed, before); }
       finally {
@@ -1486,7 +1499,7 @@ class SyncEngine {
             finished = true;
             const raced = disk !== theirsText;
             this.stats.editorMerges++;
-            if (raced || out.text !== theirsText) { this.dirty = true; this.changedDuring = true; } else this.markSelfWrite([p], 2000);
+            if (raced || out.text !== theirsText) { this.dirty = true; this.changedDuring = true; } else this.markSelfWrite([p], 2000, new Map([[p, blobOid(theirs, this.lastTips.head.length)]]));
             this._log("info", "sync.editor-merge", { path: p, raced, conflicts: out.conflicts.length, saves: seen.length, tries: i + 1 }, { keep: raced || i > 0 });
           }
           if (finished && last) for (const conflict of last.conflicts) records.push({ path: p, conflict, theirs });

@@ -989,9 +989,10 @@ test("PERF-07: incremental trackedFiles avoids repeat full ls-files and markDirt
     assert.equal(set2.tracked.has("notes/added.md"), true);
     assert.equal(calls.some(cmd => cmd.includes("ls-files")), false, "incremental trackedFiles uses diff-tree instead of full ls-files");
 
-    eng.markSelfWrite(["notes/added.md"], 5000);
+    eng.markSelfWrite(["notes/added.md"], 5000, new Map([["notes/added.md", s.git(s.bob, "rev-parse", "HEAD:notes/added.md").trim()]]));
     eng.dirty = false;
     eng.markDirty("notes/added.md");
+    await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(eng.dirty, false, "self-triggered watcher event does not mark engine dirty");
     eng.markDirty("other.md");
     assert.equal(eng.dirty, true);
