@@ -1,6 +1,6 @@
 "use strict";
 
-const { parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
+const { fenceOpener, fenceCloses, fenceLeft, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const BLOCKED_TAGS = new Set([
@@ -13,7 +13,7 @@ const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(|image-set\s*\(|position\s*:\s*fixed/i;
 const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
-const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/m;
 const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
 const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
 const TAG_START = /[A-Za-z/!?]/, INDENTED_CODE = /^(?: {4}|\t)/;
@@ -36,10 +36,10 @@ const normalizeCss = raw => String(raw ?? "").replace(/\/\*[\s\S]*?\*\//g, "")
 function splitPlainTextParagraphs(source) {
   if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
   const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source, trimmed = normalized.trim();
-  if (!trimmed) return null;
-  if (!normalized.includes("\n")) return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  if (!trimmed || PLAIN_LINE_BLOCK_TRIGGER.test(normalized)) return null;
+  if (!normalized.includes("\n")) return [normalized];
   const paragraphs = trimmed.split(/\n{2,}/);
-  return paragraphs.some(p => !p || p.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(p)) ? null : paragraphs;
+  return paragraphs.some(p => !p || p.includes("\n")) ? null : paragraphs;
 }
 function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}) {
   const decoded = decodeEntities(String(value ?? "").trim()).replace(/[\u0000-\u001f\u007f\s]+/g, "");
@@ -131,14 +131,27 @@ function escapeInlineParagraph(text, remoteRefs) {
   }
   return out;
 }
+function fenceTracker() {
+  let fence = null;
+  return line => {
+    if (fence && fenceLeft(fence, line)) fence = null;
+    if (fence) {
+      if (fenceCloses(fence, line)) fence = null;
+      return true;
+    }
+    const open = fenceOpener(line);
+    if (!open || open.indent > 3 || /^[ >]*\t/.test(line)) return false;
+    fence = open;
+    return true;
+  };
+}
 const referenceContent = line => line.replace(/^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))+[ \t]*/, "");
 function remoteReferencesOf(lines) {
   const remote = new Set();
-  let fence = null;
+  const fenced = fenceTracker();
   for (let i = 0; i < lines.length; i++) {
+    if (fenced(lines[i])) continue;
     const line = referenceContent(lines[i]);
-    if (fence) { if (isFenceClose(line, fence)) fence = null; continue; }
-    if ((fence = parseFenceOpen(line))) continue;
     const def = /^ {0,3}\[((?:\\.|[^\]\\\n])+)\]:[ \t]*(.*)$/.exec(line);
     if (!def) continue;
     let rest = def[2].trim();
@@ -152,18 +165,19 @@ function escapeHtmlOutsideCode(markdown) {
   if (!text.includes("<") && !text.includes("![")) return text;
   const parts = text.split(/(\r?\n)/), remoteRefs = text.includes("![") ? remoteReferencesOf(parts.filter((_, idx) => idx % 2 === 0)) : new Set();
   const out = [];
-  let fence = null, math = false, chunk = [], prevBlank = true, inList = false, inCode = false;
+  const fenced = fenceTracker();
+  let math = false, chunk = [], prevBlank = true, inList = false, inCode = false;
   const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), remoteRefs)); chunk = []; } };
   for (let i = 0; i < parts.length; i += 2) {
     const line = parts[i], eol = parts[i + 1] || "", blank = !line.trim();
-    if (fence) { out.push(line, eol); if (isFenceClose(line, fence)) fence = null; prevBlank = false; continue; }
+    if (!math && fenced(line)) { flush(); out.push(line, eol); inCode = false; prevBlank = false; continue; }
     if (math) { out.push(line.replaceAll("<", MATH_LT), eol); if (closesMathBlock(line)) math = false; prevBlank = false; continue; }
     if (!blank) inCode = INDENTED_CODE.test(line) && !inList && (prevBlank || inCode);
     if (inCode && !blank) { flush(); out.push(line, eol); prevBlank = false; continue; }
-    const open = blank ? null : parseFenceOpen(line);
-    if (open || (!blank && opensMathBlock(line))) {
+    if (!blank && opensMathBlock(line)) {
       flush();
-      if (open) { fence = open; out.push(line, eol); } else { math = true; out.push(line.replaceAll("<", MATH_LT), eol); }
+      math = true;
+      out.push(line.replaceAll("<", MATH_LT), eol);
       prevBlank = false;
       continue;
     }
