@@ -890,7 +890,9 @@ class Bulletin {
     if (api && !store) throw new Error(ERR.identity);
     if (!at) throw new Error(ERR.noGit);
     const now = head && Number.isSafeInteger(seenAt) && seenAt > 0 ? Math.min(seenAt, Date.now()) : Date.now();
-    if (store) store.setMany({ "visit:head": at, "visit:at": now });
+    const previous = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
+    if (Number.isSafeInteger(previous) && previous > now) return;
+    if (store) store.setMany({ "visit:head": at, "visit:at": now }, now);
     else this.saveDevice({ bulletinVisit: { head: at, at: now } }, { quiet: true });
   }
   async openBulletinItem(row, event = null) {

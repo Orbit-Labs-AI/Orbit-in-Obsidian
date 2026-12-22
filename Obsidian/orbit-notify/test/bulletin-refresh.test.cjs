@@ -39,3 +39,15 @@ test("refresh replaces edited activity text without rebuilding unchanged rows", 
     assert.ok(row("[data-id=t2]") === kept, "an unchanged task keeps its row");
   } finally { await view.onClose(); }
 }));
+
+test("closing an older visit cannot replace the newer visit and commit on another device", () => activity(async ({ plugin, store }) => {
+  const visit = FIXTURE_NOW_MS - 20000, later = visit + 10000;
+  const write = plugin.markVisit("first", visit);
+  store.setMany({ "visit:head": "second", "visit:at": later });
+  await write;
+  assert.equal(store.get("visit:head"), "second");
+  assert.equal(store.get("visit:at"), later);
+  await plugin.markVisit("third", FIXTURE_NOW_MS);
+  assert.equal(store.get("visit:head"), "third");
+  assert.equal(store.get("visit:at"), FIXTURE_NOW_MS);
+}));
