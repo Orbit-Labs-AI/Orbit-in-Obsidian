@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 ---
 
 # Orbit in Obsidian Team Agent Bridge Reference
@@ -65,6 +65,15 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 - `--mode personal` sends everything except `notify.*`, `projects.*` and `cards.*` to `orbit-personal`; in `auto` mode an operation whose suite plugin is not installed falls back to `orbit-personal`.
 - A target without `api.request` (not enabled, or an older build) fails with "Enable the current Orbit plugin version first."
 
+### 2.1 In-Process Methods Are Not Requests
+
+Plugins in Obsidian also call [live plugin APIs](../../../Obsidian/orbit-collab-core/CONTRACT.md#live-service). The bridge MUST NOT use their compatibility fallbacks to bypass `api.request`.
+
+- Identity's `api.memberRoot()`, `api.storeReadiness()` and `api.access.askToEdit(path, owner)` serve Board, Notify and Sync respectively. To request access through the bridge, use `sync.access` with `action: "ask"` on a held change.
+- Split View's [load state, device ID and section queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#orbit-split-view-in-the-suite) have no request prefix.
+- Sync's `api.gitBinary()` and `api.hasPendingReloads()` are [local queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#api-requests-and-pause), not fields of `sync.status`.
+- Board and Notify return a ribbon button for the tour from `api.ribbonElement()`, not a JSON value.
+
 ## 3. Operations
 
 Each table below is generated from the request routers (which operations a plugin answers, and the parameters it accepts: `Obsidian/orbit-identity/src/operations.js` and `request-fields.js` beside Notify, Sync, Projects, Cards and Decisions) and from the request tables of [CONTRACT.md](../../../Obsidian/orbit-collab-core/CONTRACT.md#agent-querywrite-interface) (what each operation answers and the rules it applies). A rule test (`Obsidian/orbit-collab-core/test/rule-bridge-reference.test.mjs`) fails when this page and the routers disagree. Do not edit the tables by hand: change the router or CONTRACT.md, then run `node Obsidian/orbit-collab-core/test/helpers/bridge-reference.mjs --write`.
@@ -94,7 +103,7 @@ Notes that hold for many operations:
 | `comment.edit` | checked by Orbit Comments; see the answer | `id`, `patch` (`text`, or `deleted` for its owner or an admin), `expectedHeads` and the topic and source revisions, optional `agent` |
 | `comment.open` | checked by Orbit Comments; see the answer | `id`, optional `source` (`true` opens the source note) and `anchor`: opens the comment's topic in Obsidian |
 | `comment.post` | checked by Orbit Comments; see the answer | 0.1.0. `path`, `selector`, `text` and `agent` (`{harness, model}`, required); anchors a new thread with the operator's rights (the same checks as a member's comment), records `authors: ["agent", <operator>]`, the agent, the origin and the extended anchor in the comment's [record](../../../Obsidian/orbit-collab-core/CONTRACT.md#comment-authorship-and-agents-010) and returns the thread |
-| `comment.query` | checked by Orbit Comments; see the answer | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. A document thread's `path` is its page's current path, and so is every record's `values.anchor.path` (also in its `history`); `originalPath` is the path the thread was written on. A `path` that names a page's earlier path finds that page's threads through the move; they come back with the current `path`. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
+| `comment.query` | checked by Orbit Comments; see the answer | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. Deleting a decision's page hides its discussion here. Until the page is restored, adding or editing comments, replying, resolving and reacting return `archived`. A document thread's `path` is its page's current path, and so is every record's `values.anchor.path` (also in its `history`); `originalPath` is the path the thread was written on. A `path` that names a page's earlier path finds that page's threads through the move; they come back with the current `path`. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
 | `comment.react` | checked by Orbit Comments; see the answer | `id`, `value`, the own reaction's `expectedHeads`, `expectedCommentHeads`, the topic and source revisions, optional `resolve: true` |
 | `comment.reactions` | checked by Orbit Comments; see the answer | `id`: the reaction summary of the comment `{counts, mine}` |
 | `comment.reattach` | checked by Orbit Comments; see the answer | `id`, `anchor` (from `comment.capture`) and the revisions: moves a detached document thread to a new anchor |

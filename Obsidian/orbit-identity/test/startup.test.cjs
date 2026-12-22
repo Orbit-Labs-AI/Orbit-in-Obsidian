@@ -49,6 +49,21 @@ test("onload registers its commands before it awaits the settings, and runs no G
   for (const name of MILESTONES) assert.equal(scheduler(host).reached(name), true, name);
 });
 
+test("Obsidian's link updates are guarded from the first moment, before the layout and the identity are ready, until Identity unloads", async () => {
+  const host = await createIdentityHost();
+  const own = async () => "Obsidian's own";
+  host.app.metadataCache.updateInternalLinks = own;
+  const gate = deferred();
+  host.state.loadDataGate = gate.promise;
+  const loading = host.plugin.onload();
+  const guarded = host.app.metadataCache.updateInternalLinks !== own;
+  gate.resolve();
+  await loading;
+  host.plugin.unload();
+  assert.ok(guarded, "a pull can land while Identity still loads");
+  assert.ok(host.app.metadataCache.updateInternalLinks === own, "Obsidian has its own function again");
+});
+
 test("the status chip paints the last verified identity while loading, and an unchanged Git config needs no Git read at start", async t => {
   const first = await ready({ files: LAYOUT_2 });
   await first.clock.advance(2000);
@@ -315,6 +330,20 @@ test("reminders requests before the layout is ready answer not ready at once ins
     host.settle().then(() => "pending"),
   ]);
   assert.equal(outcome, "not-ready");
+});
+
+test("peer APIs read the current member folder and store readiness and delegate edit requests", async t => {
+  const { plugin } = await started();
+  t.after(() => plugin.unload());
+  const { api } = plugin;
+  plugin.settings.memberRoot = "People";
+  assert.equal(api.memberRoot(), "People");
+  plugin.storeReadiness = () => ({ waiting: ["bob"] });
+  assert.deepEqual(api.storeReadiness().waiting, ["bob"]);
+  const calls = [];
+  plugin.access.askToEdit = async (path, owner) => calls.push([path, owner]);
+  await api.access.askToEdit("Notes/a.md", "bob");
+  assert.deepEqual(calls, [["Notes/a.md", "bob"]]);
 });
 
 test("access rules are read in onload, so verdicts need no layout", async t => {

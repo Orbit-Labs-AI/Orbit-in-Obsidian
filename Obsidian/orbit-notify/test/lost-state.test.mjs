@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 import { createTeam, page, DAY, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
 
-const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "carol" }) });
+const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "bob" }) });
 const TASK = { id: createHash("sha256").update("a task").digest("hex"), kind: "task", targetId: "t-1", category: "assignment", title: "Plan the trip", reason: "Assigned to you" };
 const shown = device => device.rows().map(row => [row.id, row.read]).sort();
 
