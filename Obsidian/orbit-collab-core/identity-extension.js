@@ -963,10 +963,13 @@ class IdentityExtension {
     const opts = { people: mode === "people", path: p }, section = this.sectionOf(p), location = this.locationOf(p);
     let problem = null;
     const canonical = (text, patch) => { const r = props.plan(text, { section, location, path: p, patch }); if (r.refused) { problem = refusal(p, r.refused); return null; } return r; };
-    const plan = (text, end) => {
-      const read = props.parse(text);
+    const decide = text => {
+      if (file.path !== p || this.episodes.get(file) !== ep || this.contributionTarget(file, actor) !== mode) return null;
+      const read = props.parse(text), end = read.span?.to || 0;
       if (read.refused) { problem = refusal(p, read.refused); return null; }
-      const fm = read.frontmatter, changed = ep.ended ? ep.changed : bodyOf(text, end) !== ep.baseline;
+      const fm = read.frontmatter, body = normLF(bodyOf(text, end));
+      if (!ep.ended && body !== docBody(ep.typed)) throw refused(t(L.openNote().OPEN_NOTE_CHANGED), "CONFLICT");
+      const changed = ep.ended ? ep.changed : body !== ep.baseline;
       const doc = L.docs().readDocument(this.app, p, fm);
       if (!L.perm().canEdit(doc, actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc }))) return null;
       if (!changed) {
@@ -990,35 +993,24 @@ class IdentityExtension {
     };
     const record = step => { ep.applied = step.revert ? null : ep.applied ? { ...ep.applied, wrote: step.next } : { actor, front: step.front, before: step.before, wrote: step.next }; };
     if (cm) {
-      let Transaction;
-      try { ({ Transaction } = require("@codemirror/state")); } catch { return; }
-      const doc = cm.state.doc, end = frontmatterEnd(doc);
+      const end = frontmatterEnd(cm.state.doc);
       if (cm.composing || cm.compositionStarted || cm.state.selection.ranges.some(r => end && r.from <= end)) { if (attempt < 20) this.queueContribution(file, 1000, attempt + 1); return; }
-      const step = plan(doc.toString(), end);
-      if (!step) { finish(); if (problem) throw problem; return; }
-      if (step.insert !== undefined) { this.ws.assertWrite(); dispatchFrontmatter(cm, Transaction, step.to, step.insert); }
-      record(step);
-      finish();
-      if (problem) throw problem;
-      return;
     }
-    const decide = data => {
-      if (this.contributionTarget(file, actor) !== mode) return null;
-      const text = normLF(data), end = textFrontmatterEnd(text), step = plan(text, end);
-      if (!step || step.insert === undefined) return step && { step, data };
-      const res = step.insert + text.slice(step.to);
-      return { step, data: data.includes("\r\n") ? res.replace(/\n/g, "\r\n") : res };
-    };
     try {
-      const first = decide(await this.vault.read(file));
-      if (first) {
-        let done = first.step;
-        if (first.data !== undefined && first.step.insert !== undefined) {
+      const first = decide(cm ? cm.state.doc.toString() : await this.vault.read(file));
+      if (first?.insert !== undefined) {
+        await this.settleEditors(file);
+        let done = null, expected;
+        const written = await this.vault.process(file, data => {
+          done = decide(data);
+          if (done?.insert === undefined) return data;
           this.ws.assertWrite();
-          await this.vault.process(file, data => { const ag = decide(data); done = ag?.step || null; return ag ? ag.data : data; });
-        }
+          expected = done.insert + data.slice(done.to);
+          return expected;
+        });
+        if (done?.insert !== undefined && typeof written === "string" && written !== expected) throw refused(t(L.openNote().OPEN_NOTE_CHANGED), "CONFLICT");
         if (done) record(done);
-      }
+      } else if (first) record(first);
     } finally { finish(); }
     if (problem) throw problem;
   }

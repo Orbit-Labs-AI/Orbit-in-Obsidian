@@ -37,7 +37,14 @@ async function editors(t, initial = original) {
     const state = { doc: doc(initial), field: () => ({ file }), changes: change => change,
       get selection() { return { ranges: [{ from: state.doc.length - 1 }], map() { return this; } }; } };
     const getValue = () => state.doc.toString();
-    const cm = { state, dispatch({ changes: { to, insert } }) { change(insert + getValue().slice(to), "orbit.contributors", 0); } };
+    const cm = {
+      state,
+      dispatch({ changes: { to, insert }, filter }) {
+        const cursor = state.selection.ranges[0].from - to + insert.length;
+        if (filter !== false && !insert && cursor < to) return;
+        change(insert + getValue().slice(to), "orbit.contributors", 0);
+      },
+    };
     const view = { editor: { cm, getValue }, file, getMode: () => "source", getViewData: getValue, lastSavedData: initial };
     h.leaves.push({ view });
     const change = (text, event = "set", from = getValue().indexOf("Plan")) => {
@@ -78,6 +85,43 @@ test("typing in either of two panes credits one contribution and undo in the oth
   await mirrored(one.getValue().replace("Plan AB", "Plan"), "undo", two);
   await clock.advance(1500);
   assert.equal(one.getValue(), original);
+});
+
+test("undo near the top of a short note takes the whole added property block back, outside the editor filter", async t => {
+  const { one, mirrored, clock, disk, writes } = await editors(t, "Plan\n");
+  await mirrored("Plan A\n");
+  await clock.advance(1500);
+  assert.match(one.getValue(), /^---/);
+  await mirrored(one.getValue().replace("Plan A", "Plan"), "undo");
+  await clock.advance(1500);
+  assert.equal(one.getValue(), "Plan\n");
+  assert.equal(disk.get(path), "Plan\n");
+  assert.equal(writes.length, 2);
+});
+
+test("a pane behind a pull never adds properties to either version", async t => {
+  const { one, mirrored, clock, disk, writes, issues } = await editors(t, "Plan\n");
+  await mirrored("Plan A\n");
+  disk.set(path, "Plan from Git\n");
+  await clock.advance(1500);
+  assert.equal(one.getValue(), "Plan A\n");
+  assert.equal(disk.get(path), "Plan from Git\n");
+  assert.equal(writes.length, 0);
+  assert.match(issues.contributors, /changed/);
+});
+
+test("a pull between saving the edit and the property write cannot receive the member's name", async t => {
+  const { app, mirrored, clock, disk, writes, issues } = await editors(t, "Plan\n");
+  const process = app.vault.process;
+  app.vault.process = (file, change) => {
+    disk.set(path, "Plan from Git\n");
+    return process(file, change);
+  };
+  await mirrored("Plan A\n");
+  await clock.advance(1500);
+  assert.equal(disk.get(path), "Plan from Git\n");
+  assert.equal(writes.length, 0);
+  assert.match(issues.contributors, /changed/);
 });
 
 test("a property refresh keeps the episode but a pulled body in both panes ends it", async t => {
