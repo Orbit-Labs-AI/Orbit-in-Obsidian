@@ -42,6 +42,7 @@ class Section {
   }
 
   get dirty() { return this.changed().length > 0; }
+  get saving() { this.settle(); return this.sent.length > 0; }
   get unsaved() { return this.dirty; }
 
   press() {

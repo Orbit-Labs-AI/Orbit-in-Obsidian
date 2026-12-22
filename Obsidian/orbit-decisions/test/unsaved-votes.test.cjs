@@ -346,6 +346,41 @@ describe("typing while a save is on its way", () => {
   });
 });
 
+describe("Cancel and Escape after a save that failed", () => {
+  const LOCKED = () => new Error("EBUSY: resource busy or locked, rename");
+  const FAILURES = {
+    "while the account could not be read": async ({ host, gate }) => { host.device.as(""); await redraw(host, "orbit-identity:changed"); gate.resolve(); },
+    "after the vote had moved to another window": async ({ t, host, mounted, gate }) => {
+      const editDraft = mounted.editDraft();
+      mounted.destroy();
+      const second = host.plugin.mountDecisionDetail(host.doc.body.appendChild(host.doc.createElement("div")), DECISION_ID, { editDraft });
+      t.after(() => second.destroy());
+      gate.reject(LOCKED());
+      return second.child;
+    },
+  };
+  const LEAVES = {
+    Cancel: (host, child, name) => host.click(action(child.root, name === "context" ? "cancel-context" : "cancel-edit")),
+    Escape: (host, child, name) => {
+      (name === "context" ? child.rationaleInput.editor.input : child.titleInput).focus();
+      host.app.keymap.stack.at(-1).keys.find(entry => entry.key === "Escape").handler();
+    },
+  };
+  for (const name of ["context", "question"]) for (const [when, fail] of Object.entries(FAILURES)) for (const [way, leave] of Object.entries(LEAVES)) it(`${way} closes the ${name} ${when}`, async t => {
+    const { host, mounted, child } = await openVote(t, { embedded: true }), field = FIELDS[name], gate = host.device.holdNextWrite();
+    field.write(host, child, "First words");
+    field.save(host, child);
+    await host.settle();
+    leave(host, child, name);
+    assert.equal(field.read(child), "First words", "that save still runs");
+    const shown = await fail({ t, host, mounted, gate }) || child;
+    await host.settle(20);
+    assert.equal(field.read(shown), "First words");
+    leave(host, shown, name);
+    assert.deepEqual([field.read(shown), field.saved(host)], [null, field.before]);
+  });
+});
+
 describe("a vote that cannot be saved for a moment", () => {
   const OUTAGES = {
     "Orbit Identity is missing": host => { const slot = host.app.plugins.plugins["orbit-identity"]; slot.api = undefined; return () => { slot.api = host.api; }; },

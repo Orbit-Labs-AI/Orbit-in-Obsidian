@@ -87,6 +87,18 @@ describe("the base moves only when the write has succeeded, and to exactly what 
     }
   });
 
+  it("a save is under way until it is over, also before the record has been looked at again", () => {
+    for (const outcome of ["saved", "refused"]) {
+      const { section } = begin("context");
+      assert.equal(section.saving, false);
+      section.typed.rationale = "Changed";
+      const sent = section.press();
+      assert.equal(section.saving, true);
+      over(sent, outcome);
+      assert.equal(section.saving, false, outcome);
+    }
+  });
+
   it("two saves in a row land one after the other", () => {
     const { draft, section } = begin("context");
     section.typed.rationale = "One";

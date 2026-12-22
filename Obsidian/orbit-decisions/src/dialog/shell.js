@@ -218,7 +218,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   editContext(open) {
-    if (!this.mine || (open ? !this.canEditContext || !this.lastDecision : this.mine.context?.sent.length)) return;
+    if (!this.mine || (open ? !this.canEditContext || !this.lastDecision : this.mine.context?.saving)) return;
     if (open) this.mine.begin("context", this.lastDecision.values); else this.mine.context = null;
     this.refresh();
     if (open) { this.rationaleInput.focus?.(); this.contextEl?.scrollIntoView?.({ block: "nearest" }); }
@@ -674,7 +674,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.actor && this.writable) {
       ballot.noOther = !allowed.has("other");
       if (ballot.meet(own)) { this.clearBallot(true); this.say(BALLOT_STALE, null, this.ballotStatus, "error"); }
-      if (over && !ballot.written && !ballot.sent.length) ballot.restore();
+      if (over && !ballot.written && !ballot.saving) ballot.restore();
       if (ballot.noOther && !ballot.written && ballot.dirty) ballot.answer({ choices: ballot.choices.filter(id => allowed.has(id)) });
     }
     this.ticked = (ballot.dirty && !over ? ballot.choices : counted || ballot.base.answer.choices).filter(id => allowed.has(id));
@@ -820,7 +820,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   returnsToSaved(ballot) { return this.lastDecision?.values.mode !== "multiple" && !ballot.choices.includes("other"); }
   unsavedVote() {
     const ballot = this.draft;
-    return !!ballot?.dirty && !ballot.sent.length && !this.ballotTimer && !this.ballotQueued && this.canVote && !ballot.choices.includes("other") && (!hasConflicts(this.ownBallot) || ballot.resolve);
+    return !!ballot?.dirty && !ballot.saving && !this.ballotTimer && !this.ballotQueued && this.canVote && !ballot.choices.includes("other") && (!hasConflicts(this.ownBallot) || ballot.resolve);
   }
 
   flushQueuedBallot() { if (this.ballotQueued && !this.busy) { this.ballotQueued = false; void this.saveDraft(); } }
@@ -1163,7 +1163,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   cancelEdit() {
-    if (!this.editing || this.mine.definition.sent.length) return;
+    if (!this.editing || this.mine.definition.saving) return;
     this.mine.definition = null;
     this.refresh();
     this.editButton?.focus?.();
