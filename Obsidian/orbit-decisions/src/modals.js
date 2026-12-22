@@ -5,7 +5,8 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { dateField } = require("../../orbit-core/ui/date-picker");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = require("../../orbit-core/collab/trajectory");
+const { openTrajectory, openDecisionHistory, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { journalListing } = require("../../orbit-core/collab/journal-listing");
 const { documentStateChip, documentStateKey } = require("../../orbit-core/collab/document-state");
 const { STATUS_LABELS } = require("../../orbit-core/collab/pickers");
 const kit = require("../../orbit-core/collab/ui-kit");
@@ -174,7 +175,7 @@ class OpenDecisionModal extends Modal {
   fillRow(row, r) {
     const api = this.api, v = r.values || {}, vote = this.votes.get(r.id) ?? V.voteState(api, r);
     const st = r.archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
-    const note = r.archived ? null : V.stateNote(vote, api, r), review = this.reviews?.get(r.id) || null;
+    const notes = r.archived ? [] : [V.stateNote(vote, api, r), V.heldNote(vote)].filter(Boolean), review = this.reviews?.get(r.id) || null;
     clearMarkdown(this.markdownOwner, row);
     row.replaceChildren();
     row.dataset.state = st.state;
@@ -183,7 +184,7 @@ class OpenDecisionModal extends Modal {
     title.setAttribute("inert", "");
     renderMarkdown(this.markdownOwner, title, v.title || t("Conflicted decision"), this.app);
     const marks = kit.cell(row, "mod-chips");
-    if (note) chip(marks, note.text, note.tone);
+    for (const note of notes) chip(marks, note.text, note.tone);
     if (review) chip(marks, t("Page review"), "cyan", "orbit-decisions-review-chip");
     documentStateChip(marks, this.documents?.get(r.id), { size: "m" });
     const prio = V.priorityOf(v);
@@ -324,12 +325,28 @@ class CreateDecisionModal extends Modal {
     const foot = el(form, "footer", "orbit-ui-modal-footer");
     this.createButton = kb(foot, "Save as draft", () => this.submit(false), "", "", "save-draft");
     spacer(foot);
-    kb(foot, "Cancel", () => this.close(), "q");
+    kb(foot, "Cancel", () => { this.discarded = true; this.close(); }, "q");
     this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
     this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
     this.summarize();
+    this.shown = d.typed ? "" : V.stable(this.typed());
     this.titleInput.focus();
+  }
+
+  typed() {
+    let closesAt = "";
+    try { closesAt = V.deadlineIso(this.deadlineInput.value, this.deadlineTime.value); } catch {}
+    return {
+      title: this.titleInput.value, options: this.rows.map(row => row.value), mode: this.modeInput.value, allowOther: this.otherInput.checked,
+      eligible: [...this.eligible], quorum: Number(this.quorumInput.value), closesAt, priority: this.priorityInput.value,
+      permission: this.permissionInput.value, taskId: this.taskInput.value, context: this.rationaleInput.value,
+    };
+  }
+
+  offerDraft() {
+    const { plugin, source, actor, unsent } = this;
+    if (unsent && !this.createdId) plugin.offerDraft?.(this.contentEl, actor, () => new CreateDecisionModal(plugin, source, actor, { ...this.defaults, ...unsent }).open());
   }
 
   get eligible() { return this.voterState ? this.voterState.eligible : (this._eligible ||= []); }
@@ -398,7 +415,7 @@ class CreateDecisionModal extends Modal {
       } catch (err) { this.showCreatedReference(id, err); }
     } finally {
       this.busy = false;
-      if (!this.opened) this.finish(null);
+      if (!this.opened) { this.finish(null); this.offerDraft(); }
     }
   }
 
@@ -425,9 +442,11 @@ class CreateDecisionModal extends Modal {
 
   onClose() {
     const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
+    const typed = this.typed();
+    this.unsent = !this.discarded && V.stable(typed) !== this.shown ? { ...typed, expand: this.advanced.open, typed: true } : null;
     this.opened = false;
-    if (!this.busy) this.finish(null);
     closeModal(this);
+    if (!this.busy) { this.finish(null); this.offerDraft(); }
     try { restore?.focus?.(); } catch {}
   }
 }

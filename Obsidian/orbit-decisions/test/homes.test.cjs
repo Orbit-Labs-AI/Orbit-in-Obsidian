@@ -125,6 +125,27 @@ describe("the block index of decision placements (homes.js)", () => {
     assert.deepEqual(world.reads, []);
   });
 
+  it("votes inside comments are not placements, including saved stamps and deleted pages read from Git", async () => {
+    const hidden = "- Draft\n\n%%\n" + fence(ID_A) + "\n%%\n\n<!--\n" + fence(ID_B) + "\n-->\n";
+    const visible = "---\ntitle: '%%'\n---\n```md\n%%\n<!--\n```\n\nUse `%%` and `<!--`\n\n" + fence(ID_C);
+    const world = createWorld({
+      notes: {
+        "Notes/draft.md": { text: hidden, sections: [{ type: "list" }, { type: "comment" }, { type: "html" }] },
+        "Notes/fresh.md": { text: hidden, sections: [{ type: "list" }] },
+        "Notes/live.md": { text: visible, sections: [{ type: "code" }] },
+      },
+      stored: { schema: 1, paths: { "Notes/draft.md": [ID_A] }, stamps: { "Notes/draft.md": "1:" + hidden.length } },
+      decisions: [ID_A, ID_B, ID_C], deleted: ["Notes/gone.md"], gitTexts: { "Notes/gone.md": hidden },
+    });
+    const homes = new world.homes.DecisionHomes(world.plugin);
+    try {
+      await homes.scan();
+      await homes.fromGit();
+      assert.deepEqual([...homes.ids()], [[ID_C, ["Notes/live.md"]]]);
+      assert.ok(world.gitCalls.includes("fileLog Notes/gone.md"));
+    } finally { homes.dispose(); }
+  });
+
   it("a vote inside a list item or a callout is indexed like a top-level one", async () => {
     const world = createWorld({ notes: {
       "Notes/list.md": { text: `- Topic\n${fence(ID_A, "  ")}\n`, sections: [{ type: "list" }] },

@@ -9,7 +9,6 @@ const LAYOUTS = Object.freeze([1, 2]);
 const lowerRoot = CANONICAL_ROOT;
 
 const MARKER_NAME = "store.json", UNKNOWN = 0;
-const RECHECK_MS = Object.freeze([2000, 10000, 60000]);
 
 const STATE_KEY = Symbol.for("orbit.storeLayout.v1");
 const STATE = (globalThis[STATE_KEY] ||= { rootName: ROOT, active: 1 });
@@ -262,20 +261,16 @@ function recordFile(app, key, id, extension = "json") {
 
 function watchLayout(plugin, onSwitch = null) {
   const app = plugin.app, stamp = () => `${STATE.active}:${STATE.rootName}`;
-  let checking = Promise.resolve(), disposed = false, reported = stamp(), misses = 0, timer = null, wake = null;
+  let checking = Promise.resolve(), disposed = false, reported = stamp(), wake = null;
   const wakeUp = () => { const go = wake; wake = null; go?.(); };
-  const lookLater = () => {
-    if (timer !== null) return;
-    if (!misses) (plugin.logger || plugin.log)?.warn?.("store.layout-unseen", { layout: STATE.active });
-    timer = setTimeout(() => { timer = null; if (wake) wakeUp(); else void check(); }, RECHECK_MS[Math.min(misses++, RECHECK_MS.length - 1)]);
-    timer?.unref?.();
-  };
-  const stopLooking = () => { misses = 0; clearTimeout(timer); timer = null; };
+  let retry = null;
+  const lookLater = () => (retry ||= require("../storage/store-retry").storeRetry(() => wake ? wakeUp() : check())).schedule();
   const look = async () => {
     while (!disposed) {
       const names = childNames(app), found = await findLayout(app?.vault?.adapter, names.length ? names : null);
       if (disposed) break;
-      if (found.sure) stopLooking(); else lookLater();
+      if (found.sure) retry?.reset();
+      else if (lookLater()) (plugin.logger || plugin.log)?.warn?.("store.layout-unseen", { layout: STATE.active });
       if (found.layout && app && typeof app === "object") CONFIRMED.set(app, found.layout);
       const next = found.layout || knownLayout(app);
       if (next === UNKNOWN) { await new Promise(resolve => { wake = resolve; }); continue; }
@@ -301,7 +296,7 @@ function watchLayout(plugin, onSwitch = null) {
   }
   const cleanup = () => {
     disposed = true;
-    stopLooking();
+    retry?.reset();
     wakeUp();
     if (plugin.layoutCheck === check) plugin.layoutCheck = null;
     for (const ref of refs) try { app.vault.offref?.(ref); } catch {}

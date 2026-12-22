@@ -12,13 +12,22 @@ const { safe, node, placeInOrder, setLabel, iconAction, kitBtn, threadQuote, quo
 
 const SIDEBAR_VIEW = "orbit-comments-sidebar";
 const PAGE = 30;
-const ready = service => typeof service?.pathThreads === "function" && service.healthy?.() !== false;
+const WAITING = "Comments are not ready yet. Your comments are safe.";
 const STATES = Object.freeze({ open: ["Unresolved", "accent"], resolved: ["Resolved", "green"], detached: ["Detached", "orange"], moved: ["Passage moved", "yellow"] });
 const FLAGS = [["mine", "Mine", "user"], ["agents", "Agents", "bot"], ["detached", "Detached", "unlink"]];
 const INTERACTIVE = "a, button, input, textarea, select, label, [contenteditable='true'], .orbit-discussion, .orbit-ui-agent-tags";
 const linesLabel = a => (a.startLine ? (a.endLine && a.endLine !== a.startLine ? t("Lines {from}–{to}", { from: a.startLine, to: a.endLine }) : t("Line {line}", { line: a.startLine })) : "");
 const stateOf = th => (th.state === "resolved" ? "resolved" : th.anchor.detached ? "detached" : th.anchor.status === "moved" && th.anchor.follow?.state !== "followed" ? "moved" : "open");
 const placeOf = th => (th.anchor.mode === "document" ? -1 : Number.isInteger(th.anchor.from) ? th.anchor.from : (th.anchor.fallback?.startLine ?? th.anchor.lastLine ?? 0) * 1e6);
+
+function noteStatus(api, path) {
+  const service = api?.comments;
+  if (!service) return "Enable Orbit Identity to read comments.";
+  if (!path) return "Open a note to see its comments.";
+  if (typeof service.pathThreads !== "function" || service.healthy?.() === false) return WAITING;
+  if (service.document?.(path)) return "";
+  return api.workspace?.allowedSource?.(path) === false ? "This note is outside the shared workspace, so it has no comments." : WAITING;
+}
 
 class CommentsSidebarView extends ItemView {
   constructor(leaf, plugin) {
@@ -112,8 +121,7 @@ class CommentsSidebarView extends ItemView {
     this.timer = null;
     this.observer?.disconnect();
     this.observer = null;
-    for (const c of this.cards.values()) c.dispose();
-    this.cards.clear();
+    this.clearThreads();
     for (const x of [this.more, this.stateControl, this.bar, this.filterBar, this.searchBox]) x?.dispose?.() ?? x?.destroy?.();
     this.plugin.sidebarVisibility?.(this);
   }
@@ -127,9 +135,17 @@ class CommentsSidebarView extends ItemView {
     else this.render();
   }
 
+  clearThreads() {
+    for (const c of this.cards.values()) c.dispose();
+    this.cards.clear();
+    this.threads = [];
+    this.shown = [];
+    this.drawn = 0;
+  }
+
   setPath(path) {
     if (typeof path !== "string" || !path || path === this.path) return;
-    if (this.file?.path !== path) { this.focusId = ""; this.thawed = false; }
+    if (this.file?.path !== path) { this.focusId = ""; this.thawed = false; this.clearThreads(); }
     this.changePath(path);
     void this.reload();
   }
@@ -146,15 +162,17 @@ class CommentsSidebarView extends ItemView {
   async reload() {
     const api = this.plugin.provider(), service = api?.comments, ticket = ++this.loading;
     if (service !== this.service) { this.service = service; this.thawed = false; this.revision = ""; }
-    if (!ready(service) || !this.path) { this.revision = ""; this.threads = []; this.render(); return; }
+    if (!service || !this.path) return this.render();
     this.file = this.app.vault.getAbstractFileByPath(this.path);
     if (!this.file) {
       const next = this.plugin.adapter?.followPath?.(this.app, this.path);
       if (next && next !== this.path && this.app.vault.getAbstractFileByPath(next)) this.changePath(next);
     }
     const path = this.path;
+    const status = noteStatus(api, path);
+    if (status) return this.render(status);
     const rev = safe(() => `${path}|${service.threadsRevision?.() || ""}|${api.getActor?.() || ""}|${language()}`, "");
-    if (rev && rev === this.revision && service.document?.(path)) return;
+    if (rev && rev === this.revision) return;
     this.revision = "";
     let threads;
     const thaw = this.state !== "open";
@@ -167,11 +185,13 @@ class CommentsSidebarView extends ItemView {
       if (ticket !== this.loading || path !== this.path) return;
       this.readText = typeof text === "string" ? { path, text } : null;
     }
-    if (this.plugin.provider()?.comments !== service || !ready(service)) return this.reload();
+    if (this.plugin.provider()?.comments !== service) return this.reload();
+    const current = noteStatus(api, path);
+    if (current) return this.render(current);
     if (thaw) this.thawed = true;
-    if (service.document?.(path)) this.revision = rev;
+    this.revision = rev;
     this.threads = threads.sort((a, b) => placeOf(a) - placeOf(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
-    this.render();
+    this.render(current);
     this.applyWanted();
   }
 
@@ -187,22 +207,22 @@ class CommentsSidebarView extends ItemView {
     return !this.text || [th.anchor.quote, th.anchor.original, ...th.comments.map(c => `${c.body} ${c.author}`)].join("\n").toLowerCase().includes(this.text);
   }
 
-  render() {
+  render(status = noteStatus(this.plugin.provider(), this.path)) {
     if (!this.list) return;
     const api = this.plugin.provider(), actor = api?.getActor?.() || "", file = this.path ? this.app.vault.getAbstractFileByPath(this.path) : null;
     this.titleEl.textContent = file?.basename || t("Comments");
     this.titleEl.title = this.path;
-    const available = ready(api?.comments);
-    const ok = Boolean(available && this.path && api.comments.document?.(this.path));
-    this.addButton.disabled = this.structureButton.disabled = !ok;
-    this.shown = ok ? this.threads.filter(th => this.matches(th, actor)) : [];
+    this.addButton.disabled = this.structureButton.disabled = Boolean(status);
+    if (status) {
+      this.revision = "";
+      if (status === WAITING && this.threads.length) return this.showStatus(status);
+      this.threads = [];
+    }
+    this.shown = this.threads.filter(th => this.matches(th, actor));
     const open = this.threads.filter(th => th.state === "open").length;
     this.countEl.textContent = open ? String(open) : "";
     this.countEl.hidden = !open;
-    this.showStatus(!api ? "Enable Orbit Identity to read comments." : !this.path ? "Open a note to see its comments."
-      : !available ? "Comments are not ready yet. Your comments are safe."
-        : !ok ? "This note is outside the shared workspace, so it has no comments."
-        : !this.threads.length ? "No comments on this note yet. Select text and comment on it." : !this.shown.length ? "No comments match these filters." : "");
+    this.showStatus(status || (!this.threads.length ? "No comments on this note yet. Select text and comment on it." : !this.shown.length ? "No comments match these filters." : ""));
     const keep = new Set(this.shown.map(th => th.id));
     for (const [id, c] of this.cards) if (!keep.has(id)) { c.dispose(); this.cards.delete(id); }
     this.drawn = Math.min(this.shown.length, Math.max(PAGE, this.drawn, this.focusIndex() + 1));
