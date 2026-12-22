@@ -81,6 +81,35 @@ test("the restriction goes with the page through a rename, and a new page at the
   assert.deepEqual([bob.held(), isPublished(s, PLAN), isPublished(s, RENAMED)], [[[RENAMED, "edit", ["alice"]]], true, false]);
 });
 
+test("while the rename index cannot catch up, page edits wait locally and are checked at their new paths on recovery", async t => {
+  const s = await team(t), other = "Pages/Other.txt";
+  const app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  const index = { ready: () => moves.ready, current: () => moves.current(), trail: (...args) => moves.trail(...args) };
+  const bob = device(t, s, { hooks: { moves: () => index } });
+  await moves.start();
+  assert.equal(await index.current(), true);
+  const head = moves.git.head;
+  moves.git.head = async () => { throw new Error("Git busy"); };
+  s.commitAs(s.maint, "rename", { [PLAN]: null, [RENAMED]: page() });
+  s.git(s.bob, "pull", "-q", "--ff-only");
+  for (const path of [RENAMED, OPEN]) edit(s, path);
+  s.write(s.bob, other, "Text by bob\n");
+  await bob.sync();
+  assert.equal(bob.engine.status().accessError?.kind, "step");
+  assert.deepEqual([isPublished(s, RENAMED), isPublished(s, other)], [false, true]);
+  assert.match(s.read(s.bob, RENAMED), /by bob/);
+  const current = index.current;
+  index.current = () => { throw new Error("Index busy"); };
+  await bob.sync();
+  assert.equal(isPublished(s, RENAMED), false);
+  index.current = current;
+  moves.git.head = head;
+  await bob.sync();
+  assert.ok(!bob.engine.status().accessError);
+  assert.deepEqual([bob.held(), isPublished(s, RENAMED), isPublished(s, OPEN)], [[[RENAMED, "edit", ["alice"]]], false, true]);
+});
+
 test("what a member writes into the records opens no page: a line of their own does not count, and a change of somebody else's file stays on the device", async t => {
   const s = await team(t), bob = device(t, s), forged = line("alice", PLAN, { permission: "team" }), newDevice = `${FOLDER}/alice--three.jsonl`;
   s.write(s.bob, BOBS, line("bob", PLAN, { permission: "team", editors: ["bob"] }));
@@ -90,6 +119,61 @@ test("what a member writes into the records opens no page: a line of their own d
   for (let cycle = 0; cycle < 3; cycle++) await bob.sync();
   assert.deepEqual(bob.held(), [[newDevice, "create", ["alice"]], [ALICES, "edit", ["alice"]], [PLAN, "edit", ["alice"]]].sort());
   assert.deepEqual([Boolean(s.remoteText(BOBS)), Boolean(s.remoteText(newDevice)), isPublished(s, PLAN)], [true, false, false]);
+});
+
+const LEGACY = "Agent/collaboration/tasks-db/2026-12/alice--one.jsonl", MARKER = "Collaboration/store.json";
+const moved = JSON.stringify({ schema: 1, layout: 2, from: "Agent/collaboration", movedBy: "bob" });
+
+test("only the active store decides page permissions and another member cannot change either copy", async t => {
+  const s = await team(t);
+  s.commitAs(s.maint, "keep a different legacy copy after migration", { [LEGACY]: line("alice", PLAN, { permission: "team" }), [MARKER]: moved });
+  const bob = device(t, s);
+  edit(s, PLAN);
+  await bob.sync();
+  assert.equal(isPublished(s, PLAN), false);
+  for (const path of [ALICES, LEGACY]) s.write(s.bob, path, s.read(s.bob, path) + line("alice", PLAN, { priority: "high" }));
+  await bob.sync();
+  assert.deepEqual(bob.held().map(([path]) => path).sort(), [PLAN, ALICES, LEGACY].sort());
+});
+
+test("record files in the old store also belong to the member in the file name", async t => {
+  const s = await team(t);
+  s.commitAs(s.maint, "old layout", { [LEGACY]: s.read(s.maint, ALICES), [ALICES]: null });
+  const bob = device(t, s), before = s.read(s.bob, LEGACY);
+  s.write(s.bob, LEGACY, before + line("alice", PLAN, { priority: "high" }));
+  await bob.sync();
+  assert.deepEqual(bob.held(), [[LEGACY, "edit", ["alice"]]]);
+  assert.equal(s.remoteText(LEGACY), before);
+});
+
+for (const changed of [false, true]) test("a store move " + (changed ? "holds a changed" : "carries an unchanged") + " record belonging to another member", async t => {
+  const s = await team(t);
+  s.commitAs(s.maint, "old layout", { [LEGACY]: s.read(s.maint, ALICES), [ALICES]: null });
+  const bob = device(t, s);
+  s.write(s.bob, ALICES, s.read(s.bob, LEGACY) + (changed ? line("alice", PLAN, { priority: "high" }) : ""));
+  s.git(s.bob, "rm", "-q", LEGACY);
+  s.write(s.bob, MARKER, moved);
+  edit(s, PLAN);
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(LEGACY), !!s.remoteText(ALICES), !!s.remoteText(MARKER), isPublished(s, PLAN)], [changed, !changed, !changed, false]);
+});
+
+test("the marker of a store move waits while another member's record stays in the old store, so it opens no page", async t => {
+  const s = await team(t);
+  s.commitAs(s.maint, "old layout", { [LEGACY]: s.read(s.maint, ALICES), [ALICES]: null });
+  const bob = device(t, s), own = LEGACY.replace("alice", "bob");
+  s.write(s.bob, MARKER, moved);
+  s.write(s.bob, own, line("bob", OPEN, { priority: "high" }));
+  edit(s, PLAN);
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(MARKER), isPublished(s, PLAN), !!s.remoteText(own)], [false, false, true]);
+  assert.deepEqual(bob.held().filter(([path]) => path === MARKER), [[MARKER, "create", ["alice"]]]);
+  s.write(s.bob, ALICES, s.read(s.bob, LEGACY));
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(MARKER), !!s.remoteText(ALICES), isPublished(s, PLAN)], [true, true, false], "its exact copy in the new store takes its place");
 });
 
 test("a decision on a restricted page is published, but a later edit of the prose is not", async t => {

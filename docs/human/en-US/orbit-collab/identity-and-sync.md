@@ -56,19 +56,21 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
 - A damaged rules file opens nothing: When `access.json` or `protection.json` cannot be read, for example after a slip in a hand edit, every device keeps the rules it knew and its status names the file. Nobody loses work meanwhile. Once a maintainer has repaired the file, the new rules count from the next sync on; until then **Owners and permissions** changes no rule, so that none gets lost.
 
-Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If the settings file cannot be read, Identity keeps the last known list and tries again.
+Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If Identity cannot read the maintainer list in `sync.json`, the status names the file. Identity keeps the last known list and tries again. Without a previous list, enforced rules keep notes with uncertain permissions read-only. A missing list alone never locks the text when rules are advisory.
 
-**Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. For example, if you changed only the priority, the new list of editors stays in place.
+**Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. If you both edited the list of editors, the dialog shows both sets of additions and removals. If you switch Git accounts during the check, review the account and save again. A pending rename keeps the name of the member who made it.
 
 If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
 
 When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
 
+**When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
-With edit rules enforced, **Orbit Sync** checks the team’s saved page settings, whatever else stands among the page's properties. Only if it cannot tell who owns a restricted page, for example because `Owner` appears twice with different names, does every edit stay on this device, the owner's too, until a maintainer corrects the property.
+With edit rules enforced, **Orbit Sync** checks the team’s saved page settings, whatever else stands among the page's properties. Only if it cannot tell who owns a restricted page, for example because `Owner` appears twice with different names, does every edit stay on this device, the owner's too, until a maintainer corrects the property. If recent renames cannot be checked, page edits wait for the next check while other files sync. After a store move, a leftover copy of a page record in the old folder no longer sets its permissions.
 
 **Orbit Sync** shows these changes as held:
 
@@ -155,6 +157,16 @@ Accidental folder drags or misfired external scripts can delete dozens of files 
 - **Mass-deletion guard**: If more than 100 ordinary files disappear in one sync cycle, Orbit Sync holds those deletions. The guard also covers a single missing journal event or pack and batches of more than 20 shared records, even when someone dragged the folder elsewhere. Choose **Restore the files** to put missing files back. The copies at the new location can sync separately and stay there. Choose **Confirm deletion** only for an intentional cleanup.
 - **Restoring a page**: When you bring a page back from the trash or archive, its discussions and votes return for the team too. You do not need to confirm a batch of deletions, even for a page with many discussions.
 - **Bounded recovery journal**: Before applying merges, normalizations, or overwrites, **Orbit Identity** and **Orbit Sync** record content-addressed recovery receipts under `Collaboration/journal/` (automatically compacting older snapshots into cold archives so vault size stays lean). Any receipt can be inspected and restored cleanly.
+
+### Interrupted Syncs and Files in Use
+
+If Obsidian quits or the disk fills up during a pull, the next sync finishes the pull by itself. No page is ever half written, and nothing of the pull goes out as your own edit.
+
+A file that another program keeps open, such as a Word document, does not hold up the sync. The sync status lists it under **Not synced**, and it takes the team's version once you close it. If you saved it in the meantime, a text file is merged, and for any other file both versions stay. A file that Orbit Sync cannot read, for example because a program is still recording into it, waits by itself in the same list.
+
+If you move a synced folder to another disk and put a link in its place, the team keeps the folder and all its files. Your device lists them under **Not synced** and syncs everything else. Put the folder back to take part in it again.
+
+Orbit Sync sends exactly what it has checked. What you save, or stage with Git, at the same moment waits for the next sync and the same checks.
 
 ### Automatic Private Folder Isolation
 

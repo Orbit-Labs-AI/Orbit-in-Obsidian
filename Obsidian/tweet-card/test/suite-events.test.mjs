@@ -63,7 +63,7 @@ async function twoGithubCards(t) {
   });
   const hosts = [ISSUE_3, ISSUE_4].map(url => {
     const host = dom.document.body.createDiv("tweet-card-host");
-    plugin.mount(host, resolve(url, true), null, { sourcePath: "Note.md" }, null);
+    plugin.mount(host, resolve(url, true), null, { sourcePath: "Note.md", inPage: () => true }, null);
     return host;
   });
   renders.length = 0;
@@ -176,7 +176,7 @@ for (const close of ["window-close", "unload"]) test(`a resize stops on ${close}
   dom.place(parent, { width: 800, height: 100 });
   const host = parent.createDiv("tweet-card-host");
   dom.place(host, { left: 0, top: 0, width: 550, height: 100 });
-  plugin.mount(host, source("registry").resolve("https://example.com/a", true), null, { sourcePath: "Note.md" });
+  plugin.mount(host, source("registry").resolve("https://example.com/a", true), null, { sourcePath: "Note.md", inPage: () => true });
   const handle = host.querySelector(".mod-end");
   dom.place(handle, { left: 545, top: 0, width: 10, height: 100 });
   const frames = () => clock.pending().filter(entry => entry.kind === "frame").length;

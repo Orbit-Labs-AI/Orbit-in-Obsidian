@@ -137,7 +137,8 @@ describe("decision dialog rendering", () => {
     assert.match(second.child.editing.effects.textContent, /From elsewhere/);
     assert.equal(second.child.titleInput.value, "Unsaved");
     assert.equal(second.child.editing.rows[1].input.value, "Second changed");
-    await assert.rejects(second.child.saveEdit(), /changed elsewhere/);
+    await second.child.saveEdit();
+    assert.match(second.child.editing.status.textContent, /changed elsewhere/);
     assert.equal(host.api.get("decision", id).values.title, "From elsewhere");
     second.child.cancelEdit();
     assert.equal(host.app.keymap.stack.length, 0);
