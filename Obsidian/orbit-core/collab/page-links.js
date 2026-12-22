@@ -8,6 +8,10 @@ function linkedSince(record, target) {
   return since;
 }
 
+function anchoredSince(record) {
+  return Date.parse((record?.history || []).findLast(({ patch }) => patch?.anchor)?.at) || null;
+}
+
 function linkedPages(record, placeOf) {
   const targets = pagesIn(record?.values?.links);
   return new Map(targets.map(target => {
@@ -16,4 +20,4 @@ function linkedPages(record, placeOf) {
   }));
 }
 
-module.exports = { linkedPages, linkedSince };
+module.exports = { anchoredSince, linkedPages, linkedSince };

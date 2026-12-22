@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createHistory, decisionAbout, pageWithId, startDevice, uuid } from "./helpers/lifecycle-devices.mjs";
+import { createHistory, decisionAbout, pageWithId, startDevice, threadOn, uuid } from "./helpers/lifecycle-devices.mjs";
 
 const PLAN = "Notes/plan.md", LATER = "Notes/later.md", DECISION = uuid(1), KEY = "decision:" + DECISION, TEXT = pageWithId(8, "plan\n"), OTHER = "# Another plan\n";
 const OWNER_ONLY = ["owner", "high", false], OPEN = ["team", "none", true], members = ["alice", "bob"].map(id => ({ id, label: id }));
@@ -103,4 +103,20 @@ test("a decision whose page was renamed and then deleted goes with no page that 
   await settle(device);
   assert.deepEqual([await offeredWith(device, PLAN), await offeredWith(device, LATER), (await device.service.settleImpact()).items], [[], [], []]);
   assert.equal(device.shows("decision", DECISION), true);
+});
+
+test("to delete the next page of a name with everything on it leaves the comments of the page that had the name before", async t => {
+  const { git, commit } = createHistory(), THREAD = uuid(2);
+  commit([["A", PLAN, TEXT]], { minute: -5 });
+  const device = await startDevice(t, { [PLAN]: TEXT }, { git });
+  await device.journal.mutate("comment", THREAD, threadOn(THREAD, PLAN));
+  await device.vault.rename(device.file(PLAN), LATER);
+  commit([["R", LATER, TEXT, PLAN]], { minute: 1 });
+  device.put(PLAN, OTHER);
+  commit([["A", PLAN, OTHER]], { minute: 2 });
+  await settle(device);
+  assert.deepEqual([await offeredWith(device, PLAN, "delete"), await offeredWith(device, LATER, "delete")], [[], ["comment:" + THREAD]]);
+  await device.service.apply({ action: "delete", paths: [PLAN], choices: { ["comment:" + THREAD]: "delete" } }).catch(() => {});
+  await settle(device);
+  assert.equal(device.shows("comment", THREAD), true);
 });

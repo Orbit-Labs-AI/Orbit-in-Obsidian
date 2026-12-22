@@ -1,7 +1,7 @@
 "use strict";
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
-const { linkedPages } = require("../orbit-core/collab/page-links");
+const { anchoredSince, linkedPages } = require("../orbit-core/collab/page-links");
 const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { KIND, T, O, A } = require("./lifecycle-records");
@@ -348,7 +348,7 @@ function builtInProviders() {
     }))),
     def("comment", "comments", "person", c => J(c, "comment").map(r => {
       const v = r.values || {}, own = T(v.owner || r.owner), rt = !v.parentId, dr = rt && v.documentId === r.id;
-      const p = dr ? fol(c, T(v.anchor?.path)) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
+      const p = dr ? fol(c, T(v.anchor?.path), anchoredSince(r)) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
       return {
         id: r.id, title: [cut(v.text, 60), q ? `· 「${q}」` : ""].join(" ").trim(), owner: own, people: own ? [own] : [],
         state: v.deleted === true || r.hidden ? "hidden" : "active", status: v.resolved ? "resolved" : "open",
