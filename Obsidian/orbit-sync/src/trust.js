@@ -610,8 +610,12 @@ async function judgeSigners(git, graph, p, commits, headEntry, { authority, pin,
   if (!start) return { found: Boolean(state), state: state || "inactive", textOf, choices, ignored: state ? [] : keyed.map(c => c.sha), roots: choices.map(c => c.sha) };
   const steps = [start];
   let tip = start, keys = textOf(start);
+  const mixed = async c => {
+    for (const o of (c.parents?.length || 0) > 1 ? ordered : []) if (below(c.sha, o.sha) && o !== tip && !below(tip.sha, o.sha) && !await signedWith(o, keys)) return joinsTwoSides(git, p, c);
+    return false;
+  };
   for (const c of ordered.slice(ordered.indexOf(start) + 1)) {
-    if (below(c.sha, tip.sha) && textOf(c) !== null && mergeOk(c) && await signedWith(c, keys)) {
+    if (below(c.sha, tip.sha) && textOf(c) !== null && mergeOk(c) && await signedWith(c, keys) && !await mixed(c)) {
       steps.push(c); tip = c; if (textOf(c)) keys = textOf(c);
     }
   }
@@ -676,6 +680,21 @@ async function loadSigners(git, maintainers, members = [], opts = {}) {
   return res;
 }
 
+async function joinsTwoSides(git, p, { parents = [] }) {
+  if (parents.length !== 2) return parents.length > 2;
+  const sides = await git.text(["log", "--left-right", "--full-history", "--format=%m", parents.join("..."), "--", p], { ok: [0] });
+  return sides.includes("<") && sides.includes(">");
+}
+
+async function withoutMixedMerges(git, p, own, foreign) {
+  const merges = foreign.size ? own.filter(c => (c.parents?.length || 0) > 1) : [], written = own.filter(c => !merges.includes(c)).map(c => `^${c.sha}`), mixed = new Set();
+  for (const c of merges) {
+    const brought = await git.text(["log", "--full-history", "--format=%H", "--stdin", "--", p], { input: `${[c.sha, ...written].join("\n")}\n`, ok: [0] });
+    if (brought.split("\n").some(x => foreign.has(x)) && await joinsTwoSides(git, p, c)) mixed.add(c.sha);
+  }
+  return own.filter(c => !mixed.has(c.sha));
+}
+
 async function checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headEntry, exempt, head = "HEAD") {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
   const authority = authorityOf(maintainers), unnamed = commits.some(c => !c.login);
@@ -691,6 +710,7 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
       own = cand.filter(c => before(c) || ok.get(c.sha) === true);
     }
   }
+  own = await withoutMixedMerges(git, p, own, new Set(commits.filter(c => !own.includes(c) && !passThrough.has(c.sha)).map(c => c.sha)));
   const ownSet = new Set(own.map(c => c.sha));
   if (!own.length) return settle({ trusted: false, login: (commits.find(c => !ownSet.has(c.sha)) || commits[0])?.login || "", sha: null });
   let looseRaw = [];

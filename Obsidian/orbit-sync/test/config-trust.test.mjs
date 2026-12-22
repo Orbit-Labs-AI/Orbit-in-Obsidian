@@ -114,6 +114,35 @@ for (const [what, start, mallorys] of [["writes herself into the list", ["maint"
   }
 }
 
+test("a maintainer's merge approves a team file only as far as every side of it was approved", async t => {
+  const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
+  t.after(() => s.cleanup());
+  const text = (product, design) => `${JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": product, "Notes/": "open", "Design/": design } }, null, 2)}\n`;
+  const judge = async () => { trust.clearTrustCaches(); return trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions); };
+  const join = (author, theirs, mine, merged) => {
+    s.git(s.maint, "checkout", "-q", "-B", "side");
+    s.commit(s.maint, "on the side", { [p]: theirs }, author);
+    s.git(s.maint, "checkout", "-q", "collab");
+    const own = s.commit(s.maint, "maint works meanwhile", { [p]: mine });
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side"); } catch {}
+    return { own, merge: s.commit(s.maint, "merge", { [p]: merged }) };
+  };
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "dave"]), [p]: text("maint", "maint") });
+  const agreed = join("dave", text("dave", "maint"), text("maint", "erin"), text("dave", "erin"));
+  assert.deepEqual([(await judge()).trusted, (await judge()).sha], [true, agreed.merge], "what two maintainers changed is joined");
+  const mixed = join("mallory", text("mallory", "erin"), text("dave", "frank"), text("mallory", "frank"));
+  let who = await judge();
+  assert.deepEqual([who.trusted, who.login, who.sha], [false, "mallory", mixed.own], "the maintainer's own change stays, the member's waits");
+  s.commit(s.maint, "a note", { "note.md": "text\n" });
+  assert.equal((await judge()).trusted, false);
+  const written = s.commit(s.maint, "the maintainer writes it himself", { [p]: text("mallory", "maint") });
+  who = await judge();
+  assert.deepEqual([who.trusted, who.sha], [true, written]);
+  s.commit(s.maint, "the member again", { [p]: text("mallory", "mallory") }, "mallory");
+  who = await judge();
+  assert.deepEqual([who.trusted, who.sha], [false, written]);
+});
+
 test("a merge keeps what the maintainers on both sides decided about the list", async t => {
   for (const [side, main, merged, expected] of [
     [["maint", "dave", "erin"], ["maint", "dave", "frank"], ["maint", "dave", "frank", "erin"], ["maint", "dave", "frank", "erin"]],
@@ -505,6 +534,34 @@ test("once signing is active, a forged unsigned commit that deletes, empties, re
       }
     } finally { s.cleanup(); }
   }
+});
+
+test("a merge that a maintainer's device signs admits no key that a member wrote into the signers file, but joins what two key holders signed", async t => {
+  const { s, keyOf, line, commitAs, signers } = signingScratch(), p = "Tools/obsidian/allowed_signers";
+  t.after(() => s.cleanup());
+  const maintKey = await keyOf("maint"), daveKey = await keyOf("dave"), bobKey = await keyOf("bob");
+  const maintLine = await line("maint@users.noreply.github.com", maintKey), daveLine = await line("dave@users.noreply.github.com", daveKey), bobLine = await line("maint@users.noreply.github.com", bobKey);
+  const join = async (theirs, mine, merged) => {
+    s.git(s.maint, "checkout", "-q", "-B", "side");
+    await commitAs({ [p]: theirs.text }, theirs);
+    s.git(s.maint, "checkout", "-q", "collab");
+    await commitAs({ [p]: mine }, { key: maintKey });
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side"); } catch {}
+    await commitAs({ [p]: merged }, { key: maintKey, message: "merge" });
+    return (await signers()).text;
+  };
+  await commitAs({ [SYNC]: syncFile(["maint", "dave"]) });
+  await commitAs({ [p]: maintLine + daveLine }, { key: maintKey, message: "activate" });
+  const note = `${maintLine}${daveLine}`, first = await line("one@example.com", daveKey), second = await line("two@example.com", maintKey), third = await line("three@example.com", maintKey);
+  assert.equal(await join({ text: note + first, key: daveKey, author: "dave <dave@users.noreply.github.com>" }, note + second, note + first + second), note + first + second);
+  const agreed = note + first + second;
+  assert.equal(await join({ text: agreed + bobLine, author: "bob <bob@users.noreply.github.com>" }, agreed + third, agreed + bobLine + third), agreed + third);
+  s.git(s.maint, "checkout", "-q", "-B", "side", (await signers()).pin.commit);
+  await commitAs({ [p]: agreed + bobLine }, { author: "bob <bob@users.noreply.github.com>" });
+  s.git(s.maint, "checkout", "-q", "-B", "collab", "side^");
+  s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side");
+  await commitAs({ [p]: agreed }, { key: maintKey, message: "maint merges bob's branch and writes the file himself" });
+  assert.equal((await signers()).text, agreed);
 });
 
 test("a change of the signers file counts only when a key of the version before it signs it, so a rotated-out key signs nothing more", async () => {
