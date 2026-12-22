@@ -97,15 +97,6 @@
     ],
     "orbit-core/collab/changes.js": [
       "requires ./changes-view"
-    ],
-    "orbit-core/collab/core-constants.js": [
-      "requires ./review-state"
-    ],
-    "orbit-core/collab/review-replay.js": [
-      "requires ./core-constants"
-    ],
-    "orbit-core/collab/review-state.js": [
-      "requires ./review-replay"
     ]
   },
   "kit-control-class": {
