@@ -43,6 +43,19 @@ async function root(f, path = "Notes/a.md", from = 7, to = 25) {
 }
 const options = (f, record) => ({ ...f.comments.revision("document", record.values.documentId), expectedHeads: record.heads });
 
+test("a surrogate pair at either context boundary never makes a selected passage too long or splits a character", async t => {
+  const edge = "📌" + "a".repeat(47), pad = "📌" + "b".repeat(14);
+  const left = pad + edge, body = "Review " + edge, raw = left + body + "c".repeat(63) + "📌";
+  const f = fixture({ "Notes/a.md": raw });
+  t.after(() => f.comments.dispose());
+  const { values } = await root(f, "Notes/a.md", left.length, left.length + body.length);
+  assert.equal(values.anchor.quote, body);
+  assert.equal(values.anchor.prefix, left.slice(2));
+  assert.equal(values.anchor.suffix, "c".repeat(63));
+  assert.equal(values.range.start.context, "a".repeat(47));
+  assert.equal(values.range.end.quote, "a".repeat(47));
+});
+
 test("anchors retain UTF-16 offsets, normalized line endings, context and exact source revision", () => {
   const raw = "\uFEFF# Heading\r\nBefore 😀 target afterwards\r\n";
   const text = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""), from = text.indexOf("😀"), to = from + "😀 target".length;

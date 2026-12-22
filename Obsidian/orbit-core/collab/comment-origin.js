@@ -2,20 +2,15 @@
 
 const { createHash } = require("node:crypto");
 const { digest } = require("../markdown/markdown");
-const { normalized, lineAt, anchorHash, commonPrefix, commonSuffix } = require("./comment-anchor");
+const { normalized, lineAt, anchorHash, commonPrefix, commonSuffix, safeSlice, cutAt } = require("./comment-anchor");
 const { parseStructure, blockAt, headingsAt, extentOf, structureAnchor, resolveStructure, fallbackFor } = require("./structure");
 const { QUOTE_MAX, END_TEXT, MODES, validateOrigin, validateRange } = require("./comment-records");
 
 const QUOTE_HEAD = 700, QUOTE_TAIL = 280, LEGACY_QUOTE = 4000, MAX_HITS = 200;
 
-function cutAt(text, at) {
-  let i = Math.max(0, Math.min(text.length, at));
-  if (i > 0 && i < text.length && text.charCodeAt(i - 1) >= 0xd800 && text.charCodeAt(i - 1) <= 0xdbff && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff) i--;
-  return i;
-}
 function excerpt(text, from, to) {
   const q = text.slice(from, to);
-  return q.length <= QUOTE_MAX ? q : `${q.slice(0, cutAt(q, QUOTE_HEAD))}\n…\n${q.slice(cutAt(q, q.length - QUOTE_TAIL))}`;
+  return q.length <= QUOTE_MAX ? q : `${safeSlice(q, 0, QUOTE_HEAD)}\n…\n${safeSlice(q, q.length - QUOTE_TAIL, q.length)}`;
 }
 function blobId(raw) { const body = Buffer.from(String(raw ?? ""), "utf8"); return createHash("sha1").update(`blob ${body.length}\0`).update(body).digest("hex"); }
 const versionOf = raw => ({ hash: digest(raw), blob: blobId(raw) });
@@ -36,10 +31,10 @@ function captureOrigin(raw, { state = "range", from = 0, to = 0, line = 0, struc
 
 function captureEnd(text, parsed, at, side) {
   const start = side === "start", block = blockAt(parsed, start ? at : Math.max(0, at - 1));
+  const before = safeSlice(text, at - END_TEXT, at), after = safeSlice(text, at, at + END_TEXT);
   return {
     offset: at, line: lineAt(text, at),
-    quote: start ? text.slice(at, cutAt(text, at + END_TEXT)) : text.slice(cutAt(text, at - END_TEXT), at),
-    context: start ? text.slice(cutAt(text, at - END_TEXT), at) : text.slice(at, cutAt(text, at + END_TEXT)),
+    quote: start ? after : before, context: start ? before : after,
     inner: block ? at - block.from : at,
     block: block ? { kind: block.kind, headings: [...block.headings], index: block.index, ordinal: block.ordinal } : { kind: "document", headings: [], index: 0, ordinal: 0 },
   };

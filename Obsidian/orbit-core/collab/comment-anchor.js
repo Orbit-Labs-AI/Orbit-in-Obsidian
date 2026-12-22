@@ -46,13 +46,23 @@ function validateAnchor(a) {
   return a;
 }
 
+function cutAt(text, at) {
+  const end = Math.max(0, Math.min(text.length, at));
+  return text.codePointAt(end - 1) > 0xffff ? end - 1 : end;
+}
+
+function safeSlice(text, start, end) {
+  const from = Math.max(0, start);
+  return text.slice(text.codePointAt(from - 1) > 0xffff ? from + 1 : from, cutAt(text, end));
+}
+
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
   const text = normalized(raw), kind = from === to ? "document" : "range", r = kind === "range";
   if (to > text.length) throw new Error("Selection is outside the saved document.");
   return validateAnchor({
     kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
     from: r ? from : 0, to: r ? to : 0, quote: r ? text.slice(from, to) : "",
-    prefix: r ? text.slice(Math.max(0, from - 64), from) : "", suffix: r ? text.slice(to, to + 64) : "",
+    prefix: r ? safeSlice(text, from - 64, from) : "", suffix: r ? safeSlice(text, to, to + 64) : "",
   });
 }
 
@@ -397,5 +407,5 @@ const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } 
 
 module.exports = {
   DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
-  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix, cutAt, safeSlice,
 };

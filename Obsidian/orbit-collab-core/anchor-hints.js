@@ -2,7 +2,7 @@
 
 const { digest } = require("../orbit-core/markdown/markdown");
 const { assertPhysicalPath } = require("../orbit-core/storage/vault-paths");
-const { commentPath, normalized, anchorHash } = require("./comment-anchor");
+const { commentPath, normalized, anchorHash, safeSlice } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
 
 const HINTS_ROOT_OF = () => place("anchors");
@@ -21,15 +21,6 @@ const MAX_BYTES = 16384;
 const DAY = 864e5;
 
 const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
-const isHi = c => c >= 0xd800 && c <= 0xdbff;
-const isLo = c => c >= 0xdc00 && c <= 0xdfff;
-
-function safeSlice(text, start, end) {
-  let s = Math.max(0, start), e = Math.min(text.length, end);
-  if (s > 0 && s < text.length && isLo(text.charCodeAt(s)) && isHi(text.charCodeAt(s - 1))) s++;
-  if (e > s && e < text.length && isHi(text.charCodeAt(e - 1)) && isLo(text.charCodeAt(e))) e--;
-  return text.slice(s, e);
-}
 
 function canonicalTime(value, now = Date.now()) {
   try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; }
