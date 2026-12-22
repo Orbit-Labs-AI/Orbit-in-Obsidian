@@ -7,6 +7,7 @@ const { CommentsService } = require("../comments");
 
 class TFile { constructor(filePath, raw) { this.path = filePath; this.extension = "md"; this.stat = { size: Buffer.byteLength(raw) }; } }
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
+const { describeApp, printsAs } = require("../../orbit-testkit/print.mjs");
 const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), { TFile, parseYaml, stringifyYaml: JSON.stringify });
 
 function eventHub() {
@@ -65,6 +66,7 @@ function device(vault, { actor: initialActor = "alice", visible = [], members = 
       getLeavesOfType: type => (type === "markdown" ? leaves() : []),
     },
   };
+  printsAs(app, describeApp);
   const plugin = { app, settingsTrusted: true, settings: {}, getActor: () => actor, getMembers: () => members, withJournal: callback => callback(),
     registerEvent() {}, validateNotePath(filePath) { if (!md.safePath(filePath) || filePath.startsWith("Notes/Blocked/")) throw new Error("Excluded source"); } };
   const workspace = plugin.workspaceService = new WorkspaceService(plugin);

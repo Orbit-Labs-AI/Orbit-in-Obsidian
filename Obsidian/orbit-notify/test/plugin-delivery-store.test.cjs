@@ -141,6 +141,36 @@ test("an unreadable state file fails closed: loading refuses, and nothing is wri
   } finally { f.cleanup(); }
 });
 
+test("a device file is on the disk before it takes the place of the last one, so a power cut leaves the old state or the new one", async () => {
+  const counting = countingFiles(), asked = [];
+  const { writeFile, rename } = counting.files;
+  counting.files.writeFile = async (target, text, options) => { asked.push(["write", path.basename(target), options?.flush === true]); return writeFile(target, text, options); };
+  counting.files.rename = async (from, to) => { asked.push(["rename", path.basename(to)]); return rename(from, to); };
+  const f = fixture({ files: counting });
+  try {
+    const delivery = await persist(f.make(), await f.make().load());
+    await delivery.settings({ foldMinutes: 30 });
+    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+    assert.deepEqual(asked, [DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE].flatMap(name => [["write", `${name}.tmp`, true], ["rename", name]]));
+  } finally { f.cleanup(); }
+});
+
+test("a cursors file from before the state was lost does not take back the cursor of the state that was rebuilt", async () => {
+  const f = fixture({ data: null });
+  try {
+    const store = f.make(), delivery = await persist(store, await store.load());
+    await delivery.settings({ foldMinutes: 30 });
+    for (let turn = 0; turn < 5; turn += 1) await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 20 + turn } });
+    fs.writeFileSync(path.join(f.folder, DELIVERY_STATE_FILE), "");
+    const next = f.make(), empty = [];
+    next.onEmptyState = file => empty.push(file);
+    const rebuilt = await persist(next, await next.load());
+    assert.deepEqual(empty, [DELIVERY_STATE_FILE]);
+    await rebuilt.ingest("bob", { rows: [{ id: "d".repeat(64), group: "g", kind: "edit", reason: "edited", at: 10, count: 1 }], quiet: true, cursor: { head: SHA, at: 40 } });
+    assert.deepEqual((await f.make().load()).actors.bob.cursor, { head: SHA, at: 40 });
+  } finally { f.cleanup(); }
+});
+
 test("a failed write of the device state rejects the save, keeps data.json as it is, and the next save writes again", async () => {
   const counting = countingFiles();
   let fail = true;

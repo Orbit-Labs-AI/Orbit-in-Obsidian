@@ -602,6 +602,25 @@ test("B-projects-07: the checks mark of a row follows CI: running, then passed a
   }
 });
 
+test("an offline first login shows the outage, not a token rejection, and returning online fills the empty list", async t => {
+  const h = await createViewEnv({ repos: { "o/r": { issues: [issue("o/r", 42, { author: "alice" })] } }, tab: "issues", open: false });
+  t.after(() => h.close());
+  h.fake.state.offline = true;
+  h.view.onOpen();
+  await h.settle();
+  const panel = h.view.panels.get("issues");
+  assert.equal(panel.snapshot().error?.code, "offline");
+  assert.ok(h.view.contentEl.querySelector('[data-banner="offline"]'));
+  assert.ok(listSurface(h).querySelector('[data-action="retry"]'));
+  h.fake.state.offline = false;
+  h.plugin.data.setOnline(true);
+  h.view.onOnline();
+  await h.settle();
+  assert.equal(listRequests(h.fake).length, 1);
+  assert.equal(panel.snapshot().phase, "ready");
+  assert.deepEqual(numbers(h), ["42"]);
+});
+
 test("a quiet revalidation that fails leaves the stored rows on screen without an error, and a failed first load keeps its error and Retry until the member acts", async () => {
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 2, { author: "alice" })] } } });
   try {

@@ -82,9 +82,68 @@ function defaultHeaders(headers) {
   return out;
 }
 
-function headComplete(chunks) {
-  const s = Buffer.concat(chunks).toString('latin1').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  return !/<script\b[^>]*>/i.test(s) && /(?:<\/head\s*>|<body[\s>])/i.test(s);
+function bomEncoding(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 254) return 'utf-16le';
+  if (bytes[0] === 254 && bytes[1] === 255) return 'utf-16be';
+  if (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return 'utf-8';
+  return null;
+}
+
+function headScanner(collect) {
+  let tag = '', naming = false, value = '', rawEnd = '', comment = null;
+  let start = 0, title = 0;
+  return (text) => {
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (comment !== null) {
+        if (ch === '>' && (!comment || comment === '-' || comment.endsWith('--') || comment === '--!')) comment = null;
+        else comment = (comment + ch).slice(-3);
+        continue;
+      }
+      if (!tag || (naming && ch === '<')) {
+        if (ch === '<') { tag = '<'; start = i; naming = true; }
+        continue;
+      }
+      if (naming) {
+        if (!/[\s>]/.test(ch) && (ch !== '/' || tag === '<')) {
+          if (tag.length < 10) tag += ch.toLowerCase();
+          if (rawEnd && !rawEnd.startsWith(tag)) tag = '';
+          if (tag === '<!--') { tag = ''; comment = ''; }
+          continue;
+        }
+        naming = false;
+        if (rawEnd && rawEnd !== tag) { tag = ''; continue; }
+      }
+      if (value === '=') {
+        if (/\s/.test(ch)) continue;
+        value = ch === '"' || ch === "'" ? ch : 'unquoted';
+      } else if (value === 'unquoted') {
+        if (/\s/.test(ch)) value = '';
+      } else if (value) {
+        if (ch === value) value = '';
+        continue;
+      } else if (ch === '=') value = '=';
+      if (ch !== '>') continue;
+      value = '';
+      if (rawEnd) {
+        if (rawEnd === '</title') collect?.(text.slice(title, i + 1));
+        rawEnd = '';
+      } else if (tag === '</head' || tag === '<body') return true;
+      else if (tag === '<meta') collect?.(text.slice(start, i + 1));
+      else if (tag === '<script' || tag === '<style' || tag === '<title') {
+        rawEnd = '</' + tag.slice(1);
+        title = start;
+      }
+      tag = '';
+    }
+    return false;
+  };
+}
+
+function headMetadata(html) {
+  const tags = [];
+  headScanner(tag => tags.push(tag))(html);
+  return tags.join('');
 }
 
 function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal, transport, zlib }) {
@@ -117,6 +176,8 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
           response.destroy();
           return end(null, { status, headers: rawHeaders, buffer: Buffer.alloc(0) });
         }
+        const scan = stopAtHead ? headScanner() : null;
+        let decoder;
         const chunks = [];
         let total = 0;
         const reply = (close = false) => end(null, { status, headers: rawHeaders, buffer: Buffer.concat(chunks) }, close);
@@ -130,11 +191,18 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
           }
           chunks.push(buf);
           total += buf.length;
-          if (stopAtHead && headComplete(chunks)) reply(true);
+          if (scan && total >= 3) {
+            const bytes = !decoder && chunks.length > 1 ? Buffer.concat(chunks) : buf;
+            decoder ??= new TextDecoder(bomEncoding(bytes) || 'utf-8');
+            if (scan(decoder.decode(bytes, { stream: true }))) reply(true);
+          }
         };
         let resEnded = false;
-        const enc = String(rawHeaders['content-encoding'] || '').toLowerCase().trim();
-        dec = zlib?.[DECODERS[enc]]?.() || null;
+        const enc = (headersOf(response)['content-encoding'] || '').toLowerCase().trim();
+        if (enc && !/^(?:identity|none|utf-?8)$/.test(enc)) {
+          if (!Object.hasOwn(DECODERS, enc) || !zlib?.[DECODERS[enc]]) return end(new Error('unsupported-content-encoding'));
+          dec = zlib[DECODERS[enc]]();
+        }
         const out = dec || response;
         out.on('data', onData);
         out.on('end', () => reply());
@@ -226,4 +294,4 @@ function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS } = {}) {
   return obsRequest(url, headers, timeout);
 }
 
-module.exports = { request, fixedHostRequest, isRefusal, jsonOf, headersOf };
+module.exports = { request, fixedHostRequest, isRefusal, jsonOf, headersOf, bomEncoding, headMetadata };

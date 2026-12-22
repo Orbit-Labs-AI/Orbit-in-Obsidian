@@ -88,6 +88,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
   "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
   "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
+  "Git could not read {item} after several tries, so changes to it may be missing here. The page itself is safe.": "Git 多次读取{item}都没有成功，其中的改动可能没有显示在这里；页面本身没有受影响。",
   "Open notification inbox": "打开通知收件箱",
   "Mark all activity read": "将全部动态标为已读",
   "Banners confirmed": "横幅正常",

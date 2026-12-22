@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { createGate } from "../../../orbit-testkit/gate.mjs";
+import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const { createSandbox } = require("../load.cjs");
@@ -213,6 +214,7 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
     loadLocalStorage: key => (storage.has(key) ? structuredClone(storage.get(key)) : null),
     saveLocalStorage: (key, value) => { if (value === null || value === undefined) storage.delete(key); else storage.set(key, structuredClone(value)); },
   };
+  printsAs(app, describeApp);
   const properties = text => load("orbit-core/collab/properties.js").parse(text).frontmatter;
   const parseYaml = text => { try { return JSON.parse(text); } catch { return properties("---\n" + text + "\n---\n"); } };
   metadataCache.getFileCache = file => { const text = place.textOf(file.path); return text === null || file.extension !== "md" ? null : { frontmatter: /^---\r?\n/.test(text) ? properties(text) : undefined }; };

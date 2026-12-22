@@ -117,7 +117,10 @@ function fillPanelGroup(view, entry, bodyEl = entry.body) {
     const id = String(g.rowKey(item)), sig = String(g.rowSig(item));
     let node = entry.rows.get(id);
     if (!node || node.dataset.sig !== sig) {
-      const fresh = g.renderRow(body, item);
+      const last = body.lastChild;
+      let fresh;
+      try { fresh = g.renderRow(body, item); }
+      catch (error) { while (body.lastChild && body.lastChild !== last) body.lastChild.remove(); throw error; }
       fresh.dataset.sig = sig;
       if (node) node.replaceWith(fresh);
       entry.rows.set(id, node = fresh);

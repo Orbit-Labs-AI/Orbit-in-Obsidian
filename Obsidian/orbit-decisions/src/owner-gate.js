@@ -10,11 +10,28 @@ function needLive(app, d, archived = "This decision is archived. Unarchive it be
   need(!d.archived, "archived", archived);
 }
 
+function currentDecision(plugin, api, id, actor) {
+  need(plugin.active && P.requireIdentity(plugin.app, actor) === api, "stale", "Orbit Identity reloaded during this action. Review and try again.");
+  const d = api.get("decision", id);
+  need(d, "not-found", "Decision unavailable.");
+  return d;
+}
+
+function writeTiebreak(plugin, api, d, actor, choice) {
+  need(d, "not-found", "Decision unavailable.");
+  const beforeWrite = () => {
+    const current = currentDecision(plugin, api, d.id, actor);
+    needLive(plugin.app, current, P.END_ERRORS.archived);
+    need(!V.isReviewDecision(plugin.app, current), "review", P.END_ERRORS.review);
+    need(V.sameHeads(current.heads, d.heads), "stale", P.STALE_DECISION);
+  };
+  beforeWrite();
+  return api.tiebreak(d.id, choice, { beforeWrite });
+}
+
 function ownerGate(plugin, api, id, actor, { heads = null, conflicted = false, reviewed = false, notOwner = "Only the decision owner can change it.", stale = P.STALE_DECISION } = {}) {
   return () => {
-    need(plugin.active && P.requireIdentity(plugin.app, actor) === api, "stale", "Orbit Identity reloaded during this action. Review and try again.");
-    const d = api.get("decision", id);
-    need(d, "not-found", "Decision unavailable.");
+    const d = currentDecision(plugin, api, id, actor);
     need(P.manages(api, d, actor), "not-owner", notOwner);
     need(conflicted || !V.hasConflicts(d), "conflict", P.END_ERRORS.conflict);
     needLive(plugin.app, d);
@@ -24,4 +41,4 @@ function ownerGate(plugin, api, id, actor, { heads = null, conflicted = false, r
   };
 }
 
-module.exports = { needLive, ownerGate };
+module.exports = { needLive, ownerGate, writeTiebreak };

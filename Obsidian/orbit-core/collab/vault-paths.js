@@ -33,6 +33,16 @@ function rootNames(app) {
 
 const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
 
+function managedVaultMarkers(app) {
+  const names = rootNames(app);
+  const roots = key => [...new Set([...AGENT_FOLDERS[key], ...names.filter(n => agentFolderOf(n) === key)])];
+  return [
+    ...roots("tools").flatMap(root => ["access", "sync", "protection"].map(name => `${root}/${TEAM_CONFIG}/${name}.json`)),
+    ...roots("store").flatMap(root => [`${root}/store.json`, `${root}/team/team.json`]),
+    "Agent/collaboration/team.json",
+  ];
+}
+
 const AGENT_KEYS = new Map();
 for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
   for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
@@ -63,5 +73,5 @@ function spellAs(path, rootNamesList) {
 
 module.exports = {
   AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
-  resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
+  resolveTop, rootNames, teamConfigPath, managedVaultMarkers, agentFolderOf, within, spellAs,
 };

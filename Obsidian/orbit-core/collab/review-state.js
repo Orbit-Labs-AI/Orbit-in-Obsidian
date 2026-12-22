@@ -6,11 +6,8 @@ const { span } = require("./properties");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent 撰写", HOOK = "|orbit-review-", OPENING_LINES = 20;
-const HOOKED_CALLOUT = /^ {0,3}>[ \t]?\[!([a-z][a-z0-9-]*)\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\]([+-]?)/i;
-const PLAIN_CALLOUT = /^> \[!(danger|warning|info|success)\]([+-]?)[ \t]*Agent 撰写/;
+const MARKER = "> [!danger] Agent 撰写";
 const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
-const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
 const BANNERS = Object.freeze({
   pending: w => `待 ${w} 审阅`, "changes-requested": w => `${w} 要求修改`,
   revised: w => `已修改，待 ${w} 复审`, approved: w => `${w} 已审阅通过`,
@@ -44,25 +41,11 @@ function bodyLead(raw) {
   return { front, eol, afterClose, start, lead, rest, first };
 }
 
-function calloutOf(line, opening) {
-  const hooked = HOOKED_CALLOUT.exec(line), plain = !hooked && opening ? PLAIN_CALLOUT.exec(line) : null;
-  if (!hooked && !plain) return null;
-  const type = (hooked || plain)[1].toLowerCase();
-  return { type, state: TYPE_STATES[type] || "pending", decisionId: hooked ? hooked[2].toLowerCase() : "", fold: hooked ? hooked[3] : plain[2], line };
-}
 function findCallout(raw) {
   if (typeof raw !== "string") return null;
+  const { calloutOf, bodyCallouts } = require("./review-callout");
   const { start, lead, first } = bodyLead(raw), top = calloutOf(first, true);
-  if (top) return { ...top, at: start + lead.length };
-  if (!raw.includes(HOOK, start) && !raw.includes("Agent 撰写", start)) return null;
-  const lines = raw.split("\n"), { blocked, body } = require("./placement").layout(lines.map(l => l.replace(/\r$/, "")));
-  let at = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const found = i >= body && !blocked[i] ? calloutOf(lines[i].replace(/\r$/, ""), i - body < OPENING_LINES) : null;
-    if (found) return { ...found, at };
-    at += lines[i].length + 1;
-  }
-  return null;
+  return top ? { ...top, at: start + lead.length } : bodyCallouts(raw, start).next().value || null;
 }
 
 function readCallout(raw) {

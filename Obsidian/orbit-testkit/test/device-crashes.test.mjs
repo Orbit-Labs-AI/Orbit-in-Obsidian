@@ -27,7 +27,7 @@ describe("a device that ends in the middle of a sync", () => {
     },
   };
 
-  for (const replay of ["inside bob: git commit", "after bob: git push", "after bob: git read-tree", "after bob: git merge"]) {
+  for (const replay of ["inside bob: git write-tree", "after bob: git update-ref", "after bob: git push", "after bob: git read-tree", "after bob: git merge"]) {
     it(`agrees with the team again and has lost nothing when it ends ${replay}`, async () => {
       assert.deepEqual((await everyCrash({ ...scenario, replay })).points, 1);
     });
