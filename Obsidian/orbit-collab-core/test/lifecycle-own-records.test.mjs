@@ -67,6 +67,6 @@ describe("what is deleted for good is what the member saw", () => {
     await device.journal.mutate("comment", THREAD, threadOn(THREAD, PLAN));
     device.gate.faults.after("trash", { path: PLAN }, () => device.journal.mutate("comment", REPLY, reply));
     const { operation } = await device.service.apply({ action: "delete", paths: [PLAN], choices: removeAll });
-    assert.deepEqual([operation.state, operation.errors[0].target, device.shows("comment", THREAD), device.shows("comment", REPLY)], ["applied", "comment:" + THREAD, true, true]);
+    assert.deepEqual([operation.state, operation.errors[0]?.target, device.shows("comment", THREAD), device.shows("comment", REPLY)], ["applied", "comment:" + THREAD, true, true]);
   });
 });

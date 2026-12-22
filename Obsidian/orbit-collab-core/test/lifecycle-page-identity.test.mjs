@@ -304,6 +304,8 @@ test("an archived page that was corrected in the archive can be restored", async
   const device = await startDevice(t, { "Notes/plan.md": "first\n" });
   await device.journal.mutate("decision", DECISION, decisionAbout("Notes/plan.md"));
   const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/plan.md"] }), archived = operation.documents[0].to;
+  device.put(archived, pageWithId(9, "a different page\n"));
+  await assert.rejects(device.service.restore({ path: archived, dryRun: true }), /another document/);
   device.put(archived, "first, corrected\n");
   await device.service.restore({ path: archived });
   assert.deepEqual([device.textOf("Notes/plan.md"), device.shows("decision", DECISION)], ["first, corrected\n", true]);
@@ -345,6 +347,8 @@ test("a page that two operations archived one after the other moves back once, a
   await bob.settle();
   await bob.vault.rename(bob.file(operation.documents[0].to), path);
   const again = await bob.service.apply({ action: "archive", paths: [path] });
+  const preview = await bob.service.restore({ path: again.operation.documents[0].to, dryRun: true });
+  assert.deepEqual(preview.moves.map(move => move.to), [path]);
   await bob.service.restore({ path: again.operation.documents[0].to });
   assert.deepEqual([bob.textOf(path), bob.service.facts().reverted.size], ["first\n", 2]);
 });

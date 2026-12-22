@@ -39,7 +39,7 @@ describe("each file is looked at again right before it goes", () => {
     const device = await startDevice(t, { [PLAN]: "![[Attachments/plan.png]]\n", [PICTURE]: "old" });
     device.gate.faults.after("trash", { path: PLAN }, () => device.put(PICTURE, "new"));
     const { operation } = await remove(device, [PLAN], { choices: { ["attachment:" + PICTURE]: "delete" } });
-    assert.deepEqual([device.has(PLAN), device.textOf(PICTURE), operation.attachments[0].choice, operation.errors[0].target], [false, "new", "keep", PICTURE]);
+    assert.deepEqual([device.has(PLAN), device.textOf(PICTURE), operation.attachments[0].choice, operation.errors[0]?.target], [false, "new", "keep", PICTURE]);
   });
 
   it("a picture stays when another page shows it by now, or when a page that may show it was replaced", async t => {
@@ -83,7 +83,7 @@ describe("each file is looked at again right before it goes", () => {
     await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
     device.gate.faults.after("read", { path: PLAN }, () => device.put(PLAN, FOREIGN));
     const answer = await device.service.intercept("delete", [device.file(PLAN)], { quiet: true });
-    assert.match(answer.failed.message, /changed in the meantime/);
+    assert.match(answer?.failed?.message || "", /changed in the meantime/);
     assert.equal(device.textOf(PLAN), FOREIGN);
   });
 });
@@ -123,6 +123,7 @@ describe("what counts as a change", () => {
     });
     const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md", "Notes/board.canvas"] });
     assert.deepEqual([operation.state, operation.errors, device.paths("Notes/")], ["applied", [], []]);
+    assert.equal(new Set(operation.documents.map(entry => entry.documentId)).size, 3, "the three archived pages stay distinguishable after their links change");
   });
 
   it("a page whose link was rewritten and whose text was edited too stays where it is", async t => {
@@ -144,22 +145,27 @@ describe("trying again", () => {
     assert.equal(device.textOf(PLAN), FOREIGN);
   });
 
-  it("archives the page that failed although a page it links went away after it", async t => {
-    const device = await startDevice(t, { "Notes/a.md": "[[Notes/b]]\n", "Notes/b.md": "b\n" });
+  it("archives the page whose link was rewritten but leaves another failed page that was replaced", async t => {
+    const device = await startDevice(t, { "Notes/a.md": "[[Notes/b]]\n", "Notes/b.md": "b\n", [OTHER]: "other\n" });
     device.gate.faults.fail("move", { path: "Notes/a.md", code: "EBUSY" });
+    device.gate.faults.fail("move", { path: OTHER, code: "EBUSY" });
     device.gate.faults.after("move", { path: "Notes/b.md" }, ({ to }) => device.put("Notes/a.md", "[[" + to.replace(/\.md$/, "") + "]]\n"));
-    const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md"] });
+    const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md", OTHER] });
     assert.equal(operation.state, "partial");
-    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", []]);
+    device.put(OTHER, FOREIGN);
+    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", [OTHER]]);
+    assert.equal(device.textOf(OTHER), FOREIGN);
   });
 
-  it("finishes a batch with more failures than the record lists", async t => {
+  it("finishes more failures than the record lists without touching an already completed path", async t => {
     const pages = Array.from({ length: 201 }, (_, number) => "Notes/a" + number + ".md");
-    const device = await startDevice(t, Object.fromEntries(pages.map(page => [page, page])));
-    device.gate.faults.fail("trash", { path: /^Notes\//, times: 201, code: "EBUSY" });
-    const { operation } = await remove(device, pages);
-    assert.deepEqual([operation.state, operation.errors.length], ["partial", 200]);
-    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", []]);
+    const device = await startDevice(t, { [PLAN]: "plan\n", ...Object.fromEntries(pages.map(page => [page, page])) });
+    device.gate.faults.fail("trash", { path: /^Notes\/a/, times: 201, code: "EBUSY" });
+    const { operation } = await remove(device, [PLAN, ...pages]);
+    assert.deepEqual([operation.state, operation.errors.length, device.has(PLAN)], ["partial", 200, false]);
+    device.put(PLAN, FOREIGN);
+    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", [PLAN]]);
+    assert.equal(device.textOf(PLAN), FOREIGN);
   });
 
   it("a page stays while a mention in it that the member keeps cannot become a task", async t => {
@@ -239,8 +245,20 @@ describe("a batch that is interrupted", () => {
           await device.settle();
           if (!device.operations().length) { assert.deepEqual(new Set(seen(device)), new Set([true]), "nothing was planned, so nothing happened"); return; }
           assert.deepEqual([new Set(seen(device)), device.operations()], [new Set([false]), [action + ":applied"]]);
-          if (action === "archive") await device.service.restore({ operation: device.service.operations()[0].id });
-          else for (const file of [PLAN, OTHER, PICTURE]) device.put(file, files[file]);
+          const [operation] = device.service.operations();
+          if (action === "archive") {
+            const from = device.paths("Archive/").find(path => path.endsWith("/" + PLAN));
+            device.put(from, FOREIGN);
+            await assert.rejects(device.service.restore({ operation: operation.id, dryRun: true }), /another document/);
+            device.put(from, files[PLAN]);
+            await device.service.restore({ operation: operation.id });
+          } else {
+            device.put(PLAN, FOREIGN);
+            device.put(OTHER, pageWithId(10, "another page\n"));
+            await device.settle();
+            assert.equal(device.shows("decision", DECISION), false);
+            for (const file of [PLAN, OTHER, PICTURE]) device.put(file, files[file]);
+          }
           await device.settle();
           assert.deepEqual(new Set(seen(device)), new Set([true]));
         },
