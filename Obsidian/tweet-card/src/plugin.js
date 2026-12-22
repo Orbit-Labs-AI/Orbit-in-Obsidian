@@ -25,7 +25,7 @@ const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSO
 class TweetCardPlugin extends Plugin {
   onload() {
     Object.assign(this, {
-      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: false,
+      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: null,
       epochs: { x: 0, github: 0, web: 0 },
       waiting: new Map(), hosts: new Set(), nearObservers: new Map(), listening: new Map(), timers: new Set(),
       writeChain: Promise.resolve(), heightTimer: null,
@@ -121,7 +121,7 @@ class TweetCardPlugin extends Plugin {
     this.syncUi(this.renderedBeforeReady ? 'detect' : null);
     if (purge) void this.writeCache();
     else if (this.store.savedCount > this.store.limit) this.saveCache();
-    void this.probeManagedVault();
+    await this.probeManagedVault();
   }
 
   syncUi(scope) { this.applySettings(); this.restyle(); if (scope) this.refreshViews(scope); this.redrawSettings(); }
@@ -229,18 +229,24 @@ class TweetCardPlugin extends Plugin {
   }
 
   async probeManagedVault() {
-    const adapter = this.app?.vault?.adapter;
-    if (typeof adapter?.exists !== 'function') return;
-    for (const p of managedMarkers()) {
-      const found = await adapter.exists(p).catch(() => false);
-      if (this.unloaded) return;
-      if (!found) continue;
-      if (!this._managedVault) {
-        this._managedVault = true;
-        this.refreshControls();
+    this.markerError = false;
+    const vault = this.app.vault;
+    let found = null;
+    try {
+      const markers = managedMarkers(this.app);
+      if (markers.some(p => vault.getAbstractFileByPath?.(p))) found = true;
+      else {
+        const results = await Promise.all(markers.map(async p => vault.adapter.exists(p)));
+        if (results.some(Boolean)) found = true;
+        else if (results.every(v => v === false)) found = false;
       }
-      return;
+    } catch (err) {
+      this.warn('tweet-card.vault-check', err);
     }
+    if (this.unloaded) return;
+    this.markerError = found === null;
+    this._managedVault = found;
+    if (!this.markerError) this.refreshControls();
   }
 
   applySettings() {

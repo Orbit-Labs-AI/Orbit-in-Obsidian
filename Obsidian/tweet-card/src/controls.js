@@ -22,13 +22,7 @@ const stop = (e) => {
   e.stopPropagation();
 };
 
-function managedMarkers() {
-  const { AGENT_FOLDERS, TEAM_CONFIG } = require('../../orbit-core/collab/vault-paths');
-  return [
-    ...AGENT_FOLDERS.tools.flatMap((t) => [`${t}/${TEAM_CONFIG}/access.json`, `${t}/${TEAM_CONFIG}/sync.json`]),
-    ...AGENT_FOLDERS.store.map((s) => `${s}/team.json`),
-  ];
-}
+const managedMarkers = (app) => require('../../orbit-core/collab/vault-paths').managedVaultMarkers(app);
 
 function isManagedVault(plugin) {
   if (plugin?._managedVault) return true;
@@ -37,7 +31,7 @@ function isManagedVault(plugin) {
   if (app?.orbit?.isCollab?.()) return true;
   if (['orbit-identity', 'orbit-sync'].some((id) => ps?.enabledPlugins?.has?.(id) || ps?.plugins?.[id])) return true;
   const vault = app?.vault;
-  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers().some((p) => vault.getAbstractFileByPath(p)));
+  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers(app).some((p) => vault.getAbstractFileByPath(p)));
 }
 
 const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
@@ -50,7 +44,9 @@ function notePath(host) {
 }
 
 function refusalOf(plugin, path) {
-  if (!path) return null;
+  if (plugin?.markerError) void plugin.probeManagedVault();
+  if (plugin?.unloaded || plugin?._managedVault === null) return lang.T.rulesLoading;
+  if (!path) return tryGet(() => !isManagedVault(plugin)) ? null : lang.T.rulesLoading;
   const access = pluginApi(plugin?.app, 'orbit-identity')?.access;
   let refused;
   if (typeof access?.editRefusal === 'function') {
@@ -79,7 +75,7 @@ const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
   if (!ref || !host.isConnected) return false;
-  const denied = refusal(plugin, host);
+  let denied = refusal(plugin, host);
   if (denied) {
     new Notice(denied);
     return false;
@@ -101,6 +97,8 @@ async function editLine(plugin, host, accept, edit) {
     const sec = where?.section;
     if (file) {
       await plugin.app.vault.process(file, (text) => {
+        denied = file.path !== where.sourcePath ? lang.T.noteChanged : refusalOf(plugin, file.path);
+        if (denied) return text;
         const cur = Boolean(sec) && sectionDigest(lf(text)) === sec.digest;
         stale = Boolean(sec) && !cur;
         const lines = text.split('\n');
@@ -121,18 +119,22 @@ async function editLine(plugin, host, accept, edit) {
       });
     }
   }
-  if (!change) new Notice(stale ? lang.T.noteChanged : lang.T.lineNotFound);
+  if (!change) new Notice(denied || (stale ? lang.T.noteChanged : lang.T.lineNotFound));
   return Boolean(change);
 }
 
 async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
   const file = noteFile(plugin, path);
   if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
-  const denied = refusalOf(plugin, path);
-  if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
+  const check = () => {
+    const denied = file.path !== path ? lang.T.noteChanged : refusalOf(plugin, path);
+    if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
+  };
+  check();
   let found = false;
   let change = null;
   await plugin.app.vault.process(file, (text) => {
+    check();
     const lines = text.split('\n');
     const line = lines[lineNo - 1];
     const link = typeof line === 'string' ? parseLinkLine(line) : null;
