@@ -2,10 +2,11 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { dialogHost, DECISION_ID } = require("./helpers/dialogs-host.cjs");
+const { dialogHost, identity, DECISION_ID } = require("./helpers/dialogs-host.cjs");
 
 const KEY = `${DECISION_ID}--alice`;
-const undoOf = host => { host.env.flushFrames(); return host.doc.body.querySelector("[data-action=\"toast-action\"]"); };
+const undoOf = host => { host.env.flushFrames(); return host.doc.body.querySelector(".orbit-ui-toast:not(.is-leaving) [data-action=\"toast-action\"]"); };
+const accountIs = async (host, login) => { host.device.as(login); host.app.workspace.trigger("orbit-identity:changed"); host.env.flushFrames(); await host.settle(); };
 const LOCKED = () => new Error("EBUSY: resource busy or locked, rename");
 const onlyModal = host => { const all = [...host.plugin.modals]; assert.equal(all.length, 1); return all[0]; };
 
@@ -56,6 +57,56 @@ describe("closing a vote with unsaved words in it", () => {
     await host.settle();
     assert.equal(host.plugin.modals.size, 0);
     assert.match(host.counts.notices.join(), /account that wrote them/);
+    host.env.tick(60000);
+    host.device.as("alice");
+    host.click(undoOf(host));
+    await host.settle();
+    assert.equal(FIELDS.answer.read(onlyModal(host).child), "Private words", "the refusal has not used them up");
+  });
+
+  it("offers them to their author also when another account closes the vote, and never shows that account a word", async t => {
+    const { host, modal, child } = await openVote(t);
+    FIELDS.context.write(host, child, "Private words");
+    await accountIs(host, "bob");
+    modal.close();
+    await host.settle();
+    host.click(undoOf(host));
+    await host.settle();
+    assert.equal(host.plugin.modals.size, 0);
+    host.device.as("alice");
+    host.click(undoOf(host));
+    await host.settle();
+    assert.equal(FIELDS.context.read(onlyModal(host).child), "Private words");
+  });
+
+  for (const outage of ["is not running", "has started again and not read the journal yet"]) it(`keeps them when the vote cannot be read at that moment because Orbit Identity ${outage}`, async t => {
+    const { host, modal, child } = await openVote(t), slot = host.app.plugins.plugins["orbit-identity"], fresh = identity(host.store);
+    FIELDS.context.write(host, child, "Two paragraphs");
+    slot.api = outage === "is not running" ? undefined : fresh.api;
+    host.app.workspace.trigger("orbit-identity:changed");
+    host.env.flushFrames();
+    modal.close();
+    await host.settle();
+    const undo = undoOf(host);
+    assert.ok(undo);
+    await fresh.journal.refresh();
+    slot.api = fresh.api;
+    host.click(undo);
+    await host.settle();
+    assert.equal(FIELDS.context.read(onlyModal(host).child), "Two paragraphs");
+  });
+
+  it("opens an older draft beside a newer one of the same vote and replaces neither", async t => {
+    const { host, modal, child } = await openVote(t);
+    FIELDS.context.write(host, child, "First version");
+    modal.close();
+    await host.settle();
+    const newer = host.openDialog();
+    FIELDS.context.write(host, newer.child, "Second version");
+    host.click(undoOf(host));
+    await host.settle();
+    assert.deepEqual([...host.plugin.modals].map(shown => FIELDS.context.read(shown.child)), ["Second version", "First version"]);
+    assert.equal(host.device.counts.mutate, 0);
   });
 
   it("offers nothing when nothing is unsaved, when closing saves the ticks, and when the vote was deleted", async t => {
@@ -181,5 +232,85 @@ describe("closing the New decision dialog", () => {
     await host.settle();
     assert.equal(host.plugin.modals.size, 0);
     assert.match(host.counts.notices.join(), /account that wrote them/);
+  });
+
+  it("tells a task that asked for a proposal nothing until Undo has been used or has gone, and then what became of it", async t => {
+    for (const undone of [true, false]) {
+      const { host, modal: first } = await openForm(t, {}), answers = [];
+      const { CreateDecisionModal } = host.load("orbit-decisions/src/modals.js");
+      first.close();
+      const modal = new CreateDecisionModal(host.plugin, null, "alice", { title: "Proposed" }, record => answers.push(record?.values.title ?? record));
+      modal.open();
+      host.type(modal.titleInput, "Proposed by hand");
+      modal.close();
+      assert.deepEqual(answers, []);
+      if (undone) {
+        host.click(undoOf(host));
+        onlyModal(host).submit(true);
+        await host.settle(12);
+      } else host.env.tick(11000);
+      assert.deepEqual(answers, [undone ? "Proposed by hand" : null]);
+    }
+  });
+});
+
+describe("New decision while the account changes or a save runs", () => {
+  const words = modal => modal.contentEl.textContent + modal.contentEl.querySelectorAll("input, textarea").map(field => field.value).join("\n");
+
+  for (const from of ["typed in the form", "brought from the quick vote"]) it(`hides what was ${from} from the next account and shows it again to its author`, async t => {
+    const quick = from !== "typed in the form", given = { title: "Private question", options: ["Private tea", "Coffee"] };
+    const { host, modal } = await openForm(t, quick ? { ...given, typed: true, expand: true } : { expand: true });
+    if (!quick) { host.type(modal.titleInput, given.title); modal.optionsInput.value = given.options.join("\n"); }
+    host.type(modal.rationaleInput.editor.input, "Private background");
+    const typed = modal.typed();
+    await accountIs(host, null);
+    assert.match(words(modal), /Private question/, "an account that cannot be read for a moment changes nothing");
+    await accountIs(host, "bob");
+    assert.doesNotMatch(words(modal), /Private/);
+    assert.match(words(modal), /Another account started this decision/);
+    modal.submit(true);
+    await accountIs(host, null);
+    assert.doesNotMatch(words(modal), /Private/, "nor does it bring the words back");
+    await accountIs(host, "alice");
+    assert.deepEqual(modal.typed(), typed);
+    assert.equal(host.device.counts.mutate, 0);
+    modal.submit(true);
+    await host.settle(12);
+    assert.deepEqual(host.api.list("decision").map(({ values }) => [values.title, values.owner, values.rationale]), [["Private question", "alice", "Private background"]]);
+  });
+
+  it("offers the hidden words to their author when the next account closes the dialog", async t => {
+    const { host, modal } = await openForm(t);
+    host.type(modal.titleInput, "Private question");
+    await accountIs(host, "bob");
+    modal.close();
+    host.click(undoOf(host));
+    await host.settle();
+    assert.equal(host.plugin.modals.size, 0);
+    host.device.as("alice");
+    host.click(undoOf(host));
+    await host.settle();
+    assert.equal(onlyModal(host).titleInput.value, "Private question");
+  });
+
+  it("takes no typing while it saves, and goes on where it was when the save has failed", async t => {
+    const { host, modal } = await openForm(t), gate = host.device.holdNextWrite();
+    host.type(modal.titleInput, "Which one?");
+    modal.titleInput.focus();
+    modal.submit(true);
+    await host.settle();
+    assert.ok(modal.titleInput.closest("[inert]"));
+    assert.equal(modal.openButton.closest("[inert]"), null);
+    await accountIs(host, "bob");
+    await accountIs(host, "alice");
+    assert.ok(modal.titleInput.closest("[inert]"), "also after the form was drawn again");
+    modal.titleInput.focus();
+    gate.reject(LOCKED());
+    await host.settle(12);
+    assert.equal(modal.titleInput.closest("[inert]"), null);
+    host.type(modal.titleInput, "Which of the two?");
+    modal.submit(true);
+    await host.settle(12);
+    assert.deepEqual(host.api.list("decision").map(({ values }) => values.title), ["Which of the two?"]);
   });
 });

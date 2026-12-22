@@ -14,6 +14,7 @@ const U = require("./ui");
 const V = require("./vote-view");
 const P = require("./providers");
 const B = require("./blocks");
+const { VoteDraft } = require("./vote-draft");
 
 const { el, kb, spacer, heading, help, setLabel, chip, field, fieldBlock, selectField, advancedSection, feedbackLine, report, busy, clearMarkdown, renderMarkdown } = U;
 
@@ -269,12 +270,45 @@ class ApplyOutcomeModal extends Modal {
 }
 
 class CreateDecisionModal extends Modal {
-  constructor(plugin, source, actor, defaults = {}, done = null) { super(plugin.app); Object.assign(this, { plugin, source, actor, defaults, done }); }
+  constructor(plugin, source, actor, defaults = {}, done = null, draft = null) {
+    super(plugin.app);
+    Object.assign(this, { plugin, source, actor, defaults, done, draft, expand: !!defaults.expand });
+  }
 
   finish(record) { const done = this.done; this.done = null; done?.(record); }
 
   onOpen() {
     this.opened = true;
+    this.draft ||= this.newDraft();
+    this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
+    this.identityRef = this.app.workspace?.on?.("orbit-identity:changed", () => this.show());
+    this.show();
+  }
+
+  newDraft() {
+    const rows = labels => labels.map(label => ({ id: "", label: String(label) })), { options = [], context: rationale = "", typed, ...rest } = this.defaults;
+    const blank = { options: rows(PRESETS.yesno.labels.map(s => t(s))), preset: "yesno" }, given = { ...blank, ...rest, rationale, ...(options.length ? { options: rows(options), preset: "custom" } : {}) };
+    const draft = new VoteDraft("", this.actor), form = draft.begin("creation", typed ? blank : given);
+    form.typed = form.read(given);
+    return draft;
+  }
+
+  show() {
+    const account = P.provider(this.app)?.getActor(), own = account ? account === this.actor : this.own !== false;
+    if (this.createdId || this.own === own) return;
+    this.readForm();
+    closeModal(this);
+    this.own = own;
+    this.form = null;
+    if (own) { this.buildForm(this.draft.creation.typed); return; }
+    openHero(this, ["orbit-decisions-create-modal"], "New decision");
+    el(this.contentEl, "p", "od-note", t("Another account started this decision. Its text is kept here and comes back with that account."), { role: "status" });
+    const foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
+    spacer(foot);
+    kb(foot, "Close", () => this.close(), "q");
+  }
+
+  buildForm(f) {
     const d = this.defaults, hero = openHero(this, ["orbit-decisions-create-modal"], d.taskId ? "Propose a decision" : "New decision");
     const where = this.source?.path ? t(this.source.replace ? "Replaces the selected list in {path}" : "Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
       : d.taskId ? t("Linked to the task “{title}”", { title: d.title || t("Untitled task") }) : "";
@@ -282,39 +316,42 @@ class CreateDecisionModal extends Modal {
     if (d.note) U.banner(hero, { tone: "warning", text: d.note });
     const form = this.form = el(this.contentEl, "form", "orbit-decisions-form od-col od-lg", undefined, { on: { submit: e => { e.preventDefault(); this.submit(true); } } });
     this.titleInput = U.titleField(form, {
-      value: d.title || "",
+      value: f.title,
       on: { keydown: e => { if (e.key === "Enter" && !e.isComposing && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); this.rows[0]?.focus(); } } },
     });
-    this.presetInput = { value: "yesno" };
+    this.presetInput = { value: f.preset };
     const ed = this.optionEditor = U.buildOptionEditor(form, {
       presets: [["yesno", "Yes / No"], ["abcd", "A / B / C / D"]],
       onPreset: name => { this.presetInput.value = name; ed.setRows(PRESETS[name].labels.map(s => t(s))); this.rows[0]?.focus(); },
       onInput: () => { this.presetInput.value = "custom"; }, onSync: () => { this.rows = ed.rows.map(e => e.input); },
     });
     this.optionsInput = { get value() { return ed.rows.map(e => e.input.value).join("\n"); }, set value(text) { ed.setRows(String(text).split(/\r?\n/)); } };
-    if (d.options?.length) { this.presetInput.value = "custom"; ed.setRows(d.options.map(String)); } else ed.setRows(PRESETS.yesno.labels.map(s => t(s)));
+    ed.setRows(f.options);
     const adv = this.advanced = advancedSection(form, "More settings");
-    adv.open = !!d.expand;
+    adv.open = this.expand;
     this.summaryEl = el(adv.querySelector(".orbit-ui-section-header") || adv, "span", "od-sum od-sub od-trim", "");
     const summarize = () => this.summarize(), grid = el(adv, "div", "orbit-ui-form-grid");
     const rules = U.buildRuleFields(grid, {
-      app: this.app, mode: d.mode, closesAt: d.closesAt, deadlineHelp: "Optional. Reopening never extends it.",
-      quorum: d.quorum, eligible: d.eligible || [], onChange: summarize, onMode: () => ed.sync(this.modeInput.value === "multiple"),
+      app: this.app, mode: f.mode, deadlineHelp: "Optional. Reopening never extends it.", eligible: f.eligible,
+      onChange: summarize, onMode: () => ed.sync(this.modeInput.value === "multiple"),
     });
+    Object.assign(rules.deadlineInput, { value: f.closesAt.date });
+    Object.assign(rules.timeInput, { value: f.closesAt.time, disabled: !f.closesAt.date });
+    Object.assign(rules.quorumInput, { value: f.quorum });
     Object.assign(this, { modeInput: rules.modeInput, deadlineInput: rules.deadlineInput, deadlineTime: rules.timeInput, quorumInput: rules.quorumInput, voterState: rules.state });
-    this.priorityInput = selectField(grid, "Priority", V.PRIORITY_ORDER.map(p => [p, V.PRIORITY_LABELS[p]]), d.priority || "none", { data: { field: "priority" }, on: { change: summarize } });
-    this.taskInput = { value: d.taskId || "" };
+    this.priorityInput = selectField(grid, "Priority", V.PRIORITY_ORDER.map(p => [p, V.PRIORITY_LABELS[p]]), f.priority, { data: { field: "priority" }, on: { change: summarize } });
+    this.taskInput = { value: f.taskId };
     const taskBox = this.taskBox = fieldBlock(grid, "Linked task", w => el(w, "div", "orbit-decisions-task-picker od-flex", undefined, { data: { field: "task" } }), "Linking does not change the task.");
     const renderTask = () => U.taskChooser(this.app, taskBox, { taskId: this.taskInput.value, choose: id => { this.taskInput.value = id; renderTask(); summarize(); } });
     renderTask();
-    this.permissionInput = selectField(grid, "Permission", Object.entries(V.PERMISSION_LABELS), d.permission || "team", { data: { field: "permission" }, on: { change: summarize } });
-    this.otherInput = U.otherCheckbox(adv, d.allowOther !== false, () => { ed.sync(this.modeInput.value === "multiple"); summarize(); });
+    this.permissionInput = selectField(grid, "Permission", Object.entries(V.PERMISSION_LABELS), f.permission, { data: { field: "permission" }, on: { change: summarize } });
+    this.otherInput = U.otherCheckbox(adv, f.allowOther, () => { ed.sync(this.modeInput.value === "multiple"); summarize(); });
     (this.editorOwner = new Component()).load();
     this.rationaleInput = fieldBlock(adv, "Context", w => U.mountMarkdownEditor(this.app, this.editorOwner, w, {
       field: "context", placeholder: "Why this decision, and what each option means",
       sourcePath: () => this.source?.path || "", onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close(),
     }), "Optional. Background that helps people vote; Markdown is supported.");
-    this.rationaleInput.value = d.context || "";
+    this.rationaleInput.value = f.rationale;
     const showCtx = () => { if (adv.open) this.rationaleInput.materialize(); };
     adv.addEventListener("toggle", showCtx);
     showCtx();
@@ -328,25 +365,35 @@ class CreateDecisionModal extends Modal {
     kb(foot, "Cancel", () => { this.discarded = true; this.close(); }, "q");
     this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
-    this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
     this.summarize();
-    this.shown = d.typed ? "" : V.stable(this.typed());
+    this.setBusy(this.busy);
     this.titleInput.focus();
   }
 
-  typed() {
-    let closesAt = "";
-    try { closesAt = V.deadlineIso(this.deadlineInput.value, this.deadlineTime.value); } catch {}
-    return {
-      title: this.titleInput.value, options: this.rows.map(row => row.value), mode: this.modeInput.value, allowOther: this.otherInput.checked,
-      eligible: [...this.eligible], quorum: Number(this.quorumInput.value), closesAt, priority: this.priorityInput.value,
-      permission: this.permissionInput.value, taskId: this.taskInput.value, context: this.rationaleInput.value,
-    };
+  readForm() {
+    if (!this.form) return;
+    const val = name => this[name].value;
+    this.expand = this.advanced.open;
+    Object.assign(this.draft.creation.typed, {
+      title: val("titleInput"), options: this.rows.map(row => ({ id: "", label: row.value })), mode: val("modeInput"), allowOther: this.otherInput.checked,
+      eligible: [...this.eligible], quorum: val("quorumInput"), closesAt: { date: val("deadlineInput"), time: val("deadlineTime") }, rationale: val("rationaleInput"),
+      priority: val("priorityInput"), permission: val("permissionInput"), taskId: val("taskInput"), preset: val("presetInput"),
+    });
   }
 
-  offerDraft() {
-    const { plugin, source, actor, unsent } = this;
-    if (unsent && !this.createdId) plugin.offerDraft?.(this.contentEl, [actor], () => new CreateDecisionModal(plugin, source, actor, { ...this.defaults, ...unsent }).open());
+  typed() { this.readForm(); return { ...this.draft.creation.typed }; }
+  get unsaved() { this.readForm(); return !this.createdId && !this.discarded && !!this.draft?.unsaved; }
+
+  setBusy(busy) {
+    this.busy = !!busy;
+    for (const part of this.form?.children || []) if (!part.contains(this.openButton)) part.toggleAttribute("inert", this.busy);
+  }
+
+  leave() {
+    const { plugin, source, actor, defaults, done, draft, expand } = this;
+    if (!this.unsaved || !plugin.offerDraft) { this.finish(null); return; }
+    this.done = null;
+    plugin.offerDraft(this.contentEl, [actor], () => new CreateDecisionModal(plugin, source, actor, { ...defaults, expand }, done, draft).open(), () => done?.(null));
   }
 
   get eligible() { return this.voterState ? this.voterState.eligible : (this._eligible ||= []); }
@@ -383,7 +430,7 @@ class CreateDecisionModal extends Modal {
   }
 
   submit(open) {
-    if (this.busy || this.createdId) return;
+    if (this.busy || this.createdId || !this.form) return;
     this.openNow = open;
     void this.plugin.guard(() => busy(open ? this.openButton : this.createButton, () => this.create(), {
       onSlow: () => report(this.feedback, t("Still saving…"), "info"),
@@ -392,8 +439,8 @@ class CreateDecisionModal extends Modal {
 
   async create() {
     if (this.busy || this.createdId) return;
-    const def = this.definition();
-    this.busy = true;
+    const def = this.definition(), focused = this.form?.ownerDocument?.activeElement;
+    this.setBusy(true);
     try {
       const api = P.requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
@@ -414,12 +461,14 @@ class CreateDecisionModal extends Modal {
         else { const p = B.insertBlock(this.source, id); this.close(); if (this.source.replace) this.plugin.offerStartUndo?.(id, p); }
       } catch (err) { this.showCreatedReference(id, err); }
     } finally {
-      this.busy = false;
-      if (!this.opened) { this.finish(null); this.offerDraft(); }
+      this.setBusy(false);
+      if (!this.opened) this.leave();
+      else if (focused && this.form?.contains(focused)) focused.focus?.();
     }
   }
 
   showCreatedReference(id, error) {
+    this.form = null;
     this.contentEl.replaceChildren();
     openHero(this, ["orbit-decisions-create-modal"], "Decision created");
     U.banner(this.contentEl, {
@@ -442,11 +491,12 @@ class CreateDecisionModal extends Modal {
 
   onClose() {
     const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
-    const typed = this.typed();
-    this.unsent = !this.discarded && V.stable(typed) !== this.shown ? { ...typed, expand: this.advanced.open, typed: true } : null;
+    this.readForm();
     this.opened = false;
+    this.form = null;
+    if (this.identityRef) this.app.workspace.offref?.(this.identityRef);
     closeModal(this);
-    if (!this.busy) { this.finish(null); this.offerDraft(); }
+    if (!this.busy) this.leave();
     try { restore?.focus?.(); } catch {}
   }
 }
@@ -458,8 +508,8 @@ class CreatedModal extends Modal {
 }
 
 class QuickVote {
-  constructor(app, { title = "", options = [], closesAt = "", replace = false, anchor = () => null, onSubmit, onMore, onCancel, owner = null } = {}) {
-    Object.assign(this, { app, initial: { title, options: [...options], closesAt }, replace, anchor, onSubmit, onMore, onCancel, owner, saving: false, isClosed: false });
+  constructor(app, { title = "", options = [], closesAt = "", replace = false, anchor = () => null, onSubmit, onMore, onCancel, onLeave, owner = null, actor = "" } = {}) {
+    Object.assign(this, { app, initial: { title, options: [...options], closesAt }, replace, anchor, onSubmit, onMore, onCancel, onLeave, owner, actor, saving: false, settled: false, isClosed: false });
   }
 
   open() {
@@ -474,7 +524,11 @@ class QuickVote {
       reference: () => this.placeMarker(), initialFocus: () => this.firstFocus(), owner: this.owner,
       app: keys ? Object.create(this.app, { scope: { value: keys } }) : this.app, onClose: r => this.closed(r),
     });
-    if (!this.isClosed) { this.onPointer = e => this.pressOutside(e); win.addEventListener("pointerdown", this.onPointer, true); }
+    if (!this.isClosed) {
+      this.onPointer = e => this.pressOutside(e);
+      win.addEventListener("pointerdown", this.onPointer, true);
+      this.identityRef = this.app.workspace?.on?.("orbit-identity:changed", () => { const account = P.provider(this.app)?.getActor(); if (account && account !== this.actor) this.close(); });
+    }
     return this;
   }
 
@@ -560,11 +614,12 @@ class QuickVote {
     this.say("");
     try {
       await busy(this.startButton, () => this.onSubmit(v), { onSlow: () => { if (!this.isClosed) this.say(t("Still saving…"), "info"); } });
+      this.settled = true;
       this.close();
     } catch (e) {
       this.owner?.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
       const msg = P.errorMessage(e);
-      if (this.isClosed) U.showToast({ text: msg, tone: "error", owner: this.owner }, this.doc);
+      if (this.isClosed) { U.showToast({ text: msg, tone: "error", owner: this.owner }, this.doc); this.onLeave?.(v); }
       else this.say(msg);
     } finally {
       this.saving = false;
@@ -572,7 +627,7 @@ class QuickVote {
     }
   }
 
-  more() { if (!this.saving && !this.isClosed) { const v = this.values(); this.close(); this.onMore?.(v); } }
+  more() { if (!this.saving && !this.isClosed) { const v = this.values(); this.settled = true; this.close(); this.onMore?.(v); } }
   close(r = "close") { if (!this.isClosed) { if (this.overlay) this.overlay.close(r); else this.closed(r); } }
 
   closed(reason) {
@@ -580,8 +635,10 @@ class QuickVote {
     this.isClosed = true;
     if (currentQuick === this) currentQuick = null;
     if (this.onPointer) this.win?.removeEventListener("pointerdown", this.onPointer, true);
+    if (this.identityRef) this.app.workspace.offref?.(this.identityRef);
     this.marker?.remove();
     if (reason === "escape") this.onCancel?.();
+    if (!this.saving && !this.settled && !this.pristine()) this.onLeave?.(this.values());
   }
 }
 
