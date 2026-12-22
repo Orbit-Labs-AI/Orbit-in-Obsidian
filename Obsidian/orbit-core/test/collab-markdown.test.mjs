@@ -313,6 +313,18 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.match(patchedPrefix, /^> \[!note\]\+ Edited/);
   });
 
+  it("a callout that holds only its title keeps the ID on the line below it, and that line stays part of its recorded text", () => {
+    const scan = text => md.scanMarkdown("Notes/callout.md", text, null, members);
+    for (const tail of ["", "\n", "\n\nNext\n", "\n>\n\nNext\n", "\n> <!-- remark -->\nNext\n", "\n\n\n> [!tip] Another\n"]) for (const eol of ["\n", "\r\n"]) {
+      const raw = `> [!question] Ready? @bob${tail}`.replaceAll("\n", eol), [mention] = scan(raw);
+      const pinned = md.patchBlock(raw, mention, {}, false, members), [again] = scan(pinned);
+      assert.equal(again.source.stable, true, JSON.stringify(pinned));
+      assert.ok(again.source.text.endsWith(`<!-- orbit-container-id:${mention.id} -->`), JSON.stringify(again.source.text));
+      assert.equal(md.patchBlock(pinned, again, {}, false, members), pinned);
+      assert.equal(scan(pinned.replace("Ready?", "Ready on Friday?"))[0].id, mention.id);
+    }
+  });
+
   it("an empty checkbox keeps its own ID and an empty name when it is checked, and the item inside it stays another task", () => {
     const raw = "- [ ] \n  - [ ] Deliver @alice\n", [parent, child] = md.scanMarkdown("Notes/empty.md", raw, null, members), next = md.patchBlock(raw, parent, { status: "done" }, false, members);
     assert.equal(next, `- [x] ^orbit-${parent.id}\n  - [ ] Deliver @alice\n`);

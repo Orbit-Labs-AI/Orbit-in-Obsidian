@@ -425,6 +425,29 @@ function recordFromAnotherDevice(f, taskId) {
   return { id, path };
 }
 
+for (const where of ["on the Board", "in the note"]) test(`a task ticked in its note, reopened ${where} and ticked in the note again keeps every step in its history, and its next reopening counts`, async t => {
+  const NOTE = "Notes/Test.md", f = workspaceFixture({ [NOTE]: "- [ ] Test @alice ^orbit-472ba644-c1ef-4c67-a284-eb1e0718818d\n" }), { service } = f;
+  t.after(() => service.dispose());
+  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
+  await settled();
+  const { id } = service.list()[0];
+  const inNote = async (from, to) => { f.put(NOTE, f.files.get(NOTE).replace(from, to)); await settled(); };
+  const reopen = async () => {
+    if (where === "in the note") return inNote("- [x]", "- [ ]");
+    const task = service.get(id);
+    await service.updateTask(id, { status: "todo" }, { expectedHash: task.source.hash, expectedHeads: task.heads });
+    return settled();
+  };
+  await inNote("- [ ]", "- [x]");
+  await reopen();
+  await inNote("- [ ]", "- [x]");
+  const steps = (await service.history(id)).reverse().map(record => record.after?.[0]?.values?.status || record.patch?.status).filter(Boolean);
+  assert.deepEqual(steps, ["done", "todo", "done"]);
+  const again = Date.now();
+  await reopen();
+  assert.ok(taskStartsOf(service.get(id), "alice", await service.history(id)).reopened >= again);
+});
+
 test("a history query right after a pull lists the records that the pull brought, before Obsidian reports the files", async () => {
   const { f, taskId, listed } = await listedTaskHistory();
   assert.equal(listed.length, 2);
@@ -504,9 +527,9 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   const two = await f.service.createTask({ title: "Task two" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  let latestAsked = 0;
-  const latest = f.service.historyStore.latest.bind(f.service.historyStore);
-  f.service.historyStore.latest = (...args) => { latestAsked++; return latest(...args); };
+  let asked = 0;
+  const repeated = f.service.historyStore.repeated.bind(f.service.historyStore);
+  f.service.historyStore.repeated = (...args) => { asked++; return repeated(...args); };
   const held = deferred();
   void f.service.historyStore.locked(() => held.promise);
   const flush = f.service.flushHistory();
@@ -517,7 +540,7 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   ]);
   assert.equal(outcome, "updated");
   assert.ok(f.changes().length > events, "the edit was announced while the history lock was held");
-  assert.equal(latestAsked, 1, "the flush was waiting for the history lock");
+  assert.equal(asked, 1, "the flush was waiting for the history lock");
   held.resolve();
   await flush;
 });

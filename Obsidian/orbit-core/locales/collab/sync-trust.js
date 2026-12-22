@@ -16,5 +16,6 @@ module.exports = {
   "{path} has no version from the maintainers; Orbit Sync checks plugin files without it.": "{path} 没有维护者的版本；Orbit Sync 校验插件文件时不使用它。",
   "This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.": "浅克隆缺少核对 {path} 所需的历史，设置未变。请运行 git fetch --unshallow 后重启 Obsidian。",
   "{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.": "{path} 没有维护者的版本；在维护者提交它之前，团队设置不会应用。",
+  "this device cannot confirm yet who wrote it": "这台设备暂时无法确认它由谁写入",
   "{plugins} could not be verified and stay off on this device until they can.": "{plugins} 无法验证，在能验证之前在本设备上保持关闭。",
 };

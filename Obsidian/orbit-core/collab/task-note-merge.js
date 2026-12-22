@@ -1,9 +1,8 @@
 "use strict";
 
 const { STATUSES, ARRAY_FIELDS, sameTaskBlock, retitled } = require("./task-note-format");
-const { CLASH, same, pick, parentOf, readNote, partsOf, commentLines, joined, writeBlock } = require("./task-block");
+const { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, partsOf, commentLines, joined, writeBlock, withTask } = require("./task-block");
 
-const MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/;
 const LIST_MAX = 100, LINKS_MAX = 20;
 const FIRST_FIELDS = new Set(["createdAt", "createdBy", "owner"]);
 
@@ -65,7 +64,7 @@ const wholeBlock = (base, ours, theirs) => ({
 const keepWhole = (base, ours, theirs) => ({ text: ours, conflicts: [{ from: 0, to: ours.length, base, ours, theirs }] });
 const leavesOpen = (task, versions) => Boolean(task.unfinishedFence) && !versions.some(version => version?.unfinishedFence && version.description === task.description);
 
-function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set() }) {
+function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set(), away = null }) {
   const [x, y, z] = [base, ours, theirs].map(task => task && partsOf(task));
   if (!y || !z || (base && !x)) return wholeBlock(base, ours, theirs);
   const state = stateOf(base, ours, theirs), { data, disputed } = dataOf(base, ours, theirs, state, pinned);
@@ -79,7 +78,7 @@ function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set() }
   const comments = pick(x?.comments || "", y.comments, z.comments), typed = [x, y, z].map(parts => commentLines(parts?.comments || ""));
   const remarks = () => (y.typed && z.typed ? joined([{ text: typed[1][0] }, words("comments", ...typed.map(part => part[1])), { text: typed[1][2] }]) : { text: (z.typed ? z : y).comments });
   const task = writeBlock({
-    data, disputed, state, path, sides: [{ task: ours, parts: y, base: x && { parts: x } }, { task: theirs, parts: z }],
+    data, disputed, state, path, sides: [{ task: ours, parts: y, base: x && { parts: x } }, { task: theirs, parts: z }].filter(side => side.task !== away),
     shown: words("line", shown(base, x), shown(ours, y), shown(theirs, z), "frontmatter"),
     parts: {
       words: y.words.map((text, index) => words("beside", x?.words[index], text, z.words[index])), content: words("description", x?.content, y.content, z.content),
@@ -95,7 +94,7 @@ function mergeTask(base, ours, theirs, options) {
     const only = ours || theirs;
     return base && sameTaskBlock(only, base) ? null : { ...only, conflicts: [] };
   }
-  const pinned = options.pinned?.size;
+  const pinned = options.pinned?.size || options.away;
   if (!pinned && (ours.text === theirs.text || (base && theirs.text === base.text))) {
     return { ...ours, section: base && ours.section === base.section ? theirs.section : ours.section, conflicts: [] };
   }
@@ -215,6 +214,14 @@ function joinNotes(baseRaw, oursRaw, theirsRaw, [ours, theirs], { path = "", mer
   return check?.tasks.length === results.size && check.tasks.every(sound) ? out : null;
 }
 
+function mergeIntoNote(raw, { base = null, other, keeps }, options) {
+  const { id } = other.data, here = taskIn(raw, id), result = mergeTask(base, ...(keeps === "here" ? [here, other] : [other, here]), { ...options, away: other });
+  const text = withTask(raw, here, result), { start } = taskIn(text, id);
+  return { text, conflicts: result.conflicts.map(entry => ({ ...entry, from: entry.from + start, to: entry.to + start })) };
+}
+
+const aroundTasks = raw => { const note = readNote(raw); return note && frameOf(raw, note).text; };
+
 function mergeTaskNotes(base, ours, theirs, options) {
   const notes = [ours, theirs].map(readNote);
   if (!notes.every(Boolean)) return null;
@@ -223,4 +230,4 @@ function mergeTaskNotes(base, ours, theirs, options) {
   return { text, conflicts: conflicts.map(entry => ([entry.base, entry.ours, entry.theirs].some(part => MANAGED.test(part)) ? { ...entry, kind: "frontmatter" } : entry)) };
 }
 
-module.exports = { mergeTaskNotes, readableTaskNote, writableTaskNote };
+module.exports = { mergeTaskNotes, mergeIntoNote, aroundTasks, readableTaskNote, writableTaskNote };

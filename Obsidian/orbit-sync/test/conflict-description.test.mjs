@@ -41,6 +41,13 @@ describe("one description of a conflict, from which the card is drawn", () => {
     for (const told of stamps) assert.match(told.note, /read the same|cannot be shown/);
   });
 
+  it("a side that holds nothing but marks of Orbit is neither called removed nor offered", () => {
+    const mark = "<!-- orbit-content:begin -->\n", told = (mine, other) => describeConflict(record({ kind: "frontmatter", ours: mine, quote: mine, theirs: other }));
+    assert.deepEqual([...sides(told(mark, "Words.\n")), told(mark, "Words.\n").choices], ["(cannot be shown here)", "Words.", ["keep", "theirs"]]);
+    assert.deepEqual([...sides(told("Words.\n", mark)), told("Words.\n", mark).choices], [null, null, ["keep"]]);
+    assert.deepEqual(sides(told(`${mark}Words.\n`, "")), ["Words.", ""]);
+  });
+
   it("the heading of a section and the words around the tasks are told without their marks", () => {
     const base = note([1]), renamed = words => base.replace("## 待处理 <!--", `## ${words} <!--`);
     const [told] = recordsOf(mergeFile({ path: PATH, base: Buffer.from(base), ours: Buffer.from(renamed("今天")), theirs: Buffer.from(change(renamed("本周"), 1, { due: "2026-12-31" })), theirsLogin: "alice" }).conflicts).map(entry => describeConflict(entry));
@@ -48,8 +55,17 @@ describe("one description of a conflict, from which the card is drawn", () => {
   });
 
   it("the lines beside a passage are words that somebody wrote, never a mark of Orbit", () => {
-    const told = describeConflict(record({ quote: "Mine.\n", theirs: "Theirs.\n", prefix: "# Plan\n\n<!-- orbit-content:begin -->\n", suffix: "<!-- orbit-content:end -->\n- next\n" }));
-    assert.deepEqual([...sides(told, ["before", "after"]), told.about, told.effect], ["Plan", "next", "", ""]);
+    const plain = describeConflict(record({ quote: "Mine.\n", theirs: "Theirs.\n", prefix: "# Plan\n\n", suffix: "\n- next\n" }));
+    assert.deepEqual([...sides(plain, ["before", "after"]), plain.about, plain.effect], ["Plan", "next", "", ""]);
+    const base = tasks.updatePersonalTask(note([2], [1]), id(1), { description: "First.\n\nMiddle.\n\nLast." }, { path: PATH }), around = (mine, other) => {
+      const { conflicts } = mergeFile({ path: PATH, base: Buffer.from(base), ours: Buffer.from(mine(base)), theirs: Buffer.from(other(base)), theirsLogin: "alice" });
+      return recordsOf(conflicts).map(entry => sides(describeConflict(entry), ["before", "after"]));
+    };
+    const words = text => raw => change(raw, 1, { description: text }), beside = text => raw => raw.replace(`^orbit-${id(1)}\n`, `^orbit-${id(1)}\n${text}\n`);
+    assert.deepEqual(around(words("First by bob.\n\nMiddle.\n\nLast."), words("First by alice.\n\nMiddle.\n\nLast.")), [["", "Middle."]]);
+    assert.deepEqual(around(words("First.\n\nMiddle.\n\nLast by bob."), words("First.\n\nMiddle.\n\nLast by alice.")), [["Middle.", ""]]);
+    const [told] = recordsOf(mergeFile({ path: PATH, base: Buffer.from(beside("Ask.")(base)), ours: Buffer.from(beside("Ask Lin.")(base)), theirs: Buffer.from(beside("Ask Wang.")(base)), theirsLogin: "alice" }).conflicts).map(entry => describeConflict(entry));
+    assert.deepEqual([told.about, ...sides(told, ["before", "after"])], ["Task · Task 1 · Text beside the task", "", ""]);
   });
 
   it("a version that is too long for the record is never called removed, whichever side it is", () => {

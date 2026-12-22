@@ -92,19 +92,6 @@ test("plain safe-vault Markdown is indexed automatically without task syntax or 
   await assert.rejects(f.comments.capture({ path: "Notes/a.md", expectedHash: md.digest("plain prose") }), /Save and reindex/);
 });
 
-test("a mention in a quote, also in a callout that holds only its title, takes comments under one ID that is written once", async t => {
-  for (const quote of ["> [!question] @bob ready by Friday?", "> [!question] @bob ready by Friday?\n> Details below.", "> @bob ready by Friday?", "> [!question] @bob ready?\n> | a | b |\n> | --- | --- |\n> | x | y |"]) {
-    const f = fixture({ "Notes/a.md": "# Meeting\n\n" + quote + "\n\nNext\n" });
-    t.after(() => f.comments.dispose());
-    await f.workspace.scan();
-    const topic = f.workspace.list().find(record => record.nativeKind === "mention");
-    for (const text of ["On Thursday.", "Thanks."]) await f.comments.add({ topicKind: "task", topicId: topic.id, text, ...f.comments.revision("task", topic.id) });
-    assert.deepEqual(f.journal.list("comment").map(comment => comment.values.taskId), [topic.id, topic.id]);
-    assert.equal(f.files.get("Notes/a.md").split("orbit-container-id").length, 2, f.files.get("Notes/a.md"));
-    assert.equal(f.workspace.get(topic.id).source.stable, true);
-  }
-});
-
 test("root and nested replies use the one journal; topic/parent are immutable and writes never touch source", async () => {
   const f = fixture(), original = f.files.get("Notes/a.md"); const first = await root(f);
   f.as("bob");
@@ -315,6 +302,22 @@ test("native mention service writes require topic/source revisions and deliberat
   await assert.rejects(f.comments.edit(first.id, { text: "Stale" }, revisions), /changed/);
   assert.equal(f.journal.get("comment", first.id).values.text, "Review note"); f.comments.dispose();
 });
+
+for (const [where, quote] of [["a callout that holds only its title", "> [!question] @bob 周五前能定稿吗？"], ["a callout with a body", "> [!question] @bob 周五前能定稿吗？\n> 细节在附件。"], ["a quote", "> @bob 周五前能定稿吗？"], ["a callout that begins with a table", "> [!question] @bob 周五前能定稿吗？\n> | 事项 | 时间 |\n> | --- | --- |\n> | 定稿 | 周五 |"]]) {
+  test("a member can comment more than once on a mention in " + where + ", and the note gets one ID", async t => {
+    const f = fixture({ "Notes/周会.md": "# 周会\n\n" + quote + "\n\n下一段。\n" });
+    t.after(() => f.comments.dispose());
+    await f.workspace.scan();
+    const topic = f.workspace.list().find(record => record.nativeKind === "mention");
+    for (const text of ["周四给你。", "收到。"]) {
+      const comment = await f.comments.add({ topicKind: "task", topicId: topic.id, text, ...f.comments.revision("task", topic.id) });
+      assert.equal(comment.values.taskId, topic.id);
+    }
+    assert.equal(f.journal.list("comment").length, 2);
+    assert.equal(f.files.get("Notes/周会.md").split("orbit-container-id").length, 2);
+    assert.equal(f.workspace.get(topic.id).source.stable, true);
+  });
+}
 
 test("actor-owned reactions toggle like/dislike/neutral without changing another author's comment", async () => {
   const f = fixture(), first = await root(f), original = structuredClone(first);

@@ -4,10 +4,12 @@ import { createRequire } from "node:module";
 import { forAll } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
-const { HistoryStore, entryOf, PACK_ROOT } = require("./load.cjs").createSandbox({}).require(require.resolve("../history-store.js"));
+const { HistoryStore, changeIn, entryOf, PACK_ROOT } = require("./load.cjs").createSandbox({}).require(require.resolve("../history-store.js"));
 const { recordAt } = require("../../orbit-core/collab/store-layout.js");
 
-const ITEMS = ["one", "two", "three"], OBSERVERS = ["alice", "bob"];
+const ITEMS = ["one", "two", "three"], OBSERVERS = ["alice", "bob"], STATUSES = ["todo", "doing", "done"];
+const sideOf = (id, status) => [{ id, values: { status } }];
+const changesOf = (from, to) => new Map(ITEMS.map(id => [id, changeIn({ before: sideOf(id, from), after: sideOf(id, to) }, id)]));
 const failure = code => Object.assign(new Error(code), { code });
 const line = value => `${JSON.stringify(value)}\n`;
 
@@ -33,7 +35,7 @@ function pulledVault(random) {
     },
   };
   vault.record = (observedBy, write = put) => {
-    const side = () => [{ id: item, values: { status: random.pick(["todo", "doing", "done"]) } }], item = random.pick(ITEMS), id = random.uuid();
+    const side = () => sideOf(item, random.pick(STATUSES)), item = random.pick(ITEMS), id = random.uuid();
     const record = { schema: 1, id, observedBy, at: new Date(Date.UTC(2026, 9, 1) + ++clock * 1000).toISOString(), action: "source-observation", actor: null, before: side(), after: side(), note: "" };
     const path = recordAt("history", id, record.at);
     write(path, line(record));
@@ -56,7 +58,7 @@ function pulledVault(random) {
 async function answers(store) {
   const queries = [];
   for (const id of ["", ...ITEMS]) queries.push((await store.query(id, 500)).map(record => record.id));
-  for (const observer of OBSERVERS) queries.push([...await store.latest(ITEMS, observer)].map(([id, record]) => `${id} ${record.id}`).sort());
+  for (const observer of OBSERVERS) for (const from of STATUSES) for (const to of STATUSES) queries.push([...await store.repeated(changesOf(from, to), observer)]);
   return [...queries, [...await store.touched(ITEMS)].map(String).sort()];
 }
 
@@ -69,7 +71,7 @@ test("after pulls that cut, fail and complete files while the history is being r
     for (let index = 0; index < 12; index++) vault.record(random.pick(OBSERVERS));
     for (let round = 0; round < 10; round++) {
       Object.assign(vault, { faults: random.pick([0, 0.1, 0.4]), meanwhile: vault.pull });
-      const asked = Array.from({ length: random.int(1, 4) }, () => random.pick([() => store.query(random.pick(["", ...ITEMS])), () => store.latest(ITEMS, "alice"), () => store.touched(ITEMS)])());
+      const asked = Array.from({ length: random.int(1, 4) }, () => random.pick([() => store.query(random.pick(["", ...ITEMS])), () => store.repeated(changesOf("todo", "done"), "alice"), () => store.touched(ITEMS)])());
       if (random.bool()) { const path = vault.record("alice"); store.added(path, vault.loose.get(path)); }
       for (const { status, reason } of await Promise.allSettled(asked)) if (status === "rejected") assert.match(reason.code, /^E(?:BUSY|ACCES|IO)$/);
       Object.assign(vault, { faults: 0, meanwhile: null });

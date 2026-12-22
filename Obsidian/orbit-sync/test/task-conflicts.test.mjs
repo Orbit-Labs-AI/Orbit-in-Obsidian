@@ -196,7 +196,7 @@ describe("what a card shows on each side is what the choice leaves in the note",
   it("a whole task that cannot be merged part by part: both versions are there to read, and taking one leaves all of it", async t => {
     const torn = base.replace("<!-- orbit-content:begin -->\n", "").replace("<!-- orbit-content:end -->\n", ""), theirs = both(inLine(1, "Task 1，周五前"), edit(1, { due: "2026-12-31", status: "done" }));
     const card = await open(t, { base: torn, ours: inLine(1, "Task 1，等小林"), theirs, actor: "alice" }), shown = told(card.record);
-    assert.deepEqual([shown.about, shown.kept, shown.other], ["Task · Task 1 · Whole task", "- [ ] Task 1，等小林\nDue date: None\nStatus: todo\nNote beside it.\nIntro.\n\nEnd.", "- [x] Task 1，周五前\nDue date: 2026-12-31\nStatus: done\nNote beside it.\nIntro.\n\nEnd."]);
+    assert.deepEqual([shown.about, shown.kept, shown.other], ["Task · Task 1 · Whole task", "☐ Task 1，等小林\nDue date: None\nStatus: todo\nNote beside it.\nIntro.\n\nEnd.", "☑ Task 1，周五前\nDue date: 2026-12-31\nStatus: done\nNote beside it.\nIntro.\n\nEnd."]);
     await card.choose("theirs");
     assert.equal(told({ ...card.record, quote: card.task(1).text, ours: card.task(1).text, theirs: card.record.ours }).kept, shown.other);
   });
@@ -205,5 +205,36 @@ describe("what a card shows on each side is what the choice leaves in the note",
     const card = await open(t, { base, ours: edit(1, { parentId: id(2) }), theirs: edit(1, { parentId: id(8) }), actor: "alice" }), { kept, other, choices, note: reason } = told(card.record);
     assert.deepEqual([kept, other, choices], [null, null, ["keep"]]);
     assert.match(reason, /cannot be shown here/);
+  });
+});
+
+describe("several conflicts about one task", () => {
+  const written = (title, due, person) => both(edit(1, { title, due, description: `Goal by ${person}.\n\nSteps.` }), inLine(1, `${title}, ask ${person}`));
+  const { content, conflicts } = (base => mergeFile({ path: PATH, base: Buffer.from(base), ours: Buffer.from(written("Mine", "2026-12-30", "Lin")(base)), theirs: Buffer.from(written("Theirs", "2026-12-31", "Wang")(base)), theirsLogin: "alice" }))(note(task(1, { description: "Goal.\n\nSteps." }), task(2)));
+  const records = conflicts.map((entry, index) => ({ schema: 1, id: id(index + 90), path: PATH, at: 1, oursLogin: "bob", theirsLogin: "alice", ...entry }));
+  const orders = [records, records.toReversed()].flatMap(list => list.map((record, at) => [...list.slice(at), ...list.slice(0, at)]));
+  const stateOf = raw => { const { data, shown, description } = tasks.parsePersonalTasks(raw).tasks.find(item => item.data.id === id(1)); return [data.title, shown, data.due, description]; };
+
+  async function settled(t, order) {
+    const host = createObsidian({ files: { [PATH]: String(content), ...Object.fromEntries(records.map(record => [`${FOLDER}/${record.id}.json`, JSON.stringify(record)])) } });
+    t.after(() => host.dispose());
+    await host.vault.load();
+    host.app.plugins = { plugins: {}, enabledPlugins: new Set() };
+    const { ConflictStore } = host.sandbox().source("orbit-sync/src/conflicts.js"), store = new ConflictStore({ app: host.app, engine: { changedSince: async () => false }, selfLogin: () => "bob", conflictFolder: () => FOLDER, conflictFolders: () => [FOLDER] });
+    await store.load();
+    for (const record of order) await store.resolve(record.id, "theirs");
+    assert.equal(store.list().length, records.length - order.length);
+    return host.disk.text(PATH);
+  }
+
+  it("can be settled in any order, or half on each of two devices, and leave every chosen version in the note", async t => {
+    const chosen = ["Theirs", "Theirs, ask Wang", "2026-12-31", "Goal by Wang.\n\nSteps."];
+    assert.deepEqual([records.length, stateOf(String(content))], [4, ["Mine", "Mine, ask Lin", "2026-12-30", "Goal by Lin.\n\nSteps."]]);
+    for (const order of orders) {
+      assert.deepEqual(stateOf(await settled(t, order)), chosen);
+      const [here, there] = await Promise.all([order.slice(0, 2), order.slice(2)].map(half => settled(t, half)));
+      const joined = mergeFile({ path: PATH, base: content, ours: Buffer.from(here), theirs: Buffer.from(there), theirsLogin: "alice" });
+      assert.deepEqual([joined.conflicts, stateOf(String(joined.content))], [[], chosen]);
+    }
   });
 });

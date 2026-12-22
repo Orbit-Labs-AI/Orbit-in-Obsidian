@@ -5,7 +5,7 @@ const {
 } = require("./task-note-format");
 
 const REGION = "<!-- orbit-tasks:", DATA_START = "<!-- orbit-task:{", CONTENT_BEGIN = "<!-- orbit-content:begin -->", COMMENTS_END = "<!-- orbit-comments:end ";
-const BLOCK_MAX_BYTES = 65536;
+const MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/, BLOCK_MAX_BYTES = 65536;
 const LINE_FIELDS = ["parentId", "assignees", "priority", "due", "links", "sourceId", "sourceBlock", "sourceHeading", "note"];
 const PARENT_PART = new RegExp(`^${LABEL.parent}：(?:\\[(?:\\\\.|[^\\]\\\\])*\\]\\((?:<[^>\\n]*>|[^)\\s]*)\\)|.*?)(?= · | ${META})`);
 const CLASH = Symbol("clash");
@@ -120,9 +120,11 @@ function rewritten(raw, task, { path = "", data = task.data, shown = task.shown,
   return withTask(raw, task, writeBlock({ data, state, shown: { text: shown }, sides: [{ task, parts }], path, parts: written }));
 }
 
+const withoutTask = (raw, task) => raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end);
+
 function withTask(raw, task, { data, text, section }) {
   if (section === task.section) return raw.slice(0, task.start) + text + raw.slice(task.end);
-  return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [{ data: { ...data, status: section }, text }]);
+  return insertBlocks(withoutTask(raw, task), [{ data: { ...data, status: section }, text }]);
 }
 
-module.exports = { CLASH, same, pick, parentOf, readNote, taskIn, blockOf, partsOf, commentLines, joined, writeBlock, rewritten, withTask };
+module.exports = { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, blockOf, partsOf, commentLines, joined, writeBlock, rewritten, withTask, withoutTask };

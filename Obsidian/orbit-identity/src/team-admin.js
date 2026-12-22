@@ -213,15 +213,22 @@ async function saveTeamPatch(plugin, patch) {
   }
 }
 
-async function readSyncFileAdmins(plugin) {
-  const read = await readRuleFile(plugin.app.vault.adapter, syncFileOf(plugin.app), text => {
+async function adminFile(plugin) {
+  const path = syncFileOf(plugin.app);
+  const read = await readRuleFile(plugin.app.vault.adapter, path, text => {
     const raw = text.length <= SYNC_BYTES ? JSON.parse(text) : null;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     if (raw.maintainers !== undefined && !Array.isArray(raw.maintainers)) return null;
     return adminLogins(raw.maintainers);
   }, { had: Boolean(plugin.adminList?.length) });
-  return read.state === "missing" ? [] : read.value;
+  if (read.state !== "unusable") return { admins: read.state === "missing" ? [] : read.value };
+  const problem = read.text === null
+    ? t("Orbit can’t read the maintainer list in {path}; your notes are unchanged and Orbit will retry.", { path })
+    : t("The maintainer list in {path} is invalid; your notes are unchanged and Orbit will retry.", { path });
+  return { admins: null, problem: new Error(problem) };
 }
+
+const readSyncFileAdmins = async plugin => (await adminFile(plugin)).admins;
 
 function verifiedAdmins(plugin) {
   const team = teamSettings(plugin.app, "orbit-identity");
@@ -238,13 +245,15 @@ function syncFileChanged(plugin) {
 async function refreshAdminList(plugin) {
   if (plugin.disposed) return;
   const turn = nextAdminTurn(plugin);
-  let next = verifiedAdmins(plugin);
+  let next = verifiedAdmins(plugin) || plugin.syncFileAdmins, problem;
   if (!next) {
-    const listed = plugin.syncFileAdmins || await readSyncFileAdmins(plugin);
+    const read = await adminFile(plugin);
     if (plugin.disposed || turn !== plugin.adminTurn) return;
-    plugin.syncFileAdmins = listed;
-    next = verifiedAdmins(plugin) || listed;
+    plugin.syncFileAdmins = read.admins;
+    next = verifiedAdmins(plugin) || read.admins;
+    problem = read.problem;
   }
+  plugin.setIssue?.("admins", next ? null : problem);
   if (!next) { plugin.debounce("admin", ADMIN_RETRY_MS, () => void plugin.refreshAdmins()); return; }
   if (JSON.stringify(next) === JSON.stringify(plugin.adminList)) return;
   plugin.adminList = next;

@@ -232,8 +232,10 @@ function pinBlockAnchor({ lines, following, replaceLine }, record) {
 function pinQuote({ lines, replaceLine }, marker) {
   const flags = scanContainerProtection(lines), last = lines.length - 1, plain = lines.map(line => (inQuote(line) ? line.slice(quoteMarks(line).length) : ""));
   const marks = quoteMarks(lines[0]), callout = calloutHeaderOf("> " + inQuote(lines[0])), at = callout ? lines.findIndex((line, i) => i > 0 && quoteDepth(line)) : 0;
+  const takesMark = line => (!flags[line].protected || (flags[line].inComment && !flags[line].open)) && quoteDepth(lines[line]) === quoteDepth(marks)
+    && !standalone(lines[line]) && !EMPTY_BOX.test(lines[line].replace(BLOCK_ID, "")) && !isGfmTableStart(plain[line], plain[line + 1]);
   if (at < 0) replaceLine(0, [lines[0], marks + marker]);
-  else if (!flags[at].protected && !standalone(lines[at]) && !EMPTY_BOX.test(lines[at].replace(BLOCK_ID, "")) && !isGfmTableStart(plain[at], plain[at + 1]) && quoteDepth(lines[at]) === quoteDepth(marks)) lines[at] = markLine(lines[at], marker);
+  else if (takesMark(at)) lines[at] = markLine(lines[at], marker);
   else if (callout) replaceLine(0, [lines[0], marks + marker, marks.trimEnd()]);
   else if (flags[last].open) throw new Error(STILL_OPEN);
   else replaceLine(last, [lines[last], marks.trimEnd(), marks + marker]);

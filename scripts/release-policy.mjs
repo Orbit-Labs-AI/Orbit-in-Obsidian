@@ -144,7 +144,7 @@ function hasShippedChanges({ readRequired, blob, baseSha, headSha, shipped, dire
 
 // A suite plugin raises its version by one patch, with its own dated notes, exactly when the files
 // it ships change against main; a plugin that ships the same files keeps its version.
-function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, tool, approvals }) {
+function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, name, tool, approvals }) {
   return Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
     const pkgFile = `${directory}/package.json`;
     const oldPlugin = readOptional(baseSha, pkgFile);
@@ -154,7 +154,8 @@ function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headS
     if (changed && current === previous) throw new Error(`${directory} ships changed files: raise its version to the next patch`);
     if (!changed && current !== previous) throw new Error(`${directory} ships the same files: keep its version ${previous}`);
     if (current !== previous) {
-      checkVersion(path.basename(directory), previous, current, approvals);
+      const approvalKey = directory === tool.suite.host ? name : path.basename(directory);
+      checkVersion(approvalKey, previous, current, approvals);
       requireChangelogs(readRequired, headSha, files, directory, current);
     }
     const manifestFile = `${directory}/manifest.json`;
@@ -207,7 +208,7 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
   const level = checkVersion(name, before, version, approvals);
   validateManifests(readRequired, headSha, tool, version);
   requireChangelogs(readRequired, headSha, files, tool.directory, version);
-  const plugins = validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, tool, approvals });
+  const plugins = validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, name, tool, approvals });
   const suite = tool.suite ? validateSuiteManifest({ readRequired, headSha, tool, version, plugins }) : undefined;
   const expectedTag = `${name}-v${version}`;
   if (tag && tag !== expectedTag) throw new Error(`Expected tag ${expectedTag}, not ${tag}`);

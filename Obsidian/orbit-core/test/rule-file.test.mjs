@@ -87,13 +87,24 @@ describe("orbit-core storage/rule-file: the rules in force", () => {
     assert.deepEqual(kept, [TEXT, '{ "enforce": false }', null], "each version that could be used is kept once");
   });
 
-  it("after a restart the copy that this device kept is in force", async () => {
-    const seen = [];
-    const { load } = rulesOver(["{ cut", "{ cut"], { copy: { text: TEXT }, older: async () => { seen.push("history"); return null; } });
+  it("after a restart that cannot read the file the copy that this device kept is in force", async () => {
+    const asked = [];
+    const { load } = rulesOver([new Error("EIO")], { copy: { text: TEXT }, older: async () => { asked.push("history"); return null; } });
     assert.deepEqual(await load().then(read => [read.value, read.known]), [{ enforce: true }, true]);
-    assert.deepEqual(seen, []);
-    const gone = rulesOver(["{ cut"], { copy: { text: null }, older: async () => ({ enforce: true }) });
+    assert.deepEqual(asked, []);
+    const gone = rulesOver([new Error("EIO")], { copy: { text: null } });
     assert.deepEqual(await gone.load().then(read => [read.value, read.known]), [null, true], "the copy says that there were no rules");
+  });
+
+  it("a damaged file gives every device the newest version that can be used, also one that this device never read, and asks the history once", async () => {
+    let asked = 0;
+    const older = async use => { asked += 1; return use('{ "enforce": "newest" }'); };
+    const { load } = rulesOver([TEXT, "{ cut", "{ cut", "{ cut again"], { copy: { text: TEXT }, older });
+    await load();
+    for (const times of [1, 1, 2]) assert.deepEqual([(await load()).value, asked], [{ enforce: "newest" }, times]);
+    const silent = rulesOver([TEXT, "{ cut", "{ cut"], { older: async () => { asked += 1; throw new Error("git log timed out"); } });
+    await silent.load();
+    for (const times of [3, 4]) assert.deepEqual([(await silent.load()).value, asked], [{ enforce: true }, times], "a history that cannot be read is asked again");
   });
 
   it("a device without a copy, or with a damaged one, takes the newest older version that can be used", async () => {
@@ -101,8 +112,9 @@ describe("orbit-core storage/rule-file: the rules in force", () => {
       const { load } = rulesOver([new Error("EIO")], { copy, older: async use => use(TEXT) });
       assert.deepEqual(await load().then(read => [read.value, read.known]), [{ enforce: true }, true]);
     }
-    const never = rulesOver(["{ cut"], { older: async () => null });
-    assert.deepEqual(await never.load().then(read => [read.value, read.known]), [null, true], "no version ever held rules");
+    const never = rulesOver(["{ cut"], { older: async () => undefined }), gone = rulesOver(["{ cut"], { older: async () => null });
+    assert.deepEqual(await never.load().then(read => [read.value, read.known]), [null, false], "no version can be used");
+    assert.deepEqual(await gone.load().then(read => [read.value, read.known]), [null, true], "the version before was no file");
   });
 
   it("a device that can read neither the file nor its history says that it knows nothing, and asks again at the next load", async () => {

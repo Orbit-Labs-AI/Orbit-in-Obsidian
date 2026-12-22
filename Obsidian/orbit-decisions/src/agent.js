@@ -321,7 +321,7 @@ class DecisionRequests {
     const eff = def.length
       ? V.editEffects(api, d, patch)
       : { recheck: false, voided: [] };
-    const rec = await write(P.withMovedLinks(api, d.values, patch));
+    const rec = await write(await P.withMovedLinks(api, d.values, patch));
     return {
       decision: await this.describeWithRef(api, rec),
       changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)),
@@ -361,9 +361,9 @@ class DecisionRequests {
       if (l.kind === "decision" && l.target.length < 36) {
         const m = (d.values.links || []).filter(i => i.kind === "decision" && i.target.startsWith(l.target.toLowerCase()));
         if (m.length === 1) l.target = m[0].target;
-      } else if (l.kind === "page") l.target = followPage(api, l.target);
+      }
     }
-    const patch = V.linkPatch(d.values, V.computeLinks(api, followedLinks(api, d.values), { add, remove }));
+    const patch = await V.linkPatch(api, d.values, { add, remove });
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
     return { decision: await this.describeWithRef(api, await write(patch)), changed: Object.keys(patch) };
   }
