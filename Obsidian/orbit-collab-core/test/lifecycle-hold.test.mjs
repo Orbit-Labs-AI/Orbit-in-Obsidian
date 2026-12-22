@@ -285,6 +285,8 @@ for (const fails of [true, false]) test(`a try that ${fails ? "fails" : "finishe
   assert.equal(bob.status().state, "synced");
   receivedInOneCommit(lab, record, "partial");
   bob.stop();
+  const { state } = await clock.until(again.retry(JSON.parse(bob.text(record)).id));
+  assert.equal(state, "applied", "a new session cannot tell who deleted the first page, so the member finishes the deletion");
 });
 
 test("the member can resume within minutes also when another program has got the process number of the session that was interrupted", async t => {
