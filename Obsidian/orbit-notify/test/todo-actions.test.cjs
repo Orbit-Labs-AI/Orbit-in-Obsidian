@@ -36,6 +36,7 @@ async function scene({ row, records = {}, api = {}, archived = false, board = { 
   const button = action => card().querySelector('[data-action="' + action + '"]');
   const choose = action => view.menus.get(row.id).find(item => item.action === action).run();
   const line = () => card().querySelector(".orbit-notify-row-error");
+  const banner = () => view.contentEl.querySelector('[data-banner="view-error"]')?.textContent || "";
   const typeDate = value => {
     choose("due");
     const input = env.host.document.querySelector(".orbit-ui-date-picker-input");
@@ -47,7 +48,7 @@ async function scene({ row, records = {}, api = {}, archived = false, board = { 
     await view.onOpen();
     await env.advance(1000);
     assert.ok(card(), "the to-do is on screen");
-    await run({ plugin, view, people, plugins, signIn, card, marks, button, choose, line, typeDate }, env);
+    await run({ plugin, view, people, plugins, signIn, card, marks, button, choose, line, banner, typeDate }, env);
     await view.onClose();
   } finally { env.done(); }
 }
@@ -82,13 +83,14 @@ for (const [name, { start, ...shown }] of Object.entries(delayed)) {
 for (const [name, archived, press] of [
   ["Mark as read", false, s => s.choose("read")],
   ["Restore", true, s => s.button("restore").click()],
-]) test(name + " on a card that still shows the former member's to-do is refused and says why", () => scene({ row: voteRow, records: { decision: [VOTE] }, archived }, async (s, env) => {
+]) test(name + " on a card that still shows the former member's to-do is refused, and the reason stays when that list goes", () => scene({ row: voteRow, records: { decision: [VOTE] }, archived }, async (s, env) => {
   s.signIn("carol");
   const before = [s.marks("bob"), s.marks("carol")];
   press(s);
-  await env.drain();
+  await env.advance(1000);
   assert.deepEqual([s.marks("bob"), s.marks("carol")], before);
-  assert.match(s.line().textContent, /身份已改变/);
+  assert.equal(s.card(), null);
+  assert.match(s.banner(), /身份已改变/);
 }));
 
 test("marks that another plugin or an agent asks for are refused when the account changes before they are written", () => scene({ row: voteRow, records: { decision: [VOTE] } }, async s => {
@@ -104,27 +106,29 @@ test("marks that another plugin or an agent asks for are refused when the accoun
 }));
 
 async function onBoard(run) {
-  let task = TASK, wait = null;
+  let task = TASK, wait = null, refusal = null;
   const writes = [];
   await scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
     for (const [login, { api }] of Object.entries(s.people)) {
-      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), access: { can: () => ({ ok: true, owners: [] }) } });
+      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), access: { can: () => ({ ok: true, owners: [] }) }, currentRefresh: async () => {} });
       api.workspace.version = 1;
       api.mutate = async (kind, id, patch, { expectedHeads, beforeWrite }) => {
         await wait;
         beforeWrite?.();
-        if (JSON.stringify(expectedHeads) !== JSON.stringify(task.heads)) throw new Error("Task changed after display; review before saving.");
+        if (expectedHeads && JSON.stringify(expectedHeads) !== JSON.stringify(task.heads)) throw new Error("Task changed after display; review before saving.");
+        if (refusal) throw refusal;
         writes.push({ by: login, ...patch });
         task = { ...task, heads: ["saved"], values: { ...task.values, ...patch } };
       };
     }
-    const Board = env.sandbox.source("orbit-board/src/plugin.js"), board = new Board(env.host.app, { id: "orbit-board" });
-    board.active = true;
+    const Board = env.sandbox.source("orbit-board/src/plugin.js"), board = new Board(env.host.app, { id: "orbit-board" }), loaded = board.onload();
+    await env.settle();
+    await loaded;
     s.plugin.boardApi = () => board.publicApi();
     s.plugin.changed();
     await env.advance(1000);
     const pull = (heads, values) => { task = { ...task, heads: [heads], values: { ...task.values, ...values } }; };
-    await run({ ...s, writes, pull, hold: promise => { wait = promise; }, stored: () => task.values, redraw: async () => { s.plugin.epoch++; s.plugin.changed(); await env.advance(1000); } }, env);
+    await run({ ...s, writes, pull, hold: promise => { wait = promise; }, refuse: error => { refusal = error; }, lose: () => { task = { ...task, id: "gone" }; }, stored: () => task.values, redraw: async () => { s.plugin.epoch++; s.plugin.changed(); await env.advance(1000); } }, env);
   });
 }
 
@@ -163,6 +167,82 @@ test("a change of the task that the action does not touch never stands in its wa
   assert.equal(s.stored().description, "Ask Carol first");
 }));
 
+test("another change of the task's note never stands in the way of an action that waits for the store", () => onBoard(async (s, env) => {
+  const gate = Promise.withResolvers();
+  s.hold(gate.promise);
+  s.button("complete").click();
+  await env.drain();
+  s.pull("pulled", { description: "Ask Carol first" });
+  gate.resolve();
+  await env.drain();
+  assert.deepEqual(s.writes, [{ by: "bob", status: "done" }]);
+  assert.equal(s.people.bob.store.entries("a:").size, 1);
+}));
+
+const pickerIn = env => env.host.document.querySelector(".orbit-ui-date-picker");
+const resized = env => { for (const observer of [...env.host.observers.live]) if (observer.kind === "resize") observer.callback([...observer.targets].map(target => ({ target })), observer); };
+
+test("a card that is drawn again leaves the date picker open with what was typed, and the date is saved", () => onBoard(async (s, env) => {
+  const enter = s.typeDate("2026-12-01"), pressed = s.button("complete");
+  s.pull("pulled", { priority: "high" });
+  await s.redraw();
+  assert.ok(s.button("complete") !== pressed, "the card was drawn again");
+  resized(env);
+  assert.equal(pickerIn(env)?.querySelector(".orbit-ui-date-picker-input").value, "2026-12-01");
+  enter();
+  await env.drain();
+  assert.equal(pickerIn(env), null);
+  assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
+}));
+
+test("Set due date chosen from a menu that was open before its card was drawn again opens the picker, and says so when the to-do has left", () => onBoard(async (s, env) => {
+  const { run } = s.view.menus.get(taskRow.id).find(item => item.action === "due");
+  s.pull("pulled", { priority: "high" });
+  await s.redraw();
+  run();
+  assert.ok(pickerIn(env));
+  env.fire(pickerIn(env).querySelector(".orbit-ui-date-picker-input"), "keydown", { key: "Enter" });
+  assert.equal(pickerIn(env), null);
+  s.plugin.snapshot = async () => ({ actor: "bob", api: s.people.bob.api, rows: [], signature: "gone" });
+  await s.redraw();
+  run();
+  await env.advance(1000);
+  assert.equal(pickerIn(env), null);
+  assert.match(s.banner(), /此通知已不在收件箱中/);
+}));
+
+test("a date chosen after a colleague set one is refused with the reason, also when the card was drawn again meanwhile", () => onBoard(async (s, env) => {
+  const enter = s.typeDate("2026-12-01");
+  s.pull("pulled", { due: "2026-11-25" });
+  await s.redraw();
+  resized(env);
+  enter();
+  await env.drain();
+  assert.deepEqual(s.writes, []);
+  assert.match(s.line().textContent, /任务在打开后有了变化/);
+}));
+
+test("the date picker closes when its card leaves the inbox", () => onBoard(async (s, env) => {
+  s.typeDate("2026-12-01");
+  s.plugin.snapshot = async () => ({ actor: "bob", api: s.people.bob.api, rows: [], signature: "gone" });
+  await s.redraw();
+  resized(env);
+  assert.equal(pickerIn(env), null);
+  assert.deepEqual(s.writes, []);
+}));
+
+test("why the store refuses an action stands on its card in the reader's language, and a task that is gone says so", () => onBoard(async (s, env) => {
+  const said = async () => { s.button("complete").click(); await env.drain(); return s.line().textContent; };
+  s.refuse(new Error("Task note changed; refresh before writing."));
+  assert.equal(await said(), "任务所在的笔记刚刚有变化，这次没有保存。请再试一次。");
+  s.refuse(Object.assign(new Error("EACCES: permission denied, open '/Users/bob/Vault/Notes/Report.md'"), { code: "EACCES" }));
+  assert.match(await said(), /^无法完成此操作/);
+  s.lose();
+  assert.equal(await said(), "此任务已不可用。");
+  assert.deepEqual(s.writes, []);
+  assert.equal(s.people.bob.store.entries("a:").size, 0);
+}));
+
 test("a change that waits for the store is refused when the account or the shown value changes meanwhile", async () => {
   for (const [meanwhile, reason] of [[s => s.signIn("carol"), /账户/], [s => s.pull("saved-elsewhere", { status: "canceled" }), /任务在(打开|显示)后/]]) {
     await onBoard(async (s, env) => {
@@ -172,9 +252,9 @@ test("a change that waits for the store is refused when the account or the shown
       await env.drain();
       meanwhile(s);
       gate.resolve();
-      await env.drain();
+      await env.advance(1000);
       assert.deepEqual(s.writes, []);
-      assert.match(s.line().textContent, reason);
+      assert.match(s.banner() || s.line().textContent, reason);
     });
   }
 });

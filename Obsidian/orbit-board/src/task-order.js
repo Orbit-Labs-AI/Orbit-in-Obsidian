@@ -1,16 +1,16 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
-const { between, rank, same, canWriteTask, conflicted, isQuarantinedTask, plainTitleOf, errorText } = require("./ui");
+const { memberError } = require("../../orbit-core/runtime/error-text");
+const { between, rank, plainTitleOf, errorText } = require("./ui");
 
-const changed = "The target position changed or is filtered out. Retry the move.";
-const entry = (task, value) => ({
-  id: task.id, heads: [...task.heads], parentId: task.values.parentId || "", previous: rank(task), value,
-});
+const MOVED = "The target position changed or is filtered out. Retry the move.";
+const notYours = title => memberError(t("To change this order you need permission to reorder “{title}”.", { title }));
+const entry = (task, value) => ({ task, id: task.id, parentId: task.values.parentId || "", previous: rank(task), value });
 
 function rankPlan(order, index) {
   const moved = order[index];
-  if (!moved) throw new Error(changed);
+  if (!moved) throw new Error(MOVED);
   try { return [entry(moved, between(order[index - 1], order[index + 1]))]; }
   catch {
     let left = Math.max(0, index - 1), right = Math.min(order.length - 1, index + 1);
@@ -29,29 +29,18 @@ function rankPlan(order, index) {
   }
 }
 
-async function saveRanks(plugin, api, actor, plan, movedId, patch = {}) {
-  const check = item => {
-    const task = api.get("task", item.id), snap = plugin.snapshot();
-    if (plugin.provider() !== api || api.getActor() !== actor || !task || !same(task.heads, item.heads)
-      || (task.values.parentId || "") !== item.parentId || rank(task) !== item.previous) throw new Error(changed);
-    if (!snap.canWrite || conflicted(task) || isQuarantinedTask(snap, task) || (task.source && !task.source.managed)
-      || !canWriteTask(task, actor, false, api, plugin.app)) throw new Error(t("To change this order you need permission to reorder “{title}”.", { title: plainTitleOf(task) }));
-  };
-  for (const item of plan) check(item);
-  let written = false;
-  try {
-    for (const item of plan) {
-      check(item);
-      const fields = item.id === movedId ? { ...patch } : {};
-      if (item.previous !== item.value) fields.rank = item.value;
-      if (!Object.keys(fields).length) continue;
-      await api.mutate("task", item.id, fields, { expectedHeads: item.heads });
-      written = true;
-    }
-  } catch (error) {
-    if (!written) throw error;
-    throw new Error(t("Only part of the order was saved. Review the list before retrying: {reason}", { reason: errorText(error) }));
-  } finally { if (written) plugin.notify(); }
+function orderChanges(plan, own) {
+  if (!plan.length) return [own];
+  return plan.map(({ task, id, parentId, previous, value }) => {
+    if (task.source && !task.source.managed) throw notYours(plainTitleOf(task));
+    return id === own.id ? { ...own, set: { ...own.set, rank: value } } : { id, set: { rank: value }, shown: { parentId, rank: previous } };
+  });
 }
 
-module.exports = { rankPlan, saveRanks };
+function orderRefusal(error, movedId) {
+  if (error.written) return memberError(t("Only part of the order was saved. Review the list before retrying: {reason}", { reason: errorText(error) }), error);
+  if (!error.refused || error.refused.id === movedId) return error;
+  return ["changed", "missing"].includes(error.code) ? new Error(MOVED) : notYours(error.refused.title);
+}
+
+module.exports = { rankPlan, orderChanges, orderRefusal };

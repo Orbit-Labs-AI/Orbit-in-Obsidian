@@ -176,6 +176,21 @@ test("a replacement review syncs only for a current reviewer missing from the pr
   assert.equal(testChange("alice", alice.text()), false, "a live decision that already accepts Alice stays");
 });
 
+test("Sync lets a new reviewer's decision out with the earlier request for changes in its line, and with nobody else's name", async t => {
+  const team = teamOf(t, { authors: ["alice"] }), alice = await team.device("alice"), bob = await team.device("bob");
+  await alice.run(reviews => reviews.request(PAGE));
+  await team.sync();
+  await bob.step("changes-requested");
+  bob.edit(raw => raw.replace("  - bob\n", "  - bob\n  - alice\n"));
+  await team.sync();
+  const before = alice.text(), { mutate } = alice.plugin.api;
+  alice.plugin.api.mutate = async (kind, ...rest) => { if (kind === "ballot") throw new Error("journal busy"); return mutate(kind, ...rest); };
+  await assert.rejects(alice.step("approved"), /journal busy/);
+  assert.match(alice.line(), /bob 要求修改/);
+  const testChange = await judge(alice, before);
+  assert.equal(testChange("alice", alice.text().replace("bob 要求修改", "carol 要求修改")), false);
+});
+
 test("Sync accepts a new reviewer's decision without resetting the page's earlier review properties", async t => {
   const team = reviewTeam(t, { files: { [PAGE]: "---\norigin: agent\nstatus: review\norbit_reviewers: [bob]\norbit_review: revised\norbit_review_round: 3\n---\n\nBody\n" }, access: rules });
   const bob = await team.device("bob");

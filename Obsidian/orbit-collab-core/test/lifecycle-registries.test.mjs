@@ -131,6 +131,13 @@ describe("vault-declared registries", () => {
     assert.equal(planned.findings.find(finding => finding.type === "registry-missing").count, 2);
   });
 
+  it("a row takes the new spelling of its file's name, unless another row has it already", () => {
+    const facts = factsOf(vault(["Attachments/A.png"]), [], { forward: () => "Attachments/A.png" });
+    assert.deepEqual(R.planRegistry(manifestOf([row("Attachments/a.png")]), SPEC, facts).manifest.assets.map(entry => entry.path), ["Attachments/A.png"]);
+    const both = R.planRegistry(manifestOf([row("Attachments/A.png"), row("Attachments/a.png")]), SPEC, facts);
+    assert.deepEqual([both.manifest.assets.map(entry => entry.path), both.findings.map(({ type, paths }) => [type, paths])], [["Attachments/A.png", "Attachments/a.png"], [["registry-missing", ["Attachments/a.png"]]]]);
+  });
+
   it("files in the covered folder without a row are reported as unregistered, the registry file and notes aside", () => {
     const disk = vault(["Attachments/x.png", "Attachments/Inbox/new.png", "Attachments/README.md", "Attachments/清单.json"]);
     const planned = R.planRegistry(manifestOf([row("Attachments/x.png")]), SPEC, factsOf(disk, [], { files: [...disk.files] }));

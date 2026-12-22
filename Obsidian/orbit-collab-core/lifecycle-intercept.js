@@ -58,8 +58,8 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
         out = await c.out;
         if (!c.ps.size) drop(c);
       } else {
-        const g = sel(f);
-        if (g) {
+        const isLive = e => !archivedPath(e.path, ctx.app), g = isLive(f) ? sel(f)?.filter(isLive) : null;
+        if (g?.length > 1) {
           const c = { ps: new Set(g.map(e => e.path).filter(x => x !== p)), out: askPrompt(g) };
           batch = c;
           out = await c.out;

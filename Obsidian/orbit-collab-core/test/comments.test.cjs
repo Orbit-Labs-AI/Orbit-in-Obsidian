@@ -274,7 +274,7 @@ test("discussion is open on an owner-only page but changing an existing range st
   await assert.rejects(f.comments.changeRange(first.id, anchor), /may edit/);
   await assert.rejects(f.comments.reattach(first.id, anchor, opts()), /permission|may edit/);
   await assert.rejects(f.journal.mutate("comment", first.id, { anchor }, opts()), /permission|may edit/);
-  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.capturedRange(anchor) }, opts()), /permission|may edit/);
+  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.writes.capturedRange(anchor) }, opts()), /permission|may edit/);
   assert.equal(f.journal.get("comment", first.id).values.anchor.quote, "Owned source");
   f.as("carol");
   const reply = await f.comments.add({ topicKind: "document", topicId: first.id, text: "Please check", ...opts(), expectedParentHeads: first.heads });
@@ -335,7 +335,7 @@ test("native mention service writes require topic/source revisions and deliberat
   assert.equal(f.journal.get("comment", first.id).values.text, "Review note"); f.comments.dispose();
 });
 
-for (const [where, quote] of [["a callout that holds only its title", "> [!question] @bob 周五前能定稿吗？"], ["a callout with a body", "> [!question] @bob 周五前能定稿吗？\n> 细节在附件。"], ["a quote", "> @bob 周五前能定稿吗？"]]) {
+for (const [where, quote] of [["a callout that holds only its title", "> [!question] @bob 周五前能定稿吗？"], ["a callout with a body", "> [!question] @bob 周五前能定稿吗？\n> 细节在附件。"], ["a quote", "> @bob 周五前能定稿吗？"], ["a callout that begins with a table", "> [!question] @bob 周五前能定稿吗？\n> | 事项 | 时间 |\n> | --- | --- |\n> | 定稿 | 周五 |"]]) {
   test("a member can comment more than once on a mention in " + where + ", and the note gets one ID", async t => {
     const f = fixture({ "Notes/周会.md": "# 周会\n\n" + quote + "\n\n下一段。\n" });
     t.after(() => f.comments.dispose());

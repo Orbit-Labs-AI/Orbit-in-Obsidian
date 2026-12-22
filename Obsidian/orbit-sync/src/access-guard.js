@@ -116,9 +116,9 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const attached = ask(nextDec), isRestored = !legacy && !info.decisionId && attached?.isOwn === true;
   const allowed = reviewMod.canRequestReview(info, actor, { requester: isRestored ? askedBy({ ...info, decisionId: nextDec }) : asked }) || (legacy && !info.authors.length);
   const canAttach = allowed && (info.authors.includes(actor) || attached?.owner === actor || isRestored);
-  const states = isRestored && attached.review ? [info.state, attached.review.state] : [info.state];
+  const standings = isRestored && attached.review ? [info, attached.review] : [info];
   if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach
-    && states.some(state => same(reviewMod.reviewAttachment(old.frontmatter, state, nextDec, copied)))) return "request";
+    && standings.some(standing => same(reviewMod.reviewAttachment(old.frontmatter, standing, nextDec, copied)))) return "request";
   return "";
 }
 

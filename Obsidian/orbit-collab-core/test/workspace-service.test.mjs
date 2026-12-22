@@ -1201,6 +1201,21 @@ test("invalid task fields are refused with catalog messages", async () => {
   }
 });
 
+test("every reason why the store refuses to change a task has a Chinese sentence in the tables that the Board loads", () => {
+  const known = Object.assign({}, ...["collab/task-refusals", "collab/board-tasks", "collab/board-links", "collab/board-view", "collab/common", "shared/tasks"].map(name => require(`../../orbit-core/locales/${name}.js`)));
+  const steps = [
+    "assertWrite", "assertActor", "assertEditorClean", "assertSourceEditor", "indexReady", "refreshSource", "validateRelations",
+    "_updateTask", "writeManaged", "updateDocument", "_toggleTask", "computeTasksApiToggle",
+  ];
+  const prototype = Object.getPrototypeOf(workspaceFixture().service);
+  const reasons = [...new Set(steps.flatMap(name => {
+    assert.equal(typeof prototype[name], "function", name);
+    return [...String(prototype[name]).matchAll(/(?:fail\((?:t\()?|Msg: |requireFile\([^"]+, |refreshSource\(rec, )"((?:[^"\\]|\\.)+)"/g)].map(match => match[1]);
+  }))];
+  assert.ok(reasons.length > 35, String(reasons.length));
+  assert.deepEqual(reasons.filter(reason => !/[\u3400-\u9fff]/.test(known[reason] || "")), []);
+});
+
 test("the source cache is written after edits pause, and at the latest ten minutes after the first unsaved change", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });

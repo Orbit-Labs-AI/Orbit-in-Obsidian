@@ -12,6 +12,7 @@ const excerptMod = () => require("../collab/excerpt");
 const POST_ERRORS = [
   "Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first.",
   "The passage changed while you were writing. Select it again; your text is kept.", "Save the source before capturing a comment.",
+  "The page you wrote this for was moved, replaced or deleted. Nothing was sent; your text is kept.",
 ];
 const BUTTON_BAND_PX = 24, FOLDED_QUOTE_CHARS = 4000, FULL_QUOTE_CHARS = 200000, CUT_MARK = "\n…\n";
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [contenteditable='true'], .copy-code-button, .callout-fold, .orbit-ui-agent-tags";
@@ -125,11 +126,12 @@ function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "",
   const keep = (text, now) => {
     draft.text = text;
     draft.notice?.close();
-    kept.keep(draft, { ...spot, path: path() }, now);
+    kept.keep(draft, spot, now);
   };
   let sentPreview = null, sentText = "";
   draft.notice?.close();
-  if (capture.lost) node(parent, "p", "orbit-comments-follow-line", { text: "You wrote this text for a passage that is no longer in the note.", role: "status" });
+  const doubt = capture.stray ? "You wrote this text for a page that had this name before. Check it before you send it." : capture.lost ? "You wrote this text for a passage that is no longer in the note." : "";
+  if (doubt) node(parent, "p", "orbit-comments-follow-line", { text: doubt, role: "status" });
   const editor = createLiveEditor(app, parent, {
     owner, value: draft.text, placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
     className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",

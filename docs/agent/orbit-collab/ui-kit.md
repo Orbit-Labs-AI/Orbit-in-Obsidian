@@ -128,7 +128,7 @@ From `pickers.js`, unless the row names another file. A field returns its elemen
 | `tokenField(parent, { value, suggestions, onChange, label })` | Several free values, such as labels | `destroy()` |
 | `chipList(parent, { items, onRemove })` | What has been chosen | |
 | `frequencyField(parent, { value, onChange, label })`, `formatFrequency(text)` | How often something repeats; the same in words | |
-| `dateField(parent, { value, onChange, label })`, `openDatePicker(anchor, { value, onPick, onClear })` | A date in a form; the calendar elsewhere. From `date-picker.js`; values are `YYYY-MM-DD`, years 2000 to 2100 | |
+| `dateField(parent, { value, onChange, label })`, `openDatePicker(anchor, { value, onPick, onClear, reference })` | A date in a form; the calendar elsewhere. For a control that is drawn again, `anchor` is the card that stays and `reference` finds the control. From `date-picker.js`; values are `YYYY-MM-DD`, years 2000 to 2100 | |
 | `formatDate(value)`, `parseDate(text)` | A date in words; typed words such as `tomorrow` or `下周一` as a date. From `date-picker.js` | |
 
 ## Charts

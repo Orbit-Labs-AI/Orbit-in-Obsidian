@@ -13,6 +13,7 @@ const {
 const { journalListing, decisionRecords } = require("../../../orbit-core/collab/journal-listing");
 const { documentStateChip, documentStateKey, documentStates, DOCUMENT_STATE_LOOKS } = require("../../../orbit-core/collab/document-state");
 const { isReviewDecision } = require("../../../orbit-core/collab/core-constants");
+const { shownRationale } = require("../../../orbit-core/collab/review-replay");
 const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("../../../orbit-core/collab/pickers");
 const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
@@ -626,7 +627,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     memo(this, "outcome", this.outcomeEl, !!(selected || multiple), [selected, explained ? v.rationale : "", counts, breaker], box => {
       U.renderOutcomeCard(this, box, d, { app: this.app, sourcePath: this.sourcePath, selected, explained, counts, breaker, api: this.api() });
     }, true);
-    const context = explained ? "" : v.rationale || "";
+    const context = explained ? "" : shownRationale(v);
     memo(this, "context", this.contextBody, !!context, context, box => renderMarkdown(this, box, context, this.app, this.sourcePath), true);
     const editable = this.canEditContext = this.canManage && !explained && !this.isReview;
     this.contextBody.hidden = !context || this.editingContext;

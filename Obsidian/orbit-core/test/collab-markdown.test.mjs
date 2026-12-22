@@ -66,7 +66,7 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
       ["## Plan @alice", "\nContent\r\nMore\n", "\n^orbit-ID\n"],
       ["| Owner |\n| --- |\r\n| @alice |", "\nTail\r\n", "\n\n^orbit-ID\n"],
       ["> [!tip] Plan @alice", "", "\n> <!-- orbit-container-id:ID -->"],
-      ["Review @alice\n^existing", "\r\n\nTail\n", "\r\n\r\n<!-- orbit-id:ID -->"],
+      ["| Owner |\n| --- |\n| @alice |\n\n^existing", "\r\n\nTail\n", "\r\n\r\n<!-- orbit-id:ID -->"],
     ]) {
       const raw = prefix + body + tail;
       const [task] = md.scanMarkdown("Notes/mixed.md", raw, null, members);
@@ -76,12 +76,12 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
 
   it("pinning preserves standalone block links across repeat pins and edits", () => {
     for (const body of ["Please check @alice", "- [ ] Review @alice", "| Item | Who |\n| --- | --- |\n| Ship | @alice |", "## Plan @alice"]) {
-      for (const gap of ["\n", "\n\n"]) {
+      for (const gap of body.startsWith("- [ ]") ? ["\n"] : ["\n", "\n\n"]) {
         const raw = body + gap + "^numbers\n\n- [ ] Other ^other\n";
         const scan = text => md.scanMarkdown("Notes/a.md", text, null, members);
         const [record] = scan(raw);
-        const pinned = md.patchBlock(raw, record, {});
-        assert.equal(pinned, body + gap + "^numbers\n\n<!-- orbit-id:" + record.id + " -->\n\n- [ ] Other ^other\n");
+        const pinned = md.patchBlock(raw, record, {}), marker = "<!-- orbit-id:" + record.id + " -->", apart = /^[|#]/.test(body);
+        assert.equal(pinned, body + (apart ? "" : " " + marker) + gap + "^numbers\n\n" + (apart ? marker + "\n\n" : "") + "- [ ] Other ^other\n");
         const [again, other] = scan(pinned);
         assert.equal(again.id, record.id);
         assert.equal(again.source.blockId, "numbers");
@@ -92,6 +92,125 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
         if (again.nativeKind === "todo") assert.equal(scan(md.patchBlock(pinned, again, { status: "done" }))[0].id, record.id);
       }
     }
+  });
+
+  it("a mention in a quoted table is marked inside its quote, and every ID the quote had still opens it", () => {
+    const table = "> | Item | Who |\n> | --- | --- |\n> | Ship | @alice |", id = "ID", own = "> ^orbit-ID", marker = "> <!-- orbit-id:ID -->";
+    const scan = text => md.scanMarkdown("Notes/a.md", text, null, members).filter(item => item.source.structure === "table");
+    for (const [before, after, inserted, link] of [
+      ["", "\n", own, ""], ["> [!info] Budget\n", "\n>\n> By Friday\n", own, ""], ["> [!info] Budget\n", "\n>\n> ^numbers\n", marker, "numbers"],
+      ["> [!info] Budget\n", "\n\n^numbers\n", marker, "numbers"], ["> Intro ^numbers\n>\n", "\n", marker, "numbers"], ["", "\n> - after\n", `${own}\n>`, ""],
+    ]) for (const eol of ["\n", "\r\n"]) {
+      const raw = (before + table + after).replace(/\n/g, eol), [record] = scan(raw), changed = md.patchBlock(raw, record, {}, false, members);
+      assert.equal(changed, (before + table + "\n>\n" + inserted + after).replace(/\n/g, eol).replace(id, record.id));
+      const [again] = scan(changed);
+      assert.deepEqual([again.id, again.source.stable, again.source.linkId, again.source.blockId], [record.id, true, link || `orbit-${record.id}`, link ? "" : `orbit-${record.id}`]);
+      assert.equal(md.patchBlock(changed, again, {}, false, members), changed);
+    }
+    const nested = table.replace(/^/gm, "> ") + "\n", [deep] = scan(nested);
+    assert.equal(md.patchBlock(nested, deep, {}, false, members), `${nested}> >\n> > ^orbit-${deep.id}\n`);
+  });
+
+  it("the ID that dev.22 wrote below a quoted table or below the list around a table still names that table alone", () => {
+    const id = "aaaaaaaa-0000-4000-8000-000000000001", quoted = "> | Item | Who |\n> | --- | --- |\n> | Ship | @alice |", listed = "- [ ] Plan\n  | Item | Who |\n  | --- | --- |\n  | Ship | @alice |";
+    for (const [raw, others] of [[`${quoted}\n\n^orbit-${id}\n`, 0], [`> [!info] Plan\n${quoted}\n\n^orbit-${id}\n\n>\n> Later\n`, 0], [`${listed}\n\n^orbit-${id}\n\n- [ ] Next\n`, 2]]) {
+      const rows = md.scanMarkdown("Notes/a.md", raw, null, members), table = rows.find(item => item.source.structure === "table"), rest = rows.filter(item => item !== table);
+      assert.deepEqual([table.id, table.source.stable, table.source.linkId], [id, true, `orbit-${id}`]);
+      assert.deepEqual([rest.length, rest.filter(item => item.source.stable).length], [others, 0]);
+      assert.equal(md.patchBlock(raw, table, {}, false, members), raw);
+    }
+  });
+
+  it("a table inside a list item is marked inside that item, so the item keeps its own ID and its later items stay in it", () => {
+    const table = "    | Item | Who |\n    | --- | --- |\n    | Ship | @alice |", raw = `- [ ] Plan\n  - [ ] Draft\n\n${table}\n  - [ ] Review\n`;
+    const scan = text => md.scanMarkdown("Notes/a.md", text, null, members), at = (text, title) => scan(text).find(item => item.values.title.startsWith(title));
+    const shown = scan(raw).find(item => item.source.structure === "table"), marked = md.patchBlock(raw, shown, {}, false, members);
+    assert.equal(marked, raw.replace(table, `${table}\n\n    <!-- orbit-id:${shown.id} -->\n`));
+    const draft = at(marked, "Draft"), both = md.patchBlock(marked, draft, { status: "done" }, false, members);
+    assert.equal(both, marked.replace("[ ] Draft", `[x] Draft ^orbit-${draft.id}`));
+    const rows = scan(both), plan = at(both, "Plan");
+    assert.deepEqual(rows.filter(item => item.source.stable).map(item => item.id).sort(), [draft.id, shown.id].sort());
+    assert.deepEqual([at(both, "Draft").parentId, at(both, "Review").parentId], [plan.id, plan.id]);
+    assert.equal(rows.find(item => item.id === shown.id).source.linkId, `orbit-${draft.id}`);
+  });
+
+  it("marking a paragraph or a heading in a callout keeps the callout in one piece and its ID working", () => {
+    const scan = text => md.scanMarkdown("Notes/a.md", text, null, members);
+    for (const [body, structure, change] of [
+      ["> @alice check\n> ^numbers\n> - after\n", "paragraph", (text, marker) => text.replace("check", `check ${marker}`)],
+      ["> ## Plan @alice ^numbers\n> text\n", "heading", (text, marker) => text.replace("^numbers", `${marker} ^numbers`)],
+      ["> ## Plan @alice\n> text ^numbers\n", "heading", (text, marker) => text.replace("@alice", `@alice ${marker}`)],
+      ["> @alice check\n>\n> text ^numbers\n", "paragraph", (text, marker) => text.replace("check", `check ${marker}`)],
+      ["> @alice check\n\n^numbers\n", "paragraph", (text, marker) => text.replace("check", `check ${marker}`)],
+    ]) {
+      const raw = "> [!info] Release\n" + body, record = scan(raw).find(item => item.source.structure === structure), changed = md.patchBlock(raw, record, {}, false, members);
+      assert.equal(changed, change(raw, `<!-- orbit-id:${record.id} -->`));
+      const again = scan(changed).find(item => item.id === record.id);
+      assert.deepEqual([again?.source.stable, again?.source.linkId], [true, "numbers"]);
+      assert.equal(md.patchBlock(changed, again, {}, false, members), changed);
+    }
+  });
+
+  it("the marker of a whole quote leaves the ID, the table or the code in it working", () => {
+    const scan = text => md.scanMarkdown("Notes/a.md", text, null, members)[0], marker = "<!-- orbit-container-id:ID -->";
+    for (const [raw, marked] of [
+      ["> [!info] Release @alice\n> Ship it ^numbers\n", `> [!info] Release @alice\n> Ship it ${marker} ^numbers\n`],
+      ["> Release @alice ^numbers\n", `> Release @alice ${marker} ^numbers\n`],
+      ["> [!info] Release @alice\n> ^numbers\n>\n> Ship it\n", `> [!info] Release @alice\n> ${marker}\n>\n> ^numbers\n>\n> Ship it\n`],
+      ["> [!info] Release @alice\n> | a | b |\n> | --- | --- |\n> | x | y |\n", `> [!info] Release @alice\n> ${marker}\n>\n> | a | b |\n> | --- | --- |\n> | x | y |\n`],
+      ["> [!info] Release @alice\n> ~~~mermaid\n> graph TD\n> ~~~\n", `> [!info] Release @alice\n> ${marker}\n>\n> ~~~mermaid\n> graph TD\n> ~~~\n`],
+      ["> [!info] Release @alice\n> > as agreed\n", `> [!info] Release @alice\n> ${marker}\n>\n> > as agreed\n`],
+      ["> [!info] Release @alice\n> - [ ] ^numbers\n", `> [!info] Release @alice\n> ${marker}\n>\n> - [ ] ^numbers\n`],
+      ["> | a @alice | b |\n> | --- | --- |\n> | x | y |\n", `> | a @alice | b |\n> | --- | --- |\n> | x | y |\n>\n> ${marker}\n`],
+    ]) {
+      const record = scan(raw), changed = md.patchBlock(raw, record, {}, false, members);
+      assert.equal(record.source.structure, "blockquote");
+      assert.equal(changed, marked.replace("ID", record.id));
+      assert.deepEqual([scan(changed).id, scan(changed).source.stable, scan(changed).source.linkId], [record.id, true, raw.includes("^numbers") ? "numbers" : ""]);
+    }
+  });
+
+  it("a marker names the innermost quote around it, never the quote above, below or outside", () => {
+    const id = "aaaaaaaa-0000-4000-8000-000000000001", marker = `<!-- orbit-container-id:${id} -->`;
+    for (const [raw, line, others] of [
+      [`- item\n  > Plan @alice\n> Draft @bob ${marker}\n`, 2, [1]], [`- item\n  > [!note] Plan @alice\n> [!note] Draft @bob\n> body ${marker}\n`, 2, [1]],
+      [`> Plan @alice\n> > Draft @bob ${marker}\n`, 1, [0]], [`> Plan @alice\n>\n> > [!note] Draft @bob\n> > ${marker}\n>\n> more\n`, 2, [0]],
+      [`> [!note] Plan @alice\n> ${marker}\n>\n> > Draft\n`, 0, []], [`- item\n  > [!note] Plan @alice\n  > ${marker}\n- [ ] Next\n`, 1, [3]],
+      [`> Plan @alice ${marker}\n<!-- later -->\n> Draft @bob\n`, 0, [2]],
+    ]) {
+      const rows = md.scanMarkdown("Notes/a.md", raw, null, members);
+      assert.deepEqual(rows.filter(item => item.source.stable).map(item => [item.source.line, item.id]), [[line, id]], raw);
+      assert.deepEqual(rows.filter(item => !item.source.stable).map(item => item.source.line), others, raw);
+      const own = rows.find(item => item.id === id).source;
+      assert.ok(own.text.includes(marker), "the history compares the text, so a marker on a line of its own belongs to it");
+    }
+  });
+
+  it("an ID that dev.22 wrote after a comment, or below the bullets of an empty to-do, still names the same item", () => {
+    const id = "aaaaaaaa-0000-4000-8000-000000000001", scan = text => md.scanMarkdown("Notes/a.md", text, null, members).map(item => [item.source.structure, item.source.stable && item.id]);
+    assert.deepEqual(scan(`Ask @bob\n%% soon %% ^orbit-${id}\n`), [["paragraph", id]]);
+    assert.deepEqual(scan(`> <!-- remark -->\n> Ask @bob ^orbit-${id}\n`), [["paragraph", id]]);
+    assert.deepEqual(scan(`- [ ] \n  - plain\n  ^orbit-${id}\n`), [["list", id]]);
+  });
+
+  it("each quote inside a quote keeps its own marker, and a marker below a callout's title is read back", () => {
+    const scan = text => md.scanMarkdown("Notes/a.md", text, null, members), pinned = (text, line) => { const record = scan(text).find(item => item.source.line === line); return [record.id, md.patchBlock(text, record, {}, false, members)]; };
+    const raw = "> Topics\n>\n> > Plan @alice\n>\n> then\n>\n> > Draft @bob\n", [draft, once] = pinned(raw, 6), [plan, twice] = pinned(once, 2);
+    assert.deepEqual(scan(once).map(item => [item.source.line, item.source.stable && item.id]), [[2, false], [6, draft]]);
+    assert.deepEqual(scan(twice).map(item => [item.source.line, item.source.stable && item.id]), [[2, plan], [6, draft]]);
+    const [title, marked] = pinned("> [!note] Ready @alice?\n\nNext\n", 0);
+    assert.equal(marked, `> [!note] Ready @alice?\n> <!-- orbit-container-id:${title} -->\n\nNext\n`);
+    assert.deepEqual(scan(marked).map(item => [item.id, item.source.stable]), [[title, true]]);
+    assert.equal(md.patchBlock(marked, scan(marked)[0], {}, false, members), marked);
+  });
+
+  it("a heading inside a list item is marked in its line, so the item stays whole and keeps its own ID", () => {
+    const raw = "- [ ] Plan\n  ## Ship @alice\n  - [ ] Draft\n", scan = text => md.scanMarkdown("Notes/a.md", text, null, members);
+    const heading = scan(raw).find(item => item.source.structure === "heading"), marked = md.patchBlock(raw, heading, {}, false, members);
+    assert.equal(marked, raw.replace("@alice", `@alice <!-- orbit-id:${heading.id} -->`));
+    const [plan] = scan(marked), both = md.patchBlock(marked, plan, { status: "done" }, false, members);
+    assert.equal(both, marked.replace("[ ] Plan", `[x] Plan ^orbit-${plan.id}`));
+    assert.deepEqual(scan(both).map(item => [item.source.structure, item.source.stable, item.parentId === plan.id]), [["list", true, false], ["heading", true, true], ["list", false, false]]);
   });
 
   it("a heading keeps its title and gains a separate anchor before the section body", () => {
@@ -262,6 +381,19 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     const { placeBlock } = sandbox.source("orbit-core/collab/placement.js");
     assert.equal(placeBlock("Intro\n", {}, { block: "Vote" }).text, "Intro\n\nVote\n");
     assert.ok(!sandbox.loaded().some(file => /[\\/]markdown[\\/]markdown\.js$/.test(file)));
+  });
+
+  it("a byte order mark does not hide the opening fence or heading from vote placement", () => {
+    const vote = { block: "Vote" };
+    for (const marker of ["```", "~~~"]) {
+      const open = "\uFEFF" + marker + "js\r\nExample\r\n", closed = open + marker + "\r\n";
+      assert.throws(() => placement.placeBlock(open, {}, vote), err => err.code === "invalid" && err.values.line === 1);
+      assert.deepEqual(placement.placeBlock(closed, {}, vote), { text: closed + "\r\nVote\r\n", line: 5 });
+      assert.equal(placement.blockedAt(open), true);
+      assert.equal(placement.blockedAt(closed), false);
+    }
+    const start = "\uFEFF# Plan\r\n";
+    assert.equal(placement.placeBlock(start, { heading: "Plan" }, vote).text, start + "\r\nVote\r\n");
   });
 
   it("placing a vote keeps mixed line endings on both sides and at the start or end of a note", () => {

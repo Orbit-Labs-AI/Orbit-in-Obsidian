@@ -7,9 +7,11 @@ const { canEdit } = require("../../orbit-collab-core/permissions");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const {
   pluginApi, conflicted, friendly, fileName, richText, hierarchy, assigneesOf, errorText, collator,
-  memberLabelMap, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal, assertNoteAccess,
+  memberLabelMap, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal,
   taskCreateTargetPath, kitLoading, same,
 } = require("./ui");
+const { taskRefusal } = require("./task-rights");
+const { writeTask } = require("./task-write");
 const {
   rowAction, threadLast, splitWaiting, waitingSpec, appOf, breadcrumb, folderOf, groupSpec, headingTrail,
   notifySections, openDetailOf, panelRow, plain, syncPanel, wireMenu,
@@ -249,7 +251,7 @@ const mentionsPanel = {
     const convert = rowAction(actions, `${rec.id}-promote`, {
       icon: "list-plus", label: t("Convert to task"), action: "convert-to-task",
       disabled: blocked || Boolean(acc.convert), title: acc.convert?.text || "",
-      onClick: () => this.attemptMention(rec.id, "Convert to task", () => this.plugin.promote(rec), convert),
+      onClick: () => this.attemptMention(rec.id, "Convert to task", async mark => { await this.plugin.promote(rec, mark); }, convert),
     });
     const link = rowAction(actions, `${rec.id}-link`, {
       icon: "link", label: t("Link to task"), action: "link-to-task",
@@ -306,20 +308,16 @@ async function linkMention(plugin, record, onLinked = null) {
   const api = plugin.writableProvider(), cur = api.get("task", record.id);
   if (!cur || conflicted(cur) || !same(cur.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
   const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
-  const actor = api.getActor(), tasks = plugin.snapshot().tasks.filter(r => !MENTION_KINDS.includes(r.nativeKind) && !conflicted(r));
+  const snapshot = plugin.snapshot(), tasks = snapshot.tasks.filter(r => !MENTION_KINDS.includes(r.nativeKind) && !conflicted(r));
   const describe = r => {
-    if (!r.source?.personal) return { ...taskItem(r), disabled: true, hint: t("Only tasks in member task notes can link mentions.") };
-    if (!canEdit(r, actor)) return { ...taskItem(r), disabled: true, hint: t("You do not have permission to edit this item.") };
-    const ref = r.source?.path ? noteAccessRefusal(plugin.app, api, r.source.path, { action: "edit", actor, doc: docPolicyOf(r) }) : null;
-    return ref ? { ...taskItem(r), disabled: true, hint: ref.text } : taskItem(r);
+    const hint = r.source?.personal ? taskRefusal(plugin, r, snapshot)?.text : t("Only tasks in member task notes can link mentions.");
+    return hint ? { ...taskItem(r), disabled: true, hint } : taskItem(r);
   };
+  const send = (live, task, options) => live.workspace.linkMention(record.id, task.id, options.expectedHeads, true, options);
   pickTasks(plugin.app, {
     tasks, title: t("Link to task"), applyLabel: t("Link"), describe,
     onApply: async id => {
-      const live = await plugin.readyProvider(true), task = live.get("task", id);
-      if (!task) throw new Error("Native task not found; refresh the watched folders.");
-      if (task.source?.path) await assertNoteAccess(plugin.app, live, task.source.path, { action: "edit", doc: docPolicyOf(task) });
-      await live.workspace.linkMention(record.id, id, task.heads);
+      await writeTask(plugin, id, { add: { mentions: [record.id] }, send });
       onLinked?.();
     },
   });

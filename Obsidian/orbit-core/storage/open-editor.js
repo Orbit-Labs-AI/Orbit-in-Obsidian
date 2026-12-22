@@ -53,4 +53,4 @@ async function saveOpenNote(app, file) {
   return answer;
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, hasUnsavedText, unsavedTexts, plain, likeFile, agree };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, unsavedTexts, hasUnsavedText, plain, likeFile, agree };

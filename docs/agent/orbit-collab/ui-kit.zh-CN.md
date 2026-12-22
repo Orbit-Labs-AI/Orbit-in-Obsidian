@@ -128,7 +128,7 @@ added: 2026-12-23
 | `tokenField(parent, { value, suggestions, onChange, label })` | 几个自由填写的值，例如标签 | `destroy()` |
 | `chipList(parent, { items, onRemove })` | 已经选中的内容 | |
 | `frequencyField(parent, { value, onChange, label })`、`formatFrequency(text)` | 多久重复一次；把它写成文字 | |
-| `dateField(parent, { value, onChange, label })`、`openDatePicker(anchor, { value, onPick, onClear })` | 表单里的日期；在其他地方弹出的日历。来自 `date-picker.js`；值写作 `YYYY-MM-DD`，年份从 2000 到 2100 | |
+| `dateField(parent, { value, onChange, label })`、`openDatePicker(anchor, { value, onPick, onClear, reference })` | 表单里的日期；在其他地方弹出的日历。控件会重画时，`anchor` 传一直在的卡片，`reference` 返回卡片里当前的控件。来自 `date-picker.js`；值写作 `YYYY-MM-DD`，年份从 2000 到 2100 | |
 | `formatDate(value)`、`parseDate(text)` | 把日期写成文字；把键入的 `tomorrow`、`下周一` 等文字换成日期。来自 `date-picker.js` | |
 
 ## 图表
