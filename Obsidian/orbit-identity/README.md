@@ -26,6 +26,8 @@ Local GitHub attribution, canonical seven-property document enforcement, folder 
 | `Open the getting started guide` / `Show me around: a tour of the interface` | Reopen onboarding checklist or interactive UI tour |
 | `Rebuild caches and clean up` | Clean stale local caches and rebuild indexes |
 
+Other plugins ask Identity for the member folder and store compatibility. An edit request creates a task for an owner; it does not change permissions.
+
 ## Build and install
 
 ```sh

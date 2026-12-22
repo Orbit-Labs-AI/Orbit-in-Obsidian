@@ -171,7 +171,7 @@ class DecisionRequests {
     const rec = api.get("decision", id), state = voteState(api, rec);
     const breaks = !!req.choice && state?.phase === "ended"
       && ((state.waiting === "tiebreak" && (V.tieBreakerOf(api) || rec?.values.owner) === actor) || (state.waiting === "owner" && !!state.result?.other));
-    if (manages(api, rec, actor) && !hasConflicts(rec) && (state?.phase === "ended" || state?.phase === "closed") && !breaks) {
+    if (manages(api, rec, actor) && !hasConflicts(rec) && (state?.phase === "ended" || state?.phase === "closed") && state.waiting !== "held" && !breaks) {
       const d = await this.describeWithRef(api, rec);
       return { decision: d, state: d.state, ended: true };
     }
@@ -295,7 +295,7 @@ class DecisionRequests {
         ...(Array.isArray(tally.void) ? { void: tally.void } : {}),
       },
       result: tally ? V.voteResult(v, tally) : null,
-      tiebreak: r.tiebreak ? { choice: r.tiebreak.choice, label: label(r.tiebreak.choice), actor: r.tiebreak.actor, at: r.tiebreak.at } : null,
+      tiebreak: r.tiebreak && !vote?.result?.incomplete ? { choice: r.tiebreak.choice, label: label(r.tiebreak.choice), actor: r.tiebreak.actor, at: r.tiebreak.at } : null,
       linkedFrom: V.linksTo(journalListing(api, "decision"), r.id).map(e => ({ id: e.record.id, title: e.record.values?.title || "", relation: e.relation })),
       comments: decisionRecords(api, "comment", r.id).filter(c => !c.values.deleted).length,
       ...(conflicts.length ? { conflicts } : {}),
@@ -318,7 +318,7 @@ class DecisionRequests {
     if (has(patch, "quorum") || has(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [], recheck: false, voided: [] };
     const eff = def.length
-      ? V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) })
+      ? V.editEffects(api, d, patch)
       : { recheck: false, voided: [] };
     const rec = await write(P.withMovedLinks(api, d.values, patch));
     return {
@@ -378,6 +378,7 @@ class DecisionRequests {
     needLive(this.app, d, E.archived);
     const state = voteState(api, d), result = state?.result || {};
     need(state?.phase !== "closed" && state?.phase !== "draft", "not-open", E["not-open"]);
+    if (result.incomplete) throw P.endRefusal({ code: "held" }, api);
     need(state?.phase === "ended", "running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
     need(result.kind === "single" && (result.tied || []).length > 0, "not-tied", "This vote is not tied.");
     need(V.tiebreakReady(state), "running", E.running, { time: new Date(Date.parse(state.deadline) + V.GRACE_MS).toISOString() });

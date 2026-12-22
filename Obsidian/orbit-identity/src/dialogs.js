@@ -6,9 +6,8 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
-const { folderPaths } = require("../../orbit-collab-core/member-folders");
 const {
-  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, fail, div, span, pluginApi, openNote, fmtTime,
+  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, refuse, fail, div, span, pluginApi, openNote, fmtTime,
   messageOf, hasConflicts, memberLabel, button, iconBtn, setLabel, chip, bannerBox, banner,
   personTag, checkRow, arrowKeys, diagnosticText,
 } = require("./ui");
@@ -420,8 +419,26 @@ class MemberProfileModal extends IdentityModal {
     this.aliasesEl = div(this.contentEl);
     this.statsList = div(this.section("", "orbit-identity-work"), "orbit-identity-stats");
     this.footerEl = this.footer();
-    this.watch(() => this.render());
+    this.watch(() => { this.render(); void this.findTasks(); });
     this.focusAfterOpen(this.primaryButton);
+  }
+  async findTasks() {
+    const turn = this.taskLookup = (this.taskLookup || 0) + 1;
+    try {
+      const file = await this.plugin.memberTaskFile?.(this.login);
+      if (this.closed || this.taskLookup !== turn) return;
+      this.taskFile = file;
+      this.render();
+    } catch (error) { if (!this.closed && this.taskLookup === turn) this.showError(error); }
+  }
+  async openTasks() {
+    try {
+      const file = await this.plugin.memberTaskFile(this.login);
+      if (this.closed) return;
+      if (!file) fail("Document is missing or outside the allowed scope.");
+      this.close();
+      openNote(this.plugin, file);
+    } catch (error) { if (!this.closed) this.showError(error); }
   }
   counts() {
     try {
@@ -466,10 +483,10 @@ class MemberProfileModal extends IdentityModal {
       }
     }
     const board = pluginApi(this.app, "orbit-board");
-    const tasks = plugin.memberTaskFile?.(this.login) ?? this.app.vault.getAbstractFileByPath(folderPaths(this.login, label, plugin.settings).tasksPath);
+    const tasks = this.taskFile;
     if (this.changedSince("actions", [typeof board?.openForMember, tasks?.path || "", actor])) {
       this.footerEl.empty();
-      if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => { this.close(); openNote(plugin, tasks); }, { quiet: true, icon: "file-text" });
+      if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => void this.openTasks(), { quiet: true, icon: "file-text" });
       if (this.login === actor) button(this.footerEl, t("Edit my alias"), () => { this.close(); plugin.openMemberCard(); }, { quiet: true });
       div(this.footerEl, "orbit-ui-spacer");
       this.primaryButton = typeof board?.openForMember === "function"
@@ -493,6 +510,7 @@ class DocumentPolicyModal extends IdentityModal {
     this.saveButton = this.cancelSave(t("Save"));
     this.saveButton.disabled = true;
     this.refs.push(this.app.workspace.on(DOCUMENTS_CHANGED, () => { if (!this.base && !this.closed) void this.load(); }));
+    this.refs.push(this.app.workspace.on("orbit-access:changed", () => this.updateHint()));
     void this.load();
   }
   async read() {
@@ -568,6 +586,7 @@ class DocumentPolicyModal extends IdentityModal {
       div(copy, "orbit-identity-choice-help", t(PERMISSION_HELP[perm]));
     }
     if (owner && editable && !policy) this.help(choices, t("Only the owner can change who may edit."));
+    this.permissionHint = this.help(choices, "");
     this.editorsLabel = this.form.createEl("dt", { text: t("Editors") });
     this.editorsCell = this.form.createEl("dd");
     const people = div(this.editorsCell, "orbit-identity-people", undefined, { "data-field": "editors" });
@@ -582,7 +601,14 @@ class DocumentPolicyModal extends IdentityModal {
     this.renderEditors(policy, members);
     this.update();
   }
+  updateHint() {
+    if (this.closed || !this.permissionHint) return;
+    const show = this.draft.permission !== "team" && this.plugin.access?.enforce?.() === false;
+    this.permissionHint.hidden = !show;
+    this.permissionHint.setText(show ? t("Until the team enforces edit rules, other members see a notice but can still edit the text of this note.") : "");
+  }
   renderEditors(policy, members) {
+    this.updateHint();
     this.editorsLabel.hidden = this.editorsCell.hidden = this.draft.permission !== "participants";
     this.editorsList.empty();
     for (const l of this.draft.editors) {
