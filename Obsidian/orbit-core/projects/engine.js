@@ -379,7 +379,7 @@ function createRateTracker({ now = () => Date.now() } = {}) {
       }
       const b = bOf(String(e?.resource || "core").toLowerCase());
       b.remaining = 0;
-      b.resetAt = Math.max(+e?.reset || 0, t0 + 60000);
+      b.resetAt = +e?.reset > t0 ? +e.reset : b.resetAt > t0 ? b.resetAt : t0 + 60000;
     },
     noteSuccess(g = "default") {
       offline = false;
@@ -634,7 +634,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     try {
       const ans = await work();
       assertCurrent();
-      if (ans?.headers) tracker.noteHeaders(ans.headers);
       if (ans?.data?.rateLimit) tracker.noteGraphQL(ans.data.rateLimit);
       tracker.noteSuccess(group);
       return ans;
@@ -856,12 +855,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
               const { q, res } = await ask(variant);
               if (res.data?.repository == null && res.errors?.length) {
                 const types = res.errors.map(e => String(e?.type || "").toUpperCase());
-                if (types.includes("RATE_LIMITED")) {
-                  const err = new GitHubError("rate", 429);
-                  tracker.noteRateError(err, group);
-                  emit("status");
-                  throw err;
-                }
                 if (types.includes("FORBIDDEN")) throw new GitHubError("permissions", 403);
               }
               if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }

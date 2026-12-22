@@ -551,3 +551,33 @@ test("Notify can reread an empty inbox without a refresh loop and sees a saved i
   assert.equal(second.data.inbox().rows[0].number, 5);
   assert.equal(second.events.filter(e => e.reason === "inbox").length, 1);
 });
+
+test("GraphQL exhaustion, including partial answers, waits for its own reset without blocking REST", async t => {
+  for (const partial of [false, true]) {
+    const clock = createClock();
+    const reset = clock.now() + 90_000;
+    let queries = 0;
+    const fake = { request: async ({ url }) => {
+      if (url.endsWith("/user")) return { status: 200, text: JSON.stringify({ login: "alice" }) };
+      if (!url.endsWith("/graphql")) return { status: 200, text: "[]" };
+      queries++;
+      const data = partial ? { repository: {}, rateLimit: { remaining: 0, resetAt: new Date(reset).toISOString() } } : null;
+      const headers = partial ? {} : { "x-ratelimit-reset": String(reset / 1000), "x-ratelimit-remaining": "0" };
+      return { status: 200, text: JSON.stringify({ data, errors: [{ type: "RATE_LIMITED" }] }), headers };
+    } };
+    const { data } = setup({ fake, now: clock.now });
+    t.after(() => data.dispose());
+    const ask = () => data.pullStates({ repo: "o/r", numbers: [1] });
+    await assert.rejects(ask(), e => e.code === "rate" && e.status === 429 && e.resource === "graphql");
+    assert.equal(data.status().rate.graphql.remaining, 0);
+    assert.equal(data.status().rate.graphql.resetAt, reset);
+    assert.equal(data.status().rate.core.remaining, 5000);
+    await data.loadList(PULLS);
+    clock.advanceSync(89_000);
+    await assert.rejects(ask(), { code: "rate" });
+    assert.equal(queries, 1);
+    clock.advanceSync(1000);
+    await assert.rejects(ask(), { code: "rate" });
+    assert.equal(queries, 2);
+  }
+});

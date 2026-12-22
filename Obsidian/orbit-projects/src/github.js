@@ -191,6 +191,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
   const own = tUrl => { try { const u = new URL(tUrl); return u.origin === origin && (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`) || tUrl === graphqlUrl); } catch { return false; } };
   const shared = (k, run) => inflight.get(k) || (() => { const p = Promise.resolve().then(run).finally(() => { if (inflight.get(k) === p) inflight.delete(k); }); inflight.set(k, p); return p; })();
   const parseJson = (txt, st) => { if (!txt) return null; try { return JSON.parse(txt); } catch { throw new GitHubError("failed", st); } };
+  const resourceOf = target => target === graphqlUrl ? "graphql" : target.startsWith(`${base}/search/`) ? "search" : "core";
   const failOf = (st, h, txt, tUrl) => {
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
@@ -201,7 +202,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     const ra = +h["retry-after"];
     if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
       return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), {
-        limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || "core"),
+        limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || resourceOf(tUrl)),
       });
     }
     if (st === 403) {
@@ -228,7 +229,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     const st = +ans?.status || 0;
     const rh = lowerHeaders(ans?.headers);
     if (st >= 300 && st < 400 && st !== 304) throw new GitHubError("invalid", st);
-    rate?.noteHeaders?.(rh);
+    rate?.noteHeaders?.(rh, resourceOf(tUrl));
     return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
   }
 
@@ -262,7 +263,11 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
       const ans = parseJson(text, status);
       const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
-      if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError(errors.some(e => e.type === "RATE_LIMITED") ? "rate" : "invalid", status), { graphqlErrors: errors });
+      if (errors.some(e => e.type.toUpperCase() === "RATE_LIMITED")) {
+        const reset = Date.parse(ans?.data?.rateLimit?.resetAt) || +headers["x-ratelimit-reset"] * 1000 || 0;
+        throw Object.assign(new GitHubError("rate", 429, reset), { resource: "graphql", graphqlErrors: errors });
+      }
+      if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError("invalid", status), { graphqlErrors: errors });
       return { data: ans.data, errors };
     },
     viewer: () => req("GET", "/user"),
