@@ -665,7 +665,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async ensureAccount(actor, api) {
     if (!validLogin(actor || "")) return null;
     const device = safely(() => api?.deviceId?.()) || deviceIdOf(this.app);
-    if (this.account?.login === actor && !(this.account.store.memory && device)) { await this.account.ready; return this.account.store; }
+    if (this.account?.login === actor && !(this.account.store.memory && device)) return this.loadAccount(this.account);
     const prev = this.account;
     this.account = null;
     if (prev?.store?.dispose) void prev.store.dispose();
@@ -678,15 +678,17 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         });
       } catch (e) { console.error("Orbit Notify account state", e); }
     }
-    const entry = { login: actor, store: store || memoryStore(), ready: null };
-    entry.ready = (async () => {
-      try { await entry.store.load(); } catch {}
-      if (entry.store.memory) return;
+    this.account = { login: actor, store: store || memoryStore() };
+    return this.loadAccount(this.account);
+  }
+  async loadAccount(entry) {
+    await entry.store.load();
+    if (entry !== this.account) throw notReady(ERR.identity, { transient: true });
+    if (!entry.store.memory) {
+      const actor = entry.login;
       const pending = this.pendingStart?.[actor];
       if (pending) { if (!isInt(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
-    })();
-    this.account = entry;
-    await entry.ready;
+    }
     return entry.store;
   }
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
