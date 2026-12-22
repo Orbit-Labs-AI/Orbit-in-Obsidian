@@ -268,10 +268,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (this.managedVault === null) void this.detectManagedVault();
     if (this.bindingsProblem) void this.loadBindings();
     void this.collab?.poll();
-    if (this.hasOpenView()) {
-      void this.repoStateStore?.revalidate();
-      for (const v of this.openViews()) v.onWindowFocus?.();
-    }
+    for (const v of this.openViews()) v.onWindowFocus?.();
   }
 
   onOnline(online) {
@@ -292,6 +289,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.dataLayer = require("../../orbit-core/projects/engine").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
         pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
+        onCacheError: () => { if (this.active) new Notice(t("The offline copy could not be saved; your work on GitHub is unchanged.")); },
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
