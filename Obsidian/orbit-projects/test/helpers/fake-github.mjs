@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 const API = "https://api.github.com";
 const etagOf = text => `"${createHash("sha1").update(text).digest("hex").slice(0, 16)}"`;
+const withoutWeakMark = tag => tag.replace(/^W\//, "");
 const sha40 = seed => createHash("sha1").update(String(seed)).digest("hex");
 
 export function pullRequest(repo, number, { title = `Pull ${number}`, author = "bob", state = "open", draft = false, requested = [], head = sha40(`${repo}#${number}`), updated = "2026-11-20T10:00:00Z", labels = [], body = "x".repeat(4000) } = {}) {
@@ -52,8 +53,8 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
   function json(value, { headers = {}, resource = "core", ifNoneMatch = "", status = 200 } = {}) {
     const text = JSON.stringify(value);
     const etag = etagOf(text);
-    if (ifNoneMatch && ifNoneMatch === etag) return { status: 304, headers: { etag, ...rateHeaders(resource) }, text: "" };
-    return { status, headers: { "content-type": "application/json", etag, ...rateHeaders(resource), ...headers }, text };
+    if (withoutWeakMark(ifNoneMatch) === etag) return { status: 304, headers: { etag, ...rateHeaders(resource) }, text: "" };
+    return { status, headers: { "content-type": "application/json", etag: `W/${etag}`, ...rateHeaders(resource), ...headers }, text };
   }
 
   function paged(items, url, ifNoneMatch, pathForLinks) {

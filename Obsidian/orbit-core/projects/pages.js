@@ -1,14 +1,17 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
-const { sameValue } = require("./entities");
 
-const incomplete = () => Object.assign(new Error(t("GitHub did not return a consistent list; saved results are unchanged.")), { code: "incomplete" });
+const RECHECK_WIDTH = 3;
+
+const incomplete = () => Object.assign(new Error(t("GitHub's answer was incomplete. Try again.")), { code: "incomplete" });
+const moved = () => Object.assign(incomplete(), { moved: true });
+const opaque = etag => etag.replace(/^W\//, "");
 
 async function conditional(read, url, cached, { fresh = false, ...options } = {}) {
   const etag = fresh ? "" : cached?.etag || "";
   let ans = await read(url, { ...options, etag, fresh });
-  if (ans.status === 304 && (!etag || (ans.etag && ans.etag !== etag))) {
+  if (ans.status === 304 && (!etag || (ans.etag && opaque(ans.etag) !== opaque(etag)))) {
     ans = await read(url, { ...options, etag: "", fresh: true });
     if (ans.status === 304) throw incomplete();
   }
@@ -18,16 +21,17 @@ async function conditional(read, url, cached, { fresh = false, ...options } = {}
 
 function pageOf(url) {
   let raw;
-  try { raw = new URL(url).searchParams.get("page") ?? "1"; } catch { throw incomplete(); }
+  try { raw = new URL(url).searchParams.get("page"); } catch { throw incomplete(); }
+  if (raw === null) return null;
   if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw incomplete();
   return Number(raw);
 }
 
 function follows(start, next, index) {
   const base = new URL(start);
-  let target;
-  try { target = new URL(next); } catch { return false; }
-  if (target.origin !== base.origin || target.username || target.password || target.hash || pageOf(next) !== index + 1) return false;
+  const number = pageOf(next);
+  const target = new URL(next);
+  if (target.origin !== base.origin || target.username || target.password || target.hash || (number !== null && number !== index + 1)) return false;
   if (target.pathname !== base.pathname) {
     const alias = target.pathname.replace(/\/repositories\/\d+\//, "/repositories/");
     if (alias === target.pathname || alias !== base.pathname.replace(/\/repos\/[^/]+\/[^/]+\//, "/repositories/")) return false;
@@ -35,26 +39,25 @@ function follows(start, next, index) {
   return [...base.searchParams].every(([k, v]) => k === "page" || target.searchParams.get(k) === v);
 }
 
-async function readPages(read, start, {
+async function readOnce(read, start, {
   maxPages, width = 1, limit = Infinity, truncate = false, previous = () => null,
-  field, slim = r => r, key = r => r.id, include, onChunk, ...options
+  field, slim = r => r, key = r => r.id, include, onChunk, fresh = false, ...options
 }) {
   const pages = [], seen = new Set();
-  let next = start, last = 0, total = null, changed = false, count = 0;
-  const fetch = async (url, old) => {
+  let next = start, last = 0, changed = false, count = 0;
+
+  const load = async (url, old, anew) => {
     const fullEnd = old && !old.links?.next && old.size === Number(new URL(url).searchParams.get("per_page"));
     const cached = !fullEnd && old?.links && Array.isArray(old.rows) ? old : null;
-    const ans = await conditional(read, url, cached, options);
+    const ans = await conditional(read, url, cached, { ...options, fresh: anew });
     if (ans.status === 304) return cached;
     const source = field ? ans.body[field] : ans.body;
     if (!Array.isArray(source) || ans.body.incomplete_results) throw incomplete();
     const rows = source.map(slim);
-    if (rows.some(row => !row)) throw incomplete();
-    const reported = ans.body.total_count;
-    if (reported != null && (!Number.isInteger(reported) || reported < 0)) throw incomplete();
+    if (rows.some(row => !row || key(row) == null)) throw incomplete();
     return {
       url, etag: ans.etag || "", links: ans.links || {}, size: source.length,
-      rows: include ? rows.filter(include) : rows, total: reported ?? null,
+      rows: include ? rows.filter(include) : rows, total: ans.body.total_count ?? null,
     };
   };
 
@@ -66,27 +69,22 @@ async function readPages(read, start, {
       if (i) target.searchParams.set("page", String(n + i));
       const url = i ? target.href : next;
       const old = previous(url);
-      const page = await fetch(url, old);
+      const page = await load(url, old, fresh);
       if (page !== old) changed = true;
       return page;
     }));
     for (const page of answers) {
+      if (!next) throw moved();
       const index = pages.length + 1;
-      if (page.url !== next || pageOf(next) !== index) throw incomplete();
-      if (page.total != null) {
-        if (total != null && total !== page.total) throw incomplete();
-        total = page.total;
-      }
       next = page.links.next || "";
-      if (page.links.last) {
-        last = pageOf(page.links.last);
-        if (last < index || (next && last === index)) throw incomplete();
-      }
+      const end = page.links.last ? pageOf(page.links.last) : null;
+      if (end !== null && (end < index || (next && end === index))) throw incomplete();
+      last = end ?? last;
       if (next && (!page.size || !follows(start, next, index))) throw incomplete();
-      if (!next && last > index) throw incomplete();
+      if (!next && last > index) throw moved();
       for (const row of page.rows) {
         const id = key(row);
-        if (id == null || seen.has(id)) throw incomplete();
+        if (seen.has(id)) throw moved();
         seen.add(id);
       }
       pages.push(page);
@@ -97,18 +95,23 @@ async function readPages(read, start, {
   }
   const complete = !next && seen.size <= limit;
   if (!complete && !truncate) throw incomplete();
-  if (total != null && (seen.size > total || (count < Math.min(total, limit)))) throw incomplete();
 
-  if (changed) {
-    for (let i = 0; i < pages.length - 1; i += width) {
-      await Promise.all(pages.slice(i, Math.min(i + width, pages.length - 1)).map(async page => {
-        const check = await fetch(page.url, page);
-        if (check !== page && (!sameValue(check.rows, page.rows) || check.links.next !== page.links.next || check.total !== page.total)) throw incomplete();
-      }));
-    }
+  const recheck = async i => {
+    const page = pages[i], keys = new Set(page.rows.map(key));
+    pages[i] = await load(page.url, page, false);
+    const { rows, links } = pages[i];
+    if (rows.length !== keys.size || !rows.every(row => keys.has(key(row))) || !links.next) throw moved();
+  };
+  for (let i = 0; changed && i < pages.length - 1; i += RECHECK_WIDTH) {
+    await Promise.all(Array.from({ length: Math.min(RECHECK_WIDTH, pages.length - 1 - i) }, (_, j) => recheck(i + j)));
   }
-  options.signal?.throwIfAborted?.();
-  return { pages, complete, rows: pages.flatMap(p => p.rows).slice(0, limit) };
+  return { pages, complete, total: pages.at(-1)?.total ?? null, rows: pages.flatMap(p => p.rows).slice(0, limit) };
+}
+
+async function readPages(read, start, options) {
+  try { return await readOnce(read, start, options); }
+  catch (error) { if (!error?.moved) throw error; }
+  return readOnce(read, start, options);
 }
 
 module.exports = { conditional, incomplete, readPages };

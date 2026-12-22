@@ -426,9 +426,13 @@ function createRateTracker({ now = () => Date.now() } = {}) {
 
 async function readChecks(gh, repo, sha, { previous, fresh } = {}) {
   const base = `${gh.repoPath(repo)}/commits/${sha}`;
-  const read = (path, field, slim) => readPages(gh.conditional, gh.url(`${base}/${path}`, { per_page: PAGE_SIZE }), {
-    maxPages: 10, field, slim, previous, fresh,
-  });
+  const read = async (path, field, slim) => {
+    const answer = await readPages(gh.conditional, gh.url(`${base}/${path}`, { per_page: PAGE_SIZE }), {
+      maxPages: 10, field, slim, previous, fresh,
+    });
+    if (answer.total !== null && answer.total !== answer.rows.length) throw incomplete();
+    return answer;
+  };
   const [runs, statuses] = await Promise.all([
     read("check-runs", "check_runs", entities.slimCheckRun),
     read("status", "statuses", entities.slimStatus),
@@ -785,7 +789,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           onChunk(rows, progress) {
             const chunk = rows.map(overlay);
             if (!stored) {
-              previews.set(lk, [...(previews.get(lk) || []), ...chunk]);
+              const shown = new Map((previews.get(lk) || []).map(row => [row.number, row]));
+              for (const row of chunk) shown.set(row.number, row);
+              previews.set(lk, [...shown.values()].sort((a, b) => b.number - a.number));
               emit("lists", lk);
             }
             onChunk?.(chunk, progress);
