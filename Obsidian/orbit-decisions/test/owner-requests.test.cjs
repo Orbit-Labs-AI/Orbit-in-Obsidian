@@ -46,6 +46,31 @@ describe("what an agent may do with a decision in its owner's name", () => {
     assert.deepEqual(unchanged.decision.options.slice(0, 2), options);
   });
 
+  it("the edit preview and the saved edit agree about ballots cast in an extension", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    const options = [{ id: "a", label: "Plan A" }, { id: "b", label: "Plan B" }, { id: "c", label: "Plan C" }];
+    const id = await alice.decide({ options, quorum: 3, closesAt: new Date(Date.now() + MINUTE).toISOString() });
+    const bob = await team.device("bob"), carol = await team.device("carol");
+    team.pass(HOUR);
+    await bob.vote(id, ["c"]);
+    await carol.vote(id, ["c"]);
+    await team.sync();
+    assert.equal(alice.state(id).tally.counts.c, 2);
+    const { host, request } = await alice.screen(), modal = host.openDialog(id);
+    await host.settle();
+    modal.child.startEdit();
+    const { rows, effects } = modal.child.editing;
+    host.click(rows.find(row => row.id === "c").remove);
+    await host.settle();
+    const preview = effects.textContent;
+    modal.close();
+    const { voided } = await request({ operation: "decision.edit", id, expectedHeads: alice.heads(id), patch: { options: options.slice(0, 2) } });
+    const affected = votes => votes.map(b => [b.actor, b.reason]);
+    assert.deepEqual(affected(alice.state(id).tally.void), [["bob", "option-removed"], ["carol", "option-removed"]]);
+    assert.deepEqual(affected(voided), affected(alice.state(id).tally.void));
+    assert.match(preview, /bob.*carol.*their votes become void/i);
+  });
+
   it("wording matches exact spaces first and asks for an ID rather than guessing between similar options", async t => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
     const options = [{ id: "a", label: "Plan  A" }, { id: "b", label: "Plan A" }, { id: "c", label: "Plan C" }];
@@ -62,6 +87,28 @@ describe("what an agent may do with a decision in its owner's name", () => {
     assert.deepEqual(removed.decision.options, [options[0], options[2]]);
     assert.deepEqual(removed.voided.map(b => b.actor), ["carol"]);
     assert.deepEqual(alice.state(id).tally.ballots.map(b => b.actor), ["bob"]);
+  });
+
+  it("a missing task does not prevent an owner ending or reopening a vote or a reviewer approving a page", async t => {
+    const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob"), taskId = newId();
+    alice.journal.externalTask = id => id === taskId ? { id, kind: "task", conflicts: {} } : null;
+    const vote = await alice.decide({ taskId }), review = await alice.decide({ ...REVIEW, taskId });
+    await team.sync();
+    alice.journal.externalTask = () => null;
+    await bob.vote(vote, ["a"]);
+    await bob.vote(review, ["approve"]);
+    await team.sync();
+    await bob.api.mutate("decision", review, { status: "closed", outcome: "approve" }, { expectedHeads: bob.heads(review), resolve: true });
+    const { request } = await alice.screen();
+    await request({ operation: "decision.end", id: vote, expectedHeads: alice.heads(vote) });
+    assert.equal(alice.state(vote).outcome, "a");
+    await request({ operation: "decision.open", id: vote, expectedHeads: alice.heads(vote) });
+    await team.sync();
+    for (const device of team.devices) {
+      assert.equal(pageOf(device, review), "approved, round 1");
+      assert.equal(device.state(vote).phase, "voting");
+      for (const id of [vote, review]) assert.equal(device.get(id).values.taskId, taskId);
+    }
   });
 
   it("a page review is decided on its page: its owner's agent can neither conclude it as approved nor reopen it, and the page keeps waiting for its reviewer", async t => {

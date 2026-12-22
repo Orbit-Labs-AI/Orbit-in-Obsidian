@@ -1,7 +1,57 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
-import { keptTexts, loadMargin, railScene, topicOf, tick } from "./helpers-margin.mjs";
+import { keptTexts, loadMargin, loadPlugin, railScene, topicOf, tick } from "./helpers-margin.mjs";
+
+test("a background tab cannot consume the new-changes mark before the history button is shown", async t => {
+  const { margin } = loadMargin(), scene = railScene({ settings: { marginAutoFold: true } });
+  const head = "a".repeat(40), visits = [];
+  const Plugin = loadPlugin({ "../../orbit-collab-core/changes": {
+    lastLook: (_app, actor) => ({ actor, at: 0, head: visits.at(-1)?.[2] }),
+    afterLook: change => change.afterLook,
+    readHistory: async (_app, _path, { look }) => ({ look, head, changes: [{ editor: "bob", afterLook: look.head !== head }] }),
+    markSeen: (_app, actor, path, _at, revision) => visits.push([actor, path, revision]),
+  } });
+  const plugin = Object.assign(new Plugin(), scene.plugin, {
+    active: true, bubbles: new Map(), changesOf: Plugin.prototype.changesOf, changesGit: async () => null, syncReadingRails() {},
+  });
+  const open = async () => {
+    const rail = new margin.MarginRail(plugin, scene.adapter);
+    t.after(() => rail.destroy());
+    rail.sync();
+    await tick();
+    return rail;
+  };
+  const close = rail => { rail.destroy(); plugin.endVisits(); };
+  scene.scroller.clientWidth = 0;
+  const background = await open();
+  background.write(background.read());
+  close(background);
+  assert.deepEqual(visits, []);
+  scene.scroller.clientWidth = 1400;
+  scene.doc.hidden = true;
+  const minimized = await open();
+  minimized.write(minimized.read());
+  close(minimized);
+  assert.deepEqual(visits, []);
+  scene.doc.hidden = false;
+  plugin.settings.marginAutoFold = false;
+  const hiddenButton = await open();
+  hiddenButton.write(hiddenButton.read());
+  close(hiddenButton);
+  assert.deepEqual(visits, []);
+  plugin.settings.marginAutoFold = true;
+  const shown = await open();
+  assert.equal(shown.changesUnseen, true);
+  assert.deepEqual(visits, []);
+  shown.write(shown.read());
+  shown.sync();
+  shown.write(shown.read());
+  assert.equal(shown.changesUnseen, true);
+  assert.deepEqual(visits, [["alice", "a.md", head]]);
+  close(shown);
+  assert.equal((await open()).changesUnseen, false);
+});
 
 test("The margin keeps reserve mode when reserving room makes a scrollbar appear, and asks for no endless measure", () => {
   const { margin } = loadMargin();
@@ -56,6 +106,48 @@ function deferred() {
   const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
+
+test("opening the sidebar moves the margin draft with its capture and text to a single popover", async t => {
+  const { scene, rail, draft } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  rail.setHandedOff(true);
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 1);
+  assert.ok(opened[0] === draft.capture);
+  assert.equal(opened[0].draft.text, "A comment worth keeping");
+  assert.ok(!rail.draft);
+  rail.setHandedOff(false);
+  assert.ok(!rail.draft);
+});
+
+test("opening the sidebar never replaces a different draft already open in the popover", async t => {
+  const { scene, rail } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { current: { capture: {} }, compose: capture => opened.push(capture) };
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 0);
+  assert.deepEqual(scene.plugin.unsent, ["A comment worth keeping"]);
+});
+
+test("a margin comment already being sent is not offered to send a second time when the sidebar opens", async t => {
+  const write = deferred();
+  const { scene, rail, draft } = draftScene(() => write.promise);
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  const sending = draft.post();
+  rail.setHandedOff(true);
+  write.resolve({ id: "saved" });
+  await sending;
+  assert.equal(opened.length, 0);
+  assert.equal(scene.plugin.posts.length, 1);
+  assert.deepEqual(keptTexts(scene.plugin), []);
+});
 
 test("Sending a margin comment shows it in place at once and keeps its text until the journal holds the thread", async () => {
   const write = deferred();
