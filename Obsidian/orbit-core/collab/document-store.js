@@ -59,7 +59,7 @@ function whileLoading({ known: _known, ...facts }) {
 class DocumentStore {
   constructor(app, host) {
     Object.assign(this, {
-      app, host, complete: false, trouble: "", root: null, files: new Map(), owed: [], tail: Promise.resolve(), shown: null, rights: null, seq: 0,
+      app, host, complete: false, trouble: "", root: null, files: new Map(), renames: [], owed: [], telling: false, tail: Promise.resolve(), shown: null, rights: null, seq: 0,
       misses: 0, unpaid: 0, retryTimer: null, gatherTimer: null, closing: false, disposed: false, lifetime: new AbortController(), refs: [], reported: new Set(),
     });
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
@@ -99,7 +99,7 @@ class DocumentStore {
     }
     on(vault, "rename", (file, old) => {
       if (stored(file?.path) || stored(old)) this.gather();
-      else if (typeof file?.path === "string" && typeof old === "string" && !Array.isArray(file.children)) void this.documentMoved(file.path, old).catch(() => {});
+      else if (typeof file?.path === "string" && typeof old === "string" && !Array.isArray(file.children)) this.renamed(file.path, old);
     });
     on(workspace, "orbit-sync:pulled", detail => {
       if (["added", "modified", "deleted", "changed"].some(list => Array.isArray(detail?.[list]) && detail[list].some(stored))) this.gather();
@@ -122,7 +122,24 @@ class DocumentStore {
   rightsNow() { return this.state === "ready" ? this.records.writers().filter(login => this.isAdmin(login)).join() : null; }
   placesChanged() {
     this.records.replace();
-    this.announce();
+    this.laterThisTurn();
+  }
+  renamed(path, old) {
+    this.renames.push({ op: "move", path, details: { from: old } });
+    this.laterThisTurn();
+  }
+  laterThisTurn() {
+    if (this.telling) return;
+    this.telling = true;
+    queueMicrotask(() => { this.telling = false; if (!this.disposed) { this.noteRenames(); this.announce(); } });
+  }
+  noteRenames() {
+    const renames = this.renames.splice(0);
+    if (renames.length) void this.owe(renames.map(rename => ({ ...rename, details: { ...rename.details, page: this.pageAt(rename.path) } }))).catch(() => {});
+  }
+  pageAt(path) {
+    const facts = factsAt(this.app, path);
+    return facts.known ? facts : null;
   }
 
   refresh() {
@@ -225,6 +242,7 @@ class DocumentStore {
   }
 
   read(path, facts = factsAt(this.app, path)) {
+    if (this.renames.length && this.complete) this.noteRenames();
     if (this.state !== "ready" || (facts.known === false && this.records.restricts(path))) return whileLoading(facts);
     return Object.freeze({ state: "ready", owner: facts.owner || "", ...this.records.read(path, facts) });
   }
@@ -257,13 +275,17 @@ class DocumentStore {
     return actor;
   }
 
-  async owe(op, path, details = {}) {
+  async owe(changes) {
     if (!this.complete) await this.ready;
     const note = () => {
-      const lines = this.closing ? [] : this.records.linesFor(op, path, details, this.stamp());
-      this.owed.push(...lines.map(line => ({ op, path, details, line, told: false })));
-      if (lines.length) this.showOwed();
-      return lines.length > 0;
+      const before = this.owed.length, places = new Set();
+      for (const { op, path, details } of this.closing ? [] : changes) {
+        if (places.has(details.from)) this.showOwed();
+        places.add(path);
+        this.owed.push(...this.records.linesFor(op, path, details, this.stamp()).map(line => ({ op, path, details, line, told: false })));
+      }
+      if (this.owed.length > before) this.showOwed();
+      return this.owed.length > before;
     };
     const noted = note();
     return this.runInformed(async () => (noted || note() ? this.payOwed() : false));
@@ -272,36 +294,38 @@ class DocumentStore {
     this.records.setLocal(this.owed.map(entry => entry.line));
     this.announce();
   }
-  dueLines({ op, path, details, line }, actor) {
+  payableTogether() {
+    const author = entry => this.actor || entry.line.actor, records = new Set(), [first] = this.owed;
+    const end = this.owed.findIndex(entry => author(entry) !== author(first) || records.size === records.add(entry.line.doc).size);
+    return { actor: author(first), entries: end < 0 ? [...this.owed] : this.owed.slice(0, end) };
+  }
+  dueLines(entries, actor) {
     this.records.setLocal([]);
-    try { return this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(), actor, eventId: line.eventId }); }
+    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(), actor, eventId: line.eventId })); }
     finally { this.records.setLocal(this.owed.map(entry => entry.line)); }
   }
   async payOwed() {
     while (this.owed.length && !this.disposed) {
-      const next = this.owed[0], actor = this.actor || next.line.actor, paid = () => { this.owed.shift(); this.unpaid = 0; this.showOwed(); };
+      const { actor, entries } = this.payableTogether(), paid = () => { this.owed = this.owed.filter(entry => !entries.includes(entry)); this.unpaid = 0; this.showOwed(); };
       if (!actor || !this.folder) return false;
       try {
         await this.readAll();
         this.readable();
-        const due = this.dueLines(next, actor);
+        const due = this.dueLines(entries, actor);
         if (due.length) await this.append(due, paid);
         else paid();
       } catch (error) {
-        if (!next.told) this.warn("documents.write-failed", { op: next.op, error: error?.code || error?.name || "Error" });
-        next.told = true;
+        if (!entries[0].told) this.warn("documents.write-failed", { op: entries[0].op, count: entries.length, error: error?.code || error?.name || "Error" });
+        for (const entry of entries) entry.told = true;
         this.retryLater(this.unpaid++);
         return false;
       }
     }
     return !this.owed.length;
   }
-  documentMoved(path, old) {
-    const facts = factsAt(this.app, path);
-    return this.owe("move", path, { from: old, page: facts.known ? facts : null });
-  }
-  documentRemoved(path) { return this.owe("delete", path); }
-  documentReturned(path, old = path) { return this.owe("restore", path, { from: old }); }
+  documentMoved(path, old) { return this.owe([{ op: "move", path, details: { from: old, page: this.pageAt(path) } }]); }
+  documentRemoved(path) { return this.owe([{ op: "delete", path, details: {} }]); }
+  documentReturned(path, old = path) { return this.owe([{ op: "restore", path, details: { from: old } }]); }
   ownerChanged(path, from, to, { frontmatter } = {}) {
     return this.runInformed(async () => {
       const actor = await this.readyFor();
@@ -316,6 +340,7 @@ class DocumentStore {
   }
 
   async dispose() {
+    this.noteRenames();
     this.closing = true;
     this.lifetime.abort();
     this.becameReady();

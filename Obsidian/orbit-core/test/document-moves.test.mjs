@@ -166,6 +166,53 @@ describe("a page's record follows the page, not its name", () => {
   });
 });
 
+describe("a renamed folder", () => {
+  const FOLDER_PAGES = Array.from({ length: 40 }, (_, number) => `旧/${number}.md`), moved = path => path.replace("旧/", "新/");
+  const opened = async (t, options) => {
+    const files = { [fileOf("alice", ago(9))]: FOLDER_PAGES.map(path => lineOf("alice", path, { permission: "owner" }, { at: ago(9) })).join("") };
+    return open(t, "alice", { pages: Object.fromEntries(FOLDER_PAGES.map(path => [path, byAlice()])), files, ...options });
+  };
+  const renameAll = ({ vault, device }) => { for (const path of FOLDER_PAGES) renamePage(vault, device, path, moved(path)); };
+
+  it("takes every page's restriction along at once, tells its readers once and writes the lines in one go", async t => {
+    const alice = await opened(t);
+    let appends = 0;
+    alice.vault.hooks.before = op => { if (op === "append") appends++; };
+    alice.device.told.length = 0;
+    renameAll(alice);
+    assert.deepEqual(FOLDER_PAGES.filter(path => alice.permission(moved(path)) !== "owner"), []);
+    await turns();
+    assert.equal(appends, 1);
+    assert.ok(alice.device.told.length <= 2, `${alice.device.told.length} announcements`);
+    assert.deepEqual(alice.vault.lines().filter(line => line.op === "move").map(line => line.path), FOLDER_PAGES.map(moved));
+    const bob = await open(t, "bob", { vault: alice.vault });
+    assert.deepEqual(FOLDER_PAGES.filter(path => bob.permission(moved(path)) !== "owner"), []);
+  });
+
+  it("leaves every record at the last name of its page when one is renamed again in the same moment, also before the index of moves has loaded", async t => {
+    for (const indexed of [true, false]) {
+      const alice = await opened(t, { indexed });
+      renameAll(alice);
+      renamePage(alice.vault, alice.device, moved(FOLDER_PAGES[0]), RENAMED);
+      assert.equal(alice.permission(RENAMED), "owner", "at once");
+      await turns();
+      assert.deepEqual([...new Map(alice.vault.lines().slice(FOLDER_PAGES.length).map(line => [line.doc, line.path])).values()].sort(), [RENAMED, ...FOLDER_PAGES.slice(1).map(moved)].sort());
+    }
+  });
+
+  it("whose lines the disk refuses halfway is written once and whole when the disk accepts them", async t => {
+    const alice = await opened(t);
+    let refused = 0;
+    alice.vault.hooks.before = (op, path, text) => { if (op === "append" && !refused++) { alice.vault.put(path, alice.vault.texts.get(path) + text.slice(0, text.length / 2)); throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); } };
+    renameAll(alice);
+    await turns();
+    await alice.store.reload();
+    const lines = alice.vault.lines().filter(line => line.op === "move");
+    assert.equal(new Set(lines.map(line => line.eventId)).size, FOLDER_PAGES.length);
+    assert.equal(lines.length, FOLDER_PAGES.length);
+  });
+});
+
 describe("the record of a deleted page", () => {
   it("a new page at the old name that is deleted again leaves the renamed page's restriction and document ID alone", async t => {
     const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9), { documentId: FIRST }) });

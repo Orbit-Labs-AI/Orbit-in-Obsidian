@@ -261,12 +261,12 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
   function recordsAt(path, page) {
     const rightful = page ? answerFor(path, page).found : [];
     if (rightful.length) return rightful;
-    const recorded = present().filter(doc => keyOf(endOf(doc)) === keyOf(path));
+    const recorded = claiming(path).filter(doc => !doc.removed && keyOf(endOf(doc)) === keyOf(path));
     return recorded.length ? recorded : placed().get(keyOf(path))?.docs || [];
   }
   function recordsMoved(from, to, page) {
     const went = wentFrom(from, to), rightful = page ? answerFor(from, page, went).found : [];
-    return rightful.length ? rightful : present().filter(doc => went(doc, doc));
+    return rightful.length ? rightful : claiming(from).filter(doc => !doc.removed && went(doc, doc));
   }
   function owesLine(doc, op, actor, eventId) {
     if (op === "restore") return doc.removed > 0;
