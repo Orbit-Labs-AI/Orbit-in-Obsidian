@@ -7,7 +7,6 @@ const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const kit = new Proxy({}, { get: (_, k) => require("../../orbit-collab-core/ui-kit")[k] });
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { LayoutSync } = require("./layout-sync");
-const { syncDevice } = require("../../orbit-collab-core/sync-device");
 
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const requestFields = () => require("./request-fields");
@@ -593,7 +592,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.inputDocuments = require("./input-windows").watchInput(this, new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS]), e => this.noteInput(e));
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
-    this.device = syncDevice(this.app, this.manifest.dir);
+    this.device = require("../../orbit-collab-core/sync-device").syncDevice(this.app, this.manifest.dir);
     try {
       const local = await this.device.read();
       if (!this.active) return;

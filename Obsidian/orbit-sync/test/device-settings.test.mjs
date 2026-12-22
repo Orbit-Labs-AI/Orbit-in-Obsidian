@@ -15,6 +15,20 @@ function device(t) {
   return { root, adapter, store: () => configApply.fileStore(app) };
 }
 
+test("a first install confirms that the device file is absent in one round of disk reads", async t => {
+  const { adapter, store } = device(t);
+  let reading = false, together = false;
+  adapter.read = async () => {
+    reading = true;
+    await Promise.resolve();
+    reading = false;
+    throw Object.assign(new Error("missing"), { code: "ENOENT" });
+  };
+  adapter.exists = async () => { together = reading; return false; };
+  assert.equal(await store().read(), null);
+  assert.equal(together, true);
+});
+
 test("an interrupted change leaves the whole previous device file, including the timers and the opt-out", async t => {
   const { root, adapter, store } = device(t), file = path.join(root, FILE);
   await adapter.write(FILE, JSON.stringify(off));
