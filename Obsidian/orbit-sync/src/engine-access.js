@@ -126,7 +126,7 @@ class AccessPart {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const ctx = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
-      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { policies, tracked });
+      const policies = await this.pagePolicies(stage, tracked, { admins, wroteAsAdmin: guard.wroteAsAdmin }), refused = this.pathRefusals(stage, actionOf, guard, held, { policies, tracked });
       if (refused.size) {
         await allowRecordMoves(refused, stage, actionOf, { tracked, actor, engine: this });
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
@@ -154,11 +154,11 @@ class AccessPart {
     };
   }
 
-  async pagePolicies(paths, tracked, admins) {
+  async pagePolicies(paths, tracked, { admins, wroteAsAdmin = login => admins.includes(login) }) {
     const pages = paths.filter(p => /\.md$/i.test(p) && !managedPath(p) && tracked.has(p));
     if (!pages.length) return new Map();
     this.policies ||= new PagePolicies({ headBlobs: list => this.headBlobs(list), readBlobs: (list, options) => this.catBlobs(list, options) });
-    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.(), pages });
+    await this.policies.follow({ tracked, wroteAsAdmin, moves: await this.hooks.moves?.(), pages });
     const texts = await this.catBlobs(pages.map(p => `HEAD:${p}`));
     return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
   }

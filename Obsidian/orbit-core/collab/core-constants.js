@@ -5,7 +5,7 @@ const { safePath, safeNotePath } = require("../storage/vault-paths");
 const { place, recordAt, monthFolder } = require("./store-layout");
 const { PERMISSIONS, assertCanEdit, canEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
-const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
+const { OPTIONS: REVIEW_OPTIONS } = require("./review-options");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 const agentIdentity = () => require("./agent-identity");

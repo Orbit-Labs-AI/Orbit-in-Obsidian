@@ -18,9 +18,10 @@ export const decision = (extra = {}) => ({ title: "Which?", options: [{ id: "a",
 export const comment = (decisionId, extra = {}) => ({ taskId: "", decisionId, parentId: "", text: "A thought", deleted: false, ...extra });
 export const ballot = (decisionId, ...choices) => ({ decisionId, choices, otherText: "", withdrawn: false });
 
-export function openStore({ files = {}, folder = "", now, login = "alice", admins = [] } = {}) {
+export function openStore({ files = {}, folder = "", now, login = "alice", admins = [], random = null } = {}) {
   const clock = createClock(now === undefined ? {} : { now });
-  const program = createProgram({ clock, files, disk: folder ? openFolderDisk(folder, { clock }) : undefined });
+  const globals = random ? { crypto: { randomUUID: () => random.uuid(1) } } : {};
+  const program = createProgram({ clock, files, disk: folder ? openFolderDisk(folder, { clock }) : undefined, globals });
   const { disk } = program;
   const store = {
     program,
@@ -36,7 +37,7 @@ export function openStore({ files = {}, folder = "", now, login = "alice", admin
       const layout = program.source("orbit-core/collab/store-layout.js");
       layout.setStoreRoot("Collaboration");
       layout.setLayout(2);
-      const { Journal } = program.source("orbit-collab-core/core.js");
+      const { Journal } = program.source("orbit-core/collab/journal.js");
       const adapter = createAdapter(disk, { clock: program.time });
       for (const name of CALLS) {
         const call = adapter[name];
@@ -95,6 +96,61 @@ export async function furnishedStore() {
   }
   store.later(2);
   return { ids, files: store.disk.tree(), now: store.clock.now() };
+}
+
+const PACKS = `${STORE}log/packs/events/`;
+export const PAGES = Object.freeze({ externalDocument: () => ({ values: { owner: "alice", permission: "team" }, conflicts: {} }) });
+const anchor = { kind: "document", path: "Notes/plan.md", documentKey: "", documentHash: "0".repeat(64), textHash: "0".repeat(64), from: 0, to: 0, quote: "", prefix: "", suffix: "" };
+
+export async function busyStore() {
+  const store = openStore(), ids = {}, journal = await store.open(PAGES);
+  const make = async (name, kind, values) => { ids[name] = store.newId(); await journal.mutate(kind, ids[name], values); };
+  const headsOf = (kind, name) => ({ expectedHeads: journal.get(kind, ids[name]).heads });
+  const close = name => journal.mutate("decision", ids[name], { status: "closed", outcome: "a" });
+  const early = ["asleep", "answeredLate", "editedLate", "restoredByAnOlderBuild", "cut"];
+  for (const name of early) await make(name, "decision", decision({ title: name }));
+  await make("edited", "comment", comment(ids.editedLate));
+  for (const name of early) await close(name);
+  await journal.purge("decision", ids.restoredByAnOlderBuild, headsOf("decision", "restoredByAnOlderBuild"));
+  store.later(10);
+  const before = store.disk.tree(), now = store.clock.now();
+  assert.equal((await journal.compact({ force: true })).topics, early.length);
+  const away = openStore({ files: before, now, login: "bob" }), other = await away.open();
+  ids.late = store.newId();
+  await other.mutate("comment", ids.late, comment(ids.answeredLate, { text: "Late" }));
+  away.login = "alice";
+  await other.mutate("comment", ids.edited, { text: "Edited" });
+  for (const [path, text] of Object.entries(away.files())) if (!(path in before)) store.disk.outside.write(path, text);
+  store.disk.outside.remove(`${STORE}log/purged/${receiptOf(journal, ids.restoredByAnOlderBuild)}.json`);
+  const [cut] = Object.entries(before).filter(([path, text]) => path.includes("/log/events/") && text.includes(ids.cut));
+  store.disk.outside.write(cut[0], cut[1].slice(0, 60));
+  for (const path of [`${PACKS}${store.newId()}.json.tmp`, `${STAGING}event-${store.newId()}.json.tmp`]) store.disk.outside.write(path, "{");
+  for (const name of ["discussed", "deleted", "open"]) await make(name, "decision", decision({ title: name }));
+  for (const [login, name] of [["alice", "discussed"], ["bob", "discussed"], ["bob", "open"]]) {
+    store.login = login;
+    await journal.mutate("ballot", `${ids[name]}--${login}`, ballot(ids[name], "a"));
+  }
+  store.login = "alice";
+  await make("remark", "comment", comment(ids.discussed));
+  await make("reply", "comment", comment(ids.discussed, { parentId: ids.remark }));
+  ids.thread = store.newId();
+  await journal.mutate("comment", ids.thread, comment("", { documentId: ids.thread, anchor }));
+  for (const name of ["reply", "thread"]) await journal.mutate("reaction", `${ids[name]}--alice`, { commentId: ids[name], value: "like" }, { expectedHeads: [] });
+  await close("discussed");
+  await journal.mutate("comment", ids.thread, { resolved: true });
+  await journal.purge("decision", ids.deleted, headsOf("decision", "deleted"));
+  await make("task", "task", task());
+  await journal.mutate("member", "alice", { label: "Alice" });
+  store.later(10);
+  return { ids, files: store.disk.tree(), now: store.clock.now() };
+}
+
+export async function everything(journal) {
+  for (const spec of [{ kind: "decision" }, { kind: "thread" }, { hidden: true }]) await journal.thaw(spec);
+  const picture = record => [`${record.kind}/${record.id}`, { values: record.values, history: record.history.map(event => event.id) }];
+  const gone = journal.receiptList().flatMap(receipt => receipt.entities).map(({ kind, id }) => journal.hiddenRecord(kind, id)).filter(Boolean);
+  const listed = ["task", "decision", "ballot", "comment", "reaction", "member"].flatMap(kind => journal.list(kind));
+  return { listed: Object.fromEntries(listed.map(picture)), deleted: Object.fromEntries(gone.map(picture)) };
 }
 
 export const receiptOf = (journal, id) => journal.receiptList().find(item => item.entities.some(entity => entity.id === id))?.id;

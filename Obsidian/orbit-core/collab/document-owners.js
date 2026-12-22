@@ -15,9 +15,9 @@ function lastReturned(hands, holder) {
   return last;
 }
 
-function pastsOf(lines, owner, isAdmin) {
-  const told = lines.filter(({ op, actor, from, to }) => op === "owner" && from && to && from !== to && (actor === from || isAdmin(actor))).sort((a, b) => a.order - b.order);
-  const hands = told.map(({ actor, from, to, order }, index) => ({ from, to, order, index, isCertain: isAdmin(actor) })), pasts = new Map(), steps = new Set();
+function pastsOf(lines, owner, wroteAsAdmin) {
+  const told = lines.filter(line => line.op === "owner" && line.from && line.to && line.from !== line.to && (line.actor === line.from || wroteAsAdmin(line) !== false)).sort((a, b) => a.order - b.order);
+  const hands = told.map((line, index) => ({ from: line.from, to: line.to, order: line.order, index, isCertain: wroteAsAdmin(line) === true })), pasts = new Map(), steps = new Set();
   const walk = (holder, end, had) => {
     const past = JSON.stringify([...had]), step = `${holder} ${end} ${past}`;
     if (steps.has(step) || steps.size > PASTS_MAX) return;

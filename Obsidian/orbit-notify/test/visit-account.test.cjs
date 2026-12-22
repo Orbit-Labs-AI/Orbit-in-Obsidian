@@ -59,6 +59,21 @@ test("after the account changed Team activity shows the next member's own list, 
   assert.deepEqual([visit("bob"), visit("carol")], [null, null], "a glance is no visit");
 }));
 
+test("a list that was still being read for the former member never replaces the next member's own", () => board(async ({ plugin, view, signIn, tell, shown, visit }, env) => {
+  const live = plugin.bulletinData, gate = Promise.withResolvers();
+  plugin.bulletinData = async range => { const data = await live(range); if (data.actor === "bob") await gate.promise; return data; };
+  void view.read();
+  await env.drain();
+  signIn("carol");
+  tell();
+  await env.advance(500);
+  gate.resolve();
+  await env.advance(6000);
+  assert.deepEqual(shown(), ["By bob"]);
+  await view.onClose();
+  assert.deepEqual([visit("bob"), visit("carol")], [null, HEAD]);
+}));
+
 test("a visit of the next member counts from her own list", () => board(async ({ view, signIn, tell, visit }, env) => {
   signIn("carol");
   tell();

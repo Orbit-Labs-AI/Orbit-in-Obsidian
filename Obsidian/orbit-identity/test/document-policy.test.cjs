@@ -10,8 +10,8 @@ const VAULT = {
   "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: {} }), [PLAN]: TEXT,
 };
 
-async function device(t, login, files) {
-  const host = await createIdentityHost(t, { login, files });
+async function device(t, login, files, options) {
+  const host = await createIdentityHost(t, { login, files, ...options });
   await host.plugin.load();
   await host.layout();
   await host.clock.advance(1000);
@@ -43,6 +43,31 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   for (const login of ["alice", "bob"]) {
     const later = await device(t, login, files);
     assert.deepEqual([verdict(later, "bob"), verdict(later, "alice"), verdict(later, "carol")], ["document", "may edit", "may edit"], login);
+  }
+});
+
+test("whether somebody restricted a page as a maintainer is asked of Orbit Sync, and as long as it cannot tell the page stays closed", async t => {
+  const written = { schema: 1, eventId: "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", kind: "doc-meta", op: "update", path: PLAN, at: "2026-12-01T08:00:00.000Z", seq: 1, actor: "dave", device: "one", patch: { permission: "owner" } };
+  const files = { ...VAULT, "Collaboration/records/tasks-db/2026-12/dave--one.jsonl": `${JSON.stringify(written)}\n` }, asked = [];
+  let answer;
+  const pluginsOf = (api, enabled = []) => ({ plugins: { enabledPlugins: new Set(enabled), plugins: api ? { "orbit-sync": { api: { teamSettings: () => ({ managed: true, maintainers: ["carol"] }), ...api } } } : {}, manifests: {} } });
+  const wroteAsMaintainer = (...line) => { asked.push(line); if (answer === "fails") throw new Error("unloading"); return answer; };
+  const host = await device(t, "bob", files, pluginsOf({ wroteAsMaintainer }));
+  for (const [told, expected] of [[true, "document"], [null, "document"], [false, "may edit"], ["fails", "document"]]) {
+    answer = told;
+    const before = host.count("orbit-documents:changed");
+    host.workspace.trigger("orbit-sync:team-settings");
+    assert.deepEqual([verdict(host, "bob"), host.count("orbit-documents:changed") > before], [expected, true], String(told));
+  }
+  const byCarol = { ...files, "Collaboration/records/tasks-db/2026-12/carol--one.jsonl": `${JSON.stringify({ ...written, eventId: "4f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", actor: "carol", at: "2026-12-02T08:00:00.000Z", patch: { permission: "team" } })}\n` };
+  for (const [what, teamSettings, expected] of [["who is a maintainer now", () => ({ managed: true, maintainers: ["carol"] }), "document"], ["whom only the team file names", () => ({ managed: false, maintainers: [] }), "may edit"]]) {
+    const wroteAsMaintainer = login => (login === "dave" ? true : null);
+    assert.equal(verdict(await device(t, "bob", byCarol, pluginsOf({ teamSettings, wroteAsMaintainer })), "bob"), expected, `an opening of which Orbit Sync cannot tell, by somebody ${what}`);
+  }
+  const { signsIn } = host.source("orbit-core/collab/document-records.js");
+  assert.deepEqual([...new Set(asked.map(line => line.join()))], [`dave,${signsIn(JSON.stringify(written))[0]}`]);
+  for (const [what, options, expected] of [["an earlier build of Orbit Sync", pluginsOf({}), "may edit"], ["no Orbit Sync", pluginsOf(null), "may edit"], ["Orbit Sync still starting", pluginsOf(null, ["orbit-sync"]), "document"]]) {
+    assert.equal(verdict(await device(t, "bob", files, options), "bob"), expected, what);
   }
 });
 

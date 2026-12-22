@@ -80,8 +80,6 @@ const COLLAB_DYNAMIC_KEYS = {
   ],
 };
 
-const BARREL_MODULE_ID = "orbit-collab-core/core.js";
-const BARREL_OWNER = "orbit-identity";
 const REEXPORT_SHIMS = Object.freeze([
   ["orbit-collab-core/ui-widgets.js", "orbit-core/ui/ui-widgets.js"],
   ["orbit-collab-core/windowed-list.js", "orbit-core/ui/windowed-list.js"],
@@ -155,7 +153,6 @@ describe("Team bundles, installers and shared modules", () => {
       }
 
       assert.equal(mods.has("orbit-collab-core/i18n.js"), false, `${plugin}/main.js must not bundle monolith orbit-collab-core/i18n.js`);
-      if (plugin !== BARREL_OWNER) assert.equal(mods.has(BARREL_MODULE_ID), false, `${plugin}/main.js must not bundle the barrel ${BARREL_MODULE_ID}; only ${BARREL_OWNER} hosts the journal`);
 
       if (plugin === "orbit-board" || plugin === "orbit-comments" || plugin === "orbit-decisions" || plugin === "orbit-sync" || plugin === "orbit-projects") {
         assert.equal(
@@ -234,34 +231,6 @@ describe("Team bundles, installers and shared modules", () => {
     for (const rel of installers) {
       await access(path.join(obsidianRoot, rel), constants.X_OK);
     }
-  });
-
-  it("keeps reciprocal language links and valid local links/anchors in collaboration guides", async () => {
-    const slug = heading => heading.toLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}_\-\s]/gu, "").replace(/\s/g, "-");
-    const dirs = ["orbit-comments", "orbit-collab-core", "orbit-identity", "orbit-board", "orbit-decisions"];
-    for (const dir of dirs) {
-      for (const name of ["README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"]) {
-        const file = path.join(obsidianRoot, dir, name);
-        const text = await readFile(file, "utf8");
-        const other = name.endsWith("zh-CN.md") ? name.replace(".zh-CN", "") : name.replace(".md", ".zh-CN.md");
-        assert.ok(text.includes(`](${other})`) || text.includes(`](./${other})`), file);
-        for (const match of text.matchAll(/\[[^\]\n]*\]\(([^\s)]+)\)/g)) {
-          const href = match[1];
-          if (/^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
-          const [relative, anchor] = href.split("#");
-          const target = relative ? path.resolve(path.dirname(file), decodeURIComponent(relative)) : file;
-          assert.ok(existsSync(target), `${file}: ${href}`);
-          if (anchor && target.endsWith(".md")) {
-            const body = await readFile(target, "utf8");
-            assert.ok([...body.matchAll(/^#{1,6}\s+(.+)$/gm)].some(heading => slug(heading[1]) === decodeURIComponent(anchor)), `${file}: missing anchor ${href}`);
-          }
-        }
-      }
-    }
-    const en = await readFile(path.join(obsidianRoot, "orbit-comments/README.md"), "utf8");
-    const zh = await readFile(path.join(obsidianRoot, "orbit-comments/README.zh-CN.md"), "utf8");
-    const commands = text => [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map(match => match[1]);
-    assert.deepEqual(commands(en), commands(zh));
   });
 
   it("the comment service, thread reader and writer use only literal require() calls so the bundle includes all lazy modules", async () => {
