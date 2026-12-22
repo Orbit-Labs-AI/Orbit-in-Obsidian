@@ -1,11 +1,12 @@
 "use strict";
 
-const { diffKeys } = require("../../orbit-core/ui/diff");
-const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const properties = require("../../orbit-collab-core/properties");
 const { isObj, lf } = require("./git");
+const { tokens, lines, join } = require("./text-units");
+const { matches } = require("./text-align");
+const { mergeText } = require("./text-merge");
 
-const MAX_D = 4000, CONTEXT = 64, MISSING = Symbol("missing");
+const CONTEXT = 64, MISSING = Symbol("missing");
 const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const CODE = new Set((
   "js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql "
@@ -16,125 +17,12 @@ const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "css
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
 const LATEST = new Set(properties.LATEST_KEYS.map(k => k.toLowerCase()));
 const latestKey = k => DATE_KEY.test(k) || LATEST.has(k.toLowerCase());
-const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
-const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
-const tokens = text => text.match(TOKEN) || [];
-const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
-const join = parts => parts.join("");
-const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const extension = path => {
   const n = String(path).split("/").at(-1).toLowerCase();
   if (n.endsWith(".excalidraw.md")) return "excalidraw.md";
   const d = n.lastIndexOf(".");
   return d > 0 ? n.slice(d + 1) : d === 0 ? n.slice(1) : "";
 };
-
-function slidDown(hunks, a, b) {
-  let endA = a.length, endB = b.length;
-  return hunks.map(h => ({ ...h })).reverse().map(h => {
-    const slides = () => (h.a0 === h.a1 ? b[h.b0] === b[h.b1] : h.b0 === h.b1 && a[h.a0] === a[h.a1]);
-    while (h.a1 < endA && h.b1 < endB && slides()) { h.a0++; h.a1++; h.b0++; h.b1++; }
-    endA = h.a0; endB = h.b0;
-    return h;
-  }).reverse();
-}
-
-function matches(a, b) {
-  const pairs = [];
-  let i = 0, j = 0;
-  for (const h of slidDown(diffKeys(a, b, MAX_D), a, b)) {
-    while (i < h.a0 && j < h.b0) pairs.push([i++, j++]);
-    i = h.a1;
-    j = h.b1;
-  }
-  while (i < a.length && j < b.length) pairs.push([i++, j++]);
-  return pairs;
-}
-
-function chunks(base, ours, theirs) {
-  const mo = new Array(base.length), mt = new Array(base.length), res = [];
-  for (const [i, j] of matches(base, ours)) mo[i] = j;
-  for (const [i, k] of matches(base, theirs)) mt[i] = k;
-  for (let i = 0, j = 0, k = 0;;) {
-    if (i < base.length && mo[i] === j && mt[i] === k) {
-      const last = res.at(-1);
-      if (last?.stable) last.items.push(base[i]);
-      else res.push({ stable: true, items: [base[i]] });
-      i++; j++; k++;
-      continue;
-    }
-    let next = i;
-    while (next < base.length && (mo[next] === undefined || mt[next] === undefined)) next++;
-    const endJ = next < base.length ? mo[next] : ours.length, endK = next < base.length ? mt[next] : theirs.length;
-    if (next > i || endJ > j || endK > k) res.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
-    if (next >= base.length) break;
-    i = next; j = endJ; k = endK;
-  }
-  return res;
-}
-
-const holds = (all, part) => all.some((_, at) => at + part.length <= all.length && part.every((v, i) => v === all[at + i]));
-const settle = c => (same(c.ours, c.base) || same(c.ours, c.theirs) ? c.theirs : same(c.theirs, c.base) ? c.ours : null);
-const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
-
-function anchored(items) {
-  let solid = 0;
-  for (let i = 0; i < items.length; i++) {
-    const t = items[i];
-    if (STOP.test(t) || (STOP_ASCII.test(t) && i + 1 < items.length && /^\s/.test(items[i + 1]))) return true;
-    if (/\S/.test(t)) solid++;
-  }
-  return solid >= 2;
-}
-
-function mergeTokens(base, ours, theirs) {
-  let text = "", clean = true, last = "", between = [];
-  for (const c of chunks(tokens(base), tokens(ours), tokens(theirs))) {
-    if (c.stable) { text += join(c.items); between.push(...c.items); continue; }
-    const s = settle(c);
-    if (!s) { clean = false; text += join(c.ours); last = ""; between = []; continue; }
-    const side = same(c.ours, c.theirs) ? "" : same(c.theirs, c.base) ? "ours" : "theirs";
-    if (side && last && side !== last && !anchored(between)) return { text: ours, clean: false };
-    if (side) { last = side; between = []; }
-    text += join(s);
-  }
-  return { text, clean };
-}
-
-function fenceAfter(open, text) {
-  for (const raw of lines(text)) {
-    const l = raw.replace(/\r?\n$/, "");
-    open = !open ? parseFenceOpen(l) : isFenceClose(l, open) ? null : open;
-  }
-  return open;
-}
-const hasFence = text => (text.includes("`") || text.includes("~")) && lines(text).some(raw => {
-  const l = raw.replace(/\r?\n$/, "");
-  return Boolean(parseFenceOpen(l)) || /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/.test(l);
-});
-
-function mergeText(base, ours, theirs, { words = true } = {}) {
-  let text = "", fence = null;
-  const conflicts = [];
-  const add = part => { text += part; if (words && (fence || part.includes("`") || part.includes("~"))) fence = fenceAfter(fence, part); };
-  for (const c of chunks(lines(base), lines(ours), lines(theirs))) {
-    if (c.stable) { add(join(c.items)); continue; }
-    const s = settle(c);
-    if (s) { add(join(s)); continue; }
-    const hunk = { base: join(c.base), ours: join(c.ours), theirs: join(c.theirs) };
-    const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
-    if (prose && !c.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
-      add(holds(c.ours, c.theirs) ? hunk.ours : holds(c.theirs, c.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
-      continue;
-    }
-    const m = prose ? mergeTokens(hunk.base, hunk.ours, hunk.theirs) : null;
-    if (m?.clean) { add(m.text); continue; }
-    const kept = m ? m.text : hunk.ours;
-    conflicts.push({ from: text.length, to: text.length + kept.length, base: hunk.base, ours: kept, theirs: hunk.theirs });
-    add(kept);
-  }
-  return { text, conflicts };
-}
 
 const syntheticBase = (ours, theirs) => { const a = lines(ours); return join(matches(a, lines(theirs)).map(([i]) => a[i])); };
 const splitFrontMatter = text => { const m = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text); return m ? { yaml: m[1] || "", body: text.slice(m[0].length) } : null; };

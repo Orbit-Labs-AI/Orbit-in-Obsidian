@@ -73,11 +73,11 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 
 Raw Git merges line-by-line, turning two harmless typo fixes in the same paragraph or two YAML tag updates into conflict markers. **Orbit Sync** replaces raw line conflicts with domain-aware three-way merging between the common Git ancestor, your local file, and incoming remote commits:
 
-- **Word-level prose merge**: Concurrent edits to different phrases on the same Markdown line merge cleanly without inserting `<<<<<<<` conflict markers.
+- **Word-level prose merge**: Orbit Sync matches lines first, then combines edits to separate phrases on the same line. A new list item never borrows words from its neighbour. If both people add the same item at the same place and continue the list differently, the shared item appears once. Code inside fences merges by whole lines, even in a quote or list.
 - **Structured YAML frontmatter merge**: Independent property updates (such as one teammate updating `status` while another adds a tag) reconcile key-by-key while preserving valid frontmatter formatting.
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
-When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note. An old conflict never takes away newer work: when the file changed after the conflict, the choice is refused and you decide by hand.
+When both people change the same words, one deletes a line the other rewrites, or there is more than one possible match, **Orbit Sync** keeps your text and shows the other version on a conflict card. It saves a snapshot in the recovery journal before merging and never inserts `<<<<<<<` markers in the note. An old conflict never takes away newer work: when the file changed after the conflict, the choice is refused and you decide by hand.
 
 **Two names for one file.** If you and a teammate rename a file differently, each version keeps its own name and edits. The conflict card shows both names. Compare the files and decide which name to use. **Got it** closes the card without deleting either file.
 
