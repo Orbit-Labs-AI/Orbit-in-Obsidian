@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { forAll } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
 const { PathMoves, MOVES_INDEX_SAVE_COMMITS } = require("../path-moves.js");
@@ -409,13 +410,22 @@ describe("a name that more than one page had", () => {
     () => [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 2)]), commit(4, [add(OLD, 1)]), commit(5, [remove(P, 2)])],
     moves => assert.deepEqual([moves.resolve(P), moves.history(OLD).map(m => m.from)], [null, [P]]));
 
+  inOneAndInSteps("on the way of a page does not stop it there once the page has gone on and another one has the name",
+    () => [commit(1, [add("Notes/Idea.md", 1)]), commit(2, [rename("Notes/Idea.md", P, 1)]), commit(3, [rename(P, NEW, 1)]), commit(4, [add(P, 2)])],
+    moves => assert.deepEqual([moves.resolve("Notes/Idea.md"), moves.resolve(P)], [NEW, P]), { paths: [NEW, P] });
+
+  inOneAndInSteps("leads to the page that was written anew where the old one was deleted, as the name itself does",
+    () => [commit(1, [add("Notes/Idea.md", 1)]), commit(2, [rename("Notes/Idea.md", P, 1)]), commit(3, [remove(P, 1)]), commit(4, [add(P, 2)])],
+    moves => assert.deepEqual([moves.resolve("Notes/Idea.md"), moves.resolve(P)], [P, P]), { paths: [P] });
+
   inOneAndInSteps("follows a page that was moved away, moved back and moved on",
     () => [commit(1, [add(P, 1)]), commit(2, [rename(P, "Notes/Plan.md", 1)]), commit(3, [rename("Notes/Plan.md", "Work/Plan.md", 1)]), commit(4, [rename("Work/Plan.md", "Notes/Plan.md", 1)]), commit(5, [rename("Notes/Plan.md", NEW, 1)])],
     moves => assert.deepEqual([[P, "Notes/Plan.md", "Work/Plan.md"].map(p => moves.resolve(p)), moves.history(NEW).map(m => m.from)], [[NEW, NEW, NEW], [P, "Notes/Plan.md", "Work/Plan.md", "Notes/Plan.md"]]));
 
   it("is followed when a reference tells its time, to the page that had it then", async t => {
-    const moves = await read(t, [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)]), commit(4, [remove(P, 2)])]);
-    assert.deepEqual([moves.resolve(P, { since: T0 + 60000 }), moves.resolve(P, { since: T0 + 3 * 60000 })], [OLD, null]);
+    const pages = [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])], at = minute => ({ since: T0 + minute * 60000 });
+    const gone = await read(t, [...pages, commit(4, [remove(P, 2)])]), moved = await read(t, [...pages, commit(4, [rename(P, NEW, 2)])]);
+    assert.deepEqual([gone.resolve(P, at(1)), gone.resolve(P, at(3)), moved.resolve(P, at(1)), moved.resolve(P, at(3))], [OLD, null, OLD, NEW]);
   });
 
   it("keeps this answer when the index comes back from the device", async t => {
@@ -452,6 +462,16 @@ describe("a name that more than one page had", () => {
     assert.deepEqual([moves.resolve("Notes/a.md"), moves.resolve(P)], ["Notes/c.md", null]);
   });
 
+  it("tells two pages apart that were made under it in one session", async t => {
+    const app = appWith([]), moves = await read(t, [commit(1, [add("Notes/Idea.md", 1)]), commit(2, [rename("Notes/Idea.md", P, 1)])], { app });
+    moves.noteRename(P, OLD);
+    moves.noteCreation(P);
+    moves.noteRename(P, NEW);
+    moves.noteCreation(P);
+    app.files.add(NEW);
+    assert.deepEqual([moves.resolve("Notes/Idea.md"), moves.resolve(P)], [null, null], "neither the first page, which is gone, nor the last one leads to the second");
+  });
+
   it("does not take the commit of a page that this session saw arrive for a new page", async t => {
     const app = appWith([NEW]), history = [commit(1, [add(P, 1)])], git = fakeGit(history), moves = new PathMoves({ app, git, index: null });
     t.after(() => moves.dispose());
@@ -472,6 +492,62 @@ describe("a name that more than one page had", () => {
     moves.noteCreation(P);
     app.files.delete(P);
     assert.equal(moves.resolve(P), null, "a new page in a new folder of the old name");
+  });
+});
+
+describe("pages under four names", () => {
+  const NAMES = ["Notes/a.md", "Notes/b.md", "Work/a.md", "Work/c.md"];
+  const page = (id, at) => ({ id, way: [at], text: id });
+
+  function randomHistory(rng) {
+    const history = [], here = new Map(), gone = new Map(), last = new Map(), pages = [];
+    let cut = null;
+    const enter = (p, name) => { here.set(name, p); last.set(name, p); };
+    for (let n = 1; n <= 24; n += 1) {
+      const changes = [], free = NAMES.filter(name => !here.has(name)), used = [...here.keys()], kind = rng.pick(["new", "new", "move", "move", "move", "swap", "delete", "cut", "paste", "putBack"]);
+      if (kind === "new" && free.length) { const name = rng.pick(free), p = page(pages.length + 1, name); pages.push(p); enter(p, name); changes.push(add(name, p.text)); }
+      else if (kind === "move" && used.length && free.length) { const from = rng.pick(used), to = rng.pick(free), p = here.get(from); here.delete(from); enter(p, to); p.way.push(to); changes.push(rename(from, to, p.text)); }
+      else if (kind === "swap" && used.length > 1 && free.length) {
+        const [first, second] = [used[0], used[1]], to = rng.pick(free), p = here.get(first), q = here.get(second);
+        here.delete(first); enter(q, to); enter(p, second); p.way.push(second); q.way.push(to);
+        changes.push(rename(first, second, p.text), rename(second, to, q.text));
+      } else if (["delete", "cut"].includes(kind) && used.length) { const name = rng.pick(used), p = here.get(name); here.delete(name); gone.set(p.id, name); cut = kind === "cut" ? { p, name } : null; changes.push(remove(name, p.text)); }
+      else if (kind === "paste" && cut && free.some(name => name !== cut.name)) { const to = rng.pick(free.filter(name => name !== cut.name)); enter(cut.p, to); cut.p.way.push(to); changes.push(add(to, cut.p.text)); cut = null; }
+      else if (kind === "putBack" && cut && !here.has(cut.name)) { enter(cut.p, cut.name); changes.push(add(cut.name, cut.p.text)); cut = null; }
+      history.push(commit(n, changes));
+    }
+    return { history, here, last };
+  }
+
+  it("are followed one by one through any history, read at once, in steps or across restarts", async () => {
+    await forAll({
+      name: "pages-under-four-names", trials: 150,
+      gen: rng => ({ ...randomHistory(rng), stops: Array.from({ length: 24 }, () => rng.pick(["read on", "refresh", "restart"])) }),
+      async check({ history, here, last, stops }) {
+        const place = new Map([...here].map(([name, p]) => [p.id, name])), lastPlace = p => here.has(p?.way.at(-1)) ? p.way.at(-1) : null;
+        const expected = NAMES.map(name => here.has(name) ? name : place.get(last.get(name)?.id) || lastPlace(last.get(name)));
+        const ways = NAMES.map(name => here.has(name) ? here.get(name).way.slice(0, -1) : null), paths = [...here.keys()], events = [];
+        const states = NAMES.map((name, i) => here.has(name) ? "live" : expected[i] ? "moved" : last.has(name) ? "deleted" : "unknown");
+        for (const steps of [history.map(() => "read on"), stops]) {
+          const git = fakeGit(history), index = memoryIndex();
+          git.moveHead(0);
+          let d = await started({ git, index, paths });
+          const close = () => { d.lifecycle.dispose(); d.moves.uns = 1; d.moves.dispose(); };
+          for (let at = 1; at < history.length; at += 1) {
+            if (steps[at] === "read on" && at < history.length - 1) continue;
+            git.moveHead(at);
+            await d.moves.refresh();
+            if (steps[at] === "restart") { d.moves.saveIndex(); close(); d = await started({ git, index, paths }); }
+          }
+          assert.deepEqual(NAMES.map(name => d.moves.resolve(name)), expected, "where the last page of each name is now");
+          assert.deepEqual(NAMES.map(name => here.has(name) ? d.moves.history(name).map(m => m.from) : null), ways, "the names that each page had before");
+          assert.deepEqual(NAMES.map(name => d.lifecycle.status(name).state), states, "what became of the last page of each name");
+          events.push(d.lifecycle.evs.map(({ event, path, to, commit: by }) => [event, path, to, by]));
+          close();
+        }
+        assert.deepEqual(events[1], events[0], "the lifecycle's facts do not depend on how the history was read");
+      },
+    });
   });
 });
 
@@ -497,8 +573,8 @@ describe("what became of a page whose name was used again", () => {
 
   it("is its own deletion, not where the next page of that name went", async t => {
     const history = [commit(1, [add(IDEA, 1)]), commit(2, [rename(IDEA, P, 1)]), commit(3, [remove(P, 1)]), commit(4, [add(P, 2)]), commit(5, [rename(P, NEW, 2)])];
-    const [idea, name] = await told(t, history, [NEW], lc => [IDEA, P].map(p => { const { state, path, commit: by } = lc.status(p); return [state, path, by]; }));
-    assert.deepEqual([idea, name], [["deleted", P, sha(3)], ["moved", NEW, sha(5)]]);
+    const [idea, name, deleted] = await told(t, history, [NEW], lc => [...[IDEA, P].map(p => { const { state, path, commit: by } = lc.status(p); return [state, path, by]; }), lc.deletedPaths()]);
+    assert.deepEqual([idea, name, deleted], [["deleted", P, sha(3)], ["moved", NEW, sha(5)], [IDEA]]);
   });
 
   it("is a move when the deletion was undone with the same text before the page moved on", async t => {

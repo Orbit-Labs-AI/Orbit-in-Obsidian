@@ -15,6 +15,7 @@ const at = (app, p) => {
 };
 const has = (app, p) => Boolean(at(app, p));
 const swapPfx = (full, from, to) => (nfc(from) === full ? to : to + full.slice(nfc(from).length));
+const moved = m => m.from !== "" && m.from !== m.to;
 const slot = index => (index + 1) * SL, indexOf = time => Math.floor(time / SL) - 1;
 const timed = (step, row, index, left = index) => ({ ...step, left: slot(left), seq: slot(index) + 1 + row % (HALF - 1) });
 
@@ -48,7 +49,7 @@ class PathMoves {
   }
   twin(m) { return this.moves.find(x => !x.sha !== !m.sha && x.from === m.from && x.to === m.to && Math.abs(x.at - m.at) < TWIN_MS); }
   note(from, to, folder = false) {
-    const k = `${from}\0${to}\0`, now = { at: Date.now(), ...this.clock() }, again = this.ks.has(k) && this.moves.find(x => !x.sha && x.from === from && x.to === to);
+    const k = `${from}\0${to}\0`, now = { at: Date.now(), ...this.clock() }, again = from && this.ks.has(k) && this.moves.find(x => !x.sha && x.from === from && x.to === to);
     if (again) Object.assign(again, now);
     else { this.ks.add(k); this.moves.push({ sha: null, login: this.actor?.() || null, email: "", from, to, folder, ...now }); }
     this.chg();
@@ -63,7 +64,7 @@ class PathMoves {
     if (away && away.left > this.cameTo(p)) this.note("", p);
   }
   chg() { try { this.onChange(); } catch {} }
-  counts(p) {
+  knows(p) {
     const came = this.candidates("to", p);
     return !came.some(m => !m.sha && m.from && !m.folder) && (came.length > 0 || this.candidates("from", p).length > 0);
   }
@@ -71,14 +72,14 @@ class PathMoves {
     let ch = false, first = Infinity;
     for (const { reused = false, ...m } of steps) {
       const sk = `${m.from}\0${m.to}\0`, k = sk + m.sha;
-      if (this.ks.has(k) || (!m.from && !reused && !this.counts(m.to))) continue;
+      if (this.ks.has(k) || (!(moved(m) || reused || this.knows(m.to)))) continue;
       const h = this.ks.has(sk) ? this.twin(m) : null;
       this.ks.add(k);
       ch = true;
       if (!h) { this.moves.push(m); continue; }
       first = Math.min(first, h.seq);
-      this.ks.delete(sk);
       Object.assign(h, m);
+      if (!this.moves.some(x => !x.sha && x.from === m.from && x.to === m.to)) this.ks.delete(sk);
     }
     this.track = track;
     this.renew(this.moves.filter(m => !m.sha && m.seq > first));
@@ -148,7 +149,7 @@ class PathMoves {
       const ms = steps.map((r, i) => {
         ok(Array.isArray(r) && r.length === 6 && r.slice(3).every(whole) && r[5] <= r[4] && r[4] < count);
         const step = { ...dec.commit(r[0]), from: r[1] === -1 ? "" : dec.path(r[1]), to: dec.path(r[2]), ...(r[3] & 1 ? { inferred: true } : {}), ...(r[3] & 2 ? { folder: true } : {}) };
-        return timed(r[1] === -1 ? { ...step, reused: true } : step, i, r[4], r[5]);
+        return timed(moved(step) ? step : { ...step, reused: true }, i, r[4], r[5]);
       });
       const track = { count, open: open.map(r => {
         ok(Array.isArray(r) && r.length === 2 && SHA.test(r[0]) && Array.isArray(r[1]));
@@ -189,10 +190,10 @@ class PathMoves {
     } catch { return false; }
   }
   clearIndex() { this.uns = 0; return Promise.resolve(this.indexSnapshot()?.clear?.()); }
-  departures(p, { after = null, since = null } = {}) {
+  departures(p, { after = null, since = null, back = false } = {}) {
     const np = nfc(p);
     return this.candidates("from", p)
-      .filter(m => (after === null || m.left > after) && (since === null || m.at >= since))
+      .filter(m => (back || moved(m)) && (after === null || m.left > after) && (since === null || m.at >= since))
       .sort((a, b) => (after === null ? b.left - a.left : a.left - b.left))
       .map(m => ({ ...m, target: swapPfx(np, m.from, m.to) }));
   }
@@ -224,26 +225,28 @@ class PathMoves {
     go(p, first < 0 ? [] : away.slice(first), 1);
     return [...places.values()];
   }
-  resolve(p, { since = null } = {}) {
-    if (typeof p !== "string" || !p) return null;
-    const hit = x => { const f = at(this.app, x); return f ? f.path || x : null; };
-    const top = hit(p);
-    if (top) return top;
-    const tried = new Set();
-    const go = (c, came, d) => {
+  way(p, { since = null } = {}) {
+    const ends = [], tried = new Set(), hit = x => { const f = at(this.app, x); return f ? f.path || x : null; };
+    const go = (c, by, d) => {
       if (d >= STEPS) return null;
-      const from = came || since !== null ? 0 : this.cameTo(c), until = came ? this.arrivals(c).find(m => m.seq > came)?.seq ?? Infinity : Infinity;
-      for (const m of this.departures(c, came ? { after: came } : { since })) {
+      const pages = this.arrivals(c), away = this.departures(c, { back: true, ...(by ? { after: by.seq } : { since }) });
+      if (!by && since !== null) away.reverse();
+      const from = by?.seq ?? (since === null ? pages.at(-1)?.seq ?? 0 : away[0]?.left), until = pages.find(m => m.seq > from)?.seq ?? Infinity;
+      const own = away.filter(m => m.left >= from && m.left < until);
+      for (const m of own) {
         const step = `${m.seq}\0${nfc(m.target)}`;
-        if (m.left < from || m.left > until || tried.has(step)) continue;
+        if (tried.has(step)) continue;
         tried.add(step);
-        const found = hit(m.target) || go(m.target, m.seq, d + 1);
+        const found = go(m.target, m, d + 1);
         if (found) return found;
       }
-      return null;
+      const found = own.length && until < Infinity ? null : hit(c);
+      if (!found && own.every(m => m.folder)) ends.push({ path: c, sha: (by || pages.at(-1))?.sha || "" });
+      return found;
     };
-    return go(p, 0, 0);
+    return { at: hit(p) || go(p, null, 0), ends };
   }
+  resolve(p, options) { return typeof p === "string" && p ? this.way(p, options).at : null; }
   history(p) {
     const o = [];
     let c = p, bef = Infinity;
@@ -252,7 +255,7 @@ class PathMoves {
       if (!m?.from) break;
       bef = m.left;
       const from = swapPfx(nfc(c), m.to, m.from);
-      o.unshift({ from, to: c, at: m.at, login: m.login || null, sha: m.sha || null });
+      if (moved(m)) o.unshift({ from, to: c, at: m.at, login: m.login || null, sha: m.sha || null });
       c = from;
     }
     return o;
@@ -274,7 +277,7 @@ class PathMoves {
     const ds = x.ds.filter(m => { const f = nfc(m[side]); return w === f || w.startsWith(f + "/"); });
     return ds.length ? [...ex, ...ds].sort((a, b) => x.pos.get(a) - x.pos.get(b)) : ex;
   }
-  list() { return this.moves.filter(m => m.from).sort((a, b) => a.seq - b.seq).map(({ seq: _s, left: _l, ...m }) => m); }
+  list() { return this.moves.filter(moved).sort((a, b) => a.seq - b.seq).map(({ seq: _s, left: _l, ...m }) => m); }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();
     this.dead = true;

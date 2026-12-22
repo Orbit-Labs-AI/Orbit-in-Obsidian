@@ -199,7 +199,7 @@ function trackMoves(commits, state = null) {
       const from = cut ? cut.path : here[0], to = found[0];
       if (cut) { open.set(blob, open.get(blob).filter(item => item !== cut)); gone.delete(from); } else deleted.delete(blob);
       known.add(to);
-      if (from !== to) steps.push({ ...by, from, to, inferred: true, ...(cut ? { left: { sha: cut.sha, index: cut.index } } : {}) });
+      if (cut || from !== to) steps.push({ ...by, from, to, inferred: true, ...(cut ? { left: { sha: cut.sha, index: cut.index } } : {}) });
     }
     for (const ch of c.changes) if (ch.status === "A" && !known.has(ch.path)) steps.push({ ...by, from: "", to: ch.path, ...(gone.has(ch.path) ? { reused: true } : {}) });
     for (const [blob, found] of deleted) if (found.length === 1) { open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index, sha: c.sha }]); gone.add(found[0]); }
@@ -212,7 +212,7 @@ function trackMoves(commits, state = null) {
       }
     }
   });
-  return { steps, moves: steps.filter(m => m.from), state: { open: [...open], count: offset + commits.length } };
+  return { steps, moves: steps.filter(m => m.from && m.from !== m.to), state: { open: [...open], count: offset + commits.length } };
 }
 const movesOf = commits => trackMoves(commits).moves;
 

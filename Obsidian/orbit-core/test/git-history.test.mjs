@@ -475,12 +475,13 @@ describe("git-history moves index", () => {
     }
   });
 
-  it("a page that appears at a path is a step from nowhere, unless it was moved there or put back with the same bytes", () => {
+  it("a page that appears at a path is a step from nowhere, a page that is put back with the same bytes a step from its own path", () => {
     const named = (n, status, file, content) => commit(n, n * 1000, [status === "A" ? { status, path: file, oldPath: "", oldBlob: "", newBlob: blob(content) } : { status, path: "", oldPath: file, oldBlob: blob(content), newBlob: "" }]);
     const pages = [named(11, "A", "x.md", 5), named(12, "D", "x.md", 5), named(13, "A", "x.md", 5), named(14, "D", "x.md", 5), named(15, "A", "x.md", 6), named(16, "A", "y.md", 5)];
     const at = sha => pages.findIndex(page => page.sha === sha);
     const told = history.trackMoves(pages).steps.map(({ sha, from, to, inferred, reused, left }) => [at(sha), from, to, ...(inferred ? ["cut", left.index, at(left.sha)] : []), ...(reused ? ["reused"] : [])]);
-    assert.deepEqual(told, [[0, "", "x.md"], [4, "", "x.md", "reused"], [5, "x.md", "y.md", "cut", 3, 3]]);
+    assert.deepEqual(told, [[0, "", "x.md"], [2, "x.md", "x.md", "cut", 1, 1], [4, "", "x.md", "reused"], [5, "x.md", "y.md", "cut", 3, 3]]);
+    assert.deepEqual(history.movesOf(pages).map(m => [m.from, m.to]), [["x.md", "y.md"]], "only the last one is a move");
     for (let split = 0; split <= pages.length; split++) {
       const first = history.trackMoves(pages.slice(0, split)), second = history.trackMoves(pages.slice(split), JSON.parse(JSON.stringify(first.state)));
       assert.deepEqual([...first.steps, ...second.steps], history.trackMoves(pages).steps, `split at ${split}`);
