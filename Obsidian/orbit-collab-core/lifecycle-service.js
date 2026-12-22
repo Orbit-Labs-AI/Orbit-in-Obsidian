@@ -2037,7 +2037,13 @@ class LifecycleService {
     const f = this.fileAt(p);
     return isDir(f) ? [...new Set([p, ...walk(f, hiddenPath), ...await filesBelow(this.app, p).catch(() => [])])] : [p];
   }
-  async intercept(action, files, { to = "", quiet = false } = {}) {
+  async applyQuiet({ action, paths, to }, impact) {
+    const choices = Object.fromEntries(impact.attachments.collected.map(e => ["attachment:" + e.key, "keep"]));
+    const { operation } = await this.apply({ action, paths, choices, shown: impact, to });
+    chk(!paths.some(p => this.exists(p)), operation.errors.map(e => `${e.target}: ${e.error}`).join("; "));
+    return true;
+  }
+  async intercept(action, files, { to = "", quiet = false, onTrash = null } = {}) {
     const ps = files.map(f => f?.path).filter(p => typeof p === "string" && p && !hiddenPath(p) && !inStore(p));
     if (this.disposed || !ps.length) return "native";
     const refuse = error => { if (quiet) return { failed: error }; this.tell(err(error)); return "cancelled"; };
@@ -2046,13 +2052,23 @@ class LifecycleService {
     if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
     let impact;
     try { impact = await this.impact({ action, paths: ps }); } catch (error) { return error?.code ? refuse(error) : "native"; }
-    if (!impact.affected) return "native";
+    if (!impact.affected) {
+      const { tgt } = iGraphs.get(impact);
+      if (action !== "delete" || !tgt.files.some(path => this.recordAtPath(path))) return "native";
+      if (!quiet) {
+        onTrash?.(async path => {
+          const shown = { ...impact }, seen = new Map([[path, tgt.seen.get(path)]]);
+          for (const a of impact.attachments.collected) if (a.users.some(p => sWithin(p, path))) seen.set(a.path, tgt.seen.get(a.path));
+          iGraphs.set(shown, { tgt: { ...tgt, seen } });
+          try { return await this.applyQuiet({ action, paths: [path] }, shown); }
+          catch (error) { this.tell(err(error)); throw error; }
+        });
+        return "native";
+      }
+    }
     if (quiet) {
-      try {
-        const { operation } = await this.apply({ action, paths: ps, choices: Object.fromEntries(impact.attachments.collected.map(e => ["attachment:" + e.key, "keep"])), to, shown: impact });
-        chk(!ps.some(p => this.exists(p)), operation.errors.map(e => `${e.target}: ${e.error}`).join("; "));
-      } catch (error) { return { failed: error }; }
-      return "applied";
+      try { await this.applyQuiet({ action, paths: ps, to }, impact); return "applied"; }
+      catch (error) { return { failed: error }; }
     }
     const choices = await require("./lifecycle-dialog").openImpactDialog(this, { action, paths: ps, impact, to });
     if (!choices) return "cancelled";

@@ -11,6 +11,49 @@ const storeOf = device => device.documents.taskStoreOf(device.app);
 const recordOf = device => { const { permission, priority, documentId } = device.documents.readDocument(device.app, PLAN); return [permission, priority, documentId]; };
 const pin = (device, number, permission, priority) => storeOf(device).saveDocument(PLAN, { documentId: uuid(number), permission, priority });
 
+for (const mode of ["prompt", "folder", "script"]) test("deleting a plain page through the " + mode + " closes only its own settings and putting it back reopens them", async t => {
+  const text = "First page\n", device = await deviceWith(t, text);
+  const { installIntercept } = device.load("orbit-collab-core/lifecycle-intercept.js");
+  const manager = device.app.fileManager;
+  t.after(device.plugin.lifecycleIntercept = installIntercept(device.app, { intercept: (...args) => device.service.intercept(...args) }));
+  await pin(device, 8, "owner", "high");
+  if (mode === "script") await manager.trashFile(device.file(PLAN));
+  else await manager.promptForDeletion(device.file(mode === "folder" ? "Notes" : PLAN));
+  assert.equal(device.prompts.length, mode === "script" ? 0 : 1);
+  assert.equal(device.modals.length, 0);
+  assert.ok(!device.has(PLAN));
+  device.put(PLAN, "Different work\n");
+  await device.settle();
+  assert.deepEqual(recordOf(device).slice(0, 2), ["team", "none"]);
+  device.drop(PLAN);
+  device.put(PLAN, text);
+  await device.settle();
+  assert.deepEqual(recordOf(device), ["owner", "high", uuid(8)]);
+});
+
+test("confirming Obsidian's prompt cannot delete a page replaced while it was open", async t => {
+  const device = await deviceWith(t, FIRST);
+  const { installIntercept } = device.load("orbit-collab-core/lifecycle-intercept.js");
+  await pin(device, 8, "owner", "high");
+  const manager = device.app.fileManager;
+  manager.promptForDeletion = async file => { device.put(PLAN, SECOND); return manager.trashFile(file); };
+  t.after(device.plugin.lifecycleIntercept = installIntercept(device.app, { intercept: (...args) => device.service.intercept(...args) }));
+  await assert.rejects(manager.promptForDeletion(device.file(PLAN)), /changed in the meantime/);
+  assert.deepEqual(device.operations(), []);
+  assert.equal(device.textOf(PLAN), SECOND);
+});
+
+test("cancelling Obsidian's prompt leaves the shared page settings untouched", async t => {
+  const device = await deviceWith(t, FIRST);
+  const { installIntercept } = device.load("orbit-collab-core/lifecycle-intercept.js");
+  await pin(device, 8, "owner", "high");
+  device.app.fileManager.promptForDeletion = async () => false;
+  t.after(device.plugin.lifecycleIntercept = installIntercept(device.app, { intercept: (...args) => device.service.intercept(...args) }));
+  await device.app.fileManager.promptForDeletion(device.file(PLAN));
+  assert.deepEqual(device.operations(), []);
+  assert.deepEqual(recordOf(device), ["owner", "high", uuid(8)]);
+});
+
 test("a page that comes back has its own permission and priority again, not those of a later page that was deleted at the same place", async t => {
   const device = await deviceWith(t, FIRST), { canEdit } = device.load("orbit-core/collab/permissions.js");
   await pin(device, 8, "owner", "high");
