@@ -1,6 +1,6 @@
 ---
 added: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -136,7 +136,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 - **团队插件配置共享**：维护者在 `Tools/obsidian/sync.json` 中声明每个插件的共享策略（`shared` 及设备本地保留键 `local`），同步后立刻通过热更新应用到每位成员的插件设置，无需重启 Obsidian；在成员设备上，受团队统一管理的设置项会标明维护者并禁用本地覆盖。
 - **工作区与右侧栏默认标签**：维护者可下发团队侧栏默认布局（`Tools/obsidian/layout.json`）。默认右侧栏仅为每台设备初始化一次 **Orbit Notify** 与 **Orbit Comments**，左侧功能区挂载通知铃铛与评论气泡按钮；用户自行关闭的默认页签不会被强行加回，主动使用过的核心面板也会保留，随时可通过命令 **应用团队布局** 恢复团队预设。
-- **受保护路径与维护者权威**：`Tools/obsidian/protection.json`、`access.json`、`sync.json` 与 `projects.json` 等核心路径仅认可维护者的提交；`0.1.0-dev.20 升级` 进一步将仓库根 `.gitattributes` 纳入同级维护者权威机制（`OC-34 B`），成员本机误改会被自动隔离留存至 `.git/orbit-sync/kept/` 而不推送到共享分支。
+- **受保护路径与维护者权威**：`Tools/obsidian/protection.json`、`access.json`、`sync.json` 与 `projects.json` 等核心路径仅认可维护者的提交；`0.1.0-dev.20 升级` 进一步将仓库根 `.gitattributes` 纳入同级维护者权威机制（`OC-34 B`），成员本机误改会被自动隔离留存至 `.git/orbit-sync/kept/` 而不推送到共享分支。规则文件损坏，或由更新的版本写成时，不会放开任何路径：维护者修好之前，沿用上一个能读取的版本（0.1.0-dev.23）。
 
 ### 私有目录自动归位与同步安全防线
 

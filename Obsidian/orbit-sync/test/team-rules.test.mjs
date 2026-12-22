@@ -274,6 +274,20 @@ describe("A rules file that cannot be used is not an empty file", () => {
     assert.deepEqual([s.remoteText(MONEY), s.remoteText(NOTE), bob.held(), bob.problem("access")], ["numbers\n", "shared\n", [MONEY], ""]);
   });
 
+  it("a note that waits because the rules are unknown takes in what the team wrote in it meanwhile, and goes out with both", async t => {
+    const s = team(t, { [NOTE]: "one\n\ntwo\n\nthree\n" }), bob = device(s, "bob");
+    bob.faults.failing = args => args[0] === "show" && String(args[1]).endsWith(ACCESS);
+    bob.pull();
+    bob.write(NOTE, "one bob\n\ntwo\n\nthree\n");
+    await bob.sync();
+    s.commitAs(s.maint, "the same note", { [NOTE]: "one\n\ntwo\n\nthree maint\n" });
+    await bob.sync();
+    assert.deepEqual([s.read(s.bob, NOTE), s.remoteText(NOTE), bob.held()], ["one bob\n\ntwo\n\nthree maint\n", "one\n\ntwo\n\nthree maint\n", [NOTE]]);
+    bob.faults.failing = null;
+    await bob.sync();
+    assert.deepEqual([s.remoteText(NOTE), bob.held()], ["one bob\n\ntwo\n\nthree maint\n", []]);
+  });
+
   it("an error in the step that applies the edit rules holds everything while no rules are known", async t => {
     const s = team(t), bob = device(s, "bob");
     bob.faults.failing = args => args[0] === "show" && String(args[1]).endsWith(ACCESS);
