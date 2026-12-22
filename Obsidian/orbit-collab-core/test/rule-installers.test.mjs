@@ -6,19 +6,19 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import copyInstaller from "./helpers/installer-fixture.cjs";
 import { COLLAB_PLUGINS, absolutePath, checkSites } from "./helpers/source-walk.mjs";
 
 const run = promisify(execFile);
 const INSTALLER_RULE = "Every plugin installer copies the three built files only: it installs and upgrades in place, keeps the plugin's local files, enables no plugin, checks everything before it creates a folder, and refuses a symlinked vault, configuration folder, plugin folder or plugin file and a configuration name that leaves the vault.";
 const INSTALL_TIMEOUT_MS = 20_000;
-const BUILT_FILES = Object.freeze(["main.js", "manifest.json", "styles.css"]);
 const LOCAL_FILES = Object.freeze(["data.json", "cache.json"]);
-const UPGRADE_ARGUMENTS = Object.freeze({ "orbit-board": Object.freeze(["--replace"]) });
 const STEPS = Object.freeze({
   executable: "can run directly (executable)",
   fresh: "installs into a fresh vault",
   enablesNothing: "enables no plugin and leaves nothing else behind",
-  upgrade: "upgrades in place and keeps the plugin's local files",
+  upgrade: "upgrades in place without replacing the plugin's local files",
+  relative: "accepts a relative vault path and an existing custom configuration folder",
   linkedVault: "refuses a symlinked vault",
   escapingConfig: "refuses a configuration folder name that leaves the vault",
   linkedConfig: "refuses a symlinked configuration folder",
@@ -36,22 +36,22 @@ const exists = async target => {
   }
 };
 
-async function installs(script, args) {
+async function installs(script, args, cwd) {
   try {
-    await run("bash", [script, ...args], { encoding: "utf8", timeout: INSTALL_TIMEOUT_MS });
+    await run("bash", [script, ...args], { cwd, encoding: "utf8", timeout: INSTALL_TIMEOUT_MS });
     return true;
   } catch {
     return false;
   }
 }
 
-async function sourceFolder(root, name, installer, id, version, files = BUILT_FILES) {
+async function sourceFolder(root, name, installer, id, version) {
   const folder = path.join(root, name);
   await mkdir(folder, { recursive: true });
   await copyFile(installer, path.join(folder, "install.sh"));
-  if (files.includes("manifest.json")) await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id, version }));
-  if (files.includes("main.js")) await writeFile(path.join(folder, "main.js"), `// ${version}\n`);
-  if (files.includes("styles.css")) await writeFile(path.join(folder, "styles.css"), `/* ${version} */\n`);
+  await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id, version }));
+  await writeFile(path.join(folder, "main.js"), `// ${version}\n`);
+  await writeFile(path.join(folder, "styles.css"), `/* ${version} */\n`);
   return path.join(folder, "install.sh");
 }
 
@@ -62,7 +62,7 @@ async function vaultFolder(root, name) {
   return vault;
 }
 
-async function installerFailures({ installer, id, upgrade = [] }) {
+async function installerFailures({ installer, id }) {
   const failed = new Set();
   const expect = (step, ok) => {
     if (!ok) failed.add(step);
@@ -70,7 +70,9 @@ async function installerFailures({ installer, id, upgrade = [] }) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), `orbit-installer-${id}-`));
   try {
     expect(STEPS.executable, await access(installer, constants.X_OK).then(() => true, () => false));
-    const script = await sourceFolder(tmp, "source", installer, id, "0.0.1");
+    copyInstaller(tmp);
+    const folder = path.basename(path.dirname(installer));
+    const script = await sourceFolder(tmp, folder, installer, id, "0.0.1");
     const vault = await vaultFolder(tmp, "vault");
     const target = path.join(vault, ".obsidian", "plugins", id);
 
@@ -84,16 +86,24 @@ async function installerFailures({ installer, id, upgrade = [] }) {
       && JSON.stringify(pluginEntries) === JSON.stringify([id]));
 
     for (const file of LOCAL_FILES) await writeFile(path.join(target, file), `{"keep":"${file}"}\n`).catch(() => {});
-    await writeFile(path.join(tmp, "source", "main.js"), "// 0.0.2\n");
-    const upgradeOk = await installs(script, [...upgrade, vault]);
-    const kept = await Promise.all(LOCAL_FILES.map(async file => await readFile(path.join(target, file), "utf8").catch(() => "") === `{"keep":"${file}"}\n`));
+    await writeFile(path.join(tmp, folder, "main.js"), "// 0.0.2\n");
+    const local = await Promise.all(LOCAL_FILES.map(file => lstat(path.join(target, file)).catch(() => null)));
+    const upgradeOk = await installs(script, [vault]);
+    const kept = await Promise.all(LOCAL_FILES.map(async (file, i) => {
+      const name = path.join(target, file);
+      return await readFile(name, "utf8").catch(() => "") === `{"keep":"${file}"}\n` && (await lstat(name)).ino === local[i]?.ino;
+    }));
     expect(STEPS.upgrade, upgradeOk && await readFile(path.join(target, "main.js"), "utf8").catch(() => "") === "// 0.0.2\n" && kept.every(Boolean));
+
+    const custom = path.join(vault, ".custom");
+    await mkdir(custom);
+    expect(STEPS.relative, await installs(script, ["./vault", ".custom"], tmp) && await exists(path.join(custom, "plugins", id, "main.js")));
 
     const linkedVault = path.join(tmp, "linked-vault");
     await symlink(vault, linkedVault);
-    expect(STEPS.linkedVault, !(await installs(script, [...upgrade, linkedVault])));
+    expect(STEPS.linkedVault, !(await installs(script, [linkedVault])));
 
-    expect(STEPS.escapingConfig, !(await installs(script, [...upgrade, vault, "../escape"])) && !(await exists(path.join(tmp, "escape"))));
+    expect(STEPS.escapingConfig, !(await installs(script, [vault, "../escape"])) && !(await exists(path.join(tmp, "escape"))));
 
     const outsideConfig = path.join(tmp, "outside-config");
     await mkdir(outsideConfig);
@@ -106,7 +116,7 @@ async function installerFailures({ installer, id, upgrade = [] }) {
     await writeFile(outsideFile, "// untouched\n");
     await rm(path.join(target, "main.js"), { force: true });
     await symlink(outsideFile, path.join(target, "main.js"));
-    expect(STEPS.linkedFile, !(await installs(script, [...upgrade, vault]))
+    expect(STEPS.linkedFile, !(await installs(script, [vault]))
       && await readFile(outsideFile, "utf8") === "// untouched\n"
       && (await lstat(path.join(target, "main.js"))).isSymbolicLink());
 
@@ -114,13 +124,13 @@ async function installerFailures({ installer, id, upgrade = [] }) {
     await mkdir(linkedPluginFolder);
     await rm(target, { recursive: true, force: true });
     await symlink(linkedPluginFolder, target);
-    expect(STEPS.linkedFolder, !(await installs(script, [...upgrade, vault]))
+    expect(STEPS.linkedFolder, !(await installs(script, [vault]))
       && (await lstat(target)).isSymbolicLink()
       && !(await exists(path.join(linkedPluginFolder, "main.js"))));
 
-    const incomplete = await sourceFolder(tmp, "incomplete", installer, id, "0.0.3", ["manifest.json", "main.js"]);
+    await rm(path.join(tmp, folder, "styles.css"));
     const untouchedVault = await vaultFolder(tmp, "untouched-vault");
-    expect(STEPS.checksFirst, !(await installs(incomplete, [untouchedVault])) && !(await exists(path.join(untouchedVault, ".obsidian", "plugins"))));
+    expect(STEPS.checksFirst, !(await installs(script, [untouchedVault])) && !(await exists(path.join(untouchedVault, ".obsidian", "plugins"))));
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -139,7 +149,7 @@ const NAIVE_INSTALLER = [
 
 async function pluginInstaller(plugin) {
   const { id } = JSON.parse(await readFile(absolutePath(`${plugin}/manifest.json`), "utf8"));
-  return { installer: absolutePath(`${plugin}/install.sh`), id, upgrade: UPGRADE_ARGUMENTS[plugin] ?? [] };
+  return { installer: absolutePath(`${plugin}/install.sh`), id };
 }
 
 describe("plugin installers", () => {

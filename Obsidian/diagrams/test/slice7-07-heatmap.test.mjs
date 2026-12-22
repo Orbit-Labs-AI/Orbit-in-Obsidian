@@ -108,6 +108,16 @@ test("SLICE7-07: heatmapDefinition isolates concurrent parser.parse and renderer
       { id: "svg-b", title: "Chart B", row0: "RowB" },
     ]);
 
+    const body = "heatmap\ncolumns [A, B]\nrow R [1, 2]";
+    for (const title of ["Sales", "Costs"]) {
+      diagram.db.clear();
+      diagram.db.setDiagramTitle(title);
+      await diagram.parser.parse(body);
+    }
+    diagram.renderer.draw(body, "svg-sales", "1", diagram);
+    diagram.renderer.draw(body, "svg-costs", "1", diagram);
+    assert.deepEqual(drawnModels.slice(2).map(m => m.title), ["Sales", "Costs"]);
+
     plugin.onunload();
   } finally {
     restoreGlobals();
