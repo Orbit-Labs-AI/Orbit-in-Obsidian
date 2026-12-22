@@ -309,6 +309,55 @@ test("a restore refuses a page that took the place of the archived or the delete
   }
 });
 
+test("a page that replaced an archived one is still another page after a restart", async t => {
+  const path = "Notes/plan.md", device = await startDevice(t, { [path]: "first\n" });
+  await device.journal.mutate("decision", DECISION, decisionAbout(path));
+  const { operation } = await device.service.apply({ action: "archive", paths: [path] }), at = operation.documents[0].to;
+  device.drop(at);
+  device.put(at, "unrelated text\n");
+  await device.restart();
+  await assert.rejects(device.service.restore({ operation: operation.id }), /cannot tell whether it is the same page or another document/);
+  assert.deepEqual([device.textOf(at), device.shows("decision", DECISION)], ["unrelated text\n", false]);
+});
+
+test("a deletion that an earlier build recorded without the page's ID is not undone on another page, not even when a person names it", async t => {
+  const path = "Notes/plan.md", device = await startDevice(t, { [path]: "before\n" });
+  await device.journal.mutate("decision", DECISION, decisionAbout(path));
+  const { operation } = await device.service.apply({ action: "delete", paths: [path], choices: deleteAll });
+  await device.service.writeOp({ ...operation, documents: [{ path, to: "", documentId: "" }], items: operation.items.filter(item => item.kind === "decision") });
+  device.put(path, pageWithId(9, "another page\n"));
+  await device.restart();
+  assert.deepEqual([device.shows("decision", DECISION), device.notices.length], [false, 1]);
+  await assert.rejects(device.service.restore({ operation: operation.id }), /An earlier Orbit recorded this delete without what the files held/);
+  assert.equal(device.shows("decision", DECISION), false);
+});
+
+test("a copy of an archived page does not stand in for it: the archived page comes back beside the copy", async t => {
+  const path = "Notes/plan.md", original = pageWithId(8, "first\n"), device = await startDevice(t, { [path]: original });
+  await device.journal.mutate("decision", DECISION, decisionAbout(path));
+  const { operation } = await device.service.apply({ action: "archive", paths: [path] }), archived = operation.documents[0].to;
+  device.put(path, original + "编辑副本\n");
+  await device.settle();
+  assert.deepEqual([device.shows("decision", DECISION), device.service.restorable(archived)], [false, true]);
+  await device.service.restore({ path: archived });
+  assert.deepEqual([device.has(archived), device.textOf("Notes/plan 2.md"), device.textOf(path), device.shows("decision", DECISION)], [false, original, original + "编辑副本\n", true]);
+});
+
+test("an empty note does not keep the other pages of its folder in the archive", async t => {
+  const device = await startDevice(t, { "Notes/empty.md": "", "Notes/plan.md": pageWithId(8, "first\n") });
+  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes"] });
+  await device.service.restore({ operation: operation.id });
+  assert.deepEqual([device.textOf("Notes/empty.md"), device.textOf("Notes/plan.md"), device.paths("Archive/")], ["", pageWithId(8, "first\n"), []]);
+});
+
+test("a page that a restore brought back is not moved again when a later page of the restore fails, whatever is at its place by then", async t => {
+  const device = await startDevice(t, { "Notes/a.md": pageWithId(7, "a\n"), "Notes/b.md": "b\n" }), foreign = pageWithId(9, "another\n");
+  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md"] }), [first, second] = operation.documents.map(entry => entry.to);
+  device.gate.faults.before("move", { path: second }, () => { device.put("Notes/a.md", foreign); throw new Error("file busy"); });
+  await assert.rejects(device.service.restore({ operation: operation.id }), /This is not what you confirmed|file busy/);
+  assert.deepEqual([device.textOf("Notes/a.md"), device.textOf(first), device.textOf(second)], [foreign, null, "b\n"]);
+});
+
 test("an archived page that was corrected in the archive is restored when the member accepts it as it is now", async t => {
   const device = await startDevice(t, { "Notes/plan.md": "first\n" });
   await device.journal.mutate("decision", DECISION, decisionAbout("Notes/plan.md"));
@@ -339,6 +388,20 @@ test("the last page dragged out of an archived folder leaves the other files of 
   assert.equal(device.service.facts().reverted.has(operation.id), false);
   await device.service.restore({ path: archive });
   assert.deepEqual([device.textOf("Notes/a.pdf"), device.service.facts().reverted.has(operation.id)], ["file", true]);
+});
+
+test("a file that Obsidian has not read yet keeps its archived folder restorable when the last page of it comes back", async t => {
+  const device = await startDevice(t, { "Notes/plan.md": "first\n", "Notes/quote.pdf": "quote" });
+  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes"] }), archive = operation.documents[0].to, quote = archive + "/quote.pdf";
+  device.drop(quote);
+  device.put(quote, "quote", { indexed: false });
+  await device.vault.createFolder("Notes");
+  await device.vault.rename(device.file(archive + "/plan.md"), "Notes/plan.md");
+  await device.settle();
+  device.indexFile(quote);
+  await device.settle();
+  await device.service.restore({ path: archive });
+  assert.equal(device.textOf("Notes/quote.pdf"), "quote");
 });
 
 test("restoring a folder waits until Obsidian has read every file in it, so that no file goes back unasked", async t => {

@@ -144,6 +144,27 @@ describe("trying again", () => {
     assert.equal(device.textOf(PLAN), FOREIGN);
   });
 
+  it("never takes words that were typed and saved after the first attempt", async t => {
+    const before = pageWithId(8, "first\n"), typed = before + "刚输入、即将自动保存的正文\r\n", device = await startDevice(t, { [PLAN]: before });
+    device.gate.faults.fail("trash", { path: PLAN, code: "EBUSY" });
+    const { operation } = await remove(device, [PLAN]), editor = openInEditor(device, PLAN, before);
+    whileWaitingForSync(device, () => { editor.text = typed; });
+    device.gate.faults.after("read", { path: PLAN }, () => device.put(PLAN, typed));
+    assert.equal((await device.service.retry(operation.id)).state, "rolled-back");
+    assert.equal(device.textOf(PLAN), typed);
+  });
+
+  it("leaves a deletion that was already done as it was recorded, whatever page has its place now", async t => {
+    const device = await startDevice(t, { [PLAN]: pageWithId(8, "first\n"), [OTHER]: "other\n" });
+    await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+    device.gate.faults.fail("trash", { path: OTHER, code: "EBUSY" });
+    const { operation } = await remove(device, [PLAN, OTHER], { choices: { ["decision:" + DECISION]: "delete" } });
+    device.put(PLAN, FOREIGN);
+    const again = await device.service.retry(operation.id);
+    await device.restart();
+    assert.deepEqual([again.documents[0].documentId, device.textOf(PLAN), device.has(OTHER), device.shows("decision", DECISION)], [uuid(8), FOREIGN, false, false]);
+  });
+
   it("archives the page whose link was rewritten but leaves another failed page that was replaced", async t => {
     const device = await startDevice(t, { "Notes/a.md": "[[Notes/b]]\n", "Notes/b.md": "b\n", [OTHER]: "other\n" });
     device.gate.faults.fail("move", { path: "Notes/a.md", code: "EBUSY" });
@@ -215,6 +236,17 @@ describe("a batch that is interrupted", () => {
     }
   });
 
+  it("keeps the decision of a page that was only renamed outside Obsidian before the next start", async t => {
+    const page = pageWithId(8, "first\n"), device = await startDevice(t, { [PLAN]: page });
+    await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+    await cutAt(device, { op: "trash", path: PLAN, stage: "before" }, () => remove(device, [PLAN], { choices: { ["decision:" + DECISION]: "delete" } }));
+    device.stop();
+    device.drop(PLAN);
+    device.put(OTHER, page);
+    await device.restart();
+    assert.deepEqual([device.textOf(OTHER), device.shows("decision", DECISION)], [page, true]);
+  });
+
   it("is not finished over a file that the member may no longer touch, neither by the next start nor by trying again", async t => {
     const contract = "Notes/Legal/a.md", device = await startDevice(t, { [PLAN]: "first\n", [contract]: "contract\n" }, { admins: ["maint"] });
     await cutAt(device, { op: "trash", path: "Notes", stage: "before" }, () => remove(device, ["Notes"]));
@@ -279,7 +311,7 @@ describe("a batch that is interrupted", () => {
 });
 
 describe("a page the member may not touch", () => {
-  it("never falls through to Obsidian's own trash: with a locked picture as its only dependent, while another batch runs, or while the rules load", async t => {
+  it("never falls through to Obsidian's own trash: with a locked picture as its only dependent, while another batch runs, without an account, or while the rules load", async t => {
     const files = { [PLAN]: "![[Attachments/plan.png]]\n", [PICTURE]: "picture", "Mine/a.md": "a\n" };
     const device = await startDevice(t, files, { admins: ["maint"], access: locked("Notes/", "Attachments/") });
     const { installIntercept } = device.load("orbit-collab-core/lifecycle-intercept.js"), trash = () => device.app.fileManager.trashFile(device.file(PLAN));
@@ -287,6 +319,10 @@ describe("a page the member may not touch", () => {
     await assert.rejects(trash(), /You may not delete Notes\/plan\.md \(@maint\)/);
     device.gate.faults.before("trash", { path: "Mine/a.md" }, () => assert.rejects(trash(), /You may not delete/));
     await remove(device, ["Mine/a.md"]);
+    device.as(null);
+    await assert.rejects(trash(), /Configure a GitHub noreply Git email/);
+    assert.equal(device.has(PLAN), true);
+    device.as("alice");
     device.plugin.access.loaded = false;
     await assert.rejects(trash(), /rules are still loading/);
     assert.deepEqual([device.has(PLAN), device.has("Mine/a.md")], [true, false]);

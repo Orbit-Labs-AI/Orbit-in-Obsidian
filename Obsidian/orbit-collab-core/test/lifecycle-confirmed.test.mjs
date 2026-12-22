@@ -71,6 +71,37 @@ test("after a quit in the middle of a deletion the next start finishes it only f
   }
 });
 
+test("settling what lost its page archives only the items the maintainer was shown", async t => {
+  const other = uuid(2), device = await deviceWith(t, { "Notes/a.md": "a\n", "Notes/b.md": "b\n" });
+  await device.journal.mutate("decision", DECISION, decisionAbout("Notes/a.md"));
+  await device.journal.mutate("decision", other, decisionAbout("Notes/b.md"));
+  const moveAway = async name => { await device.vault.rename(device.file("Notes/" + name), "Archive/" + name); await device.workspace.scan(); };
+  await device.vault.createFolder("Archive");
+  await moveAway("a.md");
+  const shown = await device.service.settleImpact({});
+  assert.deepEqual(shown.items.map(item => item.id), [DECISION]);
+  await moveAway("b.md");
+  await device.service.settle({ choices: Object.fromEntries(shown.items.map(item => [item.key, item.choice])), dryRun: false, shown });
+  assert.deepEqual([device.shows("decision", DECISION), device.shows("decision", other)], [false, true]);
+});
+
+test("a service that is stopped leaves no listener on the vault or the workspace, however often the plugin is reloaded", async t => {
+  const device = await deviceWith(t, { "Notes/a.md": "a\n" }), { LifecycleService } = device.load("orbit-collab-core/lifecycle-service.js"), listeners = [];
+  const heard = source => {
+    const own = new Set();
+    listeners.push(own);
+    return { on: (name, callback) => { const reference = source.on(name, callback); own.add(reference); return reference; }, offref: reference => { source.offref(reference); own.delete(reference); } };
+  };
+  const { vault, workspace } = device.app, app = { ...device.app, vault: Object.assign(Object.create(vault), heard(vault)), workspace: Object.assign(Object.create(workspace), heard(workspace)) };
+  for (let round = 0; round < 2; round += 1) {
+    const service = new LifecycleService(Object.assign(Object.create(device.plugin), { app }));
+    await service.start();
+    assert.ok(listeners.every(own => own.size > 0));
+    service.dispose();
+    assert.deepEqual(listeners.map(own => own.size), [0, 0]);
+  }
+});
+
 test("an operation names every file the member may not touch and changes nothing, and a locked picture stays when its page goes", async t => {
   const access = { schema: 1, enforce: true, rules: { "Notes/Legal/": { owners: ["maint"], editors: ["maint"] }, "Attachments/Legal/": { owners: ["maint"], editors: ["maint"] } } };
   const device = await deviceWith(t, { "Notes/Legal/contract.md": "contract\n", "Notes/mine.md": "![[seal.png]]\n", "Attachments/Legal/seal.png": "seal" }, { login: "bob", admins: ["maint"], access });

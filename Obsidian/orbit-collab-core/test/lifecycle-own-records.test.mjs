@@ -31,6 +31,23 @@ describe("bringing a page back lifts only what its own operation wrote", () => {
     assert.equal(device.journal.get("task", TASK).values.archived, true);
   });
 
+  it("a task that somebody archives between two attempts, or takes back and archives again later, stays archived when the page comes back", async t => {
+    const archived = value => device => device.plugin.api.mutate("task", TASK, { archived: value });
+    for (const [what, isBusy, changes] of [["between two attempts", true, [archived(true)]], ["later", false, [archived(false), archived(true)]]]) {
+      const device = await startDevice(t, FILES);
+      await device.journal.mutate("task", TASK, taskAbout(PLAN));
+      if (isBusy) device.gate.faults.fail("trash", { path: PLAN, code: "EBUSY" });
+      const { operation } = await device.service.apply({ action: "delete", paths: [PLAN] });
+      assert.equal(operation.state, isBusy ? "partial" : "applied");
+      for (const change of changes) await change(device);
+      if (isBusy) await device.service.retry(operation.id);
+      assert.equal(device.has(PLAN), false);
+      device.put(PLAN, FILES[PLAN]);
+      await device.settle();
+      assert.equal(device.journal.get("task", TASK).values.archived, true, what);
+    }
+  });
+
   it("an archive mark is lifted although another member's deletion hides the decision at that moment", async t => {
     const members = [{ id: "alice" }, { id: "bob" }], options = { members, admins: ["alice", "bob"] };
     const alice = await startDevice(t, FILES, options), bob = await startDevice(t, FILES, { ...options, login: "bob" }), sync = connect(alice, bob);
