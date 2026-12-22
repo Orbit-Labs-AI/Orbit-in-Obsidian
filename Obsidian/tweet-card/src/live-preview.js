@@ -210,7 +210,6 @@ function renderLinks(plugin, el, ctx) {
     const after = lineEdge(anchor, true);
     if (!after) continue;
     const idx = rawLinks.findIndex((l) => sameUrl(l.url, href) || sameUrl(l.url, ref.url));
-    if (section && idx < 0) continue;
     const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : null;
     const host = createDiv({ cls: 'tweet-card-host' });
     anchor.replaceWith(host);
