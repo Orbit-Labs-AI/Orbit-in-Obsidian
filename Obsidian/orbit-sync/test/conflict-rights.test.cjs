@@ -38,6 +38,12 @@ test("no conflict is settled while the rules or the member's account are not kno
   await assertNothingSettled(starting, LOADING, "Orbit Identity has not started");
 });
 
+test("a card that opens while the rules are still loading keeps its choices, and a refused one names who is in charge", async t => {
+  const answer = async verdictNow => { const c = await createConflicts(t, { identity: verdict(verdictNow) }); return c.store.whyNot(c.record("notes/passage.md")); };
+  assert.equal(await answer({ ok: false, reason: "loading", owners: [], enforced: true }), "");
+  assert.equal(await answer({ ok: false, reason: "folder", owners: ["anna", "maint"], enforced: true }), OWNERS.message);
+});
+
 test("Orbit Sync's own rules decide too, so a conflict is guarded without Orbit Identity", async t => {
   const guarded = rulesFor(parseProtection(JSON.stringify({ schema: 1, paths: ["notes/", "data/", "img/"], allow: [] })), "bob");
   const MAINTAINERS = refused("You may not change this file, so you cannot settle this conflict.");
