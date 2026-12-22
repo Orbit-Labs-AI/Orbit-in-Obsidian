@@ -228,7 +228,15 @@ class ConflictStore {
     else await this.deletePath(rec.copyPath, copy => this.trash(copy));
   }
   async remove(rec) {
-    await this.deletePath(this.files.get(rec.id) || `${this.folder}/${rec.id}.json`);
+    const path = this.files.get(rec.id) || `${this.folder}/${rec.id}.json`, adapter = this.app.vault.adapter;
+    let source;
+    if (await adapter.exists(path)) {
+      source = await adapter.read(path);
+      if (!isDeepStrictEqual(validRecord(JSON.parse(source)), rec)) throw new Error(t(CHANGED_SINCE));
+      await this.deletePath(path);
+      if (await adapter.exists(path)) throw new Error(t("The file was not deleted, so this conflict stays open."));
+      this.plugin.engine?.recordRemoved?.(path, source);
+    }
     if (this.appliedChoice(rec)) {
       this.applied.delete(rec);
       try { this.app.saveLocalStorage?.(choiceKey(rec), null); } catch {}

@@ -582,6 +582,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (typeof f?.path === "string" && inConflicts(f.path)) this.queueConflicts();
       this.engine?.touch(typeof f?.path === "string" ? f.path : "");
     };
+    this.registerEvent(this.app.workspace.on("orbit-store:removed", ({ path, source }) => this.engine?.recordRemoved(path, source)));
     for (const n of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(n, touch));
     this.registerEvent(this.app.vault.on("rename", (f, old) => { if (inConflicts(old)) this.queueConflicts(); touch(f); }));
     this.registerEvent(this.app.vault.on("raw", p => {

@@ -21,6 +21,27 @@ for (const [name, pane] of [["Reading view", { mode: "preview" }], ["an editor t
   });
 }
 
+test("settling a batch of cards removes only the chosen records for the team", async t => {
+  const c = await createConflicts(t), chosen = [], missing = [];
+  for (const batch of [chosen, missing]) for (let n = 0; n < 21; n++) {
+    const id = require("node:crypto").randomUUID();
+    c.put(`${FOLDER}/${id}.json`, JSON.stringify({ ...c.record(PASSAGE), id }));
+    batch.push(id);
+  }
+  await c.engine.git.run(["add", FOLDER]);
+  await c.engine.git.run(["commit", "-q", "-m", "many conflicts"]);
+  await c.store.load();
+  for (const id of chosen) await c.store.resolve(id, "keep");
+  for (const id of missing) await c.app.vault.adapter.remove(`${FOLDER}/${id}.json`);
+  await c.sync();
+  assert.equal(c.engine.status().heldDeletes?.records, missing.length);
+  const shared = await c.engine.git.text(["ls-tree", "-r", "--name-only", "HEAD", "--", FOLDER]);
+  assert.ok(chosen.every(id => !shared.includes(id)));
+  assert.ok(missing.every(id => shared.includes(id)));
+  assert.equal(c.shared(`${FOLDER}/${chosen[0]}.json`), null);
+  assert.ok(c.shared(`${FOLDER}/${missing[0]}.json`));
+});
+
 test("a choice keeps what the member has typed into the open note and not saved yet", async t => {
   const c = await createConflicts(t);
   c.open(PASSAGE).type("typed just now\n");

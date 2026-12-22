@@ -1,6 +1,7 @@
 "use strict";
 
 const { placeOf, inStore, canonicalPath, markerPath, migratedPath } = require("../../orbit-collab-core/store-layout");
+const { blobOid, lfBytes } = require("./git");
 const { packedIds } = require("../../orbit-core/collab/packed-ids");
 
 const MASS_DELETE = 100, STORE_DELETE = 20, STORE_BLOB_BYTES = 16 * 1048576;
@@ -11,6 +12,16 @@ const PACKED_IN = new Map([["events", "packs"], ["history", "historyPacks"]]), P
 const place = p => placeOf(p)?.key;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
 const indexOf = body => body.replace(/\.json$/, ".index.json");
+
+function removalOf(p, source, length) {
+  if (typeof source !== "string" || !["conflicts", "purged", "flags"].includes(place(p))) return null;
+  try {
+    const rec = JSON.parse(source);
+    if (rec?.schema !== 1 || !rec.id || nameOf(p) !== `${rec.id}.json`) return null;
+  } catch { return null; }
+  const raw = Buffer.from(source);
+  return new Set([blobOid(raw, length), blobOid(lfBytes(raw), length)]);
+}
 
 function protectedRecord(p) {
   const entry = placeOf(p);
@@ -102,7 +113,7 @@ function missingRecords(was, ...replacements) {
 async function lostFiles(engine, { deleted, written, tracked }) {
   const doubted = doubtful(deleted, tracked), gone = new Set(deleted), fresh = new Set(written);
   const [was, now] = await Promise.all([engine.headBlobs(doubted), engine.hashFiles(written.filter(p => !tracked.has(p)))]);
-  const added = new Set(now.values()), records = doubted.filter(inStore);
+  const added = new Set(now.values()), records = doubted.filter(p => inStore(p) && !engine.removedRecords?.get(p)?.has(was.get(p)));
   let lost = doubted.filter(p => !inStore(p) && !added.has(was.get(p)));
   if (!records.length) return lost;
   const names = new Set(records.map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
@@ -119,4 +130,4 @@ async function lostFiles(engine, { deleted, written, tracked }) {
   return compacting.has("historyPacks") ? lost.filter(p => place(p) !== "history") : lost;
 }
 
-module.exports = { MASS_DELETE, STORE_DELETE, doubtful, lostFiles };
+module.exports = { MASS_DELETE, STORE_DELETE, doubtful, lostFiles, removalOf };

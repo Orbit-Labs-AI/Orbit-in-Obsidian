@@ -249,6 +249,23 @@ test("a partial restore explains only completed steps of the right kind; every o
   assert.deepEqual([store.left([one]), store.left(records)], [0, 24]);
 });
 
+test("restoring many individual deletions publishes just the receipts the journal removed", async t => {
+  const store = await openStore(t), { s } = store;
+  const receipts = files(25, "log/purged", n => ({ schema: 1, id: uuid("9", n), actor: "bob", at: at(n + 100), entities: [["decision", uuid("d", n % 20)]] }));
+  s.commitAs(s.maint, "deletions", receipts);
+  await store.sync();
+  const journal = new Journal({ adapter: diskAdapter(s.bob), actor: () => "bob", checkIgnore: async () => false,
+    onRemoved: (p, raw) => store.engine.recordRemoved(p, raw) });
+  await journal.load();
+  for (const p of Object.keys(receipts)) await journal.restore(path.basename(p, ".json"));
+  assert.equal(await store.sync(), null);
+  assert.equal(store.left(receipts), 0);
+  s.commitAs(s.maint, "new deletions", receipts);
+  await store.sync();
+  store.remove(receipts);
+  assert.equal((await store.sync())?.records, 25);
+});
+
 test("what Orbit itself takes out of the store goes out as before", async t => {
   const store = await openStore(t);
   store.remove(REMOVABLE);
