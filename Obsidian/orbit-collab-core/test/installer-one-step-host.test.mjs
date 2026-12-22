@@ -1,13 +1,15 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { BASH, TEAM, home, install, installerDir, release, root, run, shellInstaller, vault } from "./helpers/one-step-installer.mjs";
+import { BASH, TEAM, createInstaller, installerDir, run, shellInstaller, teamInstaller } from "./helpers/one-step-installer.mjs";
 
 shellInstaller(() => {
-  it("a matching open vault wins over closed aliases both for --vault and for the automatic choice", async () => {
+  it("a matching open vault wins over closed aliases both for --vault and for the automatic choice", async t => {
+    const { home, install, root, vault } = createInstaller(t);
     const target = vault("Open Alias", { plugins: ["orbit-sync"] });
     const alias = path.join(root, "Alias");
     symlinkSync(target, alias);
@@ -25,6 +27,7 @@ shellInstaller(() => {
   });
 
   it("an open vault in a second Linux registry blocks a change even when the first registry lists it as closed", async t => {
+    const { home, install, root, vault } = createInstaller(t);
     const python = await run(BASH, ["-c", "command -v python3"]).then(r => r.stdout.trim(), () => "");
     if (!python || (process.platform === "darwin" && python === "/usr/bin/python3")) return t.skip("Linux simulation needs Python");
     const target = vault("Linux open");
@@ -41,7 +44,8 @@ shellInstaller(() => {
     assert.equal(result.code, 3, result.out);
   });
 
-  it("a broken macOS Python launcher falls back to osascript without importing local code", { skip: process.platform !== "darwin" }, async () => {
+  it("a broken macOS Python launcher falls back to osascript without importing local code", { skip: process.platform !== "darwin" }, async t => {
+    const { install, release, root, vault } = teamInstaller(t);
     const bin = path.join(root, "broken-python");
     mkdirSync(bin);
     writeFileSync(path.join(bin, "python3"), "#!/bin/sh\necho 'No developer tools were found' >&2\nexit 1\n", { mode: 0o755 });
@@ -58,7 +62,8 @@ shellInstaller(() => {
     }
   });
 
-  it("finds the vaults that Obsidian knows, takes the only one with --yes, and refuses to guess among several", async () => {
+  it("finds the vaults that Obsidian knows, takes the only one with --yes, and refuses to guess among several", async t => {
+    const { home, install, release, vault } = teamInstaller(t);
     const one = vault("Only Vault");
     const single = await install(["--offline", release, "--yes"], { homeDir: home("home-one", { a: { path: one } }) });
     assert.equal(single.code, 0, single.out);
@@ -72,7 +77,8 @@ shellInstaller(() => {
     assert.match(none.out, /no vault on this computer/);
   });
 
-  it("runs python3 isolated, so nothing in the folder the installer runs from is imported", async (t) => {
+  it("runs python3 isolated, so nothing in the folder the installer runs from is imported", async t => {
+    const { install, release, root, vault } = teamInstaller(t);
     const python = await run("bash", ["-c", "command -v python3"]).then(() => true, () => false);
     if (!python) { t.skip("python3 is not installed"); return; }
     const downloads = path.join(root, "Downloads");
@@ -84,7 +90,8 @@ shellInstaller(() => {
     assert.equal(result.code, 0, result.out);
   });
 
-  it("refuses a vault whose plugin folder or list is a link, and one that Obsidian has open while it runs", async () => {
+  it("refuses a vault whose plugin folder or list is a link, and one that Obsidian has open while it runs", async t => {
+    const { home, install, release, root, vault } = teamInstaller(t);
     const outside = path.join(root, "outside");
     mkdirSync(outside, { recursive: true });
     const linked = vault("Linked Plugin");
@@ -97,20 +104,28 @@ shellInstaller(() => {
     const open = vault("Open In Obsidian");
     const fake = path.join(root, "bin", process.platform === "darwin" ? "Obsidian" : "obsidian");
     mkdirSync(path.dirname(fake), { recursive: true });
-    symlinkSync("/bin/sleep", fake);
-    const process_ = spawn(fake, ["30"], { stdio: "ignore" });
+    symlinkSync("/bin/cat", fake);
+    const child = spawn(fake, ["-u"], { stdio: ["pipe", "pipe", "ignore"] });
+    await once(child, "spawn");
+    const closed = once(child, "close");
     try {
-      await new Promise(resolve => setTimeout(resolve, 300));
+      const ready = once(child.stdout, "data");
+      child.stdin.write("ready");
+      await ready;
+      const found = await run("pgrep", ["-P", String(process.pid), "-x", path.basename(fake)]);
+      assert.ok(found.stdout.trim().split(/\s+/).includes(String(child.pid)), "the installer can find the running stand-in");
       const running = await install(["--offline", release, "--vault", open, "--yes"], { homeDir: home("home-open", { a: { path: open, open: true } }) });
       assert.equal(running.code, 3, running.out);
       assert.match(running.out, /Obsidian is running with this vault open/);
       assert.equal(existsSync(path.join(open, ".obsidian", "plugins")), false);
     } finally {
-      process_.kill();
+      child.stdin.end();
+      await closed;
     }
   });
 
-  it("works on macOS without Python, through osascript", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
+  it("works on macOS without Python, through osascript", { skip: process.platform !== "darwin" && "macOS only" }, async t => {
+    const { install, release, root, vault } = teamInstaller(t);
     const bin = path.join(root, "bin-without-python");
     mkdirSync(bin, { recursive: true });
     for (const tool of ["curl", "unzip", "awk", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat", "wc", "tr", "uname", "pgrep", "osascript", "shasum", "rmdir", "perl"]) {
