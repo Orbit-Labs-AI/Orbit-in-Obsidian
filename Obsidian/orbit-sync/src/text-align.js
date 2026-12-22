@@ -3,6 +3,7 @@
 const { diffKeys } = require("../../orbit-core/ui/diff");
 const { join, blank, wordy, wordsOf } = require("./text-units");
 const { kindOf, insideCode, rowsOf, seatOf, sitsAt } = require("./text-outline");
+const { withoutNumber } = require("./text-numbers");
 
 const MAX_EDITS = 4000, MAX_PAIRS = 90000;
 
@@ -99,11 +100,10 @@ function repeatedLines(lists) {
 }
 
 class LineAlignment {
-  constructor(lists) {
-    this.lists = lists;
-    Object.assign(this, align(lists.map(list => ({ list, keys: list.map(keyOf) }))));
+  constructor(lists, written = lists) {
+    Object.assign(this, { lists, written }, align(lists.map(list => ({ list, keys: list.map(line => withoutNumber(keyOf(line))) }))));
     this.known = lists.map(() => []);
-    this.code = lists.map(insideCode);
+    this.code = written.map(insideCode);
     this.repeated = repeatedLines(lists);
     this.unmatched = this.maps.map((to, s) => {
       const taken = new Set(to);
@@ -154,7 +154,16 @@ class LineAlignment {
     maps[near].forEach((j, i) => { if (j >= 0 && on[j] >= 0 && maps[far][i] < 0 && !crosses(maps[far], i, on[j])) maps[far][i] = on[j]; });
     this.pairEdited(piece, far + 1, maps[far], new Set(on));
     start.forEach((to, s) => to.forEach((j, i) => { if (j >= 0 && maps[s][i] < 0 && !crosses(maps[s], i, j)) maps[s][i] = j; }));
-    return joinAdditions(lists, maps, near, on);
+    const joined = joinAdditions(lists, maps, near, on), [old, ...sides] = this.written.map((list, s) => list.slice(at[s], end[s]));
+    return joined && { ...joined, at, written: [joined.from.map((i, n) => old[i] ?? joined.lists[0][n]), ...sides] };
+  }
+
+  origins(s, { at, end }) {
+    const back = s && new Map(this.maps[s - 1].map((n, i) => [n, i]));
+    return this.lists[s].slice(at[s], end[s]).map((_, k) => {
+      const n = at[s] + k, i = s ? back.get(n) : n;
+      return [i, ...this.maps.map(to => to[i])].with(s, n);
+    });
   }
 }
 
@@ -223,17 +232,17 @@ function joinAdditions(lists, maps, near, on) {
       if (at <= Math.min(b, d)) { added.push({ at, pair }); break; }
     }
   }
-  const base = [], out = [[], []];
-  const push = (line, places) => { base.push(line); places.forEach((n, s) => out[s].push(n)); };
+  const base = [], from = [], out = [[], []];
+  const push = (line, places, i) => { base.push(line); from.push(i); places.forEach((n, s) => out[s].push(n)); };
   for (let i = 0, n = 0; i <= lists[0].length; i++) {
     for (; added[n]?.at === i; n++) push(texts[0][added[n].pair[0]], added[n].pair);
-    if (i < lists[0].length) push(lists[0][i], tos.map(to => to[i]));
+    if (i < lists[0].length) push(lists[0][i], tos.map(to => to[i]), i);
   }
   out.forEach((to, s) => {
     base.forEach((line, i) => { if (blank(line) && to[i] >= 0 && crosses(to, i, to[i])) to[i] = -1; });
     matchBeside(base.map(keyOf), texts[s].map(keyOf), to);
   });
-  return { lists: [base, texts[near], texts[1 - near]], maps: [out[near], out[1 - near]] };
+  return { lists: [base, texts[near], texts[1 - near]], maps: [out[near], out[1 - near]], from };
 }
 
 module.exports = { matches, alignTokens, keyOf, blockId, LineAlignment };

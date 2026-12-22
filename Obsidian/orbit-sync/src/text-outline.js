@@ -3,11 +3,12 @@
 const { fenceOpener, fenceCloses, fenceLeft } = require("../../orbit-core/markdown/fences");
 const { blank, wordy } = require("./text-units");
 
-const HEADING = /^ {0,3}(#{1,6})\s/, MARK = /^\s*([-*+](?=\s)|\d+[.)](?=\s)|[>|]|`{3}|~{3})/, OWN_BLOCK = /^[-*+1>`~]/, TABLE_RULE = /^\s*\|?\s*:?-+:?\s*\|[\s|:-]*$/;
+const COUNTED = "\uFDD0", ITEM_MARK = `(?:[-*+]|[\\d${COUNTED}]+[.)])`;
+const HEADING = /^ {0,3}(#{1,6})\s/, MARK = new RegExp(`^\\s*(${ITEM_MARK}(?=\\s)|[>|]|\`{3}|~{3})`), OWN_BLOCK = /^[-*+1>`~]/, TABLE_RULE = /^\s*\|?\s*:?-+:?\s*\|[\s|:-]*$/;
 
 const indentOf = line => /^\s*/.exec(line)[0];
 const rankOf = line => HEADING.exec(line)?.[1].length ?? 7 + indentOf(line).replace(/\t/g, "    ").length;
-const markOf = line => (MARK.exec(line)?.[1] ?? "").replace(/\d+/, "1");
+const markOf = line => (MARK.exec(line)?.[1] ?? "").replace(/.+(?=[.)])/, "1");
 const kindOf = line => (HEADING.test(line) ? "#" : TABLE_RULE.test(line) ? "rule" : /^[-*+1]/.test(markOf(line)) ? "-" : markOf(line));
 
 const rowOf = (line, id) => ({ id, line, rank: blank(line) ? Infinity : rankOf(line), mark: markOf(line), wordy: wordy(line) });
@@ -66,4 +67,4 @@ function inPlace(sides, rows) {
   }));
 }
 
-module.exports = { indentOf, kindOf, fenceAfter, hasFence, insideCode, rowOf, rowsOf, seatOf, sitsAt, inPlace };
+module.exports = { COUNTED, ITEM_MARK, indentOf, kindOf, fenceAfter, hasFence, insideCode, rowOf, rowsOf, seatOf, sitsAt, inPlace };

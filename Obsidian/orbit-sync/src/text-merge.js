@@ -1,10 +1,12 @@
 "use strict";
 
 const { tokens, lines, join, same, blank, wordy } = require("./text-units");
-const { indentOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace } = require("./text-outline");
+const { ITEM_MARK, indentOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace } = require("./text-outline");
 const { alignTokens, keyOf, blockId, LineAlignment } = require("./text-align");
+const { ListNumbers } = require("./text-numbers");
 
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
+const BOX = new RegExp(`^((?:[ \\t]*>)*[ \\t]*${ITEM_MARK}\\s+\\[).\\](.+)`, "u"), EMPTY_ITEM = new RegExp(`^[ \\t]*${ITEM_MARK}[ \\t]+\\n?$`);
 const settle = ([base, ours, theirs]) => (same(ours, base) || same(ours, theirs) ? theirs : same(theirs, base) ? ours : null);
 const cut = (lists, { at, end }) => lists.map((list, s) => list.slice(at[s], end[s]));
 
@@ -91,53 +93,58 @@ function sectionsOf(lists, maps, piece) {
 function additionKey({ line }) {
   const id = blockId(line);
   if (id) return "^" + id;
-  const box = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|\d+[.)])\s+\[).\](.+)/u.exec(line);
+  const box = BOX.exec(line);
   return box ? box[1] + "]" + box[2] : null;
 }
 
-const emptyItem = line => blank(line) || /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\n?$/.test(line);
+const emptyItem = line => blank(line) || EMPTY_ITEM.test(line);
 
 function mergeHunk(hunk, following) {
   if (!hunk) return null;
-  const { lists, maps } = hunk;
+  const { at, lists, maps, from, written } = hunk;
+  const originOf = ({ id }) => {
+    if (typeof id === "number") return [from[id], ...maps.map(to => to[id])].map((n, s) => (n >= 0 ? at[s] + n : -1));
+    const [s, n] = id.split(":").map(Number);
+    return [-1, -1, -1].with(s + 1, at[s + 1] + n);
+  };
   const sides = maps.map((to, s) => {
     const origin = new Map(to.map((j, i) => [j, i]));
     return rowsOf(lists[s + 1], n => origin.get(n) ?? `${s}:${n}`).map((row, n) => ({ ...row, added: !origin.has(n) }));
   });
   const rowsIn = ({ at, end }) => sides.map((side, s) => side.slice(at[s + 1], end[s + 1]));
   const settledRows = piece => { const texts = cut(lists, piece); return settle(texts) && rowsIn(piece)[same(texts[1], texts[0]) ? 1 : 0]; };
-  const mergeLine = (texts, id) => {
-    const exact = settle(texts);
-    if (exact) return { texts, rows: [rowOf(exact[0], id)], clean: true };
+  const mergeLine = (piece, id) => {
+    const texts = cut(lists, piece), exact = settle(texts);
+    if (exact) return { piece, rows: [rowOf(exact[0], id)], clean: true };
     const keys = texts.map(([line]) => [keyOf(line)]), content = settle(keys);
-    if (content) return { texts, rows: [rowOf(texts[same(content, keys[1]) ? 1 : 2][0], id)], clean: true };
+    if (content) return { piece, rows: [rowOf(texts[same(content, keys[1]) ? 1 : 2][0], id)], clean: true };
     const indents = texts.map(([line]) => indentOf(line)), indent = settle(indents.map(own => [own]));
-    if (!indent) return { texts, rows: [rowOf(texts[1][0], id)], clean: false };
+    if (!indent) return { piece, rows: [rowOf(texts[1][0], id)], clean: false };
     const { text, clean } = mergeWords(texts.map(([line], s) => line.slice(indents[s].length)));
-    return { texts, rows: [rowOf(indent[0] + text, id)], clean };
+    return { piece, rows: [rowOf(indent[0] + text, id)], clean };
   };
   const mergeAdded = piece => {
     const rows = rowsIn(piece), texts = cut(lists, piece), settled = settledRows(piece);
-    if (settled) return { texts, rows: settled, clean: true };
+    if (settled) return { piece, rows: settled, clean: true };
     for (const s of [0, 1]) {
       const [short, long] = [texts[s + 1], texts[2 - s]];
-      if (!texts[0].length && short.every(blank) && ("\n" + join(long)).includes("\n" + join(short))) return { texts, rows: rows[1 - s], clean: true };
+      if (!texts[0].length && short.every(blank) && ("\n" + join(long)).includes("\n" + join(short))) return { piece, rows: rows[1 - s], clean: true };
     }
     const added = new Set(rows[0].map(additionKey).filter(Boolean));
-    if (rows[1].some(row => added.has(additionKey(row)))) return { texts, rows: rows[0], clean: false };
+    if (rows[1].some(row => added.has(additionKey(row)))) return { piece, rows: rows[0], clean: false };
     const inTurn = sectionsOf(lists, maps, piece).flatMap(section => settledRows(section) ?? rowsIn(section).flat());
     const ids = rows.map(side => new Set(side.map(row => row.id))), after = (first, then) => [...rows[first].filter(row => row.added || ids[then].has(row.id)), ...rows[then].filter(row => row.added)];
     const orders = [inTurn, after(1, 0), after(0, 1)];
-    return { texts, rows: orders.find(order => inPlace(rows, order)) ?? inTurn, clean: true };
+    return { piece, rows: orders.find(order => inPlace(rows, order)) ?? inTurn, clean: true };
   };
-  const mergeLost = section => {
-    const texts = cut(lists, section), [base, ours, theirs] = texts, settled = settledRows(section);
-    if (settled) return { texts, rows: settled, clean: true };
-    if (base.every(emptyItem) && (!base.length || (ours.some(wordy) && theirs.some(wordy)))) return mergeAdded(section);
-    return { texts, rows: rowsIn(section)[0], clean: false };
+  const mergeLost = piece => {
+    const [base, ours, theirs] = cut(lists, piece), settled = settledRows(piece);
+    if (settled) return { piece, rows: settled, clean: true };
+    if (base.every(emptyItem) && (!base.length || (ours.some(wordy) && theirs.some(wordy)))) return mergeAdded(piece);
+    return { piece, rows: rowsIn(piece)[0], clean: false };
   };
   const parts = split(lists, maps, i => !blank(lists[0][i])).flatMap(piece => {
-    if (piece.firm) return cut(lists, piece)[0].map((_, n) => mergeLine(lists.map((list, s) => [list[piece.at[s] + n]]), piece.at[0] + n));
+    if (piece.firm) return cut(lists, piece)[0].map((_, n) => mergeLine({ at: piece.at.map(from => from + n), end: piece.at.map(from => from + n + 1) }, piece.at[0] + n));
     return cut(lists, piece)[0].every(emptyItem) ? [mergeAdded(piece)] : sectionsOf(lists, maps, piece).map(mergeLost);
   });
   const rows = parts.flatMap(part => part.rows), lowest = [...rows, ...sides.flat()].reduce((least, row) => Math.min(least, row.rank), Infinity), below = [];
@@ -145,12 +152,13 @@ function mergeHunk(hunk, following) {
     if (below.length && below.at(-1).rank <= lowest) break;
     if (row.rank < (below.at(-1)?.rank ?? Infinity)) below.push(row);
   }
-  return inPlace(sides.map(side => [...side, ...below]), [...rows, ...below]) ? parts.map(part => ({ texts: part.texts, text: join(part.rows.map(row => row.line)), clean: part.clean })) : null;
+  return inPlace(sides.map(side => [...side, ...below]), [...rows, ...below]) ? parts.map(({ piece, rows: own, clean }) => ({ texts: cut(written, piece), text: join(own.map(row => row.line)), origins: own.map(originOf), clean })) : null;
 }
 
 function mergeText(base, ours, theirs, { words = true } = {}) {
-  const lists = [base, ours, theirs].map(text => lines(text === "" || text.endsWith("\n") ? text : `${text}\n`)), alignment = new LineAlignment(lists);
-  const pieces = split(lists, alignment.maps, i => alignment.unchanged(i)), conflicts = [];
+  const written = [base, ours, theirs].map(text => lines(text === "" || text.endsWith("\n") ? text : `${text}\n`));
+  const numbers = words ? new ListNumbers(written) : null, lists = numbers?.lists ?? written, alignment = new LineAlignment(lists, written);
+  const pieces = split(lists, alignment.maps, i => alignment.unchanged(i)), conflicts = [], origins = [];
   let text = "";
   const clash = (texts, own) => {
     const last = conflicts.at(-1), from = text.length, to = from + own.length, [b, , t] = texts.map(join);
@@ -167,12 +175,13 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
     let piece = pieces[n];
     while (!piece.firm && pieces[n + 2] && cut(lists, pieces[n + 1])[0].every(blank) && prose(piece) && prose(pieces[n + 2])) { piece = { firm: false, at: piece.at, end: pieces[n + 2].end }; n += 2; }
     const texts = cut(lists, piece), settled = piece.firm ? texts[0] : settle(texts);
-    if (settled) { text += join(settled); continue; }
-    const whole = [{ texts, text: join(texts[1]), clean: false }], tail = pieces[n + 1] ? cut(lists, pieces[n + 1])[0] : [];
-    for (const part of (prose(piece) ? mergeHunk(alignment.hunk(piece), tail) : null) ?? whole) { if (part.clean) text += part.text; else clash(part.texts, part.text); }
+    if (settled) { text += join(settled); origins.push(...alignment.origins(texts.indexOf(settled), piece)); continue; }
+    const whole = [{ texts: cut(written, piece), text: join(texts[1]), origins: alignment.origins(1, piece), clean: false }], tail = pieces[n + 1] ? cut(lists, pieces[n + 1])[0] : [];
+    for (const part of (prose(piece) ? mergeHunk(alignment.hunk(piece), tail) : null) ?? whole) { if (part.clean) text += part.text; else clash(part.texts, part.text); origins.push(...part.origins); }
   }
-  const size = ours !== "" && !ours.endsWith("\n") && text.endsWith("\n") ? text.length - 1 : text.length;
-  return { text: text.slice(0, size), conflicts: conflicts.map(entry => ({ ...entry, to: Math.min(entry.to, size) })) };
+  const done = numbers?.finish(text, conflicts, origins) ?? { text, conflicts };
+  const size = ours !== "" && !ours.endsWith("\n") && done.text.endsWith("\n") ? done.text.length - 1 : done.text.length;
+  return { text: done.text.slice(0, size), conflicts: done.conflicts.map(entry => ({ ...entry, to: Math.min(entry.to, size) })) };
 }
 
 module.exports = { mergeText };
