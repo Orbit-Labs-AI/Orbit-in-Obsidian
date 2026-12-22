@@ -59,7 +59,7 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 **Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. For example, if you changed only the priority, the new list of editors stays in place.
 
-**When a page gets a new owner.** A restriction stays with the page. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
+When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
 
 ### Commit-Time Access Holds Instead of Data Loss
 
