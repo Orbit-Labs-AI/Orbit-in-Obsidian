@@ -164,6 +164,21 @@ for (const [name, place, change] of [
   await shows(session, OLD, "approved, round 1");
 });
 
+for (const [name, move, status] of [
+  ["renamed in the same commit, which Git reports as a changed and a new page", async ({ alice }) => alice.rename(PAGE, OLD), "M"],
+  ["cut in one commit and pasted under its new name in the next", async ({ alice, git }, text) => { alice.remove(PAGE); await git.commit(["D", PAGE]); alice.write(OLD, text); }, "A"],
+]) test(`a review asked for on the next report reaches it when the old one was ${name}`, async t => {
+  const session = await approvedReport(t), { team, alice, git } = session;
+  await move(session, alice.text());
+  await team.pass(1000);
+  alice.write(PAGE, pageText(["bob"], { body: UNREAD }));
+  await team.pass(1000);
+  const { decisionId } = await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["A", OLD], [status, PAGE]);
+  await waits(session, PAGE);
+  for (const device of team.devices) assert.deepEqual([device.row().decisionId, device.row().requester], [decisionId, "alice"], device.name);
+});
+
 test("a page that is renamed before its first commit keeps the review asked for under its first name, and a copy made later does not get it", async t => {
   const team = reviewTeam(t, { files: {} }), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), DRAFT = "Docs/draft.md", COPY = "Docs/copy.md";
   alice.write(DRAFT, pageText(["bob"]));
