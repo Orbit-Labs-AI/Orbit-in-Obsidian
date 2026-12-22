@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { team } from "./vault-device.mjs";
+
+test("the folder in a new note's name wins over the pane and fallback, without creating restricted or top-level folders", async t => {
+  const { d } = await team(t, { files: { "团队/Bob (@bob)/me.md": "me" } });
+  const create = (path, parent = null) => d.on(d.app.fileManager.createNewFile(parent, path, "md", "body"));
+  assert.equal((await create("Work/Meetings/retro")).path, "Work/Meetings/retro.md");
+  assert.equal((await create("Meetings/plan", d.item("Work"))).path, "Work/Meetings/plan.md");
+  assert.equal((await create("quick")).path, "团队/Bob (@bob)/quick.md");
+  for (const path of ["Guides/no", "NewTop/new", "Work/../Guides/no"]) await assert.rejects(create(path));
+  assert.equal(d.text("Guides/no.md"), null);
+});
+
+test("a creation checks the final name and current rights after Obsidian resolves the folder", async t => {
+  const { d, identity } = await team(t, { files: { "Work/old.md": "old" } });
+  const fm = d.app.fileManager;
+  const get = fm.getOrCreateFolder;
+  identity.state.rules = { "Work/old 1.md": { owners: ["ann"], editors: [] } };
+  await assert.rejects(d.on(fm.createNewFile(null, "Work/old", "md", "denied")));
+  assert.equal(d.text("Work/old 1.md"), null);
+  fm.getOrCreateFolder = async path => {
+    const folder = await get(path);
+    identity.state.rules = { "Work/": { owners: ["ann"], editors: [] } };
+    return folder;
+  };
+  await assert.rejects(d.on(fm.createNewFile(null, "Work/new", "md", "denied")));
+  assert.equal(d.text("Work/new.md"), null);
+  assert.ok(d.notices().some(message => message.includes("ann")));
+});
+
+test("an explicit leaf is checked under its real extension, not as a same-named restricted folder", async t => {
+  const { d } = await team(t, { files: { "Work/Rules/r.md": "r" } });
+  d.plugin.suite.protection = { paths: ["Work/Rules/"], allow: [] };
+  const made = await d.on(d.app.fileManager.createNewFile(null, "Work/Rules", "md", "text"));
+  assert.equal(made.path, "Work/Rules.md");
+});
+
+test("a native move picker or duplicate item left open cannot retain a previous account's permission", async t => {
+  const { d, identity } = await team(t);
+  identity.state.actor = "maint";
+  for (const icon of ["lucide-folder-tree", "lucide-files"]) {
+    let clicks = 0;
+    const item = {
+      section: "action", iconEl: { querySelector: () => ({ classList: [icon] }) },
+      callback: () => { clicks++; },
+      onClick(fn) { this.callback = fn; return this; },
+    };
+    identity.state.actor = "maint";
+    d.plugin.suite.guardMenu({ items: [item] }, d.items("Guides/g.md"));
+    identity.state.actor = "bob";
+    await item.callback();
+    assert.equal(clicks, 0, icon);
+    assert.equal(d.text("Guides/g.md"), "g");
+  }
+});
+
+function clipboard(d) {
+  let native = 0;
+  const proto = { handlePaste() { native++; } };
+  for (const name of ["getSortedFolderItems", "onFileOpen", "revealActiveFile", "revealInFolder", "afterCreate"]) proto[name] = () => {};
+  const view = Object.assign(Object.create(proto), {
+    tree: { focusedItem: null }, itemsBeingCut: [], workQueue: { queue: run => run() }, fileItems: {},
+  });
+  d.plugin.patchExplorer(proto);
+  const paste = (operation, paths, target) => {
+    view.tree.focusedItem = target ? { file: d.item(target) } : null;
+    return d.on(view.handlePaste({ preventDefault() {}, clipboardData: { getData: () => JSON.stringify({ operation, paths }) } }));
+  };
+  return { paste, view, native: () => native };
+}
+
+test("cut and copy cannot use native paste to cross root or protected paths; cuts follow the pane and remain undoable", async t => {
+  const { d } = await team(t);
+  const { paste, native } = clipboard(d);
+  await paste("cut", ["Work"], "Other");
+  await paste("cut", ["Guides/g.md"], "Work");
+  await paste("copy", ["Work/a.md"], "Guides");
+  await paste("cut", ["Work/a.md"], null);
+  assert.equal(native(), 0);
+  assert.equal(d.text("Work/a.md"), "a");
+  d.plugin.targetFolder = () => d.item("Other");
+  await paste("cut", ["Work/a.md"], null);
+  assert.equal(d.text("Other/a.md"), "a");
+  const [drop] = await d.history();
+  assert.equal(drop.type, "drop");
+  await d.on(d.plugin.undo(drop));
+  await paste("copy", ["Work/a.md"], "Other/b.md");
+  assert.deepEqual([d.text("Work/a.md"), d.text("Other/a.md")], ["a", "a"]);
+});
+
+test("a cut from this view cannot move a different file that replaced the selected one", async t => {
+  const { d } = await team(t);
+  const { paste, view } = clipboard(d);
+  const selected = d.item("Work/a.md");
+  view.itemsBeingCut = [{ file: selected }];
+  await d.on(d.app.vault.delete(selected));
+  await d.on(d.app.vault.create("Work/a.md", "replacement"));
+  await paste("cut", ["Work/a.md"], "Other");
+  assert.deepEqual([d.text("Work/a.md"), d.text("Other/a.md")], ["replacement", null]);
+});
+
+test("a copy checks the available name and every descendant before writing", async t => {
+  const { d, identity } = await team(t, { files: { "Work/Tree/inner.md": "untouched", "Other/a.md": "existing" } });
+  identity.state.rules = {
+    "Other/a 1.md": { owners: ["ann"], editors: [] },
+    "Other/Tree/inner.md": { owners: ["ann"], editors: [] },
+  };
+  const { paste, native } = clipboard(d);
+  await paste("copy", ["Work/a.md"], "Other");
+  await paste("copy", ["Work/Tree"], "Other");
+  assert.equal(native(), 0);
+  assert.equal(d.text("Other/a 1.md"), null);
+  assert.ok(!d.item("Other/Tree"));
+  assert.ok(d.notices().some(message => message.includes("ann")));
+});
+
+test("a queued copy rechecks the destination when it runs and never falls through to the host", async t => {
+  const { d, identity } = await team(t);
+  const { paste, view, native } = clipboard(d);
+  view.workQueue.queue = fn => {
+    identity.state.rules = { "Other/": { owners: ["ann"], editors: [] } };
+    return fn();
+  };
+  await paste("copy", ["Work/a.md"], "Other");
+  assert.equal(native(), 0);
+  assert.equal(d.text("Other/a.md"), null);
+});
+
+test("a system import waits for the data but checks rights again at the actual destination before creating it", async t => {
+  const { d, identity } = await team(t, {
+    onProgram(device) {
+      const { app } = device;
+      app.vault.createBinary = app.vault.create;
+      app.importAttachments = async (entries, folder) => {
+        for (const entry of entries) {
+          const data = await entry.data;
+          const path = app.vault.getAvailablePath(folder.getParentPrefix() + entry.name, entry.extension);
+          await app.vault.createBinary(path, data);
+        }
+      };
+    },
+  });
+  const folder = d.item("Work");
+  d.plugin._dropPlace = () => ({ folder, area: false });
+  const drop = name => {
+    const result = d.plugin._dropDecision({}, null, { type: "drop", dataTransfer: { types: ["Files"], files: [{ name: name + ".png" }] } });
+    assert.ok(!result);
+    return d.app.importAttachments([{ name, extension: "png", data: Promise.resolve("body") }], folder);
+  };
+  await d.on(drop("before"));
+  assert.equal(d.text("Work/before.png"), "body");
+  const after = drop("after");
+  identity.state.rules = { "Work/after.png": { owners: ["ann"], editors: [] } };
+  await d.on(after);
+  assert.equal(d.text("Work/after.png"), null);
+  assert.ok(d.notices().some(message => message.includes("ann")));
+});
+
+test("a file dragged from the system checks the actual row and carries the refusal to the drop handler", async t => {
+  const { d } = await team(t);
+  const decision = path => {
+    d.plugin._dropPlace = () => ({ folder: d.item(path), area: false });
+    return d.plugin._dropDecision({}, null, { type: "drop", dataTransfer: { types: ["Files"], files: [{ name: "new.md" }] } });
+  };
+  assert.equal(decision("Guides")?.reason?.kind, "protected");
+  assert.equal(decision("/")?.reason?.kind, "top");
+  assert.ok(!decision("Work"));
+  d.plugin.suite.protection = { paths: ["Work/new.md"], allow: [] };
+  assert.equal(decision("Work")?.reason?.kind, "protected");
+  d.plugin._dropPlace = () => ({ folder: d.item("Work"), area: true });
+  assert.ok(d.plugin._dropDecision({}, null, { type: "drop", dataTransfer: { types: ["Files"] } })?.refuse);
+});

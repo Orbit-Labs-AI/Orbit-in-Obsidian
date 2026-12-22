@@ -118,6 +118,16 @@ test("guard: a review step is exempt only as the review service writes it, for a
   assert.equal(judge(page, page.replace("合成。\n", "合成。\n\n> [!danger] Agent 撰写 · alice 已审阅通过\n"), "alice").exempt, false);
 });
 
+test("guard: a review step is exempt where the review line stands, below a title or folded, and only for that line", () => {
+  const hooked = (state, actor) => bannerOf(state, ["alice"], actor, PAGE_ALICE), title = "# 标题\n\n";
+  const page = `---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - maint\nReviewer:\n  - alice\n---\n\n${title}${hooked("pending", "")}\n\n正文。\n`;
+  const approved = page.replace(hooked("pending", ""), hooked("approved", "alice"));
+  assert.deepEqual(judge(page, approved, "alice"), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.deepEqual(judge(page.replace("]", "]-"), approved.replace("]", "]-"), "alice"), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.equal(judge(page, approved.replace(title, "# 改过的标题\n\n"), "alice").exempt, false, "the title changed with it");
+  assert.equal(judge(page, approved, "bob").exempt, false, "bob is no reviewer");
+});
+
 test("guard: a link update is exempt only when it follows a rename the member may make, to the file the link named (review S5)", () => {
   const follows = guard.renameIndex([{ from: "市场与增长/可改名的笔记.md", to: "市场与增长/改名后的笔记.md" }], { tracked: new Set(["市场与增长/可改名的笔记.md", "产品/规范.md"]) });
   const before = "---\nadded: 2026-11-01\nrelated: \"[[可改名的笔记]]\"\n---\n\n见 [[可改名的笔记]] 和 [说明](../../市场与增长/可改名的笔记.md)。\n\n![[可改名的笔记#背景|旧标题]]\n";

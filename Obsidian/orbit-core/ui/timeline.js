@@ -382,13 +382,24 @@ function composer(parent, options = {}) {
       editor.disabled = false;
       status?.clear();
       if (message) say(message, "error");
-      else if (sent && left === text) setText("");
+      else if (sent && left === text) { savedDraft = ""; setText(""); }
       else if (sent && left.trim()) say(t("Sent. What you changed since then stays here."));
       if (sent) saveDraftNow();
       refresh();
     },
   };
   const tellAll = (what, answer) => { for (const each of [...outgoing.watchers]) each[what](answer); };
+  function finishSend(answer) {
+    if (answer.sent && drafts?.read() === answer.text) drafts.write("");
+    tellAll("answered", answer);
+  }
+  function saveDraft() {
+    if (disposed || sending() || !drafts) return false;
+    saveDraftNow();
+    if (drafts.read() === textOf()) return true;
+    savedDraft = null;
+    return false;
+  }
   async function sendText(action, text, ctrl) {
     Object.assign(outgoing, { text, slow: false });
     saveDraftNow();
@@ -400,8 +411,7 @@ function composer(parent, options = {}) {
       answer.sent = (await require("./loading").runBusy(ctrl, ({ signal }) => Promise.resolve().then(() => onSubmit?.(action, text, { signal })), limits)) !== false;
     } catch (err) { answer.message = failureMessage(err, win); }
     Object.assign(outgoing, { text: null, slow: false });
-    if (answer.sent && drafts?.read() === text) drafts.write("");
-    tellAll("answered", answer);
+    finishSend(answer);
     forget();
     return answer.sent;
   }
@@ -452,7 +462,11 @@ function composer(parent, options = {}) {
   }
   outgoing.watchers.add(watcher);
   if (sending()) { outgoing.slow = true; watcher.changed(); } else refresh();
-  return { el: root, editor, get value() { return textOf(); }, set: setText, clear: () => setText(""), focus, submit: a => submitAction(a ?? primary.action), dispose };
+  return {
+    el: root, editor, get value() { return textOf(); }, set: setText, clear: () => setText(""), focus, saveDraft,
+    acknowledge(text) { if (!sending()) finishSend({ sent: true, text }); },
+    submit: a => submitAction(a ?? primary.action), dispose,
+  };
 }
 
 module.exports = { timeline, entry, composer, COMPOSER_DRAFT_SAVE_MS, COMPOSER_DRAFT_FAILED_EVENT };
