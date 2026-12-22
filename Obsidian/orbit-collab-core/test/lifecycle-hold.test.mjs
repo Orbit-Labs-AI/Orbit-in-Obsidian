@@ -188,7 +188,7 @@ test("a record that cannot be read when Orbit starts is no proof that its deleti
   bob.stop();
 });
 
-test("a hold whose deletion is over ends also when Orbit Sync notices it only after Orbit has started", async t => {
+for (const [told, waitsForLock] of [[true, false], [false, false], [false, true]]) test(`a hold whose deletion is over ends also when Orbit Sync notices it only after Orbit has started, ${told ? "at once when it says so" : waitsForLock ? "and when it first waits a minute for the lock of the vault that a crash left" : "and within a minute when nobody hears of it"}`, async t => {
   const { lab, clock, bob, service } = await vault(t, {}), release = bob.engine.pauses.end;
   bob.engine.pauses.end = async () => {};
   await clock.until(service.apply({ action: "delete", paths: TWO }));
@@ -197,12 +197,13 @@ test("a hold whose deletion is over ends also when Orbit Sync notices it only af
   bob.restart();
   const listeners = new Map(), again = lifecycleOf(bob, syncOf(bob), { listeners });
   t.after(() => again.dispose());
+  if (waitsForLock) bob.write(".git/orbit-sync.lock", "{\"pid\":");
   await clock.until(again.start());
   bob.start();
-  await clock.advance(1000);
+  await clock.advance(waitsForLock ? 1.2 * MINUTE : 1000);
   assert.equal(bob.status().state, "paused");
-  listeners.get("orbit-sync:changed")({ holds: bob.status().holds });
-  await clock.advance(5000);
+  if (told) listeners.get("orbit-sync:changed")({ holds: bob.status().holds });
+  await clock.advance(told ? 5000 : 1.1 * MINUTE);
   assert.deepEqual([bob.status().state, teamSees(lab)], ["synced", [null, null]]);
   bob.stop();
 });
@@ -226,8 +227,9 @@ test("a restore that is cut off half way keeps sync waiting until every page tha
   await clock.advance(1.2 * MINUTE);
   assert.equal(bob.status().state, "synced");
   assert.deepEqual(teamSees(lab), ["one\n", null]);
-  const restores = records().map(path => JSON.parse(lab.remoteText(path))).filter(({ action }) => action === "restore");
-  assert.deepEqual(restores.map(({ documents }) => documents.map(({ path }) => path)), [[NOTE]]);
+  const [restore, ...others] = records().filter(path => JSON.parse(lab.remoteText(path)).action === "restore"), last = path => lab.git(lab.remote, "log", "-1", "--format=%H", "collab", "--", path).trim();
+  assert.deepEqual([JSON.parse(lab.remoteText(restore)).documents.map(({ path }) => path), others], [[NOTE], []]);
+  assert.equal(last(NOTE), last(restore), "the page came back together with its record");
   bob.stop();
 });
 

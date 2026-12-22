@@ -16,7 +16,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { isContentId, folderId, isFolderEntry, idIn, isNamed, identify } = require("./document-identity");
 const { identifyFile, filesBelow, surveyOf, addFiles, filesAt, changedFiles, changedSince, markOf, stampOf, markAt } = require("./document-survey");
-const { withSyncHold, settleHold } = require("./sync-hold");
+const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
@@ -872,7 +872,7 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, lC: new Map(), known: new Map(), strange: new Map(), emptied: new Set(), triedAt: new Map(), refs: [], monitorValue: null,
+      rev: 0, tick: 0, lC: new Map(), known: new Map(), strange: new Map(), emptied: new Set(), triedAt: new Map(), hasSynced: false, refs: [], monitorValue: null,
     });
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
@@ -930,7 +930,7 @@ class LifecycleService {
     }
     if (typeof this.app?.workspace?.on === "function") {
       this.lRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.lC.clear(); this.tIdx = null; this.announce(); this.sched(); });
-      this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (!this.tm && leftBehind(info?.holds).length) this.sched(); });
+      this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (leftBehind(info?.holds).length) this.lookSoon(); });
     }
     await this.ensureLoaded();
     await this.reconcile();
@@ -940,8 +940,10 @@ class LifecycleService {
   sched(d = 2000) {
     if (this.disposed) return;
     clearTimeout(this.tm);
+    this.lookAt = Date.now() + d;
     this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).then(() => this.settleHolds()).catch(() => {}); }, d);
   }
+  lookSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
     if (this.disposed || this.aTm) return;
     this.aTm = setTimeout(() => { this.aTm = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.rev }); }, 200);
@@ -1087,11 +1089,13 @@ class LifecycleService {
       throw e;
     }
   }
-  leftHolds() { return leftBehind(safe(() => this.app.plugins.plugins["orbit-sync"].api.status().holds, [])); }
+  syncStatus() { return safe(() => this.app.plugins.plugins["orbit-sync"].api.status(), null) || {}; }
+  leftHolds() { return leftBehind(this.syncStatus().holds); }
   async settleHolds() {
     if (this.disposed) return;
     if (!this.applying && this.actor()) for (const { operationId: id } of this.leftHolds()) await settleHold(this.app, { id, isOver: () => this.isOver(id) }).catch(() => {});
-    if (!this.tm && this.leftHolds().length) this.sched(RESUME_RETRY_MS);
+    this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
+    if (!this.tm && (!this.hasSynced || this.leftHolds().length)) this.sched(RESUME_RETRY_MS);
   }
 
   async retry(id) {
