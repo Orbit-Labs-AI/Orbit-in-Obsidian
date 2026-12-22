@@ -1,6 +1,6 @@
 "use strict";
 
-const { Modal } = require("obsidian");
+const { Modal, Notice } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const kitMod = () => require("../../orbit-core/ui/ui-kit");
@@ -24,7 +24,7 @@ const nodeOpts = (cls, text, attr) => ({ ...(cls ? { cls } : {}), ...(text !== u
 const div = (parent, cls, text, attr) => parent.createDiv(nodeOpts(cls, text, attr));
 const span = (parent, cls, text, attr) => parent.createSpan(nodeOpts(cls, text, attr));
 const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
-const runBusy = (btn, work) => require("../../orbit-core/ui/loading").runBusy(btn, work);
+const runBusy = (btn, work) => require("../../orbit-core/ui/loading").runBusy(btn, work, { onSlow: () => new Notice(t("Still working…")) });
 const openNote = (plugin, file) => void plugin.app.workspace.getLeaf(false).openFile(file).catch(e => plugin.notifyError(e));
 
 function fmtTime(val, lang, opts, fallback = "") {
