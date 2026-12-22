@@ -227,18 +227,6 @@ function mergeValue(base, ours, theirs, ptr, conflicts) {
   return ours;
 }
 
-function formatJson(value, like) {
-  const m = /\n([ \t]+)\S/.exec(like), indent = !m ? (/\n/.test(like.trim()) ? 2 : 0) : m[1][0] === "\t" ? "\t" : m[1].length;
-  let layout = null;
-  if (isObj(value) && (/^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like))) {
-    const row = ([k, v]) => (Array.isArray(v)
-      ? `\t${JSON.stringify(k)}:[${v.length ? `\n${v.map(e => `\t\t${JSON.stringify(e)}`).join(",\n")}\n\t` : ""}]`
-      : `\t${JSON.stringify(k)}:${JSON.stringify(v)}`);
-    layout = `{\n${Object.entries(value).map(row).join(",\n")}\n}`;
-  }
-  return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
-}
-
 const unsafeNumbers = text => (String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(t => String(Number(t)) !== t);
 
 function mergeJson(base, ours, theirs) {
@@ -247,7 +235,7 @@ function mergeJson(base, ours, theirs) {
   try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
   const conflicts = [], val = mergeValue(b, o, th, [], conflicts);
   return {
-    text: formatJson(val, ours),
+    text: require("../../orbit-core/storage/json-layout").formatJson(val, ours),
     conflicts: conflicts.map(x => ({
       pointer: x.pointer, base: x.base === undefined ? "" : JSON.stringify(x.base, null, 2),
       ours: JSON.stringify(x.ours, null, 2), theirs: JSON.stringify(x.theirs, null, 2),
@@ -336,4 +324,4 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
 
-module.exports = { mergeFile, mergeNote, mergeText, passageAt, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, passageAt, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

@@ -165,8 +165,15 @@ class AccessHost {
       if (verdict.reason !== "folder" || to || this.plugin.settingsTrusted === false || !["edit", "create"].includes(action)) return verdict;
       const { boardPageExempt, memberRootOf } = require("../../orbit-core/collab/board-page");
       const team = { memberRoot: memberRootOf(this.plugin.settings), members: this.plugin.getMembers?.() };
-      return boardPageExempt(p, action, login, team, () => this.plugin.workspaceService?.boardPageKind?.(p))
-        ? { ok: true, reason: "", owners: [], enforced: verdict.enforced } : verdict;
+      let indexed;
+      const exempt = boardPageExempt(p, action, login, team, () => {
+        if (doc?.boardKind !== undefined) return doc.boardKind;
+        indexed = this.plugin.workspaceService?.indexedBoardPage?.(p);
+        return indexed?.kind;
+      });
+      if (!exempt) return verdict;
+      if (indexed && !indexed.current) return { ...verdict, pendingBoardPage: true };
+      return { ok: true, reason: "", owners: [], enforced: verdict.enforced };
     } catch (error) {
       return { ok: false, reason: "unknown", owners: this.plugin.admins?.() || [], enforced: true, error: error.message };
     }

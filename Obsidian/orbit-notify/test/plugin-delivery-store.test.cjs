@@ -82,10 +82,15 @@ test("the device remembers a row's component IDs without changing the inbox form
     const again = (await f.make().load()).actors.bob.inbox[0];
     assert.deepEqual(again.parts, parts);
     assert.equal(again.mentionChange, mentionChange);
+    const editHeads = { [parts[1]]: "a".repeat(40) };
+    await delivery.ingest("bob", { rows: [{ id: parts[1], kind: "edit", reason: "edited-your-page", editHeads }] });
+    assert.ok(!f.read(DELIVERY_STATE_FILE).actors.bob.inbox.some(r => r.editHeads));
+    assert.deepEqual((await f.make().load()).actors.bob.inbox.find(r => r.kind === "edit").editHeads, editHeads);
     let legacy;
     const fallback = new DeliveryStore({ writeData: async data => { legacy = data; } });
     await fallback.save(delivery.state);
-    assert.deepEqual(legacy.actors.bob.inbox[0], stored);
+    assert.deepEqual(legacy.actors.bob.inbox.find(r => r.id === id), stored);
+    assert.ok(!legacy.actors.bob.inbox.some(r => r.editHeads));
   } finally { f.cleanup(); }
 });
 

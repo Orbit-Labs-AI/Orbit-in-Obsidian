@@ -255,6 +255,7 @@ function configureDiagnosticsSink(plugin) {
     mkdir: p => plugin.ensureFolders(parentFolders(p)),
   });
   sink.configure({ host: plugin, login: actor, device, write, writePerf: localPerfWriter(adapter), shared: true, base: adapter.getBasePath?.() || "" });
+  if ("orbitOwner" in sink) sink.orbitOwner = plugin;
   void writeStoreCatalog(plugin).catch(err => plugin.logger?.warn("catalog.write-failed", { error: messageOf(err) }));
   void writeMissingPropertyTypes(plugin).catch(err => plugin.logger?.warn("properties.types-failed", { error: messageOf(err) }));
 }

@@ -70,9 +70,65 @@ async function formerText(plugin) {
   return found.text ?? null;
 }
 
-async function save(plugin, data, text) {
+async function hasUnreadableData(plugin) {
+  const { adapter } = plugin.app.vault;
+  if (!adapter?.list) return false;
+  try {
+    const { files } = await adapter.list(folderOf(plugin));
+    return files.some(path => /\/data\.unreadable-[0-9a-f]{12}\.json$/.test(path));
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    report(plugin, "settings.list-failed", {}, error);
+    return true;
+  }
+}
+
+async function setAsideUnreadableData(plugin, copy) {
+  const { adapter } = plugin.app.vault;
+  if (!copy || canonical(await adapter.read(copy)) !== null) return "changed";
+  const kept = new Uint8Array(await adapter.readBinary(copy));
+  const file = fileOf(plugin), staged = `${copy}.pending-${Date.now().toString(36)}`;
+  await adapter.rename(file, staged);
+  let same = false;
+  try {
+    const bytes = new Uint8Array(await adapter.readBinary(staged));
+    same = bytes.length === kept.length && bytes.every((b, i) => b === kept[i]);
+  } finally {
+    if (!same) await adapter.rename(staged, file);
+  }
+  if (!same) return "changed";
+  await adapter.remove(staged);
+  return "kept";
+}
+
+const pending = plugin => notSaved(plugin, "The settings were not saved: permissions are not ready yet. Your file is safe.", { state: "waiting" });
+
+async function replacement(plugin, recover) {
+  const read = await readPluginData(plugin);
+  if (read.state === "ok") return null;
+  if (read.state === "unreadable" && !read.copy) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {});
+  }
+  const policy = recover();
+  if (policy === "local") return read;
+  if (policy !== "sync") throw pending(plugin);
+  try {
+    if (read.copy && await setAsideUnreadableData(plugin, read.copy) === "changed") return null;
+  } catch (error) {
+    throw notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state: "recovery" }, error);
+  }
+  throw notSaved(plugin, "The damaged file is safe. Try again after Sync restores the team settings.", { state: "restoring" });
+}
+
+async function save(plugin, data, text, { recover, check } = {}) {
   const refused = (state, cause) => notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state }, cause);
+  const replacing = recover && await replacement(plugin, recover);
+  if (recover && !replacing) return "changed";
+  const expected = replacing?.copy ? await plugin.app.vault.adapter.read(replacing.copy) : null;
   const former = await formerText(plugin), wanted = canonical(text);
+  if (replacing && (former !== expected || (former !== null && canonical(former) !== null))) return "changed";
+  if (recover && recover() !== "local") throw pending(plugin);
+  check?.();
   await plugin.saveData(data);
   let now;
   try { now = await textOnDisk(plugin); } catch (error) { throw refused("unread", error); }
@@ -83,12 +139,12 @@ async function save(plugin, data, text) {
   throw refused("partial");
 }
 
-async function savePluginData(plugin, data) {
+async function savePluginData(plugin, data, options) {
   const text = JSON.stringify(data, undefined, 2);
   if (text === undefined) throw new TypeError("savePluginData needs settings that JSON can hold.");
-  const run = (saving.get(plugin) || Promise.resolve()).then(() => save(plugin, data, text));
+  const run = (saving.get(plugin) || Promise.resolve()).then(() => save(plugin, data, text, options));
   saving.set(plugin, run.catch(() => {}));
   return run;
 }
 
-module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, readPluginData, savePluginData };
+module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, readPluginData, savePluginData, hasUnreadableData };
