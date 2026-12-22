@@ -131,6 +131,25 @@ test("every pane of a note takes a change in once, also when the typing in one o
   }
 });
 
+test("typing in one pane is not lost when another pane of the note saves, merges or opens before Obsidian has copied it over", async t => {
+  const at = await note(t), other = await at.host.show(PAGE, "source"), more = "另一窗格的输入。\n";
+  at.view.type(TYPED);
+  await wait(20);
+  other.type(more);
+  const saved = at.view.save();
+  await at.outside(approve);
+  await saved;
+  await wait(20);
+  assert.equal(at.disk(), BOTH + more);
+  for (const view of [at.view, other]) assert.equal(view.getViewData(), BOTH + more);
+  other.type("又一句。\n");
+  const opened = await at.host.show(PAGE, "source");
+  assert.equal(opened.getViewData(), `${BOTH}${more}又一句。\n`, "a pane that opens now starts from what is typed in the others");
+  opened.type("新窗格。\n");
+  await wait(20);
+  for (const view of [at.view, other, opened]) assert.equal(view.getViewData(), `${BOTH}${more}又一句。\n新窗格。\n`);
+});
+
 test("a note with Windows line ends and a byte-order mark keeps them, and closing it untouched writes nothing", async t => {
   const windows = text => `\uFEFF${text.replace(/\n/g, "\r\n")}`, at = await note(t, { text: windows(TEXT) });
   let writes = 0;

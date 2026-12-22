@@ -1,7 +1,7 @@
 "use strict";
 
 const { plain, likeFile, agree } = require("../../orbit-core/storage/open-editor");
-const { mergeNote, holdsChange } = require("./note-merge");
+const { mergeNote, holdsChange, lacksChange } = require("./note-merge");
 
 const MAX_SAVES = 20, CARRY_TRIES = 3;
 const composing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
@@ -72,6 +72,11 @@ function showText(view, text, reload) {
   return false;
 }
 
+function shareTyping(panes, saving = null) {
+  for (const view of panes) if (view !== saving && view.data !== view.getViewData()) view.onInternalDataChange?.();
+  if (saving) { saving.data = null; saving.onInternalDataChange?.(); }
+}
+
 function showInPanes([front, ...others], raw, known) {
   const text = plain(raw), show = (view, reload) => plain(shownIn(view)) === text || showText(view, sourceMode(view) ? text : raw.replace(/^\uFEFF/, ""), reload);
   if (!show(front, known)) return [];
@@ -85,9 +90,9 @@ async function writeThrough(app, view, { text, from = null, disk = null, panes =
   let answer = "changed", back = null;
   try {
     await app.vault.process(file, raw => {
-      const moved = view.file !== file || panes.some(composing) || (disk !== null && plain(raw) !== disk)
-        || (from !== null && panes.some(pane => plain(pane.getViewData()) !== from));
-      if (moved) return raw;
+      if (view.file !== file || panes.some(composing) || (disk !== null && plain(raw) !== disk)) return raw;
+      shareTyping(panes);
+      if (from !== null && panes.some(pane => plain(pane.getViewData()) !== from)) return raw;
       const known = plain(raw) === text, next = known ? raw : likeFile(text, raw), level = showInPanes([view, ...panes.filter(pane => pane !== view)], next, known);
       if (!level.length) return raw;
       back = () => { for (const pane of level) Object.assign(agree(pane, raw), { dirty: true }); };
@@ -106,33 +111,44 @@ class OpenNotes {
   constructor(plugin) { Object.assign(this, { plugin, session: null, behind: new WeakSet() }); }
   get app() { return this.plugin.app; }
 
-  loadFileInternal(view, native, [file, clear]) {
-    return !clear && view.file === file && view.dirty && typedIn(view) ? view.save().catch(() => {}) : native.call(view, file, clear);
+  async loadFileInternal(view, native, [file, clear]) {
+    if (!clear && view.file === file && view.dirty && typedIn(view)) return view.save().catch(() => {});
+    if (clear) for (const pane of this.panesOn(file)) if (pane !== view && pane.dirty) await pane.save().catch(() => {});
+    return native.call(view, file, clear);
   }
 
   writeData(view, native, [file, text, before]) {
     Object.assign(view, { lastSavedData: before, dirty: true });
+    shareTyping(this.panesOn(file), view);
     const vault = Object.create(this.app.vault, { modify: { value: () => this.meet(view, file, text, before) } });
     return native.call(Object.create(view, { app: { value: Object.create(this.app, { vault: { value: vault } }) } }), file, text, before);
   }
 
+  panesOn(file) { return this.plugin.markdownViews().filter(view => view.file === file && savedIn(view) !== null); }
+
   baseOf(view, disk) {
-    const saved = plain(view.lastSavedData), start = this.session?.startOf(view) ?? saved;
-    return start === saved || holdsChange(view.file.path, disk, start, saved) ? saved : start;
+    const text = plain(view.getViewData());
+    let saved = plain(view.lastSavedData);
+    for (const pane of this.panesOn(view.file)) {
+      const base = plain(pane.lastSavedData);
+      if (base !== saved && plain(pane.getViewData()) === text && lacksChange(text, base, saved)) saved = base;
+    }
+    const start = this.session?.startOf(view) ?? saved;
+    return start === saved || saved === disk || holdsChange(view.file.path, disk, start, saved) ? saved : start;
   }
 
   async meet(view, file = view.file, text = view.getViewData(), before = view.lastSavedData) {
     let back = null, met = null;
     try {
       await this.app.vault.process(file, raw => {
-        const here = view.file === file, disk = plain(raw), mine = plain(here ? view.getViewData() : text), saved = plain(here ? view.lastSavedData : before);
-        const moved = saved !== disk && mine !== disk;
-        const out = moved ? join(file.path, here ? this.baseOf(view, disk) : saved, mine, disk) : { text: mine, conflicts: [] };
-        const next = out.text === disk ? raw : likeFile(out.text, raw);
+        const here = view.file === file, disk = plain(raw), panes = here ? this.panesOn(file) : [];
+        shareTyping(panes);
+        const mine = plain(here ? view.getViewData() : text), saved = here ? this.baseOf(view, disk) : plain(before), moved = saved !== disk && mine !== disk;
+        const out = moved ? join(file.path, saved, mine, disk) : { text: mine, conflicts: [] }, next = out.text === disk ? raw : likeFile(out.text, raw);
         if (moved && next !== raw) met = { conflicts: out.conflicts, other: disk };
         if (!here) return next;
-        const others = this.plugin.markdownViews().filter(pane => pane !== view && pane.file === file && !composing(pane) && plain(pane.getViewData()) === mine);
-        const level = out.text === mine ? [view] : composing(view) ? [] : showInPanes([view, ...others], next, false), kept = view.lastSavedData;
+        const same = [view, ...panes.filter(pane => pane !== view && !composing(pane) && plain(pane.getViewData()) === mine)];
+        const level = out.text === mine ? same : composing(view) ? [] : showInPanes(same, next, false), kept = view.lastSavedData;
         if (level.length) {
           back = () => { for (const pane of level) Object.assign(agree(pane, raw), { dirty: pane === view }); };
           for (const pane of level) agree(pane, next);
@@ -235,8 +251,8 @@ class OpenNotes {
         return { text, seen: texts.slice(0, e.at), base: disk === null ? e.base : this.baseOf(view, disk) };
       },
       write: async (p, text, from = null, disk = null) => {
-        const panes = panesOf(p);
-        if (panes.length) return writeThrough(this.app, panes[0], { text, from, disk, panes });
+        const [front] = panesOf(p);
+        if (front) return writeThrough(this.app, front, { text, from, disk, panes: this.panesOn(front.file) });
         const file = vault.getAbstractFileByPath(p);
         if (!file || file.children) return false;
         let answer = true;

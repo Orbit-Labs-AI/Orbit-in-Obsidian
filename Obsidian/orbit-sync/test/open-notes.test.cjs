@@ -1,6 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
@@ -99,6 +100,7 @@ test("text typed while a pull lands is kept together with the pulled change, als
   for (let i = 0; i < 200 && !at.view.getViewData().includes("已经批准"); i++) await wait(10);
   await at.view.quit();
   globalThis[LOCKS].delete(at.s.bob);
+  fs.rmSync(path.join(at.s.bob, ".git/orbit-sync.lock"), { force: true });
   const restarted = engineFor(at.s, at.s.bob);
   await restarted.cycle("startup");
   assert.equal(at.team(), `${NEW}第三段，刚刚输入。\n`);
