@@ -457,10 +457,11 @@ class OrbitDecisionsPlugin extends Plugin {
       try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
       catch (e) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(e) }); }
     }
-    new (forms().CreateDecisionModal)(this, null, api.getActor(), {
+    if (!this.active) return null;
+    return new Promise(done => new (forms().CreateDecisionModal)(this, null, api.getActor(), {
       title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []),
       draft: true, priority: priorityOf(task.values), note,
-    }).open();
+    }, done).open());
   }
 
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
