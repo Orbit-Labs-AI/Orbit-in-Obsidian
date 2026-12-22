@@ -562,7 +562,6 @@ class SyncEngine {
     return unlock;
   }
   busy() { return isTaken(this.root); }
-  idle() { return this.exclusive(() => {}, { lockMs: Infinity }).catch(() => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
   checkoutHead(paths) { return this.git.chunked(["checkout", "HEAD"], paths); }

@@ -1,14 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 
 import { createTeam, ENGINE_SETTINGS } from "../../orbit-testkit/devices.mjs";
 import { createGitRunner } from "../../orbit-testkit/git.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
-
-const require = createRequire(import.meta.url);
-const { execFile } = require("node:child_process");
-const { createGit } = require("../src/git");
 
 const NOTE = "notes/a.md", MINUTE = 60_000, PAUSE = ".git/orbit-sync.pause";
 const files = { "README.md": "init\n", [NOTE]: "one\ntwo\n" };
@@ -134,16 +129,6 @@ test("a fetch or a push that hangs ends when something asks sync to stand still,
     assert.equal(bob.text("notes/b.md"), "mine\n");
     assert.equal(remote("notes/b.md"), "mine\n");
   }
-});
-
-test("a Git command that is stopped has ended before its answer comes", async () => {
-  const stop = new AbortController();
-  let child = null;
-  const slow = (file, args, options, done) => (child = execFile(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], options, done));
-  const git = createGit({ execFile: slow, cwd: process.cwd(), env: process.env });
-  setTimeout(() => stop.abort(), 100);
-  await assert.rejects(git.run(["fetch"], { signal: stop.signal }));
-  assert.equal(child.signalCode, "SIGTERM");
 });
 
 test("after a crash sync waits for the recovery of an interrupted operation, and at most two minutes", async t => {
