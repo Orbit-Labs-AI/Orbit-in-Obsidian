@@ -43,7 +43,7 @@ export function createVault({ files = {}, pages = {} } = {}) {
   return { texts, notes, hooks, put, adapter, lines: () => [...texts].filter(([path]) => path.startsWith(FOLDER)).flatMap(([, text]) => text.split("\n").filter(Boolean)).map(line => { try { return JSON.parse(line); } catch { return line; } }) };
 }
 
-export function openDevice(vault, login, { admins = [], adminsKnown = () => true, moves = new Map(), movesReady = () => true, plugins = null } = {}) {
+export function openDevice(vault, login, { admins = [], adminsKnown = () => true, moves = new Map(), movesReady = () => true, plugins = null, ...host } = {}) {
   const handlers = new Map(), told = [], warnings = [];
   const emitter = () => ({ on: (name, handler) => { handlers.set(name, [...(handlers.get(name) || []), handler]); return { name, handler }; }, offref: ref => { handlers.set(ref.name, (handlers.get(ref.name) || []).filter(handler => handler !== ref.handler)); } });
   const emit = (name, ...args) => { for (const handler of handlers.get(name) || []) handler(...args); };
@@ -53,11 +53,11 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
     metadataCache: { getFileCache: file => (file && vault.notes.has(file.path) ? { frontmatter: vault.notes.get(file.path) } : null) },
     ...(plugins ? { plugins } : {}),
   };
-  const device = { app, told, warnings, emit, actor: login };
+  const device = { app, told, warnings, emit, moves, actor: login };
   device.open = () => {
     device.close = openTaskStore(app, {
       actor: () => device.actor, device: () => DEVICES[login], isAdmin: who => admins.includes(who), adminsKnown,
-      resolveMove: path => moves.get(path) || null, movesReady, logger: { warn: (event, data) => warnings.push({ event, ...data }) },
+      resolveMove: path => moves.get(path) || null, movesReady, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
     });
     return device;
   };
@@ -68,4 +68,5 @@ export function renamePage(vault, device, from, to) {
   vault.notes.set(to, vault.notes.get(from));
   vault.notes.delete(from);
   device.emit("rename", { path: to }, from);
+  device.moves.set(from, to);
 }

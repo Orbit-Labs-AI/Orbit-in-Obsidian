@@ -6,16 +6,21 @@ const { getShared, registerShared } = require("../runtime/shared");
 const { assertPhysicalPath, ensureParentDirs, statMtimeMs } = require("../storage/vault-paths");
 const { documentPolicy } = require("./document-metadata");
 const { POLICY_FIELDS, createDocumentRecords } = require("./document-records");
-const { PERMISSIONS, PRIORITIES } = require("./permissions");
+const { PERMISSIONS, PRIORITIES, canEdit } = require("./permissions");
 const { monthFolder, monthOf, place, within } = require("./store-layout");
 
 const SLOT = "taskStore", HOST_PLUGIN = "orbit-identity", DOCUMENTS_CHANGED = "orbit-documents:changed";
 const GATHER_MS = 50, READ_BATCH = 16, LIST_MAX = 100;
 const RETRY_MS = Object.freeze([2000, 10000, 60000]);
 const NOT_LOADED = "Document permissions are still loading. Wait a moment and try again.";
+const NEVER_READ = "Document permissions could not be read yet, so notes that you are not in charge of stay read-only. Orbit tries again by itself.";
 const UNREADABLE = "Document permissions could not be read again. Orbit keeps the last known ones and tries again.";
 const NO_ACTOR = "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.";
+const OTHER_ACTOR = "Your Git identity changed. Review it and try again.";
 const OWNER_ONLY = "Only the owner can change permissions.";
+const NOT_EDITOR = "You do not have permission to edit this item.";
+const OWNER_CHANGED = "The owner changed while choosing; review the property again.";
+const NOTE_GONE = "This note was moved or deleted meanwhile. Nothing was saved; open it and try again.";
 const CHANGED_MEANWHILE = "This note's priority or permission changed meanwhile. Review the current values and save again.";
 const NO_LOGINS = Object.freeze([]);
 
@@ -60,8 +65,8 @@ function whileLoading({ known: _known, ...facts }) {
 class DocumentStore {
   constructor(app, host) {
     Object.assign(this, {
-      app, host, complete: false, trouble: "", files: new Map(), owed: [], tail: Promise.resolve(), shown: null, rights: "", seq: 0,
-      misses: 0, retryTimer: null, gatherTimer: null, disposed: false, refs: [], reported: new Set(),
+      app, host, complete: false, trouble: "", root: null, files: new Map(), owed: [], tail: Promise.resolve(), shown: null, rights: "", seq: 0,
+      misses: 0, unpaid: 0, retryTimer: null, gatherTimer: null, disposed: false, refs: [], reported: new Set(),
     });
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
     this.records = createDocumentRecords({
@@ -77,7 +82,7 @@ class DocumentStore {
   warn(event, data) { try { this.host.logger?.warn?.(event, data); } catch {} }
   stamp() { return { actor: this.actor, device: textOf(this.host.device?.()), eventId: newId(), seq: ++this.seq, now: Date.now() }; }
   run(task) {
-    const result = this.tail.then(task);
+    const result = this.tail.then(() => (typeof this.host.exclusive === "function" ? this.host.exclusive(task) : task()));
     this.tail = result.catch(() => {});
     return result;
   }
@@ -104,6 +109,7 @@ class DocumentStore {
       if (["added", "modified", "deleted", "changed"].some(list => Array.isArray(detail?.[list]) && detail[list].some(stored))) this.gather();
     });
     on(workspace, "orbit-moves:changed", () => this.placesChanged());
+    on(workspace, "orbit-store:changed", () => { if (this.folder && this.folder !== this.root) void this.reload(); });
     on(workspace, "orbit-identity:changed", () => {
       if (this.rights !== this.rightsNow()) this.shown = null;
       this.announce();
@@ -123,9 +129,8 @@ class DocumentStore {
 
   refresh() {
     return this.run(async () => {
-      if (this.disposed) return;
-      try { await this.readAll(); this.readable(); } catch (error) { this.unreadable(error); }
-      this.announce();
+      if (this.disposed || !this.folder) return;
+      try { await this.readAll(); this.readable(); } catch (error) { this.unreadable(error); return; }
       await this.payOwed();
     });
   }
@@ -133,23 +138,30 @@ class DocumentStore {
     this.shown = null;
     return this.refresh();
   }
+  tell(trouble) {
+    if (this.trouble === trouble) return;
+    this.trouble = trouble;
+    try { this.host.onProblem?.(trouble); } catch {}
+  }
   readable() {
-    this.trouble = "";
+    this.tell("");
     this.misses = 0;
     clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    if (this.complete) return;
-    this.complete = true;
-    this.becameReady();
+    if (!this.complete) {
+      this.complete = true;
+      this.becameReady();
+    }
+    this.announce();
   }
   unreadable(error) {
-    this.trouble = UNREADABLE;
+    this.tell(this.complete ? UNREADABLE : NEVER_READ);
     if (!this.misses) this.warn("documents.read-failed", { state: this.state, error: error?.code || error?.name || "Error" });
-    this.retryLater();
+    this.retryLater(this.misses++);
   }
-  retryLater() {
+  retryLater(failures) {
     if (this.disposed || this.retryTimer !== null) return;
-    this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.refresh(); }, RETRY_MS[Math.min(this.misses++, RETRY_MS.length - 1)]);
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.refresh(); }, RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
     this.retryTimer?.unref?.();
   }
 
@@ -158,16 +170,15 @@ class DocumentStore {
     catch (error) { if (missing(error)) return { files: [], folders: [] }; throw error; }
   }
   async readAll() {
-    const root = this.folder, top = await this.listed(root);
+    const root = this.root = this.folder, top = await this.listed(root);
     const months = (top.folders || []).filter(folder => monthFolder(folder.slice(folder.lastIndexOf("/") + 1)));
     const inside = await Promise.all(months.map(folder => this.listed(folder)));
-    const files = [top, ...inside].flatMap(listing => listing.files || []).filter(file => file.endsWith(".jsonl")), present = new Set(files);
-    let failure = null;
+    const files = [top, ...inside].flatMap(listing => listing.files || []).filter(file => file.endsWith(".jsonl")), present = new Set(files), news = [];
     for (let at = 0; at < files.length; at += READ_BATCH) {
-      await Promise.all(files.slice(at, at + READ_BATCH).map(file => this.readFile(file).catch(error => { failure ||= error; })));
+      news.push(...await Promise.all(files.slice(at, at + READ_BATCH).map(file => this.newsOf(file))));
     }
     for (const file of [...this.files.keys()]) if (!present.has(file)) this.forget(file);
-    if (failure) throw failure;
+    for (const entry of news) if (entry) this.take(entry);
   }
   forget(file) {
     this.files.delete(file);
@@ -177,12 +188,14 @@ class DocumentStore {
     const info = typeof this.adapter.stat === "function" ? await this.adapter.stat(file).catch(() => null) : null;
     return info && Number.isFinite(Number(info.size)) ? { size: Number(info.size), mtime: statMtimeMs(info) } : null;
   }
-  async readFile(file) {
+  async newsOf(file) {
     const info = await this.statOf(file), known = this.files.get(file);
-    if (known && info && known.size === info.size && known.mtime === info.mtime) return;
-    let text;
-    try { text = await this.adapter.read(file); }
-    catch (error) { if (!missing(error)) throw error; this.forget(file); return; }
+    if (known && info && known.size === info.size && known.mtime === info.mtime) return null;
+    try { return { file, info, text: await this.adapter.read(file) }; }
+    catch (error) { if (!missing(error)) throw error; return { file, info, text: null }; }
+  }
+  take({ file, info, text }) {
+    if (text === null) { this.forget(file); return; }
     const { damaged, foreign, open } = this.records.setText(file, text);
     this.files.set(file, { size: info?.size, mtime: info?.mtime, open });
     if ((damaged || foreign) && !this.reported.has(file)) {
@@ -200,7 +213,7 @@ class DocumentStore {
     if (!paths || paths.length) this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths });
   }
 
-  async append(line) {
+  async append(line, written = () => {}) {
     const file = `${this.folder}/${monthOf(line.at)}/${segment(line.actor)}--${segment(line.device)}.jsonl`, adapter = this.adapter;
     const known = this.files.get(file), text = `${known?.open ? "\n" : ""}${JSON.stringify(line)}\n`;
     assertPhysicalPath(adapter.getBasePath?.(), file);
@@ -208,6 +221,7 @@ class DocumentStore {
     if (typeof adapter.append === "function") await adapter.append(file, text);
     else await adapter.write(file, `${known ? await adapter.read(file) : ""}${text}`);
     this.records.addLine(file, line);
+    written();
     const info = await this.statOf(file);
     if (info && info.size === (known?.size || 0) + Buffer.byteLength(text)) this.files.set(file, { ...info, open: false });
     else this.files.delete(file);
@@ -219,47 +233,63 @@ class DocumentStore {
   }
   saveDocument(path, patch, { revision, frontmatter } = {}) {
     return this.run(async () => {
-      const fields = checkedPatch(path, patch), actor = this.actor;
-      if (this.disposed) throw refusal(NOT_LOADED, "NOT_READY");
-      if (!actor) throw refusal(NO_ACTOR, "NOT_READY");
-      try { await this.readAll(); } catch (error) { this.unreadable(error); throw refusal(NOT_LOADED, "NOT_READY"); }
-      this.readable();
-      const facts = factsAt(this.app, path, frontmatter), before = this.read(path, facts), rights = POLICY_FIELDS.some(field => Object.hasOwn(fields, field));
+      const fields = checkedPatch(path, patch), actor = await this.readyFor(), facts = factsAt(this.app, path, frontmatter), before = this.read(path, facts);
+      const rights = POLICY_FIELDS.some(field => Object.hasOwn(fields, field)), inCharge = facts.owner === actor || this.isAdmin(actor);
       if (before.state !== "ready" || (rights && !facts.known)) throw refusal(NOT_LOADED, "NOT_READY");
+      if (!this.app.vault.getAbstractFileByPath?.(path)) throw refusal(NOTE_GONE, "CONFLICT");
       if (revision !== undefined && revision !== before.revision) throw refusal(CHANGED_MEANWHILE, "CONFLICT");
-      if (rights && facts.owner !== actor && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
-      await this.append(this.records.lineFor("update", path, { patch: fields }, this.stamp()));
+      if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
+      if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
+      await this.append(this.records.lineFor("update", path, { patch: fields }, { ...this.stamp(), actor }));
       this.announce();
       return this.read(path, facts);
     });
   }
+  async readyFor() {
+    const actor = this.actor;
+    if (this.disposed || !this.folder) throw refusal(NOT_LOADED, "NOT_READY");
+    if (!actor) throw refusal(NO_ACTOR, "NOT_READY");
+    try { await this.readAll(); } catch (error) { this.unreadable(error); throw refusal(NOT_LOADED, "NOT_READY"); }
+    this.readable();
+    if (this.actor !== actor) throw refusal(OTHER_ACTOR, "CONFLICT");
+    return actor;
+  }
 
   async owe(op, path, details = {}) {
     if (!this.complete) await this.ready;
-    const line = this.records.lineFor(op, path, details, this.stamp());
-    if (!line) return false;
-    this.owed.push({ op, path, details, line, told: false });
+    const note = () => {
+      const line = this.records.lineFor(op, path, details, this.stamp());
+      if (line) this.owed.push({ op, path, details, line, told: false });
+      if (line) this.showOwed();
+      return Boolean(line);
+    };
+    const noted = note();
+    return this.run(async () => (noted || note() ? this.payOwed() : false));
+  }
+  showOwed() {
     this.records.setLocal(this.owed.map(entry => entry.line));
     this.announce();
-    return this.run(() => this.payOwed());
+  }
+  dueLine({ op, path, details, line }, actor) {
+    this.records.setLocal([]);
+    try { return this.records.lineFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(), actor, eventId: line.eventId }); }
+    finally { this.records.setLocal(this.owed.map(entry => entry.line)); }
   }
   async payOwed() {
-    while (this.owed.length && !this.disposed && this.actor) {
-      const next = this.owed[0];
+    while (this.owed.length && !this.disposed) {
+      const next = this.owed[0], actor = this.actor || next.line.actor, paid = () => { this.owed.shift(); this.unpaid = 0; this.showOwed(); };
+      if (!actor || !this.folder) return false;
       try {
         await this.readAll();
-        this.records.setLocal([]);
-        const line = this.records.lineFor(next.op, next.path, next.details, { ...this.stamp(), eventId: next.line.eventId });
-        if (line) await this.append(line);
-        this.owed.shift();
+        this.readable();
+        const line = this.dueLine(next, actor);
+        if (line) await this.append(line, paid);
+        else paid();
       } catch (error) {
         if (!next.told) this.warn("documents.write-failed", { op: next.op, error: error?.code || error?.name || "Error" });
         next.told = true;
-        this.retryLater();
+        this.retryLater(this.unpaid++);
         return false;
-      } finally {
-        this.records.setLocal(this.owed.map(entry => entry.line));
-        this.announce();
       }
     }
     return !this.owed.length;
@@ -267,10 +297,16 @@ class DocumentStore {
   documentMoved(path, old) { return this.owe("move", path, { from: old }); }
   documentRemoved(path) { return this.owe("delete", path); }
   documentReturned(path, old = path) { return this.owe("restore", path, { from: old }); }
-  ownerChanged(path, from, to) {
-    const actor = this.actor;
-    if (actor !== from && !this.isAdmin(actor)) return Promise.reject(refusal(OWNER_ONLY, "FORBIDDEN"));
-    return this.owe("owner", path, { from, to });
+  ownerChanged(path, from, to, { frontmatter } = {}) {
+    return this.run(async () => {
+      const actor = await this.readyFor();
+      if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
+      if (factsAt(this.app, path, frontmatter).owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
+      const line = this.records.lineFor("owner", path, { from, to }, { ...this.stamp(), actor });
+      if (line) await this.append(line);
+      this.announce();
+      return Boolean(line);
+    });
   }
 
   async dispose() {
@@ -295,7 +331,7 @@ class DocumentStore {
       documentRemoved: path => store.documentRemoved(path),
       documentReturned: (path, old) => store.documentReturned(path, old),
       removedDocument: path => store.records.removed(path),
-      ownerChanged: (path, from, to) => store.ownerChanged(path, from, to),
+      ownerChanged: (path, from, to, options) => store.ownerChanged(path, from, to, options),
       reload: () => store.reload(),
       taskLines: () => store.records.taskLines(),
     });

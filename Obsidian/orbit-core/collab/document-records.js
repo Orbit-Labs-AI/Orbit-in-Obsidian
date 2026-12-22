@@ -7,6 +7,7 @@ const KIND = "doc-meta", DAY = 864e5;
 const POLICY_FIELDS = Object.freeze(["permission", "editors"]);
 const SHARED_FIELDS = Object.freeze(["priority", "assignees", "decisionId", "documentId"]);
 const FIELDS = Object.freeze([...POLICY_FIELDS, ...SHARED_FIELDS]);
+const STRICTNESS = Object.freeze({ team: 0, participants: 1, owner: 2 });
 const OPS = new Set(["update", "move", "delete", "restore", "owner"]);
 const WRITER = /(?:^|\/)([^/]+?)--[^/]+\.jsonl$/;
 const LOCAL = "";
@@ -84,7 +85,7 @@ function fold(entries) {
     if (held) return held;
     let id = entry.doc;
     for (let generation = 0; !id; generation++) { const next = documentIdFor(entry.path, generation); if (!docs.has(next)) id = next; }
-    const doc = { id, path: entry.path, paths: new Set([keyOf(entry.path)]), fields: {}, raw: {}, policy: [], handOvers: [], removed: 0, time: 0, last: "", count: 0 };
+    const doc = { id, path: entry.path, paths: new Set([keyOf(entry.path)]), raw: {}, changes: [], handOvers: [], removed: 0, time: 0, last: "", count: 0 };
     docs.set(id, doc);
     holders.set(keyOf(entry.path), doc);
     return doc;
@@ -103,20 +104,42 @@ function fold(entries) {
     if (!doc.paths.has(keyOf(entry.path))) place(doc, entry.path);
     for (const [field, value] of Object.entries(entry.patch)) {
       doc.raw[field] = value;
-      if (POLICY_FIELDS.includes(field)) doc.policy.push({ field, value, actor: entry.actor, time: entry.time });
-      else doc.fields[field] = value;
+      doc.changes.push({ field, value, actor: entry.actor, time: entry.time });
     }
   }
   return docs;
 }
 
-function trustedWriters(doc, owner, isAdmin) {
+const setsPolicy = change => POLICY_FIELDS.includes(change.field);
+const participantsOf = answer => [...answer.editors, ...answer.assignees];
+const mayEdit = (answer, login) => answer.permission === "team" || (answer.permission === "participants" && participantsOf(answer).includes(login));
+
+function replay(docs, page, trusted) {
+  const answer = { ...page };
+  for (const doc of docs) {
+    for (const change of doc.changes) {
+      if (setsPolicy(change) || change.field === "assignees") {
+        if (!trusted(doc, change) && (setsPolicy(change) || !mayEdit(answer, change.actor))) continue;
+      }
+      answer[change.field] = change.value || (change.field === "decisionId" ? "" : page[change.field]);
+    }
+  }
+  return answer;
+}
+
+function opensNoFurther(answer, limit) {
+  const strictness = ({ permission }) => STRICTNESS[permission] ?? STRICTNESS.owner;
+  if (strictness(answer) !== strictness(limit)) return strictness(answer) > strictness(limit);
+  return answer.permission !== "participants" || participantsOf(answer).every(login => participantsOf(limit).includes(login));
+}
+
+function formerOwners(doc, owner, isAdmin) {
   const until = new Map(owner ? [[owner, Infinity]] : []);
   for (const hand of [...doc.handOvers].reverse()) {
     if (!hand.from || !((until.get(hand.to) ?? -1) >= hand.time) || (hand.actor !== hand.from && !isAdmin(hand.actor))) continue;
     until.set(hand.from, Math.max(until.get(hand.from) ?? 0, hand.time));
   }
-  return line => isAdmin(line.actor) || (until.get(line.actor) ?? -1) >= line.time;
+  return until;
 }
 
 function createDocumentRecords({ exists = () => true, resolveMove = () => null } = {}) {
@@ -143,6 +166,7 @@ function createDocumentRecords({ exists = () => true, resolveMove = () => null }
   }
   const docsAt = path => (typeof path === "string" ? placed().get(keyOf(path))?.docs || [] : []);
   const holder = path => docsAt(path).at(-1) || null;
+  const recordedAt = path => [...folded().values()].filter(doc => !doc.removed && keyOf(doc.path) === keyOf(path)).sort((a, b) => a.time - b.time).at(-1) || null;
   const removedAt = path => [...folded().values()].filter(doc => doc.removed && doc.paths.has(keyOf(path))).sort((a, b) => b.removed - a.removed)[0] || null;
 
   function setLines(file, lines, extra = {}) {
@@ -161,25 +185,28 @@ function createDocumentRecords({ exists = () => true, resolveMove = () => null }
   }
 
   function read(path, page = {}, isAdmin = () => false) {
-    const facts = typeof page === "string" ? { owner: page } : page || {}, found = docsAt(path), answer = {};
-    for (const doc of found) {
-      const counts = trustedWriters(doc, facts.owner || "", isAdmin);
-      for (const line of doc.policy) if (counts(line)) answer[line.field] = line.value;
-      Object.assign(answer, doc.fields);
-    }
-    const result = {
-      permission: answer.permission || facts.permission || "team",
-      editors: answer.editors || Object.freeze(loginsOf(facts.editors)),
-      priority: answer.priority || facts.priority || "none",
-      assignees: answer.assignees || Object.freeze(loginsOf(facts.assignees)),
-      decisionId: answer.decisionId ?? facts.decisionId ?? "",
-      documentId: answer.documentId || facts.documentId || "",
+    const facts = typeof page === "string" ? { owner: page } : page || {}, found = docsAt(path), owner = facts.owner || "";
+    const start = {
+      permission: facts.permission || "team", editors: Object.freeze(loginsOf(facts.editors)), priority: facts.priority || "none",
+      assignees: Object.freeze(loginsOf(facts.assignees)), decisionId: facts.decisionId || "", documentId: facts.documentId || "",
     };
+    const inCharge = (doc, change) => change.actor === owner || isAdmin(change.actor);
+    let result = replay(found, start, inCharge);
+    if (found.some(doc => doc.handOvers.length)) {
+      const terms = new Map(found.map(doc => [doc, formerOwners(doc, owner, isAdmin)]));
+      const kept = replay(found, start, (doc, change) => inCharge(doc, change) || (terms.get(doc).get(change.actor) ?? -1) >= change.time);
+      if (opensNoFurther(kept, result)) result = kept;
+    }
     return { ...result, revision: found.length ? digest(JSON.stringify([found.map(doc => doc.id), result])).slice(0, 16) : "" };
   }
 
-  function lineFor(op, path, { patch = {}, from = "", to = "", after = null } = {}, { actor = "", device = "", eventId, seq = 0, now = Date.now() } = {}) {
-    const doc = op === "restore" ? removedAt(from || path) : holder(op === "move" ? from : path);
+  function recordFor(op, path, { from = "", doc = "" }) {
+    const known = doc ? folded().get(doc) || null : op === "restore" ? removedAt(from || path) : op === "move" ? recordedAt(from) || holder(from) : holder(path);
+    if (!known || Boolean(known.removed) !== (op === "restore") || (op === "move" && keyOf(known.path) === keyOf(path))) return null;
+    return known;
+  }
+  function lineFor(op, path, details = {}, { actor = "", device = "", eventId, seq = 0, now = Date.now() } = {}) {
+    const { patch = {}, from = "", to = "", after = null } = details, doc = recordFor(op, path, details);
     if (!doc && op !== "update") return null;
     let id = doc?.id || "";
     for (let generation = 0; !id; generation++) { const next = documentIdFor(path, generation); if (!folded().has(next)) id = next; }
@@ -204,9 +231,9 @@ function createDocumentRecords({ exists = () => true, resolveMove = () => null }
     drop(file) { if (files.delete(file)) changed(); },
     replace() { pages = null; },
     knows: path => { for (const doc of folded().values()) if (doc.paths.has(keyOf(path))) return true; return false; },
-    restricts: path => docsAt(path).some(doc => doc.policy.length > 0),
-    policyWriters: () => [...new Set([...folded().values()].flatMap(doc => doc.policy.map(line => line.actor)))].sort(),
-    removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.fields.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
+    restricts: path => docsAt(path).some(doc => doc.changes.some(setsPolicy)),
+    policyWriters: () => [...new Set([...folded().values()].flatMap(doc => doc.changes.filter(setsPolicy).map(change => change.actor)))].sort(),
+    removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.raw.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
     taskLines: () => [...files.values()].flatMap(file => file.tasks),
     read, lineFor, picture,
   };

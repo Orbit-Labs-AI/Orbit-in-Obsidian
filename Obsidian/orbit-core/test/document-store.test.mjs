@@ -2,11 +2,12 @@ import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { createVault, fileOf, lineOf, openDevice, renamePage, turns } from "./helpers/document-host.mjs";
+import { createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } from "./helpers/document-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { readDocument, taskStoreOf } = require("../collab/document-store.js");
 const { foldDocuments } = require("../collab/document-records.js");
+const { canEdit } = require("../collab/permissions.js");
 
 const PLAN = "Notes/Plan.md", MOVED = "Notes/Plan 2027.md";
 const byAlice = () => ({ [PLAN]: { Owner: "alice" } });
@@ -15,6 +16,12 @@ const save = (device, path, patch, options) => taskStoreOf(device.app).saveDocum
 const permissionOn = (device, path = PLAN) => readDocument(device.app, path).permission;
 const ago = minutes => new Date(Date.now() - minutes * 60000).toISOString();
 const refusedAs = code => error => error.code === code;
+const failing = code => { throw Object.assign(new Error(code), { code }); };
+const holdOn = (vault, wanted) => {
+  const gate = Promise.withResolvers();
+  vault.hooks.before = (op, path) => (op === wanted || path === wanted ? gate.promise : undefined);
+  return () => { vault.hooks.before = null; gate.resolve(); };
+};
 
 async function withTimers(run) {
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -79,6 +86,63 @@ describe("a page's permission, editors and other facts in the shared records", (
     await pass(2000);
     await pass(10000);
     assert.deepEqual([readDocument(bob.app, "Notes/Other.md").state, permissionOn(bob)], ["ready", "owner"]);
+    await bob.close();
+  }));
+
+  it("a pull shows as a whole or not at all: not while its files are being read, and not when one of them cannot be read", async () => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }, { at: ago(9) }) } });
+    const bob = await ready(openDevice(vault, "bob", { admins: ["carol"] })), store = taskStoreOf(bob.app);
+    vault.put(fileOf("alice"), vault.texts.get(fileOf("alice")) + lineOf("alice", PLAN, { permission: "team" }, { at: ago(5) }));
+    vault.put(fileOf("carol"), lineOf("carol", PLAN, { permission: "owner" }, { at: ago(4) }));
+    const release = holdOn(vault, fileOf("carol")), reading = store.reload();
+    await turns();
+    assert.equal(permissionOn(bob), "owner", "while the second file is being read");
+    release();
+    await reading;
+    assert.equal(permissionOn(bob), "owner");
+    vault.put(fileOf("alice"), vault.texts.get(fileOf("alice")) + lineOf("alice", PLAN, { permission: "team" }, { at: ago(3) }));
+    vault.put(fileOf("carol"), vault.texts.get(fileOf("carol")) + lineOf("carol", PLAN, { permission: "participants" }, { at: ago(2) }));
+    vault.hooks.before = (op, path) => { if (op === "read" && path === fileOf("carol")) failing("EBUSY"); };
+    await store.reload();
+    assert.equal(permissionOn(bob), "owner", "the second file cannot be read");
+    vault.hooks.before = null;
+    await store.reload();
+    assert.equal(permissionOn(bob), "participants");
+    await bob.close();
+  });
+
+  it("nothing is read and every page answers as loading until it is certain where the records are", async () => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
+    let folder = "";
+    const looked = [];
+    vault.hooks.before = (op, path) => { looked.push(path); };
+    const bob = openDevice(vault, "bob", { folder: () => folder });
+    bob.emit("modify", { path: fileOf("alice") });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await turns();
+    assert.deepEqual([readDocument(bob.app, "Notes/Other.md").state, looked], ["loading", []]);
+    await assert.rejects(save(bob, "Notes/Other.md", { priority: "low" }), refusedAs("NOT_READY"));
+    folder = FOLDER;
+    bob.emit("orbit-store:changed");
+    await ready(bob);
+    assert.deepEqual([permissionOn(bob), bob.told], ["owner", [null]]);
+    await bob.close();
+  });
+
+  it("the host hears once what is wrong while the records cannot be read, and once that it is over", () => withTimers(async pass => {
+    const vault = createVault({ pages: byAlice() }), heard = [];
+    vault.hooks.before = op => { if (op === "list") failing("EIO"); };
+    const bob = openDevice(vault, "bob", { onProblem: text => heard.push(text) });
+    await turns();
+    await pass(2000);
+    assert.equal(heard.length, 1);
+    assert.match(heard[0], /could not be read yet, so notes that you are not in charge of stay read-only/);
+    vault.hooks.before = null;
+    await pass(10000);
+    assert.deepEqual(heard.slice(1), [""]);
+    vault.hooks.before = op => { if (op === "list") failing("EIO"); };
+    await taskStoreOf(bob.app).reload();
+    assert.match(heard[2], /keeps the last known ones/);
     await bob.close();
   }));
 
@@ -150,6 +214,65 @@ describe("whose lines count", () => {
     await bob.close();
   });
 
+  it("a member whom a page leaves out does not get in by assigning themselves, neither here nor by a line of their own", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice")), bob = await ready(openDevice(vault, "bob"));
+    await save(alice, PLAN, { permission: "participants", editors: ["carol"] });
+    for (const patch of [{ assignees: ["bob"] }, { priority: "low" }]) await assert.rejects(save(bob, PLAN, patch), refusedAs("FORBIDDEN"));
+    vault.put(fileOf("bob"), lineOf("bob", PLAN, { assignees: ["bob"] }, { at: new Date(Date.now() + 1000).toISOString() }));
+    await taskStoreOf(bob.app).reload();
+    assert.deepEqual([canEdit(readDocument(bob.app, PLAN), "bob"), readDocument(bob.app, PLAN).assignees], [false, []]);
+    assert.deepEqual(foldDocuments(vault.texts).read(PLAN, "alice").assignees, []);
+    await alice.close();
+    await bob.close();
+  });
+
+  it("an assignee may edit the page when they were assigned by somebody who may, or while everybody could", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice")), bob = await ready(openDevice(vault, "bob")), carol = await ready(openDevice(vault, "carol"));
+    await save(bob, PLAN, { assignees: ["bob"] });
+    await save(alice, PLAN, { permission: "participants", editors: ["carol"] });
+    await taskStoreOf(bob.app).reload();
+    assert.equal(canEdit(readDocument(bob.app, PLAN), "bob"), true);
+    await save(carol, PLAN, { assignees: ["bob", "dave"] });
+    assert.deepEqual(["bob", "carol", "dave", "erin"].map(login => canEdit(readDocument(carol.app, PLAN), login)), [true, true, true, false]);
+    for (const device of [alice, bob, carol]) await device.close();
+  });
+
+  it("naming oneself a former owner opens nothing: what a former owner had set only ever narrows what the owner and the admins say", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice")), bob = await ready(openDevice(vault, "bob"));
+    await save(alice, PLAN, { permission: "participants", editors: ["carol"] });
+    await assert.rejects(taskStoreOf(bob.app).ownerChanged(PLAN, "bob", "alice"), refusedAs("CONFLICT"));
+    const forged = [lineOf("bob", PLAN, { permission: "team" }), lineOf("bob", PLAN, { permission: "participants", editors: ["carol", "bob"] })];
+    for (const claim of forged) {
+      vault.put(fileOf("bob"), claim + lineOf("bob", PLAN, {}, { op: "owner", from: "bob", to: "alice", at: new Date(Date.now() + 1000).toISOString() }));
+      await taskStoreOf(bob.app).reload();
+      assert.deepEqual([permissionOn(bob), readDocument(bob.app, PLAN).editors], ["participants", ["carol"]]);
+      assert.deepEqual(foldDocuments(vault.texts).read(PLAN, "alice").editors, ["carol"]);
+    }
+    await alice.close();
+    await bob.close();
+  });
+
+  it("the new owner of a restricted page may open it, and a page handed back keeps the last restriction", async () => {
+    const vault = createVault({ pages: byAlice() }), owned = login => vault.notes.set(PLAN, { Owner: login });
+    const alice = await ready(openDevice(vault, "alice")), bob = await ready(openDevice(vault, "bob"));
+    const handOver = async (device, from, to) => { assert.equal(await taskStoreOf(device.app).ownerChanged(PLAN, from, to), true); owned(to); };
+    await save(alice, PLAN, { permission: "participants", editors: ["carol"] });
+    await handOver(alice, "alice", "bob");
+    await save(bob, PLAN, { editors: ["carol", "dave"] });
+    assert.deepEqual([permissionOn(bob), readDocument(bob.app, PLAN).editors], ["participants", ["carol", "dave"]]);
+    await save(bob, PLAN, { permission: "team" });
+    assert.equal(permissionOn(bob), "team");
+    await save(bob, PLAN, { permission: "owner" });
+    await handOver(bob, "bob", "alice");
+    await taskStoreOf(alice.app).reload();
+    assert.equal(permissionOn(alice), "owner");
+    await alice.close();
+    await bob.close();
+  });
+
   it("the committed text of the records answers without an app, for the check at commit time", () => {
     const files = new Map([[fileOf("alice"), lineOf("alice", PLAN, { permission: "owner" })], [fileOf("bob"), lineOf("bob", PLAN, { permission: "team" }) + "{\n"]]);
     const committed = foldDocuments(files);
@@ -173,6 +296,38 @@ describe("a page's record follows the page", () => {
       await device.close();
     }
     await alice.close();
+  });
+
+  it("the restriction never leaves a page while its rename is being written, and a second rename in that moment is written too", async () => {
+    const vault = createVault({ pages: byAlice() }), LATER = "Notes/Plan 2028.md";
+    const alice = await ready(openDevice(vault, "alice"));
+    await save(alice, PLAN, { permission: "owner" });
+    const release = holdOn(vault, "append");
+    renamePage(vault, alice, PLAN, MOVED);
+    await turns();
+    assert.equal(permissionOn(alice, MOVED), "owner", "while the line is being written");
+    renamePage(vault, alice, MOVED, LATER);
+    release();
+    await turns();
+    assert.deepEqual(vault.lines().map(line => [line.op, line.path]), [["update", PLAN], ["move", MOVED], ["move", LATER]]);
+    const bob = await ready(openDevice(vault, "bob"));
+    assert.deepEqual([permissionOn(alice, LATER), permissionOn(bob, LATER)], ["owner", "owner"]);
+    await alice.close();
+    await bob.close();
+  });
+
+  it("a page that is renamed while its first restriction is being written takes the restriction along", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice")), release = holdOn(vault, "append"), saved = save(alice, PLAN, { permission: "owner" });
+    await turns();
+    renamePage(vault, alice, PLAN, MOVED);
+    release();
+    await saved;
+    await turns();
+    const bob = await ready(openDevice(vault, "bob"));
+    assert.deepEqual([permissionOn(alice, MOVED), permissionOn(bob, MOVED)], ["owner", "owner"]);
+    await alice.close();
+    await bob.close();
   });
 
   it("through a rename outside Obsidian, once the index of moves has loaded, and without writing anything before that", async () => {
@@ -295,6 +450,76 @@ describe("writing the records", () => {
     assert.equal(vault.lines().length, lines);
     await alice.close();
     await bob.close();
+  });
+
+  it("a change is written in the name of the account that asked for it, or not at all", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice"));
+    await save(alice, PLAN, { permission: "owner" });
+    vault.hooks.before = op => { if (op === "list") alice.actor = "bob"; };
+    await assert.rejects(save(alice, PLAN, { permission: "team" }), refusedAs("CONFLICT"));
+    assert.deepEqual(vault.lines().map(line => line.actor), ["alice"]);
+    await alice.close();
+  });
+
+  it("a change of a page that has moved away or gone before it is written is refused, so that no restriction stays behind", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice")), release = holdOn(vault, "list"), saved = save(alice, PLAN, { permission: "owner" }, { frontmatter: { Owner: "alice" } });
+    await turns();
+    renamePage(vault, alice, PLAN, MOVED);
+    release();
+    await assert.rejects(saved, refusedAs("CONFLICT"));
+    assert.deepEqual(vault.lines(), []);
+    await alice.close();
+  });
+
+  it("a rename that waits to be written goes to disk at the end of the session, in the name of who renamed", async () => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice"));
+    await save(alice, PLAN, { permission: "owner" });
+    vault.hooks.before = op => { if (op === "append") failing("EBUSY"); };
+    renamePage(vault, alice, PLAN, MOVED);
+    await turns();
+    vault.hooks.before = null;
+    alice.actor = null;
+    await alice.close();
+    assert.deepEqual(vault.lines().map(line => [line.op, line.actor]), [["update", "alice"], ["move", "alice"]]);
+  });
+
+  it("the records are read and written only in the turns that the host gives, one at a time", async () => {
+    const vault = createVault({ pages: byAlice() });
+    let turn = 0, outside = 0;
+    vault.hooks.before = () => { if (turn !== 1) outside++; };
+    const exclusive = async work => { await turns(1); turn++; try { return await work(); } finally { turn--; } };
+    const alice = await ready(openDevice(vault, "alice", { exclusive }));
+    await Promise.all([save(alice, PLAN, { permission: "owner" }), taskStoreOf(alice.app).reload(), save(alice, PLAN, { priority: "high" })]);
+    renamePage(vault, alice, PLAN, MOVED);
+    await turns();
+    await alice.close();
+    assert.deepEqual([outside, vault.lines().length], [0, 3]);
+  });
+
+  it("when the store changes its layout, the last answers stay until the new place has been read, and changes are written there", async () => {
+    const layout = require("../collab/store-layout.js"), OLD = "Agent/collaboration/tasks-db", old = fileOf("alice").replace(FOLDER, OLD);
+    const vault = createVault({ pages: byAlice(), files: { [old]: lineOf("alice", PLAN, { permission: "owner" }) } });
+    layout.setLayout(1);
+    try {
+      const alice = await ready(openDevice(vault, "alice"));
+      assert.equal(permissionOn(alice), "owner");
+      vault.put(fileOf("alice"), vault.texts.get(old));
+      vault.texts.delete(old);
+      layout.setLayout(2);
+      const release = holdOn(vault, "list");
+      alice.told.length = 0;
+      alice.emit("orbit-store:changed");
+      await turns();
+      assert.equal(permissionOn(alice), "owner");
+      release();
+      await save(alice, PLAN, { priority: "high" });
+      assert.deepEqual([permissionOn(alice), alice.told[0]], ["owner", null]);
+      assert.deepEqual([...vault.texts.keys()], [fileOf("alice")]);
+      await alice.close();
+    } finally { layout.setLayout(2); }
   });
 
   it("a write that fails answers with the error and changes nothing, and a rename whose line cannot be written yet is written later", () => withTimers(async pass => {
