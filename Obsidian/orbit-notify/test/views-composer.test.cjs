@@ -91,6 +91,30 @@ test("a reply under way is back in its card with its text when the inbox opens a
   } finally { await again.onClose(); }
 }));
 
+test("Send and Cancel stay focusable but cannot interrupt a pending reply, and a failed send keeps keyboard focus", async () => {
+  let reject;
+  await scene({ add: (request, posted) => new Promise((_, no) => { posted.push(request); reject = no; }) }, async ({ card, reply, doc, posted }, env) => {
+    const input = reply("Checked");
+    const send = card().querySelector('[data-action="send"]'), cancel = card().querySelector('[data-action="cancel"]');
+    send.focus();
+    send.click();
+    await env.advance(200);
+    for (const button of [send, cancel]) {
+      assert.ok(!button.disabled, "a browser drops focus when a button is disabled");
+      assert.equal(button.getAttribute("aria-disabled"), "true");
+    }
+    cancel.click();
+    send.click();
+    assert.ok(input.isConnected && input.readOnly);
+    reject(new Error("Document thread changed. Review it before replying."));
+    await env.advance(500);
+    assert.equal(posted.length, 1);
+    same(doc.activeElement, send, "focus stays on Send for retry");
+    assert.ok(send.isConnected && !input.readOnly);
+    for (const button of [send, cancel]) assert.notEqual(button.getAttribute("aria-disabled"), "true");
+  });
+});
+
 test("a reply that is open in two inboxes has one text, is sent once and tells both why it failed", async () => {
   let refuse;
   await scene({ add: (request, posted) => { posted.push(request); return new Promise((_, no) => { refuse = no; }); } }, async ({ view, plugin, reply, key, field, posted }, env) => {
