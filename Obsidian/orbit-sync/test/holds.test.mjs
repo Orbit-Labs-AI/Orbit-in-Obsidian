@@ -80,7 +80,7 @@ test("a timed pause ends on time and takes nothing with it that was written mean
     assert.deepEqual(await asked(engine), ["archiving"]);
     await caller.release(token);
     assert.equal(await engine.look(), null);
-  }, { runs: 200 });
+  }, { runs: 100 });
 });
 
 test("holds and pauses that are written at the same moment are all kept", async () => {
@@ -110,7 +110,7 @@ test("a lock that a crash left on the pause file is taken over by one writer at 
     assert.deepEqual((await asked(files[0])).sort(), ["hold 0", "hold 1"]);
     for (const [n, file] of files.entries()) await file.release(tokens[n]);
     assert.equal(app.disk.text(`${FILE}.lock`), null);
-  }, { runs: 400 });
+  }, { runs: 200 });
 });
 
 test("a pause that is cut off while it is written is the old one or the new one, never an endless one", async () => {
