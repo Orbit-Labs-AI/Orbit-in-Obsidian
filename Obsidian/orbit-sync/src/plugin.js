@@ -593,8 +593,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerDomEvent(window, "focus", () => this.syncOnReturn());
     this.registerDomEvent(window, "online", () => this.syncFor("online"));
     this.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") { this.syncOnReturn(); this.renderPresence(); } });
-    const onInput = e => this.noteInput(e);
-    for (const n of new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS])) this.registerDomEvent(document, n, onInput, { capture: true, passive: true });
+    this.inputDocuments = require("./input-windows").watchInput(this, new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS]), e => this.noteInput(e));
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
     const local = await this.readLocal();

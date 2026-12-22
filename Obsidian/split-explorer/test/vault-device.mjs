@@ -12,6 +12,7 @@ export const PLUGIN_ID = "orbit-split-explorer";
 export const DATA_FILE = ".obsidian/plugins/orbit-split-explorer/data.json";
 export const INDEX_LAG_MS = 5;
 const PLUGIN_SOURCE = "split-explorer/src/plugin.js";
+const CORE_SOURCE = "orbit-core/split-explorer/explorer-core.js";
 const DISPLAYED = new Set(["md", "canvas", "base", "png", "pdf"]);
 const LINK = /!?\[\[([^\]|#]*)(#[^\]|]*)?(?:\|[^\]]*)?\]\]|!?\[[^\]]*\]\((<[^>]*>|[^()\s]+)\)/g;
 const WIKI = /^(!?\[\[)([^\]|]*)(\|[^\]]*)?(\]\])$/;
@@ -534,7 +535,7 @@ function createObsidian({ clock, disk, storage, options }) {
   return { app, exports, errors, notices, shown };
 }
 
-export function identityWith({ actor = null, admins = ["maint"], language = "en", rules = {}, enforce = false, protection = null, managed = true, loading = false, ...api } = {}) {
+export function identityWith({ actor = null, admins = ["maint"], language = "en", rules = {}, enforce = false, protection, managed = true, loading = false, ...api } = {}) {
   const state = { actor, admins, rules, enforce, protection, managed, loading };
   const plugin = {
     settings: { language },
@@ -572,6 +573,7 @@ export const TEAM_PROTECTION = Object.freeze(JSON.parse(TEAM_FILES["Tools/obsidi
 export async function createDevice({ files = {}, settings = null, deviceId = "aaaaaaaa", storage = {}, clock = createClock(), disk = null, platform = "darwin", identity = null, sync = null, onProgram = null, offsetMs = 0, ...options } = {}) {
   const kept = new Map(Object.entries({ "split-explorer-device": deviceId, "split-explorer-set-up": "1", ...storage }));
   const ownDisk = disk ?? createMemoryDisk({ ".obsidian/": null, ...files, ...(settings ? { [DATA_FILE]: JSON.stringify(settings) } : {}) }, { clock, platform });
+  if (identity) identity.state.protection ??= JSON.parse(files["Tools/obsidian/protection.json"] ?? "null");
   let host = null;
   let plugin = null;
   const plugins = { "orbit-identity": identity?.plugin ?? null, "orbit-sync": sync?.plugin ?? null, ...options.plugins };
@@ -585,6 +587,7 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
     },
     globals: {
       document: printsAs({ body: null, addEventListener() {}, createElement, createDocumentFragment: createElement, createTextNode: text => ({ textContent: text }) }, () => "document"),
+      ...options.globals,
       console: { ...console, error: (...args) => host.errors.length < 200 && device.logged.push(args.map(part => part?.message ?? String(part)).join(" ")), warn: (...args) => device.logged.push(args.map(part => part?.message ?? String(part)).join(" ")) },
     },
   });
@@ -592,7 +595,7 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
     const { app } = host;
     await app.vault.open();
     app.metadataCache.readAll();
-    const Plugin = program.source(PLUGIN_SOURCE);
+    const Plugin = options.coreOnly ? program.source(CORE_SOURCE).SplitExplorerCorePlugin : program.source(PLUGIN_SOURCE);
     plugin = new Plugin(app, { id: PLUGIN_ID, version: "0.1.0" });
     app.plugins.plugins[PLUGIN_ID] = plugin;
     onProgram?.(device);
@@ -679,6 +682,24 @@ export async function team(t, { identity = identityWith({ actor: "bob", enforce:
   });
   t.after(() => d.dispose());
   return { d, policy: d.plugin.suite, identity };
+}
+
+export function watchConfirm({ obsidian }) {
+  let confirm = null;
+  obsidian.Setting.prototype.addButton = function (build) {
+    let primary = false;
+    build({
+      setButtonText() { return this; },
+      setCta() { primary = true; return this; },
+      onClick(run) { if (primary) confirm = run; return this; },
+    });
+    return this;
+  };
+  return () => {
+    const last = confirm;
+    confirm = null;
+    return last;
+  };
 }
 
 export { TFile, TFolder, isHidden };

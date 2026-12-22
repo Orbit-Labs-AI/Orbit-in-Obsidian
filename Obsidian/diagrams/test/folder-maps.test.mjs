@@ -255,6 +255,14 @@ test("with Pele a folder map whose folders changed takes its new text in the dra
     app.workspace.trigger("orbit-split-view:changed");
     assert.match(inners[0].source, /Release/);
     assert.equal(inners[0].updates.length, 2);
+    inners[0].update = () => { inners[0].error = new Error("Pele reports the failure without throwing"); };
+    root.children.push({ name: "Support", path: "Support", parent: root, isRoot: () => false, children: [] });
+    app.workspace.trigger("orbit-split-view:changed");
+    assert.equal(map.stale, true);
+    Object.assign(inners[0], { update, error: undefined });
+    app.workspace.trigger("orbit-split-view:changed");
+    assert.match(inners[0].source, /Support/);
+    assert.equal(map.stale, false);
     assert.equal(renders.length, 1);
     map.onunload();
     plugin.onunload();

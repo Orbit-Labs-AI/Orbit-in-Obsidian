@@ -266,6 +266,50 @@ test("what is written after sync was switched off during its last fetch stays on
   } finally { s.cleanup(); }
 });
 
+test("temporary store files stay local even if staged, while a member's own .tmp and completed records go out", async t => {
+  const s = scratchRepos();
+  t.after(s.cleanup);
+  const bob = device(s), id = "11111111-1111-4111-8111-111111111111";
+  t.after(() => bob.engine.stop());
+  const event = `Collaboration/log/staging/event-${id}.json.tmp`, pack = `Collaboration/log/packs/events/${id}.index.json.tmp`;
+  const flag = `Agent/collaboration/staging/flag-${id}.json.tmp`, note = "notes/draft.tmp", final = `Collaboration/log/events/2026-01/${id}.json`;
+  for (const file of [event, flag, pack]) s.write(s.bob, file, "not published\n");
+  s.git(s.bob, "add", "--", flag, pack);
+  bob.edit("my note\n", note);
+  const status = await bob.commit();
+  assert.equal(status.state, "synced", status.detail);
+  assert.equal(s.remoteText(note), "my note\n");
+  assert.deepEqual(status.skipped, []);
+  assert.equal(s.git(s.bob, "diff", "--cached", "--name-only"), "");
+  for (const file of [event, flag, pack]) {
+    assert.equal(s.remoteText(file), null, file);
+    assert.equal(s.read(s.bob, file), "not published\n");
+  }
+  fs.unlinkSync(path.join(s.bob, event));
+  bob.edit("published\n", final);
+  await bob.engine.cycle("manual");
+  assert.equal(s.remoteText(final), "published\n");
+  assert.equal(s.git(s.remote, "log", "--oneline", "collab", "--", event, flag, pack), "");
+});
+
+test("Sync removes an old temporary file from the team folder without publishing new work under that name", async t => {
+  const s = scratchRepos();
+  t.after(s.cleanup);
+  const file = "collaboration/state/accounts/bob/notify--device.json.99.x.tmp";
+  s.commitAs(s.bob, "left over from a previous build", { [file]: "old\n" });
+  const bob = device(s);
+  t.after(() => bob.engine.stop());
+  bob.edit("new\n", file);
+  s.git(s.bob, "add", "--", file);
+  await bob.engine.cycle("manual");
+  assert.equal(s.remoteText(file), "old\n");
+  assert.equal(s.git(s.bob, "diff", "--cached", "--name-only"), "");
+  fs.unlinkSync(path.join(s.bob, file));
+  bob.engine.touch(file);
+  await bob.engine.cycle("manual");
+  assert.equal(s.remoteText(file), null);
+});
+
 test("a device that signs every commit with OpenPGP keeps signing them, and commits nothing when it cannot", async () => {
   const s = scratchRepos();
   try {

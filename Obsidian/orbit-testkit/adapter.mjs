@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { printsAs } from "./print.mjs";
+import { watchTimers } from "./watch-timers.mjs";
 
 export const OPERATION_LIMIT_MS = 60_000;
 export const REMOVAL_CHECK_MS = 100;
@@ -30,6 +31,7 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
   const trashFolder = path.join(path.dirname(base), "Trash");
   let handler = null;
   let watcher = null;
+  const timers = watchTimers(clock);
   let tail = Promise.resolve();
 
   const tell = (...event) => handler?.(...event);
@@ -68,7 +70,7 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
     const known = index.get(normal);
     if (!known) return undefined;
     if (!atOnce) {
-      clock.setTimeout(() => { void queue(() => reconcile(real, normal)); }, REMOVAL_CHECK_MS);
+      timers.after(REMOVAL_CHECK_MS, () => { void queue(() => reconcile(real, normal)); });
       return undefined;
     }
     if (known.type === "folder") for (const child of [...index.keys()]) if (child.startsWith(`${normal}/`)) forget(child);
@@ -177,6 +179,7 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
     errors,
     trashFolder,
     queue,
+    get promise() { return tail; },
     index,
     getName: () => path.basename(base),
     getBasePath: () => base,
@@ -300,12 +303,13 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
       watcher = disk.fs.watch(base, { recursive: true, persistent: false }, (event, name) => {
         if (!name) return;
         const real = cleanPath(name);
-        clock.setTimeout(() => { if (handler) void queue(() => reconcile(real, normalizePath(real), false)); }, 0);
+        timers.after(0, () => { if (handler) void queue(() => reconcile(real, normalizePath(real), false)); });
       });
       await queue(() => listTree(""));
     },
     unwatch() {
       handler = null;
+      timers.cancel();
       watcher?.close();
       watcher = null;
     },

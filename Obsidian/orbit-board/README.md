@@ -7,6 +7,8 @@ Multi-view team task workspace, embedded task/decision detail pane, review queue
 ## Key capabilities
 
 - **Six Board tabs with 1:1 Notify parity (`OC-37 B`, `OC-38 B`)**: **Related to me**, **Tasks**, **Decisions**, **Reviews**, **Mentions**, and **Message board**—with **Related to me** counts kept in strict 1:1 equality with Orbit Notify.
+- **Project** accepts an existing name when you leave the field. For a new name, press **Enter** to confirm or **Escape** to cancel. The task editor keeps the text and waits for your choice before saving.
+- If **History** cannot load in a task’s details, select **Retry**. Technical errors go to diagnostics instead of appearing in the task.
 - **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export).
 - **Tasks in members' notes & embedded detail views (`OC-39`)**: A new task is a block in the task note of its first assignee (`任务与待办.md`), a whole-note task and a checkbox stay in their own note, and no second copy exists. Clicking any task or decision from Board or Orbit Notify opens the embedded Master-Detail pane directly inside Board rather than jumping to raw Markdown lines.
 - **Assigning tasks**: Folder rules alone do not block assigning tasks or asking for edit access through another member's existing Orbit task note. Task permissions still apply.
