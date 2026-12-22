@@ -13,6 +13,6 @@
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
     "check": "for f in src/*.js ../orbit-collab-core/notifications.js ../orbit-collab-core/reminders.js ../orbit-core/locales/collab/notify.js ../orbit-core/locales/collab/stats.js; do node --check \"$f\" || exit 1; done && bash -n install.sh",
-    "test": "node ../orbit-collab-core/build.mjs --check && node --test test/*.test.cjs"
+    "test": "node ../orbit-collab-core/build.mjs --check && node --test test/*.test.cjs test/*.test.mjs"
   }
 }
