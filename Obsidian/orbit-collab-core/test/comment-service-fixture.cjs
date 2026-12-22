@@ -1,12 +1,13 @@
 "use strict";
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
-const { Journal } = require("../core");
+const core = require("../core");
 const md = require("../markdown");
 const { CommentsService } = require("../comments");
 
 class TFile { constructor(filePath, raw) { this.path = filePath; this.extension = "md"; this.stat = { size: Buffer.byteLength(raw) }; } }
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
+const Journal = class extends core.Journal { constructor(options) { super({ checkIgnore: async () => false, ...options }); } };
 const { describeApp, printsAs } = require("../../orbit-testkit/print.mjs");
 const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), { TFile, parseYaml, stringifyYaml: JSON.stringify });
 
