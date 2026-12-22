@@ -238,6 +238,8 @@ const FIELD_CHECKS = {
   },
 };
 
+const outcomeStands = v => !v.outcome || v.options.some(i => i.id === v.outcome) || (v.allowOther && v.outcome === "other");
+
 function validateFields(kind, values, full = false) {
   ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
   ensure(Object.keys(values).every(k => k === "owner" || FIELDS[kind].includes(k)), "Unknown record field. Update the plugin instead of dropping data.");
@@ -248,7 +250,7 @@ function validateFields(kind, values, full = false) {
   }
   for (const [k, v] of Object.entries(values)) FIELD_CHECKS[k]?.(v, k, kind);
   if (kind === "decision" && full) {
-    ensure(!values.outcome || values.options.some(i => i.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+    ensure(outcomeStands(values), "Outcome is not an option.");
   }
   if (kind === "comment") {
     ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
@@ -425,6 +427,11 @@ function project(kind, id, events) {
   const allParents = new Set(events.flatMap(e => e.parents));
   const heads = events.filter(e => !allParents.has(e.id)).map(e => e.id).sort();
   const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (kind === "decision" && !Object.keys(conflicts).length && !outcomeStands(values)) {
+    const writers = events.filter(e => has(e.patch, "outcome")), replaced = new Set(writers.flatMap(e => [...causalAncestors(e, byIdMap)]));
+    conflicts.outcome = writers.filter(e => !replaced.has(e)).sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: e.patch.outcome, event: e.id, actor: e.actor, at: e.at }));
+    delete values.outcome;
+  }
   if (!Object.keys(conflicts).length) {
     validateFields(kind, values, true);
     validateRecord(kind, id, values);
