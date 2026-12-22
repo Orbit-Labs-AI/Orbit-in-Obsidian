@@ -133,6 +133,18 @@ test("the export removes review headers, internal fields and vault destinations 
   assert.ok(out.includes("`[[untouched]]`"));
 });
 
+test("the export leaves out every review line of the page, also below a title, under other words and a second one", () => {
+  const { prepare } = projectModules()("publish");
+  const hook = "> [!success|orbit-review-10000000-0000-4000-8000-000000000000]";
+  for (const body of [`# Report\n\n${hook} Agent 撰写 · bob 已审阅通过\n\nText`, `${hook}- 请先看这里\n\nText`, `${hook} Agent 撰写 · bob 已审阅通过\n\n# Report\n\n> [!danger] Agent 撰写 · 待 bob 审阅\n\nText`]) {
+    const out = prepare(`---\ntitle: Page\nReviewer: bob\n---\n\n${body}\n`).text;
+    assert.doesNotMatch(out, /bob|orbit-review|撰写|请先看这里/, body);
+    assert.match(out, /Text/);
+  }
+  const example = "```md\n> [!danger] Agent 撰写 · 待 bob 审阅\n```";
+  assert.ok(prepare(`---\ntitle: Guide\n---\n\n${example}\n\n${hook} Agent 撰写 · 已审阅\n`).text.includes(example), "an example in a code block stays");
+});
+
 test("a contributor's own open PR can be on a later page", async () => {
   const load = projectModules(), gh = load("github").createClient({ request: async ({ url }) => new URL(url).searchParams.get("page") ? answer([{ number: 2 }]) : answer([{ number: 1 }], 200, { link: "<" + url + "&page=2>; rel=\"next\"" }) });
   assert.deepEqual((await gh.openPulls("org/r")).map(x => x.number), [1, 2]);

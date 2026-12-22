@@ -1531,7 +1531,8 @@ class Journal {
     const dl = bFloor ? voteInfo?.(Date.now()).deadline : "";
     if (bFloor && dl && Date.parse(bFloor) >= Date.parse(dl) - 1) bFloor = Date.parse(dl) - 2;
     const tbFloor = kind === "decision" && prev && (patch.status === "open" || C.DEFINITION.some(f => has(patch, f))) ? this._latestTiebreak(id) : "";
-    const at = C.stampAfter(notBefore, tbFloor, bFloor, after?.event.at || "");
+    const ballotTimes = kind === "decision" && prev ? T.timesBeforeEnd(patch, this.decisionBallots(id)) : C.NONE;
+    const at = C.stampAfter(notBefore, tbFloor, bFloor, ...ballotTimes, after?.event.at || "");
     let extFlag = null;
     if (kind === "ballot") {
       ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
@@ -1709,6 +1710,7 @@ class Journal {
   }
   archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
   hidden(kind, id) { const r = this.receipts.get(this._hiddenBy.get(`${kind}/${id}`)); return r ? { receipt: r.id, actor: r.actor, at: r.at } : null; }
+  hiddenRecord(kind, id) { return this._hidden.get(`${kind}/${id}`) || null; }
   receiptList() {
     return [...this.receipts.values()].sort((a, b) => cmpTime(b.at, a.at) || a.id.localeCompare(b.id)).map(r => {
       const entities = r.entities.map(([kind, id]) => {

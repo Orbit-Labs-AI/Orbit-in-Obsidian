@@ -101,11 +101,11 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   return true;
 }
 
-async function mergePull(plugin, { project, number, method = "squash", anchor = null, confirmed = false }) {
+async function mergePull(plugin, { project, number, method = "squash", revision, anchor = null, confirmed = false }) {
+  const session = plugin.sessionKey?.();
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
-  const gh = await plugin.data.client();
-  if (!gh || typeof gh.mergePull !== "function") throw new Error(t("Connect GitHub first."));
-  await gh.mergePull(project.repo, number, { method });
+  if (session !== plugin.sessionKey?.()) return false;
+  await plugin.data.mergePull({ repo: project.repo, number, method, revision });
   plugin.data.invalidateItem?.(project.repo, number);
   plugin.afterOwnAction(project, number, "pull");
   return true;
