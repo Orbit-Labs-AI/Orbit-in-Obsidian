@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMockApp } from "./helpers/mock-env.mjs";
+import { createMockApp, obsidianState } from "./helpers/mock-env.mjs";
 import { projectModules, answer, turn } from "./helpers/project-session.mjs";
 
 function publisher(raw = "v1\n") {
@@ -175,6 +175,76 @@ test("the export leaves out every review line of the page, also below a title, u
 test("a contributor's own open PR can be on a later page", async () => {
   const load = projectModules(), gh = load("github").createClient({ request: async ({ url }) => new URL(url).searchParams.get("page") ? answer([{ number: 2 }]) : answer([{ number: 1 }], 200, { link: "<" + url + "&page=2>; rel=\"next\"" }) });
   assert.deepEqual((await gh.openPulls("org/r")).map(x => x.number), [1, 2]);
+});
+
+test("after editing an interrupted page the Publish dialog can start afresh without touching the old branch", async t => {
+  const h = publisher(), put = h.client.putContent;
+  const target = h.publish.defaultTarget("", h.file.basename, "v1");
+  h.client.putContent = async () => { throw Error("offline"); };
+  await assert.rejects(h.run({ target }));
+  const [old] = h.branches.keys();
+  h.client.putContent = put;
+  h.app._files.set(h.file.path, "v2\n");
+  const modal = await h.publish.openPublishDialog(h.plugin, h.file);
+  t.after(() => modal.close());
+  await turn();
+  const choose = async action => {
+    modal.contentEl.querySelector('[data-action="publish"]').click();
+    await turn();
+    const prompt = obsidianState.openModals.at(-1);
+    assert.ok(prompt !== modal, "the member chooses whether to abandon the old progress");
+    prompt.contentEl.querySelector(`[data-action="${action}"]`).click();
+    await turn();
+  };
+  await choose("cancel");
+  assert.equal(h.uploads.length, 0);
+  await choose("confirm");
+  assert.equal(h.branches.get(old), "base");
+  assert.equal(h.uploads.length, 1);
+  assert.notEqual(h.uploads[0].branch, old);
+  assert.equal(h.uploads[0].text, "v2\n");
+});
+
+test("a branch deleted after upload does not permanently block publication", async () => {
+  const h = publisher(), create = h.client.createPull;
+  h.client.createPull = async () => { throw Error("offline"); };
+  await assert.rejects(h.run());
+  const [old] = h.branches.keys();
+  h.branches.delete(old);
+  h.client.createPull = create;
+  const result = await h.run({ confirmRestart: async ({ branch }) => branch === old });
+  assert.equal(result.pr, 1);
+  assert.equal(h.prs.length, 1);
+});
+
+test("closing the selected pull request allows an explicit restart on a fresh branch", async () => {
+  const h = publisher(), put = h.client.putContent;
+  const pull = { number: 7, user: { login: "alice" }, head: { ref: "docs/old", sha: "old", repo: { full_name: h.repo } } };
+  h.client.pull = async () => pull;
+  h.branches.set("docs/old", "old");
+  h.client.putContent = async () => { throw Error("offline"); };
+  await assert.rejects(h.run({ pull }));
+  h.client.putContent = put;
+  pull.state = "closed";
+  await assert.rejects(h.run({ confirmRestart: async () => false }));
+  assert.equal(h.uploads.length, 0);
+  const result = await h.run({ confirmRestart: async () => true });
+  assert.notEqual(result.branch, "docs/old");
+  assert.equal(h.branches.get("docs/old"), "old");
+});
+
+test("an account switch during restart keeps the interrupted receipt and sends nothing", async () => {
+  const h = publisher(), put = h.client.putContent;
+  h.client.putContent = async () => { throw Error("offline"); };
+  await assert.rejects(h.run());
+  h.client.putContent = put;
+  h.app._files.set(h.file.path, "v2\n");
+  await assert.rejects(h.run({ confirmRestart: async () => { h.login = "bob"; return true; } }));
+  assert.equal(h.login, "bob");
+  assert.equal(h.uploads.length, 0);
+  h.login = "alice";
+  await assert.rejects(h.run());
+  assert.equal(h.uploads.length, 0);
 });
 
 test("a failed upload on a verified unchanged branch resumes without consuming another name", async () => {
