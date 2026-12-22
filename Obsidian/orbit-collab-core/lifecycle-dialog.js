@@ -141,8 +141,6 @@ const mkHero = (p, live = false) => {
 
 function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = "" }) {
   const setl = mode === "settle", ch = new Map(), del = action === "delete", attC = del ? ALL_C : ARC_C;
-  impact.items.forEach(i => { if (!i.fixed) ch.set(i.key, i.choice); });
-  impact.attachments.collected.forEach(a => { if (!a.locked) ch.set("attachment:" + a.key, a.choice); });
   if (setl && !impact.items.length && !impact.documents.length) return Promise.resolve(null);
   let cur = impact, tm = null, pend = null, seq = 0, draw = () => {};
   const subj = paths.length === 1 ? _.stem(paths[0]) : t("{count} documents", { count: cur.documents.length });
