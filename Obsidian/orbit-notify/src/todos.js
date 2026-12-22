@@ -151,6 +151,10 @@ class Lists {
     };
   }
   toldByReminder(actor, api, reminders, row) {
+    if (row.kind === "edit" && row.head) {
+      const mention = this.delivery.inbox(actor).find(r => r.kind === "mention" && r.head === row.head && r.group === row.group);
+      if (mention) row = mention;
+    }
     if (row.kind !== "mention" && row.kind !== "comment") return false;
     const rang = reminders.filter(r => isMention(r) && (e => e?.status === "submitted" && e.at >= row.at)(this.delivery?.receipt(actor, r.id)));
     return rang.length > 0 && rang.some(this.coveredBy(actor, api, [row]));

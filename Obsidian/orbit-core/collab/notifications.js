@@ -561,7 +561,7 @@ class NotificationDelivery {
       }
       if (batch.unread?.some(row => this.shared.read(row))) return { status: "stale" };
       const now = this.clock(), st = this.state, b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
-      const created = new Map(), rebuilding = b.cursor === null;
+      const rebuilding = b.cursor === null;
       let inbox = batch.reset === true ? [] : [...b.inbox], added = 0, folded = 0, duplicates = 0;
       if (Array.isArray(batch.remove) && batch.remove.length) {
         const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
@@ -598,9 +598,8 @@ class NotificationDelivery {
           added++;
           continue;
         }
-        const rec = this.recent(st, b, r.group, now) || created.has(r.group) || this.unreadEntry(inbox, b.receipts, r);
+        const rec = this.recent(st, b, r.group, now) || this.unreadEntry(inbox, b.receipts, r);
         keep(r);
-        created.set(r.group, r);
         b.setReceipt(r.id, receipt(rec ? "folded" : "pending", now));
         if (rec) folded++;
         else added++;
@@ -639,7 +638,7 @@ class NotificationDelivery {
         if (b.changed) await this.persist(actor, b);
         return { status: baseline ? "baseline" : "disabled", count: 0 };
       }
-      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
+      const groups = new Map(), quiet = [], previous = new Map(), shared = this.shared;
       const reserve = g => {
         if (!previous.has(g)) previous.set(g, b.folds[g]);
         b.setFold(g, now);
@@ -648,13 +647,19 @@ class NotificationDelivery {
         if (b.receipts[r.id]?.status !== "pending") continue;
         const show = r.kind !== "notice" && st.kinds[ACTIVITY_KIND[r.kind]] !== false
           && !shared.seen(r.id, true) && !shared.read(r) && !told(r);
-        (show ? banner : quiet).push({ activity: true, row: r });
+        const item = { activity: true, row: r }, lead = groups.get(r.group);
+        if (!show || (lead && rank(lead.row.reason) >= rank(r.reason))) quiet.push(item);
+        else {
+          if (lead) quiet.push(lead);
+          groups.set(r.group, item);
+        }
       }
       for (const r of rows) {
         const sn = shared.snooze(r.id), e = b.receipts[r.id];
         if (!sn || !Number.isSafeInteger(sn.until) || (e?.status === "snoozed" && e.until === sn.until)) continue;
         if (!e || e.at < sn.at || (e.status === "baseline" && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
       }
+      const banner = [...groups.values()];
       banner.sort((a, b0) => (b0.row.kind === "agent") - (a.row.kind === "agent") || b0.row.at - a.row.at);
       for (const { row } of banner) {
         reserve(row.group);
