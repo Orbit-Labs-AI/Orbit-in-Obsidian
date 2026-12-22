@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { createDomHarness, createFakeApp, loadDiagrams } from "./load-plugin.mjs";
+import { createDiagrams, startDiagrams, settingsPath } from "./load-plugin.mjs";
 
 function fakePele(log = []) {
   return {
@@ -13,267 +13,199 @@ function fakePele(log = []) {
   };
 }
 
-function keepPeleGlobal() {
-  const before = Object.getOwnPropertyDescriptor(globalThis, "pele");
-  return () => {
-    const now = Object.getOwnPropertyDescriptor(globalThis, "pele");
-    if (now?.configurable === false) return;
-    if (before) Object.defineProperty(globalThis, "pele", before);
-    else delete globalThis.pele;
-  };
-}
-
-function countTriggers(app) {
+function watchRenders(workspace) {
   const triggers = [];
-  const trigger = app.workspace.trigger.bind(app.workspace);
-  app.workspace.trigger = (name, ...args) => { triggers.push(name); return trigger(name, ...args); };
+  workspace.on("post-processor-change", () => triggers.push("post-processor-change"));
   return triggers;
 }
 
-function previewIn(dom) {
-  const leaf = dom.doc.createElement("div");
-  leaf.className = "workspace-leaf-content";
-  const view = dom.doc.createElement("div");
-  view.className = "markdown-preview-view";
-  leaf.appendChild(view);
-  dom.doc.body.appendChild(leaf);
-  return view;
-}
-
-function mermaidDiv(dom, parent) {
-  const div = dom.doc.createElement("div");
-  div.className = "mermaid";
-  parent.appendChild(div);
-  return div;
-}
-
-test("onload never loads Mermaid or Pele: on Obsidian 1.15 the plugin wraps Pele when Obsidian's script assigns it", async () => {
-  const restorePele = keepPeleGlobal();
-  delete globalThis.pele;
-  const dom = createDomHarness();
+test("onload never loads Mermaid or Pele: on Obsidian 1.15 the plugin wraps Pele when Obsidian's script assigns it", async t => {
   const mounted = [];
   const pele = fakePele(mounted);
-  const { DiagramsPlugin, counters, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom, apiVersion: "1.15.1" });
-  try {
-    const plugin = new DiagramsPlugin(createFakeApp(), { id: "orbit-diagrams", version: "x" });
-    await plugin.onload();
-    assert.equal(counters.mermaidLoads, 0);
-    assert.equal(plugin.peleMode, true);
-    assert.equal(dom.doc.body.classList.contains("orbit-diagrams-pele"), true);
-    assert.equal(typeof Object.getOwnPropertyDescriptor(globalThis, "pele")?.set, "function");
+  const loadMermaid = t.mock.fn();
+  const { plugin, doc, win, unload } = await startDiagrams(t, { apiVersion: "1.15.1", loadMermaid });
+  assert.equal(loadMermaid.mock.callCount(), 0);
+  assert.equal(plugin.peleMode, true);
+  assert.ok(doc.body.classList.contains("orbit-diagrams-pele"));
+  assert.equal(typeof Object.getOwnPropertyDescriptor(win, "pele")?.set, "function");
 
-    globalThis.__orbitDiagramsTestPele = pele;
-    vm.runInThisContext("\"use strict\";var pele=(()=>globalThis.__orbitDiagramsTestPele)();");
-    delete globalThis.__orbitDiagramsTestPele;
+  win.renderer = pele;
+  const context = vm.createContext(win);
+  vm.runInContext('"use strict";var pele=(()=>window.renderer)();', context);
+  assert.ok(win.pele !== pele);
+  assert.ok(Object.getPrototypeOf(win.pele) === pele);
+  assert.ok(vm.runInContext("pele", context) === win.pele);
+  assert.equal(Object.getOwnPropertyDescriptor(win, "pele").set, undefined);
 
-    assert.notEqual(globalThis.pele, pele);
-    assert.equal(Object.getPrototypeOf(globalThis.pele), pele);
-    assert.equal(vm.runInThisContext("pele"), globalThis.pele);
-    assert.equal(Object.getOwnPropertyDescriptor(globalThis, "pele").set, undefined);
-
-    const div = mermaidDiv(dom, dom.doc.body);
-    const handle = globalThis.pele.mount(div, "flowchart LR\n  A --> B", {});
-    assert.equal(plugin.handles.get(div), handle);
-    assert.equal(mounted.length, 1);
-    assert.equal(counters.mermaidLoads, 0);
-
-    plugin.onunload();
-    assert.equal(globalThis.pele, pele);
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
+  const div = doc.body.createDiv("mermaid");
+  const handle = win.pele.mount(div, "flowchart LR\n  A --> B", {});
+  assert.ok(plugin.handles.get(div) === handle);
+  assert.equal(mounted.length, 1);
+  assert.equal(loadMermaid.mock.callCount(), 0);
+  await unload();
+  assert.ok(win.pele === pele);
 });
 
-test("a plugin that unloads before Pele loads leaves no watch on the global behind", async () => {
-  const restorePele = keepPeleGlobal();
-  delete globalThis.pele;
-  const dom = createDomHarness();
-  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom, apiVersion: "1.15.0" });
-  try {
-    const app = createFakeApp();
-    const triggers = countTriggers(app);
-    const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "x" });
-    await plugin.onload();
-    assert.ok(Object.getOwnPropertyDescriptor(globalThis, "pele"));
-    plugin.onunload();
-    assert.equal(Object.getOwnPropertyDescriptor(globalThis, "pele"), undefined);
-    assert.deepEqual(triggers, []);
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
+test("a plugin that unloads before Pele loads leaves no watch on the global behind", async t => {
+  const { win, workspace, load, unload } = await createDiagrams(t, { apiVersion: "1.15.0" });
+  const triggers = watchRenders(workspace);
+  await load();
+  assert.ok(Object.getOwnPropertyDescriptor(win, "pele"));
+  await unload();
+  assert.equal(Object.getOwnPropertyDescriptor(win, "pele"), undefined);
+  assert.deepEqual(triggers, []);
 });
 
-test("drawings made before the plugin ran are purged and drawn again through it, and Obsidian renders again only when something was removed", async () => {
-  const restorePele = keepPeleGlobal();
-  const dom = createDomHarness();
+test("drawings made before the plugin ran are purged and drawn again through it, and Obsidian renders again only when something was removed", async t => {
+  const { doc, win, workspace, load, layout, unload } = await createDiagrams(t, { pele: fakePele() });
+  const triggers = watchRenders(workspace);
+  const plugin = await load();
+  const view = doc.body.createDiv("workspace-leaf-content").createDiv("markdown-preview-view");
+  const known = view.createDiv("mermaid");
+  plugin.deferrable = () => false;
+  win.pele.mount(known, "flowchart LR\n  A --> B", {});
+  await layout();
+  assert.deepEqual(triggers, [], "every drawing went through the plugin: no second render");
+  assert.equal(known.isConnected, true);
+
+  await unload();
+  triggers.length = 0;
+  const before = view.createDiv("mermaid");
+  await load();
+  assert.equal(before.isConnected, false, "a drawing from before the plugin ran is purged");
+  assert.deepEqual(triggers, ["post-processor-change"]);
+});
+
+test("a Pele global that cannot be wrapped leaves Obsidian's drawings alone: no purge, no restyle and no second render", async t => {
+  const { doc, win, workspace, load, layout, unload } = await createDiagrams(t);
   const pele = fakePele();
-  globalThis.pele = pele;
-  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom });
-  try {
-    const app = createFakeApp();
-    const triggers = countTriggers(app);
-    const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "x" });
-    await plugin.onload();
-    const view = previewIn(dom);
-    const known = mermaidDiv(dom, view);
-    plugin.deferrable = () => false;
-    globalThis.pele.mount(known, "flowchart LR\n  A --> B", {});
-    app.workspace.flushLayoutReady();
-    assert.deepEqual(triggers, [], "every drawing went through the plugin: no second render");
-    assert.equal(known.isConnected, true);
-
-    const app2 = createFakeApp();
-    const triggers2 = countTriggers(app2);
-    plugin.onunload();
-    globalThis.pele = pele;
-    const later = new DiagramsPlugin(app2, { id: "orbit-diagrams", version: "x" });
-    const before = mermaidDiv(dom, view);
-    await later.onload();
-    app2.workspace.flushLayoutReady();
-    assert.equal(before.isConnected, false, "a drawing from before the plugin ran is purged");
-    assert.deepEqual(triggers2, ["post-processor-change"]);
-    later.onunload();
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
+  Object.defineProperty(win, "pele", { value: pele, configurable: true, writable: false });
+  const triggers = watchRenders(workspace);
+  const plugin = await load();
+  const view = doc.body.createDiv("workspace-leaf-content").createDiv("markdown-preview-view");
+  const drawn = view.createDiv("mermaid");
+  await layout();
+  plugin.redrawAll(true);
+  assert.equal(drawn.isConnected, true);
+  assert.deepEqual(triggers, []);
+  await unload();
+  assert.equal(drawn.isConnected, true);
+  assert.deepEqual(triggers, []);
+  assert.ok(win.pele === pele);
 });
 
-test("a Pele global that cannot be wrapped leaves Obsidian's drawings alone: no purge, no restyle and no second render", async () => {
-  const restorePele = keepPeleGlobal();
-  const dom = createDomHarness();
-  const pele = fakePele();
-  Object.defineProperty(globalThis, "pele", { value: pele, configurable: true, writable: false });
-  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom });
-  try {
-    const app = createFakeApp();
-    const triggers = countTriggers(app);
-    const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "x" });
-    await plugin.onload();
-    const view = previewIn(dom);
-    const drawn = mermaidDiv(dom, view);
-    app.workspace.flushLayoutReady();
-    plugin.redrawAll(true);
-    assert.equal(drawn.isConnected, true);
-    assert.deepEqual(triggers, []);
-    plugin.onunload();
-    assert.equal(drawn.isConnected, true);
-    assert.deepEqual(triggers, []);
-    assert.equal(globalThis.pele, pele);
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
-});
-
-test("the Redraw command registers before the settings read and takes the saved language when it completes", async (t) => {
-  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"]);
-  const plugin = new DiagramsPlugin(createFakeApp());
-  const pending = Promise.withResolvers();
-  t.after(() => { pending.resolve(null); plugin.onunload(); restoreGlobals(); });
-  let command;
-  plugin.addCommand = value => (command = value);
-  plugin.loadData = () => pending.promise;
-  const loading = plugin.onload();
-  assert.equal(command?.id, "redraw");
+test("the Redraw command registers before the settings read and takes the saved language when it completes", async t => {
+  const { app, disk, load } = await createDiagrams(t, { files: { [settingsPath]: '{"language":"en"}' } });
+  const pending = disk.faults.hold("readFile", { path: settingsPath });
+  const loading = load();
+  await pending.reached;
+  const command = app.commands.findCommand("orbit-diagrams:redraw");
+  assert.equal(command?.id, "orbit-diagrams:redraw");
   command.callback();
-  pending.resolve({ language: "en" });
+  pending.release();
   await loading;
-  assert.equal(command.name, "Redraw diagrams");
+  assert.equal(command.name, "Diagrams: Redraw diagrams");
 });
 
-test("settings that Orbit Sync writes while the renderer is still loading are applied at once", async () => {
-  const restorePele = keepPeleGlobal();
-  delete globalThis.pele;
-  const dom = createDomHarness();
-  let release;
-  const pending = new Promise((resolve) => { release = resolve; });
-  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], {
-    dom,
-    host: { loadMermaid: () => pending },
-  });
-  try {
-    const plugin = new DiagramsPlugin(createFakeApp(), { id: "orbit-diagrams", version: "x" });
-    const loading = plugin.onload();
-    for (let i = 0; i < 5; i++) await Promise.resolve();
-    plugin._saved = { theme: false, fullView: false };
-    await plugin.onExternalSettingsChange();
-    assert.equal(plugin.settings.theme, false);
-    assert.equal(plugin.settings.fullView, false);
-    release({ detectType: () => "flowchart-v2", initialize() {}, registerExternalDiagrams() {}, async render() { return {}; } });
-    await loading;
-    plugin.onunload();
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
+test("settings that Orbit Sync writes while the renderer is still loading are applied at once", async t => {
+  const pending = Promise.withResolvers();
+  const loadMermaid = t.mock.fn(() => pending.promise);
+  const { plugin, disk } = await startDiagrams(t, { loadMermaid });
+  assert.equal(loadMermaid.mock.callCount(), 1);
+  disk.outside.write(settingsPath, JSON.stringify({ theme: false, fullView: false }));
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.settings.theme, false);
+  assert.equal(plugin.settings.fullView, false);
+  pending.resolve({ detectType: () => "flowchart-v2", initialize() {}, registerExternalDiagrams() {}, async render() { return {}; } });
+  assert.ok(await plugin.loadRenderer());
 });
 
-test("on Obsidian 1.14 onload starts loading Mermaid without waiting for it, and wraps render and adds heatmaps once it arrives", async () => {
-  const restorePele = keepPeleGlobal();
-  delete globalThis.pele;
-  const dom = createDomHarness();
-  let release;
-  const pending = new Promise((resolve) => { release = resolve; });
+test("on Obsidian 1.14 onload starts loading Mermaid without waiting for it, and wraps render and adds heatmaps once it arrives", async t => {
+  const pending = Promise.withResolvers();
   const registered = [];
   const render = async (id) => ({ svg: `<svg id="${id}"></svg>`, diagramType: "flowchart-v2" });
   const mermaid = { detectType: () => "flowchart-v2", initialize() {}, registerExternalDiagrams(list) { registered.push(...list.map((d) => d.id)); }, render };
-  const { DiagramsPlugin, postProcessors, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], {
-    dom,
-    apiVersion: "1.14.5",
-    host: { loadMermaid: () => pending },
-  });
-  try {
-    const plugin = new DiagramsPlugin(createFakeApp(), { id: "orbit-diagrams", version: "x" });
-    await plugin.onload();
-    assert.equal(plugin.peleMode, false);
-    assert.equal(mermaid.render, render);
-    assert.deepEqual(registered, []);
-    assert.equal(postProcessors.length, 0);
-    release(mermaid);
-    assert.equal(await plugin.loadRenderer(), true);
-    assert.notEqual(mermaid.render, render);
-    assert.deepEqual(registered, ["heatmap"]);
-    assert.equal(postProcessors.length, 1);
-    plugin.onunload();
-    assert.equal(mermaid.render, render);
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
+  const { plugin, postProcessors, unload } = await startDiagrams(t, { apiVersion: "1.14.5", loadMermaid: () => pending.promise });
+  assert.equal(plugin.peleMode, false);
+  assert.equal(mermaid.render, render);
+  assert.deepEqual(registered, []);
+  assert.equal(postProcessors.size, 0);
+  pending.resolve(mermaid);
+  assert.equal(await plugin.loadRenderer(), true);
+  assert.notEqual(mermaid.render, render);
+  assert.deepEqual(registered, ["heatmap"]);
+  assert.equal(postProcessors.size, 1);
+  await unload();
+  assert.equal(mermaid.render, render);
 });
 
-test("a check on Obsidian 1.15 loads Pele when it needs it and renders through the original renderer", async () => {
-  const restorePele = keepPeleGlobal();
-  delete globalThis.pele;
-  const dom = createDomHarness();
+test("a check on Obsidian 1.15 loads Pele when it needs it and renders through the original renderer", async t => {
   const pele = fakePele();
-  const { DiagramsPlugin, counters, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], {
-    dom,
-    apiVersion: "1.15.1",
-    host: {
-      loadMermaid: async () => {
-        counters.mermaidLoads++;
-        globalThis.pele = pele;
-        return { render: async () => ({}) };
-      },
-    },
+  const loadMermaid = t.mock.fn(async () => {
+    win.pele = pele;
+    return { render: async () => ({}) };
   });
-  try {
-    const plugin = new DiagramsPlugin(createFakeApp(), { id: "orbit-diagrams", version: "x" });
-    await plugin.onload();
-    assert.equal(counters.mermaidLoads, 0);
-    const report = await plugin.check("flowchart LR\n  A --> B");
-    assert.equal(counters.mermaidLoads, 1);
-    assert.equal(report.engine, "pele");
-    assert.equal(report.failed, 0);
-    assert.equal(Object.getPrototypeOf(globalThis.pele), pele);
-    plugin.onunload();
-    assert.equal(globalThis.pele, pele);
-  } finally {
-    restoreGlobals();
-    restorePele();
-  }
+  const { plugin, win, unload } = await startDiagrams(t, { apiVersion: "1.15.1", loadMermaid });
+  assert.equal(loadMermaid.mock.callCount(), 0);
+  const report = await plugin.check("flowchart LR\n  A --> B");
+  assert.equal(loadMermaid.mock.callCount(), 1);
+  assert.equal(report.engine, "pele");
+  assert.equal(report.failed, 0);
+  assert.ok(Object.getPrototypeOf(win.pele) === pele);
+  await unload();
+  assert.ok(win.pele === pele);
+});
+
+test("deferred diagrams use a viewport margin, repeated checks retain line offsets and cached heatmaps return fresh models", async t => {
+  let renderCalls = 0;
+  const mermaid = {
+    detectType: () => "flowchart-v2",
+    initialize() {},
+    registerExternalDiagrams() {},
+    async render(id, src) {
+      renderCalls++;
+      if (src.includes("SYNTAX_ERR")) throw new Error("Parse error on line 2: unexpected token");
+      return { svg: `<svg id="${id}" width="300" height="150"></svg>`, diagramType: "flowchart-v2" };
+    },
+  };
+  const note = [
+    "```mermaid",
+    "flowchart LR",
+    "  A --> B",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A --> B",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  SYNTAX_ERR",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  SYNTAX_ERR",
+    "```",
+  ].join("\n");
+  const { plugin, doc, win, source } = await startDiagrams(t, { files: { "Note.md": note }, mermaid });
+  const { parseHeatmap } = source("diagrams/src/heatmap.js");
+  const div = doc.body.createDiv();
+  let began = 0;
+  plugin.defer({ element: div, start() { began++; } });
+  assert.equal(plugin.lazyObservers.get(win)?.rootMargin, "300px 0px");
+  assert.equal(began, 0);
+
+  const checkRes = await plugin.check("Note.md");
+  assert.equal(checkRes.blocks, 4);
+  assert.equal(checkRes.failed, 2);
+  assert.equal(renderCalls, 2, "identical diagram sources should only invoke Mermaid validation once");
+  assert.notEqual(checkRes.results[2].line, checkRes.results[3].line, "cached error results must preserve each block's own line number");
+
+  const hmSrc = "heatmap\n  columns [A, B]\n  row R1 [1, 2]\n";
+  const m1 = parseHeatmap(hmSrc);
+  m1.columns.push("MUTATED");
+  const m2 = parseHeatmap(hmSrc);
+  assert.deepEqual(m2.columns, ["A", "B"]);
 });

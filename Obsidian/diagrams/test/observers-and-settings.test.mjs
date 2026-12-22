@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createDiagrams, startDiagrams } from "./load-plugin.mjs";
+import { createDiagrams, startDiagrams, settingsPath } from "./load-plugin.mjs";
 
 test("Obsidian 1.14 observes only diagram containers, never the whole document subtree", async t => {
   const { doc, win, load, layout, unload, dom, clock, postProcessors } = await createDiagrams(t);
@@ -63,7 +63,6 @@ test("a read-only Pele global is left alone and size settings appear only for Me
   assert.equal(namesWithCapOff.includes("适应空间"), true);
 });
 
-const settingsPath = ".obsidian/plugins/orbit-diagrams/data.json";
 const toggles = tab => [...tab.containerEl.querySelectorAll('input[type="checkbox"]')];
 
 test("rapid changes to diagram settings preserve both choices on disk and in the open tab", async t => {

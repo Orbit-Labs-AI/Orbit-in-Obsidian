@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 
+export const settingsPath = ".obsidian/plugins/orbit-diagrams/data.json";
+
 export async function createDiagrams(t, {
   files, plugins, globals, pele, mermaid, loadMermaid, markdownRenderer, trustMermaid = true, apiVersion = "1.14.5",
 } = {}) {
