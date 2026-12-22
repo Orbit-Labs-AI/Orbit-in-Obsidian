@@ -1025,6 +1025,11 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
+      const kept = [];
+      for (const id of this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o))) {
+        await removeRelation(this.plugin, "related", this.id, id).catch(err => { kept.push(errorText(err)); });
+      }
+      if (kept.length) announce(this.plugin, kept.join(" "), "error");
       this.close();
     } finally { this.saving = false; if (!this.disposed) this.updateLive(); }
   }

@@ -374,9 +374,10 @@ function linkChildren(records) {
       if (other && TASK_KINDS.has(other.nativeKind)) relate(other, r.id);
     }
   }
+  const parents = require("../tasks/task-tree").parentsOf(records);
   for (const r of records) {
-    const p = byId.get(r.parentId || r.values.parentId || "");
-    if (!p || p === r) continue;
+    const p = byId.get(parents.get(r.id));
+    if (!p) continue;
     p.childIds.push(r.id);
     if (TASK_KINDS.has(r.nativeKind) && r.values.status !== "canceled" && !r.values.archived) {
       p.progress.total++;
