@@ -342,7 +342,7 @@ class ReviewService {
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
     const { id: decisionId } = await this.decisionFor(info, { propose: Boolean(request), vote: Boolean(CHOICES[to]) });
     if (CHOICES[to] && this.callouts.get(p)?.decisionId !== decisionId) {
-      const restart = Boolean(this.callouts.get(p)?.decisionId);
+      const restart = Boolean(!info.decisionId && this.callouts.get(p)?.decisionId);
       raw = await this.rewrite(file, fm => reviewAttachment(fm, "pending", decisionId, restart), raw);
     }
     await this.verdict(decisionId, to, actor);
@@ -470,17 +470,20 @@ class ReviewService {
     const api = this.plugin.api, actor = this.plugin.getActor(), existing = info.decisionId ? api.get("decision", info.decisionId) : null;
     const replace = vote && existing && !existing.archived && missingReviewer(existing.values?.eligible, info.reviewers, actor);
     if (existing && !existing.archived && !replace) return existing;
+    const requester = replace ? info.requester : propose ? actor : "";
+    const tag = replace ? require("../orbit-core/collab/review-replay").roundTag(info, existing, this.ballotsOf(existing)) : "";
+    const link = info.path.replace(/\.md$/i, ""), suffix = requester ? ` · @${requester}` : "";
+    const rationale = `审阅 [[${link}|${info.title}]]${tag}${suffix}`;
     if (replace) {
       const next = this.decisionsByPage().get(info.path);
-      if (next && next.id !== existing.id && next.values.owner === actor && next.values.status === "open"
+      if (next && next.id !== existing.id && next.values.owner === actor && next.values.status === "open" && next.values.rationale === rationale
         && next.values.eligible?.join(",") === info.reviewers.join(",") && !this.ballotsOf(next).length) return next;
     }
-    const requester = replace ? info.requester : propose ? actor : "";
-    const id = newId(), link = info.path.replace(/\.md$/i, ""), suffix = requester ? ` · @${requester}` : "";
+    const id = newId();
     return api.mutate("decision", id, {
       title: `审阅：${info.title}`.slice(0, 300), options: OPTIONS.map(o => ({ ...o })), mode: "single",
       allowOther: false, eligible: info.reviewers, quorum: 1, closesAt: "", status: "open", outcome: "",
-      rationale: `审阅 [[${link}|${info.title}]]${suffix}`, taskId: "", priority: "none",
+      rationale, taskId: "", priority: "none",
     }, { expectedHeads: [], beforeWrite, notBefore: replace ? this.latestAt(existing) : undefined });
   }
   latestAt(decision) {

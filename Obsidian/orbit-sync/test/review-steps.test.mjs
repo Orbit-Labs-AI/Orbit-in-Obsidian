@@ -101,6 +101,25 @@ test("a replacement review syncs only for a current reviewer missing from the pr
   assert.equal(testChange("alice", alice.text()), false, "a live decision that already accepts Alice stays");
 });
 
+test("Sync accepts a new reviewer's decision without resetting the page's earlier review properties", async t => {
+  const team = reviewTeam(t, { files: { [PAGE]: "---\norigin: agent\nstatus: review\norbit_reviewers: [bob]\norbit_review: revised\norbit_review_round: 3\n---\n\nBody\n" }, access: rules });
+  const bob = await team.device("bob");
+  await bob.run(reviews => reviews.request(PAGE));
+  bob.edit(raw => raw.replaceAll("bob", "alice"));
+  await team.sync();
+  const alice = await team.device("alice"), before = alice.text(), mutate = alice.plugin.api.mutate;
+  let bound;
+  alice.plugin.api.mutate = (...args) => {
+    if (args[0] === "ballot") bound = alice.text();
+    return mutate(...args);
+  };
+  await alice.step("changes-requested");
+  const testChange = await judge(alice, before);
+  assert.ok(bound.includes("orbit_review_round: 3"));
+  assert.equal(testChange("alice", bound), true, "the hook can sync before the vote");
+  assert.equal(testChange("alice", bound.replace("orbit_review_round: 3", "orbit_review_round: 1")), false);
+});
+
 test("Sync recognizes a stale approval corrected to the recorded changes request, but not another actor's edits", async t => {
   const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
   await bob.run(reviews => reviews.request(PAGE));

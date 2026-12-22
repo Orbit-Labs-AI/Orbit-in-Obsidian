@@ -128,7 +128,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
   const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
   if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement);
+    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied);
     const planned = props.plan(before, { patch });
     const txt = planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text;
     if (same(txt)) return "request";
