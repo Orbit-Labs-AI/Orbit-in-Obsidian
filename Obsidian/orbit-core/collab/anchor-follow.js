@@ -155,7 +155,8 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
   async function walk(id, { path, basis, key }) {
     const source = historySource(app);
     if (!source) return false;
-    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, locate: standsIn(basis.anchor, basis.range) };
+    const binding = digest(JSON.stringify([basis.anchor, basis.range]));
+    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, binding, locate: standsIn(basis.anchor, basis.range) };
     let point = points.get(id);
     if (point && (point.key !== key || point.unreadable)) point = null;
     let sliceStart = Date.now();
@@ -175,7 +176,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         const given = ({ base }) => (Number.isInteger(base.from) && Number.isInteger(base.to) ? { from: base.from, to: base.to } : null);
         let baseText = normalized(history.base.text), start = given(history) || startIn(basis, baseText);
         if (!start && probe.locate) {
-          const stands = await fetchVersions(source, path, { at: basis.at, locate: probe.locate }, { limit: CHUNK }, false);
+          const stands = await fetchVersions(source, path, { at: basis.at, binding, locate: probe.locate }, { limit: CHUNK }, false);
           if (disposed) return false;
           if (typeof stands?.base?.text === "string" && given(stands)) { history = stands; baseText = normalized(stands.base.text); start = given(stands); }
         }
