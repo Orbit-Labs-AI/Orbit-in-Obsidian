@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](rights.md) | 简体中文
 
-所有插件里谁能做什么，在哪里检查，撤销又会收回什么。这些权限用来安排团队的分工，不用来保密：每台设备上都有整个知识库。它们也拦不住手工做的 Git 提交；只有[受保护的路径](team-files.zh-CN.md#受保护的路径)，在开启 `gitHook` 后例外。成员看到什么，见指南 `pages` 和 `maintainers`。
+所有插件里谁能做什么，在哪里检查，撤销又会收回什么。这些权限用来安排团队的分工，不用来保密：每台设备上都有整个知识库。它们也拦不住手工做的 Git 提交；只有[受保护的路径](team-files.zh-CN.md#受保护的路径)，在开启 `gitHook` 后例外。成员和维护者看到什么，见[成员指南](../../../human/zh-CN/orbit-collab/pages.md)和[维护者指南](../../../human/zh-CN/orbit-collab/maintainers.md)。
 
 源码：`Obsidian/orbit-core/collab` 中的 `access.js` 和 `permissions.js`、`Obsidian/orbit-identity/src/access.js`、`Obsidian/orbit-sync/src/engine-access.js`，以及各表中的文件
 
@@ -14,9 +14,9 @@ added: 2026-12-23
 
 | 谁 | 指的是 |
 | --- | --- |
-| 成员 | 这台设备上的 Git 给出的登录名（见 `people-and-pages` 页） |
+| 成员 | 这台设备上的 [Git 给出的登录名](people-and-pages.zh-CN.md) |
 | 维护者、管理员 | 同一批人：`sync.json` 的 `maintainers` 里，经 Orbit Sync [核实](team-files.zh-CN.md#以谁的版本为准)的人。Orbit Sync 没有给出回答时，以这个文件为准；文件没有写明任何人，就没有管理员 |
-| 页面的所有者、编辑者、负责人 | 所有者是页面里的 `Owner`，编辑者和负责人写在页面的共享记录里（见 `people-and-pages` 页） |
+| 页面的所有者、编辑者、负责人 | 所有者是页面里的 `Owner`，编辑者和负责人写在页面的[共享记录](people-and-pages.zh-CN.md#页面的共享记录)里 |
 | 文件夹的负责人、编辑者 | `access.json` 里的规则指定的人 |
 | 拍板成员 | 团队设置里的 `tieBreaker`。拍板成员并不因此成为管理员 |
 | Agent | 在谁的设备上运行，就有谁的权限。没有任何请求能投票，或者对页面给出审阅意见 |
@@ -65,7 +65,7 @@ added: 2026-12-23
 3. 在下面的表里，“可以改正文”的人通过了这些层；“可以编辑页面”的人还通过了页面自己的编辑权限，不论 `enforce` 是否开启；在这一点上，文件夹的负责人没有特权。
 4. 在成员的任务页上，最后一层不阻止任何人编辑，因为每个任务有自己的编辑权限。替其他成员创建这个页面时，这一层照样有效。
 5. 写入的前一刻会再问一次。权限或账号变了，就什么都不写。
-6. 拉取带来的内容不判断，团队文件除外。[协作存储](store.zh-CN.md)里，提交时只判断对其他成员的页面记录所做的改动；其余内容在读取时检查（[不算数的文件](journal.zh-CN.md#不算数的文件)、`people-and-pages` 页）。
+6. 拉取带来的内容不判断，团队文件除外。[协作存储](store.zh-CN.md)里，提交时只判断对其他成员的页面记录所做的改动；其余内容在读取时检查（[不算数的文件](journal.zh-CN.md#不算数的文件)、[谁的行算数](people-and-pages.zh-CN.md#谁的行算数)）。
 7. 只属于本人的事，维护者也不能代做：投票、回应，修改评论的文字、成员名片或保存的视图，撤回通知，给出审阅人的意见。
 
 ### `enforce` 改变什么
@@ -79,7 +79,7 @@ added: 2026-12-23
 
 ## 页面和文件夹
 
-| 操作 | 谁可以 | 在哪里检查 | 界面、命令 | Agent 桥接 | Orbit Sync 提交时 |
+| 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 | Orbit Sync 提交时 |
 | --- | --- | --- | --- | --- | --- |
 | 改页面的正文 | 通过各层的人 | `orbit-identity/src/access.js`（`lockView`、`decorate`） | 编辑器、属性、标题 | 无；Agent 先用 `access.check` 询问 | 受保护：另存，并恢复团队的版本（`orbit-sync/src/engine.js`，`protect`）。否则暂留（`engine-access.js`，`verdictOf`），除非 `access-guard.js`（`judgeChange`）放行 |
 | 新建页面 | 同上，按新路径判断 | `orbit-identity/src/plugin.js`（`createAttributedNote`）、`workspace.js`（`createDocument`） | 对话框、文件列表 | `document.create` | 同上 |
@@ -94,26 +94,26 @@ added: 2026-12-23
 
 ## 任务、投票、评论、审阅
 
-| 操作 | 谁可以 | 在哪里检查 | 界面、命令 | Agent 桥接 | Orbit Sync 提交时 |
+| 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 | Orbit Sync 提交时 |
 | --- | --- | --- | --- | --- | --- |
 | 新建任务 | 可以编辑目标任务页的人；放在受限的任务下面时，还要可以修改那个任务 | `workspace.js`（`createOne`）、`task-relations.js`（`assertRelations`） | 看板、转为任务、**申请编辑** | `task.create`、`task.accept` | 对成员任务页的编辑会放行（`board-page.js`，`boardPageExempt`） |
 | 修改、完成或归档[任务](tasks.zh-CN.md#修改任务) | 任务的编辑权限允许的人，前提是他可以编辑任务所在的页面。改这项编辑权限和编辑者：所有者或管理员 | `workspace.js`（`_updateTask`、`_toggleTask`） | 看板、收件箱 | `task.update`、`task.toggle`、`task.link`、`task.unlink` | 同上；其他页面里的待办同正文 |
-| 开始投票、保存草稿 | 所有人；要放进页面时，页面不能受保护。把列表转为投票：可以改正文的人 | `blocks.js`（`checkPlacement`） | 斜杠菜单、命令 | `decision.create`、`decision.propose` | 成员自己的投票块会放行（`access-guard.js`，`decisionStretch`） |
+| 开始投票、保存草稿 | 所有人，但不能放进受保护的页面。把列表转为投票：可以改正文的人 | `blocks.js`（`checkPlacement`） | 斜杠菜单、命令 | `decision.create`、`decision.propose` | 成员自己的投票块会放行（`access-guard.js`，`decisionStretch`） |
 | 编辑、结束、重新开始、关联、应用、归档或删除投票，解决它的冲突 | 所有者或管理员。已归档的投票只能取消归档；页面已删除时，什么都不能改。页面审阅要在页面上处理 | `owner-gate.js`（`ownerGate`）、`orbit-decisions/src/plugin.js`（`endVote`） | 对话框、看板 | `decision.edit`、`decision.end`、`decision.open`、`decision.conclude`、`decision.link`、`decision.apply`、`decision.delete`；没有归档的请求 | 协作存储 |
-| 平票时拍板 | 拍板成员；在决策格式 1 下，他还必须有权结束这个投票。没有拍板成员时，由投票的所有者决定 | `journal.js`（`tiebreak`）、`vote-view.js`（`endPlan`） | 对话框 | `decision.tiebreak`、`decision.end` | 协作存储 |
+| [平票](decisions.zh-CN.md#平票)时拍板 | 拍板成员；在决策格式 1 下，他还必须有权结束这个投票。没有拍板成员时，由投票的所有者决定 | `journal.js`（`tiebreak`）、`vote-view.js`（`endPlan`） | 对话框 | `decision.tiebreak`、`decision.end` | 协作存储 |
 | 投票 | 所有成员，或者只有投票指定的成员；每个人只能投自己的票，到投票结束为止 | `journal.js`（`_plan`）、`owner-gate.js`（`ballotGate`） | 投票块、对话框、收件箱 | 无 | 协作存储 |
 | [评论](comments.zh-CN.md#讨论)、回复、回应 | 在页面上：所有成员，不能编辑页面的也可以。在任务或投票上：它的编辑权限允许的人 | `comment-writes.js`（`verify`、`verifyTopic`） | 页边、侧边栏、看板、收件箱 | `comment.post`、`comment.add`、`comment.reply`、`comment.react` | 协作存储 |
 | 修改评论的文字 | 评论的作者 | `comment-writes.js`（`edit`） | 讨论 | `comment.edit` | 协作存储 |
 | 解决讨论、删除评论，以及重新打开或恢复 | 评论的作者（讨论则看第一条评论的作者），或者管理员 | `comment-writes.js`（`resolve`、`remove`、`undo`） | 讨论 | `comment.resolve`、`comment.state` | 协作存储 |
 | 把评论移到另一段原文 | 可以编辑页面的人。作者或管理员改的是评论本身，其他人留下一条位置提示 | `comment-writes.js`（`changeRange`） | **重新选择范围** | `comment.reattach`，限作者和管理员 | 协作存储 |
-| 通过页面、要求修改 | 审阅人，不能编辑页面的也可以；页面受保护时不行 | `review-state.js`（`canStepReview`） | 页面、看板、对话框 | 无 | 这一步的提示行会放行（`access-guard.js`，`reviewMove`） |
+| [通过页面](reviews.zh-CN.md#步骤)、要求修改 | 审阅人，不能编辑页面的也可以；页面受保护时不行 | `review-state.js`（`canStepReview`） | 页面、看板、对话框 | 无 | 这一步的提示行会放行（`access-guard.js`，`reviewMove`） |
 | 报告已修改 | 页面的作者。作者里没有成员时，是申请审阅的人；不知道是谁申请的，就是可以编辑页面的人 | 同上 | 同上 | `review.revised` | 同上 |
 | 申请审阅、重新审阅 | 审阅人、作者、可以编辑页面的人；作者里没有成员时，还有之前申请审阅的人 | `review-state.js`（`canRequestReview`） | 同上 | `review.request`、`notify.review` | 同上 |
-| 成员名片、看板上保存的视图 | 它所属的成员 | `orbit-identity/src/plugin.js`（`memberPatch`）、`journal.js`（`_plan`） | 对话框、看板 | 无 | 协作存储 |
+| 成员名片、保存的视图 | 它所属的成员 | `orbit-identity/src/plugin.js`（`memberPatch`）、`journal.js`（`_plan`） | 对话框、看板 | 无 | 协作存储 |
 
 ## 消息和发布
 
-| 操作 | 谁可以 | 在哪里检查 | 界面、命令 | Agent 桥接 | Orbit Sync 提交时 |
+| 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 | Orbit Sync 提交时 |
 | --- | --- | --- | --- | --- | --- |
 | 发出或撤回通知 | 所有成员，以自己的名义，也可以写上共同发送者。只有发出它的成员能撤回 | `orbit-notify/src/notices.js`（`postNotice`、`withdrawNotice`） | 看板 | `notify.notice`、`notify.review`、`notify.withdraw` | 协作存储 |
 | 重新发送页面里的提及 | 页面的所有者、作者、维护者，以及 `orbit_notify_senders` 列出的人，前提是可以改正文 | `resend.js`（`mayResend`）、`orbit-notify/src/plugin.js`（`resendMentions`） | 命令、菜单 | `notify.resend` | 协作存储 |
@@ -121,24 +121,24 @@ added: 2026-12-23
 
 ## 团队文件
 
-| 操作 | 谁可以 | 在哪里检查 | 界面、命令 | Agent 桥接 | Orbit Sync 提交时 |
+| 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 | Orbit Sync 提交时 |
 | --- | --- | --- | --- | --- | --- |
 | 文件夹规则和 `enforce` | 维护者 | `orbit-identity/src/access.js`（`write`） | 对话框、设置 | `access.set`、`access.remove`；没有改 `enforce` 的请求 | 成员的版本会被撤回，在任何设备上都不算数（`config-sync.js`，`filterCommit`） |
 | 维护者名单、受保护的路径、共享的设置、侧边栏、Obsidian 的设置、构建版本 | 维护者 | `config-policy.js`（`classify`）、`trust.js`（`authorship`） | 成员的控件是锁住的 | 无 | 同上 |
 | 哪个文件夹对应哪个仓库；登记表 | 维护者，登记表要手工编辑 | `orbit-projects/src/plugin.js`（`changeBindings`）、`lifecycle-monitor.js`（`declarations`） | 设置、菜单 | `projects.set` | 同上 |
 | 拍板成员、决策格式 | 没有拍板成员时是所有人，有了之后只有他自己 | `team-admin.js`（`saveTeamPatch`） | 设置 | `team.set` | 协作存储 |
-| 迁移协作存储 | 拍板成员 | `store-ops.js`（`moveClaimedStore`） | 设置 | `store.migrate` | 协作存储，在一次提交里 |
-| 清理共享文件、压缩任务的历史 | 管理员 | `maintenance.js`（`clean`）、`request-router.js`（`dispatchRequest`） | 清理对话框 | `maintenance.clean`（带 `shared`）、`history.compact` | 协作存储，在一次提交里 |
+| 迁移协作存储 | 拍板成员 | `store-ops.js`（`moveClaimedStore`） | 设置 | `store.migrate` | 协作存储 |
+| 清理共享文件、压缩任务的历史 | 管理员 | `maintenance.js`（`clean`）、`request-router.js`（`dispatchRequest`） | 清理对话框 | `maintenance.clean`（带 `shared`）、`history.compact` | 协作存储 |
 | Orbit 读取哪些文件夹；白板上的位置 | 所有人 | `workspace.js`（`configure`、`setBoardLayout`） | 看板、**扫描范围…** | 无；`board.layout.set` | 协作存储 |
 
 ## Orbit Sync 和 GitHub
 
-| 操作 | 谁可以 | 在哪里检查 | 界面、命令 | Agent 桥接 |
+| 操作 | 谁可以 | 在哪里检查 | 界面 | Agent 桥接 |
 | --- | --- | --- | --- | --- |
 | 暂停、恢复、立即同步、清理这台设备、确认维护者的密钥；确认或撤销大量删除；放弃暂留的修改，或者为它申请权限；清空越过规则的提交列表 | 使用这台设备的人；列表只有维护者能清空 | `orbit-sync/src/plugin.js`（`answerRequest`、`deletions`、`accessRequest`） | 状态面板、设置 | `sync.pause`、`sync.resume`、`sync.now`、`sync.cleanup`、`sync.signers`、`sync.deletions`、`sync.access` |
 | 解决同步冲突 | 可以改这个文件的人；在任务页里，是可以修改那个任务的人 | `conflicts.js`（`refusal`）、`engine-access.js`（`refusalAt`） | 冲突卡片、收件箱 | 无 |
 | 发布页面 | 可以改正文的人，用自己的 GitHub 账号；页面要在绑定的文件夹里，并且没有未完成的审阅 | `publish-run.js`（`refusal`、`reviewKey`、`checkContext`） | 对话框 | 无 |
-| 在 GitHub 上评论、审阅和合并 | 这个账号能做什么，由 GitHub 决定（[在 GitHub 上的操作](projects.zh-CN.md#在-github-上的操作)） | `actions.js`（`actionGuard`） | 项目视图 | 无 |
+| [在 GitHub 上评论、审阅和合并](projects.zh-CN.md#在-github-上的操作) | 这个账号能做什么，由 GitHub 决定 | `actions.js`（`actionGuard`） | 项目视图 | 无 |
 
 ## 撤销会收回什么
 
@@ -151,10 +151,10 @@ added: 2026-12-23
 | 采用冲突的另一个版本，或者两个都要 | 可以改这个文件的人 | 留存的那个版本 | 段落或文件还是冲突留下的样子 | 有更新的内容：它留下，冲突也保留 | `conflicts.js`（`assertUntouched`、`rewrite`） |
 | 恢复永久删除的评论或投票 | 删除它的人，或管理员 | 这次删除，包括一起删除的全部内容 | 删除回执还在 | 另一次删除也包括它 | `journal.js`（`restore`） |
 | 撤销刚开始的投票 | 投票的所有者 | 投票和它的投票块；由列表转成的，列表会回来 | 投票块还在页面里 | 改过的投票块会留下，并告诉成员 | `orbit-decisions/src/plugin.js`（`undoStart`）、`blocks.js`（`removePlacement`） |
-| 恢复已归档的页面，或者随删除的页面一起处理的内容 | 可以把每一个文件移回去的人。如果页面不是用这个命令恢复的：执行那次操作的成员的设备，1 天后还有维护者的 | 移动、附件和记录，各自检查权限；不包括别的操作所做的 | 按 ID 或文字，确实是当时那一页 | 原位置有了另一个页面：恢复到它旁边 | `lifecycle-service.js`（`restore`、`bringBack`、`reconcile`）、`lifecycle-items.js`（`STEP_UNDO`） |
+| 恢复已归档的页面，或者随删除的页面一起处理的内容 | 可以把每一个文件移回去的人。如果页面是以别的方式回来的：执行那次操作的成员的设备，1 天后还有维护者的 | 移动、附件和记录，各自检查权限；不包括别的操作所做的 | 按 ID 或文字，确实是当时那一页 | 原位置有了另一个页面：恢复到它旁边 | `lifecycle-service.js`（`restore`、`bringBack`、`reconcile`）、`lifecycle-items.js`（`STEP_UNDO`） |
 | [文件列表](split-view.zh-CN.md#撤销和恢复)里的撤销和恢复 | 可以移动这个项目的人 | 一条记录；恢复还会收回之后的所有记录 | 项目还在这条记录留下它的地方 | 撤销：只要有一个项目后来又移动过，就什么都不撤销 | `move-engine.js`（`undo`、`restore`） |
 
-撤销一次编辑时，它写进 `Author` 的名字和日期也会收回（见 `people-and-pages` 页）。
+撤销一次编辑时，它[写进 `Author` 的名字](people-and-pages.zh-CN.md#谁编辑了页面)和日期也会收回。
 
 ## 错误
 
@@ -174,13 +174,13 @@ added: 2026-12-23
 
 | 名称 | 给出什么 |
 | --- | --- |
-| `api.access.can(action, path, { actor, to })` | `ok`、`reason`、`owners`、`enforced`。`action` 是 `edit`、`create`、`rename`、`move`、`delete` 或 `manage`（修改规则） |
+| `api.access.can(action, path, { actor, to })` | `ok`、`reason`、`owners`、`enforced`。`action` 是 `edit`、`create`、`rename`、`move`、`delete` 或 `manage` |
 | `api.access.editRefusal(path)`、`editRefusal(verdict, { managed })` | 可以改正文时是 `null`，否则是 `reason`、`owners` 和 `pending`。凡是要写入的地方都问它；在团队知识库里，没有回答就是拒绝 |
 | `api.access.effective(path)`、`rules()`、`enforce()` | 一个路径的负责人、编辑者和职责，以及它们来自哪条规则；全部规则；开关的状态 |
 | `api.access.openDialog(path)`、`askToEdit(path, owner)` | **负责人与权限**；给负责人的一个任务 |
 | `orbit-access:changed` | 规则、管理员、登录名或某项编辑权限变了：请重新询问 |
 
-代码块 `orbit-access` 在页面里显示规则：全部规则，或者第一行所写路径的规则。Agent 用 `access.get` 和 `access.check` 询问（[请求](../agent-bridge-reference.md)，英文）。
+代码块 `orbit-access` 在页面里显示规则：全部规则，或者第一行所写路径的规则。Agent 用 `access.get` 和 `access.check` [询问](../agent-bridge-reference.md)（英文）。
 
 ## 旧版本
 
