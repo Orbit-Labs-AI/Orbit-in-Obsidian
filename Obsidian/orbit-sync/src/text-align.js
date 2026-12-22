@@ -101,7 +101,8 @@ function repeatedLines(lists) {
 
 class LineAlignment {
   constructor(lists, written = lists) {
-    Object.assign(this, { lists, written }, align(lists.map(list => ({ list, keys: list.map(line => withoutNumber(keyOf(line))) }))));
+    const told = lists.map((list, s) => list.map((line, n) => (wordy(line) ? line : written[s][n])));
+    Object.assign(this, { lists, written }, align(told.map(list => ({ list, keys: list.map(line => withoutNumber(keyOf(line))) }))));
     this.known = lists.map(() => []);
     this.code = written.map(insideCode);
     this.repeated = repeatedLines(lists);
@@ -176,10 +177,10 @@ class LineAlignment {
   }
 
   origins(s, { at, end }) {
-    const back = s && new Map(this.maps[s - 1].map((n, i) => [n, i]));
+    this.back ??= this.maps.map(to => new Map(to.map((n, i) => [n, i])));
     return this.lists[s].slice(at[s], end[s]).map((_, k) => {
-      const n = at[s] + k, i = s ? back.get(n) : n;
-      return [i, ...this.maps.map(to => to[i])].with(s, n);
+      const n = at[s] + k, i = s ? this.back[s - 1].get(n) : n;
+      return [i, ...this.maps.map(to => to[i])].map((from, side) => (side === s ? n : from));
     });
   }
 }

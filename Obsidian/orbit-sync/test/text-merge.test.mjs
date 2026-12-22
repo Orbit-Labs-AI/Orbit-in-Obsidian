@@ -350,6 +350,13 @@ test("a code block added below an edited line stays whole, and lines inside a co
   asks(["~~~js", "timeout = 10 * 60", "~~~"], ["~~~js", "timeout = 20 * 60", "~~~"], ["~~~js", "timeout = 10 * 90", "~~~"]);
 });
 
+test("a file of more lines than a call takes arguments merges like any other", () => {
+  const base = Array.from({ length: 130000 }, (_, n) => `${n},1200`), last = base.length - 1, ours = base.with(0, "张三,1200"), theirs = base.with(last, "李四,1200");
+  const result = merge(text(base), text(ours), text(theirs), "Data/list.csv");
+  assert.equal(result.conflicts.length, 0);
+  assert.ok(result.text === text(ours.with(last, theirs[last])), "both changes are in, and nothing else changed");
+});
+
 test("both fill one empty item: both texts stay; line ends follow ours", () => {
   clean(["- 报价", "- ", "- 海报"], ["- 报价", "- 张三写合同", "- 海报"], ["- 报价", "- 李四订会议室", "- 海报"], ["- 报价", "- 张三写合同", "- 李四订会议室", "- 海报"]);
   assert.equal(merge("- 甲\n- 乙\n", "- 甲\r\n- 丙\r\n- 乙\r\n", "- 甲\n- 乙，加急\n").text, "- 甲\r\n- 丙\r\n- 乙，加急\r\n");
