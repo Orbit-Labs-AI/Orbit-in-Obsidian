@@ -16,6 +16,8 @@ const BUILD_EXT = /\.(?:[cm]?js|css)$/i, BUILD_NAMES = new Set(["main.js", "mani
 const SYNC_LIST_MAX_BYTES = 1048576, SYNC_LISTS_MAX_BYTES = 64 * 1048576;
 const SIG_LRU = new Map(), HEAD_LRU = new Map(), MISSING = "missing";
 const GOOD_SIG = /^Good "git" signature for (.+) with \S+ key \S+$/, FP_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
+const SSH_SIGNATURE = "\ngpgsig -----BEGIN SSH SIGNATURE-----", SIGNATURE_BATCH = 20;
+const FAILED_BEFORE_VERDICT = /^(?:(?!Good "git" signature|Could not verify signature)[^\n]*\n)*?(?:fatal|error):/;
 const KEY_RE = /(?:^|\s)((?:sk-)?(?:ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9]+)(?:@openssh\.com)?)\s+(AAAA[A-Za-z0-9+/]+={0,3})(?=\s|$)/;
 const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TRUST_RULES_VERSION = 2;
 const VERSIONS_MAX = 40, SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
@@ -478,6 +480,16 @@ async function withSignersFile(signers, fn) {
   finally { await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); }
 }
 
+async function sshSigned(git, shas) {
+  const commits = await catBatch(git, shas, "commit");
+  return new Set(shas.filter(sha => {
+    const raw = commits.get(sha);
+    if (!raw) throw new Error("Git could not read a commit to check its signature");
+    const first = raw.indexOf("\ngpgsig ");
+    return first >= 0 && first === raw.indexOf(SSH_SIGNATURE);
+  }));
+}
+
 async function principalsBatch(git, shas, signers, ctx = null, file = null) {
   const out = new Map(), sHash = signersHash(signers), todo = [];
   const keyFor = s => (sHash && OID_RE.test(s) ? `${sHash}\0${s.toLowerCase()}` : "");
@@ -489,14 +501,20 @@ async function principalsBatch(git, shas, signers, ctx = null, file = null) {
     else todo.push(s);
   }
   if (!todo.length) return out;
+  const ssh = await sshSigned(git, todo), due = todo.filter(s => ssh.has(s));
+  for (const s of todo) if (!ssh.has(s)) remember(s, null);
+  if (!due.length) return out;
   const verify = async (f, list) => {
     const r = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${f}`, "verify-commit", ...list], { ok: [0, 1] });
-    if (/^(?:fatal|error):/m.test(r.stderr || "")) throw new Error("Git could not run the SSH signature check");
+    if (FAILED_BEFORE_VERDICT.test(r.stderr || "")) throw new Error("Git could not run the SSH signature check");
     return r.code === 0 ? signaturePrincipals(`${r.stderr || ""}\n${r.stdout || ""}`) : [];
   };
   const run = async f => {
-    if (todo.length > 1) { const found = await verify(f, todo); if (found.length === todo.length) { todo.forEach((s, i) => remember(s, found[i])); return; } }
-    for (const s of todo) remember(s, (await verify(f, [s]))[0] ?? null);
+    for (let i = 0; i < due.length; i += SIGNATURE_BATCH) {
+      const batch = due.slice(i, i + SIGNATURE_BATCH), found = batch.length > 1 ? await verify(f, batch) : [];
+      if (found.length === batch.length) batch.forEach((s, n) => remember(s, found[n]));
+      else for (const s of batch) remember(s, (await verify(f, [s]))[0] ?? null);
+    }
   };
   if (file) await run(file);
   else await withSignersFile(signers, run);

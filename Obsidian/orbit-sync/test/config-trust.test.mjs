@@ -471,6 +471,54 @@ test("a missing SSH verifier is not an unsigned commit, even when Git returns th
   assert.equal(await verify(), true);
 });
 
+test("a commit counts as unsigned unless its first signature is an SSH one, whatever other signature programs the device lacks", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com", signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  for (const format of ["openpgp", "x509"]) s.git(s.maint, "config", `gpg.${format}.program`, `${s.root}/not-on-this-device`);
+  const raw = s.git(s.maint, "cat-file", "commit", sha), end = raw.indexOf("\n\n"), ssh = raw.slice(raw.indexOf("\ngpgsig "), end), unsigned = raw.slice(0, end - ssh.length);
+  const block = name => `\ngpgsig -----BEGIN ${name}-----\n \n c3ludGhldGlj\n -----END ${name}-----`, web = block("PGP SIGNATURE");
+  const { execFileSync } = await import("node:child_process");
+  const store = (signature, message = "") => execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], { cwd: s.maint, env: s.env, input: `${unsigned}${signature}${raw.slice(end)}${message}`, encoding: "utf8" }).trim();
+  const { git } = countingGit(s.maint, s.env), verify = id => trust.verifyCommitSignature(git, id, signers, null, null, { email });
+  const field = text => Buffer.concat([Buffer.from([0, 0, 0, text.length]), Buffer.from(text)]), hash = field("sha512");
+  const blob = Buffer.from(ssh.split("\n").slice(2, -1).join("").replaceAll(" ", ""), "base64"), at = blob.indexOf(hash);
+  const quoting = Buffer.concat([blob.subarray(0, at), field("x\nerror: text of the author"), blob.subarray(at + hash.length)]).toString("base64");
+  assert.equal(await verify(store(ssh)), true, "the maintainer's SSH signature");
+  for (const [what, signature, message] of [
+    ["the PGP signature of GitHub's web pages", web],
+    ["an S/MIME signature", block("SIGNED MESSAGE")],
+    ["a signature of a format Git does not know", "\ngpgsig something else"],
+    ["a PGP signature with the SSH one behind it", web + ssh],
+    ["a PGP signature with the SSH one in the header of the other hash", web + ssh.replace("gpgsig", "gpgsig-sha256")],
+    ["an SSH signature quoted in the message", "", ssh],
+    ["an SSH signature whose text reads like an error of Git", `\ngpgsig -----BEGIN SSH SIGNATURE-----\n ${quoting}\n -----END SSH SIGNATURE-----`],
+  ]) assert.equal(await verify(store(signature, message)), false, what);
+  await assert.rejects(verify("1".repeat(40)), "a commit that Git cannot read is no answer");
+});
+
+test("a long signed history is checked in parts, so no single time limit has to cover all of it", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const { execFileSync } = await import("node:child_process");
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com", signers = { active: true, roots: [], text: await line(email, key) };
+  const raw = s.git(s.maint, "cat-file", "commit", await commitAs({ [SYNC]: syncFile(["maint"]) }, { key })), files = [];
+  for (let n = 0; n < 130; n++) { files.push(`${s.root}/history/${n}`); s.write(s.root, `history/${n}`, `${raw}${n}\n`); }
+  const shas = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin-paths"], { cwd: s.maint, env: s.env, input: files.join("\n"), encoding: "utf8" }).trim().split("\n");
+  const { git } = countingGit(s.maint, s.env), run = git.run, asked = [];
+  git.run = async (args, opts) => {
+    if (!args.includes("verify-commit")) return run(args, opts);
+    const list = args.slice(args.indexOf("verify-commit") + 1);
+    asked.push(...list);
+    if (list.length > 60) throw Object.assign(new Error("Git timed out"), { code: "TIMEOUT" });
+    return { code: 0, stdout: Buffer.alloc(0), stderr: list.map(() => `Good "git" signature for ${email} with ED25519 key SHA256:synthetic`).join("\n") };
+  };
+  const commits = shas.map(sha => ({ sha, parents: [], email, login: "maint" })), context = { signatures: new Map(), signers };
+  assert.equal((await trust.authorship(git, SYNC, ["maint"], [], commits, { context })).trusted, true);
+  assert.deepEqual(asked, shas, "each commit is checked once");
+});
+
 for (const target of ["edit rules", "signer rotation"]) {
   test(`a temporary signature check failure for the ${target} is not a refusal, even after saving the trust cache`, async t => {
     const { s, keyOf, line, commitAs } = signingScratch(), restore = installWindow();
