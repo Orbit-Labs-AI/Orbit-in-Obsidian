@@ -458,7 +458,7 @@ const sessionChanged = () => Object.assign(new Error(t("The GitHub connection ch
 const emptyList = () => ({ items: null, fetchedAt: 0, complete: false, loading: false, error: null });
 const emptyDetail = () => ({
   entity: null, body: null, timeline: null, checks: null, files: null, at: 0,
-  reactions: null, threads: null, commits: null, extras: null, failed: [],
+  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [],
   sections: { item: "idle", comments: "idle", reviews: "idle", checks: "idle", files: "idle" },
 });
 
@@ -999,6 +999,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       commits: extras?.commits || null,
       extras,
       sections,
+      truncated: s?.truncated || [],
       failed: failedFor(key),
     };
   }
@@ -1009,14 +1010,16 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (sec === "files") emit("detail", key);
     try {
       const url = gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE });
-      const { rows, pages } = await readPages(gh.conditional, url, {
-        maxPages, slim: slimFn, key: r => r.id ?? r.path, accept, fresh,
+      const { rows, pages, complete } = await readPages(gh.conditional, url, {
+        maxPages, truncate: true, slim: slimFn, key: r => r.id ?? `${r.status} ${r.path}`, accept, fresh,
         previous: cachedPages(repo, number, sec, detailOf(repo, number)?.[sec]),
       });
       if (revision) await verifyPull(gh, repo, number, revision);
-      db.putDetail(repo, number, { [sec]: rows, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
+      const truncated = (detailOf(repo, number)?.truncated || []).filter(name => name !== sec);
+      if (!complete) truncated.push(sec);
+      db.putDetail(repo, number, { [sec]: rows, truncated, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
       savePages(repo, number, sec, pages);
-      onData?.(rows);
+      if (complete) onData?.(rows);
       setSec(key, sec, "ready");
       emit("detail", key);
       onDone?.(sec);
@@ -1084,10 +1087,10 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const loadReviews = () => loadSection(gh, repo, number, "reviews", `/pulls/${number}/reviews`, entities.slimReview, {
         accept: HTML_TYPE,
         fresh,
+        background,
         onDone: onSection,
         onData: revs => db.patchEntity(repo, number, e => ({
           ...e,
-        background,
           review: entities.reviewSummary(revs, { requested: e.requested || [], requestedTeams: e.requestedTeams || [], at: now() }),
         })),
       });
@@ -1110,10 +1113,10 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         } catch (e) {
           if (sha === entityOf(repo, number)?.head?.sha) {
             if (e?.code === "incomplete") {
+              db.putDetail(repo, number, { checks: null });
               db.patchEntity(repo, number, row => ({ ...row, checks: null }));
               emit("items", key);
             }
-              db.putDetail(repo, number, { checks: null });
             failed("checks", e);
           }
           throw e;

@@ -95,6 +95,8 @@ module.exports = Object.assign({}, require("./common"), {
   "GitHub's answer was incomplete. Try again.": "GitHub 返回的内容不完整，请重试。",
   "Could not refresh; what you see is from the last successful load.": "刷新失败，这里显示的是上次读取的内容。",
   "Only part of this list was loaded. {reason}": "只读到列表的一部分。{reason}",
+  "This conversation is too long to show in full; its newest replies are on GitHub.": "讨论太长，这里没有显示全部，最新的回复请到 GitHub 查看。",
+  "Only the first {count} files are shown here; the rest are on GitHub.": "这里只显示前 {count} 个文件，其余请到 GitHub 查看。",
   "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
   "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
   "GitHub refused the request.": "GitHub 拒绝了这个请求。",

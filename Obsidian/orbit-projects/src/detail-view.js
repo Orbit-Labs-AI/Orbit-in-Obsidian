@@ -359,10 +359,17 @@ class ItemPanel {
     this.threadKeys = wanted;
     void this.thread.set(specs);
     const failedPage = sec === "error" || detail?.sections?.reviews === "error";
-    const note = failedPage ? "error" : entries === null ? (this.failed() && sec !== "loading" ? "error" : "loading") : specs.length ? "" : "empty";
+    const cut = detail?.truncated?.some(name => name !== "files");
+    const note = failedPage ? "error" : entries === null ? (this.failed() && sec !== "loading" ? "error" : "loading") : cut ? "cut" : specs.length ? "" : "empty";
     parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
       if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
       else if (note === "error") this.sectionError(this.threadNote, undefined, Boolean(entries));
+      else if (note === "cut") {
+        controls.banner(this.threadNote, {
+          tone: "info", text: t("This conversation is too long to show in full; its newest replies are on GitHub."),
+          actions: [{ label: t("Open on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(this.url()) }],
+        });
+      }
       else if (note === "empty") kit.el(this.threadNote, "p", "op-muted", t("No comments yet."));
     });
   }
@@ -473,6 +480,9 @@ class ItemPanel {
       this.diff?.dispose();
       body.replaceChildren();
       const openDiff = { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) };
+      if (detail.truncated.includes("files")) {
+        controls.banner(body, { tone: "info", text: t("Only the first {count} files are shown here; the rest are on GitHub.", { count: files.length }), actions: [openDiff] });
+      }
       const truncated = files.filter(f => f.patchDropped || (!f.patch && (f.additions || f.deletions)));
       if (truncated.length) {
         controls.banner(body, {
