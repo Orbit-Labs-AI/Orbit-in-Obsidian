@@ -180,9 +180,6 @@
     "orbit-core/comments/plugin-core.js": [
       "more than 1000 lines"
     ],
-    "orbit-core/node/git-history.js": [
-      "more than 1000 lines"
-    ],
     "orbit-core/projects/engine.js": [
       "more than 1000 lines"
     ],
