@@ -923,13 +923,14 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   patchExplorer(proto) {
-    if (this.patched || !proto) return;
+    if (this.patched || !proto || proto === Object.prototype) return;
     this.patched = true;
     if (!patchExplorerPrototype(this, proto)) {
       new Notice(getT().unsupported);
       return;
     }
     this.earlyViews = new WeakSet(this.explorerViews());
+    return true;
   }
 
   paintRow(v) {
@@ -1551,8 +1552,10 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   updateSplit(force = false) {
+    if (this.unloading) return;
     const ws = this.app.workspace;
     const views = this.explorerViews();
+    if (!this.patched && views[0] && this.patchExplorer(Object.getPrototypeOf(views[0]))) force = true;
     const mids = ws.getLeavesOfType(MIDDLE_VIEW);
     this.pruneViews(views);
     if (!this.isPanes() && mids.length && !this.listsRepair) {
