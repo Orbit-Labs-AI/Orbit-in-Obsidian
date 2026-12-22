@@ -537,8 +537,8 @@ class CommentsCorePlugin extends Plugin {
     const api = live(), { comments } = api;
     if (reattachId) return comments.changeRange(reattachId, cap.anchor);
     if (!String(text || "").trim()) throw new Error("Enter a comment first.");
-    const { id } = cap.draft, saved = () => safe(() => api.get("comment", id));
-    if (saved()) return saved();
+    const { id } = cap.draft, saved = () => draftsMod().landed(api, id), prior = saved();
+    if (prior) return prior;
     await this.followPassage(cap, comments);
     live();
     try { return await comments.add({ id, topicKind: "document", anchor: cap.anchor, text, expectedSourceHash: cap.anchor.documentHash, expectedTopicHeads: [] }); }
@@ -566,9 +566,9 @@ class CommentsCorePlugin extends Plugin {
   }
 
   openDraft(cap) {
-    const { api, anchor } = cap, landed = id => Boolean(api.get?.("comment", id) || safe(() => api.hidden?.("comment", id)));
+    const { api, anchor } = cap, { landed } = draftsMod();
     const paths = this.pathsOf(anchor.path).filter(p => p === anchor.path || !this.fileAt(p));
-    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor }, { paths, landed }));
+    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor }, { paths, landed: id => landed(api, id) }));
     this.closeComposers(cap.draft);
     return cap;
   }

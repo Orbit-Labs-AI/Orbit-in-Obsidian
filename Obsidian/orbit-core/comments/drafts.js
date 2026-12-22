@@ -55,6 +55,9 @@ function overlapOf(draft, spot, text) {
   return spot.whole ? 0 : Math.max(0, Math.min(spot.to, Math.max(at.to, at.from + draft.to - draft.from)) - Math.max(spot.from, at.from));
 }
 
+const hiddenOf = (api, id) => safe(() => api?.hidden?.("comment", id) || null);
+const landed = (api, id) => id && (safe(() => api?.get?.("comment", id)) || hiddenOf(api, id));
+
 class ComposeDrafts {
   constructor(onChange = null) { this.all = new Set(); this.onChange = onChange; }
   get size() { return this.all.size; }
@@ -200,4 +203,4 @@ function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn,
   };
 }
 
-module.exports = { KeptDrafts, ComposeDrafts, draftKeeper, samePassage };
+module.exports = { KeptDrafts, ComposeDrafts, draftKeeper, samePassage, hiddenOf, landed };

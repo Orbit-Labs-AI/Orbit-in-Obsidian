@@ -6,6 +6,7 @@ const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
 const { safe, noteName, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
 const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
+const { hiddenOf, landed } = require("./drafts");
 const { newId } = require("../runtime/ids");
 const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
@@ -35,8 +36,6 @@ const createdAt = r => String(r?.history?.[0]?.at || "");
 const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 const memberList = api => safe(() => api?.getMembers?.() || [], []);
 const labelOf = (members, login) => members.find(m => m?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-const hiddenOf = (api, id) => safe(() => api?.hidden?.("comment", id) || null);
-const landed = (api, id) => Boolean(id && (safe(() => api?.get?.("comment", id)) || hiddenOf(api, id)));
 const heldOf = (api, id) => safe(() => api?.held?.("comment", id) || null);
 const canAdmin = (api, actor) => adminAccess(api, actor).admin;
 const heldStub = (e, rootId) => ({

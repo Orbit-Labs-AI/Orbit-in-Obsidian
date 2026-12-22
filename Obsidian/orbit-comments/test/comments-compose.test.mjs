@@ -391,6 +391,18 @@ test("a comment whose write reported a failure although the journal holds it cou
   scene.stop();
 });
 
+test("a comment deleted in the journal before its send reports a failure is not offered for retry", async () => {
+  const scene = await noteScene({ post: async ({ id }) => {
+    scene.plugin.provider().hidden = (_kind, asked) => (id === asked ? { receipt: "gone", actor: "alice", at: new Date(0).toISOString() } : null);
+    throw new Error("offline");
+  } });
+  (await scene.select(PASSAGE)).type("Written and taken back");
+  await scene.send();
+  assert.equal(scene.error(), "");
+  assert.deepEqual(scene.drafts(), []);
+  scene.stop();
+});
+
 test("a comment that reached the journal before Obsidian closed is not offered again", async () => {
   let id = "", finish = null;
   const scene = await noteScene({ post: options => { id = options.id; return new Promise(resolve => { finish = resolve; }); } });
