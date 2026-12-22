@@ -1391,7 +1391,7 @@ class ConfigSync {
     }
     if (this.hasDrafts() || (id && pluginBusy(this.app, id))) return false;
     const eng = typeof this.plugin.api?.status === "function" ? this.plugin.api.status() : null;
-    return !(eng && (eng.state === "syncing" || eng.running === true));
+    return !(eng && (eng.state === "syncing" || eng.running === true || eng.holds?.some(hold => !hold.dead)));
   }
   scheduleReloads(soon = false) {
     const had = this.pending.has("reloads");
@@ -1426,9 +1426,10 @@ class ConfigSync {
         let res;
         try {
           res = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null, {
-            rollback: () => this.rollbackBuild(id), undo: () => this.undoRollback(id),
+            busy: () => !this.idle(id), rollback: () => this.rollbackBuild(id), undo: () => this.undoRollback(id),
           });
         } catch (e) { res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) }; }
+        if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
         this._log("info", "sync.plugin-reload", {
           plugin: id, reloaded: Boolean(res.reloaded), rolledBack: Boolean(res.rolledBack),

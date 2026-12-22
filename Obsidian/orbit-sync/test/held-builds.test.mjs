@@ -71,6 +71,32 @@ test("a build that throws while it unloads still makes way for its update", asyn
   assert.equal(plugins.plugins.tasks.version, "v2");
 });
 
+test("a plugin that became busy while Obsidian loaded others is not reloaded, and its turn does not count", () => withTeam(unlisted, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  const loads = bob.plugins.evaluated.length;
+  let idle = true;
+  bob.config.idle = id => idle || !id;
+  bob.plugins.loadingPluginId = "other";
+  bob.config.reloads.set("tasks", { settings: false, tries: 2 });
+  const reload = bob.config.runReloads();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  idle = false;
+  bob.plugins.loadingPluginId = null;
+  await reload;
+  assert.deepEqual([bob.plugins.evaluated.length, bob.config.reloads.get("tasks")], [loads, { settings: false, tries: 2 }]);
+}));
+
+test("no plugin is reloaded while bulk work holds Orbit Sync", () => withTeam(unlisted, async team => {
+  const { ConfigSync } = await import("./config-fixtures.mjs"), bob = await team.device("bob").start(), document = globalThis.document;
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => [], activeElement: null, body: null };
+  try {
+    for (const [holds, idle] of [[[{ reason: "x", dead: false }], false], [[{ reason: "x", dead: true }], true], [[], true]]) {
+      bob.plugin.api = { status: () => ({ state: "paused", running: false, holds }) };
+      assert.equal(ConfigSync.prototype.idle.call(bob.config, null), idle);
+    }
+  } finally { if (document === undefined) delete globalThis.document; else globalThis.document = document; }
+}));
+
 test("Orbit Sync's own update waits beside the running build until the reload, and a quit before it loses nothing", () => withTeam(listed, async team => {
   const bob = await team.device("bob").start();
   team.push("the next Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));

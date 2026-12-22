@@ -198,11 +198,12 @@ const sideLeaf = (app, place) => (
 );
 const registered = (app, type) => Boolean(app.viewRegistry?.getViewCreatorByType?.(type) || app.viewRegistry?.viewByType?.[type]);
 
-async function reloadPlugin(app, id, between = null, { rollback = null, undo = null, settleMs = PLUGIN_SETTLE_WAIT_MS } = {}) {
+async function reloadPlugin(app, id, between = null, { rollback = null, undo = null, busy = null, settleMs = PLUGIN_SETTLE_WAIT_MS } = {}) {
   const plugins = app.plugins;
   if (!plugins?.plugins?.[id]) return { reloaded: false };
   if (!(await pluginsSettled(plugins, settleMs))) return { reloaded: false, error: "loading" };
   if (!plugins.plugins?.[id]) return { reloaded: false };
+  if (busy?.()) return { reloaded: false, error: "busy" };
   const before = allLeaves(app).map(leaf => {
     const parent = leaf.parent, root = leaf.getRoot?.();
     const side = root === app.workspace.rightSplit ? "right" : root === app.workspace.leftSplit ? "left" : "tab";
