@@ -155,7 +155,7 @@ test("a record read failure leaves the record and the setting in place without b
   assert.deepEqual([d.read(APP), team.remote(APP)], [NEXT, NEXT]);
 });
 
-test("an update still has its previous build after the old tree is unavailable for a whole cycle and Obsidian restarts", async t => {
+for (const cache of ["intact", "corrupt"]) test(`a pending update keeps its fallback when Obsidian restarts with the trust cache ${cache}`, async t => {
   const { team, d } = await setup(t, { login: "carol", fails: cannotStart("tasks") });
   const before = team.s.git(d.dir, "rev-parse", "HEAD").trim(), run = d.git.run;
   team.push("a broken update", release({ tasks: "v2", [SELF]: "v1" }));
@@ -165,7 +165,11 @@ test("an update still has its previous build after the old tree is unavailable f
   };
   await d.cycle();
   assert.equal(d.plugins.plugins.tasks?.version, "v1");
-  await d.restart("engine first");
+  assert.equal(d.record()?.pending?.[MAIN], before);
+  await d.quit();
+  if (cache === "corrupt") d.write(".git/orbit-sync/trust-cache.json", "{not json");
+  d.open();
+  await d.start("engine first");
   await d.cycle();
   assert.deepEqual([d.plugins.plugins.tasks?.version, d.read(MAIN)], ["v1", "tasks v1\n"]);
 });

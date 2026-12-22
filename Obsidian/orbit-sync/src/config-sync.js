@@ -1118,7 +1118,7 @@ class ConfigSync {
       if (this.syncError?.error === "missing") return;
       const files = changed || await trust.configHistory(this.git, context, this.trustOptions());
       await this.held.refresh();
-      const paths = [...files].filter(p => this.heldFiles.needsTrust(p) && !this.held.has(p)), clean = [];
+      const paths = [...files].filter(p => this.heldFiles.needsTrust(p) && !this.held.has(p) && !this.held.pending.has(p)), clean = [];
       if (paths.length) {
         const authority = await this.trustAuthority(context);
         if (authority.error || authority.ambiguous || !authority.maintainers.length) return;
