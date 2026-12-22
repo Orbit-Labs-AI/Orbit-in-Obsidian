@@ -56,6 +56,7 @@ test("a notice is shown until it expires, and its sender's devices remove it thi
   const record = notices.validNotice(base(), `${ID}.json`), until = Date.parse("2027-01-02T10:00:00.000Z"), day = 86400000;
   assert.equal(notices.shownUntil(record), until);
   assert.equal(notices.prunable(record, "bob", until + 29 * day), false);
+  assert.equal(notices.prunable(record, "bob", until + 30 * day), true);
   assert.equal(notices.prunable(record, "bob", until + 31 * day), true);
   assert.equal(notices.prunable(record, "alice", until + 31 * day), false, "only the sender's devices remove a notice");
 });

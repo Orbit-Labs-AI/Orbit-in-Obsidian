@@ -38,8 +38,9 @@ function memoryVault() {
   };
 }
 
-function device(login, vault) {
+function device(login, vault, layout = 1) {
   const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
+  sandbox.require(core("store-layout.js")).setLayout(layout);
   const { NotificationDelivery, initialState } = sandbox.require(core("notifications.js"));
   const state = initialState();
   state.actors[login] = { receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2, recent: [] };
@@ -384,6 +385,32 @@ test("an unreadable address folder or address file never turns an agent-only mes
     await alice.plugin.ingestNotices("alice", alice.api);
     assert.deepEqual(alice.plugin.activity("alice").map(r => r.path), [prior.path]);
   }
+});
+
+test("daily cleanup reaches past the display months and removes only the sender's notices and addresses after the full retention period", async t => {
+  const day = 86400000;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-03-31T12:00:00Z") });
+  const vault = memoryVault(), bob = device("bob", vault, 2), alice = device("alice", vault, 2);
+  const input = { to: ["carol@Codex@GPT-6"], body: "Please review.", days: 7 };
+  const short = await bob.plugin.postNotice(input), long = await bob.plugin.postNotice({ ...input, days: 90 });
+  const other = await alice.plugin.postNotice(input);
+  const count = sent => [...vault.files.keys()].filter(p => p.endsWith(`/${sent.notice.id}.json`)).length;
+  assert.match(long.path, /\/2026-03\//);
+  assert.equal(count(long), 2);
+  t.mock.timers.tick(119 * day);
+  let visited = 0;
+  const list = vault.adapter.list;
+  vault.adapter.list = path => { if (path.endsWith("/2026-03")) visited++; return list(path); };
+  await bob.plugin.notices({ force: true });
+  assert.equal(visited, 0);
+  await bob.plugin.ingestNotices("bob", bob.api);
+  assert.deepEqual([count(short), count(long), count(other)], [0, 2, 2]);
+  const visits = visited;
+  await bob.plugin.ingestNotices("bob", bob.api, { force: true });
+  assert.equal(visited, visits);
+  t.mock.timers.tick(day);
+  await bob.plugin.ingestNotices("bob", bob.api, { force: true });
+  assert.deepEqual([count(long), count(other)], [0, 2]);
 });
 
 test("a failed withdrawal or expiry leaves the original agent recipients in place", async () => {

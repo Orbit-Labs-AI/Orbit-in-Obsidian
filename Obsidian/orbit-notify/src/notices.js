@@ -11,6 +11,27 @@ const refuse = (msg, code = "INVALID_ARGUMENT") => Object.assign(new Error(msg),
 const NOTICE_GROUP = "message:", AGENT_GROUP = "agent:notice:";
 const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
 
+const monthFiles = async (adapter, folder) => folder ? ((await adapter.list(folder)).files || []).filter(p => p.endsWith(".json")) : [];
+
+async function readNoticeFiles(adapter, files, addrFiles, cache = new Map()) {
+  const M = model();
+  let failed;
+  const read = (p, validate) => readJsonCached(adapter, cache, p, M.NOTICE_BYTES_MAX, (raw, fp) => validate(raw, fp.split("/").at(-1)), error => { failed ||= error; })
+    .then(e => (e ? { path: p, record: e.record } : null));
+  const [notices, addressed] = await Promise.all([
+    Promise.all(files.map(p => read(p, M.validNotice))),
+    Promise.all(addrFiles.map(p => read(p, M.validAddresses))),
+  ]);
+  if (failed) throw failed;
+  const addresses = new Map(addressed.filter(Boolean).map(i => [i.record.id, i]));
+  const list = notices.filter(Boolean).map(item => {
+    const a = addresses.get(item.record.id);
+    return a && M.consistentAddresses(item.record, a.record) ? { ...item, addresses: a.record, addressesPath: a.path } : item;
+  });
+  const noticeIds = new Set(files.map(p => p.split("/").at(-1).slice(0, -5)));
+  return { list, orphans: addressed.filter(i => i && !noticeIds.has(i.record.id)), addressCount: addresses.size };
+}
+
 async function removeNotice(adapter, item, logger) {
   await adapter.remove(item.path);
   if (item.addressesPath) {
@@ -28,7 +49,7 @@ class Notices {
   async readNotices() {
     const now = Date.now(), memo = this.noticesMemo;
     if (memo && !memo.incomplete && now - memo.at < 30000) return memo.list;
-    const adapter = this.app?.vault?.adapter, folder = place("notices"), cache = (this.noticeCache ||= new Map());
+    const adapter = this.app?.vault?.adapter, cache = (this.noticeCache ||= new Map());
     const remember = (list, keys = new Map()) => {
       const prev = this.noticesMemo?.list;
       this.noticesMemo = { at: now, list, keys, index: new Map(list.map(i => [i.record.id, i])) };
@@ -41,39 +62,36 @@ class Notices {
       return this.noticesMemo.list;
     };
     if (!adapter?.exists) return remember([]);
-    const cutoff = monthOf(now - 3 * 31 * DAY);
-    const listFolder = async root => {
+    const cutoff = monthOf(now - 3 * 31 * DAY), older = new Map();
+    const listFolder = async key => {
+      const root = place(key);
       if (!await adapter.exists(root)) return [];
-      const top = await adapter.list(root), found = [...(top.files || [])];
+      const top = await adapter.list(root), found = (top.files || []).filter(p => p.endsWith(".json"));
       for (const sub of top.folders || []) {
         const name = sub.split("/").at(-1);
-        if (monthFolder(name) && name >= cutoff) found.push(...((await adapter.list(sub)).files || []));
+        if (!monthFolder(name)) continue;
+        if (name >= cutoff) found.push(...await monthFiles(adapter, sub));
+        else {
+          if (!older.has(name)) older.set(name, {});
+          older.get(name)[key] = sub;
+        }
       }
-      return found.filter(p => p.endsWith(".json"));
+      return found;
     };
-    let files, addrFiles, failed;
-    try { files = await listFolder(folder); addrFiles = await listFolder(place("noticeAddresses")); }
-    catch (error) { return incomplete(error); }
-    const span = this.logger?.span?.("notify.notices"), M = model();
-    const read = (p, validate) => readJsonCached(adapter, cache, p, M.NOTICE_BYTES_MAX, (raw, fp) => validate(raw, fp.split("/").at(-1)), error => { failed ||= error; })
-      .then(e => (e ? { path: p, record: e.record } : null));
-    const [notices, addressed] = await Promise.all([
-      Promise.all(files.map(p => read(p, M.validNotice))),
-      Promise.all(addrFiles.map(p => read(p, M.validAddresses))),
-    ]);
-    if (failed) { span?.end?.({ failed: true }); return incomplete(failed); }
-    const addresses = new Map(addressed.filter(Boolean).map(i => [i.record.id, i]));
-    const list = notices.filter(Boolean).map(item => {
-      const a = addresses.get(item.record.id);
-      return a && M.consistentAddresses(item.record, a.record) ? { ...item, addresses: a.record, addressesPath: a.path } : item;
-    });
-    const { unique, keys } = M.uniqueNotices(list);
+    const span = this.logger?.span?.("notify.notices");
+    let files, addrFiles, records;
+    try {
+      files = await listFolder("notices");
+      addrFiles = await listFolder("noticeAddresses");
+      records = await readNoticeFiles(adapter, files, addrFiles, cache);
+    } catch (error) { span?.end?.({ failed: true }); return incomplete(error); }
+    const { unique, keys } = model().uniqueNotices(records.list);
     unique.sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at) || a.record.id.localeCompare(b.record.id));
     const listed = new Set([...files, ...addrFiles]);
     for (const p of [...cache.keys()]) if (!listed.has(p)) cache.delete(p);
-    const noticeIds = new Set(files.map(p => p.split("/").at(-1).slice(0, -5)));
-    this.orphanAddresses = addressed.filter(i => i && !noticeIds.has(i.record.id));
-    span?.end?.({ files: files.length, notices: unique.length, addressed: addresses.size });
+    this.orphanAddresses = records.orphans;
+    this.olderNoticeMonths = older;
+    span?.end?.({ files: files.length, notices: unique.length, addressed: records.addressCount });
     return remember(unique, keys);
   }
   noticeOf(row) { const id = typeof row === "string" ? row : noticeIdOf(row); return id ? this.noticesMemo?.index.get(id) || null : null; }
@@ -146,14 +164,24 @@ class Notices {
   }
   async pruneNotices(actor, list, now = Date.now()) {
     const adapter = this.app?.vault?.adapter, M = model();
-    const targets = [
-      ...list.filter(({ record: r }) => M.prunable(r, actor, now)),
-      ...(this.orphanAddresses || []).filter(({ record: r }) => r.by === actor && now - Date.parse(r.at) > 2 * DAY),
-    ];
     let removed = 0;
-    for (const item of targets) {
-      try { await removeNotice(adapter, item, this.logger); removed++; }
-      catch (e) { this.logger?.warn("notify.notice-prune-failed", { path: item.path, error: errCode(e) }); }
+    const prune = async (items, orphans) => {
+      const targets = [
+        ...items.filter(({ record: r }) => M.prunable(r, actor, now)),
+        ...orphans.filter(({ record: r }) => r.by === actor && now - Date.parse(r.at) > 2 * DAY),
+      ];
+      for (const item of targets) {
+        if (this.provider()?.getActor?.() !== actor) return;
+        try { await removeNotice(adapter, item, this.logger); removed++; }
+        catch (e) { this.logger?.warn("notify.notice-prune-failed", { path: item.path, error: errCode(e) }); }
+      }
+    };
+    await prune(list, this.orphanAddresses || []);
+    for (const { notices, noticeAddresses } of this.olderNoticeMonths?.values() || []) {
+      try {
+        const records = await readNoticeFiles(adapter, await monthFiles(adapter, notices), await monthFiles(adapter, noticeAddresses));
+        await prune(records.list, records.orphans);
+      } catch (error) { this.logger?.warn?.("notify.notice-read-failed", { error: errCode(error) }); }
     }
     if (removed) { this.invalidateNotices(); this.logger?.info?.("notify.notices-pruned", { count: removed }); }
   }
