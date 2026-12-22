@@ -37,27 +37,27 @@ test("what is changed during a hold reaches the team in one commit, also when an
 test("a hold begins only when the step that is running has ended", async t => {
   const { team, bob, clock, engine } = await device(t);
   team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync();
-  await clock.until(merge.reached);
+  const landing = bob.faults.hold("rename", { path: NOTE }), cycle = engine.cycle("manual");
+  await clock.until(landing.reached);
   const held = engine.hold("archiving");
   await clock.advance(20_000);
   assert.equal(await pending(clock, held), true);
   assert.equal(bob.text(NOTE), "one\ntwo\n");
-  merge.release();
+  landing.release();
   const hold = await clock.until(held);
   assert.equal(bob.text(NOTE), "one\ntwo\nthree\n");
-  await cycle;
+  await clock.until(cycle);
   await clock.until(hold.release());
 });
 
 test("a hold that cannot begin within half a minute is refused, and sync goes on as if nobody had asked", async t => {
   const { team, bob, clock, engine, remote } = await device(t);
   team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync();
-  await clock.until(merge.reached);
+  const landing = bob.faults.hold("rename", { path: NOTE }), cycle = bob.sync();
+  await clock.until(landing.reached);
   await clock.until(assert.rejects(engine.hold("archiving", { operationId: "op" }), /has not finished its current step/));
   assert.equal(bob.disk.exists(PAUSE), false);
-  merge.release();
+  landing.release();
   assert.equal((await cycle).state, "synced");
   bob.write("notes/b.md", "later\n");
   await bob.sync();
@@ -67,14 +67,14 @@ test("a hold that cannot begin within half a minute is refused, and sync goes on
 test("after a hold was refused the engine still knows its own running step: the next refusal names it, and other actions wait for it", async t => {
   const { team, bob, clock, engine } = await device(t);
   team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync(), refused = () => clock.until(assert.rejects(engine.hold("archiving"), /has not finished its current step/));
-  await clock.until(merge.reached);
+  const landing = bob.faults.hold("rename", { path: NOTE }), cycle = bob.sync(), refused = () => clock.until(assert.rejects(engine.hold("archiving"), /has not finished its current step/));
+  await clock.until(landing.reached);
   await refused();
   assert.equal(engine.busy(), true);
   await refused();
   const next = engine.exclusive(() => bob.text(NOTE));
   await clock.advance(31_000);
-  merge.release();
+  landing.release();
   assert.equal((await cycle).state, "synced");
   assert.equal(await clock.until(next), "one\ntwo\nthree\n");
   assert.equal(engine.busy(), false);
@@ -227,12 +227,12 @@ function otherObsidian(t, team, bob) {
 test("a pause in one Obsidian is answered only when another Obsidian on the same vault has stopped writing", async t => {
   const { team, bob, clock } = await device(t), other = otherObsidian(t, team, bob);
   team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync();
-  await clock.until(merge.reached);
+  const landing = bob.faults.hold("rename", { path: NOTE }), cycle = bob.sync();
+  await clock.until(landing.reached);
   const paused = other.pause(0, "bob");
   await clock.advance(20_000);
   assert.equal(await pending(clock, paused), true);
-  merge.release();
+  landing.release();
   await clock.until(paused);
   assert.equal(bob.text(NOTE), "one\ntwo\nthree\n");
   await cycle;
@@ -245,11 +245,11 @@ test("a pause in one Obsidian is answered only when another Obsidian on the same
 test("two Obsidians on one vault take turns, and the one that waits says so", async t => {
   const { team, bob, clock } = await device(t), other = otherObsidian(t, team, bob);
   team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync();
-  await clock.until(merge.reached);
+  const landing = bob.faults.hold("rename", { path: NOTE }), cycle = bob.sync();
+  await clock.until(landing.reached);
   await clock.until(other.cycle("manual"));
   assert.deepEqual([other.status().state, other.status().message], ["waiting", "Another Obsidian is syncing this vault; this one waits for it."]);
-  merge.release();
+  landing.release();
   assert.equal((await cycle).state, "synced");
   await clock.until(other.cycle("manual"));
   assert.equal(other.status().state, "synced");

@@ -503,7 +503,9 @@ test("one-step actions ask before anything is sent: Cancel sends nothing, Confir
     assert.equal(queries.length, 2);
     assert.deepEqual(queries[1].variables, { id: "PR1" });
     assert.match(queries[1].query, /markPullRequestReadyForReview/);
-    assert.deepEqual(loads.map(entry => [entry.what, entry.options.fresh === true, entry.options.background === true]), [["list", true, true], ["detail", false, true]]);
+    assert.deepEqual(loads.map(({ what, options = {} }) => [what, options.fresh === true, options.background === true]), [
+      ["list", true, true], ["detail", false, false],
+    ]);
     await assert.rejects(() => plugin.runAction(project, 4, "request-review", { logins: ["bad login\n"] }), /review/i);
   } finally {
     plugin.onunload();

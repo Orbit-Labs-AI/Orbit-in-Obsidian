@@ -60,12 +60,12 @@ function nothingHalfDone(lab, note = NOTE) {
 test("a page is deleted only after sync has stopped; when it cannot stop in time nothing is deleted and sync goes on", async t => {
   const { lab, clock, bob, records, remove } = await vault(t);
   lab.push("carol", { "notes/b.md": "changed\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync();
-  await clock.until(merge.reached);
+  const landing = bob.faults.hold("rename", { path: "notes/b.md" }), cycle = bob.sync();
+  await clock.until(landing.reached);
   await clock.until(assert.rejects(remove(), /has not finished its current step/));
   assert.equal(bob.text(NOTE), "one\n");
   assert.deepEqual(records(), []);
-  merge.release();
+  landing.release();
   assert.equal((await cycle).state, "synced");
   await clock.advance(2 * MINUTE);
   assert.equal((await bob.sync()).state, "synced");
@@ -335,12 +335,12 @@ test("an interrupted deletion that finds sync busy is tried again a minute later
   bob.restart();
   await clock.until(bob.engine.releaseHold(JSON.parse(bob.text(records()[0])).id));
   lab.push("carol", { "notes/b.md": "changed\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync(), again = lifecycleOf(bob, syncOf(bob));
+  const landing = bob.faults.hold("rename", { path: "notes/b.md" }), cycle = bob.sync(), again = lifecycleOf(bob, syncOf(bob));
   t.after(() => again.dispose());
-  await clock.until(merge.reached);
+  await clock.until(landing.reached);
   await clock.until(again.start());
   assert.equal(bob.text(NOTE), "one\n");
-  merge.release();
+  landing.release();
   await cycle;
   await clock.advance(1.5 * MINUTE);
   assert.equal(bob.text(NOTE), null);

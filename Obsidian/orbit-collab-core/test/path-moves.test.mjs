@@ -1,12 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 import { forAll } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
 const { PathMoves, MOVES_INDEX_SAVE_COMMITS } = require("../path-moves.js");
 const { DocumentLifecycle } = require("../document-lifecycle.js");
-const { movesOf } = require("../../orbit-core/node/git-history.js");
+const { GitHistory } = require("../../orbit-core/node/git-history.js");
 
 const sha = n => n.toString(16).padStart(40, "0");
 const blob = n => `b${n.toString(16).padStart(39, "0")}`;
@@ -145,14 +149,14 @@ describe("PathMoves", () => {
     git.moveHead(2);
     const app = appWith(["Projects/a3.md"]);
     const moves = new PathMoves({ app, git, index: null });
-    moves.watch((commits, info) => seen.push([commits.length, info.moves.length, info.full]));
+    moves.watch({ ingest: ({ head }) => seen.push(head) });
     await moves.start();
     git.moveHead(3); await moves.refresh();
     git.moveHead(4); await moves.refresh();
     await moves.refresh();
     assert.equal(git.calls.available, 1);
     assert.equal(git.calls.changes.length, 3);
-    assert.deepEqual(seen, [[3, 2, true], [1, 1, false], [1, 0, false]]);
+    assert.deepEqual(seen, [sha(3), sha(4), sha(5)]);
     moves.dispose();
   });
 
@@ -175,7 +179,7 @@ describe("PathMoves", () => {
     await started({ git, index });
     assert.equal(git.calls.blobs, 1);
     assert.equal(index.writes, 2);
-    assert.deepEqual(JSON.parse(index.saved).readers.lifecycle.blobs, [[blob(2), ""]]);
+    assert.deepEqual(JSON.parse(index.saved).readers.lifecycle, [[blob(2), ""]]);
     const again = fakeGit(baseHistory());
     await started({ git: again, index });
     assert.equal(again.calls.blobs, 0);
@@ -237,32 +241,8 @@ describe("PathMoves", () => {
     moves.noteRename("Projects/a3.md", "Projects/a4.md");
     await moves.start();
     const list = moves.list();
-    assert.deepEqual(list.at(-1), { sha: null, login: null, email: "", at: list.at(-1).at, from: "Projects/a3.md", to: "Projects/a4.md", folder: false });
+    assert.deepEqual(list.at(-1), { sha: null, login: null, email: "", at: list.at(-1).at, from: "Projects/a3.md", to: "Projects/a4.md" });
     assert.equal(moves.resolve("Notes/a.md"), "Projects/a4.md");
-  });
-
-  it("indexes appended moves without rebuilding the index of earlier moves", async () => {
-    const moves = new PathMoves({ app: appWith(), index: null });
-    for (let n = 0; n < 50; n += 1) moves.noteRename(`Notes/${n}.md`, `Notes/${n + 1}.md`);
-    moves.candidates("from", "Notes/0.md");
-    const index = moves.pathIndex;
-    moves.noteRename("Notes/50.md", "Notes/51.md");
-    assert.deepEqual(moves.candidates("from", "Notes/50.md").map(move => move.to), ["Notes/51.md"]);
-    assert.equal(moves.pathIndex, index);
-    assert.equal(index.length, 51);
-  });
-
-  it("hands every reader the moves it found, so the lifecycle never derives them again", async () => {
-    const history = [commit(1, [add("Notes/x.md", 1)]), commit(2, [remove("Notes/x.md", 1), add("Notes/y.md", 2)])];
-    const app = appWith(["Notes/y.md"]);
-    const delivered = [];
-    const git = fakeGit(history);
-    const lifecycle = new DocumentLifecycle({ app, moves: { watch: reader => { delivered.push(reader); return () => {}; } }, tracked: () => true });
-    const inferred = [{ sha: sha(2), login: "alice", email: "", at: history[1].at, from: "Notes/x.md", to: "Notes/y.md", inferred: true }];
-    assert.deepEqual(movesOf(history), []);
-    delivered[0].ingest(history, { full: true, head: sha(2), git, moves: inferred });
-    assert.deepEqual(lifecycle.history("Notes/y.md").map(entry => entry.event), ["created", "moved"]);
-    lifecycle.dispose();
   });
 });
 
@@ -275,9 +255,9 @@ describe("the places where the page may be that a record names by its path", () 
     return moves;
   };
 
-  it("start with the first rename after the record, also when later pages took the name and left it too", async () => {
+  it("follow the page that had the name first after the record, and no later page of that name", async () => {
     const moves = await indexed([commit(1, [rename(A, B, 1)]), commit(2, [add(A, 2)]), commit(3, [rename(A, C, 2)])]);
-    assert.deepEqual([0, 2, 4].map(at => moves.trail(A, { since: minute(at) })), [[B, C], [C], [A]]);
+    assert.deepEqual([0, 2, 4].map(at => moves.trail(A, { since: minute(at) })), [[B], [C], [A]]);
     moves.dispose();
   });
 
@@ -302,7 +282,8 @@ describe("the places where the page may be that a record names by its path", () 
   it("end where a later rename or the rename of a folder took the page", async () => {
     const moves = await indexed([commit(1, [rename(A, B, 1)])]);
     moves.noteRename(B, C);
-    moves.noteRename("Notes", "Archive", true);
+    moves.noteRename("Notes", "Archive");
+    moves.noteRename(C, "Archive/Plan 2028.md");
     assert.equal(moves.trail(A, { since: minute(0) })[0], "Archive/Plan 2028.md");
     moves.dispose();
   });
@@ -320,10 +301,15 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("end where the page was deleted, whatever its owner's next page of that name did", async () => {
+    const moves = await indexed([commit(1, [add(A, 1)]), commit(3, [remove(A, 1)]), commit(4, [add(A, 2)]), commit(5, [rename(A, B, 2)])]);
+    assert.deepEqual([{ since: minute(2) }, { since: minute(2), gone: "" }, { since: minute(4), gone: sha(3) }].map(record => moves.trail(A, record)), [[A], [A], [B]]);
+    moves.dispose();
+  });
+
   it("take a deletion and an identical new page from before the record for no rename of its page", async () => {
-    const history = [commit(1, [remove(A, 1), add(B, 1)])];
-    assert.equal(movesOf(history)[0].inferred, true);
-    const moves = await indexed(history);
+    const history = [commit(1, [remove(A, 1), add(B, 1)])], moves = await indexed(history);
+    assert.equal(moves.list()[0].inferred, true);
     assert.deepEqual([moves.trail(A, { since: minute(2), gone: "" }), moves.trail(A, { since: minute(0), gone: "" })], [[A], [B]]);
     moves.dispose();
   });
@@ -414,9 +400,9 @@ describe("a name that more than one page had", () => {
     () => [commit(1, [add("Notes/Idea.md", 1)]), commit(2, [rename("Notes/Idea.md", P, 1)]), commit(3, [rename(P, NEW, 1)]), commit(4, [add(P, 2)])],
     moves => assert.deepEqual([moves.resolve("Notes/Idea.md"), moves.resolve(P)], [NEW, P]), { paths: [NEW, P] });
 
-  inOneAndInSteps("leads to the page that was written anew where the old one was deleted, as the name itself does",
+  inOneAndInSteps("leads to a page that was written anew where the old one was deleted, but the earlier names of the old one do not",
     () => [commit(1, [add("Notes/Idea.md", 1)]), commit(2, [rename("Notes/Idea.md", P, 1)]), commit(3, [remove(P, 1)]), commit(4, [add(P, 2)])],
-    moves => assert.deepEqual([moves.resolve("Notes/Idea.md"), moves.resolve(P)], [P, P]), { paths: [P] });
+    moves => assert.deepEqual([moves.resolve("Notes/Idea.md"), moves.resolve(P)], [null, P]), { paths: [P] });
 
   inOneAndInSteps("follows a page that was moved away, moved back and moved on",
     () => [commit(1, [add(P, 1)]), commit(2, [rename(P, "Notes/Plan.md", 1)]), commit(3, [rename("Notes/Plan.md", "Work/Plan.md", 1)]), commit(4, [rename("Work/Plan.md", "Notes/Plan.md", 1)]), commit(5, [rename("Notes/Plan.md", NEW, 1)])],
@@ -486,12 +472,28 @@ describe("a name that more than one page had", () => {
   it("still finds a page that was renamed and then moved with its folder", async t => {
     const app = appWith(["Work/Budget 2025.md"]), moves = await read(t, [commit(1, [add(P, 1)])], { app });
     moves.noteRename(P, OLD);
-    moves.noteRename("Notes", "Work", true);
+    moves.noteRename("Notes", "Work");
+    moves.noteRename(OLD, "Work/Budget 2025.md");
     assert.equal(moves.resolve(P), "Work/Budget 2025.md");
     app.files.add(P);
     moves.noteCreation(P);
     app.files.delete(P);
     assert.equal(moves.resolve(P), null, "a new page in a new folder of the old name");
+  });
+
+  it("is not moved with its folder when it had been deleted before, whatever is written in the new folder later", async t => {
+    const other = "Notes/Plan.md", app = appWith(["Work/Plan.md"]), history = [commit(1, [add(P, 1), add(other, 2)]), commit(2, [remove(P, 1)])], git = fakeGit(history), moves = new PathMoves({ app, git, index: null });
+    t.after(() => moves.dispose());
+    await moves.start();
+    moves.noteRename("Notes", "Work");
+    moves.noteRename(other, "Work/Plan.md");
+    app.files.add("Work/Budget.md");
+    moves.noteCreation("Work/Budget.md");
+    assert.deepEqual([moves.resolve(P), moves.resolve(other)], [null, "Work/Plan.md"]);
+    history.push(commit(3, [rename(other, "Work/Plan.md", 2)]), commit(4, [add("Work/Budget.md", 3)]));
+    git.moveHead(3);
+    await moves.refresh();
+    assert.deepEqual([moves.resolve(P), moves.resolve(other)], [null, "Work/Plan.md"]);
   });
 });
 
@@ -524,8 +526,7 @@ describe("pages under four names", () => {
       name: "pages-under-four-names", trials: 150,
       gen: rng => ({ ...randomHistory(rng), stops: Array.from({ length: 24 }, () => rng.pick(["read on", "refresh", "restart"])) }),
       async check({ history, here, last, stops }) {
-        const place = new Map([...here].map(([name, p]) => [p.id, name])), lastPlace = p => here.has(p?.way.at(-1)) ? p.way.at(-1) : null;
-        const expected = NAMES.map(name => here.has(name) ? name : place.get(last.get(name)?.id) || lastPlace(last.get(name)));
+        const place = new Map([...here].map(([name, p]) => [p.id, name])), expected = NAMES.map(name => here.has(name) ? name : place.get(last.get(name)?.id) || null);
         const ways = NAMES.map(name => here.has(name) ? here.get(name).way.slice(0, -1) : null), paths = [...here.keys()], events = [];
         const states = NAMES.map((name, i) => here.has(name) ? "live" : expected[i] ? "moved" : last.has(name) ? "deleted" : "unknown");
         for (const steps of [history.map(() => "read on"), stops]) {
@@ -542,12 +543,181 @@ describe("pages under four names", () => {
           assert.deepEqual(NAMES.map(name => d.moves.resolve(name)), expected, "where the last page of each name is now");
           assert.deepEqual(NAMES.map(name => here.has(name) ? d.moves.history(name).map(m => m.from) : null), ways, "the names that each page had before");
           assert.deepEqual(NAMES.map(name => d.lifecycle.status(name).state), states, "what became of the last page of each name");
-          events.push(d.lifecycle.evs.map(({ event, path, to, commit: by }) => [event, path, to, by]));
+          events.push(NAMES.map(name => d.lifecycle.passages(name).map(({ event, path, to, commit: by }) => [event, path, to, by])));
           close();
         }
         assert.deepEqual(events[1], events[0], "the lifecycle's facts do not depend on how the history was read");
       },
     });
+  });
+});
+
+function branchedGit(history, { head = history.at(-1).sha, newestSideFirst = false } = {}) {
+  const known = new Map(history.map(c => [c.sha, c]));
+  const reach = from => {
+    const found = new Set(), next = from ? [from] : [];
+    while (next.length) { const at = next.pop(); if (!found.has(at)) { found.add(at); next.push(...known.get(at).parents); } }
+    return found;
+  };
+  const between = (base, to) => {
+    const old = reach(base), done = new Set(), order = [];
+    const visit = at => { if (old.has(at) || done.has(at)) return; done.add(at); const { parents } = known.get(at); for (const parent of newestSideFirst ? [...parents].reverse() : parents) visit(parent); order.push(known.get(at)); };
+    visit(to);
+    return order;
+  };
+  const git = {
+    reads: 0, reach, moveHead(to) { head = to; },
+    available: async () => true, head: async () => head, isAncestor: async (a, b) => reach(b).has(a), upstream: async () => null, blobs: async list => new Map(list.map(item => [item, { text: "" }])), dispose() {},
+    changes: async (base, to) => { git.reads += 1; return between(base, to).filter(c => c.parents.length < 2 && c.changes.length); },
+    graph: async (base, to) => new Map(between(base, to).reverse().map(c => [c.sha, c.parents])),
+  };
+  return git;
+}
+const on = (parents, item) => ({ ...item, parents: parents.map(sha) });
+
+describe("a history that several members wrote at once", () => {
+  const P = "Notes/Budget.md", OLD = "Notes/Budget 2025.md", NEW = "Notes/Budget 2026.md";
+  const opened = async (t, git, paths, index = null) => { const d = await started({ git, index, paths }); t.after(() => { d.lifecycle.dispose(); d.moves.dispose(); }); return d; };
+  const bobs = [on([1], commit(2, [add(P, 1)], { login: "bob" })), on([2], commit(3, [rename(P, OLD, 1)], { login: "bob" }))];
+  const alices = [on([1], commit(4, [add(P, 2)])), on([4], commit(5, [remove(P, 2)]))];
+  const base = on([], commit(1, [add("Readme.md", 9)]));
+
+  for (const [who, parents] of [["Bob merges Alice", [3, 5]], ["Alice merges Bob", [5, 3]]]) it(`never takes one page for the other that had its name on another device (${who})`, async t => {
+    const history = [base, ...bobs, ...alices, on(parents, commit(6, []))], answers = [];
+    for (const before of [3, 5, null]) for (const newestSideFirst of [false, true]) {
+      const git = branchedGit(history, { head: before ? sha(before) : sha(6), newestSideFirst }), { moves, lifecycle } = await opened(t, git, [OLD]);
+      if (before) assert.deepEqual([moves.resolve(P), lifecycle.status(P).state], before === 3 ? [OLD, "moved"] : [null, "deleted"]);
+      git.moveHead(sha(6));
+      await moves.refresh();
+      answers.push([moves.resolve(P), moves.resolve(P, { sure: true }), lifecycle.status(P).state, moves.history(OLD).map(m => m.from), moves.list().length]);
+    }
+    for (const answer of answers) assert.deepEqual(answer, [null, null, "unknown", [P], 1]);
+  });
+
+  it("finds a page that two members renamed at once, but is sure of its place only when one copy is left", async t => {
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1)])), on([1], commit(3, [rename(P, NEW, 1)], { login: "bob" })), on([2, 3], commit(4, [])), on([4], commit(5, [remove(OLD, 1)]))];
+    const git = branchedGit(history, { head: sha(4) }), { app, moves } = await opened(t, git, [OLD, NEW]);
+    assert.ok([OLD, NEW].includes(moves.resolve(P)));
+    assert.equal(moves.resolve(P, { sure: true }), null);
+    app.files.delete(OLD);
+    git.moveHead(sha(5));
+    await moves.refresh();
+    assert.deepEqual([moves.resolve(P), moves.resolve(P, { sure: true })], [NEW, NEW]);
+  });
+
+  it("counts a page that two members deleted at once as deleted", async t => {
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([1], commit(3, [remove(P, 1)], { login: "bob" })), on([2, 3], commit(4, []))];
+    const { lifecycle } = await opened(t, branchedGit(history), []);
+    assert.deepEqual([lifecycle.status(P).state, lifecycle.deletedPaths()], ["deleted", [P]]);
+  });
+
+  it("does not pair a cut with a paste that the same member made on a device that did not know of it", async t => {
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [remove(P, 1)])), on([1], commit(3, [add(NEW, 1)])), on([2, 3], commit(4, []))];
+    for (const newestSideFirst of [false, true]) {
+      const { moves } = await opened(t, branchedGit(history, { newestSideFirst }), [NEW]);
+      assert.deepEqual([moves.resolve(P), moves.list()], [null, []]);
+    }
+  });
+
+  for (const [who, own, theirs] of [["Bob merges Alice", "main", "alice"], ["Alice merges Bob", "alice", "main"]]) it(`tells the two pages apart in a real repository (${who})`, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-two-branches-")), author = login => ({ GIT_AUTHOR_NAME: login, GIT_COMMITTER_NAME: login, GIT_AUTHOR_EMAIL: `1+${login}@users.noreply.github.com`, GIT_COMMITTER_EMAIL: `1+${login}@users.noreply.github.com` });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = (login, ...args) => execFileSync("git", args, { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...author(login) }, encoding: "utf8" });
+    const save = async (login, file, text) => { if (text) await writeFile(path.join(root, file), text); git(login, "add", "-A"); git(login, "commit", "-qm", file); };
+    git("bob", "init", "-q", "-b", "main");
+    await save("bob", "Readme.md", "Start\n");
+    git("bob", "branch", "alice");
+    await save("bob", "Budget.md", "Last year's budget\n");
+    git("bob", "mv", "Budget.md", "Budget 2025.md");
+    await save("bob", "Budget 2025.md");
+    git("alice", "switch", "-q", "alice");
+    await save("alice", "Budget.md", "This year's budget\n");
+    await unlink(path.join(root, "Budget.md"));
+    await save("alice", "Budget.md");
+    const read = async () => {
+      const moves = new PathMoves({ app: appWith(["Budget 2025.md", "Readme.md"]), git: new GitHistory({ root, gitPath: "git" }), index: null });
+      t.after(() => moves.dispose());
+      await moves.start();
+      return moves;
+    };
+    const online = await read();
+    git("bob", "switch", "-q", own);
+    git("bob", "merge", "-q", "--no-ff", "-m", "together", theirs);
+    if (own === "main") { git("alice", "switch", "-q", "alice"); git("alice", "merge", "-q", "--ff-only", "main"); }
+    await online.refresh();
+    for (const moves of [online, await read()]) assert.deepEqual([moves.resolve("Budget.md"), moves.list().map(m => [m.from, m.to, m.login])], [null, [["Budget.md", "Budget 2025.md", "bob"]]]);
+  });
+
+  function randomBranches(rng) {
+    const NAMES = ["Notes/a.md", "Notes/b.md", "Work/a.md", "Work/c.md"], history = [], trees = new Map(), tips = [], stays = [];
+    const put = (n, parents, changes, tree) => { history.push(on(parents, commit(n, changes))); trees.set(n, tree); };
+    const reach = new Map(), stay = (name, n, from = []) => { const made = { name, came: n, left: [], next: [] }; stays.push(made); for (const old of from) old.next.push(made); return made; };
+    put(1, [], NAMES.slice(0, 2).map((name, i) => add(name, i + 1)), new Map(NAMES.slice(0, 2).map(name => [name, [stay(name, 1)]])));
+    reach.set(1, new Set([1]));
+    tips.push(1);
+    for (let n = 2; n <= 26; n += 1) {
+      const side = rng.pick(tips.map((_, i) => i)), kind = rng.pick(["new", "move", "move", "move", "move", "delete", "fork", "fork", "merge", "merge"]), tip = tips[side], tree = new Map(trees.get(tip)), free = NAMES.filter(name => !tree.has(name)), used = [...tree.keys()], changes = [];
+      const others = tips.filter(other => other !== tip);
+      let parents = [tip];
+      const leave = name => { const here = tree.get(name); for (const old of here) old.left.push(n); tree.delete(name); return here; };
+      if (kind === "merge" && others.length) {
+        const other = rng.pick(others), theirs = trees.get(other), seen = [reach.get(tip), reach.get(other)];
+        parents = rng.pick([[tip, other], [other, tip]]);
+        for (const name of NAMES) {
+          const [mine, its] = [tree.get(name) || [], theirs.get(name) || []], both = [...mine.filter(p => its.includes(p) || !seen[1].has(p.came)), ...its.filter(p => !mine.includes(p) && !seen[0].has(p.came))];
+          if (both.length) tree.set(name, both); else tree.delete(name);
+        }
+        tips.splice(tips.indexOf(other), 1);
+        tips[tips.indexOf(tip)] = n;
+      } else {
+        if (kind === "new" && free.length) { const name = rng.pick(free); tree.set(name, [stay(name, n)]); changes.push(add(name, 100 + n)); }
+        else if (kind === "move" && used.length && free.length) { const from = rng.pick(used), to = rng.pick(free), old = leave(from); tree.set(to, [stay(to, n, old)]); changes.push(rename(from, to, 100 + n)); }
+        else if (kind === "delete" && used.length) { const name = rng.pick(used); leave(name); changes.push(remove(name, 200 + n)); }
+        if (kind === "fork" && tips.length < 3) tips.push(n); else tips[side] = n;
+      }
+      put(n, parents, changes, tree);
+      reach.set(n, new Set([n, ...parents.flatMap(parent => [...reach.get(parent)])]));
+    }
+    return { NAMES, history, head: tips[0], reach, tree: trees.get(tips[0]), stays };
+  }
+  const near = value => JSON.parse(JSON.stringify(value));
+
+  it("gives every device the same answers, whatever it read first and whichever side a merge names first", async () => {
+    let twoPages = 0, found = 0;
+    await forAll({
+      name: "pages-of-several-members", trials: 200,
+      gen: rng => ({ ...randomBranches(rng), stops: Array.from({ length: 4 }, () => rng.pick([...Array(26).keys()]) + 1), swap: rng.pick([true, false]) }),
+      async check({ NAMES, history, head, reach, tree, stays, stops, swap }) {
+        const past = reach.get(head), index = memoryIndex(), paths = [...tree.keys()];
+        const lastAt = name => { const here = stays.filter(p => p.name === name && past.has(p.came)); return here.filter(p => !here.some(q => q !== p && p.left.some(n => past.has(n) && reach.get(q.came).has(n)))); };
+        const placesOf = (p, seen = new Set()) => { if (seen.has(p)) return []; seen.add(p); return p.left.some(n => past.has(n)) ? p.next.filter(q => past.has(q.came)).flatMap(q => placesOf(q, seen)) : [p.name]; };
+        const truth = NAMES.map(name => {
+          if (tree.has(name)) return [name];
+          const pages = lastAt(name).map(p => [...new Set(placesOf(p))]), places = [...new Set(pages.flat())];
+          if (pages.length > 1 && places.length) twoPages += 1;
+          return pages.length === 1 || (places.length === 1 && pages.every(list => list.length)) ? places : [];
+        });
+        const ask = ({ moves, lifecycle }) => near(NAMES.map(name => [moves.resolve(name), moves.resolve(name, { sure: true }), moves.history(name), lifecycle.status(name), lifecycle.history(name)]).concat([moves.list(), lifecycle.deletedPaths().sort()]));
+        const fresh = await started({ git: branchedGit(history, { head: sha(head) }), index: null, paths }), answers = ask(fresh);
+        NAMES.forEach((name, i) => {
+          const [place, sure] = answers[i];
+          assert.equal(sure, truth[i].length === 1 ? truth[i][0] : null, name);
+          assert.ok(truth[i].length ? truth[i].includes(place) : place === null, name);
+          if (sure && sure !== name) found += 1;
+        });
+        const git = branchedGit(history, { newestSideFirst: swap }), way = [...stops.filter(n => past.has(n)).sort((a, b) => a - b), head];
+        git.moveHead(sha(way[0]));
+        let d = await started({ git, index, paths });
+        for (const [i, stop] of way.entries()) {
+          git.moveHead(sha(stop));
+          await d.moves.refresh();
+          if (i % 2) { d.moves.saveIndex(); d.lifecycle.dispose(); d.moves.dispose(); d = await started({ git, index, paths }); }
+        }
+        assert.deepEqual(ask(d), answers);
+        for (const { lifecycle, moves } of [fresh, d]) { lifecycle.dispose(); moves.dispose(); }
+      },
+    });
+    assert.ok(twoPages > 3 && found > 50, `the histories hold both kinds of names (${twoPages}, ${found})`);
   });
 });
 
@@ -597,7 +767,7 @@ describe("a page that was cut and pasted in two commits", () => {
     return { moves, lifecycle, close() { lifecycle.dispose(); moves.dispose(); } };
   };
   const told = ({ moves, lifecycle }) => ({
-    resolve: moves.resolve(A), list: moves.list(), status: lifecycle.status(A), deleted: lifecycle.deletedPaths(), history: lifecycle.history(B), events: lifecycle.evs.map(({ seq: _seq, blob: _blob, ...e }) => e),
+    resolve: moves.resolve(A), list: moves.list(), status: lifecycle.status(A), deleted: lifecycle.deletedPaths(), history: lifecycle.history(B), before: lifecycle.history(A),
   });
   const atOnce = async history => { const d = await watchAll(fakeGit(history), appWith([B])), all = told(d); d.close(); return all; };
 

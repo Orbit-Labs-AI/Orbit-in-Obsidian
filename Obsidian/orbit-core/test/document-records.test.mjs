@@ -7,7 +7,7 @@ import { createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } fr
 
 const require = createRequire(import.meta.url);
 const { readDocument, taskStoreOf } = require("../collab/document-store.js");
-const { documentIdFor, foldDocuments } = require("../collab/document-records.js");
+const { createDocumentRecords, documentIdFor, foldDocuments } = require("../collab/document-records.js");
 const { canEdit } = require("../collab/permissions.js");
 
 const PLAN = "Notes/Plan.md", MOVED = "Notes/Plan 2027.md", DRAFT = "Notes/Draft.md", BOBS = "Notes/Bob.md";
@@ -104,6 +104,70 @@ describe("a line counts as far as the rights of its author went", () => {
   });
 });
 
+describe("a page that changes hands", () => {
+  const team = async t => {
+    const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } }), devices = {};
+    for (const login of ["alice", "bob", "carol"]) devices[login] = await open(t, vault, login, { admins: ["carol"] });
+    const everywhere = async () => { for (const { store } of Object.values(devices)) await store.reload(); };
+    return {
+      save: async (login, patch) => { await devices[login].store.saveDocument(PLAN, patch); await everywhere(); },
+      handOver: async (login, to) => {
+        await devices[login].store.ownerChanged(PLAN, vault.notes.get(PLAN).Owner, to);
+        vault.notes.set(PLAN, { Owner: to });
+        await everywhere();
+      },
+      rights: () => {
+        const [answer, ...others] = [...Object.values(devices).map(({ page }) => page()), readAs(vault.texts).read(PLAN, vault.notes.get(PLAN).Owner)].map(rightsOf);
+        for (const other of others) assert.deepEqual(other, answer, "every device and the check at commit time agree");
+        return [answer.permission, ...answer.editors];
+      },
+    };
+  };
+
+  it("an editor whom its owner had removed stays out, and one whom only the earlier owner had let in waits for the new owner", async t => {
+    const { save, handOver, rights } = await team(t);
+    await save("carol", { permission: "participants", editors: ["dave", "erin"] });
+    await save("alice", { editors: ["dave", "frank"] });
+    await handOver("alice", "bob");
+    assert.deepEqual(rights(), ["participants", "dave"]);
+    await save("bob", { editors: ["dave", "frank"] });
+    assert.deepEqual(rights(), ["participants", "dave", "frank"]);
+  });
+
+  it("what its owner had opened stays open when a maintainer hands it over, also to the owner's renamed account, and closes when only the owner says so", async t => {
+    for (const [by, to, permission] of [["carol", "bob", "team"], ["carol", "alice-w", "team"], ["alice", "bob", "owner"]]) {
+      const { save, handOver, rights } = await team(t);
+      await save("carol", { permission: "owner" });
+      await save("alice", { permission: "team" });
+      await handOver(by, to);
+      assert.deepEqual(rights(), [permission], `${by} to ${to}`);
+    }
+  });
+
+  it("a hand-over to somebody new gives nobody a right that they did not have, one by a maintainer changes no right at all, and a save afterwards leaves exactly what its author chose", () => {
+    const people = ["alice", "bob", "carol", "dave", "erin"], may = (answer, owner) => people.filter(login => canEdit({ ...answer, owner }, login, { admin: false }));
+    for (let seed = 1; seed <= 150; seed++) {
+      const random = createRandom(seed), owners = ["alice"], records = createDocumentRecords({ exists: path => path === PLAN, isAdmin: login => login === "carol" });
+      let now = Date.parse(at(0));
+      const answer = () => records.read(PLAN, owners.at(-1));
+      const add = (actor, op, details) => records.addLines(fileOf(actor, at(0)), records.linesFor(op, PLAN, { page: { owner: owners.at(-1) }, ...details }, { actor, now: now += 60000 }));
+      for (let step = 0; step < 12; step++) {
+        const owner = owners.at(-1), by = random.pick([owner, "carol"]), next = random.pick(people.filter(login => !owners.includes(login)).concat(owner)), before = answer(), could = may(before, owner);
+        if (next === owner || random.bool()) {
+          const patch = random.pick([{ permission: random.pick(["team", "participants", "owner"]) }, { editors: people.filter(() => random.bool()) }, { permission: "participants", editors: people.filter(() => random.bool()) }]);
+          add(by, "update", { patch });
+          assert.deepEqual([answer().permission, may(answer(), owner)], [patch.permission || before.permission, may({ ...before, ...patch }, owner)], `seed ${seed}, ${by} saves ${JSON.stringify(patch)} on ${owner}'s page`);
+          continue;
+        }
+        add(by, "owner", { from: owner, to: next });
+        owners.push(next);
+        assert.deepEqual(may(answer(), next).filter(login => login !== next && !could.includes(login)), [], `seed ${seed}, ${by} hands ${owner}'s page to ${next}`);
+        if (by === "carol") assert.deepEqual(rightsOf(answer()), rightsOf(before), `seed ${seed}, a maintainer hands ${owner}'s page to ${next}`);
+      }
+    }
+  });
+});
+
 describe("what the records say about a page", () => {
   it("an assignment that nobody in charge had seen when they restricted the page gives no right to edit it", async t => {
     const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } });
@@ -112,6 +176,14 @@ describe("what the records say about a page", () => {
     vault.put(fileOf("bob"), lineOf("bob", PLAN, { assignees: ["bob"] }, { at: at(0) }));
     await alice.store.reload();
     assert.equal(canEdit(alice.page(), "bob"), false);
+  });
+
+  it("until Obsidian has read a page's properties, the page waits only when somebody it may belong to restricts it now", async t => {
+    for (const [permissions, state] of [[["owner"], "loading"], [["owner", "team"], "ready"], [["team", "participants"], "loading"]]) {
+      const vault = createVault({ files: { [fileOf("alice", at(0))]: permissions.map((permission, minute) => line("alice", minute, { permission })).join("") } });
+      const { page } = await open(t, vault, "bob");
+      assert.deepEqual([page().state, page().permission], state === "ready" ? ["ready", "team"] : ["loading", "owner"], permissions.join(" then "));
+    }
   });
 
   it("an empty decision or document ID in the records replaces the one in the page's old properties", () => {

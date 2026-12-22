@@ -13,12 +13,18 @@ Let one person make the first push before everyone else clones the repository. I
 - **Automated background Git cycles**: Replaces Obsidian Git polling with quiet commit, pull, merge, and push cycles plus a status-bar chip and popover (**Sync now**, **Pause/Resume**, recent activity).
 - **Format-aware 3-way merging**: Merges Markdown paragraphs line-by-line then word-by-word (respecting code fences and CJK/Latin tokens), reconciles canonical YAML properties, merges member task notes task by task and field by field, and merges JSON/JSONL records structurally without leaving raw `<<<<<<<` conflict markers in notes. Git changes files in turn with Obsidian's own writes, so an edit that meets a pull never puts old text back.
 - **Conflict cards & undo-safe live patching**: Surfaces true text and binary conflicts as interactive resolution cards (Keep mine / Take theirs / Keep both) and applies incoming remote updates to open editors via non-history CodeMirror 6 transactions so `Cmd/Ctrl+Z` undo history stays intact. You can settle neighbouring passages in either order, even when restoring a deleted line. If a line repeats, the card checks its position and surrounding text.
-- **Page permissions**: With edit rules enforced, Sync checks the committed page and its shared records. If the page may be restricted and Sync cannot read its properties, your edit stays on this device.
+- **Page permissions**: With edit rules enforced, Sync checks the committed page and its shared records. Comments, repeated properties and other forms that Orbit does not edit itself hold back nobody who may change the page. If the page is restricted and Sync cannot tell who owns it, your edit stays on this device.
 - **Shared records**: Sync holds suspicious deletions even if someone dragged the store to another folder. Restoring a page brings its discussions and votes back for the team without a deletion prompt.
-- **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
+- When you quit Obsidian, Sync saves pending tab changes for the current account. This local save shares a 3-second limit with other pending saves and does not force a push.
+- **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`). A rules file that cannot be read opens nothing: the last readable version stays in force.
+- **Plugin updates**: If an update cannot start, the device goes back to the last working build. If Orbit Sync cannot read or save the local version record, settings and plugins wait while notes continue to sync. The restart warning clears when a slow plugin finishes loading or accepts a settings change.
 - **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, holds unauthorized edits locally without discarding work, and stands still while Orbit archives, deletes or moves many files, so the team receives the whole change at once. Sync never commits the collaboration store’s temporary files, even without a `*.tmp` ignore rule.
 
+Obsidian starts with this device's tabs. To switch to newer tabs from another device on your account, choose **Open those tabs** in the sync status panel.
+
 Orbit Projects can ask which Git program you set on this device. The getting started guide can check whether a plugin update is waiting.
+
+If `device.json` cannot be read at startup, sync stays off. Check the file before reloading Orbit Sync. A held change keeps its original time after a restart. Discard stops on a later save, and **Ask to edit** reports failed requests. The optional Git hook protects the folder name itself and its contents and names any spelling it cannot safely compare.
 
 ## Build and install
 
@@ -27,8 +33,8 @@ node Obsidian/orbit-collab-core/build.mjs
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
 
-**Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
+**Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. A notice that lets you reopen or copy an unsent comment holds back Orbit Comments, not unrelated plugins. Orbit Sync reloads last. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 
-**Shared settings**: Different fields in the same group merge, including entries with dots in their names. Removing a shared entry leaves private settings alone. If a plugin repeatedly changes one value back, Orbit Sync names that key and keeps it local. Startup and full sync also check themes and snippets after a manual or interrupted pull.
+**Shared settings**: Different fields in the same group merge, including entries with dots in their names. Removing a shared entry leaves private settings alone. If a plugin repeatedly changes one value back, Orbit Sync names that key and keeps it local. Startup and full sync also check themes and snippets after a manual or interrupted pull. If a pull changes the shared settings file or `.gitignore` during a save, Orbit Sync leaves the newer file intact and asks you to try again.
 
 Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).

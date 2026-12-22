@@ -14,7 +14,7 @@ const TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000, ENDING_GRACE_MS = 10000, BL
 const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i;
 const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
 const MUTATING = new Set([
-  "merge", "checkout", "commit", "update-index", "reset", "rm",
+  "merge", "checkout", "checkout-index", "commit", "update-index", "reset", "rm",
   "read-tree", "write-tree", "commit-tree", "update-ref", "hook", "maintenance", "commit-graph",
 ]);
 const ERR_LINE = /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/;
@@ -232,7 +232,7 @@ async function listTree(git, tree, flags, paths, { ok = [0, 128] } = {}) {
 async function lsTreeBlobs(git, tree, paths, options) {
   const out = new Map();
   for (const entry of await listTree(git, tree, [], paths, options)) {
-    const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
   return out;
@@ -480,11 +480,8 @@ function createGit({
     try { real = fs.realpathSync(root); } catch {}
     return found.some(x => inside(x) || x === real || x.startsWith(`${real}/`));
   }
-  const configEnv = Object.freeze({
-    GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
-    GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
-  });
-  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
+  const identityStamp = files => require("../../orbit-core/node/git-config-stamp").identityStamp(cwd, { files, env: base }).catch(() => "");
+  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, identityStamp };
 }
 
 module.exports = {

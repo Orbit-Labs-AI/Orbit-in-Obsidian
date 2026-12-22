@@ -15,6 +15,26 @@ const everywhere = (team, state) => assert.deepEqual(states(team), team.devices.
 const conflictsOf = device => Object.keys(device.decision().conflicts);
 
 describe("a page's review on several devices", () => {
+  it("Reading view can approve the text just pulled, but not while another pane has unsaved text", async t => {
+    const [team, alice, bob] = await asked(t, ["bob"], { devices: [["alice"], ["bob"]] });
+    const file = bob.app.vault.getAbstractFileByPath(PAGE), old = bob.text();
+    bob.leaves.push({ view: {
+      file, getMode: () => "preview", getViewData: () => bob.text(), editor: { getValue: () => old },
+      get lastSavedData() { return bob.text(); },
+    } });
+    alice.edit(text => text + "New paragraph.\n");
+    assert.deepEqual(await team.sync(), []);
+    assert.match(bob.text(), /New paragraph/);
+    const second = bob.open(PAGE, "Unsaved text");
+    await assert.rejects(bob.step("approved"), /unsaved or newer text/);
+    assert.equal(bob.row().state, "pending");
+    second.type("");
+    await bob.step("approved");
+    await team.sync();
+    everywhere(team, "approved, round 1");
+    assert.match(alice.text(), /New paragraph/);
+  });
+
   it("two verdicts given before the devices synced show one state everywhere, wait for the author, and end with the next step", async t => {
     for (const [first, second] of [["approved", "changes-requested"], ["changes-requested", "approved"]]) {
       const [team, alice, bob, carol] = await asked(t, ["bob", "carol"]);

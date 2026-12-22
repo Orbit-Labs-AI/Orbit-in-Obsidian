@@ -1,4 +1,4 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +18,12 @@ const LAYER_FILES = Object.freeze({
   explorer: ["split-explorer.css"],
 });
 
-const loadKit = (options = {}) => loadOrbitModule("ui/kit-styles.js", { build: BUILD, ...options });
+function styleBundles() {
+  const realm = {};
+  const bundle = path => options => loadOrbitModule(path, { build: BUILD, globals: { globalThis: realm }, ...options });
+  return { loadKit: bundle("ui/kit-styles.js"), loadRuntime: bundle("ui/kit-styles-runtime.js"), realm };
+}
+
 const kitElements = doc => doc.head.children.filter(node => node.tagName === "STYLE" && node.getAttribute("data-orbit-kit"));
 const layersOf = doc => kitElements(doc).map(node => node.getAttribute("data-orbit-kit"));
 const fileText = name => fs.readFileSync(path.join(STYLES, name), "utf8");
@@ -51,12 +56,9 @@ function relayKitStyles(from, to) {
   }
 }
 
-afterEach(() => {
-  delete globalThis[REGISTRY_KEY];
-});
-
 describe("kit-styles: one kit stylesheet per document", () => {
   it("names the layers in the contract's order: tokens, base, loading, overlay, controls, people, then the lazy layers with stats after charts", () => {
+    const { loadKit } = styleBundles();
     const kit = loadKit();
     assert.deepEqual([...kit.KIT_LAYER_ORDER], [
       "tokens", "base", "loading", "overlay", "controls", "people",
@@ -66,11 +68,12 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("inserts tokens, base, loading, overlay and controls together at the first use, in that order", () => {
+    const { loadKit, realm } = styleBundles();
     const kit = loadKit();
     assert.deepEqual([...kit.KIT_EAGER_LAYERS], EAGER);
     assert.ok(Object.isFrozen(kit.KIT_EAGER_LAYERS));
     for (const layer of EAGER) {
-      delete globalThis[REGISTRY_KEY];
+      delete realm[REGISTRY_KEY];
       const { doc } = createEnvironment();
       loadKit().ensureKitStyles(doc, layer);
       assert.deepEqual(layersOf(doc), EAGER, layer);
@@ -78,6 +81,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("keeps every other layer lazy: a layer is inserted only when something asks for it", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     const kit = loadKit();
     kit.ensureKitStyles(doc);
@@ -90,6 +94,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("requires a layer's text when the layer is first inserted, not when the module loads", () => {
+    const { loadKit } = styleBundles();
     const counting = countingStyles();
     const kit = loadKit({ cssOverrides: counting.overrides });
     assert.equal(counting.total(), 0);
@@ -105,6 +110,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("never reads its own text for a layer that a newer build already inserted", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     loadKit({ build: "0.1.0-dev.12+2026.11.23" }).ensureKitStyles(doc, "charts");
     const counting = countingStyles();
@@ -115,6 +121,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("reads each layer from its files in orbit-core/styles without the bundler", () => {
+    const { loadKit } = styleBundles();
     const kit = loadKit();
     assert.equal(kit.kitLayerText("tokens"), fileText("tokens.css"));
     assert.equal(kit.kitLayerText("base"), ["panel.css", "modals.css", "cards.css", "markdown.css"].map(fileText).join("\n"));
@@ -126,6 +133,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("puts one style per layer at the start of head in the canonical order, whatever the order of the requests", () => {
+    const { loadKit } = styleBundles();
     const environment = pageWithObsidianHead();
     const { doc } = environment;
     const kit = loadKit();
@@ -137,6 +145,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("ensures the eager layers with every layer and returns the style of the layer asked for", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     const kit = loadKit();
     const style = kit.ensureKitStyles(doc, "review");
@@ -148,6 +157,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("does the DOM work once per document and layer, not once per element", () => {
+    const { loadKit } = styleBundles();
     const environment = pageWithObsidianHead();
     const { doc } = environment;
     const kit = loadKit();
@@ -166,6 +176,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("accepts an element and styles that element's document", () => {
+    const { loadKit } = styleBundles();
     const main = createEnvironment();
     const popout = createEnvironment();
     const kit = loadKit();
@@ -176,6 +187,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("gives a pop-out document the layers that views there ask for", () => {
+    const { loadKit } = styleBundles();
     const main = pageWithObsidianHead();
     const popout = createEnvironment();
     const kit = loadKit();
@@ -186,6 +198,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("adopts the copies of kit styles that Obsidian relayed into a pop-out instead of adding its own", () => {
+    const { loadKit } = styleBundles();
     const main = pageWithObsidianHead();
     const popout = createEnvironment();
     const kit = loadKit();
@@ -193,7 +206,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
     relayKitStyles(main, popout);
     const relayed = kitElements(popout.doc);
     const style = kit.ensureKitStyles(popout.doc, "overlay");
-    assert.equal(style, relayed.find(node => node.getAttribute("data-orbit-kit") === "overlay"));
+    assert.ok(style === relayed.find(node => node.getAttribute("data-orbit-kit") === "overlay"), "the relayed style is reused");
     assert.deepEqual(layersOf(popout.doc), EAGER);
     kit.ensureKitStyles(popout.doc, "charts");
     assert.deepEqual(layersOf(popout.doc).sort(), [...EAGER, "charts"].sort());
@@ -201,6 +214,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("upgrades a relayed copy of an older build in place and never duplicates it", () => {
+    const { loadKit } = styleBundles();
     const main = createEnvironment();
     const popout = createEnvironment();
     const older = loadKit({ build: "0.1.0-dev.10+2026.11.20", cssOverrides: { "panel.css": ".old {}" } });
@@ -214,6 +228,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("drops a pop-out's own copy of a layer once Obsidian relays the main document's copy", async () => {
+    const { loadKit } = styleBundles();
     const main = pageWithObsidianHead();
     const popout = createEnvironment();
     const kit = loadKit();
@@ -237,12 +252,13 @@ describe("kit-styles: one kit stylesheet per document", () => {
     await new Promise(resolve => setImmediate(resolve));
     const charts = kitElements(popout.doc).filter(node => node.getAttribute("data-orbit-kit") === "charts");
     assert.equal(charts.length, 1);
-    assert.notEqual(charts[0], own);
+    assert.ok(charts[0] !== own, "the relayed style replaces the pop-out’s copy");
     assert.equal(own.isConnected, false);
-    assert.equal(kit.ensureKitStyles(popout.doc, "charts"), charts[0]);
+    assert.ok(kit.ensureKitStyles(popout.doc, "charts") === charts[0], "a repeat request reuses the relayed style");
   });
 
   it("keeps a pop-out's own copy when no relayed copy arrives", async () => {
+    const { loadKit } = styleBundles();
     const main = createEnvironment();
     const popout = createEnvironment();
     const kit = loadKit();
@@ -253,8 +269,9 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("lets the newest build's text win and never downgrades a style", () => {
+    const { loadKit, realm } = styleBundles();
     for (const order of [["older", "newer"], ["newer", "older"]]) {
-      delete globalThis[REGISTRY_KEY];
+      delete realm[REGISTRY_KEY];
       const { doc } = createEnvironment();
       const bundles = {
         older: loadKit({ build: "0.1.0-dev.11+2026.11.20", cssOverrides: { "tokens.css": "body { --old: 1; }" } }),
@@ -273,7 +290,8 @@ describe("kit-styles: one kit stylesheet per document", () => {
     }
   });
 
-  it("rewrites a style at most once when two builds alternate (B-05)", () => {
+  it("rewrites a style at most once when two builds alternate", () => {
+    const { loadKit } = styleBundles();
     const environment = createEnvironment();
     const { doc } = environment;
     const older = loadKit({ build: "0.1.0-dev.11+2026.11.20", cssOverrides: { "panel.css": ".a {}" } });
@@ -291,9 +309,10 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("settles builds with equal stamps and different text on one text whatever the order", () => {
+    const { loadKit, realm } = styleBundles();
     const texts = [];
     for (const order of [[0, 1], [1, 0]]) {
-      delete globalThis[REGISTRY_KEY];
+      delete realm[REGISTRY_KEY];
       const { doc } = createEnvironment();
       const bundles = [
         loadKit({ cssOverrides: { "tokens.css": "body { --first: 1; }" } }),
@@ -308,6 +327,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("orders build stamps by version, prerelease and date, with unreadable stamps lowest", () => {
+    const { loadKit } = styleBundles();
     const { compareKitBuild } = loadKit();
     const ascending = [
       "not a stamp",
@@ -332,12 +352,14 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("stamps the bundle's deterministic suite build, and a build without one as 0.0.0+0", () => {
+    const { loadKit } = styleBundles();
     assert.equal(loadKit().KIT_BUILD, BUILD);
     assert.equal(loadKit().KIT_BUILD, loadKit().KIT_BUILD);
     assert.equal(loadKit({ build: undefined }).KIT_BUILD, "0.0.0+0");
   });
 
   it("keeps the styles until the last owner releases, then removes them from every document", () => {
+    const { loadKit } = styleBundles();
     const main = pageWithObsidianHead();
     const popout = createEnvironment();
     const kit = loadKit();
@@ -355,6 +377,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("holds the styles for a bundle that asked without an owner until that bundle releases", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     const drawing = loadKit();
     const owning = loadKit();
@@ -368,6 +391,7 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("injects the layers again after the last release", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     const kit = loadKit();
     kit.ensureKitStyles(doc, "overlay");
@@ -378,17 +402,20 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("forgets closed pop-out documents", () => {
+    const { loadKit, realm } = styleBundles();
     const kit = loadKit();
     const popout = createEnvironment();
     kit.ensureKitStyles(popout.doc);
     popout.win.closed = true;
     const main = createEnvironment();
     kit.ensureKitStyles(main.doc);
-    const tracked = [...globalThis[REGISTRY_KEY].documents].map(reference => reference.deref?.() ?? reference);
-    assert.deepEqual(tracked, [main.doc]);
+    const tracked = [...realm[REGISTRY_KEY].documents].map(reference => reference.deref?.() ?? reference);
+    assert.equal(tracked.length, 1);
+    assert.ok(tracked[0] === main.doc, "only the main document stays registered");
   });
 
   it("gives a loader that cannot read CSS empty layers instead of an exception", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     const kit = loadKit({ css: false });
     const style = kit.ensureKitStyles(doc, "charts");
@@ -399,12 +426,14 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("refuses a layer name outside the contract", () => {
+    const { loadKit } = styleBundles();
     const { doc } = createEnvironment();
     const kit = loadKit();
     assert.throws(() => kit.ensureKitStyles(doc, "diff-view"), RangeError);
   });
 
   it("removes the style elements of the old run-time injectors", () => {
+    const { loadKit } = styleBundles();
     const environment = createEnvironment();
     const { doc } = environment;
     for (const id of ["orbit-ui-core-style", "orbit-pickers-style", "orbit-live-editor-style", "orbit-changes-style"]) {
@@ -416,12 +445,14 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 
   it("returns null for a document without a head", () => {
+    const { loadKit } = styleBundles();
     const kit = loadKit();
-    assert.equal(kit.ensureKitStyles({ nodeType: 9, head: null, createElement() {} }), null);
-    assert.equal(kit.ensureKitStyles(null), null);
+    assert.ok(kit.ensureKitStyles({ nodeType: 9, head: null, createElement() {} }) === null);
+    assert.ok(kit.ensureKitStyles(null) === null);
   });
 
   it("leaves no listener, observer, frame or timer behind", () => {
+    const { loadKit } = styleBundles();
     const environment = pageWithObsidianHead();
     const kit = loadKit();
     kit.ensureKitStyles(environment.doc, "charts");
@@ -431,10 +462,9 @@ describe("kit-styles: one kit stylesheet per document", () => {
   });
 });
 
-describe("kit-styles-runtime: selective layer registration and build precedence (C-04 §4.2)", () => {
-  const loadRuntime = (options = {}) => loadOrbitModule("ui/kit-styles-runtime.js", { build: BUILD, ...options });
-
+describe("kit-styles-runtime: selective layer registration and build precedence", () => {
   it("registers only the 5 eager layers by default and exposes frozen KIT_LAYER_SOURCES view", () => {
+    const { loadRuntime } = styleBundles();
     const runtime = loadRuntime();
     assert.ok(Object.isFrozen(runtime.KIT_LAYER_SOURCES));
     assert.deepEqual(Object.keys(runtime.KIT_LAYER_SOURCES), [...runtime.KIT_LAYER_ORDER]);
@@ -449,6 +479,7 @@ describe("kit-styles-runtime: selective layer registration and build precedence 
   });
 
   it("supports registerKitLayer for selective lazy layers and rejects unknown layer names", () => {
+    const { loadRuntime } = styleBundles();
     const runtime = loadRuntime();
     assert.throws(() => runtime.registerKitLayer("unknown-layer", [() => ".x{}"]), RangeError);
     const { doc } = createEnvironment();
@@ -464,6 +495,7 @@ describe("kit-styles-runtime: selective layer registration and build precedence 
   });
 
   it("never clobbers an already-injected lazy layer from an unregistered selective bundle, and honors build precedence when registered", () => {
+    const { loadKit, loadRuntime } = styleBundles();
     const { doc } = createEnvironment();
     const olderFull = loadKit({ build: "0.1.0-dev.11+2026.11.20", cssOverrides: { "charts.css": ".older-charts {}" } });
     const newerSlim = loadRuntime({ build: "0.1.0-dev.12+2026.11.21" });
@@ -479,9 +511,10 @@ describe("kit-styles-runtime: selective layer registration and build precedence 
   });
 
   it("converges equal-stamp registered selective layers regardless of load order", () => {
+    const { loadRuntime, realm } = styleBundles();
     const texts = [];
     for (const order of [[0, 1], [1, 0]]) {
-      delete globalThis[REGISTRY_KEY];
+      delete realm[REGISTRY_KEY];
       const { doc } = createEnvironment();
       const a = loadRuntime({ build: BUILD });
       const b = loadRuntime({ build: BUILD });

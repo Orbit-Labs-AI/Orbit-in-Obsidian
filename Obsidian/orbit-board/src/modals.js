@@ -63,11 +63,12 @@ function applyStatus(node, msg, tone = "warning") {
 const controlChanges = new WeakMap();
 
 function savingControl(control, previous, action, key = "value") {
-  const submitted = control[key], token = {};
+  const submitted = control[key], token = { submitted };
   const input = control.querySelector?.("input"), typed = input?.value;
   return async () => {
+    const shown = controlChanges.get(control)?.submitted ?? previous;
     controlChanges.set(control, token);
-    try { return await action(submitted); }
+    try { return await action(submitted, shown); }
     catch (error) {
       if (controlChanges.get(control) === token && same(control[key], submitted)) {
         const later = input?.value;
@@ -154,14 +155,7 @@ class BoardModal extends Modal {
   offerUndo() {
     const { plugin, draftActor, reopen } = this;
     this.reopen = null;
-    if (!reopen || this.saved || !plugin.active) return;
-    require("../../orbit-core/ui/overlay").toast(this.contentEl, {
-      owner: plugin, timeoutMs: 10000, text: t("Closed without saving your draft."),
-      action: { label: t("Undo"), onClick: () => plugin.run("Undo", () => {
-        if (!plugin.active || plugin.provider()?.getActor() !== draftActor) throw new Error("Reopen drafts with the account that wrote them.");
-        reopen();
-      }) },
-    });
+    if (reopen && !this.saved) plugin.offerDraft(this.contentEl, draftActor, reopen);
   }
   onClose() {
     if (this.disposed) return;

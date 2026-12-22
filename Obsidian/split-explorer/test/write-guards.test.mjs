@@ -85,7 +85,7 @@ test("rights lost while an Undo waits behind another change stop the whole Undo,
   await d.on(d.plugin.moveToFolder(d.items("Work/a.md", "Work/z.md"), d.item("Other")));
   const [drop] = await d.history();
   const ready = Promise.withResolvers();
-  d.plugin.moveQueue = ready.promise;
+  d.plugin.moves.moveQueue = ready.promise;
   const undo = d.plugin.undo(drop);
   await d.clock.advance(50);
   identity.state.rules = { "Work/a.md": { owners: ["ann"], editors: [] } };
@@ -108,7 +108,7 @@ test("an Undo that cannot save the rules leaves the files where they are", async
   const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { ".split-explorer": "/Work/Specs\n", "Work/Specs/s.md": "s" } });
   await d.on(d.plugin.moveToFolder(d.items("Work/Specs"), d.item("Other")));
   const [drop] = await d.history();
-  d.faults.fail("writeFile", { path: /\.split-explorer$/ });
+  d.faults.fail("writeFile", { path: /^\.split-explorer\..*\.tmp$/ });
   await d.on(d.plugin.undo(drop));
   await d.settle();
   d.faults.assertUsed();
@@ -131,7 +131,7 @@ test("a queued host link update rechecks the move when it finally calls the vaul
 test("a queued drop never moves a replacement or writes a section to it", async t => {
   const { d } = await team(t);
   const ready = Promise.withResolvers();
-  d.plugin.moveQueue = ready.promise;
+  d.plugin.moves.moveQueue = ready.promise;
   const queued = d.plugin.dropItems(d.items("Work/a.md"), "Other", { section: "agent" });
   await d.on(d.app.vault.delete(d.item("Work/a.md")));
   await d.on(d.app.vault.create("Work/a.md", "replacement"));
@@ -143,9 +143,9 @@ test("a queued drop never moves a replacement or writes a section to it", async 
 test("a rules write in the queue must still be allowed when it reaches disk", async t => {
   for (const scope of ["vault", "device"]) {
     const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }) });
-    const key = scope === "vault" ? "vaultWrite" : "settingsWrite";
     const wait = Promise.withResolvers();
-    d.plugin[key] = wait.promise;
+    if (scope === "vault") d.plugin.rules.vaultWrite = wait.promise;
+    else d.plugin.settingsWrite = wait.promise;
     const save = d.plugin.saveRulesEdit(scope, "/Other", d.plugin.rulesOf(scope));
     identity.state.actor = "bob";
     wait.resolve(true);
@@ -161,21 +161,18 @@ test("a rules save checks rights after the disk probe and again inside the adapt
   for (const phase of ["probe", "queue"]) {
     const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }), files: { [path]: initial } });
     const { adapter } = d.app.vault;
-    const { exists, process } = adapter;
+    const { exists, queue } = adapter;
     let queued = 0;
     adapter.exists = async name => {
       const found = await exists(name);
       if (name === path && phase === "probe") identity.state.loading = true;
       return found;
     };
-    adapter.process = (name, change) => {
-      if (name !== path) return process(name, change);
+    adapter.queue = work => queue(() => {
       queued++;
-      return process(name, current => {
-        identity.state.loading = true;
-        return change(current);
-      });
-    };
+      identity.state.loading = true;
+      return work();
+    });
     assert.equal(await d.on(d.plugin.saveRulesEdit("vault", "/Other", initial)), false, phase);
     assert.equal(d.text(path), initial, phase);
     assert.equal(queued, phase === "probe" ? 0 : 1, phase);

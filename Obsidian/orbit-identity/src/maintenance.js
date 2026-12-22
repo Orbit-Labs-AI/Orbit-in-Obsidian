@@ -2,7 +2,7 @@
 
 const { place, rootOf, currentLayout, temporaryPath } = require("../../orbit-collab-core/store-layout");
 const { generatedPage } = require("../../orbit-collab-core/store-pages");
-const { walk } = require("../../orbit-collab-core/store-move");
+const { walk, removeEmptyFolder } = require("../../orbit-collab-core/store-move");
 const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -79,6 +79,11 @@ async function deviceItems(plugin) {
   return items;
 }
 
+async function removableReadme(app, layout, path) {
+  const text = await app.vault.adapter.read(path).catch(() => null);
+  return generatedPage(layout, path, text) && !app.workspace?.getLeavesOfType?.("markdown")?.some(leaf => leaf.view?.file?.path === path);
+}
+
 async function sharedItems(plugin) {
   const adapter = plugin.app.vault.adapter, now = Date.now(), items = [];
   const layout = currentLayout(), root = rootOf(layout);
@@ -87,23 +92,19 @@ async function sharedItems(plugin) {
   const recent = recentDevices(plugin.devices, now);
   const olderThan = min => recent.filter(r => compareBuild(r.build, min) < 0);
   const oldDev = list => list.map(r => `${r.login} (${r.device.slice(0, 8)}, ${r.build})`);
-  const index = await listOf(adapter, place("index"));
-  const snapshots = index.files.filter(p => /\.json$/.test(p));
+  const tree = await walk(adapter, root).catch(() => null);
+  if (!tree) return [{ action: "wait", what: "unreadable", path: root, error: t("Orbit could not list all shared folders, so nothing was removed.") }];
+  const index = place("index"), devices = place("devices"), anchors = place("anchors");
+  const accounts = place("accounts") + "/", diagnostics = place("diagnostics") + "/";
+  const parent = p => p.slice(0, p.lastIndexOf("/"));
+  const entries = tree.files.filter(p => parent(p) === index);
+  const snapshots = entries.filter(p => /\.json$/.test(p));
   const oldIndex = olderThan(INDEX_MIN_BUILD);
   if (snapshots.length && oldIndex.length) items.push({ action: "wait", what: "dead-index", count: snapshots.length, devices: oldDev(oldIndex) });
-  else {
-    for (const p of snapshots) items.push({ action: "delete", what: "dead-index", path: p, shared: true });
-    const rest = index.files.filter(p => !snapshots.includes(p) && nameOf(p) !== "README.md");
-    if (!rest.length && !index.folders.length && await adapter.exists(place("index"))) {
-      items.push({ action: "delete", what: "dead-index-folder", path: place("index"), folder: true, shared: true });
-    }
-  }
+  else for (const p of snapshots) items.push({ action: "delete", what: "dead-index", path: p, shared: true });
   const files = new Map(), own = plugin.deviceId();
-  const [accounts, diagnostics, devs, anchors] = await Promise.all([
-    walkSafe(adapter, place("accounts")), walkSafe(adapter, place("diagnostics")),
-    listOf(adapter, place("devices")), listOf(adapter, place("anchors")),
-  ]);
-  for (const p of [...devs.files, ...accounts.files, ...anchors.files, ...diagnostics.files]) {
+  for (const p of tree.files) {
+    if (parent(p) !== devices && parent(p) !== anchors && !p.startsWith(accounts) && !p.startsWith(diagnostics)) continue;
     const dev = DEVICE_FILE.exec(p)?.[1];
     if (dev && dev !== own) files.set(dev, [...(files.get(dev) || []), p]);
   }
@@ -118,8 +119,8 @@ async function sharedItems(plugin) {
     if (silent) for (const p of paths) items.push({ action: "delete", what: "silent-device", path: p, device: dev.slice(0, 8), shared: true });
   }
   const readmes = [];
-  for (const p of (await walkSafe(adapter, root)).files.filter(f => nameOf(f) === "README.md" && f !== `${root}/README.md`)) {
-    if (generatedPage(layout, p, await adapter.read(p).catch(() => null))) readmes.push(p);
+  for (const p of tree.files.filter(f => nameOf(f) === "README.md" && f !== `${root}/README.md`)) {
+    if (await removableReadme(plugin.app, layout, p)) readmes.push(p);
   }
   if (readmes.length) {
     const oldReadme = olderThan(README_MIN_BUILD);
@@ -127,6 +128,10 @@ async function sharedItems(plugin) {
     else for (const p of readmes) items.push({ action: "delete", what: "store-readme", path: p, shared: true });
   }
   for (const p of plugin.lifecycle?.listDeletedRecordPaths?.() || []) items.push({ action: "delete", what: "dead-deleted-record", path: p, shared: true, kind: "deleted-record" });
+  if (tree.folders.includes(index) && !tree.folders.some(p => parent(p) === index)) {
+    const deletions = new Set(items.filter(i => i.action === "delete").map(i => i.path));
+    if (entries.every(p => deletions.has(p))) items.push({ action: "delete", what: "dead-index-folder", path: index, folder: true, shared: true });
+  }
   return items;
 }
 
@@ -156,6 +161,15 @@ async function rebuild(plugin) {
   await plugin.refresh();
 }
 
+async function removeItem(app, item) {
+  const { adapter } = app.vault, { path } = item;
+  if (item.what === "store-readme" && !await removableReadme(app, currentLayout(), path)) return false;
+  if (item.what === "dead-index-folder") return withTimeout(removeEmptyFolder(adapter, path), CLEAN_OP_MS, `Prune ${path}`);
+  const op = item.what === "install-leftover" ? adapter.rmdir(path, true) : adapter.remove(path);
+  await withTimeout(op, CLEAN_OP_MS, `Remove ${path}`);
+  return true;
+}
+
 async function clean(plugin, { dryRun = true, shared = false } = {}) {
   if (typeof dryRun !== "boolean" || typeof shared !== "boolean") throw refuse(t("maintenance.clean takes dryRun and shared (true or false)."), "INVALID_ARGUMENT");
   const actor = plugin.getActor();
@@ -179,22 +193,17 @@ async function removeItems(plugin, shared) {
     const items = await (shared ? sharedItems : deviceItems)(plugin), vault = plugin.app.vault;
     for (const item of items.filter(e => e.action === "delete")) {
       try {
-        const file = vault.getAbstractFileByPath?.(item.path);
-        const op = file ? vault.delete(file, true) : item.folder ? vault.adapter.rmdir(item.path, true) : vault.adapter.remove(item.path);
-        await withTimeout(op, CLEAN_OP_MS, `Remove ${item.path}`);
-        done.push(item);
+        if (await removeItem(plugin.app, item)) done.push(item);
       } catch (error) {
         failed.push({ ...item, error: error.message });
       }
     }
+    failed.push(...items.filter(i => i.error));
     if (shared && done.some(i => i.kind === "deleted-record")) {
       const dirs = new Set(done.filter(i => i.kind === "deleted-record" && i.path.includes("/")).map(i => i.path.slice(0, i.path.lastIndexOf("/"))));
       for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
         try {
-          const l = await listOf(vault.adapter, dir);
-          if (!l.files.length && !l.folders.length && await vault.adapter.exists(dir)) {
-            await withTimeout(vault.adapter.rmdir(dir, false), CLEAN_OP_MS, `Prune ${dir}`);
-          }
+          await withTimeout(removeEmptyFolder(vault.adapter, dir), CLEAN_OP_MS, `Prune ${dir}`);
         } catch {}
       }
       plugin.lifecycle?.reindex?.();
@@ -383,12 +392,19 @@ class MaintenanceModal extends ReportModal {
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
       const waits = state.shared.filter(i => i.action === "wait"), removals = state.shared.filter(i => i.action === "delete");
-      for (const item of waits) banner(shared, "info", t(WAITS[item.what] || WAITS["dead-index"], { count: item.count, devices: item.devices.join(", ") }));
+      for (const item of waits) {
+        if (item.error) banner(shared, "warning", item.error);
+        else banner(shared, "info", t(WAITS[item.what], { count: item.count, devices: item.devices.join(", ") }));
+      }
       if (!removals.length && !waits.length) this.empty(shared, t("Nothing to remove."));
       this.ends.push(windowed(shared, removals, (p, item) => listRow(p, describe(item), item.path), this.modalEl));
       if (removals.length) {
         button(div(shared, "orbit-ui-list-actions"), t("Remove {count} shared file(s) in one commit", { count: removals.length }),
-          () => this.run(async () => { await clean(this.plugin, { dryRun: false, shared: true }); this.show(await status(this.plugin)); }), { danger: true });
+          () => this.run(async () => {
+            const result = await clean(this.plugin, { dryRun: false, shared: true });
+            if (result.failed.length) throw new Error(result.failed[0].error);
+            this.show(await status(this.plugin));
+          }), { danger: true });
       }
     }
     const f = this.closeFooter();

@@ -181,21 +181,45 @@ function compileProtection(protection) {
   PROTECTION_CACHE.set(protection, compiled);
   return compiled;
 }
-function protectedForCompiled(prot, actor, foldedVal) {
-  if (prot.empty || !matchesProtectionSet(prot.pathsSet, foldedVal) || matchesProtectionSet(prot.staticAllowSet, foldedVal)) return false;
-  if (!actor || !prot.loginTemplates.length) return true;
+function actorAllowSet(prot, actor) {
+  if (!actor || !prot.loginTemplates.length) return EMPTY_PROTECTION.staticAllowSet;
   let actorSet = prot.actorAllowSets.get(actor);
   if (!actorSet) {
     actorSet = compileProtectionSet(prot.loginTemplates.map(e => e.replace(/\{login\}/g, actor)));
     if (prot.actorAllowSets.size >= 128) prot.actorAllowSets.clear();
     prot.actorAllowSets.set(actor, actorSet);
   }
-  return !matchesProtectionSet(actorSet, foldedVal);
+  return actorSet;
+}
+function protectedForCompiled(prot, actor, foldedVal) {
+  return !prot.empty && matchesProtectionSet(prot.pathsSet, foldedVal) && !matchesProtectionSet(prot.staticAllowSet, foldedVal)
+    && !matchesProtectionSet(actorAllowSet(prot, actor), foldedVal);
+}
+function protectionPatterns(protection, actor) {
+  const prot = compileProtection(protection);
+  const names = set => [...set.exact, ...set.folders];
+  return { paths: names(prot.pathsSet), allow: [...names(prot.staticAllowSet), ...names(actorAllowSet(prot, actor))] };
 }
 const protectedFor = (protection, actor, path) => protectedForCompiled(compileProtection(protection), actor, fold(path));
 
+const isVaultPath = p => typeof p === "string" && !/^[a-z]:\/|^\/|\/\/|(?:^|\/)\.\.?(?:\/|$)|[\\\0]/i.test(p);
+const pathOnWindows = p => p.replace(/(?<![. ])[. ]+(?=\/|$)/g, "");
+function validAccessPath(p) {
+  return isVaultPath(p) && p !== "" && pathOnWindows(p) === p && !/^[a-z]:|[\u0000-\u001f\u007f]/i.test(p);
+}
+
 function can(context, actor, action, path, { doc = null, to = null } = {}) {
+  const verdict = judge(context, actor, action, path, doc, to);
+  if (!verdict.ok) return verdict;
+  const stored = pathOnWindows(path), storedTo = to && pathOnWindows(to);
+  return stored === path && storedTo === to ? verdict : judge(context, actor, action, stored, doc, storedTo);
+}
+
+function judge(context, actor, action, path, doc, to) {
   const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
+  if (!isVaultPath(path) || (to !== null && (!to || !isVaultPath(to)))) {
+    return { ok: false, reason: "unknown", owners: admins.slice(), enforced: true };
+  }
   if (context?.loading === true) return { ok: false, reason: "loading", owners: admins.slice(), enforced: true };
   const prot = compileProtection(context?.protection);
   if (!actor || !LOGIN.test(actor)) {
@@ -254,4 +278,4 @@ function renamedKey(key, from, to) {
   return null;
 }
 
-module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, restricts, editRefusal, protectedFor, ruleKey, ruleOf, renamedKey, covers };
+module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, validAccessPath, restricts, editRefusal, protectedFor, protectionPatterns, ruleKey, ruleOf, renamedKey, covers };

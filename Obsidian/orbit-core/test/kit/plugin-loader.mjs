@@ -1,23 +1,16 @@
-import { createRequire } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import loader from "../../../orbit-testkit/loader.cjs";
 import { createObsidianStub } from "./vault-stub.mjs";
 
-const require = createRequire(import.meta.url);
-const kitDir = path.dirname(fileURLToPath(import.meta.url));
-export const OBSIDIAN_ROOT = path.resolve(kitDir, "../../..");
-const loader = require(path.join(OBSIDIAN_ROOT, "orbit-collab-core/test/load.cjs"));
+export const { OBSIDIAN_ROOT } = loader;
 
 export function createTestSandbox(obsidian = createObsidianStub(), options = {}) {
   return loader.createSandbox(obsidian, options);
 }
 
 export function loadWithObsidian(relPath, obsidian = createObsidianStub(), options = {}) {
-  const file = path.isAbsolute(relPath) ? relPath : path.join(OBSIDIAN_ROOT, relPath);
-  return loader.loadLocal(file, obsidian, options);
+  return createTestSandbox(obsidian, options).source(relPath);
 }
 
 export function createCollabRequire(obsidian = createObsidianStub()) {
-  const sandbox = createTestSandbox(obsidian);
-  return relPath => sandbox.require(path.isAbsolute(relPath) ? relPath : path.join(OBSIDIAN_ROOT, relPath));
+  return createTestSandbox(obsidian).source;
 }

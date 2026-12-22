@@ -1,7 +1,7 @@
 "use strict";
 
 const { parsePersonalTasks, stableJson } = require("../../orbit-core/collab/task-note-format");
-const { readableTaskNote, recordedTask } = require("../../orbit-core/collab/task-note-merge");
+const { readableTaskNote, writableTaskNote, recordedTask } = require("../../orbit-core/collab/task-note-merge");
 const { assertCanEdit, canEdit, configurePermissions } = require("../../orbit-core/collab/permissions");
 const { assertRelations } = require("../../orbit-collab-core/task-relations");
 
@@ -41,4 +41,4 @@ function assertRelationsKept(before, after, { actor, isAdmin, others }) {
   for (const { task, patch } of changedTasks(before, after)) assertRelations(task, { ...task.values, ...patch }, task.values, { actor, tasks });
 }
 
-module.exports = { readableTaskNote, recordedTask, refusalOf, assertRelationsKept };
+module.exports = { readableTaskNote, writableTaskNote, recordedTask, refusalOf, assertRelationsKept };
