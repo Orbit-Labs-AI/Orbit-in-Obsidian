@@ -56,7 +56,7 @@ class ListPanel {
 
   key() {
     const p = this.view.current();
-    return !p ? "" : this.kind === "published" ? `${p.id}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
+    return !p ? "" : this.kind === "published" ? `${p.id}|${p.repo}|${p.folder}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
   }
 
   stored() {

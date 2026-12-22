@@ -200,3 +200,38 @@ test("Published settles after success and failure and updates pull badges withou
   assert.equal(scans, 3);
   assert.ok(await h.settle(15) < 15);
 });
+
+const nested = {
+  schema: 1,
+  projects: {
+    demo: { name: "Demo", folder: "Projects/Demo", repo },
+    child: { name: "Child", folder: "Projects/Demo/Sub", repo: "o/s" },
+  },
+};
+
+test("Published scans only notes owned by the selected binding and follows nested binding changes", async t => {
+  const files = {
+    "Projects/Demo/Guide.md": publishedNote(),
+    "Projects/Demo/Sub/Child.md": publishedNote("o/s"),
+  };
+  const h = await createViewEnv({ tab: "published", bindings: nested, open: false, repos: { [repo]: {}, "o/s": {} }, files });
+  t.after(() => h.close());
+  const read = h.app.vault.cachedRead;
+  let childReads = 0;
+  h.app.vault.cachedRead = f => { if (f.path.endsWith("/Child.md")) childReads++; return read(f); };
+  h.view.view.project = "demo";
+  h.view.onOpen();
+  await h.settle();
+  const paths = () => h.view.published.rows.map(r => r.file.path).join(",");
+  assert.equal(paths(), "Projects/Demo/Guide.md");
+  assert.equal(childReads, 0);
+  h.plugin.applyBindings(JSON.stringify({ schema: 1, projects: { demo: nested.projects.demo } }));
+  await h.settle();
+  assert.equal(h.view.published.rows.length, 2);
+  h.plugin.applyBindings(JSON.stringify(nested));
+  await h.settle();
+  assert.equal(paths(), "Projects/Demo/Guide.md");
+  h.view.pick({ project: "child" });
+  await h.settle();
+  assert.equal(paths(), "Projects/Demo/Sub/Child.md");
+});

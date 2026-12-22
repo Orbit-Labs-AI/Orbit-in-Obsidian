@@ -18,17 +18,17 @@ const slugOf = v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 const normName = v => String(v || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
 const isForbidden = (f, list = []) => list.some(r => { const c = cleanPath(r).toLowerCase(); return c && (f.toLowerCase() === c || f.toLowerCase().startsWith(`${c}/`)); });
 
-function folderNotes(app, folder, limit = 2000) {
+function folderNotes(app, folder, limit = 2000, accept = () => true) {
   const clean = cleanPath(folder);
   if (!clean) return [];
   const { TFile, TFolder, Vault } = require("obsidian");
   const root = app?.vault?.getAbstractFileByPath?.(clean);
   if (root instanceof TFolder && typeof Vault?.recurseChildren === "function") {
     const out = [];
-    Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < limit) out.push(f); });
+    Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < limit && accept(f)) out.push(f); });
     return out;
   }
-  return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`)).slice(0, limit);
+  return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`) && accept(f)).slice(0, limit);
 }
 
 async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "", remoteRepos = [] } = {}) {

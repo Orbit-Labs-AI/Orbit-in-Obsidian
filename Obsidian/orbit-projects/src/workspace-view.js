@@ -458,6 +458,11 @@ class ProjectsView extends ItemView {
     }
     if (!reason || reason === "published" || reason === "bindings") this.publishedStale = true;
     if (reason === "lists" || reason === "items") this.updatePublishedPulls(p);
+    if (reason === "bindings" && this.published) {
+      const pub = this.published;
+      if (p?.id !== pub.project || p.repo !== pub.repo || p.folder !== pub.folder) this.published = null;
+      else pub.rows = pub.rows.filter(row => this.plugin.projectOf(row.file.path)?.id === p.id);
+    }
     if (reason === "links") this.item?.forgetLinks();
     if (reason === "connection" || reason === "identity") {
       const session = this.plugin.sessionKey?.();
@@ -643,7 +648,7 @@ class ProjectsView extends ItemView {
   }
 
   async loadPublished(project, signal) {
-    const files = folderNotes(this.app, project.folder, 5000);
+    const files = folderNotes(this.app, project.folder, 5000, f => this.plugin.projectOf(f.path)?.id === project.id);
     const rows = [];
     const seen = new Set();
     let records = new Map();
@@ -677,7 +682,7 @@ class ProjectsView extends ItemView {
     if (signal?.aborted) return;
     for (const p of [...this.publishedMemo.keys()]) if (!seen.has(p) && this.plugin.projectOf(p)?.id === project.id) this.publishedMemo.delete(p);
     rows.sort((a, b) => Number(b.changed) - Number(a.changed) || PATH_COLLATOR.compare(a.file.path, b.file.path));
-    this.published = { project: project.id, rows, at: Date.now() };
+    this.published = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
     this.updatePublishedPulls(project);
   }
 }
