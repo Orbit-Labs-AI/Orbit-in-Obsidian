@@ -28,7 +28,7 @@ npm run check
 npm test
 ```
 
-插件在 Obsidian 里的表现，只在隔离的端到端测试环境里检查：它自己启动 Obsidian，用虚构的知识库（[测试指南](Obsidian/orbit-collab-core/docs/testing.md)，英文）；绝不在共享或个人的知识库里检查。[开发约定](Obsidian/orbit-collab-core/docs/development.md)（英文）说明各台设备先后更新时怎样保持兼容、哪些规则由测试把关，以及各项上限。
+插件在 Obsidian 里的表现，只在隔离的端到端测试环境里检查：它自己启动 Obsidian，用虚构的知识库（[测试指南](Obsidian/orbit-collab-core/docs/testing.zh-CN.md)）；绝不在共享或个人的知识库里检查。[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)说明各台设备先后更新时怎样保持兼容、哪些规则由测试把关，以及各项上限。
 
 ## 语言与文档规则
 
@@ -49,9 +49,33 @@ npm test
 - 标题下面紧跟另一种语言的链接。中文页链接到其他页面的中文版；没有中文版时，在链接后注明“（英文）”。
 - 一件事只写在一处。页面只写现在成立的内容，其他页面链接过去。什么时候改了什么，写在更新日志里。
 - `docs/archive/` 存放已经不成立的文档。这些文档不翻译、不更新，其他页面也不以它们为依据。
-- 页面描述的行为、命令、默认值、要求、设置或限制有改动时，在同一次改动里更新页面（[文档维护规则](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/documentation-maintenance.md)，英文）。
+- 页面描述的行为、命令、默认值、要求、设置或限制有改动时，在同一次提交里更新页面。要更新哪一页，见[下面的表格](#改了什么就更新哪一页)。
+- 反引号只用于代码里有的内容；粗体只用于界面上显示的文字，一字不差。Orbit 的版本号只在“旧版本”标题下出现。
+- 由 Agent 撰写的指南，在标题下面用 `> [!CAUTION]` 一行写明这一点，直到有人审阅过。
+- 页面不链接到团队的知识库里，示例使用虚构的名字。
+- 在 `orbit-collab` 上，测试 `rule-docs-*.test.mjs` 检查页面有没有缺少翻译，以及链接、名称、命令和设置是否正确。
 
 作为回归测试或匹配数据的中文文本是有意保留的，必须逐字节保持不变。
+
+### 改了什么就更新哪一页
+
+| 你改动的 | 要更新的 |
+| --- | --- |
+| 成员看到的或能做的：视图、菜单、命令、设置、消息 | 对应主题的[指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#给成员)。指南里的表格列出所有命令和设置 |
+| 只有维护者做的事：团队设置、受保护的文件、插件发布、签名 | [维护者指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/zh-CN/orbit-collab/maintainers.md)，以及[团队文件](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/team-files.zh-CN.md)的契约页 |
+| 共享记录、设备之间的规则、错误代码、插件向其他插件提供的内容 | 对应主题的[契约页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#契约) |
+| 谁可以做某件事，或者撤销会收回什么 | [权限](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/rights.zh-CN.md)，以及对应主题的[契约页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#契约) |
+| Agent 发送的请求：参数、回答、拒绝的情形 | [桥接参考](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/agent-bridge-reference.md)（英文） |
+| 包、插件、启动、变更和打包怎样配合 | [架构](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/architecture.zh-CN.md) |
+| 界面组件库里的组件 | [界面组件库](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/ui-kit.zh-CN.md) |
+| 代码对 Obsidian、Electron、Git 或 GitHub 的依赖 | [平台说明](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/platform-notes.zh-CN.md) |
+| 构建、测试、上限、由测试把关的规则 | [开发规范](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-collab-core/docs/development.zh-CN.md)或[测试指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-collab-core/docs/testing.zh-CN.md) |
+| 安装程序、插件列表、运行 Orbit 的要求 | [README.zh-CN.md](README.zh-CN.md) 和指南[开始使用 Orbit in Obsidian](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/zh-CN/orbit-collab/index.md) |
+| 一个包做什么、需要什么、包含什么 | 这个包的 README |
+| 版本号、更新日志、发布检查 | [发布流程](docs/releases.zh-CN.md) |
+| 有哪些页面 | [全部文档](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md)。不再成立的页面移到 `docs/archive/`，由那里的 README 写明被什么取代 |
+
+个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
 
 ## 设计与迭代准则
 
