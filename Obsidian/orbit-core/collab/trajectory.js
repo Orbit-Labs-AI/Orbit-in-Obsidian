@@ -182,7 +182,7 @@ const kitButton = (parent, label, icon, mods = []) => {
   const size = mods.find(m => m === "small" || m === "large");
   return button(parent, { label: t(label), icon, size, variant: mods.filter(m => m !== size).join(" ") });
 };
-const doneText = to => t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") });
+const doneText = to => t("Now {state}.", { state: t(REVIEW_STATES[to]?.label || "Unknown") });
 async function performStep(app, row, to) {
   const reviews = reviewsApi(app);
   if (!reviews) throw new Error("Update and enable Orbit Identity first.");
@@ -302,6 +302,7 @@ function changeText(ch, api) {
 async function openDecisionTarget(app, id) {
   const decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api, board = app?.plugins?.plugins?.["orbit-board"];
   if (decisions?.version === 1 && typeof decisions.openDecision === "function") return void await decisions.openDecision(id);
+  if (typeof board?.api?.openDecision === "function") return void await board.api.openDecision(id);
   if (typeof board?.openDecision === "function") return void await board.openDecision(id);
   throw new Error("Enable Orbit Decisions to open this decision.");
 }

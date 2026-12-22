@@ -68,6 +68,8 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 
 ## How Orbit Sync Merges Work Without Friction
 
+**Which repository syncs?** Orbit Sync uses the vault’s own Git repository even if you opened Obsidian from a terminal set up for another one. If you cloned an empty repository, the first push creates the upstream branch. If a fetch reports a missing upstream branch, Sync checks whether this device has seen it before or the remote already has other branches or tags. In either case your changes stay here until a maintainer checks the upstream. A repository inside the vault appears under **Not synced**; sync that folder separately.
+
 ### Three-Way Word, Frontmatter, and JSON Merging
 
 Raw Git merges line-by-line, turning two harmless typo fixes in the same paragraph or two YAML tag updates into conflict markers. **Orbit Sync** replaces raw line conflicts with domain-aware three-way merging between the common Git ancestor, your local file, and incoming remote commits:
@@ -77,6 +79,10 @@ Raw Git merges line-by-line, turning two harmless typo fixes in the same paragra
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
 When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note. An old conflict never takes away newer work: when the file changed after the conflict, the choice is refused and you decide by hand.
+
+**Two names for one file.** If you and a teammate rename a file differently, each version keeps its own name and edits. The conflict card shows both names. Compare the files and decide which name to use. **Got it** closes the card without deleting either file.
+
+**Two reviewers at once.** Orbit Sync merges the generated review line for the same request without asking you to choose a version. A request for changes takes precedence over approval. Text you add to the line or the rest of the page still goes through the normal merge.
 
 ### Undo-Safe Live Editor Patching
 
@@ -91,8 +97,8 @@ When a note you currently have open receives remote updates during a background 
 - **Who may change the team settings**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit, so a member's commit of `Tools/obsidian/sync.json` never makes that member a maintainer. Once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also carry a valid SSH signature made with that maintainer's own key: each line of the file names its maintainer by GitHub login, commit e-mail address or GitHub noreply address, and a signature with another person's key does not count.
 - **Names that differ only in letter case**: Mac and Windows keep `Notes/Plan.md` and `Notes/plan.md`, or `.obsidian` and `.OBSIDIAN`, as one file. When a pulled change would add such a second spelling, **Orbit Sync** pulls nothing and stops with a message that names both paths; a maintainer removes one of them with Git, and the sync continues by itself.
 - **Pictures and other binary files**: when the repository's `.gitattributes` would change a picture, PDF or archive as if it were text, **Orbit Sync** keeps that file on your device instead of committing a damaged copy, and the sync status says so; it goes out as it is once a maintainer fixes `.gitattributes` (for example with `*.png binary`).
-- **Nothing is deleted or turned off because a check failed**: When **Orbit Sync** cannot check who changed a pulled settings or plugin file, this device keeps the version it ran before the pull, holds the file from commits and lists it in the sync status. A file the pull added stays on the device, held. Only plugins missing from the maintainers' list of enabled plugins are turned off.
-- **Safe plugin hot-reload**: When shared plugin files update on pull, **Orbit Sync** validates bundle SHA-256 hashes before reloading plugins in place, keeping your workspace current without requiring an Obsidian restart. A reload waits while you write a comment, while a popover or notice is open, or while the plugin says it has unsaved work, and a build that fails to load goes back to its previous files.
+- **Nothing is deleted or turned off because a check failed**: When **Orbit Sync** cannot check who changed a pulled settings or plugin file, this device keeps the version it ran before the pull, holds the file from commits and lists it in the sync status with the reason. That also holds after a restart, and it ends by itself: as soon as the check succeeds, or the team's plugin list names the update, the device takes the new version. A file the pull added stays on the device, held. Only plugins missing from the maintainers' list of enabled plugins are turned off.
+- **Safe plugin hot-reload**: When shared plugin files update on pull, **Orbit Sync** validates bundle SHA-256 hashes before reloading plugins in place, keeping your workspace current without requiring an Obsidian restart. A reload waits while you write a comment, while a popover or notice is open, or while the plugin says it has unsaved work, and an update that does not start goes back to the version that ran before, also after a restart, until the next update arrives or you update Obsidian. **Orbit Sync**'s own update waits beside the running version until it is loaded, so a faulty one cannot leave your device without sync.
 
 ### Signed maintainer commits
 
@@ -115,6 +121,8 @@ Each device also remembers which signers file it trusts: the first one it sees, 
 **Later changes:** a second device or a second maintainer gets a line in a commit signed by a key that is already listed (a second maintainer is also added to `sync.json`). To rotate a key, add the new line (signed with the old key), switch the device's `user.signingkey`, then remove the old line (signed with the new key); every device's pin moves along with these signed changes, and a removed key signs nothing afterwards, also on a branch made before its removal. A lost or exposed key is removed in a signed commit from another listed device. Keep two listed devices or an offline copy of a key: when no listed key is left, no change of the signers file can count by itself. Then the maintainer commits a new signers file with a new key, announces its fingerprint, every device pins it again by hand (**Trust this key** or the fingerprint), and the maintainer commits the team files again so that the new key signs them, because commits signed only by the lost key no longer count.
 
 **When signing does not work:** if Git on a maintainer device cannot sign (no key configured, key missing, agent locked), changes to the team settings and plugins stay on that device with "signing is unavailable", the sync status says what to fix, notes keep syncing, and the held change goes out signed a minute after signing works again. The same holds when Orbit Sync cannot tell whether the team requires signatures, and the status names the error. Without a team requirement, a device with `commit.gpgsign` alone holds only the signers file when signing fails.
+
+If Git’s signing settings cannot be read, protected changes stay on this device and ordinary notes still sync. If Orbit Sync cannot run the protection check itself, it waits and retries before committing.
 
 **Agents and plain Git:** the configuration in step 3 belongs to the vault, so commits that agents make with plain Git in it are signed too, as long as the key is usable from the agent's shell. An unsigned commit of team settings, plugin builds, manifests, `sync.json` or the signers file is ignored by every device; notes and records are not judged by signature. Agents read and set the device's pin with `sync.signers`.
 

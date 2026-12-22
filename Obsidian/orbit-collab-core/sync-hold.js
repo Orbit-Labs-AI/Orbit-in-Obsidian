@@ -5,6 +5,10 @@ const { requestRefusal } = require("../orbit-core/runtime/request-errors");
 
 const NOT_SYNCING = Object.freeze(["off", "unsupported"]);
 
+function syncRuns(app) {
+  try { return !NOT_SYNCING.includes(app.plugins.plugins["orbit-sync"].api.status().state); } catch { return false; }
+}
+
 async function withSyncHold(app, { reason, operationId = "", keep = false, required = false, onReleaseFailed = null } = {}, work) {
   if (typeof reason !== "string" || !reason) throw new TypeError("withSyncHold needs a reason.");
   const installed = app?.plugins?.plugins?.["orbit-sync"] || null, sync = installed?.api || null;
@@ -28,4 +32,4 @@ async function withSyncHold(app, { reason, operationId = "", keep = false, requi
   return result;
 }
 
-module.exports = { withSyncHold };
+module.exports = { syncRuns, withSyncHold };

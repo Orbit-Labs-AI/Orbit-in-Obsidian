@@ -15,11 +15,12 @@ const { rulesFor, hookScript, HOOK_MARK } = require("./protection");
 const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { fileText, readRules, RuleFile } = require("../../orbit-core/storage/rule-file");
 const trust = require("./trust");
+const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
 const { KEEP_DAYS, DAY, scrubText } = require("./engine");
 const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead, bytesForBlob, lfBytes } = require("./git");
 const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
-const { HeldFiles, UNVERIFIABLE_REASONS, OFF_LIST } = require("./held-files");
+const { HeldFiles } = require("./held-files");
 
 const READ_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("read failed");
 const SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";

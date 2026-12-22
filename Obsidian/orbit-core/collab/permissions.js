@@ -21,10 +21,14 @@ function canEdit(record, actor, { admin = true } = {}) {
 }
 function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
 function assertCanEdit(record, actor, patch = {}) {
-  if (!canEdit(record, actor)) throw record?.state === "loading" ? Object.assign(new Error(NOT_LOADED), { code: "NOT_READY" }) : new Error("You do not have permission to edit this item.");
+  if (!canEdit(record, actor)) {
+    const { requestRefusal } = require("../runtime/request-errors");
+    if (record?.state === "loading") throw requestRefusal(NOT_LOADED, "NOT_READY");
+    throw requestRefusal("You do not have permission to edit this item.", !record ? "NOT_FOUND" : Object.keys(record.conflicts || {}).length ? "CONFLICT" : "FORBIDDEN");
+  }
   const value = record.values || record;
   if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
-    throw new Error("Only the owner can change permissions.");
+    throw require("../runtime/request-errors").requestRefusal("Only the owner can change permissions.", "FORBIDDEN");
   }
 }
 module.exports = { PERMISSIONS, PRIORITIES, NOT_LOADED, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };

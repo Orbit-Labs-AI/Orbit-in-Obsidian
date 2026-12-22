@@ -104,6 +104,7 @@ function makeObsidian(extra = {}) {
   }
   class Plugin {
     constructor() { this.cleanups = []; this.commands = []; }
+    register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => clearInterval(id)); }
     registerDomEvent(el, name, fn) { el?.addEventListener?.(name, fn); this.cleanups.push(() => el?.removeEventListener?.(name, fn)); }
     registerEvent() {}
@@ -673,7 +674,6 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   const fakePlugin = {
     app: makeMemoryApp({ "Notes/doc.md": "---\n---\n" }),
     assertActive() {},
-    api: { get: (kind, id) => kind === "task" ? { id, source: { path: "Notes/doc.md" } } : null },
     access: {
       async ready() {},
       assert(action, targetPath) {
@@ -686,10 +686,6 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
       assertWrite() {},
       async createDocument() { mutationCount++; return { path: "Notes/x.md" }; },
       async updateDocument() { mutationCount++; return {}; },
-      async createTask() { mutationCount++; return {}; },
-      async toggleTask() { mutationCount++; return {}; },
-      async promote() { mutationCount++; return {}; },
-      async linkMention() { mutationCount++; return {}; },
     },
     async currentRefresh() {},
   };
@@ -697,12 +693,6 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   for (const [op, args] of [
     ["document.create", { path: "Notes/x.md", content: "hi" }],
     ["document.update", { path: "Notes/doc.md", expectedHash: "abc", patch: {} }],
-    ["task.create", { values: { path: "Notes/doc.md", title: "Do thing" } }],
-    ["task.update", { id: "t1", expectedHeads: ["h1"], patch: {} }],
-    ["task.toggle", { id: "t1", expectedHeads: ["h1"] }],
-    ["task.accept", { id: "t1", values: {} }],
-    ["task.link", { id: "t1", taskId: "t2", expectedHeads: ["h1"] }],
-    ["task.unlink", { id: "t1", taskId: "t2", expectedHeads: ["h1"] }],
   ]) {
     await assert.rejects(() => dispatchRequest(fakePlugin, { operation: op, ...args }, {}), /Access denied/);
   }
@@ -911,7 +901,7 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       assert.equal(p2.badgeEl.hidden, false);
       assert.equal(p2.badgeEl.dataset.priority, "high");
     } finally {
-      p2.onunload();
+      p2.unload();
     }
     assert.equal(app2.orbit.mode, "standalone");
     assert.equal(app2.orbit.has("identity"), false);
@@ -1595,34 +1585,26 @@ test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creatin
   await plugin.access.ready();
   await documentsReady(plugin);
 
-  const workspaceCalls = [];
-  const origWs = plugin.workspaceService;
-  const taskMap = new Map([
-    ["restricted-task", { id: "restricted-task", source: { path: "Restricted/tasks.md" }, values: { title: "Secret", note: "" }, heads: ["h1"] }],
-    ["open-task", { id: "open-task", source: { path: "Notes/open-tasks.md" }, values: { title: "Open", note: "" }, heads: ["h2"] }],
-  ]);
-  plugin.workspaceService = {
-    get: (id) => taskMap.get(id) || null,
-    async updateTask(id, patch) { workspaceCalls.push(["update", id, patch]); return { id, ...patch }; },
-    async createTask(patch, id) { workspaceCalls.push(["create", id, patch]); return { id, ...patch }; },
-    dispose() { origWs?.dispose?.(); },
-  };
-
-  const linked = await plugin.api.mutate("task", "11111111-1111-4111-8111-111111111111", { title: "Link secret", note: "Restricted/secret.md" });
-  assert.equal(linked.note, "Restricted/secret.md");
-  await assert.rejects(
-    plugin.api.mutate("task", "restricted-task", { status: "done" }),
-    /Access rules restrict|权限/i,
-  );
-  await assert.rejects(
-    plugin.api.mutate("task", "22222222-2222-4222-8222-222222222222", { title: "Subtask", parentId: "restricted-task" }),
-    /Access rules restrict|权限/i,
-  );
-  assert.equal(workspaceCalls.length, 1);
-
-  const updated = await plugin.api.mutate("task", "open-task", { status: "done" });
-  assert.equal(updated.status, "done");
-  assert.equal(workspaceCalls.length, 2);
+  const ws = plugin.workspaceService;
+  ws.scope = require(path.join(collabDir, "markdown.js")).validateScope({ version: 1, watchedFolders: ["Restricted", "Notes"], excludedFolders: [] });
+  ws.ensureStore = async () => {};
+  ws.audit = async () => "intent";
+  const memberFolder = "团队/成员与分工/alice (@alice)", tasksPath = memberFolder + "/任务与待办.md";
+  plugin.extension.ensureMemberFolders = async () => ({ memberFolder, tasksPath });
+  const process = app.vault.process;
+  app.vault.process = async (file, change) => { const value = await process(file, change); file.stat.mtime++; return value; };
+  await ws.scan();
+  const taskAt = p => ws.list().find(r => r.source.path === p);
+  const restricted = taskAt("Restricted/tasks.md"), open = taskAt("Notes/open-tasks.md");
+  assert.ok(restricted && open);
+  const linked = await plugin.api.mutate("task", newId(), { title: "Link secret", note: "Restricted/secret.md" });
+  assert.equal(linked.values.note, "Restricted/secret.md");
+  await assert.rejects(plugin.api.mutate("task", restricted.id, { status: "done" }), { code: "FORBIDDEN" });
+  const child = await plugin.api.mutate("task", newId(), { title: "Subtask", parentId: restricted.id });
+  assert.equal(child.source.path, tasksPath);
+  assert.equal(app.files.get("Restricted/tasks.md"), "---\n---\n- [ ] Task\n");
+  const updated = await plugin.api.mutate("task", open.id, { status: "done" });
+  assert.equal(updated.values.status, "done");
 });
 
 test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness and never injects Author/orbit_owner into custom agent folders", async (t) => {
@@ -1784,7 +1766,7 @@ test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor
   assert.match(pluginSrc, /registerCatalogs\(\[/);
 });
 
-test("ReviewService.request refuses uneditable approved page with reviewers-only message", async () => {
+test("ReviewService.request names the owner who can request a review of an uneditable approved page", async () => {
   const obsidian = makeObsidian();
   const overrides = makeOverrides();
   const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
@@ -1823,7 +1805,7 @@ test("ReviewService.request refuses uneditable approved page with reviewers-only
 
   await assert.rejects(
     () => service.request("知识与指南/不可编辑.md"),
-    /Only the page's reviewers|审阅人/,
+    { code: "FORBIDDEN", message: /@maint/ },
   );
   assert.equal(mutated, false);
   assert.equal(await app.vault.read(app.vault.getAbstractFileByPath("知识与指南/不可编辑.md")), closedDoc);

@@ -250,10 +250,15 @@ class GuideModal extends OrbitModal {
     this.refs = ["orbit-collab:changed", "orbit-sync:changed"].map(ev => this.app.workspace.on(ev, () => this.render()));
     this.watch(() => this.render());
   }
+  hasPendingReloads() {
+    const sync = this.app.plugins?.plugins?.["orbit-sync"];
+    if (typeof sync?.api?.hasPendingReloads === "function") return sync.api.hasPendingReloads();
+    const reloads = sync?.configSync?.reloads;
+    return reloads instanceof Map && reloads.size > 0;
+  }
   render(force = false) {
     const steps = this.service.steps(), path = this.service.path();
-    const reloads = this.app.plugins?.plugins?.["orbit-sync"]?.configSync?.reloads;
-    const waiting = reloads instanceof Map && reloads.size > 0;
+    const waiting = this.hasPendingReloads();
     const rev = JSON.stringify([path, waiting, steps.map(s => [s.id, s.done, s.text, s.label || ""])]);
     if (!force && rev === this.revision) return;
     const active = this.contentEl.ownerDocument.activeElement;
