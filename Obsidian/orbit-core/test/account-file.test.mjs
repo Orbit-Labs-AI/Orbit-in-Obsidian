@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { createAdapter } from "../../orbit-testkit/adapter.mjs";
+import { createComponentClasses } from "../../orbit-testkit/obsidian/components.mjs";
 import { createProgram } from "../../orbit-testkit/program.mjs";
 
 const device = "11111111-1111-4111-8111-111111111111";
@@ -11,9 +12,15 @@ const saved = (now, entries = {}) => JSON.stringify({ schema: 1, namespace: "not
 function deviceState(t) {
   const program = createProgram(), { disk, clock } = program;
   const { ReplicatedState } = program.source("orbit-core/storage/account-state.js");
-  const adapter = createAdapter(disk, { clock: program.time }), listeners = new Map(), changes = [], recoveries = [];
-  const app = { vault: { adapter, on(name, fn) { listeners.set(name, fn); return name; }, offref: name => listeners.delete(name) } };
-  const emit = (name, value) => listeners.get(name)?.(value);
+  const adapter = createAdapter(disk, { clock: program.time }), changes = [], recoveries = [];
+  const { Events } = createComponentClasses(clock);
+  const app = { vault: Object.assign(new Events(), { adapter }), workspace: new Events() };
+  const emit = (name, value) => app.vault.trigger(name, value);
+  const quit = () => {
+    const waits = [];
+    app.workspace.trigger("quit", { add: run => waits.push(run()) });
+    return waits;
+  };
   const now = clock.now(), errors = [], folder = { name: "state" };
   disk.outside.write(path, saved(now));
   const stores = [];
@@ -24,7 +31,7 @@ function deviceState(t) {
     return store;
   };
   t.after(async () => { for (const store of stores) await store.dispose(); program.end(); });
-  return { store: open(), open, folder, disk, clock, adapter, errors, changes, recoveries, emit, now, entries: (p = path) => JSON.parse(disk.text(p)).entries };
+  return { store: open(), open, quit, folder, disk, clock, adapter, errors, changes, recoveries, emit, now, entries: (p = path) => JSON.parse(disk.text(p)).entries };
 }
 
 const laptop = "22222222-2222-4222-8222-222222222222";
@@ -151,6 +158,43 @@ describe("busy state files", () => {
     disk.faults.fail("readFile", { path, code: "EBUSY" });
     await assert.rejects(store.load());
     await store.dispose();
+    clock.assertIdle();
+  });
+});
+
+describe("when Obsidian quits without unloading the plugins", () => {
+  it("saves the last read, archive and snooze immediately, with no wait for a clean store", async t => {
+    const { store, clock, entries, quit } = deviceState(t);
+    await store.load();
+    assert.equal(quit().length, 0);
+    store.setMany({ "r:item": 1, "ia:task": 1, "z:task": 42 });
+    await clock.advance(1400);
+    assert.equal(entries()["r:item"], undefined);
+    const waits = quit();
+    assert.equal(waits.length, 1);
+    await Promise.all(waits);
+    assert.deepEqual(["r:item", "ia:task", "z:task"].map(k => entries()[k]?.[0]), [1, 1, 42]);
+    assert.equal(quit().length, 0);
+    clock.assertIdle();
+  });
+
+  it("waits for a rename already in flight and saves new marks queued behind it", async t => {
+    const { store, disk, clock, entries, quit } = deviceState(t);
+    await store.load();
+    const hold = disk.faults.hold("rename");
+    store.set("early", true);
+    const writing = store.flush();
+    await hold.reached;
+    const first = quit();
+    store.set("late", true);
+    const next = quit();
+    await clock.settle();
+    hold.release();
+    assert.equal(first.length, 1);
+    assert.equal(next.length, 1);
+    await Promise.all([writing, ...first, ...next]);
+    assert.equal(entries().early?.[0], true);
+    assert.equal(entries().late?.[0], true);
     clock.assertIdle();
   });
 });

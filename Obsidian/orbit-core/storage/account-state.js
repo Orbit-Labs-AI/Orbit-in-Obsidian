@@ -104,11 +104,12 @@ class ReplicatedState {
       forever: foreverList, keep: [...(Array.isArray(keep) ? keep.filter(p => typeof p === "string" && p) : []), ...foreverList],
       lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, nextFold: Infinity, ownText: null, ownStat: null,
       own: new Map(), others: new Map(), merged: new Map(), generations: new Map(), loading: null, timer: null, readTimer: null,
-      queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: Promise.resolve(), dirty: false, disposed: false, refs: [],
+      queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: null, dirty: false, disposed: false, refs: [],
     });
     const other = [...LIVE].find(s => s.app === app && s.login === this.login && s.fileName === this.fileName);
     this.file = other?.file || { tail: Promise.resolve() };
     this.ownPath = "";
+    this.offQuit = require("../runtime/quit").onQuit(app, () => this.dirty ? this.flush() : this.writing);
     LIVE.add(this);
   }
   get folder() { return this.folderResolver(); }
@@ -455,7 +456,7 @@ class ReplicatedState {
       else { this.dirty = this.retrying = true; this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]); }
     });
     this.writing = queued;
-    await queued;
+    try { await queued; } finally { if (this.writing === queued) this.writing = null; }
     if (hasError) throw failed;
   }
   fail(error) { this.lastError = error instanceof Error ? error : new Error(String(error)); try { this.onError(this.lastError); } catch {} }
@@ -561,6 +562,7 @@ class ReplicatedState {
     if (this.disposed) return;
     try { if (this.dirty && !this.readOnly) await this.flush(); else await this.writing; } catch {}
     this.disposed = true;
+    this.offQuit();
     LIVE.delete(this);
     clearTimeout(this.timer);
     clearTimeout(this.readTimer);
