@@ -1223,7 +1223,7 @@ class LifecycleService {
       }
       if (!docs.length) continue;
       docs.forEach(p => gone.add(p));
-      const locked = !n.may.archive, v = exp.get(f.key), choice = locked ? "keep" : v === "keep" || v === "archive" ? v : "archive";
+      const locked = !n.may.archive, choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
       const cat = f.reason === "chain" ? "chain" : n.category;
       counts[cat] ||= { items: 0, keep: 0, archive: 0, delete: 0 };
       counts[cat].items++;

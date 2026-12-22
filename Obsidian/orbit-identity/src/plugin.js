@@ -371,6 +371,7 @@ class OrbitIdentityPlugin extends Plugin {
       references: Object.freeze({
         version: 1,
         linkState: (target, src) => this.referencesService()?.linkState(target, src) || "live",
+        ready: () => this.referencesService()?.loaded === true,
         recordState: (kind, id) => this.referencesService()?.recordState(kind, id) || null,
         impact: refAsync((s, i) => s.impact(i || {})),
         scan: refAsync(s => s.scan()),

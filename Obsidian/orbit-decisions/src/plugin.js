@@ -193,7 +193,7 @@ class OrbitDecisionsPlugin extends Plugin {
       }));
     } catch (e) { this.logger?.warn?.("decisions.change-bus-missing", { error: e?.message || "Error" }); }
     this.registerEvent(ws.on("orbit-collab:changed", d => { if (!d || typeof d !== "object" || !Object.hasOwn(d, "keys")) this.recordsChanged(null); }));
-    for (const ev of ["orbit-identity:changed", "orbit-identity:lifecycle"]) this.registerEvent(ws.on(ev, () => this.cardsChanged()));
+    for (const ev of ["orbit-identity:changed", "orbit-identity:lifecycle", "orbit-references:changed"]) this.registerEvent(ws.on(ev, () => this.cardsChanged()));
     this.registerEvent(ws.on("orbit-language:changed", () => { this.relabelCommands(); this.cardsChanged(); }));
   }
 

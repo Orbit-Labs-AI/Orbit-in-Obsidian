@@ -336,7 +336,7 @@ function builtInProviders() {
           state: r.archived ? "archived" : "active", status: v.status,
           refs: [...(pg ? [pg] : []), ...(hooks.get(r.id) || []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
           chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
-          may: { archive: ok, delete: ok }, incharge: own,
+          may: { keep: !pg, archive: ok, delete: ok }, incharge: own,
         };
       });
     }, ["moves", "flag", "unflag", "purge"]),
