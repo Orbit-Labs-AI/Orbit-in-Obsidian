@@ -929,6 +929,34 @@ test("while a pull lands, a task shows and stores the link that it was given whe
   assert.deepEqual([shown(), stored()], [[BUDGET, WORK], [BUDGET, WORK]]);
 });
 
+test("the new place of a page that a colleague moved is stored seconds after the pull, and a repair that falls into the next pull is made up for", async t => {
+  const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), history = [commitOf(1, written(PLAN, 1))], { git, moves } = movesOf(t, f, history);
+  let head = commitOf(1).sha;
+  Object.assign(git, { head: async () => head });
+  moves.onChange = () => f.fireWorkspace("orbit-moves:changed");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pass = async ms => { for (let left = ms; left > 0; left -= 100) { t.mock.timers.tick(100); await turns(6); } };
+  const pull = async (change, ms) => {
+    history.push(commitOf(history.length + 1, change));
+    const before = head, { sha: after } = history.at(-1);
+    f.fireWorkspace("orbit-sync:pulling", { before, target: after });
+    await pass(ms);
+    head = after;
+    f.fireWorkspace("orbit-sync:pulled", { before, after });
+  };
+  f.service.listen();
+  await moves.start();
+  f.drop(PLAN);
+  f.put(WORK, "Plan\n");
+  await pull(renamed(PLAN, WORK), 100);
+  await pass(2000);
+  assert.deepEqual([f.shown(), f.stored()], [[WORK], [PLAN]]);
+  await pull(written(BUDGET, 3), 1000);
+  assert.deepEqual(f.stored(), [PLAN], "nothing is stored while files land");
+  await pass(3000);
+  assert.deepEqual(f.stored(), [WORK]);
+});
+
 test("a task follows the link in its note that Obsidian rewrote when the page moved, when Git has never seen the page", async t => {
   for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written(BUDGET, 1))]]]) {
     const f = await linkedTask(t, { "Notes/Plan.md": "Plan\n" }, "Notes/Plan.md");
