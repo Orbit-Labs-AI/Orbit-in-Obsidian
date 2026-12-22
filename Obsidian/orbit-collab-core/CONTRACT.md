@@ -1718,7 +1718,7 @@ For other plugins on this device, `api.gitBinary()` returns the configured Git p
 | --- | --- |
 | `sync.status` | `status()`, with `conflicts` as the full summary list and `config` reduced to `{state, message}` |
 | `sync.pause` | Optional `minutes` (default 60, 0 = until resumed, at most 10,080); returns after a running cycle stopped, also one of another Obsidian on the same folder (0.1.0-dev.23), so the caller then has the repository to itself |
-| `sync.resume` | Ends the member's pause; a cycle runs only while Orbit Sync syncs this device and no work of Orbit [holds](#holds) it |
+| `sync.resume` | Ends the member's pause. Where there is none, it ends the wait for an operation of Orbit that stopped half way, and what is there now is shared. A cycle runs only while Orbit Sync syncs this device and no work of Orbit [holds](#holds) it |
 | `sync.now` | Runs a cycle now |
 | `sync.cleanup` | 0.1.0-dev.5. Optional `dryRun` (default `true`; only `false` removes). Returns `{dryRun, count, bytes, items: [{kind, path, bytes, error?}]}`. Kinds: `kept` (folders under `.git/orbit-sync/kept/` older than 30 days, and empty ones), `moves` (the start of `private-moves.jsonl` beyond 1 MiB), `index` (merge indexes older than 10 minutes), `lock` (stale lock files), `legacy` (`held-deletes.json`), `hook` (the managed pre-commit hook where the rules no longer ask for one), `copy` (conflict copies under the configuration folder older than 30 days) and `base` (stored settings of plugins that left `sync.json`) |
 | `sync.deletions` | 0.1.0-dev.5. `action`: `"confirm"` or `"restore"`, for the mass deletions that wait; returns the status; from 0.1.0-dev.12 refused while Orbit Sync is off or Obsidian Git has the device |

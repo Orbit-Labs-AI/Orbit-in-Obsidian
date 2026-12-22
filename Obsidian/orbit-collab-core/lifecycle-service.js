@@ -932,16 +932,21 @@ class LifecycleService {
       this.lRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.lC.clear(); this.tIdx = null; this.announce(); this.sched(); });
       this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (leftBehind(info?.holds).length) this.lookSoon(); });
     }
-    await this.ensureLoaded();
-    await this.reconcile();
-    await this.settleHolds();
+    await this.goOn(() => this.ensureLoaded());
     this.monitor()?.start();
   }
   sched(d = 2000) {
     if (this.disposed) return;
     clearTimeout(this.tm);
     this.lookAt = Date.now() + d;
-    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).then(() => this.settleHolds()).catch(() => {}); }, d);
+    this.tm = setTimeout(() => { this.tm = null; void this.goOn(() => this.load()).catch(() => {}); }, d);
+  }
+  async goOn(read) {
+    try { await read(); await this.reconcile(); await this.settleHolds(); } finally { this.lookLater(); }
+  }
+  lookLater() {
+    this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
+    if (!this.tm && (!this.hasSynced || this.leftHolds().length)) this.sched(RESUME_RETRY_MS);
   }
   lookSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
@@ -1084,18 +1089,15 @@ class LifecycleService {
   async withSync(work, { operationId, isOver = () => this.isOver(operationId) }) {
     try { return await withSyncHold(this.app, { reason: HOLD_REASON, operation: { id: operationId, isOver } }, work); }
     catch (e) {
-      if (!this.tm) this.sched(RESUME_RETRY_MS);
       if (e?.syncWaits && !(e instanceof Halted)) e.message = t("Orbit could not finish this yet and tries again by itself: {error}", { error: e.message });
       throw e;
-    }
+    } finally { if (!this.tm) this.sched(RESUME_RETRY_MS); }
   }
   syncStatus() { return safe(() => this.app.plugins.plugins["orbit-sync"].api.status(), null) || {}; }
   leftHolds() { return leftBehind(this.syncStatus().holds); }
   async settleHolds() {
-    if (this.disposed) return;
-    if (!this.applying && this.actor()) for (const { operationId: id } of this.leftHolds()) await settleHold(this.app, { id, isOver: () => this.isOver(id) }).catch(() => {});
-    this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
-    if (!this.tm && (!this.hasSynced || this.leftHolds().length)) this.sched(RESUME_RETRY_MS);
+    if (this.disposed || this.applying || !this.actor()) return;
+    for (const { operationId: id } of this.leftHolds()) await settleHold(this.app, { id, isOver: () => this.isOver(id) }).catch(() => {});
   }
 
   async retry(id) {

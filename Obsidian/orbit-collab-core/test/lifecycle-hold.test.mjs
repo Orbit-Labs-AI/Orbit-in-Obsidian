@@ -188,11 +188,50 @@ test("a record that cannot be read when Orbit starts is no proof that its deleti
   bob.stop();
 });
 
-for (const [told, waitsForLock] of [[true, false], [false, false], [false, true]]) test(`a hold whose deletion is over ends also when Orbit Sync notices it only after Orbit has started, ${told ? "at once when it says so" : waitsForLock ? "and when it first waits a minute for the lock of the vault that a crash left" : "and within a minute when nobody hears of it"}`, async t => {
-  const { lab, clock, bob, service } = await vault(t, {}), release = bob.engine.pauses.end;
+test("a record that cannot be read while Orbit runs keeps sync waiting too, and Orbit looks again every minute until it knows", async t => {
+  const { lab, clock, bob, service, records } = await vault(t);
+  bob.start();
+  await clock.until(service.start());
+  await clock.advance(1.5 * MINUTE);
+  assert.equal(bob.status().state, "synced");
+  bob.faults.fail("rename", { path: /log\/lifecycle\/.*\.json\.tmp$/, code: "EBUSY", nth: 2 });
+  bob.faults.after("rename", { path: /log\/lifecycle\/.*\.json\.tmp$/ }, () => bob.faults.fail(/^(?:readFile|readdir|stat|access)$/, { path: /^Collaboration\/log\/lifecycle\/\d/, code: "EBUSY", times: 14 }));
+  await clock.until(assert.rejects(service.apply({ action: "delete", paths: TWO }), /Sync stays paused/));
+  await clock.advance(1.5 * MINUTE);
+  assert.deepEqual([bob.status().state, teamSees(lab)], ["paused", ["one\n", "other\n"]]);
+  await clock.advance(15 * MINUTE);
+  bob.faults.assertUsed();
+  assert.equal(bob.status().state, "synced");
+  receivedInOneCommit(lab, records()[0]);
+  bob.stop();
+});
+
+test("a look that fails does not cancel the next one, so an operation that is over never holds sync for good", async t => {
+  const { lab, clock, bob, service, records } = await vault(t);
   bob.engine.pauses.end = async () => {};
   await clock.until(service.apply({ action: "delete", paths: TWO }));
-  bob.engine.pauses.end = release;
+  service.dispose();
+  bob.restart();
+  bob.start();
+  await clock.advance(1000);
+  assert.equal(bob.status().state, "paused");
+  const again = lifecycleOf(bob, syncOf(bob)), { recognize } = again;
+  t.after(() => again.dispose());
+  let failures = 0;
+  again.recognize = async () => { if (failures < 3) { failures += 1; throw new Error("The disk is busy"); } return recognize.call(again); };
+  await clock.until(assert.rejects(again.start(), /The disk is busy/));
+  await clock.advance(1.5 * MINUTE);
+  assert.deepEqual([failures, bob.status().state], [2, "paused"]);
+  await clock.advance(3 * MINUTE);
+  assert.deepEqual([failures, bob.status().state], [3, "synced"]);
+  receivedInOneCommit(lab, records()[0]);
+  bob.stop();
+});
+
+for (const [told, waitsForLock] of [[true, false], [false, false], [false, true]]) test(`a hold whose deletion is over ends also when Orbit Sync notices it only after Orbit has started, ${told ? "at once when it says so" : waitsForLock ? "and when it first waits a minute for the lock of the vault that a crash left" : "and within a minute when nobody hears of it"}`, async t => {
+  const { lab, clock, bob, service } = await vault(t);
+  bob.engine.pauses.end = async () => {};
+  await clock.until(service.apply({ action: "delete", paths: TWO }));
   service.dispose();
   bob.restart();
   const listeners = new Map(), again = lifecycleOf(bob, syncOf(bob), { listeners });

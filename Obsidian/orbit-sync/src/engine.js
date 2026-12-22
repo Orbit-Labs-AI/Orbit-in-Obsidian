@@ -627,7 +627,7 @@ class SyncEngine {
     await show();
     return {
       release: () => (ending ||= this.pauses.release(token).then(() => this.carryOn())),
-      leave: () => { this.pauses.leave(token); void show(); },
+      leave: () => { this.pauses.leave(token); return show(); },
     };
   }
   async releaseHold(operationId) {
