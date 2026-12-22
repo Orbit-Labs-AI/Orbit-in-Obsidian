@@ -36,7 +36,8 @@ const FULL_TYPE = "application/vnd.github.full+json";
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
-const unanswered = (e, background) => background && ["offline", "rate", "not-connected"].includes(errCode(e));
+const unanswered = e => ["offline", "rate", "not-connected"].includes(errCode(e));
+const quietMiss = (e, background) => background && unanswered(e);
 const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".");
 const posInt = k => {
   const n = Number(k);
@@ -375,7 +376,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   };
 }
 
-function createRateTracker({ now = () => Date.now(), retryDelay } = {}) {
+function createRateTracker({ now = () => Date.now(), retryDelay, retryPending } = {}) {
   const mk = n => ({ limit: n, remaining: n, resetAt: 0 });
   const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
   const sec = new Map();
@@ -439,7 +440,8 @@ function createRateTracker({ now = () => Date.now(), retryDelay } = {}) {
     blockedUntil,
     refusal(r = "core", { background = false, group = "default" } = {}) {
       const at = now();
-      if (background && askAgainAt > at) return "offline";
+      if (askAgainAt && !retryPending(askAgainAt, at)) askAgainAt = 0;
+      if (background && askAgainAt) return "offline";
       if (blockedUntil(r, group) > at) return "rate";
       const b = bOf(r);
       if (b.resetAt > 0 && b.resetAt <= at) b.remaining = b.limit;
@@ -490,7 +492,7 @@ const sessionChanged = () => Object.assign(new Error(t("The GitHub connection ch
 const emptyList = () => ({ items: null, fetchedAt: 0, complete: false, loading: false, error: null });
 const emptyDetail = () => ({
   entity: null, body: null, timeline: null, checks: null, files: null, at: 0,
-  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [],
+  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [], stale: [],
   sections: { item: "idle", comments: "idle", reviews: "idle", checks: "idle", files: "idle" },
 });
 
@@ -511,7 +513,8 @@ function afterDispose(name) {
     case "loadDetail": return Promise.resolve(emptyDetail());
     case "loadFiles": return Promise.resolve([]);
     case "pullStates": return Promise.resolve(new Map());
-    case "fetchCard": case "client": case "loadExtras": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
+    case "loadExtras": return Promise.resolve("unavailable");
+    case "fetchCard": case "client": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
     default: return Promise.reject(sessionChanged());
   }
 }
@@ -616,7 +619,7 @@ function postBox(app, account, item) {
 }
 
 function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady, onCacheError }) {
-  const { GitHubError, retryDelay, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
+  const { GitHubError, retryDelay, retryPending, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
   const db = createProjectsStore({
     app, pluginDir, now, storageReady,
     onError(code) {
@@ -624,7 +627,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (valid()) onCacheError?.();
     },
   });
-  const tracker = createRateTracker({ now, retryDelay });
+  const tracker = createRateTracker({ now, retryDelay, retryPending });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
   const pendingEvents = new Map();
@@ -717,12 +720,23 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!state.connected || state.actor !== cur.actor || state.source !== cur.source || state.base !== cur.apiBase
       || (cur.expectedActor || cur.actor) && state.login.toLowerCase() !== (cur.expectedActor || cur.actor).toLowerCase()) {
       gate("core", { background, group });
-      const login = await connection.restore({ ...cur, request: req, allowLoopbackHttp: allow, force });
+      let replied = false;
+      const checkLogin = req && (async request => {
+        const response = await req(request);
+        if (response?.status) {
+          replied = true;
+          tracker.noteHeaders(response.headers);
+        }
+        return response;
+      });
+      const retry = force || (!background && connection.problem?.()?.transient);
+      const login = await connection.restore({ ...cur, request: checkLogin, allowLoopbackHttp: allow, force: retry });
       assertCurrent();
       if (!login) {
         const problem = connection.problem?.();
-        if (problem?.code === "offline") tracker.noteOffline(problem.until);
         if (problem?.code === "rate") tracker.noteRateError({ reset: problem.until });
+        if (problem?.code === "offline") tracker.noteOffline(problem.until);
+        else if (replied) answered();
         if (problem?.transient) emit("status");
         return null;
       }
@@ -840,14 +854,14 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, force = false, onChunk = null } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
     const lk = listKey(repo, kind, state);
     return dedupe(running, `L:${lk}`, async current => {
       try {
-        const gh = await readyClient(repo, { background, group: `list:${repo}` });
+        const gh = await readyClient(repo, { background, force, group: `list:${repo}` });
         if (!current()) return list({ repo, kind, state });
         const stored = queryOf(repo, kind, state);
         const previous = new Map();
@@ -893,7 +907,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         return list({ repo, kind, state });
       } catch (e) {
         if (!current()) return list({ repo, kind, state });
-        if (!unanswered(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
+        if (!quietMiss(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
           listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
@@ -1048,19 +1062,18 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const map = sectionStates.get(key) || {};
     const mBusy = running.has(`D:${key}|main`);
     const fBusy = running.has(`D:${key}|files:${revision}`);
-    const sections = {};
-    for (const [n, field, busy] of [
-      ["item", "body", mBusy],
-      ["comments", "comments", mBusy],
-      ["reviews", "reviews", mBusy],
-      ["checks", "checks", mBusy],
-      ["files", "files", fBusy],
+    const sections = {}, stale = [];
+    for (const [n, value, busy] of [
+      ["item", s?.body, mBusy],
+      ["comments", s?.comments, mBusy],
+      ["reviews", s?.reviews, mBusy],
+      ["checks", checks, mBusy],
+      ["files", files, fBusy],
     ]) {
       const state = map[n] === "loading" && !busy ? "" : map[n];
-      sections[n] = state && state !== "ready" ? state : s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle";
+      sections[n] = state && state !== "ready" ? state : value != null ? "ready" : busy ? "loading" : "idle";
+      if (state === "error" && value != null) stale.push(n);
     }
-    if (!files && sections.files === "ready") sections.files = fBusy ? "loading" : "idle";
-    if (!checks && sections.checks === "ready") sections.checks = mBusy ? "loading" : "idle";
     return {
       entity,
       ...comb,
@@ -1070,6 +1083,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       commits: extras?.commits || null,
       extras,
       sections,
+      stale,
       truncated: s?.truncated || [],
       failed: failedFor(key),
     };
@@ -1098,19 +1112,27 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
       if (!current()) return [];
-      if (!unanswered(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
+      if (!quietMiss(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
     }
   }
 
-  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
+  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, force = false, onSection = null } = {}) {
     checkItem(repo, number);
     syncAccount();
     const key = itemKey(repo, number);
     return dedupe(running, `D:${key}|main`, async current => {
       const group = `detail:${repo}`;
-      const gh = await readyClient(repo, { background, group });
+      const failed = (e, ...sections) => {
+        if (!current()) return;
+        if (!quietMiss(e, background)) for (const name of sections) setSec(key, name, "error");
+        emit("detail", key);
+      };
+      const gh = await readyClient(repo, { background, force, group }).catch(e => {
+        failed(e, "item", "comments");
+        throw e;
+      });
       if (!current()) return detail({ repo, number });
       if (background) gate("core", { background, group });
       const known = entityOf(repo, number);
@@ -1120,10 +1142,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         setSec(key, n, "ready");
         emit("detail", key);
         onSection?.(n);
-      };
-      const failed = (n, e) => {
-        if (!unanswered(e, background)) setSec(key, n, "error");
-        emit("detail", key);
       };
 
       const loadItem = async () => {
@@ -1192,7 +1210,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
               db.patchEntity(repo, number, row => ({ ...row, checks: null }));
               emit("items", key);
             }
-            failed("checks", e);
+            failed(e, "checks");
           }
           throw e;
         }
@@ -1213,7 +1231,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
         await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
       }
-      if (outcomes[0].status === "rejected") { failed("item", outcomes[0].reason); throw outcomes[0].reason; }
+      if (outcomes[0].status === "rejected") { failed(outcomes[0].reason, "item"); throw outcomes[0].reason; }
       return detail({ repo, number });
     });
   }
@@ -1251,25 +1269,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
 
   async function loadExtras({ repo, number } = {}, { background = false } = {}) {
     checkItem(repo, number);
-    if (graphqlState === "unavailable") return null;
+    if (graphqlState === "unavailable") return "unavailable";
     syncAccount();
     const revision = revisionKey(entityOf(repo, number));
     try {
-      const gh = await client({ background, group: `extras:${repo}` });
-      if (typeof gh?.graphql !== "function") return null;
+      const gh = await readyClient(null, { background, group: `extras:${repo}` });
+      if (typeof gh.graphql !== "function") return "unavailable";
       const q = entities.pullThreadsQuery(repo, number);
       const parsed = entities.parsePullExtras((await gh.graphql(q.query, q.variables)).data);
-      if (parsed) {
-        const current = entityOf(repo, number);
-        if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
-          || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return null;
-        const k = itemKey(repo, number);
-        remember(detailExtras, k, { ...parsed, revision }, 300);
-        emit("detail", k);
-      }
-      return parsed;
-    } catch {
-      return null;
+      if (!parsed) return "unavailable";
+      const current = entityOf(repo, number);
+      if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
+        || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return "unavailable";
+      const k = itemKey(repo, number);
+      remember(detailExtras, k, { ...parsed, revision }, 300);
+      emit("detail", k);
+      return "ready";
+    } catch (e) {
+      return unanswered(e) ? "retry" : "unavailable";
     }
   }
 

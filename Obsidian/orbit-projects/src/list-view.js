@@ -181,8 +181,7 @@ class ListPanel {
     }
     const q = this.query();
     return this.load.request(async ({ progress }) => {
-      if (force) await data.client({ force: true });
-      const shown = await data.loadList(q, { background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
+      const shown = await data.loadList(q, { background: quiet, force, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
       if (q.kind === "pulls") {
         const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
         if (nums.length) {

@@ -342,6 +342,25 @@ test("background revalidation stops below the rate-limit reserve, a member's own
   await data.dispose();
 });
 
+for (const phase of ["login", "list"]) test("setting the clock back during a failed " + phase + " does not extend the background wait", async t => {
+  const clock = createClock();
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(1) } }, now: clock.now });
+  t.after(() => data.dispose());
+  if (phase === "list") await data.loadList(PULLS);
+  fake.state.offline = true;
+  for (let i = 0; i < 2; i++) await assert.rejects(data.loadList(PULLS), { code: "offline" });
+  fake.state.offline = false;
+  fake.reset();
+  const check = () => data.loadList(PULLS, { background: true });
+  await assert.rejects(check(), { code: "offline" });
+  assert.equal(fake.log.length, 0);
+  clock.shiftWallClock(-60 * 60_000);
+  clock.advanceSync(60_000);
+  assert.equal((await check()).items.length, 1);
+  assert.equal(apiCalls(fake).length, 1);
+  assert.equal(data.status().offline, false);
+});
+
 test("while GitHub cannot be reached, background revalidation sends nothing at first; the window's online event ends the wait at once", async () => {
   const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } } });
   await data.loadList(PULLS);
