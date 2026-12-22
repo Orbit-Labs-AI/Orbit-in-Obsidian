@@ -200,6 +200,25 @@ for (const choice of ["theirs", "both"]) {
   });
 }
 
+test("settling one passage never makes another choice replace what somebody wrote there since the conflict", async () => {
+  const c = passages("# Plan\n\n", ["We meet on Monday.\n", "We meet on Friday.\n"], "\n", ["Anna brings the budget.\n", "Bob brings the budget.\n"], "\nEnd.\n");
+  c.put(c.text().replace("Anna brings the budget.", "Nobody brings a budget."));
+  await c.store.load();
+  await c.store.resolve(ID1, "theirs");
+  await assert.rejects(c.store.resolve(ID2, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(c.text(), "# Plan\n\nWe meet on Friday.\n\nNobody brings a budget.\n\nEnd.\n");
+});
+
+test("of two conflicts about one passage, the second does not replace what was chosen for the first", async () => {
+  const at = { from: 8, to: 16, quote: "Monday.\n", prefix: "# Plan\n\n", suffix: "\nEnd.\n", ours: "Monday.\n" };
+  const files = new Map([["notes/plan.md", "# Plan\n\nMonday.\n\nEnd.\n"], [recordFile(ID1), json(record(ID1, { ...at, theirs: "Tuesday.\n" }))], [recordFile(ID2), json(record(ID2, { ...at, theirs: "Friday.\n" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  await store.resolve(ID1, "theirs");
+  await assert.rejects(store.resolve(ID2, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(files.get("notes/plan.md"), "# Plan\n\nTuesday.\n\nEnd.\n");
+});
+
 test("a rewritten last line is not replaced in a new section or at the end of a longer line", async () => {
   for (const changed of ["# Plan\n\nTuesday.\n\n## Minutes\n\nMonday.\n", "# Minutes\n\nNot on Monday.\n"]) {
     const c = passages("# Plan\n\n", ["Monday.\n", "Friday.\n"]);
