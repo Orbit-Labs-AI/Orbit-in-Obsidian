@@ -144,12 +144,29 @@ class LineAlignment {
     }
   }
 
+  pairAlike({ at }, lists, maps, on) {
+    const { near } = this, far = 1 - near, taken = maps.map(to => new Set(to)), paired = maps.map(to => [...to]);
+    const clear = (s, i, n) => this.isEdit(at[0] + i, s + 1, at[s + 1] + n);
+    for (const [j, k] of on.entries()) {
+      if (k < 0 || blank(lists[near + 1][j]) || lists[near + 1][j] !== lists[far + 1][k] || taken[near].has(j) || taken[far].has(k)) continue;
+      const ends = [[near, j], [far, k]].map(([s, n]) => [paired[s].findLastIndex(m => m >= 0 && m < n) + 1, paired[s].findIndex(m => m > n)]);
+      const first = Math.max(...ends.map(([low]) => low)), end = Math.min(...ends.map(([, high]) => (high < 0 ? lists[0].length : high)));
+      if (first >= end) continue;
+      let i = first;
+      while (i < end && !(clear(near, i, j) && clear(far, i, k))) i++;
+      if (i === end) return maps;
+      paired[near][i] = j;
+      paired[far][i] = k;
+    }
+    return paired;
+  }
+
   hunk(piece) {
     const { at, end } = piece, { near } = this, far = 1 - near;
     const inside = (to, from, s) => to.slice(at[from], end[from]).map(j => (j < at[s] || j >= end[s] ? -1 : j - at[s]));
     const lists = this.lists.map((list, s) => list.slice(at[s], end[s])), start = this.maps.map((to, s) => inside(to, 0, s + 1)), on = inside(this.on, near + 1, far + 1);
     if (this.repeated.size && repeatedLines(lists).size) return null;
-    const maps = start.map(to => to.map((j, i) => (wordy(lists[0][i]) || kindOf(lists[0][i]) === "rule" ? j : -1)));
+    const maps = this.pairAlike(piece, lists, start.map(to => to.map((j, i) => (wordy(lists[0][i]) || kindOf(lists[0][i]) === "rule" ? j : -1))), on);
     this.pairEdited(piece, near + 1, maps[near], new Set());
     maps[near].forEach((j, i) => { if (j >= 0 && on[j] >= 0 && maps[far][i] < 0 && !crosses(maps[far], i, on[j])) maps[far][i] = on[j]; });
     this.pairEdited(piece, far + 1, maps[far], new Set(on));
@@ -199,6 +216,8 @@ function joinAdditions(lists, maps, near, on) {
   const order = [near, 1 - near], texts = order.map(s => lists[s + 1]), tos = order.map(s => maps[s]), pairs = sharedAdditions(texts, tos, on);
   const between = (to, n, counts) => [to.findLastIndex((j, i) => j >= 0 && j < n && counts(i)) + 1, to.findIndex((j, i) => j > n && counts(i))].map(p => (p < 0 ? to.length : p));
   const shared = [0, 1].map(s => new Set(pairs.map(pair => pair[s]))), added = [];
+  const gapOf = (s, [from, end]) => [from ? tos[s][from - 1] + 1 : 0, tos[s][end] ?? texts[s].length];
+  const rivals = (s, low, high) => texts[s].slice(low, high).some((line, n) => !blank(line) && !shared[s].has(low + n));
   const sharedRevision = (pair, from, end) => {
     if (!pair.every((n, s) => n === (from ? tos[s][from - 1] + 1 : 0))) return false;
     const old = lists[0].slice(from, end);
@@ -218,14 +237,19 @@ function joinAdditions(lists, maps, near, on) {
         added.push({ at: b, pair });
         continue;
       }
+      const gaps = spans.map((span, s) => gapOf(s, span));
+      if (pair.some((n, s) => rivals(s, gaps[s][0], n))) {
+        if (pair.some((n, s) => rivals(s, n + 1, gaps[s][1]))) return null;
+        added.push({ at: Math.min(b, d), pair });
+        continue;
+      }
     } else if (replacing.some(Boolean)) {
-      const s = replacing.indexOf(true), [from, end] = spans[s], [a, b] = spans[1 - s];
-      const low = from ? tos[s][from - 1] + 1 : 0, high = tos[s][end] ?? texts[s].length;
+      const s = replacing.indexOf(true), [from, end] = spans[s], [a, b] = spans[1 - s], [low, high] = gapOf(s, spans[s]);
       const width = end - from, start = a === end ? low : high - width;
       const beside = a === b && (a === end ? start + width <= pair[s] : a === from && pair[s] < start)
         && lists[0].slice(from, end).every((line, i) => texts[1 - s][tos[1 - s][from + i]] === line
           && !shared[s].has(start + i) && carries(line, texts[s][start + i]));
-      if (!beside) for (let n = low; n < high; n++) if (!blank(texts[s][n]) && !shared[s].has(n)) return null;
+      if (!beside && rivals(s, low, high)) return null;
     }
     for (const counts of [() => true, i => !blank(lists[0][i])]) {
       const [[a, b], [c, d]] = pair.map((n, s) => between(tos[s], n, counts)), at = Math.max(a, c, last?.at ?? 0);

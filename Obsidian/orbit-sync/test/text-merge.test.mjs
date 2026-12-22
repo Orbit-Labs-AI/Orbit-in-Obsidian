@@ -254,6 +254,28 @@ test("a shared addition does not hide a deletion against a rewrite or a competin
   }
 });
 
+test("beside a line that both sides changed alike, two versions of one line never both stay without a question", () => {
+  const old = "- 找供应商要报价", mine = "- 找供应商要最低报价", other = "- 找两家供应商要报价", unlike = ["- 客户取消了订单", "- 会议改到周三"];
+  for (const place of [list => list, list => list.toReversed()]) {
+    const note = (...lines) => place(lines.filter(Boolean)), reworded = ["- 和法务签好合同", "- 和法务签好采购合同"], replaced = ["- 场地待定", "- 周五全天验收"];
+    for (const [before, after] of [reworded, replaced]) {
+      for (const [first, second] of [unlike, [mine, null], ...(after === replaced[1] ? [[mine, other]] : [])]) {
+        for (const [left, right] of [[first, second], [second, first]]) {
+          const record = asks(note(old, before), note(left, after), note(right, after));
+          assert.ok(!right || record.theirs.includes(right));
+        }
+      }
+    }
+    clean(note(old, reworded[0]), note(mine, reworded[1]), note(other, reworded[1]), note("- 找两家供应商要最低报价", reworded[1]));
+  }
+});
+
+test("a task that one member rewords and the other ticks stays one task where both tick the task beside it", () => {
+  const list = (...items) => items.map(([done, words]) => `- [${done ? "x" : " "}] ${words}`), [first, next, last] = ["写出方案的初稿", "找供应商要报价", "和法务签好合同"], reworded = "找供应商要最低报价";
+  clean(list([0, first], [0, next], [0, last]), list([0, first], [0, reworded], [1, last]), list([0, first], [1, next], [1, last]), list([0, first], [1, reworded], [1, last]));
+  clean(list([0, first], [0, next], [0, last]), list([1, first], [0, reworded], [0, last]), list([1, first], [1, next], [0, last]), list([1, first], [1, reworded], [0, last]));
+});
+
 test("a shared paragraph takes its blank lines with it on a retry after a deletion", () => {
   const base = ["正文", ""], theirs = ["报价", "合同", "", ...base], once = ["报价", "合同", "", ""];
   clean(base, [""], theirs, once);
