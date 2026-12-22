@@ -847,6 +847,7 @@ test("with Orbit in Obsidian Team's suite attached, a rename right after a sync 
   const tree = vaultTree(["Specs/", "Specs/doc.md"]);
   const fixture = sidebarFixture({ tree });
   const plugin = new SplitExplorerPlugin(fixture.app, { id: "orbit-split-explorer", version: "test" });
+  plugin.suite.configReady = true;
   plugin.settings = plugin.sanitize({ layout: "panes", rules: ["/OldSpecs"], history: false });
   plugin.savedSettings = plugin.sanitize(plugin.settings);
   plugin.classifier = { forget() {}, setRules() {}, invalidate() {}, isDisplayable: () => true };

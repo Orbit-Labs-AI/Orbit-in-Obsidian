@@ -49,9 +49,22 @@ function voteTeam(t, { start = "2026-12-01T08:00:00.000Z", format = 1, tieBreake
   return { device, sync, pass, copyFiles, devices };
 }
 
+const GONE = "Notes/Gone.md";
+function deletePageOf(screen, ...ids) {
+  screen.host.api.documentLifecycle = { version: 1, status: file => ({ state: file === GONE ? "deleted" : "unknown", path: file, at: Date.now(), by: "bob", commit: "c1" }), history: () => [], deletedPaths: () => [GONE] };
+  screen.app.plugins.plugins["orbit-decisions"] = { api: { version: 1, documentBound: key => (ids.includes(key) ? { path: GONE, at: Date.now(), by: "bob", commit: "c1" } : null) } };
+}
+
+async function holdWrites(screen) {
+  let release;
+  screen.plugin.enqueue(() => new Promise(done => { release = done; }));
+  await screen.host.settle();
+  return release;
+}
+
 async function refusalOf(run) {
   try { await run(); } catch (error) { return error.detail || error.code || error.message; }
   return "accepted";
 }
 
-module.exports = { voteTeam, refusalOf, MINUTE, HOUR, DAY };
+module.exports = { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE, HOUR, DAY };

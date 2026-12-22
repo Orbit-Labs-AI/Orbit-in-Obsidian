@@ -11,7 +11,7 @@ const gitHist = () => (_gitHist ||= require("./git-history"));
 const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
-  reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester,
+  reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, replay,
   waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
@@ -29,6 +29,8 @@ const propsRefusal = (path, refused) => new Error(
 );
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
+const CHOICES = Object.freeze({ approved: "approve", "changes-requested": "revise" });
+const newestValue = list => list.reduce((a, b) => ((cmpTime(b.at, a.at) || (b.event > a.event ? 1 : -1)) > 0 ? b : a)).value;
 
 class ReviewService {
   constructor(plugin) {
@@ -311,10 +313,7 @@ class ReviewService {
   async decisionFor(info, { propose = false } = {}) {
     await this.thawDecision(info.decisionId);
     const api = this.plugin.api, actor = this.plugin.getActor(), existing = info.decisionId ? api.get("decision", info.decisionId) : null;
-    if (existing && !existing.archived) {
-      if (Object.keys(existing.conflicts || {}).length) throw new Error(t("The review decision has conflicts. Resolve them in the decision first."));
-      return existing;
-    }
+    if (existing && !existing.archived) return existing;
     const id = newId(), link = info.path.replace(/\.md$/i, ""), suffix = propose && actor ? ` · @${actor}` : "";
     return api.mutate("decision", id, {
       title: `审阅：${info.title}`.slice(0, 300), options: OPTIONS.map(o => ({ ...o })), mode: "single",
@@ -322,43 +321,30 @@ class ReviewService {
       rationale: `审阅 [[${link}|${info.title}]]${suffix}`, taskId: "", priority: "none",
     }, { expectedHeads: [] });
   }
-  async reopen(decision) {
-    const api = this.plugin.api, cur = api.get("decision", decision.id) || decision;
-    if (cur.values?.status === "open") return cur;
-    return api.mutate("decision", decision.id, { status: "open", outcome: "" }, { expectedHeads: cur.heads });
+  latestAt(decision) {
+    let last;
+    for (const rec of [decision, ...this.ballotsOf(decision)]) for (const e of rec.history || []) if (e.at && (!last || cmpTime(e.at, last) > 0)) last = e.at;
+    return last;
+  }
+  moveDecision(decision, patch) {
+    const { conflicts = {}, values = {} } = decision, actor = this.plugin.getActor(), others = Object.keys(conflicts).filter(f => !Object.hasOwn(patch, f));
+    if (others.length && values.owner !== actor && !this.isAdmin(actor)) {
+      throw new Error(t("Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.", { owner: values.owner }));
+    }
+    const settled = Object.fromEntries(others.map(f => [f, newestValue(conflicts[f])]));
+    return this.plugin.api.mutate("decision", decision.id, { ...settled, ...patch }, { expectedHeads: decision.heads, resolve: true, notBefore: this.latestAt(decision) });
   }
   async verdict(info, to, actor, { propose = false } = {}) {
-    const api = this.plugin.api;
-    let decision = await this.decisionFor(info, { propose });
-    if (to === "revised") {
-      const cur = api.get("decision", decision.id) || decision;
-      if (cur.values?.status === "open") {
-        try { decision = await api.mutate("decision", decision.id, { status: "closed", outcome: "revise" }, { expectedHeads: cur.heads }); }
-        catch (err) {
-          const latest = api.get("decision", decision.id);
-          if (latest?.values?.status !== "closed") throw err;
-          decision = latest;
-        }
-      }
-      await this.reopen(decision);
-      return decision.id;
-    }
-    if (to === "pending") { await this.reopen(decision); return decision.id; }
-    if (decision.values.status !== "open") {
-      if (to === "approved" && decision.values.outcome === "approve") return decision.id;
-      decision = await this.reopen(decision);
-    }
-    const choice = to === "approved" ? "approve" : "revise", ballotId = `${decision.id}--${actor}`, ballot = api.get("ballot", ballotId);
-    await api.mutate("ballot", ballotId, { decisionId: decision.id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [] });
-    const cur = api.get("decision", decision.id);
-    if (cur && cur.values?.status !== "closed") {
-      try { await api.mutate("decision", decision.id, { status: "closed", outcome: choice }, { expectedHeads: cur.heads }); }
-      catch (err) {
-        const after = api.get("decision", decision.id);
-        if (!(after?.values?.status === "closed" && after.values.outcome === choice)) throw err;
-      }
-    }
-    return decision.id;
+    const api = this.plugin.api, choice = CHOICES[to], { id } = await this.decisionFor(info, { propose });
+    let decision = api.get("decision", id) || { id, values: { status: "open" } };
+    const says = replay(decision, this.ballotsOf(decision)).state, clear = !Object.keys(decision.conflicts || {}).length, status = decision.values?.status;
+    if (choice && clear && status === "closed" && says === to) return id;
+    if (!clear || status !== "open" || (!choice && !["pending", "revised"].includes(says))) decision = await this.moveDecision(decision, { status: "open", outcome: "" });
+    if (!choice) return id;
+    const ballotId = `${id}--${actor}`, ballot = api.get("ballot", ballotId);
+    await api.mutate("ballot", ballotId, { decisionId: id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [], resolve: true, notBefore: this.latestAt(decision) });
+    await this.moveDecision(decision, { status: "closed", outcome: choice });
+    return id;
   }
 
   async timeline(p) {
