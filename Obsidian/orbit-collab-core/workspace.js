@@ -565,11 +565,12 @@ class WorkspaceService {
 
   follow(path, hint = null) {
     if (typeof path !== "string" || !path) return path;
-    let next = null;
-    try { next = this.plugin.moves?.resolve?.(path) ?? null; } catch { next = null; }
+    const { moves } = this.plugin;
+    let next = null, unclear = false;
+    try { next = moves?.resolve?.(path, { sure: true }) ?? null; unclear = moves?.isUnclear?.(path) === true; } catch {}
     if (next && next !== path && safeNotePath(next) && !archivedPath(next, this.app)) return next;
     const base = v => v.split("/").at(-1), to = hint?.path;
-    return to && to !== path && hint.target !== path && base(to) === base(path) && !next
+    return to && to !== path && hint.target !== path && base(to) === base(path) && !next && !unclear
       && !this.fileAt(path) && safeNotePath(to) && !archivedPath(to, this.app) && this.fileAt(to) ? to : path;
   }
   metaHints(text, sourcePath) {
@@ -587,6 +588,9 @@ class WorkspaceService {
       paths.push({ target: named, path: typeof file?.path === "string" && (named === target || file.path === named) ? file.path : "" });
     }
     return paths;
+  }
+  async movesRead() {
+    try { return await this.plugin.moves?.current?.() !== false; } catch { return false; }
   }
   followLinks(links, hints = []) { return [...new Set(links.map((p, i) => this.follow(p, hints.length === links.length ? hints[i] : null)))]; }
   relations(rec) {
@@ -1976,7 +1980,7 @@ class WorkspaceService {
     if (patch.status === "done" && rec.source.checkStatus !== "done" && primaryText(rec).includes("🔁")) {
       fail("Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.");
     }
-    const file = this.requireFile(rec.source.path, "Task source is missing or excluded.");
+    const file = this.requireFile(rec.source.path, "Task source is missing or excluded."), repairs = await this.movesRead();
     this.assertEditDoc(file.path, this.documents.get(file.path), writer);
     const intent = await this.auditedProcess(file, {
       action, actor, writer, taskId: rec.id, patch, rec, expectedHash: rec.source.documentHash,
@@ -1989,7 +1993,7 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
         const { updatePersonalTask } = personalMod();
-        const base = { ...this.staleRelations(live.values, this.metaHints(live.source.text, file.path)), ...patch };
+        const base = { ...(repairs ? this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) : null), ...patch };
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -1999,7 +2003,7 @@ class WorkspaceService {
       }
       const changes = {};
       for (const [k, field] of Object.entries(MAP)) if (patch[k] !== undefined) changes[field] = patch[k];
-      if (patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
+      if (repairs && patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const bp = { ...(patch.status !== undefined ? { status: patch.status } : {}), ...(patch.title !== undefined ? { title: patch.title } : {}) };
       return patchProperties(Object.keys(bp).length ? patchBlock(raw, rec, bp, false, members) : raw, changes, this.propertyOptions(file.path));
@@ -2285,6 +2289,7 @@ class WorkspaceService {
       try { this.assertActor(actor); } catch { return; }
       await this.readyAccess();
       if (this.diagnostics.length) return;
+      if (!(await this.movesRead())) { this.repairScheduledFor = null; return; }
       const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const r of this.records.values()) {
         if (!r.source?.personal || this.documents.get(r.source.path)?.values.owner !== actor || !canEdit(r, actor, { admin: false })) continue;
