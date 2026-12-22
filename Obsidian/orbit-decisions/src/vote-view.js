@@ -6,8 +6,10 @@ const {
   VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
-const { decisionState, heldBallotsFor, HELD_VOTE_TEXT, latestWith, afterWrite, voteWakeDelay } = require("../../orbit-core/collab/decisions-tally");
-const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { voteOf, latestWith, voteWakeDelay } = require("../../orbit-core/collab/decisions-tally");
+const { voteStatus, voteNote, heldNote } = require("../../orbit-core/collab/vote-status");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
+const { relativeTime, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { boundDecision, documentArchived, reviewPagePath } = require("../../orbit-core/collab/notification-links");
 const { documentStates } = require("../../orbit-core/collab/document-state");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -119,31 +121,10 @@ function dateLabel(value, withTime = true) {
   catch { return d.toLocaleString(); }
 }
 
-const voteInputs = (api, now = Date.now()) => ({ team: teamOf(api), now, heldBallots: heldBallotsFor(api) });
-const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), voteInputs(api, now)), null));
-const voteAfter = (api, d, patch) => voteState(api, afterWrite(d, patch, decisionRecords(api, "ballot", d.id)));
-
-function stateLabel(s, { stale = false } = {}) {
-  if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
-  if (s.conflicted) return { state: "unavailable", label: "Conflict", tone: "red" };
-  if (s.phase === "draft") return { state: "draft", label: "Draft", tone: "gray" };
-  if (s.phase === "voting") return s.counting ? { state: "counting", label: "Counting", tone: "orange" } : { state: "open", label: "Voting", tone: "accent" };
-  return { state: "closed", label: "Closed", tone: "green" };
-}
-
-function stateNote(s, api, d) {
-  if (!s || s.conflicted) return null;
-  if (s.result?.incomplete) return { text: t(HELD_VOTE_TEXT), tone: "orange" };
-  let text = "";
-  if (s.phase === "voting" && s.counting) text = t("Result at {time}", { time: localTime(new Date(Date.parse(s.deadline) + GRACE_MS).toISOString()) });
-  else if (s.phase === "ended" && s.waiting === "owner" && s.result?.other) text = t("Other leads, waiting for the owner");
-  else if (s.phase === "ended" && s.waiting === "tiebreak") text = t("Tied, waiting for {name}", { name: personName(api, tieBreakerOf(api) || d?.values?.owner) });
-  else if (s.phase === "ended" && s.waiting === "owner") text = t(s.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline");
-  else if (s.phase === "voting" && s.extensions > 0) {
-    text = t(s.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: dateLabel(s.deadline) });
-  }
-  return text ? { text, tone: "orange" } : null;
-}
+const voteState = (api, r, now = Date.now(), what = {}) => (!r ? null : safely(() => voteOf(api, r, { now, ...what }), null));
+const voteAfter = (api, d, patch) => voteState(api, d, Date.now(), { patch });
+const stateLabel = (s, { stale = false } = {}) => voteStatus(stale ? null : s);
+const stateNote = (s, api, d) => voteNote(s, { name: () => personName(api, tieBreakerOf(api) || d?.values?.owner), time: localTime, date: dateLabel });
 
 const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
 const purgedDecision = (app, id) => safely(() => !!provider(app)?.hidden?.("decision", id), false);
@@ -371,9 +352,7 @@ function definitionChanges(v, draft) {
 function editEffects(api, d, patch) {
   const recheck = RECHECK.some(f => has(patch || {}, f));
   try {
-    const ballots = decisionRecords(api, "ballot", d.id), inputs = voteInputs(api);
-    const before = decisionState(d, ballots, inputs).tally;
-    const after = decisionState(afterWrite(d, patch, ballots), ballots, inputs).tally;
+    const now = Date.now(), before = voteOf(api, d, { now }).tally, after = voteOf(api, d, { now, patch }).tally;
     const was = new Set((before.void || []).map(e => e.actor)), is = new Set((after.void || []).map(e => e.actor));
     return {
       recheck, counted: after.ballots || [],
@@ -504,8 +483,8 @@ module.exports = {
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, voteInputs, voteState, voteAfter, stateLabel,
-  stateNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
+  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, voteState, voteAfter, stateLabel,
+  stateNote, heldNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
   tiebreakReady, voteWakeDelay, endPlan, repairable, savedVersions, outcomeRationale,

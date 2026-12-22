@@ -125,7 +125,7 @@ const forEveryone = n => n.to.length === 1 && n.to[0] === EVERYONE;
 const addressedTo = (n, login) => forEveryone(n) || n.to.includes(login);
 const sentBy = (n, login) => n.by === login;
 const notifies = (n, login) => addressedTo(n, login) && (!sentBy(n, login) || (fromAgent(n) && n.to.includes(login)));
-const prunable = (n, login, now) => sentBy(n, login) && now - shownUntil(n) > NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
+const prunable = (n, login, now) => sentBy(n, login) && now - shownUntil(n) >= NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
 const systemNotice = n => typeof n?.key === "string" && n.key.startsWith(SYSTEM_KEY_PREFIX)
   && Array.isArray(n.authors) && !n.authors.includes(AGENT_AUTHOR);
 const systemKey = k => (typeof k === "string" && NOTICE_KEY.test(SYSTEM_KEY_PREFIX + k) && !k.startsWith(SYSTEM_KEY_PREFIX) ? SYSTEM_KEY_PREFIX + k : "");

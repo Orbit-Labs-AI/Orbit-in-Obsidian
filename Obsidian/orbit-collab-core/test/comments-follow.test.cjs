@@ -93,7 +93,7 @@ test("checkpoints stay on the device across a restart, and the walk continues fr
   assert.ok(mark.includes("c2"));
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
-  assert.equal(stored.v, 3); assert.deepEqual(Object.keys(stored.items), [id]);
+  assert.equal(stored.v, 4); assert.deepEqual(Object.keys(stored.items), [id]);
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
   assert.equal(again.mark(id), mark);
   calls.length = 0;
@@ -401,6 +401,32 @@ test("a passage that now stands at two equal places is told as such, and is foll
   assert.equal(node.comments.location(id).follow.reason, "ambiguous");
   git.commit(once); await edited(node, vault, once);
   assert.equal(node.comments.location(id).from, once.indexOf(passage));
+});
+
+const people = title => title + "\n\n张三\n- 状态：待定\n- 备注：无\n\n李四\n- 状态：待定\n- 备注：无\n";
+for (const history of [true, false]) test("a comment on a line that the note repeats stays there while only the title is edited, " + (history ? "with" : "without") + " a history", async () => {
+  const before = people("# 周会"), vault = sharedVault({ "Notes/a.md": before }), node = device(vault), git = committed(before);
+  if (history) registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(before, "备注：无", before.indexOf("李四")));
+  for (const title of ["# 周会记录", "# 周会记录 12-22", "# 周会记录 12-23"]) {
+    const text = people(title);
+    git.commit(text); await edited(node, vault, text);
+    const place = node.comments.location(id);
+    assert.deepEqual([place.status, place.from], ["attached", text.lastIndexOf("备注：无")]);
+  }
+});
+
+test("while an identical copy stands beside it a comment says that its place is uncertain, and after a restart it is back on its own words once the copy is edited", async () => {
+  const before = "- 甲：待定\n- 乙：完成\n", twice = "- 甲：待定\n" + before, later = "- 丙：待定\n" + before;
+  const vault = sharedVault({ "Notes/a.md": before }), node = device(vault), git = committed(before);
+  registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(before, "甲：待定"));
+  git.commit(twice); await edited(node, vault, twice);
+  assert.deepEqual([node.comments.location(id).status, node.comments.location(id).follow.reason, node.comments.location(id).follow.last.text], ["ambiguous", "ambiguous", "甲：待定"]);
+  node.comments.follower.dispose(); node.comments.follower = null;
+  git.commit(later); await edited(node, vault, later);
+  const place = node.comments.location(id);
+  assert.deepEqual([place.status, place.from, place.follow.state], ["attached", later.indexOf("甲：待定"), "unchanged"]);
 });
 
 test("checkpoints that an earlier build stored are not continued: every thread is walked again from its own version", async () => {

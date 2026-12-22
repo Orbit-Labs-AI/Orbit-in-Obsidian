@@ -158,22 +158,16 @@ describe("browse decisions", () => {
     assert.ok(!clock.pending().some(task => task.waitMs > 0));
   });
 
-  it("the list redraws when a vote's grace period ends, and closing the dialog clears that timer", async () => {
-    const scheduled = [], cleared = [];
-    const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
-    globalThis.setTimeout = (callback, delay) => { const handle = { callback, delay }; scheduled.push(handle); return handle; };
-    globalThis.clearTimeout = handle => { if (handle) cleared.push(handle); };
-    try {
-      const closesAt = new Date(Date.now() - 30000).toISOString();
-      const { modal } = await browse({ decisions: [[DECISION_ID, { closesAt }]] });
-      const timer = scheduled.find(handle => Math.abs(handle.delay - (Date.parse(closesAt) + VOTE_GRACE_MS - Date.now())) < 2000);
-      assert.ok(timer);
-      modal.close();
-      assert.ok(cleared.includes(timer));
-    } finally {
-      globalThis.setTimeout = setTimer;
-      globalThis.clearTimeout = clearTimer;
-    }
+  it("the list redraws when a vote's grace period ends, and closing the dialog clears that timer", async t => {
+    const { createClock } = await import("../../orbit-testkit/clock.mjs");
+    const clock = createClock();
+    clock.install(t);
+    const closesAt = new Date(clock.now() - 30000).toISOString();
+    const { modal } = await browse({ decisions: [[DECISION_ID, { closesAt }]] });
+    const graceTimers = () => clock.pending().filter(task => task.waitMs === VOTE_GRACE_MS - 30000);
+    assert.equal(graceTimers().length, 1);
+    modal.close();
+    assert.equal(graceTimers().length, 0);
   });
 
   it("a decision whose page went to the archive shows the page's Archive chip in its row, and Restored once the page comes back", async () => {

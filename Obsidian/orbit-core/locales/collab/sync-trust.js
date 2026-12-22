@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = {
+  "Orbit Sync could not check the saved settings and plugins; your changes stay on this device until it can.": "Orbit Sync 暂时无法核对已保存的设置和插件；核对前，你的修改会保留在本机。",
   "Orbit Sync could not check {plugin} against the team manifest; the update stays on this device until it can.": "Orbit Sync 暂时无法按团队清单核对 {plugin}，核对前更新只保留在本机。",
   "{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.": "{plugin} 已在本机更新，但与团队清单不符；请先更新清单，再共享这个版本。",
   "This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.": "本机无法确认这段历史的首份维护者名单，仍保留原名单。请联系维护者核对仓库历史。",
