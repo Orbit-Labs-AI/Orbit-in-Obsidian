@@ -267,6 +267,14 @@ test("UTF-8 and UTF-16 byte order marks override even a conflicting HTTP charset
   }
 });
 
+test("a Chinese page that names its charset only after a long script is read in that charset", async (t) => {
+  parseWebTitles(t);
+  const head = "<head><script>" + "x".repeat(2000) + '</script><meta charset="gb2312"><title>';
+  const { ref, store } = webPage(Buffer.concat([Buffer.from(head), Buffer.from("b2e2cad4", "hex"), Buffer.from("</title></head>")]));
+  t.after(() => store.dispose());
+  assert.equal((await store.load(ref)).data.title, "测试");
+});
+
 test("plain pages mislabeled with no compression or UTF-8 still show a title or a deletion", async (t) => {
   parseWebTitles(t);
   for (const encoding of ["none", "UTF-8", "utf8"]) {
