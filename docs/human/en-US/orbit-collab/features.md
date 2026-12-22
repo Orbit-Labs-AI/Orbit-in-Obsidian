@@ -74,7 +74,7 @@ To deliver full suite maturity for solo users without sacrificing offline privac
 
 - **Strict seven-property standard**: Human pages carry strictly seven YAML properties—`added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer`, `Types`. Plugin workflow state lives outside note frontmatter in the unified collaboration store and review banner, never adding an eighth property (`OC-36 B`).
 - **Silent provenance-gated attribution**:
-	- New Human-area notes created inside Obsidian and verified as untracked by Git automatically receive `added`, `updated`, `Author`, and `Owner` in canonical order; new Agent-area notes receive dates only.
+	- New Human-area notes created inside Obsidian and verified as untracked by Git automatically receive `added`, `updated`, `Author`, and `Owner` in canonical order; new Agent-area notes receive dates only. A note that you start while Obsidian is still loading receives them a few seconds later, also if you have given it its title by then. If Orbit cannot add them, its status names the note.
 	- Editing a Human note's body text adds you to `Author` and updates `updated` to today after a 3-second quiet window. If you undo or delete back to the starting body within the same editing episode, the added author and date roll back cleanly without polluting your undo stack or interrupting IME composition.
 	- Anyone allowed to edit a note can add or remove contributors directly in the `Author` property row via avatar remove badges on each avatar's top-right corner, a click on an avatar to choose again, and the round `+` multi-select member picker, which shows every member in the same colour as the field.
 - **Creation and normalization commands**:

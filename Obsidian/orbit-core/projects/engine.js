@@ -970,14 +970,20 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!cp?.loaded) void ensureCards();
     const row = at.number ? entityOf(at.repo, at.number) : null;
     const hit = row && cardHit(entities.cardOf(row), db.rp(at.repo).checkedAt.get(row));
-    let stored = cp?.cards.get(cardKey(at));
+    const key = cardKey(at);
+    let stored = cp?.cards.get(key);
     if (!stored && cp && at.kind === "commit" && at.sha.length < 40) {
       const pfx = `${at.repo.toLowerCase()}@${at.sha}`;
       for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { stored = e; break; }
     }
+    const current = now();
+    const missingAt = cardMemo.get(key)?.gone?.at ?? (stored?.card === null ? stored.at : null);
+    if (missingAt != null) {
+      const age = cacheAge(missingAt, current);
+      return hit && Number.isFinite(age) && cacheAge(hit.fetchedAt, current) < age ? hit : null;
+    }
     const card = cardHit(stored?.card, stored?.at);
     if (!card || !hit) return card || hit;
-    const current = now();
     const newer = card.updated === hit.updated
       ? cacheAge(card.fetchedAt, current) <= cacheAge(hit.fetchedAt, current)
       : card.updated > hit.updated;
@@ -999,7 +1005,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     };
     if (!opts?.force) {
       const m = cardMemo.get(key);
-      if (m?.gone && cacheAge(m.gone.at, now()) < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
+      if (m?.gone && cacheAge(m.gone.at, now()) < CARD_GONE_MS) {
+        return lookup(url) || (opts?.status ? { state: "gone", status: m.gone.status } : null);
+      }
       if (cacheAge(m?.fetchedAt, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
       syncAccount();
       await ensureCards();
@@ -1026,7 +1034,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       } catch (e) {
         if (!QUIET_FAILURES.has(errCode(e))) logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
         if (e?.code === "access" && (e.status === 404 || e.status === 410)) {
+          const previous = lookup(url);
           remember(cardMemo, key, { gone: { at: now(), status: e.status } }, MAX_SESSION_CARDS);
+          if (previous) {
+            db.putCard(key, null);
+            emit("cards", name);
+          }
           return { goneStatus: e.status };
         }
         return noCard(errCode(e) === "offline");
