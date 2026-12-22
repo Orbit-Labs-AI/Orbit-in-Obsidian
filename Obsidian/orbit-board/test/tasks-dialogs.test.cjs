@@ -35,7 +35,7 @@ test("Board's dialogs are announced as modal dialogs named by their title", asyn
   }
 });
 
-test("New task's subtask row offers Add only once a title is typed, so Tab from the title reaches Create in at most 14 presses (qa-12)", async t => {
+test("New task's subtask row offers Add only once a title is typed, so Tab from the title reaches Create in at most 14 presses", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());
   const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, {});

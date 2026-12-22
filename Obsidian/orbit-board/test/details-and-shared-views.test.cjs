@@ -2,11 +2,13 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { createBoardFixture } = require("./helpers/board-test-env.cjs");
 
 const ORBIT_SHARED = Symbol.for("orbit.shared.v1");
 
-test("BN-P1-3 & BN-P1-6: Board openDetail rolls back on mount error, scopes closeSelf per instance, and router merges 2nd-arg options", async t => {
+test("details that cannot open leave the Board as it was, a late close of the details before does not close the new ones, and a link to a decision keeps all its options", async t => {
   const f = await createBoardFixture({
     snapshot: {
       tasks: [
@@ -62,9 +64,7 @@ test("BN-P1-3 & BN-P1-6: Board openDetail rolls back on mount error, scopes clos
   assert.equal(seenCalls[0].opts.commentId, "c9");
 });
 
-test("RC-3: OrbitBoardView.openSaveView opens SaveViewModal and built styles preserve dialog, narrow-pane, and notice-hover rules", async t => {
-  const fs = require("node:fs");
-  const path = require("node:path");
+test("Save a shared view counts the filters it cannot share, and the built styles keep the rules of dialogs, narrow panes and notices", async t => {
   const f = await createBoardFixture({
     snapshot: {
       tasks: [
@@ -76,14 +76,8 @@ test("RC-3: OrbitBoardView.openSaveView opens SaveViewModal and built styles pre
 
   assert.equal(typeof f.view.openSaveView, "function");
   f.view.setOpt("filters", { status: ["todo", "in-progress"], due: ["overdue"] }, "tasks");
-  let openedModal = null;
-  const origOpen = f.modalsModule.SaveViewModal.prototype.open;
-  f.modalsModule.SaveViewModal.prototype.open = function captureOpen() { openedModal = this; return origOpen.call(this); };
-  try {
-    f.view.openSaveView();
-  } finally {
-    f.modalsModule.SaveViewModal.prototype.open = origOpen;
-  }
+  f.view.openSaveView();
+  const openedModal = [...f.plugin.modals].at(-1);
   assert.ok(openedModal, "openSaveView must open SaveViewModal");
   assert.equal(openedModal.view.unshared.length, 2, "multi-value status and due filters should be reported as unshared");
   openedModal.close();

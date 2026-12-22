@@ -8,7 +8,7 @@ const { createBoardFixture } = require("./helpers/board-test-env.cjs");
 
 const BOARD_ROOT = path.resolve(__dirname, "..");
 
-test("V2-COMP-01: orbit-board carries the kit's styles in its bundle and keeps only its own rules in styles.css, standalone without orbit-identity", async () => {
+test("the Board's bundle carries the kit's styles, and its own stylesheet holds only its own rules", async () => {
   const stylesCss = fs.readFileSync(path.join(BOARD_ROOT, "styles.css"), "utf8");
   assert.equal(stylesCss.includes("orbit-core-styles"), false, "styles.css carries no generated core block");
   assert.equal(/--orbit-ui-radius-s\s*:/.test(stylesCss), false, "only the kit's tokens layer declares the --orbit-ui-* tokens");
@@ -50,7 +50,7 @@ test("V2-COMP-01: orbit-board carries the kit's styles in its bundle and keeps o
   }
 });
 
-test("S4-04: retired bases-view and Open task Bases menu entry are completely removed", () => {
+test("no module of the Board mentions the removed Bases view", () => {
   for (const file of fs.readdirSync(path.join(BOARD_ROOT, "src"))) {
     if (!file.endsWith(".js")) continue;
     const text = fs.readFileSync(path.join(BOARD_ROOT, "src", file), "utf8");
@@ -60,7 +60,7 @@ test("S4-04: retired bases-view and Open task Bases menu entry are completely re
   }
 });
 
-test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisions, or orbit-comments", async t => {
+test("without Orbit Identity, Orbit Decisions and Orbit Comments the Board opens every tab and dialog, and says why it cannot write", async t => {
   const f = await createBoardFixture({
     withIdentity: false,
     withDecisions: false,
@@ -170,7 +170,7 @@ test("Rendered Board images come from the current vault, and stay hidden when it
   }
 });
 
-test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown block unsafe HTML, tracking media, and obsidian:// links", async t => {
+test("HTML, media from other servers and obsidian:// links in a text never reach the Board, and code keeps its characters", async t => {
   const renderedInputs = [];
   const f = await createBoardFixture({
     renderHook: async (_app, text, el) => {

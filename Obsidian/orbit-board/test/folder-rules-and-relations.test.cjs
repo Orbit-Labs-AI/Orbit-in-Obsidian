@@ -151,7 +151,7 @@ test("A stale marker never authorizes adding a task after the managed notice was
   assert.ok(f.disk.text(f.path) === changed, "the ordinary note stays untouched even before Obsidian has noticed the change");
 });
 
-test("V3-06: Board access guards block denied writes across API, documentControls, linkMention, mentions, tasks panel, and modals while preserving CONTRACT.md:507", async t => {
+test("a note the member may not edit stays as it is, whichever way of the Board asks for the change, and a mention in a read-only page can still become a task elsewhere", async t => {
   const deniedPaths = new Set([
     "docs/locked.md",
     "公司/公告.md",
@@ -425,7 +425,7 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   detail.onClose();
 });
 
-test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes serialize with live current.heads", async t => {
+test("a change shows at once and stays on screen while another task of its note changes, the next one waits for it, and a refused one leaves", async t => {
   const f = await createBoardFixture({
     snapshot: {
       actor: "alice",
@@ -579,7 +579,7 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   detail.onClose();
 });
 
-test("S4-03: bilateral related removal clears both editable sides and disables/explains unremovable peer/quarantined links", async t => {
+test("removing a relation clears both tasks when the member may edit both, and a link stored in a colleague's or a quarantined note says why it stays", async t => {
   const f = await createBoardFixture({
     snapshot: {
       actor: "alice",
@@ -676,7 +676,7 @@ test("S4-03: bilateral related removal clears both editable sides and disables/e
   editor.onClose();
 });
 
-test("PERF-03: orbit-board uses orbit-core leaf modules & selective locales while keeping notifications intact", () => {
+test("the Board imports the shared code it uses by its own modules and registers only the catalogs it needs", () => {
   const srcDir = path.resolve(__dirname, "../src");
   const files = fs.readdirSync(srcDir).filter(name => name.endsWith(".js"));
   for (const name of files) {

@@ -13,7 +13,7 @@ function sampleTasks(makeRecord) {
   ];
 }
 
-test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 Board views", async t => {
+test("an unchanged row, card or lane keeps its element when something else changes, in every view of the Board, and what is folded is not drawn", async t => {
   const f = await createBoardFixture({
     snapshot: {
       tasks: [],
@@ -182,7 +182,7 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
 
 });
 
-test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards pointercancel, updates incident edges, and caches dragover rects", async t => {
+test("the whiteboard follows wheel, move and connect once a frame, a cancelled gesture ends the drag, and a drag over a column or a sorted list measures it once", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   f.state.tasks = [
@@ -287,7 +287,7 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
 
 });
 
-test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min counting window, and ballot-digest summary refresh", async t => {
+test("a vote that Other leads waits for its owner, a vote that has just ended counts for two minutes without a Vote button, and its summary draws a changed ballot", async t => {
   const justClosed = new Date(NOW - 30_000).toISOString();
   const longClosed = new Date(NOW - 5 * 60_000).toISOString();
   const earlyVoteAt = new Date(NOW - 10 * 60_000).toISOString();
@@ -388,7 +388,7 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
 
 });
 
-test("S4-11: whiteboard auto-arrange spaces layer siblings by the card height, lays related-only cards out horizontally and handles ahead-of-local clock skew", async t => {
+test("Tidy places tasks of one layer a card height apart and related tasks side by side, and a move is dated after a teammate's clock that runs ahead", async t => {
   const futureTs = NOW + 120_000;
   const futureIso = new Date(futureTs).toISOString();
   const f = await createBoardFixture({
