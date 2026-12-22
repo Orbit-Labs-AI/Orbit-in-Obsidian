@@ -320,12 +320,12 @@ test("an edit that was shown the latest version is not asked again when only the
   assert.deepEqual(scene.state.calls.at(-1)[3].expectedHeads, ["h-resolved"]);
 });
 
-test("the words of an edit whose comment was deleted for good move to the reply box, before what stands there", async () => {
+for (const focused of [false, true]) test(`the words of an edit whose comment was deleted for good move before the reply in a ${focused ? "focused" : "blurred"} box`, async () => {
   const { scene, device, view } = await editing();
   scene.form(view).type("Short, now rewritten at length");
   view.compose();
   scene.reply(view).type("A reply begun meanwhile");
-  scene.doc.activeElement = scene.doc.body;
+  if (focused) scene.reply(view).focus(); else scene.doc.activeElement = scene.doc.body;
   scene.records.splice(1, 1);
   scene.api.hidden = (_kind, id) => (id === "c1" ? { receipt: "gone", actor: "bob", at: new Date(0).toISOString() } : null);
   scene.state.revision++;
@@ -333,6 +333,11 @@ test("the words of an edit whose comment was deleted for good move to the reply 
   assert.equal(scene.form(view) === undefined, true);
   assert.equal(scene.reply(view).getValue(), "Short, now rewritten at length\n\nA reply begun meanwhile");
   assert.deepEqual(errorsOf(view), ["The comment you were editing was deleted. Your text is in the reply box."]);
+  if (focused) {
+    assert.ok(scene.reply(view).hasFocus());
+    scene.reply(view).type(`${scene.reply(view).getValue()}!`);
+    assert.equal(scene.reply(view).getValue(), "Short, now rewritten at length\n\nA reply begun meanwhile!");
+  }
   device.keeper.flush();
   assert.equal(scene.stored().length, 1);
 });
