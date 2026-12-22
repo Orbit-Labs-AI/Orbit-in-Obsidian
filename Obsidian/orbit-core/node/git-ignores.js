@@ -1,6 +1,7 @@
 "use strict";
 
 const { execFile } = require("node:child_process");
+const { t } = require("../runtime/i18n");
 
 const GIT_IGNORE_TIMEOUT_MS = 5000;
 const GIT_IGNORE_OUTPUT_BYTES = 16 * 1048576;
@@ -20,7 +21,7 @@ function answersOf(base, paths, { binary = null, timeoutMs = GIT_IGNORE_TIMEOUT_
 async function gitIgnores(base, paths, options) {
   let answers = [], cause;
   if (base && paths.length) try { answers = await answersOf(base, paths, options); } catch (error) { cause = error; }
-  if (!answers.length || answers.length !== paths.length * FIELDS) throw new Error(NO_ANSWER, { cause });
+  if (!answers.length || answers.length !== paths.length * FIELDS) throw new Error(t(NO_ANSWER), { cause });
   return paths.some((_, i) => /^[^!]/.test(answers[i * FIELDS + PATTERN]));
 }
 

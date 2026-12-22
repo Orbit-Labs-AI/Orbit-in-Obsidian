@@ -54,7 +54,4 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.": "这台设备还没有 Orbit 设备 ID。请重新加载 Orbit Identity，然后再移动卡片。",
   "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.":
     "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
-  "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了日志的历史记录包文件夹，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了历史记录包文件夹 {path}，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Git could not say whether it ignores the history packs, so nothing was removed.": "Git 没能确认历史记录包是否被忽略，因此没有移除任何文件。",
 });
