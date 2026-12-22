@@ -1840,7 +1840,7 @@ class WorkspaceService {
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
       const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
-      if (tracked) return tracked;
+      if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
       const member = source && assignees.includes(actor) ? actor : assignees[0] || actor;
@@ -2194,23 +2194,29 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
-  async promote(id, values, { notes } = {}) {
+  async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
-    const tracked = () => this.findRecord(i => i.source.managed && i.values.sourceId === id);
-    if (tracked()) return tracked();
+    const tracked = () => {
+      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      if (existing) onReuse?.(existing);
+      return existing;
+    };
+    let existing = tracked();
+    if (existing) return existing;
     if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
     if (!rec.source.stable) {
       try { rec = await this.pinTask(id, { expectedHeads: rec.heads }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
-      if (tracked()) return tracked();
+      existing = tracked();
+      if (existing) return existing;
     }
     return this.createTask(
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec },
+      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse },
     );
   }
 

@@ -109,3 +109,39 @@ test("Load the latest values takes over what a colleague changed, keeps every ot
     ["Write the brief today", "Ten minutes of typing.", "urgent", ["docs"], ["Notes/mine.md"], [other.id], ["alice", "carol"]],
   );
 });
+
+for (const timing of ["while editing", "while queued"]) {
+  test(`Convert keeps the draft and offers the existing task when another conversion wins ${timing}`, async t => {
+    const f = await dialogFixture(t, { notes: { "Notes/Plan.md": "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n" } });
+    const mention = f.plugin.snapshot().tasks.find(r => r.nativeKind === "mention");
+    const result = f.taskModalsModule.openConvertTask(f.plugin, mention);
+    const editor = [...f.plugin.modals].at(-1);
+    editor.setField("title", "My title");
+    editor.setField("description", "My instructions");
+    const first = () => f.service.promote(mention.id, { title: "Slides" });
+    if (timing === "while editing") {
+      await f.as("bob", first);
+      assert.match(message(editor), /already.*task/);
+    } else {
+      const create = f.service.createOne.bind(f.service);
+      f.service.createOne = (...args) => {
+        f.service.createOne = create;
+        void first();
+        return create(...args);
+      };
+    }
+    await f.pressSave(editor);
+    assert.ok(!editor.disposed);
+    assert.equal(editor.rawField("title"), "My title");
+    assert.equal(editor.rawField("description"), "My instructions");
+    assert.match(message(editor), /already.*task/);
+    let opened;
+    f.plugin.openTask = id => { opened = id; };
+    editor.primary.click();
+    await f.settle();
+    assert.ok(editor.disposed);
+    assert.equal((await result).id, opened);
+    assert.equal(f.stored(opened).values.title, "Slides");
+    assert.equal(f.service.list().filter(r => r.nativeKind === "task").length, 1);
+  });
+}

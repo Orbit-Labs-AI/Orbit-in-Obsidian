@@ -655,6 +655,11 @@ class TaskEditorModal extends BoardModal {
     kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
     this.save = this.primary = kitButton(end, conflictKeys.length ? "Resolve and save" : record ? "Save" : "Create task", null, { mods: ["primary"] });
     this.save.type = "submit";
+    if (convert) this.openExisting = kitButton(end, "Open the created task", () => {
+      const id = this.existing.id;
+      this.close();
+      void this.plugin.run("Open details", () => this.plugin.openTask(id));
+    }, { mods: ["primary"] });
     form.addEventListener("submit", e => {
       e.preventDefault();
       if (!this.saving) void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
@@ -852,6 +857,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   async convert() {
+    if (this.existing) return;
     this.saving = true;
     try {
       const values = {
@@ -866,7 +872,10 @@ class TaskEditorModal extends BoardModal {
       if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
       const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), values, { candidate: live });
       if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
-      this.created = await api.workspace.promote(this.candidate.id, values, { notes });
+      let reused;
+      const task = await api.workspace.promote(this.candidate.id, values, { notes, onReuse: prior => { reused = prior; } });
+      if (reused) { this.reused = reused; return; }
+      this.created = task;
       this.plugin.notify();
       if (notes.length && !this.disposed) this.showCreated(notes[0]);
       else this.close();
@@ -891,7 +900,7 @@ class TaskEditorModal extends BoardModal {
     this.primary.focus();
   }
 
-  onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || null); }
+  onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
 
   updateDestination() {
     if (!this.destination) return;
@@ -950,6 +959,13 @@ class TaskEditorModal extends BoardModal {
     const snap = this.plugin.snapshot(), byId = taskRelations(snap).byId, api = this.plugin.provider?.() || null, cur = byId.get(this.id);
     const changed = this.record && (!cur || !same(this.record.heads, cur.heads) || !same(this.base, cur.values) || !same(this.conflictBase, cur.conflicts || {}));
     const live = this.candidate && byId.get(this.candidate.id);
+    if (this.candidate) {
+      this.existing = this.reused || taskRelations(snap).converted.get(this.candidate.id);
+      this.save.hidden = Boolean(this.existing);
+      this.openExisting.hidden = !this.existing;
+      this.openExisting.disabled = this.saving;
+      this.primary = this.existing ? this.openExisting : this.save;
+    }
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snap.available && !live, assignees = [...(this.selectedAssignees || [])];
     const targetPath = cur?.source?.path || (!this.record && api
@@ -957,7 +973,7 @@ class TaskEditorModal extends BoardModal {
       : "");
     const accRef = targetPath && api ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snap.actor, ...(cur ? { doc: docPolicyOf(cur) } : {}) }) : null;
     const quarantined = Boolean(cur && isQuarantinedTask(snap, cur));
-    const msg = this.error
+    const msg = this.existing ? "This mention is already a task. Your text is still here and was not saved." : this.error
       || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
         : !snap.canWrite ? snap.reason : missing ? "Source is unavailable."
         : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }) : accRef ? accRef.text
@@ -976,7 +992,7 @@ class TaskEditorModal extends BoardModal {
     }
     this.reload.hidden = !changed;
     this.reload.disabled = !snap.available || this.saving;
-    this.save.disabled = !snap.canWrite || (cur && !canWriteTask(cur, snap.actor, true, api, this.app)) || quarantined || Boolean(accRef) || this.unsupported.length > 0 || this.saving || missing;
+    this.save.disabled = Boolean(this.existing) || !snap.canWrite || (cur && !canWriteTask(cur, snap.actor, true, api, this.app)) || quarantined || Boolean(accRef) || this.unsupported.length > 0 || this.saving || missing;
   }
 
   async submit() {
@@ -1670,9 +1686,9 @@ function openConvertTask(plugin, record) {
     title: record.values.title || "", assignees: [...(record.assignees || [])],
     assignee: record.assignees?.[0] || "", priority: record.values.priority || "none", status: "todo",
   };
-  const done = task => {
+  const done = (task, reused) => {
     finish();
-    if (task) {
+    if (task && !reused) {
       const title = plainTitleOf(task);
       announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", {
         label: t("Open details"), run: () => plugin.openTask(task.id),

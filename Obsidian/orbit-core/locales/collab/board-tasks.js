@@ -6,6 +6,7 @@ module.exports = Object.assign({}, require("../shared/board"), {
   "Convert to task": "转为任务",
   "Source:": "来源：",
   "Source text": "原文",
+  "This mention is already a task. Your text is still here and was not saved.": "这条提及已经转成任务。你填写的内容还在这里，尚未保存。",
   "Created task “{title}”": "已创建任务「{title}」",
   "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
   "Unsupported conversion field.": "转为任务时包含不支持的字段。",
