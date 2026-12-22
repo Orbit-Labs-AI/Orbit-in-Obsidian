@@ -1,0 +1,91 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { realServiceFixture } = require("./helpers/real-service.cjs");
+
+async function twoMembers(t, theirs = {}) {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const mine = await f.createTask({ title: "Mine", permission: "owner" }), third = await f.createTask({ title: "Third" });
+  const other = await f.as("bob", () => f.service.createTask({ title: "Theirs", assignees: ["bob"], ...theirs }));
+  const { addRelation, removeRelation } = f.modalsModule;
+  return Object.assign(f, {
+    mine: mine.id, third: third.id, theirs: other.id,
+    relate: (from, to) => addRelation(f.plugin, "related", from, to),
+    unrelate: (from, to) => removeRelation(f.plugin, "related", from, to),
+    holds: id => [...(f.stored(id).values.related || [])],
+    shows: id => [...f.stored(id).relatedIds].sort(),
+    noteOf: login => f.memory.texts.get(f.memberNote(login)),
+    async heldTwice() {
+      await f.change("bob", other.id, { related: [mine.id] });
+      await f.change("alice", mine.id, { related: [other.id] });
+      assert.deepEqual([f.holds(mine.id), f.holds(other.id)], [[other.id], [mine.id]]);
+    },
+  });
+}
+
+test("relating a task to a third one keeps the relation that a colleague wrote on their own task", async t => {
+  const f = await twoMembers(t);
+  await f.as("bob", () => f.relate(f.theirs, f.mine));
+  const note = f.noteOf("bob");
+  assert.deepEqual(f.shows(f.mine), [f.theirs]);
+  await f.relate(f.mine, f.third);
+  assert.ok(f.noteOf("bob") === note, "bob's note is not touched");
+  assert.deepEqual(f.shows(f.mine), [f.theirs, f.third].sort());
+});
+
+for (const [way, relate] of [
+  ["Add related tasks", f => f.relate(f.mine, f.theirs)],
+  ["the edit dialog", async f => {
+    const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(f.mine));
+    editor.open();
+    editor.setField("related", [f.theirs]);
+    editor.form.emit("submit");
+    await f.settle();
+    assert.ok(editor.disposed, editor.live.textContent);
+  }],
+  ["a new task", async f => { f.mine = (await f.createTask({ title: "New", related: [f.theirs] })).id; }],
+]) test(`a relation made with ${way} is written into the note of that task alone, and both tasks show it`, async t => {
+  const f = await twoMembers(t), note = f.noteOf("bob");
+  await relate(f);
+  assert.ok(f.noteOf("bob") === note, "the colleague's note stays byte for byte");
+  assert.deepEqual([f.holds(f.mine), f.shows(f.mine), f.shows(f.theirs)], [[f.theirs], [f.theirs], [f.mine]]);
+});
+
+test("a relation that the other task holds already is not stored a second time", async t => {
+  const f = await twoMembers(t);
+  await f.as("bob", () => f.relate(f.theirs, f.mine));
+  const before = f.noteOf("alice") + f.noteOf("bob");
+  await f.relate(f.mine, f.theirs);
+  assert.ok(f.noteOf("alice") + f.noteOf("bob") === before, "neither note is written");
+});
+
+for (const [way, remove] of [
+  ["the task's details", f => f.unrelate(f.mine, f.theirs)],
+  ["the edit dialog", async f => {
+    const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(f.mine));
+    editor.open();
+    editor.setField("related", []);
+    editor.form.emit("submit");
+    await f.settle();
+    assert.ok(editor.disposed, editor.live.textContent);
+  }],
+]) {
+  test(`a relation that an earlier build stored on both tasks goes from both when it is removed in ${way}`, async t => {
+    const f = await twoMembers(t);
+    await f.heldTwice();
+    await remove(f);
+    assert.deepEqual([f.holds(f.mine), f.holds(f.theirs), f.shows(f.mine)], [[], [], []]);
+  });
+
+  test(`a relation removed in ${way} that a protected task holds too leaves my task, and Board says where it is still stored`, async t => {
+    const f = await twoMembers(t, { permission: "owner" });
+    await f.heldTwice();
+    const note = f.noteOf("bob"), said = [];
+    f.view.showStatus = text => said.push(text);
+    await remove(f).catch(error => said.push(error.message));
+    assert.deepEqual([f.holds(f.mine), f.shows(f.mine), f.noteOf("bob") === note], [[], [f.theirs], true]);
+    assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You may not edit “Theirs”."]);
+  });
+}
