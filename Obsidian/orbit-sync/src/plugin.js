@@ -123,6 +123,37 @@ function hostTransaction(cm) {
   try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
+const sourceMode = view => typeof view.getMode !== "function" || view.getMode() === "source";
+const shownIn = view => (sourceMode(view) && typeof view.editor?.getValue === "function" ? view.editor.getValue() : view.getViewData());
+
+function changeEditor(view, text, userEvent) {
+  const editor = view.editor, cm = editor?.cm, current = editor.getValue();
+  if (current === text) return;
+  const changes = minimalChanges(current, text);
+  if (typeof cm?.dispatch !== "function") {
+    for (const c of changes.reverse()) editor.replaceRange(c.insert, editor.offsetToPos(c.from), editor.offsetToPos(c.to));
+    return;
+  }
+  const Tr = hostTransaction(cm);
+  cm.dispatch({
+    changes: changes.length === 1 ? changes[0] : changes, filter: false, userEvent,
+    ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
+  });
+}
+
+function showText(view, text, { reload = false } = {}) {
+  const taken = () => lf(shownIn(view)) === lf(text);
+  if (sourceMode(view)) {
+    try { changeEditor(view, lf(text), reload ? "set" : "orbit-sync.merge"); } catch {}
+    if (taken() && !reload) return true;
+  }
+  view.data = text;
+  try { view.setViewData(text, false); } catch {}
+  if (taken()) return true;
+  view.data = view.getViewData();
+  return false;
+}
+
 function panelSection(parent, label, count) {
   const box = kit.el(parent, "section", "orbit-sync-panel-section");
   const head = kit.el(box, "h3", "orbit-sync-panel-section-title", label);
@@ -636,6 +667,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.engine?.stop();
     void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch {}
+    this.openSession?.close();
     this.api = undefined;
     try { this.layoutSync?.stop(); } catch {}
     for (const v of this.markdownViews()) v.containerEl?.querySelector?.(".orbit-sync-presence")?.remove();
@@ -916,32 +948,50 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
 
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(l => l.view).filter(v => v instanceof MarkdownView && v.file && v.editor); }
-  async saveEditors() { for (const v of this.markdownViews()) { try { await v.save(); } catch {} } }
+  async saveEditors() {
+    this.openSession?.close();
+    const { saveOpenEditor } = require("../../orbit-core/storage/open-editor"), read = p => this.app.vault.adapter.read(p);
+    for (const v of this.markdownViews()) { try { if (v.dirty || v.saving) await saveOpenEditor(v, read); } catch {} }
+  }
   async editorSession(list) {
-    const views = this.markdownViews();
-    if (!views.length) return null;
+    this.openSession?.close();
+    if (!this.markdownViews().length) return null;
     const changing = new Set(await list()), open = new Map();
-    for (const v of views) if (changing.has(v.file.path)) open.set(v.file.path, [...(open.get(v.file.path) || []), v]);
+    for (const v of this.markdownViews()) if (v.lastSavedData !== null && changing.has(v.file.path)) open.set(v.file.path, [...(open.get(v.file.path) || []), v]);
     if (!open.size) return null;
-    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [], heldReloaded = new WeakSet();
-    let reloadHeld = false;
+    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [];
+    let landing = false, closed = false;
+    const withTyping = (e, typed, pulled) => {
+      try { return this.engine.mergeOpen({ path: e.path, baseText: lf(e.base), theirsText: lf(pulled), editor: lf(typed), at: Date.now() })?.text ?? null; }
+      catch { return null; }
+    };
+    const takeIn = (view, e, saved, text) => {
+      const shown = view.getViewData(), typed = lf(shown) !== lf(e.base);
+      e.seen = saved;
+      if (!typed || !composingIn(view)) {
+        const next = typed ? withTyping(e, shown, saved) ?? text : text;
+        if (showText(view, next, { reload: true })) {
+          Object.assign(e, { base: saved, at: 0 });
+          if (typed) view.requestSave?.();
+          return;
+        }
+      }
+      view.data = shown;
+      view.lastSavedData = e.seen = e.base;
+    };
     for (const [p, items] of open) {
       for (const view of items) {
-        const start = typeof view.lastSavedData === "string" ? view.lastSavedData : null, entry = { start, seen: start, reload: null };
-        state.set(view, entry);
+        const start = typeof view.lastSavedData === "string" ? view.lastSavedData : null, e = { path: p, file: view.file, base: start, seen: start, at: 0 };
+        state.set(view, e);
         const orig = view.setViewData;
         if (typeof orig !== "function") continue;
         const own = Object.prototype.hasOwnProperty.call(view, "setViewData");
         const wrapper = function (...args) {
-          const sourceMode = typeof view.getMode !== "function" || view.getMode() === "source";
-          const mirrored = (open.get(p) || []).some(o => o !== view && !heldReloaded.has(o) && (typeof o.getMode !== "function" || o.getMode() === "source") && o.getViewData?.() === args[0]);
-          if (reloadHeld && view.editor?.cm && sourceMode && !mirrored) return;
-          if (reloadHeld && !sourceMode) heldReloaded.add(view);
-          try {
-            const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
-            entry.reload = { at: saves.get(p).length, base: text };
-            entry.seen = text;
-          } catch {}
+          if (closed || view.file !== e.file) return orig.apply(this, args);
+          const saved = typeof view.lastSavedData === "string" ? view.lastSavedData : null, loaded = args[1] === true;
+          if (!loaded && (saved === null || saved === e.seen || lf(saved) === lf(shownIn(view)))) return orig.apply(this, args);
+          if (landing && !loaded && e.base !== null && sourceMode(view) && view.editor?.cm) return takeIn(view, e, saved, args[0]);
+          Object.assign(e, { base: saved, seen: saved, at: saves.get(p).length });
           return orig.apply(this, args);
         };
         try { view.setViewData = wrapper; wrapped.push({ view, own, orig, wrapper }); } catch {}
@@ -952,10 +1002,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (!texts) return;
       for (const v of open.get(file.path)) {
         const e = state.get(v), text = typeof v.lastSavedData === "string" ? v.lastSavedData : null;
-        if (text !== null && text !== e.seen) {
-          e.seen = text;
-          if (texts.at(-1) !== text && texts.length < 20) texts.push(text);
-        }
+        if (v.file !== e.file || text === null || text === e.seen) continue;
+        e.seen = text;
+        if (texts.at(-1) !== text && texts.length < 20) texts.push(text);
       }
     });
     const liveViews = p => {
@@ -963,16 +1012,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       const act = this.app.workspace?.activeLeaf?.view;
       return act && vs.includes(act) && vs[0] !== act ? [act, ...vs.filter(v => v !== act)] : vs;
     };
-    return {
+    const session = {
       paths: [...open.keys()],
-      holdReload: on => { reloadHeld = Boolean(on); },
+      holdReload: on => { landing = Boolean(on); },
       composing: () => [...open].filter(([p, items]) => items.some(v => v.file?.path === p && v.containerEl?.isConnected && composingIn(v))).map(([p]) => p),
       read: async p => {
         const v = liveViews(p)[0], texts = saves.get(p) || [];
         if (!v) return { text: null, seen: [...texts] };
         const e = state.get(v), saved = typeof v.lastSavedData === "string" ? v.lastSavedData : null;
         if (saved !== null && saved !== e.seen && !texts.includes(saved)) return { text: v.getViewData(), seen: [...texts], base: saved };
-        return { text: v.getViewData(), seen: e.reload ? texts.slice(0, e.reload.at) : [], base: e.reload ? e.reload.base : e.start };
+        return { text: v.getViewData(), seen: texts.slice(0, e.at), base: e.base };
       },
       write: async (p, text, from = null) => {
         const vs = liveViews(p);
@@ -993,17 +1042,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
           if (leaf && typeof leaf.openFile === "function") {
             await leaf.openFile(target, { active: false });
             const lv = leaf.view;
-            if (lv && lv.getViewData?.() !== text) {
-              if (lv.editor?.cm && (typeof lv.getMode !== "function" || lv.getMode() === "source")) await this.writeThroughEditor(lv, text);
-              else if (typeof lv.setViewData === "function") lv.setViewData(text, false);
-            }
+            if (lv && typeof lv.setViewData === "function" && lv.getViewData?.() !== text) await this.writeThroughEditor(lv, text);
             moved = true;
           }
         }
         return moved;
       },
       close: () => {
-        reloadHeld = false;
+        if (closed) return;
+        closed = true;
+        if (this.openSession === session) this.openSession = null;
         this.app.vault.offref(ref);
         for (const i of wrapped) {
           try {
@@ -1015,47 +1063,34 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         }
       },
     };
+    return (this.openSession = session);
   }
   async writeThroughEditor(view, text, from = null, views = [view]) {
-    if (views.some(composingIn)) return "changed";
-    const editing = typeof view.getMode !== "function" || view.getMode() === "source", editor = view.editor;
-    const current = editing ? editor.getValue() : view.getViewData();
-    if (from !== null && (lf(current) !== from || views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
+    const file = view.file, current = shownIn(view);
+    const moved = () => view.file !== file || views.some(composingIn) || shownIn(view) !== current
+      || (from !== null && (lf(current) !== from || views.some(i => i !== view && lf(i.getViewData()) !== from)));
+    if (moved()) return "changed";
     let diskRaw = null;
-    try { diskRaw = await this.app.vault.adapter.read(view.file.path); } catch {}
-    if (views.some(composingIn)) return "changed";
-    const fresh = editing ? editor.getValue() : view.getViewData();
-    if (fresh !== current || (from !== null && views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
-    const encoded = restoreEncoding(text, diskRaw);
-    if (current !== text && !editing) view.setViewData(encoded, false);
-    else if (current !== text) {
-      const changes = minimalChanges(current, text), cm = editor.cm;
-      if (cm && typeof cm.dispatch === "function") {
-        const Tr = hostTransaction(cm);
-        cm.dispatch({
-          changes: changes.length === 1 ? changes[0] : changes,
-          userEvent: "orbit-sync.merge",
-          ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
-        });
-      } else {
-        for (let i = changes.length - 1; i >= 0; i--) {
-          editor.replaceRange(changes[i].insert, editor.offsetToPos(changes[i].from), editor.offsetToPos(changes[i].to));
-        }
-      }
-    }
-    if (diskRaw !== null && lf(diskRaw) === lf(text)) {
-      if (typeof view.lastSavedData === "string" || "lastSavedData" in view) view.lastSavedData = diskRaw;
+    try { diskRaw = await this.app.vault.adapter.read(file.path); } catch {}
+    if (moved()) return "changed";
+    const onDisk = diskRaw !== null && lf(diskRaw) === lf(text), encoded = sourceMode(view) ? text : restoreEncoding(text, diskRaw);
+    if (current !== text && !showText(view, encoded, { reload: onDisk })) return "changed";
+    for (const other of views) if (other !== view && other.dirty) showText(other, text, { reload: true });
+    const keepsSaved = typeof view.lastSavedData === "string" || "lastSavedData" in view;
+    if (onDisk) {
+      if (keepsSaved) view.lastSavedData = diskRaw.replace(/^\uFEFF/, "");
       return true;
     }
     await view.save();
     try {
-      const afterDisk = await this.app.vault.adapter.read(view.file.path), now = view.getViewData();
+      const afterDisk = await this.app.vault.adapter.read(file.path), now = view.getViewData();
+      if (view.file !== file) return true;
       if (lf(afterDisk) !== lf(now) && view.lastSavedData === now) { view.lastSavedData = lf(afterDisk); await view.save(); }
       if (typeof diskRaw === "string" && (/\r\n/.test(diskRaw) || diskRaw.startsWith("\uFEFF")) && typeof this.app.vault.adapter.write === "function") {
-        const curDisk = await this.app.vault.adapter.read(view.file.path), fixed = restoreEncoding(lf(curDisk), diskRaw);
+        const curDisk = await this.app.vault.adapter.read(file.path), fixed = restoreEncoding(lf(curDisk), diskRaw);
         if (fixed !== curDisk) {
-          await this.app.vault.adapter.write(view.file.path, fixed);
-          if (typeof view.lastSavedData === "string" || "lastSavedData" in view) view.lastSavedData = fixed;
+          await this.app.vault.adapter.write(file.path, fixed);
+          if (view.file === file && keepsSaved) view.lastSavedData = fixed;
         }
       }
     } catch {}
