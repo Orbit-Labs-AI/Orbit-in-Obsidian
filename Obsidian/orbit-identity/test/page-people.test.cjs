@@ -19,6 +19,22 @@ async function open(options = {}) {
   return { ...host, picks };
 }
 
+function pane(host, { text = host.disk.get(PLAN), typed = null } = {}) {
+  const view = { file: host.fileAt(PLAN), text: typed ?? text, dirty: typed !== null, saving: false, lastSavedData: text, saves: 0, getMode: () => "source" };
+  view.getViewData = () => view.text;
+  view.editor = { getValue: () => view.text };
+  view.save = async () => { host.disk.set(PLAN, view.text); Object.assign(view, { saves: view.saves + 1, dirty: false, lastSavedData: view.text }); };
+  view.reload = () => Object.assign(view, { text: host.disk.get(PLAN), lastSavedData: host.disk.get(PLAN), dirty: false });
+  host.leaves.push({ view });
+  return view;
+}
+function justBeforeTheWrite(host, happen) {
+  const { vault } = host.app, process = vault.process;
+  vault.process = async (file, change) => { vault.process = process; await happen(); return process(file, change); };
+}
+const PEOPLE = Object.freeze([["document.owner", { to: "bob" }], ["document.reviewers", { set: ["bob", "dave"] }], ["document.author", { member: "bob" }], ["document.normalize", {}]]);
+const UNSORTED = page({ Owner: "alice", Author: ["alice"], Agent: [], Reviewer: ["bob"], Types: [] }).replace("---\n", "---\ntags: [note]\n");
+
 test("choosing reviewers or authors keeps whoever joined the page while the picker was open", async () => {
   const host = await open(), [author, reviewer] = shown(host);
   author.choose();
@@ -80,4 +96,83 @@ test("the owner of a page hands it over where the rules let the owner edit, and 
   assert.deepEqual(await owner.request("document.owner", { path: PLAN, to: "bob" }), { path: PLAN, owner: "bob" });
   const maintainer = await open({ access: rules, actor: "carol", protection: { paths: ["Notes/"], allow: [] } });
   assert.deepEqual(await maintainer.request("document.owner", { path: PLAN, to: "dave" }), { path: PLAN, owner: "dave" });
+});
+
+test("choosing people never brings an old text back: a pane that still shows the text from before a pull is not saved, and the choice is refused", async () => {
+  for (const field of [0, 1]) {
+    const host = await open(), view = pane(host), pulled = `${plan({ Author: ["alice", "dave"], Reviewer: ["bob", "dave"] })}New paragraph.\n`;
+    shown(host)[field].choose();
+    host.disk.set(PLAN, pulled);
+    const { initial, choose } = host.picks[0];
+    await assert.rejects(choose([...initial, "carol"]), error => error.code === "CONFLICT" && /changed a moment ago/.test(error.message));
+    await assert.rejects(host.request("document.normalize", { path: PLAN }), { code: "CONFLICT" });
+    assert.equal(host.disk.get(PLAN), pulled);
+    assert.deepEqual([view.saves, host.writes, host.audits], [0, [], []]);
+    view.reload();
+    await choose([...initial, "carol"]);
+    assert.match(host.disk.get(PLAN), /New paragraph/);
+    assert.deepEqual(host.properties(PLAN)[field ? "Reviewer" : "Author"], field ? ["bob", "dave", "carol"] : ["alice", "dave", "carol"]);
+  }
+});
+
+test("words that the member has just typed are saved before the people of the page change, unless the page changed below them", async () => {
+  const host = await open(), text = host.disk.get(PLAN), view = pane(host, { typed: `${text}Typed.\n` });
+  await host.request("document.reviewers", { path: PLAN, set: ["carol"] });
+  assert.equal(view.saves, 1);
+  assert.match(host.disk.get(PLAN), /Typed\./);
+  assert.deepEqual(host.properties(PLAN).Reviewer, ["carol"]);
+  const other = await open(), late = pane(other, { typed: `${text}Typed.\n` }), pulled = `${text}Pulled.\n`;
+  other.disk.set(PLAN, pulled);
+  await assert.rejects(other.request("document.reviewers", { path: PLAN, set: ["carol"] }), { code: "CONFLICT" });
+  assert.deepEqual([late.saves, late.text, other.disk.get(PLAN)], [0, `${text}Typed.\n`, pulled]);
+});
+
+test("a page that is moved, replaced or protected right before its people change is left alone, and the other page too", async () => {
+  const happenings = {
+    moved: [host => host.app.vault.rename(host.fileAt(PLAN), GUIDE), "CONFLICT", GUIDE],
+    replaced: [async host => { await host.app.vault.delete(host.fileAt(PLAN)); await host.app.vault.create(PLAN, UNSORTED); }, "CONFLICT", PLAN],
+    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
+    "another account": [async host => { host.state.actor = "carol"; }, "CONFLICT", PLAN],
+  };
+  for (const [name, [happen, code, where]] of Object.entries(happenings)) {
+    for (const [operation, args] of PEOPLE) {
+      const host = await open({ files: { [PLAN]: UNSORTED }, protection: { paths: ["Guides/"], allow: [] } });
+      justBeforeTheWrite(host, () => happen(host));
+      await assert.rejects(host.request(operation, { path: PLAN, ...args }), { code }, `${operation}, ${name}`);
+      assert.equal(host.disk.get(where), UNSORTED, `${operation}, ${name}`);
+      assert.equal(host.audits.some(entry => /completed/.test(entry.action)), false, `${operation}, ${name}`);
+    }
+  }
+});
+
+test("a page is handed over only by who may do so at the moment of the write", async () => {
+  const admins = ["carol"], byCarol = await open({ actor: "carol", admins });
+  justBeforeTheWrite(byCarol, async () => { admins.length = 0; });
+  await assert.rejects(byCarol.request("document.owner", { path: PLAN, to: "bob" }), { code: "FORBIDDEN" });
+  assert.equal(byCarol.properties(PLAN).Owner, "alice");
+
+  const nobodys = authors => page({ Author: authors, Agent: [], Reviewer: [], Types: [] });
+  const byAuthor = await open({ files: { [PLAN]: nobodys(["alice"]) } });
+  justBeforeTheWrite(byAuthor, async () => { byAuthor.disk.set(PLAN, nobodys(["dave"])); });
+  await assert.rejects(byAuthor.request("document.owner", { path: PLAN, to: "alice" }), { code: "FORBIDDEN" });
+  assert.equal(byAuthor.disk.get(PLAN), nobodys(["dave"]));
+
+  const byOwner = await open();
+  justBeforeTheWrite(byOwner, async () => { byOwner.disk.set(PLAN, plan({ Owner: "dave" })); });
+  await assert.rejects(byOwner.request("document.owner", { path: PLAN, to: "bob" }), { code: "CONFLICT" });
+  assert.equal(byOwner.properties(PLAN).Owner, "dave");
+});
+
+test("removing every reviewer also takes them off a page whose reviewers an earlier build named", async () => {
+  const legacy = reviewers => page({ Author: ["alice"], origin: "agent", status: "review", orbit_reviewers: reviewers, orbit_review: "pending", orbit_review_round: 1 });
+  const effective = host => { const { reviewersOf, reviewState } = host.load("orbit-core/collab/review-state.js"), fm = host.properties(PLAN); return [reviewersOf(fm), reviewState(fm)?.state || ""]; };
+  const agent = await open({ files: { [PLAN]: legacy(["bob"]) } });
+  assert.deepEqual(effective(agent), [["bob"], "pending"]);
+  assert.deepEqual(await agent.request("document.reviewers", { path: PLAN, set: [] }), { path: PLAN, reviewers: [] });
+  assert.deepEqual(effective(agent), [[], ""]);
+  const member = await open({ files: { [PLAN]: legacy(["bob", "carol"]) } });
+  await shown(member)[1].remove("carol");
+  assert.deepEqual(effective(member), [["bob"], "pending"], "the review of the page goes on with the others");
+  await shown(member)[1].remove("bob");
+  assert.deepEqual(effective(member), [[], ""]);
 });

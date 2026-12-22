@@ -114,7 +114,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Select a registered member.": "请选择已登记的成员。",
   "The selected Markdown note no longer exists.": "所选的 Markdown 笔记已不存在。",
   "Refresh your own Git identity first.": "请先刷新你的身份。",
-  "The note or identity changed before updating the author.": "更新作者前，笔记或身份已改变。",
+  "This note was moved or replaced, or your account changed, before the change was saved. Nothing was changed; open the note and try again.": "保存前，这篇笔记被移动或替换，或者你的账号变了。没有修改任何内容，请重新打开笔记再试。",
   "This document is excluded by the shared scope.": "此文档已被扫描范围排除。",
   "Save the document's unsaved text before changing its author.": "请先保存文档中尚未保存的文字，再修改作者。",
   "Author changed while choosing; review the property again.": "选择期间作者已改变，请重新检查属性。",
