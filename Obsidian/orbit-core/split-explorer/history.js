@@ -7,7 +7,7 @@ const { traceOps, kindAfter, checkOp } = require('./disk-move');
 const { parentOf } = require('./hidden');
 const { getT } = require('./strings-core');
 
-const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to partial'.split(' '));
+const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to partial links'.split(' '));
 const SORTED = new WeakMap();
 const arr = (v) => (Array.isArray(v) ? v : []);
 const strLines = (v) => Array.isArray(v) && v.every((l) => typeof l === 'string');
@@ -278,6 +278,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
   const skip = new Map();
   const ops = [];
   const refused = [];
+  let links = null;
   const kind = typeof cur.kind === 'function' ? cur.kind : () => null;
   let vault = cur.vault ?? '';
   let lines = [...cur.device];
@@ -292,6 +293,23 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       continue;
     }
     const later = laterNames(rs);
+    if (Array.isArray(e.links)) {
+      links ??= new Map();
+      for (const item of e.links) {
+        if (!safeVaultPath(item?.path)) continue;
+        const path = traceOps(ops, later.path(item.path)).path;
+        if (!path) continue;
+        const targets = links.get(path) ?? new Map();
+        for (const pair of arr(item.targets)) {
+          if (!Array.isArray(pair)) continue;
+          const [at, before, after] = pair;
+          if (!Number.isSafeInteger(at) || typeof before !== 'string' || typeof after !== 'string') continue;
+          const next = targets.get(at);
+          if (!next || next.before === after) targets.set(at, { before, after: next?.after ?? after });
+        }
+        if (targets.size) links.set(path, targets);
+      }
+    }
     const renames = laterNames(rs.filter((r) => parentOf(r.from) === parentOf(r.to)));
     const back = new Map(cs.filter((c) => c.kind === 'path').map((c) => [c, reversePath(c, later)]));
     const aliases = [];
@@ -344,7 +362,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
     }
   }
   const skipped = [...skip].map(([path, reason]) => ({ path, reason }));
-  return refused.length ? { changes: [], skipped, refused } : { changes: diffState(cur, { vault, device: lines, properties: props }), skipped, ...(ops.length ? { ops } : {}) };
+  return refused.length ? { changes: [], skipped, refused } : { changes: diffState(cur, { vault, device: lines, properties: props }), skipped, ...(ops.length ? { ops } : {}), ...(links ? { links } : {}) };
 }
 
 function planSnapshot(snap, renames, cur, { device = null } = {}) {

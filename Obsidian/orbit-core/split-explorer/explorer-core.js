@@ -21,7 +21,7 @@ const {
   ruleLinesOf, ruleSection, shareLines, sourcedLines, splitText, vaultRulesForMove, withoutConflict,
 } = require('./rules');
 const { hiddenVisibility, linesForShow, parentOf, parseShowList } = require('./hidden');
-const { checkOp, inside, movesOf, outermostItems, planDrop, relinkMoved, traceOps } = require('./disk-move');
+const { checkOp, inside, movesOf, outermostItems, planDrop, relinkMoved, linkSources, traceOps } = require('./disk-move');
 const {
   actionableEntry, compatibleProperty, describeEntry, entriesNewerThan, formatList, formatTime,
   historyFile, historyFileInfo, insertSortedEntry, keptSince, namedPaths, namesPath,
@@ -2704,7 +2704,7 @@ class SplitExplorerCorePlugin extends Plugin {
       if (left.length > 1) new Notice(t.notMoved(formatList(left.map((i) => i.path), 5)), 8e3);
       if (!change.paths.length) return null;
     }
-    await this.relinkMoves(change.paths);
+    change.links = await this.relinkMoves(change);
     change.vault = this.vaultText;
     change.device = [...this.settings.rules];
     const locked = !this.mayWriteRules();
@@ -2901,6 +2901,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   async applyOps(ops, ch, { archive = false, sources } = {}) {
     ch.paths = ch.paths ?? [];
+    ch.linkSources = new Map();
     const kept = [];
     for (const op of ops) {
       try {
@@ -2925,6 +2926,7 @@ class SplitExplorerCorePlugin extends Plugin {
             kept.push(op.path);
           }
         } else if (op.kind === 'path') {
+          await this._captureLinks(ch.linkSources, sources?.get(op)?.file ?? this.vaultItem(op.from));
           await this.moveOnDisk(op, { archive, expected: sources?.get(op)?.file });
           ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder });
         }
@@ -2940,9 +2942,29 @@ class SplitExplorerCorePlugin extends Plugin {
     return { kept, ok: true };
   }
 
-  async relinkMoves(paths = []) {
-    const moves = paths.filter((o) => o.kind === 'path');
+  async _captureLinks(notes, item) {
+    const files = [];
+    walkNotes(item, (f) => {
+      if (notes.has(f)) return;
+      const cache = this.app.metadataCache?.getFileCache?.(f);
+      if (cache && ![...(cache.links ?? []), ...(cache.embeds ?? [])].some((e) => typeof e?.original === 'string' && /^!?\[(?!\[)/.test(e.original) && e.original.includes(']('))) return;
+      files.push(f);
+    });
+    await runBounded(files, BULK_CONCURRENCY, async (f) => {
+      const path = f.path;
+      try {
+        const text = await this.app.vault.cachedRead(f);
+        notes.set(f, linkSources(text, (p) => this.app.metadataCache?.getFirstLinkpathDest?.(p, path)));
+      } catch (err) {
+        this.fail('relink.read', 'could not read link targets', err, { path }, 'warn');
+      }
+    });
+  }
+
+  async relinkMoves(ch, undo = null) {
+    const moves = (ch.paths ?? []).filter((o) => o.kind === 'path');
     if (!moves.length) return;
+    const links = [];
     const fwd = (p, s = 0) => {
       let c = p;
       for (let j = s; j < moves.length; j++) c = renamedPath(c, moves[j].from, moves[j].to);
@@ -2960,28 +2982,40 @@ class SplitExplorerCorePlugin extends Plugin {
     let slice = nowMs();
     for (const [p, before] of notes) {
       const file = this.vaultItem(p);
-      const cache = file instanceof TFile ? this.app.metadataCache?.getFileCache?.(file) : undefined;
-      if (!(file instanceof TFile) || parentOf(p) === parentOf(before)) continue;
-      if (cache && ![...(cache.links ?? []), ...(cache.embeds ?? [])].some((e) => typeof e?.original === 'string' && /^!?\[(?!\[)/.test(e.original) && e.original.includes(']('))) continue;
+      const sources = ch.linkSources?.get(file);
+      if (!sources?.length || parentOf(p) === parentOf(before) || (undo && !undo.has(before))) continue;
       if (nowMs() - slice > YIELD_MS) {
         await new Promise((r) => scheduleTimeout(r, 0));
         slice = nowMs();
       }
       try {
+        const targets = [];
+        const resolve = (path) => this.app.metadataCache?.getFirstLinkpathDest?.(path, p);
+        const opts = { exists, moved, undo: undo?.get(before), changes: targets, sources, resolve };
         const text = await this.app.vault.cachedRead(file);
-        const upd = relinkMoved(text, before, p, { exists, moved });
-        if (upd !== text) {
-          this._checkEdit(file, p);
-          await this.app.vault.process(file, (c) => {
-            this._checkEdit(file, p);
-            return c === text ? upd : relinkMoved(c, before, p, { exists, moved });
-          });
+        if (relinkMoved(text, before, p, opts) === text) {
+          if (targets.length) links.push({ path: p, targets });
+          continue;
         }
+        this._checkEdit(file, p);
+        const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../storage/open-editor');
+        if (await saveOpenNote(this.app, file) === 'changed') {
+          new Notice(translate(OPEN_NOTE_CHANGED));
+          continue;
+        }
+        this._checkEdit(file, p);
+        await this.app.vault.process(file, (current) => {
+          this._checkEdit(file, p);
+          targets.length = 0;
+          return relinkMoved(current, before, p, opts);
+        });
+        if (targets.length) links.push({ path: p, targets });
       } catch (err) {
         if (this._blockedWrite(err)) continue;
         this.fail('relink.failed', `could not update the links of ${p}`, err, { path: p }, 'warn');
       }
     }
+    return links;
   }
 
   _setVaultRules(text) {
@@ -3202,7 +3236,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const changes = await this._completedChanges(ch);
     if (!changes.length) return null;
     if (ch.baseline) await this.record({ type: 'snapshot', auto: 'first', state: ch.baseline });
-    const rec = await this.record({ ...entry, changes });
+    const rec = await this.record({ ...entry, changes, ...(ch.links ? { links: ch.links } : {}) });
     if (this.settings.history && !rec) ch.failed = true;
     return rec;
   }
@@ -3521,7 +3555,7 @@ class SplitExplorerCorePlugin extends Plugin {
         if (changes.length) await this._compensate(ch, changes, entry, sources);
         return false;
       }
-      await this.relinkMoves(ch.paths);
+      ch.links = await this.relinkMoves(ch, plan.links);
       const rec = await this.endChange(ch, entry);
       return !ch.failed && (this.settings.history ? Boolean(rec) : true);
     });
