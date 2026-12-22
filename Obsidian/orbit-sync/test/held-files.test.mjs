@@ -172,17 +172,28 @@ test("an install that also changes sync.json leaves the next install of the same
   assert.deepEqual([MAIN, STYLES, file("board"), file("board", "styles.css")].map(p => /v3/.test(team.remote(p))), [true, true, true, true]);
 }));
 
-test("however often a pull fails after a kept file made way for it, the refused version never stays on the disk", () => withTeam(base, async team => {
+for (const fault of ["index lock", "disk error"]) test(`however often a pull fails after a kept file made way for it, the refused version never stays on the disk (${fault})`, () => withTeam(base, async team => {
   const carol = await team.device("carol", { enabled: ["tasks"] }).start();
   team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
   await carol.cycle();
   team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
   const run = carol.git.run;
-  let merges = 0, broken = true;
-  carol.git.run = async (args, opts) => { if (args[0] === "merge" && ++merges % 2 === 0 && broken) throw Object.assign(new Error("fatal: disk I/O failed"), { stderr: "error: disk I/O failed", code: 128, args }); return run(args, opts); };
+  let merges = 0, failed = 0, broken = true;
+  carol.git.run = async (args, opts) => {
+    const afterLending = args[0] === "merge" && ++merges % 2 === 0;
+    const recovering = fault === "disk error" && merges === 2 && args[0] === "update-index" && args.includes("--index-info");
+    if (broken && (afterLending || recovering)) {
+      const stderr = fault === "index lock" ? "fatal: Unable to create '.git/index.lock': File exists." : "error: disk I/O failed";
+      if (fault === "index lock" || recovering) failed++;
+      throw Object.assign(new Error(stderr), { stderr, code: 128, args });
+    }
+    return run(args, opts);
+  };
   for (let pull = 1; pull <= 4; pull++) {
     await carol.cycle();
-    assert.deepEqual([merges, carol.read(MAIN)], [pull * 2, V1[MAIN]], "the first attempt names the kept file, the second fails");
+    assert.equal(merges, fault === "index lock" ? pull * 2 : 2);
+    assert.equal(failed, pull);
+    assert.equal(carol.read(MAIN), V1[MAIN]);
   }
   broken = false;
   await carol.cycle();
