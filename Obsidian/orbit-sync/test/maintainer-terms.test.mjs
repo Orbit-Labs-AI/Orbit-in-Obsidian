@@ -86,6 +86,27 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     assert.deepEqual(roles(), [true, false, true]);
   });
 
+  it("nothing changes in that while two versions of the list contradict each other and after a maintainer has settled it, and what somebody opened whom only one version names is open no longer than they are in charge", async t => {
+    for (const [late, inCharge, held] of [[["carol", "erin"], ["carol", "erin", "maint"], ["Closed"]], [["maint", "carol", "erin"], ["maint"], ["Closed", "Locked"]]]) {
+      const s = carolsTeam(t, {
+        pages: { Closed: "alice", Opened: "alice", Locked: "alice" }, alices: sets("alice", "Opened", "owner") + sets("alice", "Locked", "owner"),
+        carols: sets("carol", "Closed", "owner") + sets("carol", "Opened", "team"),
+      }), all = ["Closed", "Locked", "Opened"], bob = await joined(s);
+      s.erin = s.clone("erin");
+      names(s, ["maint"]);
+      s.write(s.carol, SYNC, syncFile(late));
+      s.git(s.carol, "commit", "-qam", "written before carol heard of it");
+      s.git(s.carol, "pull", "-q", "--no-rebase", "--no-edit", "-X", "ours", "origin", "collab");
+      s.git(s.carol, "push", "-q", "origin", "collab");
+      s.commitAs(s.erin, "erin's record", { [recordsOf("erin")]: sets("erin", "Locked", "team") });
+      await bob.sync();
+      assert.deepEqual([[...bob.config.trustedMaintainers()].sort(), await heldWhenBobWrites(s, bob, all, "contradicting")], [inCharge, held], late.join());
+      names(s, ["maint"]);
+      await bob.sync();
+      assert.deepEqual([bob.config.trustedMaintainers(), await heldWhenBobWrites(s, bob, all, "settled")], [["maint"], ["Closed", "Locked"]], late.join());
+    }
+  });
+
   it("while Git cannot say what they had written, a page that they had opened waits, and it is asked again at the next sync", async t => {
     const s = carolsTeam(t, { pages: { Opened: "alice" }, alices: sets("alice", "Opened", "owner"), carols: sets("carol", "Opened", "team") }), bob = await joined(s);
     names(s, ["maint"]);
