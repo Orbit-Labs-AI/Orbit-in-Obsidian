@@ -1,26 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import loader from "../../orbit-testkit/loader.cjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
-import { click, createViewEnv, shownRows } from "./helpers/view-env.mjs";
+import { click, createViewEnv, shownRows } from "./helpers/project-view.mjs";
 import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
-import { answer, item, projectModules, projectSession, repo, turn } from "./helpers/project-session.mjs";
+import { answer, item, openSession, repo } from "./helpers/session-fixture.mjs";
+import { PLUGIN_DIR, projectHost } from "./helpers/project-host.mjs";
+
+async function listSession(t, request) {
+  const host = await projectHost();
+  const { source } = host.sandbox();
+  const load = name => source((name.includes("/") ? name : "orbit-projects/src/" + name) + ".js");
+  const manifest = { id: "orbit-projects", dir: PLUGIN_DIR, version: "0.1.0" };
+  const session = await openSession({ app: host.app, load, now: host.clock.now(), manifest }, request);
+  t.after(async () => {
+    try {
+      await session.data.dispose();
+      session.plugin.onunload();
+    } finally {
+      await host.dispose();
+    }
+  });
+  return { ...session, clock: host.clock };
+}
 
 for (const action of ["window focus", "Refresh projects"]) test(action + " checks the new default branch head after a clock correction", async t => {
   const clock = createClock();
-  t.mock.method(Date, "now", clock.now);
   const previous = "a".repeat(40), next = "b".repeat(40);
   const build = conclusion => [{ id: 1, status: "completed", conclusion, name: "build" }];
-  const fake = createFakeGitHub({ repos: { [repo]: { runs: { [previous]: build("success"), [next]: build("failure") } } } });
+  const fake = createFakeGitHub({ now: clock.now, repos: { [repo]: { runs: { [previous]: build("success"), [next]: build("failure") } } } });
   fake.state.refs.set(repo + ":main", previous);
-  const h = await createViewEnv({ fake });
+  const h = await createViewEnv({ fake, clock });
   t.after(() => h.close());
-  h.plugin.openViews = () => [h.view];
   const checks = () => h.plugin.repoState(h.view.current()).head.checks.state;
   assert.equal(checks(), "success");
   fake.reset();
   fake.state.refs.set(repo + ":main", next);
-  clock.shiftWallClock(-3600_000);
-  clock.advanceSync(180_000);
+  clock.shiftWallClock(-3600_000 + 180_000);
   if (action === "window focus") h.plugin.onWindowFocus();
   else await h.plugin.refreshAll();
   await h.settle();
@@ -32,8 +48,7 @@ for (const action of ["window focus", "Refresh projects"]) test(action + " check
 
 for (const action of ["focus", "back", "state change"]) test("a clock correction does not keep an old list fresh on " + action, async t => {
   const clock = createClock();
-  t.mock.method(Date, "now", clock.now);
-  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  const h = await createViewEnv({ clock, tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
   t.after(() => h.close());
   if (action === "back") h.view.openItem(1);
   if (action === "state change") h.view.pick({ state: "closed" });
@@ -53,11 +68,9 @@ for (const action of ["focus", "back", "state change"]) test("a clock correction
 test("focus and reconnection defer list and branch checks until the Project tab is visible", async t => {
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
   t.after(() => h.close());
-  h.plugin.openViews = () => [h.view];
-  const later = Date.now() + 120_000;
-  t.mock.method(Date, "now", () => later);
+  h.clock.shiftWallClock(120_000);
   h.fake.reset();
-  h.env.setHidden(true);
+  h.clock.hide();
   const panel = h.view.panels.get("issues"), status = panel.status.bind(panel);
   panel.status = () => ({ ...status(), fetchedAt: 0 });
   h.plugin.onWindowFocus();
@@ -68,7 +81,7 @@ test("focus and reconnection defer list and branch checks until the Project tab 
   const requests = path => h.fake.log.filter(r => r.path === path).length;
   assert.equal(requests("/repos/o/r/issues"), 0);
   assert.equal(requests("/repos/o/r"), 0);
-  h.env.setHidden(false);
+  h.clock.show();
   await h.settle();
   assert.equal(requests("/repos/o/r/issues"), 1);
   assert.equal(requests("/repos/o/r"), 1);
@@ -124,7 +137,7 @@ test("Related to me counts comment-only reviewers after list and verdict refresh
 });
 
 test("Request review sends every distinct login or makes no change, including on partial GraphQL answers", async t => {
-  const h = await projectSession(t, ({ body: { query, variables } }) => {
+  const h = await listSession(t, ({ body: { query, variables } }) => {
     if (query.includes("requestReviews")) return answer({ data: { requestReviews: { clientMutationId: null } } });
     const data = { viewer: { login: "alice" }, repository: { issueOrPullRequest: { id: "pr1", __typename: "PullRequest" } } };
     const errors = [];
@@ -160,7 +173,8 @@ function boardLinks(now) {
     return { id, nativeKind: "task", values: q.values };
   };
   const plugin = { actor: () => h.actor, identity: () => ({ request, workspace: h.workspace }), canCreateTask: () => true };
-  h.links = projectModules()("orbit-core/projects/smart-bind").createLinks({ plugin, now });
+  const { source } = loader.createSandbox({}, { globals: createClock().globals() });
+  h.links = source("orbit-core/projects/smart-bind.js").createLinks({ plugin, now });
   h.create = (number = 1) => h.links.createTask({ repo, name: "Demo" }, { number, kind: "issue" });
   return h;
 }
@@ -243,22 +257,24 @@ test("a task lookup cannot create for a replacement actor or leave a failed item
 });
 
 test("failed review searches consume the five-minute focus interval for that account and repository set", async t => {
-  const { createCollab, REVIEW_POLL_INTERVAL_MS } = projectModules()("collab");
-  let now = 1000000, calls = 0, warned = 0, account = "alice";
+  const clock = createClock({ now: 1000000 });
+  const { source } = loader.createSandbox({}, { globals: clock.globals() });
+  const { createCollab, REVIEW_POLL_INTERVAL_MS } = source("orbit-projects/src/collab.js");
+  let calls = 0, warned = 0, account = "alice";
   const projects = [{ repo }, { repo: "o/s" }];
   const plugin = {
     active: true, connected: () => true, projects: () => projects,
     data: { account: () => account, reviewRequests: async () => { calls++; throw Object.assign(new Error(), { code: "server" }); } },
     logger: { warn() { warned++; } },
   };
-  const c = createCollab({ plugin, now: () => now });
+  const c = createCollab({ plugin });
   t.after(() => c.dispose());
   await c.poll();
   projects.reverse();
-  now += REVIEW_POLL_INTERVAL_MS - 1;
+  await clock.advance(REVIEW_POLL_INTERVAL_MS - 1);
   await c.poll();
   assert.equal(calls, 1);
-  now++;
+  await clock.advance(1);
   await c.poll();
   assert.equal(calls, 2);
   assert.equal(warned, 1);
@@ -319,7 +335,7 @@ test("Published scans only notes owned by the selected binding and follows neste
   };
   const h = await createViewEnv({ tab: "published", bindings: nested, open: false, repos: { [repo]: {}, "o/s": {} }, files });
   t.after(() => h.close());
-  const read = h.app.vault.cachedRead;
+  const read = h.app.vault.cachedRead.bind(h.app.vault);
   let childReads = 0;
   h.app.vault.cachedRead = f => { if (f.path.endsWith("/Child.md")) childReads++; return read(f); };
   h.view.view.project = "demo";
@@ -346,7 +362,7 @@ test("identical issue rows keep copy, open and task actions in the displayed rep
     repos: { [repo]: { issues: [issue(repo, 1)] }, "o/s": { issues: [other] } },
   });
   t.after(() => h.close());
-  const act = name => click(h.env, shownRows(h.view)[0].querySelector('[data-action="' + name + '"]'));
+  const act = name => click(shownRows(h.view)[0].querySelector('[data-action="' + name + '"]'));
   const links = [];
   h.view.copyLink = h.view.openExternal = url => links.push(url);
   h.plugin.canCreateTask = () => true;
@@ -377,12 +393,12 @@ test("a changed published target replaces its path and action even with the same
   t.after(() => h.close());
   let opened;
   h.view.openExternal = url => { opened = url; };
-  h.app._files.set(path, publishedNote("o/s", "new.md"));
+  await h.app.vault.modify(h.app.vault.getFileByPath(path), publishedNote("o/s", "new.md"));
   h.plugin.changed("published");
   await h.settle();
   const row = shownRows(h.view)[0];
   assert.match(row.textContent, /o\/s:docs\/new\.md/);
-  click(h.env, row.querySelector('[data-action="github"]'));
+  click(row.querySelector('[data-action="github"]'));
   assert.equal(opened, "https://github.com/o/s/pull/4");
 });
 
@@ -390,7 +406,6 @@ test("an unbound deep link never reveals the current project's same-numbered iss
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
   t.after(() => h.close());
   let reveals = 0;
-  h.app.workspace.getLeavesOfType = () => [{ view: h.view }];
   h.app.workspace.revealLeaf = async () => { reveals++; };
   await h.plugin.openItem("gone/project", 1);
   await h.settle();
@@ -410,7 +425,6 @@ test("an unbound deep link never reveals the current project's same-numbered iss
 test("a binding replaced during reveal cannot redirect an item request", async t => {
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: {}, "o/s": {} } });
   t.after(() => h.close());
-  h.app.workspace.getLeavesOfType = () => [{ view: h.view }];
   h.app.workspace.revealLeaf = async () => {
     h.plugin.applyBindings(JSON.stringify({ schema: 1, projects: { demo: { ...nested.projects.demo, repo: "o/s" } } }));
   };
@@ -424,7 +438,7 @@ const closedIssues = { repo, kind: "issues", state: "closed" };
 
 test("reopening from Closed refreshes every cached state even without an Open list", async t => {
   let state = "closed";
-  const h = await projectSession(t, ({ path, url }) => {
+  const h = await listSession(t, ({ path, url }) => {
     const row = issue(repo, 1, { state });
     if (path.endsWith("/issues")) return answer(["all", state].includes(url.searchParams.get("state")) ? [row] : []);
     return answer(path.endsWith("/issues/1") ? row : []);
@@ -435,7 +449,7 @@ test("reopening from Closed refreshes every cached state even without an Open li
   h.calls.length = 0;
   state = "open";
   h.plugin.afterOwnAction({ repo }, 1, "issue");
-  await turn();
+  await h.clock.advance(0);
   assert.equal(h.data.list(closedIssues).items.length, 0);
   assert.equal(h.data.list(all).items[0].state, "open");
   assert.deepEqual(h.calls.filter(c => c.path.endsWith("/issues")).map(c => c.url.searchParams.get("state")).sort(), ["all", "closed"]);
@@ -444,7 +458,7 @@ test("reopening from Closed refreshes every cached state even without an Open li
 test("pre-action list and detail responses cannot restore an old state over a later refresh", async t => {
   const gate = Promise.withResolvers();
   let phase = "initial", held = 0;
-  const h = await projectSession(t, async ({ path }) => {
+  const h = await listSession(t, async ({ path }) => {
     if (path.endsWith("/comments")) return answer([]);
     const open = phase === "after";
     if (phase === "held") { held++; await gate.promise; }
@@ -454,11 +468,11 @@ test("pre-action list and detail responses cannot restore an old state over a la
   await h.data.loadList(closedIssues);
   phase = "held";
   const before = Promise.all([h.data.loadList(closedIssues), h.data.loadDetail({ ...item, kind: "issue" })]);
-  await turn();
+  await h.clock.advance(0);
   assert.equal(held, 2);
   phase = "after";
   h.plugin.afterOwnAction({ repo }, 1, "issue");
-  await turn();
+  await h.clock.advance(0);
   gate.resolve();
   await before;
   assert.equal(h.data.item(item).state, "open");
@@ -468,27 +482,27 @@ test("pre-action list and detail responses cannot restore an old state over a la
 
 test("a refreshed item cannot appear under the wrong state if reloading the list fails", async t => {
   let reopened = false;
-  const h = await projectSession(t, ({ path }) => {
+  const h = await listSession(t, ({ path }) => {
     if (path.endsWith("/issues")) return reopened ? answer({}, 503) : answer([issue(repo, 1, { state: "closed" })]);
     return answer(path.endsWith("/issues/1") ? issue(repo, 1) : []);
   });
   await h.data.loadList(closedIssues);
   reopened = true;
   h.plugin.afterOwnAction({ repo }, 1, "issue");
-  await turn();
+  await h.clock.advance(0);
   assert.equal(h.data.item(item).state, "open");
   assert.equal(h.data.list(closedIssues).items.length, 0);
 });
 
 test("cached review authors survive an older snapshot and a review that arrives before its pull request", async t => {
   const slow = Promise.withResolvers();
-  const h = await projectSession(t, async ({ path }) => {
+  const h = await listSession(t, async ({ path }) => {
     if (path.endsWith("/pulls/1")) { await slow.promise; return answer(pullRequest(repo, 1)); }
     if (path.endsWith("/reviews")) return answer([{ id: 4, state: "COMMENTED", user: { login: "ALICE" } }]);
     return answer([]);
   });
   const loading = h.data.loadDetail({ ...item, kind: "pull" });
-  await turn();
+  await h.clock.advance(0);
   slow.resolve();
   await loading;
   assert.equal(h.plugin.reviewedByMe(repo, 1), true);
@@ -509,20 +523,19 @@ test("cached review authors survive an older snapshot and a review that arrives 
 test("a tab hidden during a reconnection refreshes a recent list when it is shown, even after the window got focus", async t => {
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
   t.after(() => h.close());
-  h.plugin.openViews = () => [h.view];
   h.fake.reset();
-  h.env.setHidden(true);
+  h.clock.hide();
   h.plugin.onOnline(true);
   h.plugin.onWindowFocus();
   await h.settle();
   const lists = () => h.fake.log.filter(r => r.path === "/repos/o/r/issues").length;
   assert.equal(lists(), 0);
-  h.env.setHidden(false);
+  h.clock.show();
   await h.settle();
   assert.equal(lists(), 1);
-  h.env.setHidden(true);
+  h.clock.hide();
   await h.settle();
-  h.env.setHidden(false);
+  h.clock.show();
   await h.settle();
   assert.equal(lists(), 1, "showing the tab again asks nothing");
 });
