@@ -1396,10 +1396,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
+  endsTieAsOwner(v) { return this.manages && (this.actor === v.owner || !this.format2); }
+
   renderTieBreak(v, vote, api, writable) {
-    const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.review;
+    const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.isReview;
     const tied = waits ? vote.result?.tied || [] : [], decider = V.tieBreakerOf(api) || v.owner, mine = !!this.actor && this.actor === decider;
-    const records = this.actor === v.owner || (!!this.format2 && typeof api?.tiebreak === "function");
+    const records = this.endsTieAsOwner(v) || (!!this.format2 && typeof api?.tiebreak === "function");
     const ready = waits && V.tiebreakReady(vote), otherAnswers = waits && tied.includes("other") ? V.distinctOtherAnswers(vote.tally) : [];
     const deps = waits && [mine && records && writable && ready && tied.length > 0, mine, records, ready, tied, otherAnswers, decider, v.options];
     memo(this, "tieBreak", this.tieBreakEl, waits, deps, box => {
@@ -1415,7 +1417,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.tieBreakButtons = this.renderChoiceSection(box, {
         title: "Tied: break the tie",
         helpText: this.actor === v.owner ? TIE_OWNER_HELP : "These options have the most votes. As the team's tie-breaker you choose the result.",
-        otherAnswers, ids: tied, values: v, onPick: id => this.breakTie(id),
+        otherAnswers, ids: tied, values: v, disabled: !writable, onPick: id => this.breakTie(id),
       });
     }, true);
   }
@@ -1423,7 +1425,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   async breakTie(choice) {
     if (this.busy) return;
     const v = this.lastDecision?.values || {};
-    if (this.actor && this.actor === v.owner) return this.endVoting(choice);
+    if (this.endsTieAsOwner(v)) return this.endVoting(choice);
     await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async (api, d, actor) => {
       P.must(typeof api.tiebreak === "function", "Update Orbit Identity to break ties.");
       await writeTiebreak(this.plugin, api, d, actor, choice);
