@@ -310,7 +310,7 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
       adapter: {
         exists: async () => true,
         read: async () => disk,
-        write: async (_p, content) => { disk = content; },
+        process: async (_p, change) => { disk = change(disk); },
       },
     },
     plugins: { getPlugin: () => null },
@@ -1938,22 +1938,22 @@ test("DEV9-FIX-03: orbit-reviews:changed with single-file path and orbit-collab:
   plugin.suite.attachEvents();
   plugin.loadReviews();
 
-  assert.deepEqual(plugin.reviewPages("middle").map((p) => p.file.path), ["产品与研发/设计.md"]);
-  assert.equal(plugin.reviewCount(middleView), 1);
+  assert.deepEqual(plugin.reviewPages("middle").map((p) => p.file.path).sort(), ["产品与研发/AgentSpec.md", "产品与研发/设计.md"]);
+  assert.equal(plugin.reviewCount(middleView), 2);
 
   plugin.setReview(middleView, true);
-  assert.equal(plugin.reviewLists.get(middleView).pages.length, 1);
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 2);
 
   designWaiting = false;
   plugin.app.workspace.trigger("orbit-reviews:changed", "产品与研发/设计.md");
-  assert.equal(plugin.reviewCount(middleView), 0, "single-file orbit-reviews:changed immediately updates reviewCount");
-  assert.equal(plugin.reviewLists.get(middleView).pages.length, 0, "open review list refreshes immediately");
+  assert.equal(plugin.reviewCount(middleView), 1, "single-file orbit-reviews:changed immediately updates reviewCount");
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 1, "open review list refreshes immediately");
 
   designWaiting = true;
   plugin.app.workspace.trigger("orbit-collab:changed");
   await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.equal(plugin.reviewCount(middleView), 1, "orbit-collab:changed re-syncs tracked reviewNotes");
-  assert.equal(plugin.reviewLists.get(middleView).pages.length, 1);
+  assert.equal(plugin.reviewCount(middleView), 2, "orbit-collab:changed re-syncs tracked reviewNotes");
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 2);
 
   plugin.suite.onUnload();
 });

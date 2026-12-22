@@ -1424,7 +1424,6 @@ class SyncEngine {
     const res = await this.hooks.verifyObsidian({ changed, before, git: this.git });
     const raw = Array.isArray(res) ? res : (res?.rolledBack || res?.untrusted || []);
     const rolled = raw.map(i => (typeof i === "string" ? i : i?.path)).filter(Boolean);
-    this.markSelfWrite(rolled, 3000);
     for (const p of rolled) this.held.add(p);
     return res;
   }

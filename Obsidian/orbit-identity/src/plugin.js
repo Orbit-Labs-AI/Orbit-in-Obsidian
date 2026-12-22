@@ -1197,9 +1197,17 @@ class OrbitIdentityPlugin extends Plugin {
       return existing ? this.workspaceService.updateTask(id, patch, options) : this.workspaceService.createTask(patch, id);
     }
     const prev = this.journal.get(kind, id), taskId = patch.taskId || prev?.values.taskId;
-    const decComment = kind === "comment" && (patch.decisionId || prev?.values.decisionId);
+    if (kind === "comment") patch = { ...patch };
+    const decComment = kind === "comment" && (prev?.values.decisionId || patch.decisionId);
     if (["comment", "decision"].includes(kind) && !decComment && taskId && this.workspaceService?.get(taskId)) await this.workspaceService.pinTask(taskId);
     const guarded = { ...options, expectedHeads: options?.expectedHeads ?? prev?.heads ?? [] };
+    if (decComment) {
+      const { assertDecisionDiscussion } = require("../../orbit-core/collab/notification-links");
+      const check = () => assertDecisionDiscussion(this.app, this.journal.get("decision", decComment));
+      check();
+      const before = guarded.beforeWrite;
+      guarded.beforeWrite = async () => { await before?.(); check(); };
+    }
     return this.withWritableJournal(async () => {
       if (kind === "member") {
         const actor = this.getActor();

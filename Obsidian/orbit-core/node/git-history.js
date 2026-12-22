@@ -654,12 +654,12 @@ class GitHistory {
     return commits;
   }
 
-  async noteLog(p, limit = 200, { moves = null } = {}) {
+  async noteLog(p, limit = 200, { moves = null, rev = "HEAD" } = {}) {
     const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
     const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
     const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
     const fmt = `${FMT_BASE}%x00%P%x00%B`;
-    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
+    return this._withHeadRing("noteLog", revision(rev), `${file}\0${count}\0${chainKey}`, async sha => {
       if (!chain) {
         const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
         return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
