@@ -978,7 +978,7 @@ class ReminderView extends ItemView {
     return JSON.stringify([
       "t", language(), data.dayStamp, row.id, row.kind, row.category, row.title, row.reason, row.due, row.ended, row.archivedAt, row.settled, row.held, row.round,
       facts.item, facts.sender, facts.archived, facts.review?.state, facts.review?.round, facts.review?.next, facts.review?.incomplete,
-      facts.vote?.phase, facts.vote?.tally?.voters, facts.vote?.total, facts.context,
+      facts.vote?.phase, facts.vote?.tally?.voters, facts.vote?.total, facts.voteRequested, facts.context,
       p.todoRead(row.id), rc?.status || "", rc?.until > data.now ? rc.until : 0,
       tk && [tk.values?.status, tk.values?.priority, tk.values?.due, tk.source?.path || "", tk.assignees || null],
       dec && [dec.values?.status, dec.values?.mode, dec.values?.allowOther, dec.values?.options, dec.values?.document, Boolean(dec.archived)],
@@ -1354,7 +1354,7 @@ class ReminderView extends ItemView {
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !p.allowed(path, api) || !fileOf(this.app, path), act((_c, e) => p.openTopic(actor, null, { kind: "page", path, line: 0 }, api, e)));
     if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", () => p.restoreTodo(row.id), { variant: "quiet", action: "restore" }); }
-    else if (!row.held && !facts.vote?.result?.incomplete) this.todoActions(bar, row, data, facts, error, menu);
+    else if (!row.held && (!facts.vote?.result?.incomplete || facts.voteRequested)) this.todoActions(bar, row, data, facts, error, menu);
     if (!arch && !ended) menu.push(archiveItem);
     if (!bar.childElementCount) bar.remove();
     this.finishCard(item, main, bar, error, menu, open);

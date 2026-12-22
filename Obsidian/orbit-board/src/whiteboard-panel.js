@@ -77,6 +77,10 @@ function stateOf(view) {
   return wb;
 }
 
+function moveOrigin(wb, id, actor) {
+  return wb.batches.get(actor)?.pending.get(id)?.origin || { position: wb.folded.get(id) || null };
+}
+
 function queueMoves(view, nodes, actor = view.plugin.provider()?.getActor?.()) {
   if (!nodes.length) return null;
   const wb = view.wb;
@@ -86,7 +90,10 @@ function queueMoves(view, nodes, actor = view.plugin.provider()?.getActor?.()) {
     batch = { actor, pending: new Map(), timer: 0, failures: 0, error: "", notified: "" };
     wb.batches.set(actor, batch);
   }
-  for (const n of nodes) batch.pending.set(n.id, n);
+  for (const n of nodes) {
+    n.origin ||= moveOrigin(wb, n.id, actor);
+    batch.pending.set(n.id, n);
+  }
   if (wb.snapshot?.actor === actor) wb.pending = batch.pending;
   view.plugin.unsavedLayouts?.add(view);
   return batch;
@@ -629,9 +636,9 @@ const whiteboardPanel = {
     return snap;
   },
 
-  wbMove(id, x, y, actor = this.plugin.provider()?.getActor?.()) {
+  wbMove(id, x, y, actor = this.plugin.provider()?.getActor?.(), origin) {
     const wb = stateOf(this), at = stampAfter(wb.folded.get(id)?.at, wb.batches.get(actor)?.pending.get(id)?.at);
-    const batch = queueMoves(this, [{ id, x: snap(x), y: snap(y), at }], actor);
+    const batch = queueMoves(this, [{ id, x: snap(x), y: snap(y), at, origin }], actor);
     if (batch) saveAfter(this, batch, SAVE_MS);
     if (wb.viewport?.isConnected) this.wbApply();
   },
@@ -646,19 +653,48 @@ const whiteboardPanel = {
     if (!nodes.length || wb.unsupported) { updateNotice(wb); return false; }
     const api = this.plugin.provider();
     if (api && typeof api.request !== "function") { wb.unsupported = true; updateNotice(wb); return false; }
+    if (api && batch.writing?.api === api) {
+      await batch.writing.done.catch(() => {});
+      return !batch.pending.size || this.wbSave(batch);
+    }
+    const write = { api };
     try {
       if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-      if (api.getActor() !== batch.actor) throw new Error(t("Switch back to @{login} to save these moves.", { login: batch.actor }));
-      await api.request({ operation: "board.layout.set", nodes });
+      const actor = api.getActor();
+      if (!actor) throw new Error(t("Orbit Identity has not confirmed your account yet."));
+      if (actor !== batch.actor) throw new Error(t("Switch back to @{login} to save these moves.", { login: batch.actor }));
+      const moves = nodes.map(({ origin, ...n }) => ({ ...n, base: origin.position }));
+      write.done = Promise.resolve(api.request({ operation: "board.layout.set", nodes: moves }));
+      batch.writing = write;
+      const result = await write.done;
+      const conflicts = new Map((result?.conflicts || []).map(c => [c.id, c.current]));
+      let replaced = false;
       for (const n of nodes) {
-        if (batch.pending.get(n.id) === n) batch.pending.delete(n.id);
+        const pending = batch.pending.get(n.id);
+        if (pending === n) batch.pending.delete(n.id);
+        if (conflicts.has(n.id)) {
+          if (pending !== n) continue;
+          const current = conflicts.get(n.id);
+          wb.saved.delete(n.id);
+          if (current) wb.folded.set(n.id, current);
+          else wb.folded.delete(n.id);
+          replaced = true;
+          continue;
+        }
         const place = { x: n.x, y: n.y, at: n.at };
+        if (movedLater(place, n.origin.position)) n.origin.position = place;
         if (movedLater(place, wb.saved.get(n.id))) wb.saved.set(n.id, place);
         if (movedLater(place, wb.folded.get(n.id))) wb.folded.set(n.id, place);
       }
       rememberFold(wb);
       layoutSaved(this, batch);
-      return true;
+      if (replaced) {
+        const text = t("Some cards moved before this save, so Orbit kept the team's positions for those cards.");
+        if (wb.closing || !this.board?.isConnected) new Notice(text);
+        else this.showStatus(text);
+        if (wb.viewport?.isConnected) this.wbApply();
+      }
+      return !replaced;
     } catch (err) {
       if (!nodes.some(n => batch.pending.get(n.id) === n)) return false;
       if (unsupportedLayoutError(err)) wb.unsupported = true;
@@ -668,6 +704,8 @@ const whiteboardPanel = {
       }
       updateNotice(wb);
       return false;
+    } finally {
+      if (batch.writing === write) batch.writing = null;
     }
   },
 
@@ -696,6 +734,7 @@ const whiteboardPanel = {
   wbMoveDrag(e, card, task) {
     const wb = this.wb, id = task.id, start = { ...posOf(wb, id) }, from = { x: e.clientX, y: e.clientY };
     const drag = { id, actor: this.plugin.provider()?.getActor?.() || "", x: start.x, y: start.y, moved: false };
+    const origin = moveOrigin(wb, id, drag.actor);
     card?.setPointerCapture?.(e.pointerId);
     beginGesture(this, (card || wb.viewport).ownerDocument, e.pointerId, {
       move: next => {
@@ -716,7 +755,7 @@ const whiteboardPanel = {
         if (!drag.moved) return;
         this.plugin.releaseDrag("whiteboard");
         wb.cards.get(id)?.classList.remove("is-moving");
-        if (!cancelled) this.wbMove(id, drag.x, drag.y, drag.actor);
+        if (!cancelled) this.wbMove(id, drag.x, drag.y, drag.actor, origin);
         else if (!disposing) this.wbApply();
         this.plugin.notify();
       },

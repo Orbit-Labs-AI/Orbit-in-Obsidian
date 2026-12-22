@@ -334,6 +334,23 @@ test("the reminder listing reads Identity's holds once, only for the affected de
   } finally { service.dispose(); }
 });
 
+test("a held ballot only suppresses its own voter's invitation while voting is open", () => {
+  const f = fixture({ decisions: [decision("d1", { eligible: ["alice", "bob"] })] });
+  const service = new ReminderService(f.plugin);
+  let records = [{ kind: "ballot", id: "d1--bob" }];
+  f.api.held = () => ({ records });
+  const requests = () => service.currentListing().rows.map(row => row.category);
+  try {
+    assert.deepEqual(requests(), ["vote"]);
+    records.push({ kind: "ballot", id: "d1--alice" });
+    f.bumpJournal();
+    assert.deepEqual(requests(), []);
+    records = [{ kind: "decision", id: "d1" }];
+    f.bumpJournal();
+    assert.deepEqual(requests(), []);
+  } finally { service.dispose(); }
+});
+
 test("each decision names the next time its reminders change: its deadline, then the end of the counting grace", () => {
   const now = new Date(2026, 10, 22, 10, 0);
   const closesAt = new Date(now.getTime() + 2 * 3600000).toISOString();

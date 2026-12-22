@@ -372,6 +372,7 @@ test("A disputed field of a task: theirs changes the data, the box, the section 
     assert.equal(merged.conflicts.length, 1);
     const written = later(String(merged.content)), raw = windows ? `\uFEFF${written.replace(/\n/g, "\r\n")}` : written;
     const files = new Map([[recordFile(ID1), json(record(ID1, { path, ...merged.conflicts[0] }))], [path, raw]]), { store } = vaultOf(files);
+    store.plugin.selfLogin = () => "bob";
     await store.load();
     return { files, store, raw };
   };
