@@ -242,6 +242,14 @@ function rewriteLine(line, fix, st) {
         else if (c === ']' && !--d) { close = j; break; }
         j++;
       }
+      if (line[open + 1] === '[' && close >= 0 && line[close - 1] === ']') {
+        const start = open + 2;
+        const wiki = line.slice(start, close - 1);
+        const path = wiki.split(/#|\\?\|/, 1)[0];
+        out += line.slice(i, start) + (relativeWikiPath(path) ? fix(path, true) : path) + line.slice(start + path.length, close + 1);
+        i = close + 1;
+        continue;
+      }
       const dest = close >= 0 && line[close + 1] === '(' ? parseDest(line, close + 1) : null;
       if (dest) {
         const inner = line.slice(open + 1, close);
@@ -270,11 +278,19 @@ function relativeDestination(raw) {
   return { ang, path, part, sub: at < 0 ? '' : href.slice(at) };
 }
 
+function relativeWikiPath(path) {
+  return /^\.\.?\/[^#|\\\[\]\x00-\x1f]+$/.test(path);
+}
+
+function wikiMatches(path, target) {
+  return path && (path.toLowerCase() === target.toLowerCase() || (path + '.md').toLowerCase() === target.toLowerCase());
+}
+
 function linkSources(text, resolve) {
-  const result = [];
-  rewriteLinks(text, (raw) => {
-    const link = relativeDestination(raw);
-    result.push(link && { raw, target: resolve(link.path) });
+  const result = new Map();
+  rewriteLinks(text, (raw, at) => {
+    const path = at < 0 ? raw : relativeDestination(raw)?.path;
+    if (path) result.set(at, { raw, target: resolve(path) });
     return raw;
   });
   return result;
@@ -284,12 +300,32 @@ function relinkMoved(text, from, to, { exists, moved = (p) => p, undo = null, ch
   const oldDir = parentOf(from);
   const newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
-  let index = 0;
-  return rewriteLinks(text, (raw) => {
-    const at = index++;
-    const prior = sources?.[at];
+  return rewriteLinks(text, (raw, at) => {
+    const prior = sources?.get(at);
     if (sources && !prior) return raw;
     const original = prior?.raw ?? raw;
+    if (at < 0) {
+      if (raw !== original || prior?.target === null) return raw;
+      const before = resolveLink(oldDir, original);
+      if (!before) return raw;
+      const path = moved(before);
+      const target = prior?.target?.path ?? (exists(path) ? path : moved(before + '.md'));
+      if (!exists(target)) return raw;
+      let next;
+      if (undo) {
+        const pair = undo.get(at);
+        if (pair?.after !== original || !relativeWikiPath(pair.before) || !wikiMatches(resolveLink(newDir, pair.before), target)) return raw;
+        next = pair.before;
+      } else {
+        if (wikiMatches(resolveLink(newDir, raw), target)) return raw;
+        const dest = relativeLink(newDir, target);
+        next = /^\.\.?\//.test(dest) ? dest : './' + dest;
+        if (!/\.md$/i.test(raw)) next = next.replace(/\.md$/i, '');
+        if (!relativeWikiPath(next)) return raw;
+      }
+      if (next !== original) changes?.push([at, original, next]);
+      return next;
+    }
     const link = relativeDestination(original);
     if (!link) return raw;
     if (raw !== original) {
@@ -328,6 +364,9 @@ function rewriteLinks(text, fix) {
   if (/^(?:tasks|personal-(?:tasks|board))$/.test(String(properties.orbit_kind ?? '')) || MANAGED_PAGE.test(body)) return text;
   const lines = body.split('\n');
   const st = { rm: false };
+  let markdown = 0;
+  let wiki = 0;
+  const destination = (raw, isWiki) => fix(raw, isWiki ? --wiki : markdown++);
   let fence = null;
   let fq = 0;
   let math = false;
@@ -355,7 +394,7 @@ function rewriteLinks(text, fix) {
       ind = /^( {4}|\t)/.test(rest) && (ind || wasBlank) ? true : blank ? ind : false;
       if (ind && !blank) continue;
     }
-    lines[i] = rewriteLine(line, fix, st) + cr;
+    lines[i] = rewriteLine(line, destination, st) + cr;
   }
   return prefix + lines.join('\n');
 }
