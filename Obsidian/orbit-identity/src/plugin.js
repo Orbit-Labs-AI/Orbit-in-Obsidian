@@ -63,6 +63,7 @@ const BUILD = "2026.12.11-dev.22";
 const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
 const DEVICE_KEY = "orbit-identity-device", DEVICE_RETRY_MS = 300000;
+const IDENTITY_RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const JOURNAL_PLACES = Object.freeze(["events", "packs", "purged", "flags", "admin"]);
 const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal", "identity:workspace", "identity:reminders"]);
@@ -628,9 +629,14 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   suiteBuild() { return `${this.manifest?.version || "0.0.0"}+${BUILD}`; }
+  cancelTimer(key) {
+    if (!this.timers.has(key)) return;
+    window.clearTimeout(this.timers.get(key));
+    this.timers.delete(key);
+  }
   debounce(key, ms, fn) {
     if (this.disposed) return;
-    window.clearTimeout(this.timers.get(key));
+    this.cancelTimer(key);
     this.timers.set(key, window.setTimeout(() => { this.timers.delete(key); if (!this.disposed) fn(); }, ms));
   }
   watchVault() {
@@ -847,20 +853,28 @@ class OrbitIdentityPlugin extends Plugin {
         Object.assign(this, { identityRequested: false, journalRequested: false, journalPaths: null, passJournal: readJournal, passPaths: jPaths });
         if (readGit) {
           this.identityAttempted = true;
+          let root = "", stamp = "";
           try {
             const adapter = this.app.vault.adapter;
             if (typeof adapter.getBasePath !== "function") fail("A desktop filesystem vault is required to read Git identity.");
-            const root = adapter.getBasePath(), stamp = await gitIdentityMod().identityStamp(root);
+            root = adapter.getBasePath();
+            stamp = await gitIdentityMod().identityStamp(root);
             this.assertActive();
             const login = await readIdentity(root);
             this.assertActive();
             if (login !== null && (typeof login !== "string" || !validLogin(login) || login !== login.toLowerCase())) fail("Git identity did not return a valid lowercase GitHub login.");
-            Object.assign(this, { actor: login, identityError: "", verifiedIdentity: { login, stamp, root } });
+            Object.assign(this, { actor: login, identityError: "", verifiedIdentity: { login, stamp, root }, identityFailures: 0, identityFailure: "" });
+            this.cancelTimer("identity");
             idErr = null;
           } catch (err) {
             if (this.disposed) throw err;
-            Object.assign(this, { actor: null, identityError: messageOf(err), verifiedIdentity: null });
-            idErr = err;
+            const known = this.verifiedIdentity, kept = Boolean(stamp && known && known.stamp === stamp && known.root === root);
+            const msg = messageOf(err);
+            if (msg !== this.identityFailure) this.logger?.warn("identity.read-failed", { error: msg, kept });
+            this.identityFailure = msg;
+            if (!kept) Object.assign(this, { actor: null, identityError: msg, verifiedIdentity: null });
+            idErr = kept ? null : err;
+            if (stamp) this.retryIdentity();
           }
         }
         this.assertActive();
@@ -894,6 +908,15 @@ class OrbitIdentityPlugin extends Plugin {
     });
     this.changed();
     return this.refreshPromise;
+  }
+
+  retryIdentity() {
+    const failures = this.identityFailures || 0;
+    this.identityFailures = failures + 1;
+    this.debounce("identity", IDENTITY_RETRY_MS[Math.min(failures, IDENTITY_RETRY_MS.length - 1)], () => {
+      if (this.storeMoving) this.retryIdentity();
+      else void this.backgroundRefresh(true, { journal: false });
+    });
   }
 
   requestJournal(paths) {
