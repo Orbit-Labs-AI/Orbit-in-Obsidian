@@ -3,7 +3,7 @@
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { button, el } = require("./ui-kit");
-const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, stable } = require("./core-constants");
+const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, stable, teamOf } = require("./core-constants");
 function ensureKitStyles(target, layer) {
   const rt = require("../ui/kit-styles-runtime");
   if (!rt.KIT_LAYER_SOURCES.review.length) {
@@ -14,7 +14,7 @@ function ensureKitStyles(target, layer) {
   }
   return rt.ensureKitStyles(target, layer);
 }
-const { decisionState, voteDeadline } = require("./decisions-tally");
+const { decisionState, voteDeadline, voteWakeDelay, heldBallotsFor, HELD_VOTE_TEXT, voteTally, sameBallotAnswer } = require("./decisions-tally");
 const { documentLifecycle, documentEvents, boundDecision, reviewPage } = require("./notification-links");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -374,7 +374,8 @@ function describe(row, ev, { app, api, timeline, close }) {
   if (ev.type === "deadline") {
     verb(t("Voting ended at the deadline"));
     if (!showResult()) {
-      if (ev.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: ev.name }), "orange");
+      if (ev.waiting === "held") toneChip(what, t(HELD_VOTE_TEXT), "orange");
+      else if (ev.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: ev.name }), "orange");
       else if (ev.tied) toneChip(what, t("Tied"), "gray");
       else if (ev.other) toneChip(what, t("Other leads, waiting for the owner"), "orange");
       else if (ev.waiting === "owner") toneChip(what, t(ev.empty ? "No votes by the deadline" : "Too few voters by the deadline"), "orange");
@@ -730,37 +731,33 @@ function decisionStatus(decision, state = null, team = null, name = l => `@${l}`
   if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
   const phase = state?.phase || (v.status === "open" ? "voting" : v.status);
   if (phase === "draft") return { label: t("Draft"), tone: "gray" };
+  if (state?.result?.incomplete) return { label: t(HELD_VOTE_TEXT), tone: "orange" };
   if (phase === "voting") return state?.counting ? { label: t("Counting"), tone: "orange" } : { label: t("Voting"), tone: "accent" };
   if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
   if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || v.owner) }), tone: "orange" };
   return { label: t("Closed"), tone: "green" };
 }
 
-async function decisionTimeline(api, id) {
+async function decisionTimeline(api, id, now = Date.now()) {
   if (typeof api?.get !== "function") throw new Error("Update and enable Orbit Identity first.");
   const notes = [];
   try { if (typeof api.isCold === "function" && api.isCold("decision", id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] }); }
   catch (err) { notes.push(err instanceof Error ? err.message : String(err || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
-  const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(r => [r, inOrder(r.history)]));
-  const decisionEvents = inOrder(decision.history);
-  const ballotAt = (r, at) => {
-    let st = null;
-    for (const ev of orderedBallots.get(r)) { if (atOf(ev.at) > at) break; st = { ...st, ...ev.patch }; }
-    return st;
-  };
+  const heldBallots = heldBallotsFor(api), held = heldBallots(id);
+  const ballots = decisionRecords(api, "ballot", id), decisionEvents = inOrder(decision.history);
+  let team = null, state = null;
+  try { team = typeof api.team === "function" ? api.team() || null : null; } catch {}
+  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team, now, heldBallots }) : null; } catch {}
   const choiceIds = def => [...(def.options || []).map(i => i.id), ...(def.allowOther ? ["other"] : [])];
   const sortCounts = (def, get) => choiceIds(def).map(c => ({ label: optionLabel(def, c), count: get(c) })).sort((a, b) => b.count - a.count);
-  const resultOf = (def, at) => {
+  const resultOf = (def, closing) => {
     if (def.outcome) return { result: "outcome", label: optionLabel(def, def.outcome) };
-    if (def.mode !== "multiple") return {};
-    const counts = new Map(choiceIds(def).map(c => [c, 0]));
-    for (const r of ballots) {
-      const st = ballotAt(r, at);
-      if (st && !st.withdrawn) for (const c of st.choices || []) if (counts.has(c)) counts.set(c, counts.get(c) + 1);
-    }
-    return { result: "counts", counts: sortCounts(def, c => counts.get(c)) };
+    if (held || def.mode !== "multiple") return {};
+    const end = snapshots.length === decisionEvents.length && state && !state.conflicted ? state
+      : voteTally({ ...decision, values: def, conflicts: {}, history: decisionEvents.slice(0, snapshots.length) }, ballots, atOf(closing), { format: teamOf(team).decisionFormat, closing });
+    return { result: "counts", counts: sortCounts(def, c => end.tally.counts[c] || 0) };
   };
   const events = [], snapshots = [];
   let values = null;
@@ -779,8 +776,8 @@ async function decisionTimeline(api, id) {
     const closing = changed("status") && values.status === "closed", recorded = changed("outcome") && values.status === "closed" && Boolean(values.outcome);
     if (changed("status")) {
       if (values.status === "open") events.push({ type: before.status === "closed" ? "reopened" : "started", at, actor });
-      else if (closing) events.push({ type: "ended", at, actor, ...resultOf(values, at) });
-    } else if (recorded) events.push({ type: "outcome", at, actor, ...resultOf(values, at) });
+      else if (closing) events.push({ type: "ended", at, actor, ...resultOf(values, ev.at) });
+    } else if (recorded) events.push({ type: "outcome", at, actor, ...resultOf(values, ev.at) });
     if (changed("rationale")) {
       if ((closing || recorded) && values.rationale) events.at(-1).text = shortText(values.rationale, 60);
       else if (!closing && !recorded) events.push({ type: "context", at, actor, text: shortText(values.rationale, 80) || t("Cleared") });
@@ -798,9 +795,9 @@ async function decisionTimeline(api, id) {
   };
   for (const r of ballots) {
     let prev = null;
-    for (const ev of orderedBallots.get(r)) {
+    for (const ev of inOrder(r.history)) {
       const st = { ...prev, ...ev.patch }, at = atOf(ev.at);
-      const same = prev && stable(prev.choices) === stable(st.choices) && Boolean(prev.withdrawn) === Boolean(st.withdrawn) && (prev.otherText || "") === (st.otherText || "");
+      const same = prev && sameBallotAnswer(prev, st);
       if (!same) {
         const change = st.withdrawn ? "withdrawn" : prev && !prev.withdrawn ? "changed" : "cast", def = definitionAt(at);
         const choices = st.withdrawn ? [] : [...(st.choices || [])];
@@ -823,18 +820,15 @@ async function decisionTimeline(api, id) {
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
   const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(l => l?.kind === "page").map(l => followPath(api, l.target));
   events.push(...moveEvents(api, pages, { since: atOf(decisionEvents[0]?.at), linked: true }));
-  if (decision.tiebreak?.choice) {
+  if (!held && decision.tiebreak?.choice) {
     const tat = atOf(decision.tiebreak.at);
     events.push({ type: "tiebreak", at: tat, actor: decision.tiebreak.actor || "", choice: decision.tiebreak.choice, label: optionLabel(definitionAt(tat), decision.tiebreak.choice) });
   }
-  let team = null, state = null;
-  try { team = typeof api.team === "function" ? api.team() || null : null; } catch {}
-  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch {}
   if (state && !state.conflicted) {
     const cur = decision.values, first = Date.parse(cur.closesAt || ""), step = EXTENSION_DAYS * 86400000;
     for (let i = 0; i < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); i++) {
       const at = first + i * step, until = new Date(at + step).toISOString();
-      const reason = voteDeadline(decision, ballots, DECISION_FORMAT, at + VOTE_GRACE_MS).unanswered || state.unanswered;
+      const reason = voteDeadline(decision, ballots, DECISION_FORMAT, at + VOTE_GRACE_MS, { held }).unanswered || state.unanswered;
       events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }], reason });
     }
     if (state.phase === "ended") {
@@ -897,7 +891,7 @@ class DecisionHistoryModal extends HistoryModalBase {
     try {
       const d = api?.get("decision", this.id), team = typeof api?.team === "function" ? api.team() : null;
       return JSON.stringify([
-        d?.heads || null, d?.archived || null, d?.tiebreak || null,
+        d?.heads || null, d?.archived || null, d?.tiebreak || null, d?.extension || null, heldBallotsFor(api)(this.id),
         headsOf(decisionRecords(api, "ballot", this.id)), headsOf(decisionRecords(api, "comment", this.id)),
         team?.decisionFormat ?? null, team?.tieBreaker ?? null,
       ]);
@@ -918,11 +912,11 @@ class DecisionHistoryModal extends HistoryModalBase {
   async read(signal) {
     const api = identity(this.app);
     if (!api) throw new Error("Update and enable Orbit Identity first.");
-    const timeline = withPageEvents(this.app, await decisionTimeline(api, this.id));
+    const now = Date.now(), timeline = withPageEvents(this.app, await decisionTimeline(api, this.id, now));
     if (signal?.aborted || this.closed) return this.value || timeline;
     clearTimeout(this.deadlineTimer);
-    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
-    if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load({ quiet: true }); }, Math.min(due + 50, 2147483647));
+    const delay = voteWakeDelay(timeline.state, now);
+    if (delay !== null) this.deadlineTimer = setTimeout(() => { void this.load({ quiet: true }); }, delay);
     const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
     if (key === this.key && this.value) return this.value;
     this.key = key;

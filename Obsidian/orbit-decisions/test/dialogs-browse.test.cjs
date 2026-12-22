@@ -132,6 +132,32 @@ describe("browse decisions", () => {
     modal.close();
   });
 
+  it("a vote that ends during sleep shows as ended in the card, dialog, list and history within fifteen waking minutes", async t => {
+    const { createClock } = await import("../../orbit-testkit/clock.mjs");
+    const clock = createClock({ now: "2026-12-01T22:00:00Z" }), minute = 60000;
+    clock.install(t);
+    const { host, modal } = await browse({
+      decisions: [[DECISION_ID, { closesAt: "2026-12-02T08:00:00.000Z" }]],
+      prepare: host => host.ballot(DECISION_ID, ["a"], { as: "bob" }),
+    });
+    const { DecisionCardChild } = host.load("orbit-decisions/src/card.js"), box = host.doc.createElement("div");
+    host.doc.body.appendChild(box);
+    const card = new DecisionCardChild(box, host.plugin, DECISION_ID);
+    card.load();
+    const dialog = host.openDialog(DECISION_ID);
+    const history = await host.load("orbit-core/collab/trajectory.js").openDecisionHistory(host.app, DECISION_ID);
+    const close = () => { card.unload(); modal.close(); dialog.close(); history.close(); };
+    try {
+      await clock.advance(20 * minute);
+      const states = () => [card.root.dataset.state, card.voteButton.hidden, dialog.child.canVote, modal.votes.get(DECISION_ID).phase, history.value?.state?.phase];
+      assert.deepEqual(states(), ["open", false, true, "voting", "voting"]);
+      clock.sleepComputer(11 * 60 * minute);
+      await clock.advance(15 * minute);
+      assert.deepEqual(states(), ["closed", true, false, "ended", "ended"]);
+    } finally { close(); }
+    assert.ok(!clock.pending().some(task => task.waitMs > 0));
+  });
+
   it("the list redraws when a vote's grace period ends, and closing the dialog clears that timer", async () => {
     const scheduled = [], cleared = [];
     const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
