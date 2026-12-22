@@ -4,6 +4,8 @@ const { Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { readDocument } = require("../../orbit-core/collab/document-store");
+const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
+const { readRules, readRuleFile, RuleFile } = require("../../orbit-core/storage/rule-file");
 const { t } = require("../../orbit-core/runtime/i18n");
 const {
   OrbitModal, refuse, fail, div, span, runBusy, fmtTime,
@@ -18,7 +20,7 @@ const windowedMod = () => require("../../orbit-collab-core/windowed-list");
 const liveEditorMod = () => require("../../orbit-core/ui/live-editor");
 const kitMod = () => require("../../orbit-collab-core/ui-kit");
 
-const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40, LOG_BUFFER = 64 * 1048576;
+const RELOAD_MS = 300, READ_AGAIN_MS = Object.freeze([1000, 5000, 30000, 60000]), SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40, LOG_BUFFER = 64 * 1048576;
 const REFUSAL_CODES = Object.freeze({ loading: "NOT_READY", unknown: "NOT_READY", protected: "FORBIDDEN", document: "FORBIDDEN", manage: "FORBIDDEN" });
 const MARK = "ORBIT-COMMIT", REQUEST_TITLE = "申请编辑：", SHA = /^[0-9a-f]{40}$/;
 const NOREPLY = /^(?:\d+\+)?([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)@users\.noreply\.github\.com$/i;
@@ -32,6 +34,12 @@ const within = (p, f) => { const a = norm(f), b = norm(p); return !a || b === a 
 const isFolderObj = o => Array.isArray(o?.children) || (typeof TFolder === "function" && o instanceof TFolder) || o?.constructor?.name === "TFolder";
 const pulledPaths = d => new Set(["added", "modified", "deleted"].flatMap(f => (Array.isArray(d?.[f]) ? d[f] : [])).filter(p => typeof p === "string" && p));
 const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+function wholeRules(text) {
+  const parsed = parseEditRules(text);
+  if (parsed.errors.length) throw new Error("The file holds a rule that this build cannot use.");
+  return parsed;
+}
 
 function parseFullLog(text) {
   const tokens = text.split("\0"), commits = [];
@@ -63,12 +71,28 @@ class AccessHost {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, loaded: false, managed: false, readyPromise: null, requestedFile: "",
-      pullPaths: null, blocks: new Set(), queue: Promise.resolve(), reported: "",
-      state: { enforce: false, rules: {}, errors: [], protection: null, text: "" },
+      pullPaths: null, blocks: new Set(), queue: Promise.resolve(), loading: Promise.resolve(), reported: "", readFailures: 0,
+      state: { enforce: false, rules: {}, errors: [], protection: null },
+    });
+    this.protectionRules = this.ruleFile("protection", parseProtection);
+    this.accessRules = this.ruleFile("access", async text => {
+      await this.protectionRules.turn;
+      return parseEditRules(text, { privateFolder: this.protectionRules.last?.value?.privateFolder || "" });
     });
   }
-  get file() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "access.json"); }
-  get protectionFile() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "protection.json"); }
+  teamFile(name) { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), name); }
+  get file() { return this.teamFile("access.json"); }
+  get protectionFile() { return this.teamFile("protection.json"); }
+  ruleFile(name, parse) {
+    const key = `orbit-identity-${name}`, path = () => this.teamFile(`${name}.json`);
+    return new RuleFile({
+      parse,
+      read: (use, had) => readRuleFile(this.app.vault.adapter, path(), use, { had }),
+      keep: text => this.plugin.saveLocalValue?.(key, { text }),
+      kept: () => this.plugin.localValue?.(key),
+      older: use => this.olderRules(path(), use),
+    });
+  }
 
   start() {
     const { plugin, app } = this;
@@ -94,47 +118,63 @@ class AccessHost {
   }
   dispose() {
     clearTimeout(this.reloadTimer);
+    clearTimeout(this.readTimer);
     clearTimeout(this.viewTimer);
     this.disposed = true;
     this.views?.clear();
     for (const leaf of this.app.workspace?.getLeavesOfType?.("markdown") || []) this.decorate(leaf.view, null);
   }
-  async readText(p) { try { return await this.app.vault.adapter.exists(p) ? await this.app.vault.adapter.read(p) : ""; } catch { return ""; } }
   pulling(p) { return Boolean(this.pullPaths?.size) && [...this.pullPaths].some(i => within(i, p) || within(p, i)); }
 
-  async load() {
-    const run = (async () => {
-      if (this.disposed) return;
-      const file = this.requestedFile = this.file;
-      const syncFile = vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "sync.json");
-      const [text, protectionText, syncShared] = await Promise.all([
-        this.readText(file), this.readText(this.protectionFile), this.app.vault.adapter.exists(syncFile).catch(() => false),
-      ]);
-      let protection = null;
-      try {
-        const raw = protectionText ? JSON.parse(protectionText) : null;
-        if (raw && typeof raw === "object") protection = { paths: raw.paths, allow: raw.allow, privateFolder: typeof raw.privateFolder === "string" ? raw.privateFolder : "" };
-      } catch {}
-      const parsed = access.parseAccess(text, { privateFolder: protection?.privateFolder || "" });
-      const key = JSON.stringify([parsed.enforce, parsed.rules, protection]);
-      const report = JSON.stringify(parsed.errors);
-      if (parsed.errors.length && report !== this.reported) {
-        this.plugin.logger?.warn?.("access.invalid", {
-          file: this.file, errors: parsed.errors.length,
-          paths: parsed.errors.slice(0, 5).map(i => i.path), reasons: [...new Set(parsed.errors.map(i => i.reason))],
-        });
-      }
-      this.reported = parsed.errors.length ? report : "";
-      this.plugin.setIssue?.("access", parsed.errors.length ? new Error(t("{count} rule(s) in {path} are invalid and restrict nothing.", { count: parsed.errors.length, path: this.file })) : null);
-      const before = this.loadedKey;
-      if (key !== before || !this.rulesRevision) this.rulesRevision = (this.rulesRevision || 0) + 1;
-      this.state = { enforce: parsed.enforce, rules: parsed.rules, errors: parsed.errors, protection, text };
-      this.managed = Boolean(text.trim() || protectionText.trim() || syncShared || parsed.enforce || Object.keys(parsed.rules).length);
-      this.loaded = true;
-      this.loadedKey = key;
-      if (key !== before) this.changed();
-    })();
+  load() {
+    const run = this.loading.then(() => this.loadNow());
+    this.loading = run.catch(() => {});
     return (this.readyPromise = run);
+  }
+  async loadNow() {
+    if (this.disposed) return;
+    this.requestedFile = this.file;
+    const [protection, read, shared] = await Promise.all([
+      this.protectionRules.load(), this.accessRules.load(), this.app.vault.adapter.exists(this.teamFile("sync.json")).catch(() => false),
+    ]);
+    if (this.disposed) return;
+    const { enforce, rules } = read.value || { enforce: false, rules: {} }, guards = protectionInForce(protection);
+    const errors = read.state === "unusable" ? read.error?.errors || [{ path: "", reason: read.text === null ? "unreadable" : "json" }] : read.value?.errors || [];
+    const key = JSON.stringify([enforce, rules, guards]), report = errors.length ? JSON.stringify(errors) : "";
+    if (report && report !== this.reported) {
+      this.plugin.logger?.warn?.("access.invalid", {
+        file: this.file, errors: errors.length, paths: errors.slice(0, 5).map(i => i.path), reasons: [...new Set(errors.map(i => i.reason))],
+      });
+    }
+    this.reported = report;
+    this.noteFile("access", this.file, read, errors.length ? t("{count} rule(s) in {path} are invalid and restrict nothing.", { count: errors.length, path: this.file }) : "");
+    this.noteFile("protection", this.protectionFile, protection);
+    const unread = [protection, read].filter(i => i.state === "unusable" && i.text === null), first = !this.loaded, before = this.loadedKey;
+    this.readAgain(unread.length > 0);
+    if (key !== before || !this.rulesRevision) this.rulesRevision = (this.rulesRevision || 0) + 1;
+    this.state = { enforce, rules, errors, protection: guards };
+    this.managed = Boolean(read.state !== "missing" || protection.state !== "missing" || shared || enforce || Object.keys(rules).length);
+    if (unread.every(i => i.known)) this.loaded = true;
+    this.loadedKey = key;
+    if (key !== before || (first && this.loaded)) this.changed();
+  }
+  noteFile(name, path, read, otherwise = "") {
+    const text = read.state !== "unusable" ? otherwise
+      : read.text === null
+        ? read.known
+          ? t("{path} could not be read; the rules read last stay in force, and Orbit reads it again.", { path })
+          : t("{path} could not be read yet, so notes stay read-only until Orbit knows who may edit them. It tries again by itself.", { path })
+        : read.known
+          ? t("{path} is damaged or comes from a newer version; the rules read last stay in force until a maintainer repairs it.", { path })
+          : t("{path} is damaged or comes from a newer version, and no earlier version can be read. A maintainer needs to repair it.", { path });
+    this.plugin.setIssue?.(name, text ? new Error(text) : null);
+  }
+  readAgain(needed) {
+    clearTimeout(this.readTimer);
+    if (!needed) { this.readFailures = 0; return; }
+    const wait = READ_AGAIN_MS[Math.min(this.readFailures, READ_AGAIN_MS.length - 1)];
+    this.readFailures += 1;
+    this.readTimer = setTimeout(() => void this.load(), wait);
   }
 
   changed() {
@@ -144,8 +184,10 @@ class AccessHost {
     for (const b of [...this.blocks]) if (!b.element.isConnected) this.blocks.delete(b); else this.drawBlock(b);
   }
   docOf(p) {
-    const file = this.app.vault.getAbstractFileByPath?.(p);
-    return (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md" ? readDocument(this.app, p) : null;
+    const vault = this.app.vault, name = stripSlash(p), nfc = name.normalize("NFC");
+    const file = vault.getAbstractFileByPath?.(name) || (name !== nfc && vault.getAbstractFileByPath?.(nfc))
+      || vault.getAbstractFileByPathInsensitive?.(nfc);
+    return (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md" ? readDocument(this.app, file.path || name) : null;
   }
   context() {
     return {
@@ -158,7 +200,7 @@ class AccessHost {
     try {
       const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(p));
       const login = actor === undefined ? this.plugin.getActor() : actor;
-      const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to: to || null });
+      const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to });
       if (verdict.reason === "document" && targetDoc?.state === "loading") return { ...verdict, reason: "loading", enforced: true };
       if (verdict.reason !== "folder" || to || this.plugin.settingsTrusted === false || !["edit", "create"].includes(action)) return verdict;
       const { boardPageExempt, memberRootOf } = require("../../orbit-core/collab/board-page");
@@ -200,26 +242,50 @@ class AccessHost {
   rules() { return JSON.parse(JSON.stringify(this.state.rules)); }
   enforce() { return this.state.enforce; }
 
-  write(change) {
+  write(change, stillWanted = null) {
     const run = this.queue.then(async () => {
       await this.ready();
-      if (!access.can(this.context(), this.plugin.getActor(), "manage", "").ok) {
-        throw refuse(t("Only a maintainer can change owners and permissions."), "FORBIDDEN");
+      const path = this.file, { adapter } = this.app.vault, actor = this.plugin.getActor();
+      const check = () => {
+        if (this.disposed) throw refuse(t("Orbit was turned off or updated before this was saved, so nothing was changed. Try again."), "NOT_READY");
+        if (this.plugin.getActor() !== actor) throw refuse(t("Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again."), "NOT_READY");
+        const verdict = access.can(this.context(), actor, "manage", "");
+        if (verdict.reason === "loading") throw refuse(this.refusalText(verdict, "manage", ""), "NOT_READY");
+        if (this.file !== path || !verdict.ok) throw refuse(t("Only a maintainer can change owners and permissions."), "FORBIDDEN");
+      };
+      check();
+      if (stillWanted && !await stillWanted()) return this.rules();
+      const { replaceTeamFile } = require("../../orbit-collab-core/team-file");
+      const read = await readRuleFile(adapter, path, wholeRules, { had: Boolean(this.accessRules.last?.value) });
+      if (read.state === "unusable") throw this.notChanged(path, read.text === null);
+      if (read.state === "missing") {
+        const text = this.changedText(path, { enforce: false, rules: {} }, change);
+        if (text === null) return this.rules();
+        await replaceTeamFile(adapter, path, null, text, { check });
+      } else {
+        await replaceTeamFile(adapter, path, read.text, now => {
+          let current;
+          try { current = wholeRules(now); } catch { throw this.notChanged(path); }
+          return this.changedText(path, current, change) ?? now;
+        }, { matches: () => true, check });
       }
-      const currentText = await this.readText(this.file);
-      const current = access.parseAccess(currentText, { privateFolder: this.state.protection?.privateFolder || "" });
-      const next = await change({ enforce: current.enforce, rules: { ...current.rules } });
-      if (!next) return this.rules();
-      const text = access.serializeAccess(next);
-      if (text === currentText) return this.rules();
-      const folder = this.file.slice(0, this.file.lastIndexOf("/")), adapter = this.app.vault.adapter;
-      if (!await adapter.exists(folder)) await adapter.mkdir(folder);
-      await adapter.write(this.file, text);
       await this.load();
       return this.rules();
     });
     this.queue = run.catch(() => {});
     return run;
+  }
+  changedText(path, { enforce, rules }, change) {
+    const next = change({ enforce, rules: { ...rules } });
+    if (!next) return null;
+    const text = access.serializeAccess(next);
+    if (access.parseAccess(text).errors.length) throw refuse(t("No rule was changed: {path} holds at most 200 rules and 64 KiB.", { path }), "INVALID_ARGUMENT");
+    return text;
+  }
+  notChanged(path, unread = false) {
+    return refuse(unread
+      ? t("No rule was changed: {path} could not be read. Try again in a moment.", { path })
+      : t("No rule was changed: {path} is damaged or holds entries that this version does not know. Repair the file first, so that no rule is lost.", { path }), "NOT_READY");
   }
   set(p, rule) {
     const raw = String(p || "").trim().replace(/^\/+/, ""), clean = stripSlash(raw);
@@ -247,28 +313,39 @@ class AccessHost {
     if (typeof value !== "boolean") return Promise.reject(refuse(t("enforce takes true or false."), "INVALID_ARGUMENT"));
     return this.write(state => ({ ...state, enforce: value }));
   }
+  enforceSwitch(toggle) {
+    toggle.setValue(this.enforce()).onChange(value => {
+      if (value !== this.enforce()) void this.setEnforce(value).catch(err => { this.plugin.notifyError(err); toggle.setValue(this.enforce()); });
+    });
+  }
   followRename(file, old) {
     if (this.disposed || !old || !file?.path || !this.plugin.isAdmin(this.plugin.getActor()) || this.pulling(old) || this.pulling(file.path)) return;
     const folder = isFolderObj(file), from = folder ? `${stripSlash(old)}/` : stripSlash(old), to = folder ? `${stripSlash(file.path)}/` : stripSlash(file.path);
     if (!Object.keys(this.state.rules).some(k => access.renamedKey(k, from, to) !== null)) return;
-    void this.write(async state => {
-      if (this.pulling(old) || this.pulling(file.path)) return null;
-      const adapter = this.app.vault.adapter;
-      if (typeof adapter?.exists === "function") {
-        const [newEx, oldEx] = await Promise.all([adapter.exists(stripSlash(file.path)), adapter.exists(stripSlash(old))]);
-        if (!newEx || oldEx) return null;
-      }
-      if (!Object.keys(state.rules).some(k => access.renamedKey(k, from, to) !== null)) return null;
+    const moved = async () => {
+      const { adapter } = this.app.vault;
+      if (typeof adapter?.exists !== "function") return true;
+      const [there, left] = await Promise.all([adapter.exists(stripSlash(file.path)), adapter.exists(stripSlash(old))]);
+      return there && !left;
+    };
+    void this.write(state => {
+      if (this.pulling(old) || this.pulling(file.path) || !Object.keys(state.rules).some(k => access.renamedKey(k, from, to) !== null)) return null;
       const rules = {};
       for (const [k, r] of Object.entries(state.rules)) rules[access.renamedKey(k, from, to) ?? k] = r;
       return { ...state, rules };
-    }).catch(err => this.plugin.logger?.warn?.("access.rename-failed", { from, to, error: err.message }));
+    }, moved).catch(err => {
+      this.plugin.logger?.warn?.("access.rename-failed", { from, to, error: err.message });
+      if (!this.disposed) this.plugin.notifyError?.(new Error(t("The rule for {from} did not follow the rename to {to}. {error}", { from, to, error: t(err.message) })));
+    });
   }
   async request(operation, args) {
+    if (operation === "access.check" && (!access.validAccessPath(args.path) || (Object.hasOwn(args, "to") && !access.validAccessPath(args.to)))) {
+      throw refuse(t("Use a vault-relative path for path and to, such as Notes/Plan.md, with forward slashes and no empty, . or .. segments."), "INVALID_ARGUMENT");
+    }
     await this.ready();
     if (operation === "access.get") return { file: this.file, enforce: this.state.enforce, rules: this.rules(), errors: this.state.errors.map(i => ({ ...i })) };
     if (operation === "access.check") {
-      if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) {
+      if (!access.ACTIONS.includes(args.action)) {
         throw refuse(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."), "INVALID_ARGUMENT");
       }
       return { ...this.can(args.action, args.path, { actor: args.actor, to: args.to }), effective: this.effective(args.path) };
@@ -361,7 +438,9 @@ class AccessHost {
         span(bar, "orbit-access-bar-text", verdict.owners.length ? t("{owners} in charge · you cannot edit this note", { owners: names }) : t("You cannot edit this note"));
         if (!locked) span(bar, "orbit-access-bar-note", t("A notice only for now"));
         const p = view.file.path;
-        const ask = button(bar, t("Ask to edit"), () => void runBusy(ask, () => this.askToEdit(p, verdict.owners[0])), { quiet: true, hook: "ask" });
+        const ask = button(bar, t("Ask to edit"), () => {
+          void runBusy(ask, () => this.askToEdit(p, verdict.owners[0])).catch(error => this.plugin.notifyError(error));
+        }, { quiet: true, hook: "ask" });
         button(bar, t("Owners and permissions"), () => this.openDialog(p), { quiet: true, hook: "permissions" });
       }
     }
@@ -374,13 +453,9 @@ class AccessHost {
     }
   }
   async askToEdit(p, owner) {
-    try {
-      if (!owner) fail("Nobody is in charge here; ask a maintainer.");
-      await this.plugin.workspaceService.createTask({ title: `${REQUEST_TITLE}${p.split("/").at(-1).replace(/\.md$/i, "")}`, assignees: [owner], links: [p] });
-      new Notice(t("Asked @{login} for edit access.", { login: owner }), 6000);
-    } catch (error) {
-      this.plugin.notifyError(error);
-    }
+    if (!owner) fail("Nobody is in charge here; ask a maintainer.");
+    await this.plugin.workspaceService.createTask({ title: `${REQUEST_TITLE}${p.split("/").at(-1).replace(/\.md$/i, "")}`, assignees: [owner], links: [p] });
+    new Notice(t("Asked @{login} for edit access.", { login: owner }), 6000);
   }
 
   async history(p, { before } = {}) {
@@ -391,11 +466,27 @@ class AccessHost {
   gitLog(git, args, pathArgs) {
     return git.run([...LOG_BASE, ...args, "HEAD", "--", ...pathArgs], { maxBuffer: LOG_BUFFER });
   }
-  async sessions(folder) {
+  async openGit() {
     const root = this.app.vault.adapter.getBasePath?.();
     if (!root) fail("A desktop filesystem vault is required to read Git identity.");
     const { GitHistory, gitBinary } = gitHistoryMod();
-    const git = new GitHistory({ root, gitPath: await gitBinary(this.app), logger: this.plugin.logger });
+    return new GitHistory({ root, gitPath: await gitBinary(this.app), logger: this.plugin.logger });
+  }
+  async olderRules(path, use) {
+    const git = await this.openGit();
+    try {
+      if (!await git.available()) fail("The vault is not a Git repository with commits.");
+      const { stdout } = await this.gitLog(git, ["--format=%H", `-n${MAX_HISTORY_ACCESS}`], [`:(literal)${path}`]);
+      const specs = stdout.toString("utf8").split(/[\0\n]+/).filter(i => SHA.test(i)).map(sha => `${sha}:${path}`), blobs = await git.blobs(specs);
+      for (const spec of specs) {
+        const { text = "", missing } = blobs.get(spec), read = await readRules(() => (missing ? null : text), use);
+        if (read.state !== "unusable") return read.value;
+      }
+      return undefined;
+    } finally { git.dispose(); }
+  }
+  async sessions(folder) {
+    const git = await this.openGit();
     try {
       if (!await git.available()) fail("The vault is not a Git repository with commits.");
       const head = await git.head();

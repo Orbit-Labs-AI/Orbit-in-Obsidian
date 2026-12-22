@@ -1,12 +1,14 @@
 "use strict";
 
 const nodePath = require("node:path");
+const { constants } = require("node:fs");
 const { randomUUID, randomBytes } = require("node:crypto");
 const { ensureWrite, rawChanges, revParseHead } = require("./git");
 const { COMMIT_TOKEN_REL } = require("./protection");
 const { SyncStop, SyncWait } = require("./engine-access");
+const { isTaken } = require("./replace-file");
 
-const INDEX = "orbit-sync-index-", COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
+const INDEX = "orbit-sync-index-", LOCK_NOTE = "orbit-sync/index-lock", COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
 const SIGNING_ERROR = new RegExp(
   "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
   + "|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation",
@@ -37,6 +39,26 @@ class CommitPart {
     const index = this.gitFile(`${INDEX}${randomUUID()}`), env = { GIT_INDEX_FILE: index };
     try { await this.git.run(["read-tree", tree], { env }); return await work(env); }
     finally { await this.fs.unlink(index).catch(() => {}); }
+  }
+
+  async withIndexLock(work) {
+    const lock = this.gitFile("index.lock"), note = this._gitRel(LOCK_NOTE);
+    await ensureWrite(this.fs, note, `${randomUUID()}\n`);
+    try {
+      await this.fs.link(note, lock).catch(err => { if (isTaken(err)) throw err; return this.fs.copyFile(note, lock, constants.COPYFILE_EXCL); });
+    } catch (err) { throw isTaken(err) ? new SyncWait("Waiting for another Git process") : err; }
+    try { return await work(); }
+    finally { await this.fs.unlink(lock).then(() => this.fs.unlink(note)).catch(() => {}); }
+  }
+
+  async dropOwnLock(locks) {
+    const lock = this.gitFile("index.lock");
+    if (!locks.some(l => l.file === lock)) return false;
+    const [held, own] = await Promise.all([lock, this._gitRel(LOCK_NOTE)].map(file => this.fs.readFile(file).catch(() => null)));
+    if (!own?.length || !held?.equals(own)) return false;
+    await this.fs.unlink(lock);
+    this._log("info", "sync.pull-lock-removed", {}, { keep: true });
+    return true;
   }
 
   setIndex(pairs, opts = {}) {
@@ -79,11 +101,11 @@ class CommitPart {
     });
   }
 
-  async commitHooks() {
+  async commitHooks(names = COMMIT_HOOKS) {
     const cfg = await this.readGitConfig();
-    if (Object.keys(cfg).some(k => k === "core.hookspath" || k.startsWith("hook."))) return COMMIT_HOOKS;
-    const names = await this.fs.readdir(nodePath.join(await this.commonDir(), "hooks")).catch(() => []);
-    return COMMIT_HOOKS.filter(h => names.some(n => n.replace(/\.exe$/i, "") === h));
+    if (Object.keys(cfg).some(k => k === "core.hookspath" || k.startsWith("hook."))) return names;
+    const found = await this.fs.readdir(nodePath.join(await this.commonDir(), "hooks")).catch(() => []);
+    return names.filter(h => found.some(n => n.replace(/\.exe$/i, "") === h));
   }
 
   async runHook(name, args = [], env = {}) {
@@ -131,6 +153,7 @@ class CommitPart {
       if (!staged.named.length) return null;
       made = await this.commitTree(staged, parent, { hooks, sign: false });
     }
+    this.checkRetired();
     await this.moveBranch(repo, made.commit, parent, `commit: ${made.title}`);
     if (hooks.includes("post-commit")) await this.runHook("post-commit").catch(() => {});
     return { ...staged, commit: made.commit, signed };

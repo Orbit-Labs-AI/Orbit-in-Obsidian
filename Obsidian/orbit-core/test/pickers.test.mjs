@@ -124,6 +124,32 @@ describe("suggestion list of the label and combo fields", () => {
     assert.equal(doc.querySelector(".orbit-picker-suggest").style.minWidth, "200px");
   });
 
+  for (const name of ["tokenField", "comboField"]) {
+    it(`${name} confirms a real blur, not a blur from removal or disposal`, async () => {
+      const env = setup(), changes = [];
+      const field = env.pickers[name](env.element("div"), { options: () => ["Web"], onChange: value => changes.push(value) });
+      const input = field.querySelector("input");
+      input.focus();
+      input.value = "Web";
+      env.event(input, "blur", { relatedTarget: null });
+      field.remove();
+      await Promise.resolve();
+      assert.deepEqual(changes, []);
+      assert.equal(input.value, "Web");
+      const parent = env.element("div");
+      parent.appendChild(field);
+      input.focus();
+      env.event(input, "blur", { relatedTarget: null });
+      await Promise.resolve();
+      assert.equal(changes.length, 1);
+      field.value = name === "tokenField" ? [] : "";
+      input.value = "Web";
+      field.destroy();
+      env.event(input, "blur");
+      assert.equal(changes.length, 1);
+    });
+  }
+
   it("leaving a known project selects its original spelling once, including a full-width match", () => {
     const env = setup(), changes = [];
     const field = env.pickers.comboField(env.element("div"), { options: () => ["Web", "Website"], onChange: value => changes.push(value) });

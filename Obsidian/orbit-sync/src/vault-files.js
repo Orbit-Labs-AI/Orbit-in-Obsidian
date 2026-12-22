@@ -1,0 +1,200 @@
+"use strict";
+
+const nodePath = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
+const { replaceFile, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
+
+const FRESH = "fresh", TAKEN = "taken", GITLINK = "160000", AGAIN_MS = 100;
+const DONE = "done", MINE = "mine", WAITS = "waits";
+const oidOf = entry => entry?.sha || "";
+const versionsOf = f => [oidOf(f.was), oidOf(f.now), ...(f.seen || [])];
+const isPlain = entry => /^100/.test(entry?.mode || "");
+const fitsMode = (executable, entry) => process.platform === "win32" || !isPlain(entry) || executable === (entry.mode === "100755");
+const deletionsFirst = files => [...files.filter(f => !f.now), ...files.filter(f => f.now)];
+
+async function isCutShort(fs, file, whole) {
+  const [part, all] = await Promise.all([fs.readFile(file), fs.readFile(whole)]);
+  return part.length <= all.length && part.every((byte, i) => !byte || byte === all[i]);
+}
+
+class VaultFiles {
+  constructor({ fs, git, clock, root, gitDir, lends = async () => false }) { Object.assign(this, { fs, git, clock, root, gitDir, lends }); }
+
+  at(p) { return nodePath.join(this.root, ...p.split("/")); }
+
+  async scratch() {
+    if (!this.folder) {
+      const [vault, git] = await Promise.all([this.root, this.gitDir].map(folder => this.fs.stat(folder)));
+      this.folder = vault.dev === git.dev ? nodePath.join(this.gitDir, "orbit-sync", "landing") : this.at(".orbit-sync/landing");
+    }
+    return this.folder;
+  }
+
+  async placesOf(id, p) {
+    const folder = await this.scratch(), parts = p.split("/");
+    return { file: this.at(p), fresh: nodePath.join(folder, FRESH, id, ...parts), claim: nodePath.join(folder, TAKEN, id, ...parts) };
+  }
+
+  async flush(file) {
+    const handle = await this.fs.open(file, "r+");
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  replace(p, was, next, options) {
+    return this.swap(p, async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken))), next, { fresh: was === null, ...options });
+  }
+
+  makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
+
+  async swap(p, holds, next, { kept = "", mode = "", fresh: isNew = false }) {
+    const { file, fresh, claim } = await this.placesOf(randomUUID(), p);
+    const retire = kept ? async taken => { await this.fs.mkdir(nodePath.dirname(kept), { recursive: true }); await move(this.fs, taken, kept); } : undefined;
+    try {
+      if (next !== null) {
+        await ensureWrite(this.fs, fresh, next);
+        await this.flush(fresh);
+        const own = (await this.fs.stat(mode || isNew ? fresh : file)).mode & 0o777;
+        await this.fs.chmod(fresh, mode === "100755" ? own | ((own >> 2) & 0o111) : own);
+      }
+      const done = await replaceFile(this.fs, { file, fresh: next === null ? null : fresh, claim, holds, retire });
+      if (done && next === null) await removeEmptyFolders(this.fs, this.root, p);
+      return done;
+    } catch (err) { if (isGone(err)) return false; throw err; }
+    finally { await this.fs.unlink(fresh).catch(() => {}); }
+  }
+
+  async entriesIn(folder) {
+    try { return await this.fs.readdir(folder, { withFileTypes: true }); } catch (err) { if (isGone(err)) return []; throw err; }
+  }
+
+  async namesUnder(folder) {
+    const found = [];
+    for (const entry of await this.entriesIn(folder)) {
+      if (!entry.isDirectory()) found.push(entry.name);
+      else for (const name of await this.namesUnder(nodePath.join(folder, entry.name))) found.push(`${entry.name}/${name}`);
+    }
+    return found;
+  }
+
+  async returnTaken(keptIn) {
+    const folder = await this.scratch(), taken = nodePath.join(folder, TAKEN), back = [], kept = [];
+    if (!(await this.entriesIn(folder)).length) return { back, kept };
+    for (const { name: id } of await this.entriesIn(taken)) {
+      for (const p of await this.namesUnder(nodePath.join(taken, id))) {
+        const { file, fresh, claim } = await this.placesOf(id, p), target = nodePath.join(keptIn, ...p.split("/"));
+        if (await sameFile(this.fs, fresh, file)) continue;
+        if (await place(this.fs, claim, file).then(() => true, () => false)) { back.push(p); continue; }
+        await this.fs.mkdir(nodePath.dirname(target), { recursive: true });
+        await move(this.fs, claim, target);
+        kept.push(p);
+      }
+    }
+    await this.fs.rm(folder, { recursive: true, force: true });
+    return { back, kept };
+  }
+
+  async look(file, p, oids) {
+    let st, data;
+    try {
+      st = await this.fs.lstat(file);
+      if (st.isDirectory()) return { folder: true };
+      data = st.isSymbolicLink() ? Buffer.from(await this.fs.readlink(file)) : await this.fs.readFile(file);
+    } catch (err) { if (isGone(err)) return { oid: "" }; throw err; }
+    const length = oids.find(Boolean)?.length, [raw, plain] = [data, ...(data.includes(13) ? [lfBytes(data)] : [])].map(bytes => blobOid(bytes, length));
+    let oid = oids.find(known => known === raw || known === plain);
+    if (!oid && !st.isSymbolicLink()) {
+      const filtered = await this.git.trimmed(["hash-object", `--path=${p}`, "--", file]);
+      oid = oids.find(known => known === filtered);
+    }
+    return { oid: oid || null, raw, executable: Boolean(st.mode & 0o100) };
+  }
+
+  async pairNames(files) {
+    const gone = new Map(files.filter(f => !f.now).map(f => [pathKey(f.path), f])), out = new Map(files.map(f => [f.path, f]));
+    for (const f of files) {
+      const old = f.now && !f.was ? gone.get(pathKey(f.path)) : null;
+      if (old && await sameFile(this.fs, this.at(f.path), this.at(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was }); }
+    }
+    return [...out.values()];
+  }
+
+  async inPlaceOfFolder(p, known) {
+    const parts = p.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const folder = parts.slice(0, i).join("/");
+      if (!known.has(folder)) known.set(folder, await this.fs.lstat(this.at(folder)).then(st => st.isDirectory(), isGone));
+      if (!known.get(folder)) return folder;
+    }
+    return "";
+  }
+
+  async changed(files) {
+    const found = new Set(), folders = new Map(), going = new Set(files.filter(f => !f.now).map(f => f.path));
+    for (const f of await this.pairNames(files)) {
+      if ([f.was, f.now].some(e => e?.mode === GITLINK)) continue;
+      const there = await this.look(this.at(f.path), f.path, versionsOf(f)).catch(() => ({})), other = f.now ? await this.inPlaceOfFolder(f.path, folders) : "";
+      if (there.oid === null && !await this.lends(f.path)) found.add(f.path);
+      if (other && !going.has(other)) found.add(other);
+    }
+    return [...found];
+  }
+
+  async stage(id, index, files) {
+    if (!files.length) return;
+    const folder = nodePath.join(await this.scratch(), FRESH, id);
+    await this.fs.mkdir(folder, { recursive: true });
+    const { code } = await this.git.run(["checkout-index", "-q", "-z", "--stdin"], {
+      env: { GIT_INDEX_FILE: index, GIT_WORK_TREE: folder }, config: ["core.longpaths=true"], ok: [0, 1], input: Buffer.from(files.map(f => `${f.path}\0`).join(""), "utf8"),
+    });
+    for (const f of files.filter(i => isPlain(i.now))) {
+      const { fresh } = await this.placesOf(id, f.path);
+      if (code === 0 || (await this.look(fresh, f.path, [f.now.sha])).oid === f.now.sha) await this.flush(fresh);
+      else await this.fs.unlink(fresh).catch(() => {});
+    }
+  }
+
+  async landOne(id, f, { cut, folders, lent }) {
+    const { path: p, was, now } = f, { file, fresh, claim } = await this.placesOf(id, p), versions = versionsOf(f), there = await this.look(file, p, versions);
+    if (there.folder) {
+      if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;
+      const empty = await this.fs.rmdir(file).then(() => true, () => false);
+      if (!now) return DONE;
+      if (!empty) return WAITS;
+    } else if (there.oid === oidOf(now) && fitsMode(there.executable, now)) {
+      if (!now) await removeEmptyFolders(this.fs, this.root, p);
+      return DONE;
+    }
+    const lends = there.oid === null && await this.lends(p);
+    if (there.oid === null && !lends && !cut) return MINE;
+    if (now && (await this.inPlaceOfFolder(p, folders) || !await isThere(this.fs, fresh))) return WAITS;
+    const holds = async taken => {
+      if (taken === null) return true;
+      const { oid = null, raw } = await this.look(taken, p, versions);
+      return oid !== null || (lends && raw === there.raw) || Boolean(cut && now && await isCutShort(this.fs, taken, fresh));
+    };
+    if (!await replaceFile(this.fs, { file, fresh: now ? fresh : null, claim, holds })) return MINE;
+    if (lends) lent.push(p);
+    if (!now) await removeEmptyFolders(this.fs, this.root, p);
+    return DONE;
+  }
+
+  async land(id, files, { cut = false } = {}) {
+    const mine = [], lent = [], codes = new Set();
+    let waits = deletionsFirst(await this.pairNames(files));
+    for (const again of [false, true]) {
+      const folders = new Map(), left = [];
+      if (again) await new Promise(resolve => this.clock.setTimeout(resolve, AGAIN_MS));
+      for (const f of waits) {
+        let state = WAITS;
+        try { state = await this.landOne(id, f, { cut, folders, lent }); } catch (err) { codes.add(String(err?.code || err?.name || "Error")); }
+        if (state === MINE) mine.push(f); else if (state === WAITS) left.push(f);
+      }
+      waits = left;
+      if (!waits.length) break;
+    }
+    return { mine, waits, lent, codes: waits.length ? [...codes] : [] };
+  }
+}
+
+module.exports = { VaultFiles, oidOf, deletionsFirst };

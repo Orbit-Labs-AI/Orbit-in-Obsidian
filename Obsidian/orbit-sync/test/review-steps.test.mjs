@@ -21,6 +21,26 @@ async function judge(device, before, path = PAGE) {
   return testChange;
 }
 
+for (const [step, action] of [["request", "a review request"], ["approved", "an approval"], ["changes-requested", "a request for changes"], ["legacy", "a legacy approval"]]) {
+  test("a reviewer without edit rights can sync " + action + " in the Agent section without removing page properties", async t => {
+    const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+    assert.equal(bob.plugin.access.can("edit", PAGE).ok, false);
+    if (step === "legacy") bob.edit(text => text.replace("Reviewer:", "origin: agent\nstatus: review\norbit_reviewers:"));
+    if (step !== "request") await bob.run(reviews => reviews.request(PAGE));
+    bob.edit(text => text.replace("Types: []", "Types: []\nworkspace: agent").replace("Author:\n  - alice", "Author: [alice]"));
+    bob.plugin.extension.sectionOf = bob.plugin.extension.locationOf = () => "agent";
+    const before = bob.text();
+    if (step === "request") await bob.run(reviews => reviews.request(PAGE));
+    else await bob.step(step === "legacy" ? "approved" : step);
+    const allowed = await judge(bob, before), after = bob.text();
+    assert.equal(allowed("bob", after.replace("Owner: carol", "Owner: alice")), false);
+    assert.equal(allowed("bob", after.replace("Types: []\n", "")), false);
+    assert.equal(allowed("bob", after.replace("workspace: agent\n", "")), false);
+    if (step === "legacy") assert.match(after, /^orbit_review: approved$/m);
+    else assert.equal(after.split("\n---\n")[0], before.split("\n---\n")[0]);
+  });
+}
+
 test("the requester may report a revision of an agent's page after losing folder rights", async t => {
   const team = teamOf(t, { authors: ["agent"] }, false);
   const alice = await team.device("alice"), bob = await team.device("bob");

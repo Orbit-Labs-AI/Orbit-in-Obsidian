@@ -1,17 +1,10 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
 
-import { loadOrbitModule } from "./helpers/kit-dom.mjs";
-
-const load = () => loadOrbitModule("collab/person-style.js");
+const load = () => loader.createSandbox({}, { globals: {} }).source("orbit-core/collab/person-style.js");
 const roster = ["zoe", "Alice", "bob", "carol"].map(id => ({ id }));
-
-let previousApp;
-afterEach(() => {
-  if (previousApp === undefined) delete globalThis.app;
-  else globalThis.app = previousApp;
-  previousApp = undefined;
-});
 
 describe("person colours", () => {
   it("every plugin gives a member the same colour", () => {
@@ -29,11 +22,12 @@ describe("person colours", () => {
     assert.equal(reads, 1);
   });
 
-  it("asks Identity for the roster once per turn, and again in the next one", async () => {
-    previousApp = globalThis.app;
+  it("asks Identity for the roster once per turn, and again in the next one", async t => {
+    const host = createObsidian();
+    t.after(() => host.dispose());
     let calls = 0;
-    globalThis.app = { plugins: { plugins: { "orbit-identity": { api: { getMembers: () => { calls++; return roster.map(member => ({ ...member })); } } } } } };
-    const { personColor } = load();
+    host.app.plugins.plugins["orbit-identity"] = { api: { getMembers: () => { calls++; return roster.map(member => ({ ...member })); } } };
+    const { personColor } = host.sandbox().source("orbit-core/collab/person-style.js");
     const hues = Array.from({ length: 500 }, () => personColor("bob"));
     assert.equal(calls, 1);
     assert.equal(new Set(hues).size, 1);

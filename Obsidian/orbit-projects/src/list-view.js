@@ -2,6 +2,7 @@
 
 const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
 const { keyedList } = require("../../orbit-core/ui/keyed-list");
@@ -69,9 +70,8 @@ class ListPanel {
 
   stored() {
     if (this.kind === "published") {
-      const p = this.view.current();
-      const pub = this.view.published;
-      return { items: p && pub?.project === p.id ? pub.rows : null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
+      const pub = this.view.publishedFor(this.view.current());
+      return { items: pub?.rows ?? null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
     }
     const q = this.query();
     return q ? this.view.data().list(q) : null;
@@ -152,8 +152,7 @@ class ListPanel {
     if (key && this.requestedKey !== key && this.view.shownNow()) {
       const known = this.view.loadedKeys.has(key);
       this.requestedKey = key;
-      const at = this.stored()?.fetchedAt || 0;
-      if (!known || !at || Date.now() - at >= REVALIDATE_AFTER_MS) void this.loadNow();
+      if (!known || cacheAge(this.stored()?.fetchedAt) >= REVALIDATE_AFTER_MS) void this.loadNow();
     }
     this.surface.update(this.snapshot());
   }
@@ -182,8 +181,7 @@ class ListPanel {
     }
     const q = this.query();
     return this.load.request(async ({ progress }) => {
-      if (force) await data.client({ force: true });
-      const shown = await data.loadList(q, { background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
+      const shown = await data.loadList(q, { background: quiet, force, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
       if (q.kind === "pulls") {
         const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
         if (nums.length) {
@@ -218,7 +216,7 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const reason = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const reason = prob?.message && (error?.code === "not-connected" || error?.message === prob.message) ? prob.message : parts.errorText(error, view.plugin.app);
     const text = !kept ? reason
       : this.stored()?.partial ? t("Only part of this list was loaded. {reason}", { reason })
       : ["failed", "incomplete"].includes(error?.code) ? t("Could not refresh; what you see is from the last successful load.") : reason;

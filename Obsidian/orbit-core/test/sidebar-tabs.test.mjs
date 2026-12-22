@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const tabs = require("../runtime/sidebar-tabs.js");
@@ -125,17 +126,19 @@ describe("right-sidebar defaults: a plugin reload in a running app", () => {
   });
 
   it("a put-back slower than one turn is waited for, and a lasting empty tab only for a bounded time", async t => {
+    const clock = createClock();
+    clock.install(t);
     const slow = fakeApp({ types: ["empty"], ready: true });
     t.after(() => unload(slow));
     setTimeout(() => { slow.leaves[0].type = COMMENTS; }, 120);
     tabs.useSidebarTabs(slow.plugin, { defaultTab: COMMENTS });
-    await settle(300);
+    await clock.advance(300);
     assert.deepEqual(slow.types(), [COMMENTS]);
     assert.deepEqual(slow.created, []);
     const empty = fakeApp({ types: ["empty"], ready: true });
-    const began = Date.now();
-    assert.equal(await tabs.viewsRestored(empty.app, { limitMs: 100 }), true);
-    assert.ok(Date.now() - began >= 100);
+    const began = clock.monotonic();
+    assert.equal(await clock.until(tabs.viewsRestored(empty.app, { limitMs: 100 }), { maxMs: 100 }), true);
+    assert.equal(clock.monotonic() - began, 100);
   });
 
   it("a reload adds nothing when the member closed the tab, and exactly one tab on a device with no record and no tab", async t => {

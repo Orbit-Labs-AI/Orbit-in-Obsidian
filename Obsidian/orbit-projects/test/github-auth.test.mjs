@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -252,7 +253,9 @@ test("S9-01: createTransport and createClient always send User-Agent: Orbit-Proj
   }
 });
 
-test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async () => {
+test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async t => {
+  const now = Date.UTC(2026, 11, 1);
+  t.mock.timers.enable({ apis: ["Date"], now });
   const secretToken = "ghp_super_secret_token_do_not_leak";
   let responseSpec = { status: 403, headers: {}, text: "{}" };
   const client = github.createClient({
@@ -301,7 +304,7 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
   };
   await assert.rejects(
     () => client.conditional(client.url("/repos/Orbit-Labs-AI/Orbit/issues")),
-    err => err.code === "rate" && err.status === 403 && err.reset > Date.now(),
+    err => err.code === "rate" && err.status === 403 && err.reset === now + 45000,
   );
 
   responseSpec = { status: 429, headers: {}, text: "{}" };
@@ -589,6 +592,17 @@ test("B-projects-14: a login with characters outside GitHub's login syntax never
     process.env.PATH = prevPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("a clock correction does not prolong a cached local availability check", async () => {
+  const clock = createClock(), app = createMockApp();
+  const connection = auth.createConnection(app, { now: clock.now });
+  const probe = () => connection.probeLocalSources({ actor: "alice", allowProcess: false });
+  const first = probe();
+  assert.equal((await first).available, false);
+  assert.ok(probe() === first);
+  clock.shiftWallClock(-3600_000);
+  assert.ok(probe() !== first);
 });
 
 test("P-projects-10: the local credential probe runs its processes once per session and actor", async () => {

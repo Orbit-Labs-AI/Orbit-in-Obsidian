@@ -59,7 +59,7 @@ test("a pull invalidates a read in flight, including for the next reader", async
   const second = d.plugin.loadHistory();
   hold.release();
   for (const entries of await d.on(Promise.all([pending, second]))) assert.ok(entries.some(e => e.id === "after"));
-  assert.ok(d.plugin.historyHeads.includes("after"));
+  assert.ok(d.plugin.history.historyHeads.includes("after"));
 });
 
 test("a pulled entry names a folder for its next rename and precedes that rename even on a fast clock", async t => {

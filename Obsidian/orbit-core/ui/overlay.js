@@ -70,6 +70,8 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   const el = doc.createElement("div");
   el.className = "orbit-ui-toast";
   el.setAttribute("data-tone", tone || "neutral");
+  const timed = timeoutMs > 0 && Number.isFinite(timeoutMs);
+  if (!timed) el.setAttribute("data-lasting", "true");
   if (icon) {
     const mark = kit.el(el, "span", "orbit-ui-toast-icon");
     mark.setAttribute("aria-hidden", "true");
@@ -90,7 +92,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   const stop = () => { if (timer) view?.clearTimeout?.(timer); timer = 0; };
   const start = () => {
     stop();
-    if (!closed && timeoutMs > 0 && Number.isFinite(timeoutMs) && view?.setTimeout) {
+    if (!closed && timed && view?.setTimeout) {
       timer = view.setTimeout(() => { timer = 0; close("timeout"); }, timeoutMs);
     }
   };

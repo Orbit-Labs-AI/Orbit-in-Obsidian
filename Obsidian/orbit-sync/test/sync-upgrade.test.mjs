@@ -344,6 +344,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
 test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-identity/agent.mjs are preserved cleanly", async () => {
   const s = makeScratch();
+  const restoreWindow = makeStubWindow();
   try {
     const idMain = "console.log('identity');\n";
     const idManifest = JSON.stringify({ id: "orbit-identity", version: "0.1.0" });
@@ -399,8 +400,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
       },
       plugins: { manifests: {}, plugins: {} },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, engine: { git }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, engine: s.engineFor(s.bob), manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
     cfg.sync = policy.parseSync(JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     cfg.state.maintainers = ["maint"];
     cfg.login = "bob";
@@ -417,6 +417,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
     assert.equal(identityRes.ok, true, "orbit-identity passes even when agent.mjs is not in collaboration-plugins.json assets");
     assert.equal(s.read(s.bob, ".obsidian/plugins/orbit-identity/agent.mjs"), idAgent);
   } finally {
+    restoreWindow();
     s.cleanup();
   }
 });
@@ -914,7 +915,7 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
   assert.equal(restoringLeaves(mockApp), false, "all pending restoreLeaves retry timers cancelled");
 });
 
-test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and drops hardcoded 私有 fallback", async () => {
+test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and sorts nothing without a private folder, while 私有 stays private", async () => {
   assert.equal(kindOf("venv/lib/python3.11/site.py"), "stay");
   assert.equal(kindOf("crate/target/debug/app"), "stay");
   assert.equal(kindOf("web/dist/bundle.js"), "stay");
@@ -935,8 +936,8 @@ test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/e
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     const bareEng = s.engineFor(s.bob, { privateFolder: () => "" });
-    await bareEng.readPrivateNames();
-    assert.equal(bareEng.privatePath("私有/foo.md"), false);
+    assert.equal(await bareEng.readPrivateNames(), "");
+    assert.deepEqual(["私有/foo.md", "私有", "私有的/foo.md", "a/私有/foo.md"].map(item => bareEng.privatePath(item)), [true, true, false, false]);
 
     s.write(s.bob, "venv/bin/python", "py\n");
     s.write(s.bob, "target/release/bin", "rust\n");
@@ -1661,8 +1662,7 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
       workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
       plugins: { plugins: { "orbit-identity": { api: { getActor: () => "bob", getMembers: () => [{ id: "maint" }, { id: "bob" }] } } }, enabledPlugins: new Set() },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: { git }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: s.engineFor(s.bob), render() {} });
     assert.equal(cfg.state.maintainers, null, "precondition: state.maintainers not yet loaded");
     const verified = [];
     const verify = cfg.verifyObsidian.bind(cfg);

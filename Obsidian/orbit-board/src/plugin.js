@@ -5,6 +5,7 @@ const permissions = require("../../orbit-collab-core/permissions");
 const { t, configureI18n, registerCatalogs, language, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
+const pluginData = () => require("../../orbit-core/runtime/plugin-data");
 
 const VIEW_TYPE = "orbit-board";
 const pluginApi = (app, id) => { try { return app?.plugins?.plugins?.[id]?.api || null; } catch { return null; } };
@@ -40,6 +41,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/discussion"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
@@ -65,7 +67,6 @@ const TAB_DATA = {
 };
 const PANEL_RENDERERS = { decisions: "renderDecisions", reviews: "renderReviews", mentions: "renderMentions", posts: "renderPosts", notices: "renderNotices" };
 const EMPTY_MAP = new Map();
-const QUIT_SAVE_MS = 3000;
 const ballotIndexCache = new WeakMap();
 let viewSerial = 0;
 let panelsInstalled = false;
@@ -204,7 +205,7 @@ class OrbitBoardView extends ItemView {
 
   detailState() {
     const d = this.activeDetail;
-    return d ? { kind: d.kind, id: d.id, projectDraft: d.pane?.projectField?.draft, editDraft: d.editDraft?.() } : null;
+    return d ? { kind: d.kind, id: d.id, pickerDrafts: d.pane?.pickerDrafts(), editDraft: d.editDraft?.() } : null;
   }
 
   getEphemeralState() {
@@ -309,7 +310,7 @@ class OrbitBoardView extends ItemView {
       if (kind === "task") {
         const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
         entry.cleanup = () => host.dispose();
-        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, projectDraft: options?.projectDraft });
+        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, pickerDrafts: options?.pickerDrafts });
         host.showError = err => { pane.error = err; pane.update(); };
         entry.cleanup = () => { pane.dispose(); host.dispose(); };
         pane.mount();
@@ -508,6 +509,7 @@ class OrbitBoardView extends ItemView {
     this.stopDayWatch = null;
     clearTimeout(this.statusTimer);
     clearTimeout(this.decisionTimer);
+    this.decisionTimer = this.decisionCache = null;
     clearTimeout(this.postFocusTimer);
     this.cancelIdleRefresh?.();
     this.cancelIdleRefresh = null;
@@ -874,8 +876,9 @@ class OrbitBoardView extends ItemView {
     force ||= !revisions;
     const whiteboard = this.mode === "tasks" && this.layout === "whiteboard";
     const bodySources = (TAB_DATA[this.mode] || []).filter(n => n !== "boardLayout");
-    const headerKey = JSON.stringify([view, revisions ? { ...revisions, boardLayout: undefined } : null]);
-    const bodyKey = JSON.stringify([view, bodySources.map(n => revisions?.[n])]);
+    const votes = snapshot.available && !snapshot.loading ? this.decisionContext(snapshot).epoch : null;
+    const headerKey = JSON.stringify([view, revisions ? { ...revisions, boardLayout: undefined } : null, votes]);
+    const bodyKey = JSON.stringify([view, bodySources.map(n => revisions?.[n]), this.mode === "decisions" ? votes : null]);
     const layoutKey = whiteboard ? JSON.stringify([view, revisions?.boardLayout]) : "";
     const header = force || headerKey !== this.headerKey;
     const body = force || bodyKey !== this.bodyKey;
@@ -1057,14 +1060,10 @@ class OrbitBoardPlugin extends Plugin {
     this.labelRibbon();
     this.commands = COMMANDS.map(([id, name, run]) => this.addCommand({ id, name: t(name), callback: () => { void this.run(name, () => run(this)); } }));
     this.api = this.publicApi();
-    const [data] = await Promise.all([this.readData(), followLayout(this, () => this.changed("layout"))]);
-    if (!this.active) return;
-    if (this.boardViews().length) this.applyTeamData(data);
-    else this.data = data;
+    await Promise.all([this.onExternalSettingsChange(), followLayout(this, () => this.changed("layout"))]);
   }
 
   get model() { return this.readModelState ||= new (readModel().ReadModel)(); }
-  async readData() { if (typeof this.loadData !== "function") return null; try { return await this.loadData(); } catch { return null; } }
   get teamPrefs() {
     if (this.teamPrefsMemo?.data !== this.data) this.teamPrefsMemo = { data: this.data, value: viewOptionsMod().teamPrefsFrom(this.data) };
     return this.teamPrefsMemo.value;
@@ -1100,7 +1099,7 @@ class OrbitBoardPlugin extends Plugin {
     });
     on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); });
     on("orbit-language:changed", () => this.languageChanged());
-    on("quit", tasks => { if (this.unsavedLayouts.size) tasks.addPromise(Promise.race([this.saveLayouts(), new Promise(done => { setTimeout(done, QUIT_SAVE_MS); })])); });
+    this.offQuit = require("../../orbit-core/runtime/quit").onQuit(this.app, () => this.unsavedLayouts.size ? this.saveLayouts() : null);
     this.reviewSignatures = new Map();
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (typeof vault?.on === "function") {
@@ -1207,9 +1206,12 @@ class OrbitBoardPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
-    let data;
-    try { data = await this.loadData(); } catch { return; }
-    if (this.active && !sameJson(data, this.data)) this.applyTeamData(data);
+    const read = this.teamRead = pluginData().readPluginData(this);
+    const { state, data } = await read;
+    if (!this.active || this.teamRead !== read) return;
+    this.teamRead = null;
+    this.settingsUnreadable = state === "unreadable";
+    if (!this.settingsUnreadable && !sameJson(data, this.data)) this.applyTeamData(data);
   }
 
   applyTeamData(data) {
@@ -1220,10 +1222,28 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   async saveTeamPrefs(values) {
-    if (!this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
-    const data = { ...(this.data && typeof this.data === "object" ? this.data : {}), ...values };
-    await this.saveData(data);
-    this.applyTeamData(data);
+    const shown = this.data;
+    const changed = "The team settings changed. Your view is kept on this device. Review the settings and try again.";
+    const checkAccess = () => {
+      if (!this.active || !this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
+    };
+    const check = () => {
+      checkAccess();
+      if (this.settingsUnreadable) throw new Error("The team settings cannot be read, so your view stays on this device only.");
+      if (this.teamRead || this.data !== shown) throw new Error(changed);
+    };
+    checkAccess();
+    await this.onExternalSettingsChange();
+    check();
+    const data = { ...shown, ...values };
+    if (await pluginData().savePluginData(this, data, { check }) !== "saved") {
+      await this.onExternalSettingsChange();
+      throw new Error(changed);
+    }
+    if (this.teamRead || this.data !== shown || this.settingsUnreadable) {
+      await this.onExternalSettingsChange();
+      if (this.settingsUnreadable || !sameJson(data, this.data)) throw new Error(changed);
+    } else if (this.active) this.applyTeamData(data);
   }
 
   teamEditable() {
@@ -1693,6 +1713,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const off of this.routeDisposers || []) { try { off(); } catch {} }
     this.routeDisposers = [];
     this.notifySoon?.cancel();
+    this.offQuit?.();
     void this.saveLayouts();
     void this.logger?.dispose().catch(() => {});
     clearTimeout(this.reviewTimer);
