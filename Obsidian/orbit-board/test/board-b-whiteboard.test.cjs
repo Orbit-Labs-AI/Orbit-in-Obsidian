@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { realServiceFixture } = require("./helpers/real-service.cjs");
 const { dispatch, ticks, validStamp, gridTasks, whiteboard, countingProto, visibleRegion } = require("./helpers/board-b-dom.cjs");
 
 const LOAD_DEADLINE_MS = 15000;
@@ -306,6 +307,117 @@ test("Automatic places are never written; moves save 5 seconds after the last mo
   await f.view.onClose();
   await ticks();
   assert.deepEqual(calls.set.at(-1).map(node => node.id), ["t2"]);
+});
+
+test("A closed Board never retries Alice's move as Bob", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const { id } = await f.createTask({ title: "Card", assignees: ["alice"] });
+  f.identityApi.request = req => req.operation === "board.layout.get" ? f.service.boardLayout() : f.service.setBoardLayout(req);
+  f.view.setLayout("whiteboard");
+  await f.settle();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.view.wbMove(id, 104, 96);
+  f.identity.storeMoving = true;
+  await f.view.onClose();
+  await f.settle();
+  assert.equal(f.view.wb.pending.size, 1);
+  f.identity.storeMoving = false;
+  await f.as("bob", async () => {
+    f.app.workspace.trigger("orbit-identity:changed");
+    t.mock.timers.tick(2 * SAVE_DELAY_MS);
+    await f.settle();
+  });
+  const paths = [...f.memory.texts.keys()].filter(p => p.includes("/boards/"));
+  assert.ok(!paths.some(p => p.includes("/bob--")), "Bob never moved a card");
+  t.mock.timers.tick(4 * SAVE_DELAY_MS);
+  await f.settle();
+  assert.ok([...f.memory.texts.keys()].some(p => p.includes("/boards/default/alice--")));
+  assert.ok(!f.plugin.unsavedLayouts.has(f.view));
+});
+
+test("Closing with Identity absent announces the refused move once, even after another refusal", async t => {
+  const f = await whiteboard(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.view.wbMove("t1", 104, 96);
+  const identity = f.app.plugins.plugins["orbit-identity"];
+  delete f.app.plugins.plugins["orbit-identity"];
+  await f.view.onClose();
+  await ticks();
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await ticks();
+  f.app.plugins.plugins["orbit-identity"] = identity;
+  const notices = f.host.Notice.messages.filter(text => /not saved yet|还没有保存/.test(text));
+  assert.equal(notices.length, 1);
+});
+
+test("Tidying an empty whiteboard does not retain the closed view or register a quit wait", async t => {
+  const f = await whiteboard(t, { tasks: [] });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const tidy = f.view.wbBar.querySelectorAll("button").find(b => b.dataset.action === "wb-tidy");
+  tidy.click();
+  tidy.click();
+  await f.view.onClose();
+  await ticks();
+  const waits = [];
+  f.app.workspace.trigger("quit", { addPromise: p => waits.push(p) });
+  assert.equal(waits.length, 0);
+  assert.ok(!f.plugin.unsavedLayouts.has(f.view));
+});
+
+test("An old provider's late refusal does not report newer saved positions as unsaved", async t => {
+  const f = await whiteboard(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = f.identityApi.request;
+  let rejectWrite;
+  f.identityApi.request = req => req.operation === "board.layout.set"
+    ? new Promise((_, reject) => { rejectWrite = reject; }) : original(req);
+  f.view.wbMove("t1", 104, 96);
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await ticks();
+  assert.equal(typeof rejectWrite, "function");
+  f.app.plugins.plugins["orbit-identity"] = { ...f.app.plugins.plugins["orbit-identity"], api: { ...f.identityApi, request: original } };
+  f.app.workspace.trigger("orbit-identity:changed");
+  f.view.wbMove("t1", 200, 96);
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await ticks();
+  assert.equal(f.state.boardLayout.find(r => r.id === "t1").values.x, 200);
+  rejectWrite(new Error("Orbit Identity is unavailable."));
+  await ticks();
+  assert.equal(f.view.wb.pending.size, 0);
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await ticks();
+  assert.equal(f.view.statusText.textContent, "");
+});
+
+test("Two members moving the same card before a save keep separate positions until each can write", async t => {
+  const f = await whiteboard(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const saves = [], request = f.identityApi.request;
+  f.identityApi.request = req => {
+    if (req.operation === "board.layout.set") saves.push([f.state.actor, req.nodes[0].x]);
+    return request(req);
+  };
+  const switchTo = actor => {
+    f.state.actor = actor;
+    f.app.workspace.trigger("orbit-identity:changed");
+    f.view.setLayout("whiteboard");
+    f.view.renderData(true);
+    assert.equal(f.view.wb.snapshot.actor, actor);
+  };
+  f.view.wbMove("t1", 104, 96);
+  switchTo("bob");
+  assert.notEqual(f.view.wbPosition("t1").x, 104);
+  f.view.wbMove("t1", 200, 96);
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await ticks();
+  assert.deepEqual(saves, [["bob", 200]]);
+  switchTo("alice");
+  assert.equal(f.view.wbPosition("t1").x, 104);
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await ticks();
+  assert.deepEqual(saves, [["bob", 200], ["alice", 104]]);
+  assert.ok(!f.plugin.unsavedLayouts.has(f.view));
 });
 
 function refusedSaves(f) {

@@ -204,6 +204,7 @@ class OrbitBoardView extends ItemView {
   getIcon() { return "kanban-square"; }
 
   async onOpen() {
+    if (this.wb) this.wb.closing = false;
     this.paint();
     if (this.plugin.isLoading?.()) this.startLoad();
     this.unsubscribe?.();
@@ -449,7 +450,7 @@ class OrbitBoardView extends ItemView {
     this.countsAbort = null;
     this.dataLoad?.destroy();
     this.dataLoad = null;
-    if (this.wb?.pending.size) void this.wbSave();
+    if (this.wb) { this.wb.closing = true; void this.wbSave(); }
     this.wbDispose?.();
     this.disposeCachedPanels();
     this.disposeHeader();

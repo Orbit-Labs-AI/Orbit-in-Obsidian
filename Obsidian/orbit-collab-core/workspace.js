@@ -2697,10 +2697,11 @@ class WorkspaceService {
     catch { return true; }
   }
   setBoardLayout({ nodes } = {}) {
+    const actor = this.actor;
     const run = (this.boardQueue || Promise.resolve()).then(async () => {
-      this.assertWrite();
+      this.assertActor(actor);
       await this.indexReady();
-      const actor = this.actor;
+      this.assertActor(actor);
       const { parse: parseLayout, serialize: serializeLayout, merge: mergeLayout, node: layoutNode, fileName, MAX_NODES } = boardLayoutMod();
       if (!Array.isArray(nodes) || nodes.length > MAX_NODES || nodes.some(i => !layoutNode(i))) {
         fail("Provide nodes as a list of { id, x, y, at }: a task id, two finite numbers and an ISO time.");
@@ -2715,6 +2716,7 @@ class WorkspaceService {
       this.assertActor(actor);
       if (text !== before) {
         await this.ensureFolder(folder);
+        this.assertActor(actor);
         await adapter.write(p, text);
         (this.boardLists ||= new Map()).set(p, { stamp: "", list: parseLayout(text), written: true });
         if (!this.boardListing?.includes(p)) this.boardListing = null;

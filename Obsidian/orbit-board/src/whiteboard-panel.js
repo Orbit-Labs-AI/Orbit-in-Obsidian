@@ -56,7 +56,7 @@ function stateOf(view) {
   if (view.wb) return view.wb;
   const wb = view.wb = {
     x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), saved: new Map(), errors: new Map(),
-    selected: "", unsupported: false, loading: null, timer: 0, saveFailures: 0, saveError: "", tidyTimer: 0,
+    selected: "", unsupported: false, loading: null, batches: new Map(), closing: false, tidyTimer: 0,
     nodes: [], byId: new Map(), edges: [], edgesById: new Map(), cycles: new Set(), snapshot: null,
     cards: new Map(), edgeEls: new Map(), edgesBuilt: false, defsEl: null,
     auto: new Map(), autoKey: "", view: null, rect: null, mergedRead: null,
@@ -77,33 +77,46 @@ function stateOf(view) {
   return wb;
 }
 
-function queueMoves(view, nodes) {
-  for (const n of nodes) view.wb.pending.set(n.id, n);
+function queueMoves(view, nodes, actor = view.plugin.provider()?.getActor?.()) {
+  if (!nodes.length) return null;
+  const wb = view.wb;
+  if (!actor) { view.showStatus(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.")); return null; }
+  let batch = wb.batches.get(actor);
+  if (!batch) {
+    batch = { actor, pending: new Map(), timer: 0, failures: 0, error: "", notified: "" };
+    wb.batches.set(actor, batch);
+  }
+  for (const n of nodes) batch.pending.set(n.id, n);
+  if (wb.snapshot?.actor === actor) wb.pending = batch.pending;
   view.plugin.unsavedLayouts?.add(view);
+  return batch;
 }
 
-function saveAfter(view, delay) {
+function saveAfter(view, batch, delay) {
+  clearTimeout(batch.timer);
+  batch.timer = setTimeout(() => { batch.timer = 0; void view.wbSave(batch); }, delay);
+}
+
+function layoutSaved(view, batch) {
   const wb = view.wb;
-  clearTimeout(wb.timer);
-  wb.timer = setTimeout(() => { wb.timer = 0; void view.wbSave(); }, delay);
+  if (batch.pending.size || wb.batches.get(batch.actor) !== batch) return;
+  clearTimeout(batch.timer);
+  wb.batches.delete(batch.actor);
+  if (!wb.batches.size) view.plugin.unsavedLayouts?.delete(view);
+  if (batch.error && view.statusText?.textContent === batch.error) view.showStatus("");
+  batch.failures = 0;
+  batch.error = batch.notified = "";
 }
 
-function layoutSaved(view) {
-  const wb = view.wb;
-  if (!wb.pending.size) view.plugin.unsavedLayouts?.delete(view);
-  if (wb.saveError && view.statusText?.textContent === wb.saveError) view.showStatus("");
-  wb.saveFailures = 0;
-  wb.saveError = "";
-}
-
-function layoutRefused(view, error) {
-  const wb = view.wb, retries = view.plugin.active !== false, value = errorText(error);
+function layoutRefused(view, batch, error) {
+  const retries = view.plugin.active !== false, value = errorText(error);
   const text = retries ? t("The new card positions are not saved yet; Orbit tries again: {error}", { error: value }) : t("{field}: {value}", { field: t("Save layout"), value });
-  if (!view.board?.isConnected) { if (wb.saveError !== text) new Notice(text); }
-  else if (view.statusText?.textContent !== text) view.showStatus(text);
-  wb.saveError = text;
-  wb.saveFailures += 1;
-  if (retries) saveAfter(view, Math.min(SAVE_MS * 2 ** wb.saveFailures, SAVE_RETRY_MAX_MS));
+  if (view.wb.closing || !retries || !view.board?.isConnected) {
+    if (batch.notified !== text) { new Notice(text); batch.notified = text; }
+  } else if (view.statusText?.textContent !== text) view.showStatus(text);
+  batch.error = text;
+  batch.failures += 1;
+  if (retries && !batch.timer) saveAfter(view, batch, Math.min(SAVE_MS * 2 ** batch.failures, SAVE_RETRY_MAX_MS));
 }
 
 function scheduleFrame(view, key, run, shouldMeasure = false) {
@@ -455,9 +468,9 @@ function build(view, doc) {
       if (label) label.textContent = t("Tidy layout");
       const places = arrange(wb, wb.nodes);
       const at = stampAfter(...wb.nodes.map(i => wb.folded.get(i.id)?.at), ...wb.nodes.map(i => wb.pending.get(i.id)?.at));
-      queueMoves(view, wb.nodes.filter(task => places.has(task.id)).map(({ id }) => ({ id, ...places.get(id), at })));
+      const batch = queueMoves(view, wb.nodes.filter(task => places.has(task.id)).map(({ id }) => ({ id, ...places.get(id), at })));
       view.wbApply();
-      void view.wbSave();
+      if (batch) void view.wbSave(batch);
     },
   });
   tidy.dataset.focusKey = tidy.dataset.action = "wb-tidy";
@@ -556,6 +569,7 @@ const whiteboardPanel = {
     const edges = prepared.edges().filter(e => byId.has(e.from) && byId.has(e.to));
     const edgesById = new Map();
     for (const e of edges) for (const id of [e.from, e.to]) (edgesById.get(id) || edgesById.set(id, []).get(id)).push(e);
+    if (wb.snapshot?.actor !== snapshot.actor) wb.pending = wb.batches.get(snapshot.actor)?.pending || new Map();
     Object.assign(wb, { nodes, byId, snapshot, edges, edgesById, cycles: prepared.cycleKeys(), autoKey: "", cards: canReuse ? wb.cards : new Map() });
     if (!canReuse) build(this, doc);
     else {
@@ -593,7 +607,7 @@ const whiteboardPanel = {
           }
           if (!snap.value || snap.value === wb.mergedRead) return;
           wb.mergedRead = snap.value;
-          if (wb.unsupported && wb.pending.size) saveAfter(this, SAVE_MS);
+          if (wb.unsupported) for (const batch of wb.batches.values()) saveAfter(this, batch, SAVE_MS);
           wb.unsupported = false;
           const folded = new Map();
           for (const n of Array.isArray(snap.value.nodes) ? snap.value.nodes : []) {
@@ -615,39 +629,42 @@ const whiteboardPanel = {
     return snap;
   },
 
-  wbMove(id, x, y) {
-    const wb = stateOf(this), at = stampAfter(wb.folded.get(id)?.at, wb.pending.get(id)?.at);
-    queueMoves(this, [{ id, x: snap(x), y: snap(y), at }]);
-    saveAfter(this, SAVE_MS);
+  wbMove(id, x, y, actor = this.plugin.provider()?.getActor?.()) {
+    const wb = stateOf(this), at = stampAfter(wb.folded.get(id)?.at, wb.batches.get(actor)?.pending.get(id)?.at);
+    const batch = queueMoves(this, [{ id, x: snap(x), y: snap(y), at }], actor);
+    if (batch) saveAfter(this, batch, SAVE_MS);
     if (wb.viewport?.isConnected) this.wbApply();
   },
 
-  async wbSave() {
+  async wbSave(batch) {
     const wb = this.wb;
-    if (!wb) return false;
-    clearTimeout(wb.timer);
-    wb.timer = 0;
-    const nodes = [...wb.pending.values()].filter(n => validStamp(n.at) && finite(n.x) && finite(n.y)).sort((a, b) => a.id.localeCompare(b.id));
+    if (!wb?.batches.size) { this.plugin.unsavedLayouts?.delete(this); return false; }
+    if (!batch) return (await Promise.all([...wb.batches.values()].map(b => this.wbSave(b)))).every(Boolean);
+    clearTimeout(batch.timer);
+    batch.timer = 0;
+    const nodes = [...batch.pending.values()].filter(n => validStamp(n.at) && finite(n.x) && finite(n.y)).sort((a, b) => a.id.localeCompare(b.id));
     if (!nodes.length || wb.unsupported) { updateNotice(wb); return false; }
     const api = this.plugin.provider();
     if (api && typeof api.request !== "function") { wb.unsupported = true; updateNotice(wb); return false; }
     try {
       if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+      if (api.getActor() !== batch.actor) throw new Error(t("Switch back to @{login} to save these moves.", { login: batch.actor }));
       await api.request({ operation: "board.layout.set", nodes });
       for (const n of nodes) {
-        if (wb.pending.get(n.id) === n) wb.pending.delete(n.id);
+        if (batch.pending.get(n.id) === n) batch.pending.delete(n.id);
         const place = { x: n.x, y: n.y, at: n.at };
-        wb.saved.set(n.id, place);
+        if (movedLater(place, wb.saved.get(n.id))) wb.saved.set(n.id, place);
         if (movedLater(place, wb.folded.get(n.id))) wb.folded.set(n.id, place);
       }
       rememberFold(wb);
-      layoutSaved(this);
+      layoutSaved(this, batch);
       return true;
     } catch (err) {
+      if (!nodes.some(n => batch.pending.get(n.id) === n)) return false;
       if (unsupportedLayoutError(err)) wb.unsupported = true;
       else {
         this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: err?.name || 'Error' });
-        layoutRefused(this, err);
+        layoutRefused(this, batch, err);
       }
       updateNotice(wb);
       return false;
@@ -678,7 +695,7 @@ const whiteboardPanel = {
 
   wbMoveDrag(e, card, task) {
     const wb = this.wb, id = task.id, start = { ...posOf(wb, id) }, from = { x: e.clientX, y: e.clientY };
-    const drag = { id, x: start.x, y: start.y, moved: false };
+    const drag = { id, actor: this.plugin.provider()?.getActor?.() || "", x: start.x, y: start.y, moved: false };
     card?.setPointerCapture?.(e.pointerId);
     beginGesture(this, (card || wb.viewport).ownerDocument, e.pointerId, {
       move: next => {
@@ -699,7 +716,7 @@ const whiteboardPanel = {
         if (!drag.moved) return;
         this.plugin.releaseDrag("whiteboard");
         wb.cards.get(id)?.classList.remove("is-moving");
-        if (!cancelled) this.wbMove(id, drag.x, drag.y);
+        if (!cancelled) this.wbMove(id, drag.x, drag.y, drag.actor);
         else if (!disposing) this.wbApply();
         this.plugin.notify();
       },
