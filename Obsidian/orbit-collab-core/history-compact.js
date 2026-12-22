@@ -1,10 +1,9 @@
 "use strict";
 const { createHash } = require("node:crypto");
-const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { assertPhysicalPath } = require("./markdown");
 const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = require("./history-store");
-const { t } = require("../orbit-core/runtime/i18n");
+const { ChangeRuns } = require("./history-runs");
 
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const HOUR_MS = 36e5, READ_BATCH = 64;
@@ -73,11 +72,7 @@ const itemless = r => OBSERVATIONS.has(r.action) && Array.isArray(r.before) && A
 const byTime = (a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id);
 
 function dropDuplicates(records, counts, packed = []) {
-  const seen = new Map(), kept = [], between = [];
-  const forget = entry => {
-    if (entry.taskId) seen.delete(entry.taskId);
-    for (const id of entry.items) seen.delete(id);
-  };
+  const runs = new ChangeRuns(HOUR_MS), kept = [], between = [];
   if (records.length > 1) for (const { pack, index } of packed) {
     const entry = pack.entries[index];
     if (byTime(records[0], entry) < 0 && byTime(entry, records.at(-1)) < 0) between.push(entry);
@@ -85,14 +80,13 @@ function dropDuplicates(records, counts, packed = []) {
   between.sort(byTime);
   let nextPack = 0;
   for (const r of records) {
-    while (nextPack < between.length && byTime(between[nextPack], r) < 0) forget(between[nextPack++]);
-    if (!OBSERVATIONS.has(r.action) || !Array.isArray(r.before) || !Array.isArray(r.after)) { forget(entryOf(r)); kept.push(r); continue; }
+    while (nextPack < between.length && byTime(between[nextPack], r) < 0) runs.end(between[nextPack++]);
+    if (!OBSERVATIONS.has(r.action) || !Array.isArray(r.before) || !Array.isArray(r.after)) { runs.end(entryOf(r)); kept.push(r); continue; }
     const at = Date.parse(r.at), before = sideOf(r.before), after = sideOf(r.after);
-    if (!before || !after || !Number.isFinite(at)) { forget(entryOf(r)); kept.push(r); continue; }
+    if (!before || !after || !Number.isFinite(at)) { runs.end(entryOf(r)); kept.push(r); continue; }
     const gone = new Set();
     for (const id of new Set([...before.keys(), ...after.keys()])) {
-      const change = stable([before.get(id) ?? null, after.get(id) ?? null]), prev = seen.get(id);
-      if (prev?.change === change && at - prev.at <= HOUR_MS) gone.add(id); else seen.set(id, { change, at });
+      if (runs.repeats(id, stable([before.get(id) ?? null, after.get(id) ?? null]), at)) gone.add(id);
     }
     if (!gone.size) { kept.push(r); continue; }
     counts.duplicateItems += gone.size;
@@ -102,8 +96,7 @@ function dropDuplicates(records, counts, packed = []) {
   return kept;
 }
 
-function compactHistory(store, { dryRun = false, now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS,
-  ignored = list => gitIgnores(store.adapter.getBasePath?.(), list) } = {}) {
+function compactHistory(store, { dryRun = false, now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored } = {}) {
   return store.locked(async () => {
     const summary = { dryRun: Boolean(dryRun), records: { loose: 0, kept: 0, rewritten: 0, unchanged: 0, empty: 0, duplicate: 0, duplicateItems: 0, skipped: 0 }, bytes: { before: 0, after: 0 }, packs: [], removed: 0 };
     const span = store.logger?.span?.("history.compact");
@@ -159,27 +152,16 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
       }
       if (!plans.length) return summary;
       await prepare(); await check();
-      let guarded = false;
-      const guard = async pack => {
-        if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) {
-          throw new Error(
-            t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", {
-              path: `${pack.file.slice(0, pack.file.lastIndexOf("/"))}/`,
-            }),
-          );
-        }
-        guarded = true;
-      };
-      const stored = new Map();
+      const stored = new Map(), holders = new Set(plans.filter(p => packed.has(p.id)).map(p => packed.get(p.id).pack));
       for (const { observer, records } of chunks) {
         await check();
         const w = await store.writePack(observer, records, new Date(now).toISOString());
-        await guard(w.pack);
+        holders.add(w.pack);
         summary.packs.push(w.pack.id);
         summary.bytes.after += w.pack.bytes + (w.indexBytes ?? Buffer.byteLength(await store.read(w.pack.file)));
         for (const r of w.records) stored.set(r.id, r);
       }
+      await store.assertShared([...holders], ignored);
       const toRemove = [];
       for (const p of plans) {
         if (loose.has(p.id)) { summary.bytes.after += p.bytes; continue; }
@@ -204,7 +186,6 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         if (earlier) {
           const copy = await store.copy(earlier);
           if (!copy || !compactedFrom(copy, cur)) throw new Error(`History record ${p.file} differs from its packed copy; both are kept for review.`);
-          await guard(earlier.pack);
         } else if (kept.has(p.id)) {
           const saved = stored.get(p.id), want = kept.get(p.id);
           if (saved !== want && stable(saved) !== stable(want)) {

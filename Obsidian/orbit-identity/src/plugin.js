@@ -42,8 +42,6 @@ const IDENTITY_FALLBACK_ZH = Object.freeze({
   "Open team activity": "\u6253\u5f00\u56e2\u961f\u52a8\u6001",
   "The vault is not a Git repository with commits.": "\u6b64\u4ed3\u5e93\u4e0d\u662f\u5df2\u6709\u63d0\u4ea4\u7684 Git \u4ed3\u5e93\u3002",
   "View changes": "\u67e5\u770b\u6539\u52a8",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.":
-    "Git \u5ffd\u7565\u4e86\u5386\u53f2\u8bb0\u5f55\u5305\u6587\u4ef6\u5939 {path}\uff0c\u56e0\u6b64\u6253\u5305\u5728\u79fb\u9664\u4efb\u4f55\u6587\u4ef6\u4e4b\u524d\u5df2\u505c\u6b62\u3002\u8bf7\u5220\u9664\u8fd9\u6761\u5ffd\u7565\u89c4\u5219\uff0c\u8ba9\u5386\u53f2\u8bb0\u5f55\u5305\u80fd\u540c\u6b65\u7ed9\u56e2\u961f\u3002",
 });
 
 registerCatalogs([

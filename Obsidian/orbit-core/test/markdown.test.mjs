@@ -137,6 +137,40 @@ describe("orbit-core markdown & frontmatter", () => {
   });
 });
 
+describe("where the ID of a checkbox item goes", () => {
+  const pin = (raw, line, patch = {}) => { const record = scanMarkdown("Notes/a.md", raw).find(item => item.source.line === line); return { anchor: `^orbit-${record.id}`, text: patchBlock(raw, record, patch) }; };
+  const identities = raw => scanMarkdown("Notes/a.md", raw).map(item => [item.source.line, item.values.title, item.values.status, item.source.stable]);
+
+  it("an empty checkbox carries it on its own line, and the item inside it keeps its own", () => {
+    for (const [quote, bullet] of [["", "- "], ["", "* "], ["", "1. "], ["> ", "- "], ["", "- "]]) for (const eol of ["\n", "\r\n"]) {
+      const inner = `${quote}${" ".repeat(bullet.length)}- [ ] Deliver`, raw = `${quote}${bullet}[ ] ${eol}${inner}${eol}`, { anchor, text } = pin(raw, 0, { status: "done" });
+      assert.equal(text, `${quote}${bullet}[x] ${anchor}${eol}${inner}${eol}`);
+      assert.deepEqual(identities(text), [[0, "Untitled", "done", true], [1, "Deliver", "todo", false]]);
+      const [parent, child] = scanMarkdown("Notes/a.md", text);
+      assert.deepEqual([child.parentId, patchBlock(text, parent, {})], [parent.id, text]);
+      assert.deepEqual(identities(patchBlock(text, parent, { title: "Ship" }))[0], [0, "Ship", "done", true]);
+    }
+  });
+
+  it("an item whose first line can hold no ID gets it after its own content, before the first item inside it", () => {
+    for (const [first, rest] of [["~~~", ["code", "~~~"]], ["$$", ["x", "$$"]]]) for (const child of [[], ["- [ ] Deliver"], ["", "- [ ] Deliver"]]) {
+      const own = [`- [ ] ${first}`, ...rest.map(line => `  ${line}`)], inside = child.map(line => (line ? `  ${line}` : "")), raw = [...own, ...inside, ""].join("\n"), { anchor, text } = pin(raw, 0);
+      assert.equal(text, [...own, `  ${anchor}`, ...inside, ""].join("\n"));
+      const [parent, item] = scanMarkdown("Notes/a.md", text);
+      assert.deepEqual([parent.source.stable, `^${parent.source.blockId}`, item?.source.stable ?? false, patchBlock(text, parent, {})], [true, anchor, false, text]);
+    }
+    const nested = "- [ ] Top\n  - [ ] ~~~\n    code\n    ~~~\n    - [ ] Deliver\n", { anchor, text } = pin(nested, 1);
+    assert.equal(text, nested.replace("    ~~~\n", `    ~~~\n    ${anchor}\n`));
+  });
+
+  it("an item that ends in an open example or formula is refused, and nothing is written into it", () => {
+    for (const first of ["~~~", "```js", "$$"]) for (const rest of [[], ["  work in progress"], ["  - [ ] part of it"]]) {
+      const raw = [`- [ ] ${first}`, ...rest, ""].join("\n");
+      for (const patch of [{}, { status: "done" }]) assert.throws(() => pin(raw, 0, patch), /still open/, raw);
+    }
+  });
+});
+
 function loadCountingMarkdown() {
   const fencesPath = require.resolve("../markdown/fences.js");
   const markdownPath = require.resolve("../markdown/markdown.js");

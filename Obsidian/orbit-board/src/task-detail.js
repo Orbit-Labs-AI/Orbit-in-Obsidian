@@ -5,7 +5,8 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { flashElement } = require("../../orbit-core/collab/flash");
-const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
+const { observedItem, stable, changeIn } = require("../../orbit-collab-core/history-store");
+const { ChangeRuns } = require("../../orbit-collab-core/history-runs");
 const { documentEvents, documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { pickDecision, statusChip, formatFrequency, PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const {
@@ -88,10 +89,9 @@ function observedChange(entry, id) {
   const find = list => Array.isArray(list) ? list.find(i => i?.id === id) : undefined;
   const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
   if (!before && !after) return null;
-  const key = before && after ? stable(changedPair(before, after)) : stable([before, after]);
   if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
-  if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
-  if (!after) return { key, text: "Removed from the source" };
+  if (!before) return { text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
+  if (!after) return { text: "Removed from the source" };
   const item = differing(before, after), src = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
   if (!item.length && !src.length && !changed.size) return null;
   if (item.includes("assignees")) changed.add("assignee");
@@ -99,9 +99,9 @@ function observedChange(entry, id) {
   const moved = src.includes("path");
   if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
   const fields = TASK_FIELDS.filter(f => changed.has(f));
-  if (fields.length) return { key, fields };
-  if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
-  return { key, text: src.includes("text") ? "The source text changed" : "The source document changed" };
+  if (fields.length) return { fields };
+  if (moved) return { text: "Source moved to {name}", name: noteName(after.source.path) };
+  return { text: src.includes("text") ? "The source text changed" : "The source document changed" };
 }
 
 function extraDocRows(app, api, record, since = "") {
@@ -141,10 +141,12 @@ async function activityEntries(plugin, app, id) {
     try { audit = await api.workspace.history(id, 200); }
     catch (cause) { throw require("../../orbit-core/runtime/error-text").memberError(t("History could not be read."), cause); }
   }
-  const intents = new Map(audit.map(e => [e.id, e])), obs = [];
-  for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
+  const intents = new Map(audit.map(e => [e.id, e])), obs = [], runs = new ChangeRuns();
+  for (const e of [...audit].sort((a, b) => a.at.localeCompare(b.at))) {
+    if (!OBSERVATIONS.has(e.action)) { runs.end({ taskId: id }); continue; }
     const ch = observedChange(e, id);
-    if (ch && obs.at(-1)?.key !== ch.key && !(e.action === "initial-index" && obs.length)) obs.push({ ...ch, at: e.at, actor: e.observedBy || "", observed: true });
+    if (!ch || (e.action === "initial-index" && obs.length) || runs.repeats(id, changeIn(e, id), Date.parse(e.at))) continue;
+    obs.push({ ...ch, at: e.at, actor: e.observedBy || "", observed: true });
   }
   let entries = [
     ...audit.filter(e => ACTIVITY[e.action]).map(e => ({
