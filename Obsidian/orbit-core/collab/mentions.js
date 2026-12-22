@@ -2,11 +2,9 @@
 
 const { LOGIN_RE: LOGIN } = require("../runtime/login");
 const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
-const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
-const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const { lineClassifier, mathClose } = require("../markdown/fences");
 const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
-const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
-const PARA_BREAK = /\n[ \t]*\n|\n[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?(?:`{3}|~{3})/g;
+const PARA_BREAK = /\n[ \t]*\r?\n|\n[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?(?:`{3}|~{3}|%%|<!--|\$\$(?=[ \t]*\r?(?:\n|$)))/g;
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const ASCII_BEFORE_CJK = /^([A-Za-z0-9_-]+)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 const ROSTER_MENTION = /(?<=^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu;
@@ -14,8 +12,7 @@ const LOGIN_MENTION = /(?<=^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-
 const BROADCAST_MENTION = /(?<=^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
 const INLINE_SPACE = /[ \t]/;
 const HAS_LITERAL = /[`<[\]\\$~]|%%|https?:\/\//;
-const LINE_BLOCK_HINT = /[`~$]/;
-const INLINE_HIT = /[`\\$]|<!--|%%|https?:\/\/|!?\[/g;
+const INLINE_HIT = /[`\\$]|https?:\/\/|!?\[/g;
 const MASK_CACHE = new Map(), MASK_CACHE_MAX = 32;
 
 const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
@@ -33,19 +30,11 @@ function ownerLogin(value) {
   return LOGIN.test(id) ? id : null;
 }
 
-const stripCr = line => (line.endsWith("\r") ? line.slice(0, -1) : line);
-const fenceOpener = rest => { const m = FENCE_MARK.exec(rest); return m && !(m[1][0] === "`" && m[2].includes("`")) ? m[1] : null; };
-const fenceCloses = (rest, fence) => { const m = FENCE_MARK.exec(rest); return Boolean(m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()); };
 function oddBackslashes(text, pos) {
   let n = 0;
   while (pos - 1 - n >= 0 && text[pos - 1 - n] === "\\") n++;
   return n % 2 === 1;
 }
-function displayMathClose(text, from, end) {
-  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) if (!oddBackslashes(text, at)) return at;
-  return -1;
-}
-
 function createInlineScanner(text) {
   let pEnd = -1, failTicks = new Set(), noDMath = false, noBMath = false;
   const paraLimit = from => {
@@ -74,50 +63,44 @@ function createInlineScanner(text) {
             if (at < 0 || at >= limit) break;
             let run = 1;
             while (at + run < limit && text[at + run] === "`") run++;
-            if (run === k) return { index: i, end: at + run, openComment: false };
+            if (run === k) return { index: i, end: at + run };
             j = at + run;
           }
           failTicks.add(k);
         }
         INLINE_HIT.lastIndex = i + k;
-      } else if (ch === "<") {
-        const close = text.indexOf("-->", i + 4);
-        return { index: i, end: close < 0 ? len : close + 3, openComment: close < 0 };
-      } else if (ch === "%") {
-        const close = text.indexOf("%%", i + 2);
-        return { index: i, end: close < 0 ? len : close + 2, openComment: close < 0 };
       } else if (ch === "h") {
         let j = i + 7;
         while (j < lineEnd && !/\s/.test(text[j])) j++;
-        return { index: i, end: j, openComment: false };
+        return { index: i, end: j };
       } else if (ch === "[" && text[i + 1] === "[") {
         let j = i + 2;
         while (j < lineEnd && text[j] !== "[" && text[j] !== "]") j++;
-        if (j + 1 < lineEnd && text[j] === "]" && text[j + 1] === "]") return { index: i, end: j + 2, openComment: false };
+        if (j + 1 < lineEnd && text[j] === "]" && text[j + 1] === "]") return { index: i, end: j + 2 };
         const rb = text.indexOf("]", i + 1);
         if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
           const rp = text.indexOf(")", rb + 2);
-          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
+          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1 };
         }
         INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "[" || ch === "!") {
         const rb = text.indexOf("]", (ch === "!" ? i + 1 : i) + 1);
         if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
           const rp = text.indexOf(")", rb + 2);
-          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
+          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1 };
         }
         INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "\\") {
         const next = text[i + 1];
-        if (next === "@") return { index: i, end: i + 2, openComment: false };
+        if (next === "@") return { index: i, end: i + 2 };
         if (next === "(") {
           const close = text.indexOf("\\)", i + 2);
-          if (close >= 0 && close < lineEnd) return { index: i, end: close + 2, openComment: false };
+          if (close >= 0 && close < lineEnd) return { index: i, end: close + 2 };
         } else if (next === "[") {
           const limit = paraLimit(i + 2);
           if (!noBMath) {
             const close = text.indexOf("\\]", i + 2);
-            if (close >= 0 && close + 2 <= limit) return { index: i, end: close + 2, openComment: false };
+            if (close >= 0 && close + 2 <= limit) return { index: i, end: close + 2 };
             noBMath = true;
           }
         }
@@ -127,8 +110,8 @@ function createInlineScanner(text) {
           if (text[i + 2] !== "$") {
             const limit = paraLimit(i + 2);
             if (!noDMath) {
-              const close = displayMathClose(text, i + 2, limit);
-              if (close >= 0) return { index: i, end: close + 2, openComment: false };
+              const close = mathClose(text, i + 2, limit);
+              if (close >= 0) return { index: i, end: close + 2 };
               noDMath = true;
             }
           }
@@ -140,7 +123,7 @@ function createInlineScanner(text) {
             if (text[j] === "\\") { j++; continue; }
             if (text[j] === "$") {
               if (!/\s/.test(text[j - 1]) && !oddBackslashes(text, j) && !(j + 1 < len && text[j + 1] >= "0" && text[j + 1] <= "9")) {
-                return { index: i, end: j + 1, openComment: false };
+                return { index: i, end: j + 1 };
               }
               break;
             }
@@ -154,45 +137,39 @@ function createInlineScanner(text) {
 }
 
 function literalLayout(text) {
-  const masks = [], state = { fence: null, math: false, comment: false }, nextInline = createInlineScanner(text);
+  const masks = [], classify = lineClassifier(), nextInline = createInlineScanner(text);
+  let open, covered = 0;
   for (let start = 0; start <= text.length;) {
-    let nl = text.indexOf("\n", start), end = nl < 0 ? text.length : nl, at = start;
-    if (state.fence) {
-      const line = stripCr(text.slice(start, end));
-      masks.push([start, end]);
-      if (fenceCloses(line.slice(CONTAINER_LEAD.exec(line)[0].length), state.fence)) state.fence = null;
-      at = end;
-    } else if (state.math) {
-      const close = displayMathClose(text, start, end);
-      masks.push([start, close < 0 ? end : close + 2]);
-      if (close >= 0) state.math = false;
-      at = close < 0 ? end : close + 2;
-    } else {
-      const line = stripCr(text.slice(start, end));
-      if (LINE_BLOCK_HINT.test(line)) {
-        const lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
-        const fence = fenceOpener(rest);
-        if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
-        else if (DISPLAY_MATH_OPEN.test(rest)) {
-          const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
-          masks.push([start, close < 0 ? end : close + 2]);
-          if (close < 0) state.math = true;
-          at = close < 0 ? end : close + 2;
-        }
-      }
+    const nl = text.indexOf("\n", start), end = nl < 0 ? text.length : nl;
+    let at = Math.max(start, covered);
+    if (at > end) { start = end + 1; continue; }
+    const flag = classify((at === start ? "" : "x".repeat(at - start)) + text.slice(at, end));
+    open = flag.open;
+    if (flag.inFence || flag.inMath) {
+      at = flag.mathEnd === undefined ? end : start + flag.mathEnd;
+      masks.push([start, at]);
     }
-    while (at < end) {
-      const found = nextInline(at, end);
-      if (!found) break;
-      masks.push([found.index, found.end]);
-      if (found.openComment) state.comment = true;
-      at = found.end;
-      if (at > end) { nl = text.indexOf("\n", at); end = nl < 0 ? text.length : nl; }
+    const spans = flag.comments || [];
+    for (let piece = 0; piece <= spans.length; piece++) {
+      const limit = piece < spans.length ? start + spans[piece][0] : end;
+      if (at < limit && !HAS_LITERAL.test(text.slice(at, limit))) at = limit;
+      while (at < limit) {
+        const found = nextInline(at, limit);
+        if (!found) break;
+        masks.push([found.index, found.end]);
+        at = found.end;
+        if (at > end) covered = at;
+      }
+      if (piece < spans.length && at < start + spans[piece][1]) {
+        const to = start + spans[piece][1];
+        masks.push([Math.max(at, limit), to]);
+        at = to;
+      }
     }
     if (nl < 0) break;
     start = nl + 1;
   }
-  return { masks, state };
+  return { masks, open };
 }
 
 function maskLiterals(text) {
@@ -220,8 +197,8 @@ function maskLiterals(text) {
 }
 
 function literalContextAtEnd(text) {
-  const { state } = literalLayout(String(text ?? ""));
-  return { fence: state.fence || (state.math ? "$$" : null), comment: state.comment };
+  const { open } = literalLayout(String(text ?? ""));
+  return { fence: open?.marker || (open?.kind === "math" ? "$$" : null), comment: open?.kind === "comment" || open?.kind === "html" };
 }
 
 const rostersByList = new WeakMap();

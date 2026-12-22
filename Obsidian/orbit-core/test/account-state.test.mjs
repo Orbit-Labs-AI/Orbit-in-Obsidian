@@ -223,7 +223,7 @@ describe("orbit-core storage/account-state", () => {
       await settle();
       assert.deepEqual(
         { exists: app.calls.exists - before.exists, stat: app.calls.stat - before.stat, read: app.calls.read - before.read },
-        { exists: 1, stat: 1, read: 1 },
+        { exists: 0, stat: 1, read: 1 },
       );
       assert.deepEqual(changes, [["k"]]);
       assert.equal(store.get("k"), "second");

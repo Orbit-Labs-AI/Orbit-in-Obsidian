@@ -49,6 +49,14 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   }
 });
 
+test("a restricted page stays restricted after a Mac moves it into a folder whose name ends in a dot", async t => {
+  const alice = await device(t, "alice", VAULT), moved = "Acme Inc./Plan.md";
+  await save(alice, { permission: "owner" });
+  const { can } = alice.plugin.api.access, policy = alice.plugin.access.docOf(PLAN), docOf = alice.plugin.access.docOf.bind(alice.plugin.access);
+  alice.plugin.access.docOf = path => (path === moved ? policy : docOf(path));
+  assert.deepEqual(["bob", "alice"].map(actor => can("edit", moved, { actor }).reason), ["document", ""]);
+});
+
 test("only the owner or a maintainer changes who may edit a page, whatever the dialog lets through", async t => {
   const bob = await device(t, "bob", VAULT), dialog = await save(bob, { permission: "owner" });
   assert.equal(dialog.closed, false);
@@ -135,4 +143,22 @@ for (const [member, changes, incoming] of [
   const { priority, permission, editors } = readDocument(mine.app, PLAN, { Owner: "alice" });
   assert.deepEqual({ priority, permission, editors }, expected);
   assert.equal(verdict(mine, "dave"), "document");
+});
+
+test("when a page changes again before the second try, the third try still saves only what the member edited", async t => {
+  const carol = await device(t, "carol", VAULT), owner = await device(t, "alice", VAULT);
+  carol.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = carol.state.modals.at(-1), { taskStoreOf, readDocument } = carol.resolveModule("../../orbit-core/collab/document-store");
+  await carol.settle();
+  form.draft.priority = "high";
+  for (const change of [{ permission: "owner" }, { permission: "participants", editors: ["bob"] }]) {
+    assert.equal((await save(owner, change)).closed, true);
+    for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await carol.vault.adapter.write(file, text);
+    await taskStoreOf(carol.app).reload();
+    await form.submit();
+    assert.deepEqual([form.closed, form.patch()], [false, { priority: "high" }]);
+  }
+  await form.submit();
+  const { priority, permission, editors } = readDocument(carol.app, PLAN, { Owner: "alice" });
+  assert.deepEqual([form.closed, priority, permission, editors], [true, "high", "participants", ["bob"]]);
 });
