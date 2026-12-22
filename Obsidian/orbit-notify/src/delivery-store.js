@@ -3,7 +3,9 @@ const fs = require("fs");
 const paths = require("path");
 const { createHash } = require("crypto");
 const { PREFERENCE_KEYS } = require("../../orbit-collab-core/notifications");
+const { retryUnreadable } = require("../../orbit-core/runtime/plugin-data");
 
+const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
 const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
 const DELIVERY_STATE_FILE = "state.json", DELIVERY_CURSORS_FILE = "cursors.json";
 const UNREADABLE_STATE = "ORBIT_NOTIFY_STATE_UNREADABLE", DEVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -49,22 +51,23 @@ class DeliveryStore {
     catch (e) { return { found: true, invalid: e }; }
   }
   async load() {
-    const none = { found: false };
-    const [data, stored, curs] = await Promise.all([
-      this.readData(), this.folder ? this.readJson(DELIVERY_STATE_FILE) : none, this.folder ? this.readJson(DELIVERY_CURSORS_FILE) : none,
-    ]);
+    const read = name => this.folder ? retryUnreadable(() => this.readJson(name), file => file.unreadable || file.invalid) : { found: false };
+    const [data, stored, curs] = await Promise.all([this.readData(), read(DELIVERY_STATE_FILE), read(DELIVERY_CURSORS_FILE)]);
     const legacy = isObj(data?.actors) ? data.actors : {}, legacyText = Object.keys(legacy).length ? JSON.stringify(legacy) : "";
     this.noteData(data);
-    if (stored.unreadable || curs.unreadable) this.mode = "data";
     if (this.mode === "data") {
       if (this.unreadable) throw new Error(STATE_UNREADABLE);
       return data ?? this.initial();
     }
-    if (stored.found && (stored.invalid || !(validMeta(stored.value) && typeof stored.value.moved === "string" && isObj(stored.value.actors)))) {
-      throw Object.assign(new Error("Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent."), {
-        code: UNREADABLE_STATE, file: paths.join(this.folder, DELIVERY_STATE_FILE), cause: stored.invalid,
+    const invalid = stored.found && !(validMeta(stored.value) && typeof stored.value.moved === "string" && isObj(stored.value.actors));
+    if (stored.unreadable || invalid || curs.unreadable) {
+      const name = stored.unreadable || invalid ? DELIVERY_STATE_FILE : DELIVERY_CURSORS_FILE;
+      this.blocked = Object.assign(new Error(DEVICE_UNREADABLE), {
+        code: UNREADABLE_STATE, file: paths.join(this.folder, name), cause: stored.unreadable || stored.invalid || curs.unreadable,
       });
+      throw this.blocked;
     }
+    this.blocked = null;
     const mark = legacyText ? createHash("sha256").update(legacyText).digest("hex") : "";
     if (legacyText) this.pendingStrip = true;
     if (!stored.found) {
@@ -113,6 +116,7 @@ class DeliveryStore {
     return run;
   }
   async write(state, change) {
+    if (this.blocked) throw this.blocked;
     const { bodies, cursors, coverage } = splitActors(state?.actors);
     if (this.mode !== "device") {
       if (this.unreadable && !change?.settings) throw new Error(STATE_UNREADABLE);
@@ -152,4 +156,4 @@ class DeliveryStore {
   }
 }
 
-module.exports = { DeliveryStore, deliveryFolder, DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE, UNREADABLE_STATE, STATE_UNREADABLE };
+module.exports = { DeliveryStore, deliveryFolder, DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE, UNREADABLE_STATE, STATE_UNREADABLE, DEVICE_UNREADABLE };
