@@ -1,4 +1,434 @@
 {
+  "names": {
+    "AGENTS.md": {
+      "build outside Older builds: 0.1.0-dev.18": 1,
+      "build outside Older builds: v0.0.9": 1,
+      "build outside Older builds: v0.1.0": 1
+    },
+    "CONTRIBUTING.md": {
+      "build outside Older builds: 0.1.0-dev.18": 1
+    },
+    "Obsidian/diagrams/docs/development.md": {
+      "build outside Older builds: 0.0.1": 1,
+      "build outside Older builds: 0.0.2": 1,
+      "build outside Older builds: 0.0.5": 2,
+      "build outside Older builds: 0.1.0-dev.12": 2,
+      "build outside Older builds: 0.1.0-dev.4": 2,
+      "build outside Older builds: v0.0.1": 1,
+      "unknown file: color.js": 1,
+      "unknown file: palette.js": 1,
+      "unknown file: pele.js": 2,
+      "unknown file: width.js": 1,
+      "unknown identifier: CACHE_ITEM": 1,
+      "unknown identifier: CHECK_ID": 1,
+      "unknown identifier: DIVERGING": 1,
+      "unknown identifier: FOLDER_ORDER": 1,
+      "unknown identifier: FONT_SIZE": 1,
+      "unknown identifier: FRAME_PAD": 1,
+      "unknown identifier: MIN_CHART": 1,
+      "unknown identifier: NO_GROW": 1,
+      "unknown identifier: PELE_CONFIG": 2,
+      "unknown identifier: PICTURES": 1,
+      "unknown identifier: PICTURE_FLOOR": 1,
+      "unknown identifier: PeleError": 1,
+      "unknown identifier: REDRAW_SHIFT": 1,
+      "unknown identifier: RESIZE_SETTLE": 1,
+      "unknown identifier: SEQUENTIAL": 1,
+      "unknown identifier: SERIES": 1,
+      "unknown identifier: SOFT_FLOOR": 1,
+      "unknown identifier: SOURCE_LIMIT": 1,
+      "unknown identifier: TABLEAU": 1,
+      "unknown identifier: THEME_DELAY": 1,
+      "unknown identifier: addTools": 1,
+      "unknown identifier: checkPele": 2,
+      "unknown identifier: cleanFont": 1,
+      "unknown identifier: keepRender": 1,
+      "unknown identifier: linkLabels": 2,
+      "unknown identifier: mayResize": 2,
+      "unknown identifier: mermaidAPI": 1,
+      "unknown identifier: mountCache": 1,
+      "unknown identifier: observeSpace": 2,
+      "unknown identifier: queueAll": 1,
+      "unknown identifier: sizeDirective": 1,
+      "unknown identifier: themeCss": 2,
+      "unknown identifier: turnDown": 1,
+      "unknown identifier: unwatchPeleGlobal": 1,
+      "unknown identifier: withDefaults": 1,
+      "unknown identifier: withTools": 1,
+      "unknown identifier: wrapPele": 2
+    },
+    "Obsidian/orbit-board/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-board/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-collab-core/CONTRACT.md": {
+      "build outside Older builds: 0.0.1": 2,
+      "build outside Older builds: 0.0.10": 3,
+      "build outside Older builds: 0.0.2": 3,
+      "build outside Older builds: 0.0.3": 12,
+      "build outside Older builds: 0.0.5": 6,
+      "build outside Older builds: 0.0.6": 11,
+      "build outside Older builds: 0.0.7": 2,
+      "build outside Older builds: 0.0.8": 9,
+      "build outside Older builds: 0.0.9": 24,
+      "build outside Older builds: 0.0.9-dev.7": 1,
+      "build outside Older builds: 0.1.0": 162,
+      "build outside Older builds: 0.1.0-dev.10": 4,
+      "build outside Older builds: 0.1.0-dev.11": 7,
+      "build outside Older builds: 0.1.0-dev.12": 141,
+      "build outside Older builds: 0.1.0-dev.13": 3,
+      "build outside Older builds: 0.1.0-dev.16": 2,
+      "build outside Older builds: 0.1.0-dev.17": 17,
+      "build outside Older builds: 0.1.0-dev.18": 11,
+      "build outside Older builds: 0.1.0-dev.19": 28,
+      "build outside Older builds: 0.1.0-dev.20": 5,
+      "build outside Older builds: 0.1.0-dev.22": 12,
+      "build outside Older builds: 0.1.0-dev.23": 91,
+      "build outside Older builds: 0.1.0-dev.4": 25,
+      "build outside Older builds: 0.1.0-dev.5": 224,
+      "build outside Older builds: 0.1.0-dev.6": 102,
+      "build outside Older builds: 0.1.0-dev.7": 37,
+      "build outside Older builds: 0.1.0-dev.8": 9,
+      "build outside Older builds: 2026.11.09-dev.4": 1,
+      "build outside Older builds: 2026.11.11-dev.5": 1,
+      "build outside Older builds: 2026.11.14-dev.7": 1,
+      "build outside Older builds: dev.20": 1,
+      "build outside Older builds: dev.22": 1,
+      "build outside Older builds: dev.23": 1,
+      "build outside Older builds: v0.0.1": 1,
+      "build outside Older builds: v0.0.10": 1,
+      "build outside Older builds: v0.0.4": 1,
+      "build outside Older builds: v0.0.7": 1,
+      "unknown file: .cache.json": 1,
+      "unknown file: @name.md": 1,
+      "unknown file: Guides/06-writing.md": 1,
+      "unknown file: Obsidian/orbit-personal/build.mjs": 1,
+      "unknown file: admin.json": 1,
+      "unknown file: backlink.json": 1,
+      "unknown file: canvas.json": 1,
+      "unknown file: comment-reactions.js": 1,
+      "unknown file: daily-notes.json": 1,
+      "unknown file: events.json": 1,
+      "unknown file: flags.json": 1,
+      "unknown file: legacy.json": 1,
+      "unknown file: lifecycle-actions.js": 1,
+      "unknown file: lifecycle-monitor.js": 1,
+      "unknown file: lifecycle-registries.js": 1,
+      "unknown file: locales/ui-dialogs.js": 1,
+      "unknown file: memory/decisions.md": 2,
+      "unknown file: note-composer.json": 1,
+      "unknown file: notice-groups.js": 1,
+      "unknown file: orbit-collab-v0.0.10.json": 1,
+      "unknown file: orbit-comments/src/popover.js": 1,
+      "unknown file: orbit-decisions/src/results.js": 1,
+      "unknown file: packs.json": 1,
+      "unknown file: page-preview.json": 1,
+      "unknown file: private-sort.js": 1,
+      "unknown file: purged.json": 1,
+      "unknown file: reference-graph.js": 1,
+      "unknown file: results.js": 3,
+      "unknown file: structure-pick.js": 1,
+      "unknown file: switcher.json": 1,
+      "unknown file: takeover.js": 2,
+      "unknown function: attachmentInbox(rootNames)": 1,
+      "unknown function: mergeTerms(lists, max)": 1,
+      "unknown identifier: ACCOUNTS_ROOT": 1,
+      "unknown identifier: ACCOUNT_STATE_MAX_WAIT_MS": 1,
+      "unknown identifier: CACHE_DAYS": 1,
+      "unknown identifier: CHART_LEGEND_BLOCK_PX": 1,
+      "unknown identifier: CHART_RESIZE_BURST_DRAWS": 1,
+      "unknown identifier: COMPOSE_WAIT_MS": 2,
+      "unknown identifier: CONNECT_RECHECK_MS": 1,
+      "unknown identifier: FEED_CHUNK_COMMITS": 1,
+      "unknown identifier: FH": 1,
+      "unknown identifier: LCS_WORK": 1,
+      "unknown identifier: RECORDS_SINCE": 1,
+      "unknown identifier: RECORD_COMMIT_WINDOW_MS": 1,
+      "unknown identifier: SIGNERS_VERSION_MAX_BYTES": 1,
+      "unknown identifier: STATS_SNAPSHOT_VERSION": 1,
+      "unknown identifier: SYNC_LOAD_WAIT_MS": 1,
+      "unknown identifier: TEAM_ACTIVE_POLL_MS": 1,
+      "unknown identifier: YYYYMMDD": 1,
+      "unknown identifier: adminReady": 1,
+      "unknown identifier: anchoredPanel": 1,
+      "unknown identifier: changeSizes": 2,
+      "unknown identifier: completePage": 1,
+      "unknown identifier: dateTimeField": 1,
+      "unknown identifier: excerptRange": 1,
+      "unknown identifier: fillGroup": 1,
+      "unknown identifier: fillLane": 1,
+      "unknown identifier: finishSetUpWithTeamSettings": 1,
+      "unknown identifier: gho_": 1,
+      "unknown identifier: ghr_": 1,
+      "unknown identifier: ghs_": 1,
+      "unknown identifier: ghu_": 1,
+      "unknown identifier: isSafeConfigName": 1,
+      "unknown identifier: lastOpenFiles": 1,
+      "unknown identifier: latestTiebreakAt": 1,
+      "unknown identifier: listFilter": 2,
+      "unknown identifier: listSort": 2,
+      "unknown identifier: local_path": 1,
+      "unknown identifier: markUnread": 1,
+      "unknown identifier: maxVisible": 1,
+      "unknown identifier: monthListing": 1,
+      "unknown identifier: panelLayout": 1,
+      "unknown identifier: pathHistory": 1,
+      "unknown identifier: readOpen": 1,
+      "unknown identifier: relationList": 1,
+      "unknown identifier: removeBlock": 1,
+      "unknown identifier: repairPlan": 1,
+      "unknown identifier: setRead": 1,
+      "unknown identifier: startReattach": 1,
+      "unknown identifier: stepLabel": 1,
+      "unknown identifier: taskStatus": 1,
+      "unknown key: history.latest-failed": 1,
+      "unknown key: index.shared-read": 1,
+      "unknown key: links.markdown_targets": 1,
+      "unknown key: orbit-discussion-armed": 1,
+      "unknown key: projects.chunk-failed": 1,
+      "unknown key: projects.listener-failed": 1,
+      "unknown key: projects.section-failed": 1,
+      "unknown key: tweet-card.cache-move": 1,
+      "unknown key: tweet-card.settings-read": 1
+    },
+    "Obsidian/orbit-collab-core/README.md": {
+      "build outside Older builds: 0.0.9": 1,
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-collab-core/README.zh-CN.md": {
+      "build outside Older builds: 0.0.9": 1,
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-collab-core/docs/development.md": {
+      "build outside Older builds: 0.0.3": 1,
+      "build outside Older builds: 0.0.5": 2,
+      "build outside Older builds: 0.0.6": 1,
+      "build outside Older builds: 0.0.9": 1,
+      "build outside Older builds: 0.1.0": 4,
+      "build outside Older builds: 0.1.0-dev.18": 1,
+      "build outside Older builds: 0.1.0-dev.23": 1,
+      "build outside Older builds: 0.1.0-dev.4": 2,
+      "build outside Older builds: 0.1.0-dev.5": 3,
+      "build outside Older builds: 0.1.0-dev.6": 1,
+      "build outside Older builds: 2026.11.09-dev.4": 1,
+      "build outside Older builds: v0.0.10": 1,
+      "unknown file: Guides/03-git-sync.md": 1,
+      "unknown file: Guides/05-files.md": 1,
+      "unknown file: Guides/10-orbit-suite.md": 2,
+      "unknown file: orbit-collab-v0.0.10.json": 1
+    },
+    "Obsidian/orbit-collab-core/docs/testing.md": {
+      "build outside Older builds: 0.0.3": 2,
+      "build outside Older builds: 0.1.0": 3,
+      "build outside Older builds: 0.1.0-dev.12": 1,
+      "build outside Older builds: 0.1.0-dev.18": 2,
+      "build outside Older builds: 0.1.0-dev.5": 3,
+      "build outside Older builds: 0.1.0-dev.6": 1,
+      "build outside Older builds: 0.1.0-dev.7": 1,
+      "unknown file: docs/orbit-upgrade-verification.md": 1
+    },
+    "Obsidian/orbit-comments/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-comments/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-core/README.md": {
+      "unknown file: projects.css": 1
+    },
+    "Obsidian/orbit-core/README.zh-CN.md": {
+      "unknown file: projects.css": 1
+    },
+    "Obsidian/orbit-core/comments/README.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "unknown identifier: writeSettings": 1
+    },
+    "Obsidian/orbit-decisions/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-decisions/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-identity/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-identity/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-notify/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-notify/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-projects/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 2
+    },
+    "Obsidian/orbit-projects/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 2
+    },
+    "Obsidian/orbit-sync/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "Obsidian/orbit-sync/README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "README.md": {
+      "build outside Older builds: 0.1.0-dev.18": 1
+    },
+    "README.zh-CN.md": {
+      "build outside Older builds: 0.1.0-dev.18": 1
+    },
+    "docs/README.md": {
+      "unknown identifier: MAY": 1,
+      "unknown identifier: MUST": 1
+    },
+    "docs/agent/README.md": {
+      "unknown identifier: MAY": 1,
+      "unknown identifier: MUST": 1
+    },
+    "docs/agent/orbit-collab/README.md": {
+      "build outside Older builds: 0.0.1": 1,
+      "build outside Older builds: 0.1.0-dev.12": 2
+    },
+    "docs/agent/orbit-collab/agent-bridge-reference.md": {
+      "build outside Older builds: 0.0.8": 1,
+      "build outside Older builds: 0.0.9": 1,
+      "build outside Older builds: 0.1.0": 22,
+      "build outside Older builds: 0.1.0-dev.12": 3,
+      "build outside Older builds: 0.1.0-dev.17": 7,
+      "build outside Older builds: 0.1.0-dev.19": 6,
+      "build outside Older builds: 0.1.0-dev.22": 1,
+      "build outside Older builds: 0.1.0-dev.23": 2,
+      "build outside Older builds: 0.1.0-dev.5": 17,
+      "build outside Older builds: 0.1.0-dev.6": 3,
+      "build outside Older builds: 0.1.0-dev.7": 1
+    },
+    "docs/agent/orbit-collab/architecture-and-contracts.md": {
+      "build outside Older builds: 0.1.0": 2,
+      "build outside Older builds: 0.1.0-dev.10": 1,
+      "build outside Older builds: 0.1.0-dev.12": 2,
+      "build outside Older builds: 0.1.0-dev.20": 3,
+      "unknown file: projects.css": 1
+    },
+    "docs/agent/orbit-collab/documentation-maintenance.md": {
+      "unknown identifier: MAY": 1,
+      "unknown identifier: MUST": 1,
+      "unknown identifier: classDiagram": 1,
+      "unknown identifier: core_runtime": 1,
+      "unknown identifier: erDiagram": 1,
+      "unknown identifier: sequenceDiagram": 1,
+      "unknown identifier: sync_engine": 1
+    },
+    "docs/agent/orbit-collab/platform-notes.md": {
+      "unknown file: diagrams/src/pele.js": 1
+    },
+    "docs/human/en-US/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 2
+    },
+    "docs/human/en-US/orbit-collab/architecture.md": {
+      "build outside Older builds: 0.1.0-dev.10": 1,
+      "build outside Older builds: 0.1.0-dev.11": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/en-US/orbit-collab/collaboration-workflows.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.18": 2,
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/en-US/orbit-collab/features.md": {
+      "build outside Older builds: 0.1.0-dev.20": 20,
+      "build outside Older builds: 0.1.0-dev.23": 1,
+      "build outside Older builds: dev.22": 1
+    },
+    "docs/human/en-US/orbit-collab/identity-and-sync.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.17": 2,
+      "build outside Older builds: 0.1.0-dev.18": 1,
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/en-US/orbit-collab/index.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/en-US/orbit-collab/navigation-and-content.md": {
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1,
+      "unknown identifier: classDiagram": 1,
+      "unknown identifier: erDiagram": 1,
+      "unknown identifier: sequenceDiagram": 1
+    },
+    "docs/human/en-US/orbit-collab/projects-and-github.md": {
+      "build outside Older builds: 0.1.0-dev.20": 2
+    },
+    "docs/human/zh-CN/README.md": {
+      "build outside Older builds: 0.1.0-dev.20": 2
+    },
+    "docs/human/zh-CN/orbit-collab/architecture.md": {
+      "build outside Older builds: 0.1.0-dev.10": 1,
+      "build outside Older builds: 0.1.0-dev.11": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/zh-CN/orbit-collab/collaboration-workflows.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.18": 2,
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/zh-CN/orbit-collab/features.md": {
+      "build outside Older builds: 0.1.0-dev.20": 20,
+      "build outside Older builds: 0.1.0-dev.23": 1,
+      "build outside Older builds: dev.22": 1
+    },
+    "docs/human/zh-CN/orbit-collab/identity-and-sync.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.17": 2,
+      "build outside Older builds: 0.1.0-dev.18": 1,
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/zh-CN/orbit-collab/index.md": {
+      "build outside Older builds: 0.1.0": 1,
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1
+    },
+    "docs/human/zh-CN/orbit-collab/navigation-and-content.md": {
+      "build outside Older builds: 0.1.0-dev.19": 1,
+      "build outside Older builds: 0.1.0-dev.20": 1,
+      "unknown identifier: classDiagram": 1,
+      "unknown identifier: erDiagram": 1,
+      "unknown identifier: sequenceDiagram": 1
+    },
+    "docs/human/zh-CN/orbit-collab/projects-and-github.md": {
+      "build outside Older builds: 0.1.0-dev.20": 2
+    },
+    "docs/releases.md": {
+      "build outside Older builds: 0.0.10": 1,
+      "build outside Older builds: 0.0.2": 1,
+      "build outside Older builds: 0.0.4": 4,
+      "build outside Older builds: 0.0.5": 5,
+      "build outside Older builds: 0.0.6": 1,
+      "build outside Older builds: 0.0.8": 1,
+      "build outside Older builds: 0.0.9": 5,
+      "build outside Older builds: 0.1.0": 4,
+      "build outside Older builds: dev.12": 1,
+      "build outside Older builds: dev.6": 1,
+      "build outside Older builds: v0.0.9": 3,
+      "build outside Older builds: v0.1.0": 2,
+      "build outside Older builds: v0.1.0-dev.6": 1
+    },
+    "docs/repository-history.md": {
+      "build outside Older builds: v0.0.8": 1,
+      "build outside Older builds: v0.0.9": 1
+    }
+  },
   "pairs": {
     ".github/ISSUE_TEMPLATE/bug_report.md": {
       "missing .github/ISSUE_TEMPLATE/bug_report.zh-CN.md": 1
