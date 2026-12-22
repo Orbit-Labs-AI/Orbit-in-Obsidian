@@ -1,46 +1,89 @@
-# Orbit in Obsidian Documentation / Orbit in Obsidian 文档库
+---
+added: 2026-11-15
+updated: 2026-12-23
+---
 
-This directory holds the product guides and the engineering specifications of **Orbit in Obsidian**: the guides for people in English and Simplified Chinese, and the specifications for agents and developers in English.
-本目录存放 **Orbit in Obsidian** 的产品指南与工程规范：面向人的中英文指南，以及面向 Agent 与开发者的英文规范。
+# Documents of Orbit in Obsidian
 
-## Product Documentation (For People) / 产品文档（面向用户与团队）
+English | [简体中文](README.zh-CN.md)
 
-Product guides explain concepts, workflows, interface controls and everyday collaboration. English and Simplified Chinese editions keep the same sections.
-产品指南讲解设计定位、工作流程、界面操作与日常协作，中英文版本章节一一对应。
+Every page on the Team edition, grouped by who reads it, with the question it answers. Each page exists in English and in Simplified Chinese; the link below its title leads to the other language. What Orbit is and which edition suits you stands in the [README](../README.md) of the repository. The Personal edition has its pages on the branch `orbit-personal`: its [guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) and its [design](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/docs/design.md).
 
-| Topic / 主题 | English (`en-US`) | 简体中文 (`zh-CN`) |
-| --- | --- | --- |
-| **Library Index / 文档总目录** | [English Product Docs](human/en-US/README.md) | [中文产品文档](human/zh-CN/README.md) |
-| **Complete Feature Catalog (Team & Personal) / 功能全景手册（双版本）** | [Complete Feature Catalog](human/en-US/orbit-collab/features.md) | [功能全景手册](human/zh-CN/orbit-collab/features.md) |
-| **Team Edition Overview & Quickstart / 团队协作版总览与快速上手** | [Overview](human/en-US/orbit-collab/index.md) | [总览](human/zh-CN/orbit-collab/index.md) |
-| Architecture / 架构 | [Architecture](agent/orbit-collab/architecture.md) | [架构](agent/orbit-collab/architecture.zh-CN.md) |
-| **Identity & Git Sync / 身份识别与同步引擎** | [Identity & Sync Guide](human/en-US/orbit-collab/identity-and-sync.md) | [身份归属与自动同步指南](human/zh-CN/orbit-collab/identity-and-sync.md) |
-| **Navigation, Diagrams & Cards / 分栏导航、图表与卡片** | [Navigation & Rich Content](human/en-US/orbit-collab/navigation-and-content.md) | [三栏导航、图表与智能卡片](human/zh-CN/orbit-collab/navigation-and-content.md) |
-| **Tasks, Comments, Votes & Activity / 看板、批注、投票与动态** | [Collaboration Workflows](human/en-US/orbit-collab/collaboration-workflows.md) | [任务看板、页边批注、决策与通知](human/zh-CN/orbit-collab/collaboration-workflows.md) |
-| **Projects & GitHub Integration / 项目空间与 GitHub 联动** | [Projects & GitHub Guide](human/en-US/orbit-collab/projects-and-github.md) | [项目工作区与 GitHub 协作指南](human/zh-CN/orbit-collab/projects-and-github.md) |
-| **Personal Edition / 个人效率版** | [Personal Guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) (branch `orbit-personal`) | [个人效率版指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md)（`orbit-personal` 分支） |
+## For members
 
-## Agent & Engineering Specifications / Agent 与工程规范
+| Page | What it tells you |
+| --- | --- |
+| [Start with Orbit in Obsidian](human/en-US/orbit-collab/index.md) | How to install Orbit, what you see on the first day, what each plugin is for |
+| [Your name and your pages](human/en-US/orbit-collab/pages.md) | How Orbit knows you, who wrote a page, who is in charge, who may edit it |
+| [Files and folders](human/en-US/orbit-collab/files.md) | How to find, move, archive, delete and bring back files |
+| [Sync](human/en-US/orbit-collab/sync.md) | How your changes reach the others, and what to do about conflicts and files that do not sync |
+| [Tasks and the Board](human/en-US/orbit-collab/tasks.md) | How to make, find and change tasks |
+| [Comments and edit history](human/en-US/orbit-collab/comments.md) | How to discuss a page beside its text, and who changed it |
+| [Decisions and page reviews](human/en-US/orbit-collab/decisions.md) | How to vote, and how a page is approved |
+| [Notifications](human/en-US/orbit-collab/notifications.md) | What waits for you, what is new, and when a banner appears |
+| [Team activity and statistics](human/en-US/orbit-collab/activity.md) | What the team did, and what the numbers mean |
+| [Projects and GitHub](human/en-US/orbit-collab/projects.md) | How to read, answer and review on GitHub, and how to publish a page |
+| [Cards and diagrams](human/en-US/orbit-collab/cards-and-diagrams.md) | How to show links as cards, and how to draw diagrams, heatmaps and folder maps |
 
-Agent specifications use controlled technical English with numbered sections, stable anchors and explicit invariants (`MUST`, `MUST NOT`, `MAY`).
-Agent 与工程规范采用受控技术英文编写，提供编号章节、稳定锚点与严格的契约不变量。
+## For maintainers of a team's vault
 
-- **[Agent Specifications Index](agent/README.md)**: the entry point for the engineering specifications.
-- **[Team Edition Agent Index](agent/orbit-collab/README.md)**: architecture, bridge operations and maintenance rules of the Team edition:
-	- [Architecture](agent/orbit-collab/architecture.md) ([中文](agent/orbit-collab/architecture.zh-CN.md)): packages, how the plugins reach each other, start, change bus, frames, bundles and stylesheets, and why.
-	- [UI kit](agent/orbit-collab/ui-kit.md) ([中文](agent/orbit-collab/ui-kit.zh-CN.md)) and the contract pages in `agent/orbit-collab/contract/`.
-	- [Agent Bridge Reference](agent/orbit-collab/agent-bridge-reference.md): the CLI transport and the JSON operations of `agent.mjs`.
-	- [Platform Notes](agent/orbit-collab/platform-notes.md) ([中文](agent/orbit-collab/platform-notes.zh-CN.md)): facts about Obsidian, Electron, Chromium, Git and GitHub that the code depends on.
-	- [Documentation Maintenance](agent/orbit-collab/documentation-maintenance.md): the same-round documentation rule and its checklist.
-- **[Protocol](../Obsidian/orbit-collab-core/CONTRACT.md)**: records, formats, retention and the agent interface of the Team edition.
+| Page | What it tells you |
+| --- | --- |
+| [For maintainers](human/en-US/orbit-collab/maintainers.md) | How to set up a team vault, share settings, protect files, release a plugin and sign |
+| [Team files](agent/orbit-collab/contract/team-files.md) | The exact rules behind it: whose version of a team file counts, and what happens to the others |
 
-## Release & Design Records / 发布规范与设计记录
+## For agents
 
-- [Release Policy and Workflow](releases.md) ([中文](releases.zh-CN.md)): branches, versions, the structure of the changelogs, release notes, the local release checks (GitHub Actions is disabled) and where the releases of [older builds](releases.md#older-builds) are.
+| Page | What it tells you |
+| --- | --- |
+| [Bridge reference](agent/orbit-collab/agent-bridge-reference.md) | Every request that `agent.mjs` takes, with its parameters, its answer and its refusals |
+| [AGENTS.md](../AGENTS.md) | The rules for coding agents that work in this repository |
 
-## Package Entry Points / 组件目录入口
+## For developers
 
-- Repository overview: [English README](../README.md) · [中文 README](../README.zh-CN.md) · [AGENTS.md](../AGENTS.md) ([中文](../AGENTS.zh-CN.md)) · [CONTRIBUTING.md](../CONTRIBUTING.md) ([中文](../CONTRIBUTING.zh-CN.md))
-- Shared foundation and Team core: [Orbit Core](../Obsidian/orbit-core/README.md) ([中文](../Obsidian/orbit-core/README.zh-CN.md)) · [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md) ([中文](../Obsidian/orbit-collab-core/README.zh-CN.md))
-- Team plugins: [Orbit Identity](../Obsidian/orbit-identity/README.md) · [Orbit Sync](../Obsidian/orbit-sync/README.md) · [Orbit Split View](../Obsidian/split-explorer/README.md) · [Orbit Board](../Obsidian/orbit-board/README.md) · [Orbit Comments](../Obsidian/orbit-comments/README.md) · [Orbit Decisions](../Obsidian/orbit-decisions/README.md) · [Orbit Notify](../Obsidian/orbit-notify/README.md) · [Orbit Projects](../Obsidian/orbit-projects/README.md) · [Diagrams](../Obsidian/diagrams/README.md) · [Orbit Cards](../Obsidian/tweet-card/README.md)
-- Personal edition, on the `orbit-personal` branch: [Orbit in Obsidian Personal](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) ([中文](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md))
+| Page | What it tells you |
+| --- | --- |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | How to report a problem and propose a change, and which page changes with what |
+| [Architecture](agent/orbit-collab/architecture.md) | The packages, how the plugins reach each other, start, changes, bundles, and why it is so |
+| [Development](../Obsidian/orbit-collab-core/docs/development.md) | The way from a report to a change: compatibility, structure of the code, rules and budgets, build |
+| [Testing](../Obsidian/orbit-collab-core/docs/testing.md) | How to choose, write and read tests, offline and in isolated Obsidian instances |
+| [Test kit](../Obsidian/orbit-testkit/README.md) | The stand-ins for Obsidian, disks, clocks, Git and GitHub, with examples |
+| [UI kit](agent/orbit-collab/ui-kit.md) | The parts of the interface, and what the code that uses them has to do |
+| [Platform notes](agent/orbit-collab/platform-notes.md) | How Obsidian, Electron, Git and GitHub behave, where the code relies on it |
+| [Releases](releases.md) | Version numbers, changelogs, release checks and publishing |
+| [Changelog](../Obsidian/orbit-collab-core/CHANGELOG.md) | What each version changed. The changelogs of the single plugins list their own version numbers |
+
+### The contract
+
+A contract page says what must stay true between devices, plugins and versions: the records, the rules, the errors and what a plugin offers the others. Change the page together with the code.
+
+| Page | What it settles |
+| --- | --- |
+| [Store](agent/orbit-collab/contract/store.md) | Every place where Orbit keeps something, who writes it, and when it goes |
+| [Journal](agent/orbit-collab/contract/journal.md) | How a change of a shared record is written, which changes count, how old ones are packed |
+| [People and pages](agent/orbit-collab/contract/people-and-pages.md) | Who a member is, the properties of a page, and what the team records about a page |
+| [Document lifecycle](agent/orbit-collab/contract/lifecycle.md) | What renaming, archiving, deleting and restoring do to a page and to what belongs to it |
+| [Tasks and mentions](agent/orbit-collab/contract/tasks.md) | What counts as a task or a mention, and how a task page is written |
+| [Decisions and votes](agent/orbit-collab/contract/decisions.md) | Which votes count, when a vote ends, and who breaks a tie |
+| [Page reviews](agent/orbit-collab/contract/reviews.md) | The states and steps of a review, and to which page it belongs |
+| [Comments](agent/orbit-collab/contract/comments.md) | How a comment follows its text, unsent drafts, and the edit history |
+| [Notifications](agent/orbit-collab/contract/notifications.md) | What reaches the inbox, what raises a banner, reminders, notices and releases |
+| [Team activity and statistics](agent/orbit-collab/contract/activity.md) | What is read from the Git history, and how it is counted |
+| [Sync](agent/orbit-collab/contract/sync.md) | When sync commits, pulls and pushes, how it merges, and whose turn it is |
+| [Team files](agent/orbit-collab/contract/team-files.md) | Trust in the maintainers, shared settings, protected files, held changes |
+| [Split View](agent/orbit-collab/contract/split-view.md) | How a file gets its section, what a move does, and what Undo takes back |
+| [Projects](agent/orbit-collab/contract/projects.md) | Bindings, accounts, requests to GitHub, and publishing |
+| [Cards and diagrams](agent/orbit-collab/contract/cards-and-diagrams.md) | What a card asks the network, what stays on the device, heatmaps and folder maps |
+
+What none of these pages covers yet stands in the [old contract](../Obsidian/orbit-collab-core/CONTRACT.md), in English only. Where the two differ, the page is right.
+
+### Packages
+
+The README of a package says what the package does, where its code is, and how to build and test it.
+
+- The plugins: [Orbit Identity](../Obsidian/orbit-identity/README.md), [Orbit Sync](../Obsidian/orbit-sync/README.md), [Orbit Split View](../Obsidian/split-explorer/README.md), [Orbit Board](../Obsidian/orbit-board/README.md), [Orbit Comments](../Obsidian/orbit-comments/README.md), [Orbit Decisions](../Obsidian/orbit-decisions/README.md), [Orbit Notify](../Obsidian/orbit-notify/README.md), [Orbit Projects](../Obsidian/orbit-projects/README.md), [Orbit Cards](../Obsidian/tweet-card/README.md), [Diagrams](../Obsidian/diagrams/README.md).
+- Shared code: [Orbit Core](../Obsidian/orbit-core/README.md) for both editions, [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md) for the Team edition.
+
+## Pages that no longer hold
+
+`docs/archive/` keeps them. Its README says until when each one counted and what replaced it.
