@@ -2,7 +2,6 @@
 
 const { Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
-const { replaceTeamFile } = require("../../orbit-collab-core/team-file");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { readDocument } = require("../../orbit-core/collab/document-store");
 const { t } = require("../../orbit-core/runtime/i18n");
@@ -219,7 +218,7 @@ class AccessHost {
       if (!next) return this.rules();
       const text = access.serializeAccess(next);
       if (text === currentText) return this.rules();
-      await replaceTeamFile(adapter, file, currentText, text, { check });
+      await require("../../orbit-collab-core/team-file").replaceTeamFile(adapter, file, currentText, text, { check });
       await this.load();
       return this.rules();
     });

@@ -25,7 +25,6 @@ const {
   commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
 const { DeliveryStore, deliveryFolder, UNREADABLE_STATE, STATE_UNREADABLE, DEVICE_UNREADABLE } = require("./delivery-store");
-const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 
 const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
@@ -95,6 +94,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
 ]);
@@ -330,6 +330,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       provide: (id, prov) => this.provided.provide(id, prov), withdraw: id => this.provided.withdraw(id),
     });
     this.startCount();
+    const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
     this.deliveryStore = new DeliveryStore({
       folder: deliveryFolder({
         basePath: this.app.vault?.adapter?.getBasePath?.(),

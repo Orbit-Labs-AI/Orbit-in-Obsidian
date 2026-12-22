@@ -1,7 +1,6 @@
 "use strict";
 
 const { t } = require("../orbit-core/runtime/i18n");
-const { ensureParentDirs } = require("../orbit-core/storage/vault-paths");
 
 function teamFileUnavailable() {
   return Object.assign(new Error(t("Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.")), { code: "NOT_READY" });
@@ -19,7 +18,7 @@ async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, 
   if (typeof adapter.process !== "function") throw teamFileUnavailable();
   if (expected === null) {
     if (await adapter.exists(path)) throw changed();
-    await ensureParentDirs(adapter, path);
+    await require("../orbit-core/storage/vault-paths").ensureParentDirs(adapter, path);
     check?.();
     await adapter.append(path, "");
   }

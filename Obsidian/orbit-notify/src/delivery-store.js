@@ -3,7 +3,6 @@ const fs = require("fs");
 const paths = require("path");
 const { createHash } = require("crypto");
 const { PREFERENCE_KEYS } = require("../../orbit-collab-core/notifications");
-const { retryUnreadable } = require("../../orbit-core/runtime/plugin-data");
 
 const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
 const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
@@ -51,6 +50,7 @@ class DeliveryStore {
     catch (e) { return { found: true, invalid: e }; }
   }
   async load() {
+    const { retryUnreadable } = require("../../orbit-core/runtime/plugin-data");
     const read = name => this.folder ? retryUnreadable(() => this.readJson(name), file => file.unreadable || file.invalid) : { found: false };
     const [data, stored, curs] = await Promise.all([this.readData(), read(DELIVERY_STATE_FILE), read(DELIVERY_CURSORS_FILE)]);
     const legacy = isObj(data?.actors) ? data.actors : {}, legacyText = Object.keys(legacy).length ? JSON.stringify(legacy) : "";
