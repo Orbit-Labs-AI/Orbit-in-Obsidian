@@ -44,6 +44,9 @@ describe("one-step installer for Windows", () => {
     assert.match(cmd, /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install\.ps1" %\*/);
     assert.doesNotMatch(cmd.replace(/"%SystemRoot%[^"]*powershell\.exe"/i, ""), /powershell/i);
   });
+  it("Windows PowerShell 5.1 counts each release, not the whole JSON page as one release", () => {
+    assert.deepEqual(text.split(/\r?\n/).filter(line => /@\(\s*Read-Json\b/i.test(line)), []);
+  });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
     assert.doesNotMatch(text, /\.orbit-new"/, "no fixed staged name");
     assert.match(text, /\[System\.IO\.FileMode\]::CreateNew/);
@@ -75,6 +78,30 @@ describe("one-step installer for Windows", () => {
     assert.ok(text.includes("MoveFileEx"));
     assert.ok(!text.includes("[System.IO.File]::Replace("));
     assert.match(text, /finally \{\s*if \(Has \$staged\) \{ Remove-Item -LiteralPath \$staged/);
+  });
+
+  it("a volume without final paths falls back to its absolute name, including the drive root", () => {
+    const real = text.slice(text.indexOf("function Real-Dir"), text.indexOf("function Read-Json"));
+    assert.match(real, /\$full = \(Get-Item -LiteralPath \$p -Force\)\.FullName/);
+    assert.match(real, /try \{ \[OrbitInstallFiles\]::DirectoryPath\(\$full\) \}\s*catch \{/);
+    assert.match(real, /GetPathRoot\(\$full\)[\s\S]*return \$full/);
+  });
+
+  it("a listed vault without a final path does not block another Windows vault or lose its open flag", { skip: supported && "Windows only" }, async () => {
+    const other = vault("Virtual disk"), target = vault("Local disk");
+    const registry = path.join(root, "virtual-home", "obsidian");
+    mkdirSync(registry, { recursive: true });
+    writeFileSync(path.join(registry, "obsidian.json"), JSON.stringify({ vaults: { virtual: { path: other, open: true } } }));
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const command = [
+      "Add-Type 'public static class OrbitInstallFiles { public static string DirectoryPath(string path) { if (path == System.Environment.GetEnvironmentVariable(\"VIRTUAL\")) throw new System.ComponentModel.Win32Exception(50); return path; } }'",
+      'function Get-Process { return $true }',
+      '& $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE',
+    ].join("\n");
+    const env = { ...process.env, APPDATA: path.dirname(registry), TEMP: root, TMP: root, INSTALLER: PS1, VIRTUAL: other };
+    const select = TARGET => run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { env: { ...env, TARGET } });
+    assert.match((await select(target)).stdout, /Removed 0 files/);
+    await assert.rejects(select(other), e => e.code === 3 && /Obsidian is running/.test(e.stdout));
   });
 
   it("an open Windows junction cannot be hidden by an earlier closed entry", { skip: supported && "Windows only" }, async () => {

@@ -1023,7 +1023,7 @@ class CommentsCorePlugin extends Plugin {
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
     for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
-    return draftsMod().repliesBusy(this.drafts, this.draftKeeper);
+    return draftsMod().repliesBusy(this.drafts, this.draftKeeper) || require("../ui/floating").hasLastingToast(this);
   }
 
   onunload() {

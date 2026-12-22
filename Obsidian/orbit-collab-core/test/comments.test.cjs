@@ -175,7 +175,57 @@ for (const keyed of [false, true]) test(`a ${keyed ? "keyed" : "plain"} page fol
   assert.equal(f.comments.canWrite("document", id), true);
   f.objects.delete(pulled); f.put(pulled, raw);
   await scan();
+  assert.equal(f.comments.location(id).status, "attached");
+  assert.equal(f.comments.location(id).path, pulled);
+  assert.equal(f.comments.canWrite("document", id), true);
+});
+
+for (const [name, { keyed, edit, deleted, archived }] of [
+  ["a note restored from the trash", { deleted: true }],
+  ["a note edited after it was restored from the trash", { deleted: true, edit: true }],
+  ["a note restored with its unique document ID before the moves index is ready", { keyed: true, deleted: true, edit: true }],
+  ["a note replaced in place with a colleague's edit", { edit: true }],
+  ["a note edited after it was restored from the archive", { archived: true, edit: true }],
+]) test(`${name} takes its discussion back without a restart`, async t => {
+  const page = "Notes/a.md", archive = `Archive/${page}`;
+  const raw = (keyed ? `---\n${JSON.stringify({ orbit_document_id: newId() })}\n---\n` : "") + "Before\nA selected passage\nAfter\n";
+  const f = fixture({ [page]: raw }), from = raw.indexOf("A selected");
+  t.after(() => f.comments.dispose());
+  const { id } = await root(f, page, from, from + 18);
+  const scan = async () => { await f.workspace.scan(); await f.comments.refresh(); };
+  f.plugin.api.moves = { ready: () => !keyed, resolve: p => f.objects.has(p) ? p : null, trail: p => [p] };
+  f.plugin.api.documentLifecycle = { status: p => ({ state: deleted && !f.objects.has(p) ? "deleted" : "live", path: p }) };
+  f.objects.delete(page); f.files.delete(page);
+  if (archived) {
+    f.app.vault.getRoot = () => ({ children: [{ path: "Archive", children: [] }] });
+    f.put(archive, raw);
+    await scan();
+    assert.notEqual(f.comments.location(id).status, "attached");
+    f.objects.delete(archive); f.files.delete(archive);
+  } else if (deleted) {
+    await scan();
+    assert.equal(f.comments.location(id).status, "deleted");
+  }
+  f.put(page, edit ? raw + "Written after the restore.\n" : raw);
+  await scan();
+  assert.equal(f.comments.location(id).status, "attached");
+  assert.equal(f.comments.canWrite("document", id), true);
+});
+
+test("a changed file at the last name cannot inherit the discussion while the move is unknown or leads elsewhere", async t => {
+  const f = fixture(), page = "Notes/a.md", other = "Notes/b.md";
+  t.after(() => f.comments.dispose());
+  const { id } = await root(f, page, 0, 0);
+  let ready = false, destination = page;
+  f.plugin.api.moves = { resolve: p => p, ready: () => ready, trail: () => [destination] };
+  f.objects.delete(page); f.put(page, "A different page");
+  await f.workspace.scan(); await f.comments.refresh();
   assert.equal(f.comments.location(id).status, "detached");
+  assert.equal(f.comments.canWrite("document", id), false);
+  ready = true; destination = other;
+  await f.comments.refresh();
+  assert.equal(f.comments.location(id).status, "detached");
+  assert.equal(f.comments.canWrite("document", id), false);
 });
 
 test("pre-existing explicit document identity survives reload/rename; duplicates are ambiguous and deletion stays detached", async () => {

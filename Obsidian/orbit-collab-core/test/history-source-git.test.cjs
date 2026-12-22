@@ -109,6 +109,17 @@ test("a temporary failure reading or inspecting a version is not a permanent mis
   assert.equal((await r.source.versions(file, probe))?.base.text, "here");
 });
 
+test("a passage that arrives with an offline edit under the note's old name is found, although an earlier search missed it", async () => {
+  const r = repo(), base = filler + "\n", added = "离线时补写的一段。", look = { binding: "one", hash: digest("missing"), locate: text => { const from = text.indexOf(added); return from < 0 ? null : { from, to: from + added.length }; } };
+  r.put("Old.md", base); r.commit("base");
+  r.g("checkout", "-q", "-b", "offline"); r.put("Old.md", base + "\n" + added + "\n"); r.commit("offline edit");
+  r.g("checkout", "-q", "main"); r.g("mv", "Old.md", "New.md"); r.commit("rename");
+  assert.ok(await r.source.versions("New.md", look) === null);
+  const merged = r.merge("offline");
+  assert.equal(r.blob("New.md"), r.g("rev-parse", "offline:Old.md"));
+  assert.equal((await r.source.versions("New.md", look))?.base.id, merged);
+});
+
 test("a page that another device moved, edited there and merged is never read as deleted, and a comment on a repeated short word keeps following", async () => {
   const r = repo(), v0 = "# 排期\n\n甲：待定\n\n乙：待定\n\n" + filler + "\n", v1 = v0.replace("# 排期", "# 排期表"), v2 = v1.replace("乙：", "乙和丙："), v3 = v2.replace("第2段原文", "第二段原文"), v4 = v3.replace("第9段原文", "第九段原文");
   r.put("Notes/a.md", v0); r.put("Notes/b.md", "stays\n"); r.commit("base");

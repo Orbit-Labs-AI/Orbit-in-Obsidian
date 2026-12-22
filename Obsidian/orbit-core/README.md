@@ -34,6 +34,8 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 
 Account state keeps entries dated more than 24 hours ahead without applying them. The next read or edit after the clock catches up includes them again, except for versions a newer action superseded.
 
+A failed read of a device file retries after 2 seconds, then 10, then every 60 (`storage/store-retry.js`). At quit, pending marks, tab changes, whiteboard moves and diagnostics share one wait of at most 3 seconds (`runtime/quit.js`).
+
 ## Build and Verification
 
 From the repository root (Node.js 22.19+):

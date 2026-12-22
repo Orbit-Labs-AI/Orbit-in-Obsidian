@@ -229,9 +229,9 @@ test("a decision with a ballot this device cannot read says that its result wait
   const ballots = [f.makeRecord("ballot", "d1--alice", { decisionId: "d1", choices: ["a"], owner: "alice" })];
   const held = { records: [{ key: "ballot:d1--bob", kind: "ballot", id: "d1--bob", hold: "newer", reason: "" }, { key: "task:t9", kind: "task", id: "t9", hold: "held", reason: "" }] };
   const plain = f.decisionsModule.decisionState(decision, ballots, {});
-  assert.ok(!/cannot be read|无法读取/.test(plain.note?.text || ""), "without held ballots there is no such note");
+  assert.equal(plain.held, null, "without held ballots there is no such note");
   const waiting = f.decisionsModule.decisionState(decision, ballots, { heldBallots: id => (id === "d1" ? 1 : 0) });
-  assert.match(waiting.note?.text || "", /cannot be read|无法读取/);
+  assert.match(waiting.held?.text || "", /cannot be read|无法读取/);
   assert.ok(waiting.vote?.tally?.held > 0 || waiting.vote?.result?.incomplete === true, "the tally knows a ballot is held");
   f.identityApi.held = () => held;
   const heldBallots = f.decisionsModule.heldBallotsFor(f.app).of;
@@ -247,6 +247,29 @@ test("a decision with a ballot this device cannot read says that its result wait
   f.identityApi.held = () => ({ records: [] });
   f.bumpRevision(() => {});
   assert.equal(f.view.heldLine, null, "the line leaves once everything can be read");
+});
+
+test("a running vote with a ballot this device cannot read still says when voting closes, and an ended one what its result waits for", async t => {
+  const f = await createBoardFixture({ language: "en" });
+  t.after(() => f.cleanup());
+  const vote = (id, values) => f.makeRecord("decision", id, { title: id, status: "open", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], owner: "alice", mode: "single", quorum: 1, eligible: [], allowOther: false, outcome: "", ...values });
+  const day = 86400000, at = days => new Date(Date.now() + days * day).toISOString();
+  f.state.team = { decisionFormat: 1, tieBreaker: "" };
+  f.state.decisions = [vote("running", { closesAt: at(2) }), vote("ended", { closesAt: at(-2) }), vote("concluded", { status: "closed", outcome: "a" })];
+  f.state.ballots = f.state.decisions.map(({ id }) => f.makeRecord("ballot", `${id}--alice`, { decisionId: id, choices: ["a"], owner: "alice", otherText: "", withdrawn: false }));
+  f.identityApi.held = () => ({ records: f.state.decisions.map(({ id }) => ({ key: `ballot:${id}--bob`, kind: "ballot", id: `${id}--bob` })) });
+  f.bumpRevision();
+  f.view.selectTab("decisions", "");
+  f.flushRaf();
+  const ctx = f.view.decisionContext(f.plugin.snapshot()), text = id => {
+    const record = f.state.decisions.find(decision => decision.id === id), state = ctx.states.get(id);
+    return f.view.decisionText(record, state, state.vote?.tally, {});
+  };
+  assert.match(text("running"), /^Closes /);
+  assert.match(ctx.states.get("running").held.text, /cannot be read/);
+  assert.match(text("ended"), /cannot be read/);
+  assert.equal(text("concluded"), "Outcome: A");
+  assert.equal(ctx.states.get("concluded").held, null);
 });
 
 test("a review whose verdict this device cannot read says that the review waits for it", async t => {

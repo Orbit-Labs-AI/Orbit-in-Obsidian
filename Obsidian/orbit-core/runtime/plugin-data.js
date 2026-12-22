@@ -46,10 +46,16 @@ async function keepUnreadable(plugin) {
   return copy;
 }
 
+async function retryUnreadable(read, failed) {
+  const first = await read();
+  if (!failed(first)) return first;
+  await pause();
+  return read();
+}
+
 async function readPluginData(plugin) {
   const load = async () => { try { return await plugin.loadData(); } catch { return undefined; } };
-  let data = await load();
-  if (data === undefined) { await pause(); data = await load(); }
+  const data = await retryUnreadable(load, value => value === undefined);
   if (data === undefined) return { state: "unreadable", data: null, copy: await keepUnreadable(plugin) };
   return data === null ? { state: "missing", data: null } : { state: "ok", data };
 }
@@ -62,8 +68,7 @@ function notSaved(plugin, message, data, cause) {
 async function formerText(plugin) {
   const read = async () => { try { return { text: await textOnDisk(plugin) }; } catch (error) { return { error }; } };
   const broken = found => Boolean(found.error) || (found.text !== null && canonical(found.text) === null);
-  let found = await read();
-  if (broken(found)) { await pause(); found = await read(); }
+  const found = await retryUnreadable(read, broken);
   if (broken(found) && !(await keepUnreadable(plugin))) {
     throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {}, found.error);
   }
@@ -147,4 +152,4 @@ async function savePluginData(plugin, data, options) {
   return run;
 }
 
-module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, readPluginData, savePluginData, hasUnreadableData };
+module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, retryUnreadable, readPluginData, savePluginData, hasUnreadableData };

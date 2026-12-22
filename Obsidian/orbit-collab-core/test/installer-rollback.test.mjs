@@ -99,6 +99,32 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     });
   }
 
+  it("raises no false alarm when the folder of a new plugin cannot be created", async () => {
+    const target = vault("no folder", ["orbit-identity"]), before = tree(target);
+    const { code, out } = await shellInstaller("no folder", ["--offline", release, "--vault", target], { commands: { mkdir: [
+      'case "$last" in */plugins/orbit-decisions) exit 1;; esac', 'exec /bin/mkdir "$@"',
+    ] } });
+    assert.notEqual(code, 0, out);
+    assert.match(out, /the previous installation was restored/);
+    assert.deepEqual(tree(target), before, out);
+  });
+
+  it("leaves no unfinished copy beside a file that cannot be put back", async () => {
+    const target = vault("not put back", ["orbit-identity"]);
+    const { code, out } = await shellInstaller("not put back", ["--offline", release, "--vault", target], { commands: { mv: [
+      'case "$last" in',
+      '  */plugins/orbit-board/main.js) : > "$HOME/failed"; exit 1;;',
+      '  */plugins/orbit-identity/main.js) if [ -e "$HOME/failed" ]; then exit 1; fi;;',
+      "esac", 'exec /bin/mv "$@"',
+    ] } });
+    assert.notEqual(code, 0, out);
+    assert.match(out, /recover the originals from/);
+    const plugins = tree(target)[".obsidian"].plugins;
+    assert.deepEqual(Object.keys(plugins), ["orbit-identity"], out);
+    assert.deepEqual(Object.keys(plugins["orbit-identity"]), ["data.json", "main.js", "styles.css"], out);
+    assert.equal(plugins["orbit-identity"]["styles.css"], "styles.css of orbit-identity");
+  });
+
   it("never overwrites an enabled list that someone else changes meanwhile, and puts the plugins back", async () => {
     const target = vault("changed meanwhile", ["orbit-identity"]), before = tree(target);
     const { code, out } = await shellInstaller("changed meanwhile", ["--offline", release, "--vault", target], {
