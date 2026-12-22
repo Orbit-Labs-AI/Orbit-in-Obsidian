@@ -299,7 +299,11 @@ function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
     const wasBlank = blank;
     blank = !rest.trim();
     if (!st.rm) {
-      if (fence) { if (qd < fq || isFenceClose(rest, fence)) { fence = null; fq = 0; } continue; }
+      if (fence && qd < fq) fence = null;
+      if (fence) {
+        if (isFenceClose(rest, fence)) fence = null;
+        continue;
+      }
       const op = parseFenceOpen(rest);
       if (op) { fence = op; fq = qd; continue; }
       if (math) { if (UNESCAPED_DOLLARS.test(rest)) math = false; continue; }
