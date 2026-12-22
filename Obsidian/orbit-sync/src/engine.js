@@ -469,7 +469,7 @@ class SyncEngine {
     this.clock.clearTimeout(this.lazyTimer);
     this.lazyTimer = null;
   }
-  touch(p = "") { this.onEdit(p, () => this.noteEdit(p)); }
+  touch(p = "") { if (!layoutMod.temporaryPath(p)) this.onEdit(p, () => this.noteEdit(p)); }
   noteEdit(p) {
     this.dirty = true;
     if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
