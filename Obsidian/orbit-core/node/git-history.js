@@ -27,7 +27,7 @@ const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
 const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
 const CONFIG_CACHE_KEY = Symbol.for("orbit.gitHistory.configCache.v1");
 const HEAD_POLL_ACTIVE_MS = 2000, HEAD_POLL_IDLE_MS = 16000, HEAD_POLL_IDLE_AFTER_MS = 30000, HEAD_POLL_MIN_MS = 100;
-const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000, BATCH_IDLE_MS = 30000;
+const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000;
 
 const revision = (v, head = true) => { if ((head && v === "HEAD") || (typeof v === "string" && SHA.test(v))) return v; throw new TypeError("Invalid Git revision."); };
 const repoPath = v => {
@@ -381,11 +381,6 @@ async function readHeadState(root, io, { gitFallback = false } = {}) {
   return { signature: JSON.stringify(parts), sha, ref, unborn: Boolean(ref && !sha), worktree, commonDir };
 }
 
-async function readHeadOid(repoDir) {
-  const { sha, ref, unborn, worktree, commonDir } = await readHeadState(repoDir, headIo(fs), { gitFallback: true });
-  return { sha, ref, unborn, worktree, commonDir };
-}
-
 async function readGitConfig(repoDir, keys = null) {
   const io = headIo(fs), dirs = await resolveGitDirs(repoDir, io);
   if (!dirs) return {};
@@ -432,7 +427,7 @@ class GitHistory {
       children: new Set(), streams: new Set(), disposed: false,
       answers: remember ? new Map() : null,
       shareCache: Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn),
-      resultCache, _resolvedRoot: null, _batch: null,
+      resultCache, _resolvedRoot: null,
     });
   }
 
@@ -685,10 +680,6 @@ class GitHistory {
     const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...litSpecs(only)], { maxBuffer: LARGE });
     return parseRaw(stdout.toString("utf8"));
   }
-  async diffTree(fromSha, toSha, { only = [] } = {}) {
-    const { stdout } = await this.run(["diff-tree", "-r", "--raw", "--no-abbrev", "-z", "-M", "--no-color", revision(fromSha), revision(toSha), "--", ...litSpecs(only)], { maxBuffer: LARGE });
-    return parseRaw(stdout.toString("utf8"));
-  }
 
   async ancestry(base, head) {
     const from = revision(base, false), to = revision(head, false);
@@ -705,63 +696,6 @@ class GitHistory {
       cur = parents.get(cur).find(p => p === from || parents.has(p));
     }
     return cur === from ? chain.reverse() : [];
-  }
-
-  _ensureBatchWorker() {
-    if (this._batch && !this._batch.dead) return this._batch;
-    this.ready();
-    const child = this.spawn(this.gitPath, this.argv(["cat-file", "--batch"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    this.children.add(child);
-    const worker = { child, queue: [], dead: false, idle: null };
-    const kill = err => {
-      if (worker.dead) return;
-      worker.dead = true; clearTimeout(worker.idle); this.children.delete(child);
-      if (this._batch === worker) this._batch = null;
-      try { child.kill(); } catch {}
-      const pending = worker.queue.splice(0);
-      if (worker.curReq) { pending.unshift(worker.curReq); worker.curReq = null; }
-      for (const req of pending) req.reject(err || disposedErr());
-    };
-    const armIdle = () => {
-      clearTimeout(worker.idle);
-      if (!worker.queue.length && !worker.curReq) { worker.idle = setTimeout(() => kill(null), BATCH_IDLE_MS); worker.idle?.unref?.(); }
-    };
-    const parser = createCatFileParser({
-      onHeader: header => {
-        const req = worker.queue.shift();
-        if (!req) return null;
-        if (/ (?:missing|ambiguous)$/.test(header)) { req.resolve(null); armIdle(); return null; }
-        const m = HDR_RE.exec(header);
-        if (!m) { kill(unexpected("cat-file")); return null; }
-        const size = Number(m[3]);
-        worker.curReq = req;
-        return { req, type: m[2], size, remaining: size + 1, keep: m[2] === "blob" && size <= this.maxBlob, parts: [], cap: null, kept: 0 };
-      },
-      onBody: b => {
-        worker.curReq = null;
-        b.req.resolve(b.type === "blob" && b.keep ? Buffer.concat(b.parts).subarray(0, b.size) : null);
-        armIdle();
-      },
-    });
-    child.stdout.on("data", chunk => { try { parser.push(chunk); } catch (err) { kill(err); } });
-    child.stdin.on("error", () => {});
-    child.on("error", err => kill(gitFailure("cat-file", err)));
-    child.on("close", () => kill(gitFailure("cat-file", { code: 1 })));
-    worker.close = () => kill(disposedErr());
-    return (this._batch = worker);
-  }
-
-  readBlob(spec) {
-    const valid = blobSpec(spec), worker = this._ensureBatchWorker();
-    clearTimeout(worker.idle);
-    return new Promise((resolve, reject) => { worker.queue.push({ resolve, reject }); worker.child.stdin.write(`${valid}\n`); });
-  }
-  async readBlobs(specs) {
-    const list = [...new Set(Array.from(specs || [], blobSpec))], out = new Map();
-    if (!list.length) return out;
-    const bufs = await Promise.all(list.map(s => this.readBlob(s)));
-    list.forEach((s, i) => out.set(s, bufs[i]));
-    return out;
   }
 
   blobs(specs, { check = false, signal = null, maxBytes = null } = {}) {
@@ -1070,8 +1004,6 @@ class GitHistory {
 
   dispose() {
     this.disposed = true;
-    this._batch?.close?.();
-    this._batch = null;
     for (const finish of [...this.streams]) finish(disposedErr());
     for (const child of this.children) try { child.kill(); } catch {}
     this.children.clear();
@@ -1270,29 +1202,9 @@ function headPoller({ root, files, clock, onStop }) {
   };
 }
 
-function getGitClient(appOrCwd, options = {}) {
-  const isApp = appOrCwd && typeof appOrCwd === "object" && appOrCwd.vault;
-  const repoDir = isApp ? appOrCwd.vault.adapter?.getBasePath?.() || "" : String(appOrCwd || "");
-  if (!repoDir) throw new Error("getGitClient requires a vault app or repository directory.");
-  const shared = isApp ? require("../runtime/shared").getShared(appOrCwd) : null;
-  const pool = shared ? shared.gitClients : (globalThis[Symbol.for("orbit.gitClients.v1")] ||= new Map());
-  const key = paths.resolve(repoDir);
-  let client = pool.get(key);
-  if (client && !client._history.disposed) return client;
-  const h = new GitHistory({ root: key, ...options });
-  client = {
-    _history: h, readHead: () => readHeadOid(key), readBlob: s => h.readBlob(s), readBlobs: s => h.readBlobs(s),
-    diffTree: (f, t, o) => h.diffTree(f, t, o), logFile: (p, o) => h.fileLog(p, o?.limit), config: ks => readGitConfig(key, ks),
-    watchHead: (l, o = {}) => watchHead({ root: key, onChange: l, app: isApp ? appOrCwd : null, ...o }),
-    dispose() { if (pool.get(key) === client) pool.delete(key); h.dispose(); },
-  };
-  pool.set(key, client);
-  return client;
-}
-
 module.exports = {
   GIT_RESULT_CACHE_MAX_BYTES, GIT_RESULT_ENTRY_MAX_BYTES, HEAD_POLL_ACTIVE_MS, HEAD_POLL_IDLE_MS, HEAD_POLL_IDLE_AFTER_MS,
   HEAD_OUTSIDE_GRACE_MS, HEAD_SIGNATURE_MAX_AGE_MS, GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary,
-  resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readHeadOid, readGitConfig, getGitClient,
+  resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readGitConfig,
   trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
 };
