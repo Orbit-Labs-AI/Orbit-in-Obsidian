@@ -133,6 +133,10 @@ test("splitting a pane halves its share on the chosen side; the other direction 
   assert.deepEqual([nested.direction, nested.dimension, nested.children.length], ["vertical", 30, 2]);
   assert.ok(beside.parent.parent === nested && nested.containerEl.contains(below.containerEl));
   assert.deepEqual(ws.getLayout().left.children.map(item => item.dimension), [15, 15, 30]);
+  await beside.detach();
+  assert.deepEqual(ws.leftSplit.children.map(item => [item.type, item.dimension]), [["tabs", 15], ["tabs", 15], ["tabs", 30]], "a split with one child gives its place to it");
+  await above.detach();
+  assert.deepEqual(ws.leftSplit.children.map(item => item.children[0] === first || item.children[0] === below), [true, true], "an empty tab group goes");
   group.setDimension(100);
   assert.equal(group.dimension, null);
 });

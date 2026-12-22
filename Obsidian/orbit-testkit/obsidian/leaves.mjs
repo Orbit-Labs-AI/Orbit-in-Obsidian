@@ -14,9 +14,11 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
     getRoot() { return this.parent?.getRoot() ?? this; }
     getContainer() { return this.getRoot(); }
     remove() {
-      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      const { parent } = this;
+      parent?.children.splice(parent.children.indexOf(this), 1);
       this.parent = null;
       this.containerEl.remove();
+      parent?.closeUp();
     }
   }
   printsAs(WorkspaceItem, item => item.type + " " + item.id);
@@ -38,6 +40,19 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
       this.currentTab = state.currentTab ?? 0;
       this.collapsed = Boolean(state.collapsed);
       this.win = el.ownerDocument.defaultView;
+    }
+    closeUp() {
+      const { parent, children: [last, second] } = this;
+      if (!parent || second || (last && this.type === "tabs")) return;
+      if (!last) {
+        this.remove();
+        return;
+      }
+      parent.children.splice(parent.children.indexOf(this), 1, last);
+      parent.containerEl.insertBefore(last.containerEl, this.containerEl);
+      Object.assign(last, { parent }).setDimension(this.dimension);
+      this.parent = null;
+      this.containerEl.remove();
     }
     expand() { this.collapsed = false; this.containerEl.show(); }
     collapse() { this.collapsed = true; this.containerEl.hide(); }
