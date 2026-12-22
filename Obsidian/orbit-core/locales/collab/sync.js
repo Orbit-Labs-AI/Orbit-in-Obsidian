@@ -57,6 +57,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Let Obsidian Git sync this device": "让 Obsidian Git 同步这台设备",
   "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.":
     "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
+  "Sync stays off to keep your notes local; check device.json and reload Orbit Sync.": "同步已关闭，笔记仍留在本机；请检查 device.json 后重新加载 Orbit 同步。",
   "Team settings are unavailable.": "团队设置不可用。",
   "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
   "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",
@@ -265,6 +266,7 @@ module.exports = Object.assign({}, require("./common"), {
   "This change is no longer held.": "这处修改已不再保留。",
   "This change is not held.": "这处修改没有被保留。",
   "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
+  "Edit requests stopped at {path}: {error}. Already sent: {sent}. Later paths were not tried.": "申请编辑在 {path} 处停止：{error}。已发出申请的路径：{sent}。后续路径尚未处理。",
   "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
   "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
   "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",

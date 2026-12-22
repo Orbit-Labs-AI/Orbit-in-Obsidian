@@ -1,11 +1,11 @@
 "use strict";
 
-const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, retryDelay } = require("./github");
+const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, RETRY_MAX_MS: RETRY_MS, retryDelay, retryPending } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-const RETRY_MS = 300000;
 const PROBE_MEMO_MS = 600000;
 const CONNECT_DEADLINE_MS = 60000;
 const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
@@ -151,7 +151,8 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
   const sameActor = a => activeActor.toLowerCase() === String(a || "").toLowerCase();
   const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
-  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at && now() < failed.until);
+  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at
+    && (failed.code === "rate" ? now() < failed.until : retryPending(failed.until, now())));
 
   function invalidate(msg = "", code = "auth") {
     if (!token && !source) return;
@@ -241,7 +242,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
       const k = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
       const memo = probes.get(k);
-      if (memo && !fresh && now() - memo.at < PROBE_MEMO_MS) return memo.result;
+      if (memo && !fresh && cacheAge(memo.at, now()) < PROBE_MEMO_MS) return memo.result;
       const result = (async () => {
         const found = (readSecret(app, actor) || getMem(actor))?.base === at ? ["token"] : [];
         if (allowProcess) {

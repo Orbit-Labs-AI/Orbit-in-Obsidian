@@ -449,7 +449,8 @@ function buildRuleFields(grid, { app, mode = "single", closesAt = "", deadlineHe
     if (!canPickMembers(api)) { btn.disabled = true; btn.title = t(NO_IDENTITY); }
   };
   renderVoters();
-  return { modeInput, deadlineInput, timeInput, quorumInput, people, state };
+  const setVoters = logins => { state.eligible = [...logins]; renderVoters(); };
+  return { modeInput, deadlineInput, timeInput, quorumInput, people, state, setVoters };
 }
 
 module.exports = {

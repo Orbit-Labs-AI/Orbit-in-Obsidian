@@ -1,21 +1,14 @@
 "use strict";
 
-const { parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock, codeSpanEnd, obsidianCommentMarks, startsObsidianComment } = require("./fences");
+const { lineClassifier, codeSpanEnd } = require("./fences");
 const { splitFrontmatter } = require("./frontmatter");
+const { lineStartsOf } = require("./source-lines");
 
 const DEFAULT_CACHE_LIMIT = 64, PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]), astCache = new Map();
 
 function stripBom(text) {
   const s = String(text ?? "");
   return s.charCodeAt(0) === 0xfeff ? { text: s.slice(1), hadBom: true } : { text: s, hadBom: false };
-}
-function lineStartsOf(text) {
-  const s = String(text ?? "");
-  let count = 1;
-  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) count++;
-  const starts = new Int32Array(count);
-  for (let i = 0, k = 1; i < s.length; i++) if (s.charCodeAt(i) === 10) starts[k++] = i + 1;
-  return starts;
 }
 function offsetToLineCol(lineStarts, offset) {
   const pos = Math.max(0, Number(offset) || 0);
@@ -52,17 +45,20 @@ function fastKey(text) {
 }
 const splitSubpath = url => { const hash = url.indexOf("#"); return hash >= 0 ? [url.slice(0, hash), url.slice(hash)] : [url, ""]; };
 
-function extractLinksFromLines(lines, lineStarts, lineMask) {
+function extractLinksFromLines(lines, lineStarts, lineMask, comments) {
   const links = [];
   for (let ln = 0; ln < lines.length; ln++) {
-    if (lineMask[ln]) continue;
+    if (lineMask[ln] && !comments[ln]) continue;
     const line = lines[ln], base = lineStarts[ln];
     if (!line.includes("[")) continue;
+    const spans = comments[ln];
+    let span = 0;
     for (let i = 0; i < line.length; i++) {
+      while (spans?.[span] && spans[span][1] <= i) span++;
+      if (spans?.[span] && spans[span][0] <= i) { i = spans[span][1] - 1; continue; }
       const ch = line[i];
       if (ch === "\\") { i++; continue; }
       if (ch === "`") { i = codeSpanEnd(line, i) - 1; continue; }
-      if (ch === "%" && line[i + 1] === "%") { const close = line.indexOf("%%", i + 2); if (close >= 0) { i = close + 1; continue; } break; }
       const embed = ch === "!", at = embed ? i + 1 : i;
       if (line[at] !== "[") continue;
       if (line[at + 1] === "[") {
@@ -109,30 +105,14 @@ function parseDocument(raw, { key = "", maxCacheEntries = DEFAULT_CACHE_LIMIT } 
   const text = eol === "\r\n" ? noBom.replace(/\r\n/g, "\n") : noBom, lines = text.split("\n"), lineStarts = lineStartsOf(text);
   const fm = splitFrontmatter(text), lineMask = new Uint8Array(lines.length), fmEndLine = fm.hasFrontmatter ? fm.offset : 0;
   for (let i = 0; i < fmEndLine && i < lines.length; i++) lineMask[i] |= 1;
-  let fence = null, inMath = false, inHtmlComment = false, inObsComment = false;
-  const headings = [];
+  const classify = lineClassifier(), headings = [], comments = [];
   for (let i = fmEndLine; i < lines.length; i++) {
-    const line = lines[i];
-    if (fence) { lineMask[i] |= 2; if (isFenceClose(line, fence)) fence = null; continue; }
-    if (inMath) { lineMask[i] |= 4; if (closesMathBlock(line)) inMath = false; continue; }
-    if (inHtmlComment) {
-      lineMask[i] |= 8;
-      const close = line.lastIndexOf("-->");
-      if (close >= 0 && line.indexOf("<!--", close + 3) < 0) inHtmlComment = false;
+    const line = lines[i], f = classify(line);
+    if (f.comments) comments[i] = f.comments;
+    if (f.protected) {
+      lineMask[i] = f.inFence ? 2 : f.inMath ? 4 : f.hidden ? 16 : 8;
       continue;
     }
-    if (inObsComment) { lineMask[i] |= 16; if (obsidianCommentMarks(line) % 2) inObsComment = false; continue; }
-    const open = parseFenceOpen(line);
-    if (open) { lineMask[i] |= 2; fence = open; continue; }
-    if (isMathFenceLine(line)) { lineMask[i] |= 4; if (opensMathBlock(line)) inMath = true; continue; }
-    const htmlStart = line.indexOf("<!--");
-    if (htmlStart >= 0 && !line.slice(0, htmlStart).includes("`")) {
-      const rest = line.slice(htmlStart + 4), close = rest.lastIndexOf("-->");
-      if (/^\s*<!--/.test(line)) lineMask[i] |= 8;
-      if (close < 0 || rest.indexOf("<!--", close + 3) >= 0) inHtmlComment = true;
-      if (lineMask[i] & 8) continue;
-    }
-    if (obsidianCommentMarks(line) % 2) { inObsComment = true; if (startsObsidianComment(line)) { lineMask[i] |= 16; continue; } }
     const hm = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
     if (hm) headings.push(Object.freeze({ line: i, level: hm[1].length, text: hm[2].trim(), offset: lineStarts[i] }));
   }
@@ -147,7 +127,7 @@ function parseDocument(raw, { key = "", maxCacheEntries = DEFAULT_CACHE_LIMIT } 
       terminator: fm.hasFrontmatter ? (fm.prefix.trimEnd().endsWith("...") ? "..." : "---") : "",
       raw: fm.frontmatter, data: Object.freeze(fmData),
     }),
-    lineMask, blocks: Object.freeze([]), links: extractLinksFromLines(lines, lineStarts, lineMask), headings: Object.freeze(headings),
+    lineMask, links: extractLinksFromLines(lines, lineStarts, lineMask, comments), headings: Object.freeze(headings),
   });
   if (astCache.size >= Math.max(1, Number(maxCacheEntries) || DEFAULT_CACHE_LIMIT)) astCache.delete(astCache.keys().next().value);
   astCache.set(cacheKey, { raw: source, ast });

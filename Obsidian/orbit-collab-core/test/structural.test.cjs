@@ -71,11 +71,12 @@ test("rich paragraph rendering keeps display math and fences without treating th
   assert.ok(items[0].source.text.includes("\\sum y"));
 });
 
-test("editing a parent todo changes only its primary line and preserves descendants byte for byte", () => {
+test("editing a parent todo anchors its own paragraph and preserves descendants byte for byte", () => {
   const raw = "- [ ] Parent @bob\n  Notes with **markup**.\n  - [ ] Child @alice\n    $$\n    x+y\n    $$";
   const item = scan(raw)[0];
   const next = md.patchBlock(raw, item, { title: "New **title**", status: "in-review" }, false, members);
-  assert.equal(next.slice(next.indexOf("\n")), raw.slice(raw.indexOf("\n")));
+  assert.equal(next.slice(next.indexOf("\n")), raw.slice(raw.indexOf("\n")).replace("**markup**.", `**markup**. ^orbit-${item.id}`));
+  assert.equal(scan(next)[0].id, item.id);
   assert.match(next, /^- \[ \] New \*\*title\*\* @bob <!-- orbit-status:in-review -->/);
   assert.throws(() => md.patchBlock(`${raw}\nUnrelated edit`, item, { title: "No" }), /document changed/);
 });

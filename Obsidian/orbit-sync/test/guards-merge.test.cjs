@@ -203,6 +203,23 @@ test("A merge never writes conflict markers, keeps every line ours added, and ke
   }
 });
 
+const numbered = (...items) => `# 清单\n\n${items.map((item, n) => `${n + 1}. ${item}\n`).join("")}`;
+const [NEEDS, DRAFT, OFFERS, CONTRACT] = ["收集客户的需求", "写出方案的初稿", "找供应商要报价", "和法务签好合同"];
+
+test("two members who each delete another item of a numbered list lose neither deletion without a question", () => {
+  const base = numbered(NEEDS, DRAFT, OFFERS, CONTRACT), sides = [numbered(DRAFT, OFFERS, CONTRACT), numbered(NEEDS, OFFERS, CONTRACT)];
+  for (const [ours, theirs] of [sides, [...sides].reverse()]) {
+    const result = merge("note.md", base, ours, theirs), text = textOf(result);
+    assert.ok(result.conflicts.length || ![NEEDS, DRAFT].some(item => text.includes(item)), `a deleted item is back:\n${text}`);
+  }
+});
+
+test("an item of a numbered list never stands in its old and its new form without a question", () => {
+  const next = "找供应商要最低报价", base = numbered(NEEDS, DRAFT, OFFERS, CONTRACT);
+  const result = merge("note.md", base, numbered(DRAFT, next, CONTRACT), numbered(DRAFT, OFFERS, CONTRACT)), text = textOf(result);
+  assert.ok(result.conflicts.length || (text.includes(next) && !text.includes(OFFERS)), text);
+});
+
 test("the name of a conflict copy is known again for its own file, and no other name is", () => {
   const when = new Date(2026, 10, 20, 10, 5), copies = ["notes/plan.md", "plan", "a.b/c.tar.gz", "d/x.excalidraw.md", ".gitignore", "notes/plan (conflict bob 2026-11-19 0900).md", "公司/周会 (终稿).docx"];
   for (const path of copies) for (const login of ["bob", "Anna (Berlin)", ""]) assert.ok(isCopyOf(copyPath(path, login, when), path), `${path} by ${login}`);

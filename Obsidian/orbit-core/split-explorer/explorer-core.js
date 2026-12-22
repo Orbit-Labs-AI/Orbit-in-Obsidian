@@ -25,7 +25,7 @@ const { checkOp, inside, movesOf, outermostItems, planDrop, relinkMoved, linkSou
 const {
   actionableEntry, compatibleProperty, describeEntry, entriesNewerThan, formatList, formatTime,
   historyFile, historyFileInfo, insertSortedEntry, keptSince, namedPaths, namesPath,
-  parentIdsOf, parseHistory, planRevert, planSnapshot, renamedPath, shouldSuppressPulledRename,
+  laterNames, parentIdsOf, parseHistory, planRevert, planSnapshot, renamedPath, shouldSuppressPulledRename,
   sortEntries, undoneIds,
 } = require('./history');
 const {
@@ -34,7 +34,7 @@ const {
 } = require('./classifier');
 const {
   adapterSupported, attachIconicPlugin, expandAllNonBlocking, folderPicker, installHiddenAdapter,
-  moveVaultItem, nudgeGitPlugin, observeIconicView, paintIconicView, patchCoreRevealCommand,
+  moveVaultItem, nudgeGitPlugin, observeIconicView, paintIconicView, patchCoreRevealCommand, processVaultRules,
   patchExplorerPrototype, reconcileHiddenOnAdapter, removeEmptyFolderOnDisk, restoreHiddenOnUnload,
   watchFileManagerCreation, watchPluginEnable, watchTreeSearch, wrapMethod,
 } = require('./obsidian-hooks');
@@ -2466,7 +2466,7 @@ class SplitExplorerCorePlugin extends Plugin {
     if (this.kindAt(to) || await this.app.vault.adapter.exists(to)) throw new Error(`${to} is taken.`);
     if (this.kindAt(parentOf(to)) !== 'folder') throw new Error(`${parentOf(to)} is missing.`);
     const arch = this.archivePath();
-    const preserveLinks = !(archive || Boolean(arch && inside(to, arch) && !inside(from, arch)));
+    const preserveLinks = !(archive || op.archive || Boolean(arch && inside(to, arch) && !inside(from, arch)));
     const check = () => {
       this._checkItem(expected ?? item, from);
       requireChange(this._opRefusal(op, item));
@@ -2724,7 +2724,20 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   _dropJournal() {
-    return require('./drop-journal').openJournal(this.app.vault, this.manifest, this.deviceId);
+    return require('./drop-journal').openJournal(this.app, this.manifest, this.deviceId);
+  }
+
+  async _beginJournal(ch, plan, entry, sources) {
+    ch.journal = this._dropJournal();
+    try {
+      entry.id = await ch.journal.begin({ ...plan, sources }, entry, this.settings.history, () => this._recoverDrop(ch.journal));
+      if (this._planCurrent(plan, sources)) return true;
+      await this._clearDrop(ch.journal);
+      return false;
+    } catch (err) {
+      if (!this.awaitingDrop) this._journalError(err);
+      return false;
+    }
   }
 
   _journalError(err) {
@@ -2762,7 +2775,7 @@ class SplitExplorerCorePlugin extends Plugin {
       return;
     }
     await this.historyWrite;
-    const { paths, id, entry, final, prepared } = pending;
+    const { paths, id, entry, final, prepared, revert } = pending;
     const history = pending.history && this.settings.history;
     if (history) {
       const all = await this.loadHistory();
@@ -2770,12 +2783,13 @@ class SplitExplorerCorePlugin extends Plugin {
       if (all.some((e) => e.id === id)) return this._clearDrop(journal);
     }
     if (this.unloading) return;
-    if (!paths.length) {
+    if (!paths.length && !revert) {
       new Notice(translate('No move could be verified after the interruption. No files were moved on restart.'));
       return this._clearDrop(journal);
     }
-    const items = paths.filter((op) => op.kind === 'path').map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
-    const record = { ...entry, id, items };
+    const moves = paths.filter((op) => op.kind === 'path');
+    const record = { ...entry, id };
+    if (!revert) record.items = moves.map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
     if (this._waitForDropPermission()) return;
     if (this._followHidden(paths)) {
       if (!await this.persistSettings()) {
@@ -2784,22 +2798,39 @@ class SplitExplorerCorePlugin extends Plugin {
       }
       if (this.unloading || this._waitForDropPermission()) return;
     }
-    const denied = !final && !this.mayWriteRules();
+    const denied = !final && (!revert || revert.changes.some((c) => c.kind !== 'property')) && !this.mayWriteRules();
     if (final) {
-      if (history && !await this.record({ ...record, changes: final.changes, links: final.links })) return;
+      if (history && !await this.record({ ...record, changes: final.changes, links: final.links })) {
+        this.awaitingDrop = true;
+        return;
+      }
     } else {
+      const links = prepared?.links ?? (history ? await pending.links() : []);
+      if (this.unloading || this._waitForDropPermission()) return;
       const ch = this.beginChange();
-      ch.pathsFirst = true;
+      ch.pathsFirst = !revert;
       ch.journal = journal;
       ch.paths = paths;
-      ch.links = prepared?.links ?? [];
-      for (const c of prepared?.rules ?? []) {
-        if ((c.kind === 'vault' || c.kind === 'device') && sameValue(c.after, this.rulesOf(c.kind))) {
+      ch.links = links;
+      const moved = laterNames(moves).path;
+      const prior = new Map();
+      const applied = new Map();
+      for (const c of revert?.changes ?? prepared?.rules ?? []) {
+        if (c.kind === 'property') {
+          if (sameValue(c.after, this.currentState().property(moved(c.path)))) ch.properties.push(c);
+        } else if (sameValue(c.after, this.rulesOf(c.kind))) {
           ch.rules.push({ change: c, saved: Promise.resolve(true) });
-        }
+          applied.set(c.kind, c.after);
+        } else if (sameValue(c.before, this.rulesOf(c.kind))) prior.set(c.kind, c.before);
       }
       if (!denied) {
-        const rules = this._followMoves(paths);
+        const rules = this._followMoves(paths, revert ? prior : null);
+        if (revert) {
+          const waiting = this._followMoves(revert.remaining, applied);
+          rules.vault ||= waiting.vault;
+          rules.device ||= waiting.device;
+          rules.allowMerge = false;
+        }
         this.saveRuleChanges(ch, rules);
       }
       const changes = await this._completedChanges(ch);
@@ -2807,11 +2838,15 @@ class SplitExplorerCorePlugin extends Plugin {
         this.awaitingDrop = true;
         return;
       }
-      if (history && !await this._recordChange(ch, record, changes)) return;
+      if (history && changes.length && !await this._recordChange(ch, record, changes)) {
+        this.awaitingDrop = true;
+        return;
+      }
     }
     await this._clearDrop(journal);
     new Notice(denied
       ? translate('The completed moves are safe, but you do not have permission to update the section rules.')
+      : entry.partial ? translate('Split View kept the completed steps. Repeat the interrupted Undo or Restore to finish the remaining moves.')
       : translate('Split View recovered the completed moves. The remaining items were not moved.'), 10e3);
   }
 
@@ -2867,14 +2902,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const change = this.beginChange();
     change.pathsFirst = true;
     const entry = { type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}) };
-    if (plan.ops.length > 1) {
-      change.journal = this._dropJournal();
-      try { entry.id = await change.journal.begin(plan.ops, entry, this.settings.history, () => this._recoverDrop(change.journal)); }
-      catch (err) {
-        if (!this.awaitingDrop) this._journalError(err);
-        return null;
-      }
-    }
+    if (plan.ops.length > 1 && !await this._beginJournal(change, plan, entry, sources)) return null;
     const { kept, ok } = await this.applyOps(plan.ops, change, { archive: Boolean(archive), sources });
     if (this.unloading && change.journal) return null;
     if (!ok) {
@@ -3120,9 +3148,10 @@ class SplitExplorerCorePlugin extends Plugin {
             kept.push(op.path);
           }
         } else if (op.kind === 'path') {
-          await this._captureLinks(ch.linkSources, sources?.get(op)?.file ?? this.vaultItem(op.from));
+          const files = await this._captureLinks(ch.linkSources, sources?.get(op)?.file ?? this.vaultItem(op.from));
+          if (ch.journal && this.settings.history) await ch.journal.capture(step, files, ch.linkSources);
           await this.moveOnDisk(op, { archive, expected: sources?.get(op)?.file });
-          ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder });
+          ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder, ...(op.archive ? { archive: true } : {}) });
         }
       } catch (err) {
         if (!this._blockedWrite(err)) {
@@ -3161,6 +3190,7 @@ class SplitExplorerCorePlugin extends Plugin {
         this.fail('relink.read', 'could not read link targets', err, { path }, 'warn');
       }
     });
+    return files;
   }
 
   async relinkMoves(ch, undo = null) {
@@ -3280,23 +3310,17 @@ class SplitExplorerCorePlugin extends Plugin {
       try {
         await this._waitForRulesPull();
         const turn = this.pullVersion;
-        const check = () => {
+        const check = (exists = true) => {
           if (this.unloading || this.pullVersion !== turn || this.pulls.some((p) => !p.landedAt)) throw new StaleRulesPull();
           this._checkRuleWrite(notes);
+          if (!exists && expected) throw new Error('The vault rules were removed.');
         };
-        const adapter = this.app.vault.adapter;
-        const exists = await adapter.exists(VAULT_RULES_FILE);
-        if (!exists) {
-          check();
-          if (expected) throw new Error('The vault rules were removed.');
-          await adapter.append(VAULT_RULES_FILE, '');
-        }
-        check();
         let disk;
         let out = text;
-        await adapter.process(VAULT_RULES_FILE, (current) => {
-          check();
-          disk = !exists && !current ? null : current;
+        await processVaultRules(this.app.vault.adapter, (saved) => {
+          check(saved !== null);
+          disk = saved;
+          const current = saved ?? '';
           if (expected !== undefined && current !== (expected ?? '')) {
             if (!allowMerge) throw new Error('The vault rules changed on disk. Reload before saving.');
             const m = mergeRuleText(expected ?? '', text ?? '', current);
@@ -3304,7 +3328,7 @@ class SplitExplorerCorePlugin extends Plugin {
             out = m.text;
           }
           return out;
-        });
+        }, check);
         if (this.vaultText === text && out !== text) this._setVaultRules(out);
         if (change) Object.assign(change, { before: disk, after: out });
         this.persistedVaultText = out;
@@ -3315,7 +3339,7 @@ class SplitExplorerCorePlugin extends Plugin {
           new Notice(translate('Sync interrupted the save. The shared rules are unchanged; try again after syncing.'));
         } else if (!this._blockedWrite(err)) {
           console.error('Orbit Split View: could not write .split-explorer', err);
-          new Notice(getT().vaultWriteFailed);
+          new Notice(translate('Split View could not save the section rules and left the file on disk unchanged.'));
         }
         if (this.vaultText === text) {
           this._setVaultRules(await this.readVaultRules());
@@ -3803,15 +3827,16 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     if (!this._allowPlan(plan, sources)) return false;
     return this.exclusive(async () => {
-      const ch = await this._runPlan(plan, sources);
-      if (!ch) return false;
+      const ch = await this._runPlan(plan, sources, entry);
+      if (!ch || (ch.journal && this.unloading)) return false;
       if (ch.failed) {
         const changes = await this._completedChanges(ch);
-        if (changes.length) await this._compensate(ch, changes, entry, sources);
+        if (!changes.length || await this._compensate(ch, changes, entry, sources)) await this._clearDrop(ch.journal);
         return false;
       }
       ch.links = await this.relinkMoves(ch, plan.links);
       const rec = await this.endChange(ch, entry);
+      if (rec || !this.settings.history) await this._clearDrop(ch.journal);
       return !ch.failed && (this.settings.history ? Boolean(rec) : true);
     });
   }
@@ -3828,7 +3853,7 @@ class SplitExplorerCorePlugin extends Plugin {
         const back = await this._runPlan(inverse, pinned);
         if (back && !back.failed && !back.kept?.length) {
           new Notice(translate('The change stopped and its completed steps were reversed. You can try again.'));
-          return;
+          return true;
         }
         if (back) {
           const reverted = await this._completedChanges(back);
@@ -3836,8 +3861,9 @@ class SplitExplorerCorePlugin extends Plugin {
         }
       }
     }
-    await this.record({ ...entry, partial: true, changes });
+    const saved = await this.record({ ...entry, partial: true, changes });
     new Notice(translate('Only part of the change could be reversed. Check the history before trying again.'), 10e3);
+    return saved || !this.settings.history;
   }
 
   async _followPartial(pinned, reverted) {
@@ -3856,20 +3882,26 @@ class SplitExplorerCorePlugin extends Plugin {
     return this._completedChanges(ch);
   }
 
-  async _runPlan(plan, sources) {
-    const t = getT();
-    await Promise.all([this.vaultWrite, ...this.writes.values()]);
-    await this.loadVaultRules();
+  _planCurrent(plan, sources) {
+    if (this.unloading) return false;
     const cur = this.currentState();
     const applied = [];
     const badOp = (plan.ops ?? []).some((op) => (checkOp(applied, op, (p) => this.kindAt(p)) ? true : (applied.push(op), false)));
-    const stale = plan.changes.some((i) => !sameValue(i.before, i.kind === 'vault' ? cur.vault : i.kind === 'device' ? cur.device : cur.property(i.path)));
+    const stale = plan.changes?.some((i) => !sameValue(i.before, i.kind === 'vault' ? cur.vault : i.kind === 'device' ? cur.device : cur.property(i.path)));
     if (stale || badOp) {
-      new Notice(t.stalePlan);
-      return null;
+      new Notice(getT().stalePlan);
+      return false;
     }
-    if (!this._allowPlan(plan, sources)) return null;
+    return this._allowPlan(plan, sources);
+  }
+
+  async _runPlan(plan, sources, entry = null) {
+    const t = getT();
+    await Promise.all([this.vaultWrite, ...this.writes.values()]);
+    await this.loadVaultRules();
+    if (!this._planCurrent(plan, sources)) return null;
     const ch = this.beginChange();
+    if (entry && plan.ops?.length && !await this._beginJournal(ch, plan, entry, sources)) return null;
     const noteItems = [];
     const rules = { vault: false, device: false };
     for (const i of plan.changes) {

@@ -4,6 +4,8 @@ import { fakeWindow, installGlobals } from "./fake-dom.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
 import { describeView, printsAs } from "../../orbit-testkit/print.mjs";
 import { explore } from "../../orbit-testkit/schedule.mjs";
+import { issue } from "../../orbit-projects/test/helpers/fake-github.mjs";
+import { answer, projectSession, repo } from "../../orbit-projects/test/helpers/project-session.mjs";
 import { CACHE_PATH, makeApp, settle, startPlugin } from "./plugin-host.mjs";
 
 const { OrbitCardsPlugin, resolve, githubProvider } = loadPlugin(["OrbitCardsPlugin", "resolve", "githubProvider"]);
@@ -128,6 +130,67 @@ test("a connection change lets GitHub cards that waited for a connection load ag
     setup.restoreRender();
     restore();
   }
+});
+
+async function cardsOnProjects(t) {
+  const restore = installGlobals();
+  const projects = await projectSession(t, (call) => {
+    if (projects.offline) throw new Error("getaddrinfo ENOTFOUND api.github.com");
+    const number = Number(/\/issues\/(\d+)$/.exec(call.path)?.[1]);
+    return answer(number ? issue(repo, number) : []);
+  });
+  const api = { asked: [], connected: () => projects.plugin.connected(), lookup: (url) => projects.plugin.lookup(url) };
+  api.fetchCard = (url, options) => { api.asked.push(url); return projects.plugin.fetchCard(url, options); };
+  const app = makeApp({ plugins: { "orbit-projects": { api } }, enabled: ["orbit-projects"] });
+  projects.app.workspace.on("orbit-projects:changed", (detail) => app.workspace.trigger("orbit-projects:changed", detail));
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const draw = (number) => {
+    const host = document.body.createDiv({ cls: "tweet-card-host" });
+    plugin.mount(host, resolve("https://github.com/" + repo + "/issues/" + number, true), null, { view: printsAs({}, describeView) });
+    return host;
+  };
+  return { projects, plugin, api, draw, state: (host) => host.orbitCard.shown?.state, title: (host) => host.orbitCard.shown?.data?.title };
+}
+
+test("GitHub cards that got no answer load by themselves with GitHub's first answer after the outage, on screen or drawn later", async (t) => {
+  const { projects, plugin, api, draw, state, title } = await cardsOnProjects(t);
+  const numbers = Array.from({ length: 12 }, (_, i) => i + 1);
+  projects.offline = true;
+  const hosts = numbers.map(draw);
+  await settle();
+  assert.deepEqual(hosts.map(state), numbers.map(() => "error"));
+  const closed = hosts.pop();
+  plugin.unwatch(closed);
+  closed.remove();
+  for (let failing = 0; failing < 3; failing += 1) await assert.rejects(projects.data.loadList({ repo }), { code: "offline" });
+  await settle();
+  assert.equal(api.asked.length, 12, "a request that fails asks for no card again");
+  projects.offline = false;
+  await projects.data.loadList({ repo });
+  await settle();
+  assert.deepEqual(hosts.map(title), numbers.slice(0, -1).map((number) => "Issue " + number));
+  assert.equal(api.asked.length, 23, "each card on screen is asked for once more");
+  const reopened = draw(12);
+  await settle();
+  assert.equal(title(reopened), "Issue 12");
+});
+
+test("cards that GitHub answered with an error are not asked for again when a lost card is", async (t) => {
+  const { projects, api, draw, state, title } = await cardsOnProjects(t);
+  const respond = projects.request;
+  projects.request = (call) => (call.path.endsWith("/9") ? respond(call) : answer({}, 403));
+  const refused = [1, 2, 3].map(draw);
+  await settle();
+  projects.offline = true;
+  const lost = draw(9);
+  await settle();
+  assert.deepEqual([...refused, lost].map(state), ["error", "error", "error", "error"]);
+  projects.offline = false;
+  await assert.rejects(projects.data.loadList({ repo }), { status: 403 });
+  await settle();
+  assert.equal(title(lost), "Issue 9");
+  assert.deepEqual(api.asked.map((url) => url.split("/").pop()), ["1", "2", "3", "9", "9"]);
 });
 
 function assertReleasedLink(host, url) {
