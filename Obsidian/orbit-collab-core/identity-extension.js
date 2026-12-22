@@ -664,7 +664,10 @@ class IdentityExtension {
       if (hiddenPath(old) && hiddenPath(file.path)) return;
       const intent = this.localCreates.get(old);
       this.clearIntent(old);
-      if (intent?.file === file && this.allowed(file.path)) { this.localCreates.set(file.path, intent); this.schedule(file); }
+      if (intent?.file !== file || !this.allowed(file.path)) return;
+      this.localCreates.set(file.path, intent);
+      if (intent.original !== undefined) intent.free = untrackedSingle(vault.adapter.getBasePath(), file.path).catch(() => false);
+      this.schedule(file);
     }));
     this.plugin.registerEvent(vault.on("delete", file => {
       if (!hiddenPath(file.path)) { this.clearIntent(file.path); this.episodes.delete(file); }
@@ -746,10 +749,11 @@ class IdentityExtension {
     const current = () => !this.disposed && this.plugin.settings.autoAttributeNewNotes
       && intent.file === file && this.localCreates.get(p) === intent && file.path === p
       && this.vault.getAbstractFileByPath(p) === file && this.allowed(p) && this.actor() === intent.actor;
+    const tooLate = () => new Error(t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: p }));
     const defer = () => {
       if (!current()) return;
       intent.waitAttempts = (intent.waitAttempts || 0) + 1;
-      if (intent.waitAttempts > 10) throw new Error(t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: p }));
+      if (intent.waitAttempts > 10) throw tooLate();
       retry = true;
       this.schedule(file);
     };
@@ -771,18 +775,20 @@ class IdentityExtension {
       if (!current()) return;
       const text = await this.vault.read(file);
       const ep = this.episodes.get(file);
-      const local = intent.path === p && intent.original !== undefined && (normLF(text) === normLF(intent.original)
-        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text)))));
-      if (!local && !await untracked(adapter.getBasePath(), p)) return;
-      if (intent.path && intent.path !== p && intent.original === undefined && !await untrackedSingle(adapter.getBasePath(), intent.path)) return;
+      const same = normLF(text) === normLF(intent.original)
+        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text))));
+      const base = adapter.getBasePath(), seen = intent.original !== undefined, unmoved = (intent.path || p) === p;
+      const local = seen && same && (unmoved || await intent.free);
+      const unclaimed = local || (await untracked(base, p) && (seen || unmoved || await untrackedSingle(base, intent.path)));
       if (!current()) return;
+      const bare = fm => !managedKind(fm, p) && !drawing(p, fm) && !this.ws.personalPaths?.has(p) && (section === "agent" ? !fm.added || !fm.updated : !hasAttribution(fm));
+      if (!unclaimed) { if (bare(L.props().parse(text).frontmatter)) throw tooLate(); return; }
       const written = await this.rewrite(file, (fm, data) => {
         if (!current() || normLF(data) !== normLF(text) || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
-        if (managedKind(fm, p) || drawing(p, fm) || this.ws.personalPaths?.has(p)) return null;
-        if (section !== "agent" && hasAttribution(fm)) return null;
+        if (!bare(fm)) return null;
         this.assertNoteEdit({ file, path: p, actor }, fm);
         const dates = Object.fromEntries(["added", "updated"].filter(k => !fm[k]).map(k => [k, localDate()]));
-        return section === "agent" ? (Object.keys(dates).length ? dates : null) : { ...newPage(fm, actor), ...dates };
+        return section === "agent" ? dates : { ...newPage(fm, actor), ...dates };
       });
       if (written && section !== "agent") await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
     } finally { if (!retry && this.localCreates.get(p) === intent) this.clearIntent(p); }
@@ -792,10 +798,10 @@ class IdentityExtension {
     try {
       if (typeof data !== "string" || !this.creationTarget(p, intent.actor)) return data;
       const adapter = this.vault.adapter, base = adapter.getBasePath?.();
-      if (!base || await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
+      if (!base) return data;
       if (!await untrackedSingle(base, p)) { intent.tracked = true; return data; }
-      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
       intent.original = data;
+      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
       if (!this.ready || /^(?:\uFEFF)?---\r?\n/.test(data) || (!data.trim() && this.templaterRuns(p))) return data;
       if (accessBlocks(this.plugin.access?.can?.("create", p, { actor: intent.actor }))) return data;
       const date = localDate(), section = this.sectionOf(p);
