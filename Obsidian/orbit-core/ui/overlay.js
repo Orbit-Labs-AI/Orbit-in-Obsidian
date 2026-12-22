@@ -50,7 +50,7 @@ function confirm(anchor, { title = "", text = "", confirmLabel = "", cancelLabel
   });
 }
 
-function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = 4000, owner = bundleOwner } = {}) {
+function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = 4000, owner = bundleOwner, onClose = null } = {}) {
   registerCatalogs?.([OVERLAY_CATALOG]);
   const doc = documentOf(target);
   if (!doc?.body) return { el: null, close() {} };
@@ -79,7 +79,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   }
   kit.el(el, "span", "orbit-ui-toast-text", text);
   let closed = false, timer = 0, cancelFrame = null;
-  const entry = { el, close, owner: owner ?? bundleOwner };
+  const entry = { el, close, owner: owner ?? bundleOwner, lasting: !(timeoutMs > 0) };
   if (action?.label) {
     const btn = kit.button(el, {
       label: action.label, variant: "quiet", size: "small",
@@ -119,6 +119,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
     cancelFrame?.(); cancelFrame = null;
     const i = reg.toasts.indexOf(entry);
     if (i >= 0) reg.toasts.splice(i, 1);
+    onClose?.(reason);
     if (reason === "unload" || !el.isConnected || kit.reducedMotion(view) || !view?.setTimeout) { finish(); return reason; }
     el.classList.add("is-leaving");
     view.setTimeout(finish, TOAST_EXIT_MS);
@@ -127,7 +128,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
 
   reg.toasts.push(entry);
   trackDocument(doc);
-  while (reg.toasts.length > TOAST_STACK_LIMIT) reg.toasts[0].close("limit");
+  while (reg.toasts.length > TOAST_STACK_LIMIT) (reg.toasts.slice(0, -1).find(shown => !shown.lasting) || reg.toasts[0]).close("limit");
   if (fresh && view) cancelFrame = nextFrame(view, () => { cancelFrame = null; if (!closed) region.insertBefore(el, region.firstChild || null); });
   else region.appendChild(el);
   start();

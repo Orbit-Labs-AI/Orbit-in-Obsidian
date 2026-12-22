@@ -60,6 +60,34 @@ describe("the files that hold the records of the pages", () => {
     assert.equal(foldDocuments(disk.tree(FOLDER)).read(path, "alice").permission, "owner");
   });
 
+  it("keep a page closed at every moment while another program repeats one of its properties, while it is renamed and after a restart, but not a new page under its old name", async t => {
+    const path = "Plan.md", moved = "Moved.md", whole = "---\nOwner: alice\n---\nPlan\n", broken = `\uFEFF${whole.replace("Owner", "tags: a\ntags: b\nOwner").replaceAll("\n", "\r\n")}`;
+    const host = createObsidian({ files: { [path]: whole } }), { app, disk, clock } = host, openToBob = new Set();
+    let close;
+    t.after(async () => { try { await close?.(); } finally { await host.dispose(); } });
+    await host.start();
+    await host.metadataCache.flush();
+    const open = async () => {
+      const { source } = host.sandbox(), { openTaskStore, taskStoreOf, readDocument } = source("orbit-core/collab/document-store.js"), { canEdit } = source("orbit-core/collab/permissions.js");
+      close = openTaskStore(app, { actor: () => "alice", device: () => "one", folder: () => FOLDER });
+      await taskStoreOf(app).whenReady();
+      const may = (page, login) => canEdit(readDocument(app, page), login);
+      return { store: taskStoreOf(app), may, async watch(page) { for (let turn = 0; turn < 40; turn++) { if (may(page, "bob")) openToBob.add(page); await clock.advance(50); } return may(page, "alice"); } };
+    };
+    const first = await open();
+    await first.store.saveDocument(path, { permission: "owner" });
+    disk.outside.replace(path, broken);
+    assert.equal(await first.watch(path), true, "its owner may edit the damaged page");
+    await clock.until(app.fileManager.renameFile(host.vault.getFileByPath(path), moved));
+    assert.equal(await first.watch(moved), true, "and the renamed one");
+    await close();
+    const second = await open();
+    assert.equal(await second.watch(moved), true, "also after a restart");
+    await host.vault.create(path, whole.replace("alice", "bob"));
+    await host.metadataCache.flush();
+    assert.deepEqual([[...openToBob], second.may(path, "bob"), second.may(path, "carol")], [[], true, true]);
+  });
+
   it("count for their page whatever their line ends, a byte order mark and the Unicode spelling of its name", async () => {
     const [composed, decomposed] = ["NFC", "NFD"].map(form => "笔记/café 计划.md".normalize(form));
     assert.notEqual(composed, decomposed);
