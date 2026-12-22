@@ -111,7 +111,9 @@ Instead of rewriting one giant JSON database file whenever someone checks off a 
 
 ### Monotonic Account State Across Devices
 
-When you read notifications on a desktop workstation and open your laptop later, your inbox stays in sync through `Collaboration/state/accounts/<login>/`. Each device writes its own small content-free receipt file (`notify--<device>.json`, `reminders--<device>.json`, `workspace--<device>.json`), and **Orbit Identity** plus **Orbit Notify** merge read marks, archived to-dos, and snoozes newest-first across your devices so state never regresses or conflicts.
+When you read notifications on a desktop workstation and open your laptop later, your inbox stays in sync through `Collaboration/state/accounts/<login>/`. Each device writes its own small content-free receipt file (`notify--<device>.json`, `identity--<device>.json`, `workspace--<device>.json`), and **Orbit Identity** plus **Orbit Notify** merge read marks, archived to-dos, and snoozes newest-first across your devices so state never regresses or conflicts.
+
+If a file is temporarily locked when you open the vault, Orbit keeps your earlier marks and retries. You do not need to mark the same notifications as read again.
 
 ### Strict Separation of Shared vs. Device-Local Storage
 

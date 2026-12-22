@@ -496,7 +496,7 @@ class ReminderView extends ItemView {
     const st = p.bannerState(), [ic, txt, tone] = BANNER_STATUS[st] || BANNER_STATUS.unavailable;
     if (tone === "warning") add(ic, txt, tone);
     const feed = FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle, accErr = p.account?.store?.lastError;
-    if (accErr) add("cloud-off", "Your read marks could not be saved for your other devices", "warning", String(accErr?.message || accErr));
+    if (accErr) add("cloud-off", "Your read marks could not be saved for your other devices", "warning", t(String(accErr?.message || accErr)));
     if (p.feed?.status?.catchingUp) add("history", "Loading the last 30 days of activity…", "", p.feedDetails());
     else if (feed[1] !== "ok") add("git-branch", feed[0], feed[1], p.feedDetails());
     const drawn = JSON.stringify(items);
