@@ -1495,6 +1495,7 @@ class IdentityExtension {
     this.observer?.disconnect();
     this.refreshMentions?.();
     this.mentionViews?.clear();
+    this._memberFolders?.dispose();
     this.ws.dispose();
     for (const [el, h] of this.keyContainers || []) el.removeEventListener("keydown", h, true);
     this.keyContainers?.clear();

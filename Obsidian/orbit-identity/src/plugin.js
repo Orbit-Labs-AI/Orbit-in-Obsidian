@@ -1190,8 +1190,6 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.access) {
         await this.access.ready?.();
         this.assertActive();
-        if (existing) { if (existing.source?.path) this.access.assert("edit", existing.source.path); }
-        else await routerReqMod().assertTaskCreateAccess(this, patch);
       }
       return existing ? this.workspaceService.updateTask(id, patch, options) : this.workspaceService.createTask(patch, id);
     }
@@ -1577,15 +1575,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.changed();
     }
   }
-  memberTaskFile(login) {
-    if (!validLogin(login)) return null;
-    for (const f of this.app.vault.getMarkdownFiles?.() || []) {
-      if (f.name !== "任务与待办.md") continue;
-      const fm = this.app.metadataCache?.getFileCache?.(f)?.frontmatter;
-      if (Object.hasOwn(fm || {}, "orbit_member") ? (fm.orbit_kind === "personal-tasks" && fm.orbit_member === login) : f.parent?.name?.toLowerCase().endsWith(`(@${login})`)) return f;
-    }
-    return null;
-  }
+  memberTaskFile(login) { return this.extension.memberFolders.taskFile(login); }
   preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
   applySettings(next) {
     const old = this.settings;
