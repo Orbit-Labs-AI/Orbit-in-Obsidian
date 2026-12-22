@@ -1,11 +1,9 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
 import { ORBIT_CORE_ROOT, createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
-
-const KIT_KEY = Symbol.for("orbit.kitStyles.v1");
 
 function iconHost() {
   const calls = [];
@@ -24,7 +22,7 @@ function iconHost() {
 function setup(options = {}) {
   const environment = createEnvironment(options);
   const icons = iconHost();
-  const kit = loadOrbitModule("ui/ui-kit.js", { build: "0.1.0-dev.12+2026.11.22", obsidian: { setIcon: icons.setIcon } });
+  const kit = loadOrbitModule("ui/ui-kit.js", { build: "0.1.0-dev.12+2026.11.22", obsidian: { setIcon: icons.setIcon }, globals: { globalThis: environment.win } });
   return Object.assign(environment, { kit, icons });
 }
 
@@ -32,10 +30,6 @@ function keymapApp() {
   const scopes = [];
   return { scopes, scope: { root: true }, keymap: { pushScope(scope) { scopes.push(scope); }, popScope(scope) { scopes.splice(scopes.indexOf(scope), 1); } } };
 }
-
-afterEach(() => {
-  delete globalThis[KIT_KEY];
-});
 
 function sized(node, width, height = 28) {
   node.size = { width, height };
@@ -67,6 +61,12 @@ function buildToolbar(environment, { room = 400 } = {}) {
 }
 
 const folded = bar => [...bar.start.children, ...bar.end.children].filter(node => node.classList.contains("is-folded"));
+function assertFolded(bar, expected) {
+  const actual = folded(bar);
+  assert.equal(actual.length, expected.length);
+  for (const [index, node] of expected.entries()) assert.ok(actual[index] === node, "folded control " + index);
+}
+
 const moreOf = bar => bar.end.querySelector(".orbit-ui-toolbar-more");
 
 describe("kit popover on the overlay stack", () => {
@@ -76,7 +76,7 @@ describe("kit popover on the overlay stack", () => {
     const opened = kit.popover(anchor, panel => panel.appendChild(doc.createElement("button")));
     const toggled = kit.popover(anchor, () => {});
     assert.equal(typeof toggled.close, "function");
-    assert.equal(toggled.el, opened.el);
+    assert.ok(toggled.el === opened.el);
     assert.equal(toggled.el.isConnected, false);
     assert.equal(anchor.getAttribute("aria-expanded"), "false");
   });
@@ -120,19 +120,19 @@ describe("kit popover on the overlay stack", () => {
     const anchor = element("button", { text: "Display" });
     anchor.focus();
     const first = kit.popover(anchor, panel => panel.appendChild(doc.createElement("button")));
-    assert.notEqual(doc.activeElement, anchor);
+    assert.ok(doc.activeElement !== anchor);
     first.close();
-    assert.equal(doc.activeElement, anchor);
+    assert.ok(doc.activeElement === anchor);
     const second = kit.popover(anchor, panel => panel.appendChild(doc.createElement("button")));
     const inside = doc.activeElement;
     second.close({ focus: false });
-    assert.notEqual(doc.activeElement, anchor);
+    assert.ok(doc.activeElement !== anchor);
     assert.equal(inside.isConnected, false);
   });
 
   it("closeOverlays(plugin) closes a kit popover opened for that plugin", () => {
-    const { kit, element } = setup();
-    const overlay = loadOrbitModule("ui/overlay.js", { build: "0.1.0-dev.12+2026.11.22" });
+    const { kit, element, win } = setup();
+    const overlay = loadOrbitModule("ui/overlay.js", { build: "0.1.0-dev.12+2026.11.22", globals: { globalThis: win } });
     const plugin = { id: "orbit-board" };
     let closed = 0;
     const handle = kit.popover(element("button", { text: "Filter" }), () => {}, { owner: plugin, onClose: () => { closed++; } });
@@ -152,7 +152,7 @@ describe("kit popover on the overlay stack", () => {
     const escape = app.scopes.at(-1).handlers.find(entry => entry.key === "Escape");
     assert.equal(escape.handler({ isComposing: false }), false);
     assert.equal(handle.el.isConnected, false);
-    assert.equal(doc.activeElement, anchor);
+    assert.ok(doc.activeElement === anchor);
     assert.equal(app.scopes.length, 0);
   });
 });
@@ -165,12 +165,12 @@ describe("kit toolbar: folding measures in the read phase", () => {
     const before = environment.counts.layoutReads;
     bar.fit();
     assert.equal(environment.counts.layoutReads, before);
-    assert.deepEqual(folded(bar), []);
+    assertFolded(bar, []);
     environment.flushFrames();
-    assert.deepEqual(folded(bar), [layout.el]);
+    assertFolded(bar, [layout.el]);
     const more = moreOf(bar);
     assert.equal(more.hidden, false);
-    assert.equal(more.nextSibling, primary);
+    assert.ok(more.nextSibling === primary);
     assert.equal(more.getAttribute("aria-haspopup"), "menu");
   });
 
@@ -184,11 +184,11 @@ describe("kit toolbar: folding measures in the read phase", () => {
     sized(bar.el, 600, 36);
     bar.fit();
     environment.flushFrames();
-    assert.deepEqual(folded(bar), []);
+    assertFolded(bar, []);
     assert.equal(moreOf(bar).hidden, true);
     assert.equal(environment.counters.frames, 1);
     environment.flushFrames();
-    assert.deepEqual(folded(bar), []);
+    assertFolded(bar, []);
     assert.equal(environment.counters.frames, 0);
   });
 
@@ -227,10 +227,10 @@ describe("kit toolbar: folding measures in the read phase", () => {
     sized(bar.el, 400, 36);
     bar.fit();
     environment.flushFrames();
-    assert.deepEqual(folded(bar), []);
+    assertFolded(bar, []);
     handle.close();
     environment.flushFrames();
-    assert.deepEqual(folded(bar), [layout.el]);
+    assertFolded(bar, [layout.el]);
   });
 
   it("a control that is expanded without an open overlay does not stop the row from folding", () => {
@@ -240,7 +240,7 @@ describe("kit toolbar: folding measures in the read phase", () => {
     sized(bar.el, 400, 36);
     bar.fit();
     environment.flushFrames();
-    assert.deepEqual(folded(bar), [layout.el]);
+    assertFolded(bar, [layout.el]);
   });
 
   it("a toolbar that left the document releases its observer at its next fit and folds again once it is back, and destroy() cancels a pending fit", () => {
@@ -261,7 +261,7 @@ describe("kit toolbar: folding measures in the read phase", () => {
     sized(second.bar.el, 400, 36);
     second.bar.fit();
     environment.flushFrames();
-    assert.deepEqual(folded(second.bar), [second.layout.el]);
+    assertFolded(second.bar, [second.layout.el]);
   });
 });
 
@@ -272,12 +272,12 @@ describe("kit toolbar: its title", () => {
       const bar = environment.kit.toolbar(environment.element("div"), { sub });
       const control = environment.kit.iconButton(bar.start, { icon: "list", label: "List" });
       const heading = bar.title("Tasks", { className: "orbit-demo-title mod-demo" });
-      assert.equal(bar.start.firstChild, heading);
-      assert.equal(heading.nextSibling, control);
+      assert.ok(bar.start.firstChild === heading);
+      assert.ok(heading.nextSibling === control);
       assert.equal(heading.tagName.toLowerCase(), "span");
       assert.ok(["orbit-ui-toolbar-title", "orbit-demo-title", "mod-demo"].every(name => heading.classList.contains(name)));
       assert.equal(heading.textContent, "Tasks");
-      assert.equal(bar.title("Changes"), heading);
+      assert.ok(bar.title("Changes") === heading);
       assert.equal(heading.textContent, "Changes");
       assert.equal(bar.start.querySelectorAll(".orbit-ui-toolbar-title").length, 1);
       bar.destroy();
@@ -333,7 +333,7 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     assert.ok(control.el.classList.contains("is-overflowing"));
     const steps = control.el.querySelectorAll(".orbit-ui-segmented-step");
     assert.deepEqual(steps.map(step => [step.className, step.getAttribute("aria-hidden")]), [["orbit-ui-segmented-step mod-start", "true"], ["orbit-ui-segmented-step mod-end", "true"]]);
-    assert.equal(control.el.firstChild, steps[0]);
+    assert.ok(control.el.firstChild === steps[0]);
     assert.deepEqual([control.el.classList.contains("can-scroll-start"), control.el.classList.contains("can-scroll-end")], [false, true]);
     const reads = environment.counts.layoutReads;
     control.set("d");
@@ -450,7 +450,7 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     filter.dataset.fold = "1";
     bar.fit();
     environment.flushFrames();
-    assert.deepEqual(folded(bar), [filter]);
+    assertFolded(bar, [filter]);
     const css = fs.readFileSync(path.join(ORBIT_CORE_ROOT, "styles/panel.css"), "utf8");
     assert.match(css, /\.orbit-ui-toolbar-start > \.orbit-ui-segmented \{ flex: 0 1 auto; min-width: 0; \}/);
     assert.match(css, /\.orbit-ui-segmented\.is-overflowing \{ overflow-x: auto;/);
@@ -476,9 +476,9 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
       return { bar, filter, primary };
     };
     const roomy = build(330);
-    assert.deepEqual(folded(roomy.bar), [roomy.filter]);
+    assertFolded(roomy.bar, [roomy.filter]);
     const tight = build(200);
-    assert.deepEqual(folded(tight.bar), [tight.filter, tight.primary]);
+    assertFolded(tight.bar, [tight.filter, tight.primary]);
   });
 
   it("destroy() cancels a pending placement and releases the observer", () => {
@@ -538,7 +538,7 @@ describe("kit search field", () => {
     assert.equal(field.input.value, "");
     assert.deepEqual(seen, ["周", ""]);
     environment.key(field.input, "Escape");
-    assert.notEqual(environment.doc.activeElement, field.input);
+    assert.ok(environment.doc.activeElement !== field.input);
   });
 });
 
@@ -616,17 +616,11 @@ describe("shared UI state", () => {
   it("one shared UI state per document across bundles, and one for code that runs without a document", () => {
     const first = loadOrbitModule("ui/state.js"), second = loadOrbitModule("ui/state.js");
     const environment = createEnvironment();
-    assert.equal(first.uiState(environment.doc), second.uiState(environment.doc));
-    const previous = globalThis.document;
-    delete globalThis.document;
-    try {
-      const detached = first.uiState();
-      detached.pickerSerial += 1;
-      assert.equal(first.uiState(), detached);
-      assert.equal(first.uiState().pickerSerial, detached.pickerSerial);
-    } finally {
-      if (previous !== undefined) globalThis.document = previous;
-    }
+    assert.ok(first.uiState(environment.doc) === second.uiState(environment.doc), "both bundles use the document’s state");
+    const detached = first.uiState();
+    detached.pickerSerial += 1;
+    assert.ok(first.uiState() === detached, "detached calls share a state");
+    assert.equal(first.uiState().pickerSerial, detached.pickerSerial);
   });
 });
 
@@ -665,8 +659,8 @@ describe("kit rules that used to be comments", () => {
     environment.flushFrames();
     environment.flushFrames();
     assert.equal(moved, 0);
-    assert.equal(moreOf(bar), more);
-    assert.equal(environment.doc.activeElement, more);
+    assert.ok(moreOf(bar) === more);
+    assert.ok(environment.doc.activeElement === more);
   });
 
   it("a popover of a folded control anchors to More and gives the focus back to More", () => {
@@ -684,7 +678,7 @@ describe("kit rules that used to be comments", () => {
     environment.fireResize();
     assert.equal(handle.el.style.top, "46px");
     handle.close();
-    assert.equal(environment.doc.activeElement, more);
+    assert.ok(environment.doc.activeElement === more);
   });
 
   it("a segmented control keeps one tab stop, and arrows, Home and End move and choose", () => {
@@ -702,7 +696,7 @@ describe("kit rules that used to be comments", () => {
     assert.deepEqual(stops(), ["a"]);
     environment.key(buttons[0], "ArrowLeft");
     assert.deepEqual(chosen, ["b", "c", "a", "c"]);
-    assert.equal(environment.doc.activeElement, buttons[2]);
+    assert.ok(environment.doc.activeElement === buttons[2]);
   });
 
   it("a sub row never folds and has nothing to release", () => {
