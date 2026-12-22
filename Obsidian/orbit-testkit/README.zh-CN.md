@@ -206,6 +206,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `await vault.load()` 后，用 `obsidian/metadata.mjs` 的 `const cache = createMetadataCache(vault, { delay: 20 })` 创建缓存。`await cache.initialize()` 注册监听并发出 `finished`，此时还没有 `changed`。在 `await vault.clock.advance(20)` 或 `await cache.flush()` 之前，读到的仍是上次解析的结果；解析完才更新链接。大小和修改时间都没变时，索引可能漏掉编辑。改名会移动缓存条目，不发 `changed`。用完调用 `await cache.dispose()`。
 
+## 文件管理器
+
+`obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。

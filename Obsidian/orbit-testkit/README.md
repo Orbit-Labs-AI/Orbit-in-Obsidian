@@ -206,6 +206,10 @@ What the DOM lacks fails loudly: shadow trees, pseudo-elements, `execCommand`, u
 
 Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/metadata.mjs` after `await vault.load()`. `await cache.initialize()` installs the listeners and fires `finished`, not `changed`. A previous parse stays visible until `await vault.clock.advance(20)` or `await cache.flush()`. Link resolution follows parsing. If size and modification time both match the cached entry, the index can miss an edit. Renames move the entry without a `changed` event. Use `await cache.dispose()` at teardown.
 
+## File manager
+
+`createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.
