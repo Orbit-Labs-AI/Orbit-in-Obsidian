@@ -103,6 +103,7 @@ export function diskAdapter(dir) {
     write: async (rel, text) => { await fs.promises.mkdir(path.dirname(full(rel)), { recursive: true }); await fs.promises.writeFile(full(rel), text); },
     writeBinary: async (rel, buffer) => { await fs.promises.mkdir(path.dirname(full(rel)), { recursive: true }); await fs.promises.writeFile(full(rel), Buffer.from(buffer)); },
     mkdir: async rel => { await fs.promises.mkdir(full(rel), { recursive: true }); },
+    copy: async (from, to) => { await fs.promises.copyFile(full(from), full(to)); },
     async remove(rel) { this.removed.push(rel); await fs.promises.rm(full(rel), { force: true }); },
     stat: async rel => { try { const stat = await fs.promises.stat(full(rel)); return { type: stat.isDirectory() ? "folder" : "file", size: stat.size, mtime: stat.mtimeMs, ctime: stat.ctimeMs }; } catch { return null; } },
     list: async rel => {

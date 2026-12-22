@@ -1,16 +1,15 @@
 "use strict";
 
-const { flushFile, readRecord, retryUnreadable, setAside } = require("../../orbit-core/runtime/record-file");
+const { retryUnreadable } = require("../../orbit-core/runtime/plugin-data");
+const { asideName, readRecord } = require("../../orbit-core/runtime/record-file");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { ensureWrite } = require("./git");
 const { isGone } = require("./replace-file");
 
 class GitRecords {
   constructor({ fs, at, now, log }) {
     Object.assign(this, { fs, at, now, log });
-    this.files = {
-      read: rel => fs.readFile(at(rel), "utf8").catch(err => { if (isGone(err)) return null; throw err; }),
-      rename: (from, to) => fs.rename(at(from), at(to)),
-    };
+    this.files = { read: rel => fs.readFile(at(rel), "utf8").catch(err => { if (isGone(err)) return null; throw err; }) };
   }
 
   async text(rel) {
@@ -25,7 +24,8 @@ class GitRecords {
     const found = await this.read(rel, parse);
     if (found.failed) throw found.failed;
     if (!found.unreadable) return { value: found.value ?? null };
-    const aside = await setAside(this.files, rel, this.now());
+    const aside = asideName(rel, this.now());
+    await this.fs.rename(this.at(rel), this.at(aside));
     this.log("warn", "sync.record-set-aside", { file: `.git/${rel}`, kept: `.git/${aside}` }, { keep: true });
     return { value: null, aside };
   }

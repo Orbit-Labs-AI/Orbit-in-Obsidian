@@ -90,7 +90,7 @@ describe("the record of the files that this device keeps back", () => {
     const { record, disk, failures, saved, aside } = device();
     await record.open();
     await record.put([[MAIN, entry("manifest")]]);
-    disk.faults.fail("readFile", { path: RECORD, times: 2, code: "EBUSY" });
+    disk.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" });
     await assert.rejects(record.refresh(), { code: "EBUSY" });
     assert.deepEqual([record.has(MAIN), failures], [true, ["read"]]);
     await assert.rejects(record.drop([MAIN]));
@@ -118,10 +118,22 @@ describe("the record of the files that this device keeps back", () => {
     const { record, disk, events, saved, aside } = device();
     await record.open();
     await record.put([[MAIN, entry("manifest")]]);
+    events.length = 0;
     disk.outside.write(RECORD, "");
     await record.refresh();
     assert.ok(record.has(MAIN) && saved().paths[MAIN]);
     assert.deepEqual([aside().length, events.includes("lost")], [1, false]);
+  });
+
+  it("that is missing means that nothing has been checked yet, once in each start", async () => {
+    const { record, disk, events } = device();
+    await record.open();
+    await record.refresh();
+    assert.deepEqual([events, record.known], [["lost"], false]);
+    await record.save();
+    const next = device({ disk });
+    await next.record.open();
+    assert.deepEqual([next.events, next.record.known], [[], true]);
   });
 
   it("stays where it is when it is damaged but cannot be set aside yet", async () => {

@@ -45,6 +45,7 @@ const ACTIVITY_EVENTS = new Set(["keydown", "pointerdown", "wheel"]);
 const TYPING_EVENTS = new Set(["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]);
 const DELIVERY_STATES = new Set(["local", "committed", "pushed"]);
 const ACCESS_ACTIONS = Object.freeze(["discard", "restore", "keep", "ask", "merge"]);
+const OWN_CHOICES = ["enabled", "letObsidianGit"];
 const SECTION_MARK = /^ {0,3}(?:#|`{3}|~{3}|---)/;
 const ACCOUNT_TABS_PATH = /(?:^|\/)accounts\/[^/]+\/workspace--[0-9a-f-]{36}\.json$/i;
 const GITHUB_REMOTE = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
@@ -464,7 +465,7 @@ class SyncSettings extends PluginSettingTab {
     this.unwatch();
     c.replaceChildren();
     c.classList.add("orbit-sync-settings");
-    const save = patch => void p.run(async () => { if (!p.active) return; await p.updateLocal(patch); this.display(); });
+    const save = patch => void p.run(async () => { if (p.active) await p.updateLocal(patch).finally(() => this.display()); });
     const row = (name, desc) => { const s = new Setting(c).setName(name); return desc ? s.setDesc(desc) : s; };
     const toggleRow = (name, desc, val, fn) => row(name, desc).addToggle(x => x.setValue(val).onChange(fn));
     const textRow = (name, desc, field, ph, val, ms, fn) => row(name, desc).addText(x => {
@@ -472,6 +473,10 @@ class SyncSettings extends PluginSettingTab {
       x.setPlaceholder(ph).setValue(val).onChange(v => this.later(field, ms, () => fn(v.trim())));
     });
     row(t("Git sync")).setHeading();
+    if (p.deviceError) {
+      const s = row(p.deviceError);
+      if (!p.deviceWaits) button(s.controlEl, t("Keep sync off"), () => save({ enabled: false }), { hook: "keep-off" });
+    }
     toggleRow(
       t("Sync this vault with Git"),
       t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."),
@@ -521,7 +526,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async onload() {
     Object.assign(this, {
-      active: true, lastError: "", deviceError: "", unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
+      active: true, lastError: "", deviceError: "", deviceWaits: false, deviceNotice: null, unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
       probe: freshProbe(), lastInput: Date.now(), lastTyping: 0, lastTickAt: Date.now(),
       scheduler: startupScheduler(this.app), log: createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" }),
       storeReady: null, _store: null, _tracker: null, _presence: null, _notes: null, configSync: null,
@@ -593,22 +598,34 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
     this.device = require("../../orbit-collab-core/sync-device").syncDevice(this.app, this.manifest.dir);
-    try {
-      const local = await this.device.read();
-      if (!this.active) return;
-      this.local = { ...DEFAULTS, ...local, enabled: local === null || local.enabled === true };
-    } catch (err) {
-      if (!this.active) return;
-      this.local.enabled = false;
-      this.deviceError = t("Sync stays off to keep your notes local; check device.json and reload Orbit Sync.");
-      this.reportFailure("sync.device-unreadable", err);
-      this.render();
-      this.firstCycleSettled();
-      new Notice(this.deviceError, 0);
-      return;
-    }
+    await this.startDevice();
+  }
+  async startDevice(wanted = () => this.active) {
+    let local;
+    try { local = await this.device.read(); }
+    catch (err) { if (wanted()) this.stayOff(err); return; }
+    if (!wanted()) return;
+    this.deviceKnown();
+    this.local = { ...DEFAULTS, ...local, enabled: local === null || local.enabled === true };
     this.render();
     void this.scheduler.schedule(() => this.run(() => this.boot()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
+  }
+  stayOff(err) {
+    const text = err.damaged
+      ? t("This device's sync settings (device.json) are damaged, so sync is off and your changes stay on this device. Choose in Orbit Sync's settings whether it syncs; the damaged file is kept.")
+      : t("Orbit Sync cannot read this device's sync settings (device.json) yet, so sync is off and your changes stay on this device. It tries again by itself.");
+    this.deviceWaits = !err.damaged;
+    if (this.deviceError === text) return;
+    this.deviceNotice?.hide?.();
+    Object.assign(this, { deviceError: text, deviceNotice: new Notice(text, 0) });
+    this.local.enabled = false;
+    this.reportFailure("sync.device-unreadable", err);
+    this.render();
+    this.firstCycleSettled();
+  }
+  deviceKnown() {
+    this.deviceNotice?.hide?.();
+    Object.assign(this, { deviceError: "", deviceWaits: false, deviceNotice: null });
   }
   onunload() {
     this.unloading?.abort();
@@ -650,12 +667,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 
+  async decideDevice(choice, previous) {
+    const { value, aside } = await this.device.decide(choice, previous);
+    this.deviceKnown();
+    if (aside) this.log?.warn?.("sync.record-set-aside", { file: "device.json", kept: aside }, { keep: true });
+    return value;
+  }
   async writeLocal(patch) {
-    if (this.deviceError) throw new Error(this.deviceError);
+    if (this.deviceError && !OWN_CHOICES.some(k => k in patch)) throw new Error(this.deviceError);
     const previous = this.local, wanted = { ...previous, ...patch };
     this.local = wanted;
     try {
-      const saved = await this.device.write(patch, previous);
+      const saved = await (this.deviceError ? this.decideDevice(patch, previous) : this.device.write(patch, previous));
       if (this.local === wanted) this.local = { ...DEFAULTS, ...saved, enabled: saved.enabled === true };
     } catch (err) {
       if (this.local === wanted) this.local = previous;
@@ -663,12 +686,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }
   }
   async updateLocal(patch) {
-    const before = this.local;
+    const before = this.local, stopped = Boolean(this.deviceError);
     await this.writeLocal(patch);
-    if ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled)) {
+    if (!stopped && ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled))) {
       await this.stopEngine();
       await this.releaseObsidianGit();
-    } else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) {
+    } else if (stopped || "gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) {
       await this.stopEngine();
       await this.boot();
     }
@@ -1067,6 +1090,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   tick() {
     const now = Date.now(), last = this.lastTickAt || now, vis = document.visibilityState === "visible";
     this.lastTickAt = now;
+    if (this.deviceWaits) void this.startDevice(() => this.active && this.deviceWaits);
     if (vis && now - last > 80000) this.syncFor("wake");
     if (vis && ((this._presence?.size?.() || 0) !== 0 || this.pillsShown)) this.renderPresence();
   }

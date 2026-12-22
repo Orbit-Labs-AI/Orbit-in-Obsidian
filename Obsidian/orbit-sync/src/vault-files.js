@@ -2,7 +2,7 @@
 
 const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { flushFile } = require("../../orbit-core/runtime/record-file");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
 const { replaceFile, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
 

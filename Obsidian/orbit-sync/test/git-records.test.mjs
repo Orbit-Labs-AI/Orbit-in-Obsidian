@@ -6,7 +6,7 @@ import { createTeam } from "../../orbit-testkit/devices.mjs";
 const SINCE = ".git/orbit-sync/held-since.json", TIP = ".git/orbit-sync/remote-tip", RULED = "team/plan.md", HOUR = 3600000;
 const FILES = { "README.md": "init\n", "mine.md": "mine\n", [RULED]: "the plan\n" };
 const guard = { rules: { "team/": { owners: ["maint"], editors: [] } }, admins: ["maint"], actor: "bob", key: "1" };
-const locked = (device, path) => device.faults.fail("readFile", { path, times: 2, code: "EBUSY" });
+const locked = (device, path, looks) => device.faults.fail("readFile", { path, times: looks, code: "EBUSY" });
 
 async function alone(t, options = {}) {
   const team = await createTeam(t, { devices: ["bob"], files: FILES, ...options }), bob = team.device("bob");
@@ -22,7 +22,7 @@ describe("what Orbit Sync remembers in the Git folder of this device", () => {
     const [{ since }] = bob.status().heldAccess, saved = bob.text(SINCE);
     await team.clock.advance(HOUR);
     bob.restart();
-    locked(bob, SINCE);
+    locked(bob, SINCE, 3);
     await bob.sync("startup");
     assert.deepEqual([bob.status().heldAccess.map(item => item.path), bob.text(SINCE)], [[RULED], saved]);
     await bob.sync("manual");
@@ -40,7 +40,7 @@ describe("what Orbit Sync remembers in the Git folder of this device", () => {
     bob.git("fetch", "-q", "origin", "+refs/heads/collab:refs/remotes/origin/collab");
     bob.restart();
     bob.edit("README.md", text => `${text}bob\n`);
-    locked(bob, TIP);
+    locked(bob, TIP, 2);
     await bob.sync("startup");
     assert.deepEqual([bob.status().state, lab.tip()], ["waiting", cleaned], bob.status().message);
     await bob.sync("manual");

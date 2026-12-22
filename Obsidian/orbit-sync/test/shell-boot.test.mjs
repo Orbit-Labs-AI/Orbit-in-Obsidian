@@ -70,22 +70,88 @@ test("A device where Orbit Sync does not sync signals sync:first-cycle at once, 
   plugin.unloadAll();
 });
 
+const DEVICE = `${manifest.dir}/device.json`, asides = app => [...app.files.keys()].filter(name => name.startsWith(`${DEVICE}.unreadable-`));
+const PINNED = { enabled: true, branch: "collab", upstream: "origin/collab" };
+function holdDevice(app, { code = "EBUSY", times = Infinity } = {}) {
+  const { adapter } = app.vault, read = adapter.read;
+  let left = times;
+  adapter.read = async p => { if (p === DEVICE && left-- > 0) throw Object.assign(new Error(code), { code }); return read(p); };
+  return () => { left = 0; };
+}
+
+for (const code of ["EBUSY", "ENOENT"]) {
+  test(`a device whose settings could not be read once starts to sync all the same: ${code}`, async t => {
+    const { app, plugin, order, firstCycle } = bootablePlugin({ local: PINNED });
+    t.after(() => plugin.unloadAll());
+    holdDevice(app, { code, times: 1 });
+    await plugin.onload();
+    await turns();
+    assert.deepEqual([order.includes("engine.start"), plugin.deviceError, plugin.local.branch], [true, "", "collab"]);
+    firstCycle.resolve({ state: "synced" });
+  });
+}
+
+test("a device whose settings stay locked looks again by itself and starts, without anybody reloading the plugin", async t => {
+  const { app, plugin, order, firstCycle } = bootablePlugin({ local: PINNED });
+  t.after(() => plugin.unloadAll());
+  const free = holdDevice(app);
+  await plugin.onload();
+  plugin.tick();
+  await turns();
+  assert.deepEqual([order.includes("engine.start"), plugin.statusInfo().state], [false, "off"]);
+  assert.match(plugin.statusInfo().detail, /tries again by itself/);
+  await assert.rejects(plugin.updateLocal({ enabled: true }), /could not read device\.json/);
+  assert.deepEqual(JSON.parse(app.files.get(DEVICE)), PINNED, "a choice never replaces a file that is only locked");
+  free();
+  plugin.tick();
+  plugin.tick();
+  await turns();
+  assert.deepEqual([order.filter(step => step === "engine.start").length, plugin.deviceError, plugin.local.branch], [1, "", "collab"]);
+  firstCycle.resolve({ state: "synced" });
+});
+
+for (const [name, choice, enabled] of [["on", { enabled: true }, true], ["off", { enabled: false }, false], ["over to Obsidian Git", { letObsidianGit: true }, false]]) {
+  test(`a member can turn sync ${name} after a power cut damaged this device's settings, and the damaged file is kept`, async t => {
+    const { app, plugin, order, firstCycle } = bootablePlugin();
+    t.after(() => plugin.unloadAll());
+    app.files.set(DEVICE, "\0\0\0\0");
+    await plugin.onload();
+    await turns();
+    assert.deepEqual([order.includes("engine.start"), app.files.get(DEVICE), asides(app)], [false, "\0\0\0\0", []], "nothing happens before the member chooses");
+    await plugin.updateLocal(choice);
+    await turns();
+    const saved = JSON.parse(app.files.get(DEVICE)), [aside] = asides(app);
+    assert.deepEqual([saved.enabled, saved.letObsidianGit, app.files.get(aside)], [enabled, Boolean(choice.letObsidianGit), "\0\0\0\0"]);
+    assert.deepEqual([order.includes("engine.start"), order.includes("config.start"), plugin.deviceError], [enabled, true, ""]);
+    await plugin.updateLocal({ fetchSeconds: 45 });
+    assert.deepEqual([JSON.parse(app.files.get(DEVICE)).fetchSeconds, asides(app).length], [45, 1]);
+    firstCycle.resolve({ state: "synced" });
+  });
+}
+
+test("the settings say what is damaged and let the member keep sync off", async t => {
+  const { app, plugin, order } = bootablePlugin();
+  t.after(() => plugin.unloadAll());
+  app.files.set(DEVICE, "");
+  await plugin.onload();
+  obsidian.Setting.all.length = 0;
+  plugin.tabs[0].display();
+  const row = obsidian.Setting.all.find(setting => /device\.json/.test(setting.name));
+  assert.match(row.name, /damaged/);
+  row.controlEl.querySelector("[data-action=keep-off]").click();
+  for (let waited = 0; plugin.deviceError && waited < 100; waited++) await turns();
+  assert.deepEqual([JSON.parse(app.files.get(DEVICE)).enabled, order.includes("engine.start"), plugin.deviceError], [false, false, ""]);
+});
+
 for (const problem of ["cut short", "no choice", "wrong type", "busy", "temporarily missing"]) {
   test(`an unreadable device choice keeps drafts local, signals startup and leaves the settings alone: ${problem}`, async t => {
     const { app, plugin, order } = bootablePlugin({ local: { enabled: false, branch: "collab", upstream: "origin/collab" } });
     t.after(() => plugin.unloadAll());
-    const file = `${manifest.dir}/device.json`, read = app.vault.adapter.read;
+    const file = DEVICE;
     if (problem === "cut short") app.files.set(file, '{"enabled": fa');
     else if (problem === "no choice") app.files.set(file, "{}");
     else if (problem === "wrong type") app.files.set(file, '{"enabled":"false"}');
-    else {
-      const code = problem === "busy" ? "EBUSY" : "ENOENT";
-      let failed = false;
-      app.vault.adapter.read = async p => {
-        if (p === file && !failed) { failed = true; throw Object.assign(new Error(code), { code }); }
-        return read(p);
-      };
-    }
+    else holdDevice(app, { code: problem === "busy" ? "EBUSY" : "ENOENT" });
     const before = app.files.get(file);
     await plugin.onload();
     await turns();

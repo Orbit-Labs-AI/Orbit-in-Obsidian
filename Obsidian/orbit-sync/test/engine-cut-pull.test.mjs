@@ -275,7 +275,7 @@ describe("the record of a pull", () => {
     assert.deepEqual(record.files, Object.fromEntries(Object.keys(change).sort(byName).map(name => [name, { was: entry(before, name), now: entry(target, name), before }])));
   });
 
-  for (const [what, spoil, state] of [["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 2, code: "EBUSY" }), "waiting"], ["is damaged", bob => bob.disk.outside.write(RECORD, "{\"schema\":1,"), "blocked"]]) {
+  for (const [what, spoil, state] of [["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"], ["is damaged", bob => bob.disk.outside.write(RECORD, "{\"schema\":1,"), "blocked"]]) {
     it(`stops every commit while it ${what}, and says so`, async t => {
       const { team, bob } = await alone(t), { open, close } = closedFolders(t), change = changeOf(team, 1);
       team.lab.push("maint", change);

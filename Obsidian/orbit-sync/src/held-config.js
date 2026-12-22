@@ -76,12 +76,13 @@ class HeldConfig {
     let found;
     try { found = await this.read(HELD_FILE, readHeld); } catch (e) { this.fail("read", e); }
     if (!found) this.fail("read");
+    const first = !this.unnamed;
     if (found.value) this.follow(found.value);
     this.ready();
-    this.unnamed ??= [...this.shared].filter(p => !pathsOf(this).includes(p));
+    if (first) this.unnamed = [...this.shared].filter(p => !pathsOf(this).includes(p));
     if (found.value) return;
     if (pathsOf(this).length || this.ran.size) await this.save();
-    else if (found.aside) { this.known = false; this.lost(); }
+    else if (first || found.aside) { this.known = false; this.lost(); }
   }
   follow(held) {
     const now = new Set(pathsOf(held));
