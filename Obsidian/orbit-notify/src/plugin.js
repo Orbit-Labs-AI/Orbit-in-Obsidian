@@ -1562,6 +1562,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       })),
     };
   }
+  hasUnsavedWork() { return Boolean(this.active && this.replies?.unsaved()); }
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
     safely(() => this.noticeReferences?.());

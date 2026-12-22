@@ -205,16 +205,9 @@ async function saveTeamPatch(plugin, patch) {
 async function readSyncFileAdmins(plugin) {
   try {
     const adapter = plugin.app.vault.adapter, file = syncFileOf(plugin.app);
-    if (await adapter.exists(file)) {
-      const text = await adapter.read(file);
-      if (text.length <= SYNC_BYTES) {
-        const admins = adminLogins(JSON.parse(text)?.maintainers);
-        if (admins.length) return admins;
-      }
-    }
-    if (!plugin.teamState?.settings?.tieBreaker && plugin.teamState?.stat === null) await readTeamState(plugin);
-    const tie = plugin.teamState?.settings?.tieBreaker;
-    return tie && validLogin(tie) ? [tie] : [];
+    if (!await adapter.exists(file)) return [];
+    const text = await adapter.read(file);
+    return text.length <= SYNC_BYTES ? adminLogins(JSON.parse(text)?.maintainers) : [];
   } catch { return []; }
 }
 

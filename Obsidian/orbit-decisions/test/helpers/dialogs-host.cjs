@@ -66,7 +66,7 @@ function memoryStore() {
   return {
     files,
     adapter: {
-      exists: async file => folders.has(file) || files.has(file),
+      exists: async file => folders.has(file) || files.has(file) || [...files.keys()].some(name => name.startsWith(`${file}/`)),
       mkdir: async folder => { folders.add(folder); },
       list: async folder => {
         const prefix = folder ? `${folder.replace(/\/+$/, "")}/` : "";
@@ -87,9 +87,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function identity(store, { actor = "alice", members = ["alice", "bob", "carol"], format = 2 } = {}) {
+function identity(store, { actor = "alice", members = ["alice", "bob", "carol"], format = 2, tieBreaker = "", admins = [] } = {}) {
   let current = actor;
-  const journal = new Journal({ adapter: store.adapter, actor: () => current });
+  const settings = Object.freeze({ decisionFormat: format, tieBreaker });
+  const journal = new Journal({ adapter: store.adapter, actor: () => current, team: () => settings, isAdmin: login => admins.includes(login) });
   const counts = { refresh: 0, mutate: 0, persons: 0, lists: 0 };
   const gates = [];
   const api = {
@@ -107,7 +108,8 @@ function identity(store, { actor = "alice", members = ["alice", "bob", "carol"],
     },
     errors: () => journal.errors(),
     journalRevision: () => String(journal.revision()),
-    team: () => ({ decisionFormat: format, tieBreaker: "" }),
+    team: () => ({ ...settings }),
+    isAdmin: (login = current) => admins.includes(login),
     getMembers: () => members.map(id => ({ id, label: id })),
     renderPerson: (parent, login) => {
       counts.persons += 1;
@@ -120,9 +122,14 @@ function identity(store, { actor = "alice", members = ["alice", "bob", "carol"],
     },
     archive: (kind, id, options) => journal.archive(kind, id, options),
     unarchive: (kind, id) => journal.unarchive(kind, id),
+    purge: (kind, id, options) => journal.purge(kind, id, options),
+    restore: receipt => journal.restore(receipt),
+    hidden: (kind, id) => journal.hidden(kind, id),
+    tiebreak: (id, choice) => journal.tiebreak(id, choice),
+    held: (kind, id) => (kind === undefined ? journal.held() : journal.heldRecord(kind, id)),
   };
   return {
-    api, journal, counts,
+    api, journal, counts, store,
     as(login) { current = login; },
     holdNextWrite() { const gate = deferred(); gates.push(gate); return gate; },
   };
@@ -235,7 +242,7 @@ function moduleLoader(obsidian, overrides) {
   return rel => load(path.join(OBSIDIAN_ROOT, rel));
 }
 
-async function dialogHost({ overrides = {}, actor = "alice", format = 2, members } = {}) {
+async function dialogHost({ overrides = {}, actor = "alice", format = 2, members, device: given = null } = {}) {
   const { createEnvironment, FakeEvent } = await import(pathToFileURL(KIT_DOM).href);
   const env = createEnvironment();
   completeNodes(env);
@@ -246,8 +253,7 @@ async function dialogHost({ overrides = {}, actor = "alice", format = 2, members
   for (const [rel, value] of Object.entries(overrides)) absoluteOverrides[path.join(OBSIDIAN_ROOT, rel)] = typeof value === "function" ? value(counts) : value;
   const load = moduleLoader(obsidian, absoluteOverrides);
   load("orbit-core/runtime/i18n.js").configureI18n({ language: "en" });
-  const store = memoryStore();
-  const device = identity(store, { actor, format, members });
+  const device = given || identity(memoryStore(), { actor, format, members }), store = device.store;
   const space = workspace();
   const keymap = { stack: [], pushScope(scope) { this.stack.push(scope); }, popScope(scope) { this.stack = this.stack.filter(item => item !== scope); } };
   const app = {
@@ -296,4 +302,4 @@ async function dialogHost({ overrides = {}, actor = "alice", format = 2, members
   return host;
 }
 
-module.exports = { dialogHost, deferred, decisionValues, DECISION_ID, OTHER_DECISION_ID, THIRD_DECISION_ID };
+module.exports = { dialogHost, deferred, decisionValues, identity, memoryStore, DECISION_ID, OTHER_DECISION_ID, THIRD_DECISION_ID };

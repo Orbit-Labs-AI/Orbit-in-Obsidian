@@ -620,12 +620,20 @@ function createDom() {
       this.fresh.clear();
     }
   }
+  Object.assign(dom, {
+    now: 0, due: new Map(),
+    advance(ms) {
+      dom.now += ms;
+      for (const [id, handler] of [...dom.timers]) if (dom.due.get(id) <= dom.now && dom.timers.delete(id)) handler();
+    },
+  });
   const win = new FakeTarget(dom);
   Object.assign(win, {
     innerWidth: 1200, innerHeight: 800, closed: false, app: null, ResizeObserver: FakeResizeObserver,
-    setTimeout(handler) {
+    setTimeout(handler, delay = 0) {
       const id = ++dom.serial;
       dom.timers.set(id, handler);
+      dom.due.set(id, dom.now + (Number(delay) || 0));
       return id;
     },
     clearTimeout(id) {
@@ -845,8 +853,8 @@ const STUBS = {
 };
 
 function loadKit() {
-  const state = { dom: null, components: [], menus: [], renders: [], renderGates: new Map(), busyRuns: [] };
-  const host = createHost(state);
+  const state = { dom: null, components: [], menus: [], renders: [], renderGates: new Map(), busyRuns: [], notices: [] };
+  const host = Object.assign(createHost(state), { Notice: class { constructor(text) { state.notices.push(text); } } });
   const cache = new Map();
   const load = file => {
     const absolute = path.resolve(file);
@@ -884,7 +892,7 @@ function setup() {
   const dom = createDom();
   kit.state.dom = dom;
   kit.i18n.configureI18n({ language: "zh-CN" });
-  return { ...kit, dom, doc: dom.doc, win: dom.win, s: kit.structures };
+  return { ...kit, dom, doc: dom.doc, win: dom.win, s: kit.structures, notices: () => kit.state.notices };
 }
 
 const fire = (target, type, init = {}) => {
@@ -1173,11 +1181,11 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       let release;
       let calls = 0;
       let fail = true;
-      const made = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { calls++; return fail ? Promise.reject(new Error("Disk full")) : new Promise(resolve => { release = resolve; }); } } }).open();
+      const made = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { calls++; return fail ? Promise.reject(new Error("磁盘已满，没有保存。")) : new Promise(resolve => { release = resolve; }); } } }).open();
       made.primary.click();
       await settle();
       assert.equal(calls, 1);
-      assert.ok(made.status.el.textContent.includes("Disk full"));
+      assert.equal(made.status.el.textContent, "磁盘已满，没有保存。");
       assert.ok(made.modal.isOpen);
       fail = false;
       made.primary.click();
@@ -1194,6 +1202,62 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       await settle();
       assert.deepEqual(signals, [[true, "boolean"]]);
       assert.equal(env.dom.timers.size, 0);
+    });
+
+    it("a failed primary action never shows a system message: the member reads a plain sentence with its code, and diagnostics get the message", async () => {
+      const env = setup(), records = [];
+      env.win.app = { orbitDiagnostics: { push: record => records.push(record) } };
+      const message = "EACCES: permission denied, open '/Users/a/Vault/projects.json'";
+      const failure = Object.assign(new Error(message), { errno: -13, syscall: "open", code: "EACCES" });
+      const made = env.s.dialog({}, { title: "T", primary: { label: "Save", action: "save", run: () => Promise.reject(failure) } }).open();
+      made.primary.click();
+      await settle();
+      assert.equal(made.status.el.textContent, "没有完成（EACCES）。详细信息已记入 Orbit 诊断。");
+      assert.equal(made.status.el.dataset.tone, "error");
+      assert.deepEqual(records.map(record => [record.level, record.event, record.data.action, record.data.error.message]), [["error", "dialog.action-failed", "save", message]]);
+      const plain = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { throw new TypeError("x is not a function"); } } }).open();
+      plain.primary.click();
+      await settle();
+      assert.equal(plain.status.el.textContent, "没有完成。详细信息已记入 Orbit 诊断。");
+      assert.equal(records.length, 2);
+    });
+
+    it("a primary action that takes long is still working, not failed: the dialog says so, takes no second press and closes when it is done", async () => {
+      const env = setup();
+      let calls = 0, finish = null;
+      const made = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { calls += 1; return new Promise(resolve => { finish = resolve; }); } } }).open();
+      made.primary.click();
+      env.dom.advance(15000);
+      await settle();
+      assert.equal(made.status.el.textContent, "仍在处理，完成后这个窗口会自动关闭。");
+      assert.equal(made.status.el.dataset.tone, "info");
+      made.primary.click();
+      await settle();
+      assert.equal(calls, 1);
+      finish(true);
+      await settle();
+      assert.equal(made.modal.isOpen, false);
+      const kept = env.s.dialog({}, { title: "T", primary: { label: "Next", run: () => new Promise(resolve => { finish = resolve; }) } }).open();
+      kept.primary.click();
+      env.dom.advance(15000);
+      finish(false);
+      await settle();
+      assert.deepEqual([kept.modal.isOpen, kept.status.el.textContent], [true, ""], "a dialog that stays open does not go on saying that it works");
+    });
+
+    it("a write that fails after its dialog was closed, or in a dialog without a status line, still tells the member in a notice", async () => {
+      const env = setup();
+      let refuse = null;
+      const closed = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => new Promise((resolve, reject) => { refuse = reject; }) } }).open();
+      closed.primary.click();
+      closed.close();
+      refuse(new Error("没有保存：文件正在同步。"));
+      await settle();
+      const bare = env.s.dialog({}, { title: "T", status: false, primary: { label: "Save", run: () => Promise.reject(new Error("没有绑定。")) } }).open();
+      bare.primary.click();
+      await settle();
+      assert.deepEqual(env.notices(), ["没有保存：文件正在同步。", "没有绑定。"]);
+      assert.equal(bare.modal.isOpen, true);
     });
 
     it("a dialog's primary action closes on success unless its run returns false", async () => {
@@ -1213,11 +1277,11 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       ignored.primary.click();
       await settle();
       assert.equal(ignored.modal.isOpen, false, "the rule has no second switch");
-      const failing = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { throw new Error("No room"); } } }).open();
+      const failing = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { throw new Error("空间不足。"); } } }).open();
       failing.primary.click();
       await settle();
       assert.equal(failing.modal.isOpen, true);
-      assert.ok(failing.status.el.textContent.includes("No room"));
+      assert.ok(failing.status.el.textContent.includes("空间不足。"));
     });
 
     it("closing a dialog it owns calls onClose, releases the Mod+Enter handler and empties the content", () => {

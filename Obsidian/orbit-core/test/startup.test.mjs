@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { renderEnv } from "./helpers/render-dom.mjs";
 import { createElement, createHost, createSignal, createWindow, createClock, diagnosticsOf, drainMicrotasks, freshModule } from "./helpers/runtime-host.mjs";
 import {
   STARTUP_GIT_SLOTS,
@@ -13,7 +14,7 @@ import {
   createStartupScheduler,
   startupScheduler,
 } from "../runtime/startup.js";
-import { FRAME_SLICE_MS, frameScheduler } from "../runtime/frame.js";
+import { FRAME_SLICE_MS, frameScheduler, nextFrame } from "../runtime/frame.js";
 
 const startupModuleUrl = new URL("../runtime/startup.js", import.meta.url);
 const nothingPending = { timers: 0, frames: 0, idles: 0 };
@@ -176,6 +177,21 @@ describe("orbit-core runtime/startup", () => {
     assert.equal(contexts.length, 1);
     assert.deepEqual(contexts[0].missed, []);
     assert.equal(contexts[0].signal, null);
+    scheduler.dispose();
+  });
+
+  it("a frame callback that throws in a hidden window never keeps plugins from starting, now or when they are reloaded later", async () => {
+    const env = renderEnv({ hidden: true });
+    const app = { workspace: { containerEl: env.doc.body, onLayoutReady: ready => ready() } };
+    const scheduler = createStartupScheduler(app), started = [];
+    await env.drain();
+    nextFrame(env.win, () => { throw new Error("a view failed to draw"); });
+    void scheduler.schedule(() => started.push("sync:boot"), { priority: "background", label: "sync:boot" });
+    await env.drain();
+    void scheduler.schedule(() => started.push("a reloaded plugin"), { priority: "user" });
+    await env.drain();
+    assert.deepEqual(started, ["sync:boot", "a reloaded plugin"]);
+    assert.deepEqual(env.errors.map(error => error.message), ["a view failed to draw"]);
     scheduler.dispose();
   });
 

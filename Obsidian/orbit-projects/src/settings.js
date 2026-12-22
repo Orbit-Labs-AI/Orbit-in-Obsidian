@@ -100,7 +100,7 @@ async function removeBinding(plugin, project, anchor) {
     confirmLabel: t("Remove binding"), danger: true,
   });
   if (!ok) return false;
-  await plugin.setProjects(otherProjects(plugin, project.id));
+  await plugin.editBinding(project, null);
   return true;
 }
 
@@ -143,11 +143,8 @@ function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSav
         const cf = draft.folder.trim().replace(/^\/+|\/+$/g, "");
         const cr = bindings.normalizeRepoInput(draft.repo);
         const cd = draft.docs.trim().replace(/^\/+|\/+$/g, "");
-        const others = otherProjects(plugin, exceptId);
-        if (Object.hasOwn(others, id)) return showError(t("Another project already uses ID \"{id}\".", { id }));
-        const next = { ...others, [id]: { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) } };
-        try { bindings.validate({ schema: bindings.SCHEMA, projects: next }); } catch (e) { return showError(e?.message || String(e)); }
-        await plugin.setProjects(next);
+        const next = { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) };
+        await plugin.editBinding(existing, { id, value: next });
         onSaved?.(id);
         new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cf, repo: cr }));
         return true;

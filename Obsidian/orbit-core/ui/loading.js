@@ -1,6 +1,7 @@
 "use strict";
 const { t, registerCatalogs } = require("../runtime/i18n");
 const { reportUncaught } = require("../runtime/frame");
+const { readableError } = require("../runtime/error-text");
 const { LOAD_DEADLINE_MS, LOAD_TIMEOUT_CODE, LOAD_PHASES, loadTimeoutError, isBusyPhase } = require("./load-state");
 
 const LOADING_CATALOG = () => require("../locales/shared/loading");
@@ -16,6 +17,8 @@ const SKELETON_SHAPES = Object.freeze(["rows", "cards", "tiles", "text", "detail
 const SKELETON_MAX_ITEMS = 24;
 const STATUS_TONES = Object.freeze(["info", "success", "warning", "error"]);
 const LOAD_QUIET_FAILED_EVENT = "load.quiet-failed";
+const LOAD_FAILED_EVENT = "load.failed";
+const SAVE_FAILED_EVENT = "save.failed";
 const BAR_WIDTHS = [62, 48, 71, 55, 66, 40, 58, 74];
 const LINE_WIDTHS = [96, 88, 92, 84];
 const VOID_CONTROLS = new Set(["select", "input", "textarea"]);
@@ -28,9 +31,13 @@ const positiveMs = (v, fb) => { const n = Number(v); return Number.isFinite(n) &
 const clampInt = (v, lo, hi, fb) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb; };
 const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc, "loading");
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
-const msgOf = err => (typeof err?.message === "string" ? err.message.trim() : "");
-const loadErrText = err => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : msgOf(err) ? t(msgOf(err)) : t("Could not load."));
-const saveErrText = err => { const m = err?.code === LOAD_TIMEOUT_CODE ? "" : msgOf(err); return m ? t(m) : t("Not saved."); };
+const readable = (err, win, fallback, event, data) => {
+  const text = readableError(err);
+  if (text) return text;
+  if (err) reportUncaught(win, err, event, data);
+  return fallback;
+};
+const loadErrText = (err, win, data) => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : readable(err, win, t("Could not load."), LOAD_FAILED_EVENT, data));
 
 function timersOf(node) {
   const v = node?.ownerDocument?.defaultView;
@@ -192,7 +199,7 @@ function leadingIcon(control) {
   return null;
 }
 
-function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
+function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS, onSlow = null } = {}) {
   if (typeof task !== "function") throw new TypeError("runBusy needs a task function.");
   const target = isEl(control) ? control : null;
   if (target && busyControls.has(target)) return busyControls.get(target);
@@ -219,6 +226,10 @@ function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
   const outcome = new Promise((resolve, reject) => {
     deadlineTimer = timers.start(() => {
       deadlineTimer = null;
+      if (typeof onSlow === "function") {
+        try { onSlow(); } catch (err) { reportUncaught(target?.ownerDocument?.defaultView, err); }
+        return;
+      }
       const err = loadTimeoutError(limitMs);
       controller.abort(err);
       reject(err);
@@ -243,10 +254,10 @@ function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
   return finished;
 }
 
-function retryButton(parent, retry, onFailure) {
+function retryButton(parent, retry, onFailure, limits = {}) {
   const btn = require("./ui-kit").button(parent, { label: t("Retry"), icon: "rotate-cw", variant: "quiet", size: "small" });
   btn.dataset.action = "retry";
-  btn.addEventListener("click", () => { runBusy(btn, () => retry()).catch(err => onFailure?.(err)); });
+  btn.addEventListener("click", () => { runBusy(btn, () => retry(), limits).catch(err => onFailure?.(err)); });
   return btn;
 }
 
@@ -298,8 +309,8 @@ function markFailed(node, { retry, message } = {}) {
   mk(mark, "span", "orbit-ui-mark-failed-text", message ? String(message) : t("Not saved."));
   if (typeof retry === "function") {
     retryButton(mark, retry, err => {
-      if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: saveErrText(err) });
-    });
+      if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: readable(err, node.ownerDocument.defaultView, t("Not saved."), SAVE_FAILED_EVENT) });
+    }, { onSlow: () => {} });
   }
 }
 
@@ -335,7 +346,7 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
     errorBox = box; errorShown = error; errorKept = kept;
     if (typeof renderError === "function") { renderError(box, error, { retry: retryAction, kept, snapshot: latest }); return; }
     box.setAttribute("role", "alert");
-    const text = loadErrText(error);
+    const text = loadErrText(error, doc.defaultView, label ? { label: String(label) } : {});
     const onFail = err => { if (!destroyed && errorBox === box) showError(err, kept); };
     if (kept) { mk(box, "span", "orbit-ui-load-error-text", text); if (retryAction) retryButton(box, retryAction, onFail); }
     else { const st = require("./ui-kit").empty(box, { icon: "circle-alert", text }); if (retryAction) retryButton(st, retryAction, onFail); }

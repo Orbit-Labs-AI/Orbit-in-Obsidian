@@ -88,7 +88,7 @@ function trimDetail(d) {
   };
 }
 
-function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000 } = {}) {
+function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000, storageReady = null } = {}) {
   const device = deviceIdOf(app);
   const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/snapshots`;
   const pathOf = n => `${dir}/${n}.${device}.json`;
@@ -101,6 +101,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   const fs = () => app?.vault?.adapter || null;
 
   async function readJson(fp) {
+    if (storageReady) await storageReady;
     const a = fs();
     if (typeof a?.read !== "function") return null;
     try {
@@ -113,6 +114,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   }
 
   async function writeJson(fp, payload) {
+    if (storageReady) await storageReady;
     const a = fs();
     if (typeof a?.write !== "function") return;
     if (!dirReady && typeof a.mkdir === "function") {
@@ -317,13 +319,16 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     flush,
     async clear() {
       reset();
+      await flushing;
       const a = fs();
       if (typeof a?.list !== "function" || typeof a?.remove !== "function") return;
       try {
         for (const f of (await a.list(dir))?.files || []) {
-          if (f.endsWith(`.${device}.json`)) await a.remove(f).catch(() => null);
+          if (f.endsWith(`.${device}.json`)) await a.remove(f);
         }
-      } catch {}
+      } catch {
+        if (typeof a.exists !== "function" || await a.exists(dir)) throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+      }
     },
     async dispose() {
       const p = flush();
@@ -413,9 +418,72 @@ async function runPool(items, limit, work) {
   }));
 }
 
-function createProjectsData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers }) {
+function createProjectsData(options) {
+  const { session, connection } = options;
+  const listeners = new Set();
+  const pending = new Set();
+  let active = null;
+  let disposed = false;
+  let revision = 0;
+  let clearing = null;
+  const context = () => (typeof session === "function" ? session() : session) || {};
+  const key = s => JSON.stringify([revision, connection.generation?.(), s.actor, s.expectedActor, s.requireActor, s.source, s.apiBase]);
+  const retire = () => {
+    if (!active) return;
+    const old = active;
+    active = null;
+    old.controller.abort();
+    const saved = old.data.dispose().finally(() => pending.delete(saved));
+    pending.add(saved);
+  };
+  function current() {
+    const config = { ...context() };
+    const id = key(config);
+    if (disposed || active?.id === id) return active?.data;
+    retire();
+    const controller = new AbortController();
+    const valid = () => !disposed && !controller.signal.aborted && id === key(context());
+    const data = sessionData({ ...options, session: config, valid, signal: controller.signal, storageReady: clearing?.catch(() => null) });
+    active = { id, data, controller };
+    data.subscribe(event => {
+      if (valid()) for (const fn of [...listeners]) {
+        try { fn(event); } catch {}
+      }
+    });
+    return data;
+  }
+  const api = Object.fromEntries(Object.entries(current()).map(([name, value]) => [name, typeof value === "function"
+    ? (...args) => current()?.[name](...args) : value]));
+  return Object.freeze({
+    ...api,
+    subscribe(fn) {
+      if (typeof fn !== "function") throw new TypeError("subscribe needs a listener function.");
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    clear() {
+      if (clearing) return clearing;
+      const previous = current();
+      revision++;
+      retire();
+      clearing = Promise.all([...pending]).then(() => previous?.clear()).finally(() => {
+        clearing = null;
+        if (!disposed) for (const fn of [...listeners]) fn({ reason: "lists", keys: [] });
+      });
+      return clearing;
+    },
+    async dispose() {
+      disposed = true;
+      listeners.clear();
+      retire();
+      await Promise.all([...pending, clearing?.catch(() => null)]);
+    },
+  });
+}
+
+function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady }) {
   const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
-  const db = createProjectsStore({ app, pluginDir, now });
+  const db = createProjectsStore({ app, pluginDir, now, storageReady });
   const tracker = createRateTracker({ now });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
@@ -430,15 +498,14 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
   let seq = 0;
   let disposed = false;
 
-  const curSession = () => (typeof session === "function" ? session() : session) || {};
+  const curSession = () => valid() ? session : {};
+  const assertCurrent = () => {
+    if (!valid()) throw Object.assign(new Error(t("The GitHub connection changed. Check the account and try again.")), { code: "session-changed" });
+  };
   const checkRepo = r => { if (!REPO_RE.test(String(r || ""))) throw new GitHubError("invalid"); };
   const checkItem = (r, n) => {
     checkRepo(r);
     if (!Number.isInteger(n) || n < 1) throw new GitHubError("invalid");
-  };
-  const ls = (k, v) => {
-    try { return v === undefined ? app?.loadLocalStorage?.(k) : app?.saveLocalStorage?.(k, v); }
-    catch { return ""; }
   };
   const connected = () => {
     const c = curSession();
@@ -457,10 +524,8 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
   function syncAccount() {
     const cur = curSession();
     const st = connection.state();
-    const prev = ls(LAST_LOGIN_STORAGE_KEY);
-    const login = (st.login || cur.expectedActor || cur.actor || (typeof prev === "string" ? prev : "") || "").toLowerCase();
-    const base = String(cur.apiBase || "https://api.github.com").replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
-    if (st.login) ls(LAST_LOGIN_STORAGE_KEY, String(st.login).toLowerCase());
+    const login = cur.source ? String(cur.expectedActor || cur.actor || (!cur.requireActor && st.login) || "").toLowerCase() : "";
+    const base = String(cur.apiBase || "https://api.github.com").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
     if (db.setAccount(login ? `${login}@${base}` : "")) {
       for (const m of clearables) m.clear();
       cardsLoading = null;
@@ -497,14 +562,21 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
   async function client({ force = false } = {}) {
     const cur = curSession();
     if (!cur.source) return null;
-    const req = typeof http === "function" ? http : undefined;
+    const req = typeof http === "function" ? async request => {
+      assertCurrent();
+      const response = await http({ ...request, signal: request.signal ? AbortSignal.any([request.signal, signal]) : signal });
+      assertCurrent();
+      return response;
+    } : undefined;
     const allow = Boolean(loopbackHttpAllowed?.());
-    if (!connection.state().connected) {
+    const state = connection.state();
+    if (!state.connected || state.actor !== cur.actor || state.source !== cur.source || state.base !== cur.apiBase
+      || (cur.expectedActor || cur.actor) && state.login.toLowerCase() !== (cur.expectedActor || cur.actor).toLowerCase()) {
       const login = await connection.restore({ ...cur, request: req, allowLoopbackHttp: allow, force });
       if (!login) return null;
-      ls(LAST_LOGIN_STORAGE_KEY, String(login).toLowerCase());
-      syncAccount();
+      assertCurrent();
     }
+    syncAccount();
     return connection.client({ request: req, allowLoopbackHttp: allow, rate: tracker });
   }
 
@@ -525,6 +597,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
   async function guarded(work, group = "default") {
     try {
       const ans = await work();
+      assertCurrent();
       if (ans?.headers) tracker.noteHeaders(ans.headers);
       if (ans?.data?.rateLimit) tracker.noteGraphQL(ans.data.rateLimit);
       tracker.noteSuccess(group);
@@ -591,7 +664,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       return { items: null, fetchedAt: 0, complete: false, loading: false, error: null };
     }
     const lk = listKey(repo, kind, state);
-    if (!db.rp(repo, false)?.loaded) void db.ready(repo).then(() => emit("lists", lk), () => {});
+    if (db.account && !db.rp(repo, false)?.loaded) void db.ready(repo).then(() => emit("lists", lk), () => {});
     const stored = queryOf(repo, kind, state);
     const loading = running.has(`L:${lk}`);
     const error = listErrors.get(lk) || null;
@@ -1010,8 +1083,8 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
 
   function lookup(url) {
     const at = parseCardUrl(url);
-    if (!at) return null;
-    syncAccount();
+    if (!at || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return null;
+    if (!syncAccount()) return null;
     const cp = db.cp(false);
     if (!cp?.loaded) { void ensureCards(); return null; }
     let best = at.kind === "issue" || at.kind === "pull" ? entities.cardOf(entityOf(at.repo, at.number)) : null;
@@ -1030,6 +1103,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     if (!isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) {
       return opts?.status ? { state: "mismatch" } : null;
     }
+    syncAccount();
     const key = cardKey(at);
     if (!opts?.force) {
       const m = cardMemo.get(key);
@@ -1040,6 +1114,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       const s = db.cp(false)?.cards.get(key) || null;
       if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || s.card;
     }
+    if (!valid()) return null;
     const out = await dedupe(running, `C:${key}`, async () => {
       try {
         const gh = await client();
@@ -1054,6 +1129,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
           db.putCard(key, card, ans.etag || "");
+          if (!sameValue(s?.card, card)) emit("cards", at.kind === "repo" ? repoKey(at.repo) : key);
         }
         return { card };
       } catch (e) {
@@ -1065,6 +1141,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         return { card: null };
       }
     });
+    if (!valid()) return null;
     return out?.goneStatus ? (opts?.status ? { state: "gone", status: out.goneStatus } : null) : out?.card || null;
   }
 

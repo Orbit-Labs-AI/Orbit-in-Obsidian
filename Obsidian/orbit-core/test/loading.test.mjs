@@ -536,6 +536,24 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(button.listeners.filter(entry => entry.capture).length, 0);
   });
 
+  it("a write that outlasts the deadline is not given up: onSlow runs once, the control stays busy, the signal stays open and the promise settles with the write", async () => {
+    const { clock, doc, loading, kit } = environment();
+    const button = kit.button(doc.body, { label: "Save" });
+    for (const [answer, settle] of [["written", (resolve, reject) => resolve("written")], ["refused", (resolve, reject) => reject(new Error("refused"))]]) {
+      let signal = null, finish = null, slow = 0, outcome = "pending";
+      const running = loading.runBusy(button, context => { signal = context.signal; return new Promise((resolve, reject) => { finish = () => settle(resolve, reject); }); }, { deadlineMs: 2000, onSlow: () => { slow += 1; } });
+      void running.then(value => { outcome = value; }, error => { outcome = error.message; });
+      await clock.advance(1999);
+      assert.equal(slow, 0);
+      await clock.advance(60000);
+      assert.deepEqual([slow, outcome, signal.aborted, button.getAttribute("aria-disabled")], [1, "pending", false, "true"]);
+      finish();
+      await clock.advance(0);
+      assert.deepEqual([outcome, button.getAttribute("aria-disabled")], [answer, null]);
+    }
+    assert.equal(clock.pending, 0);
+  });
+
   it("a task that never settles ends at the deadline: the control is restored, the promise rejects with ORBIT_LOAD_TIMEOUT and the task's signal aborts", async () => {
     const { clock, doc, loading, kit, loadState } = environment();
     const button = kit.button(doc.body, { label: "Publish" });
@@ -676,14 +694,14 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     const { host, state, content } = surfaceHarness(env, { value: ["kept"] });
     const { run, calls } = controlledRun();
     void state.request(run);
-    calls[0].reject(new Error("Git is busy"));
+    calls[0].reject(new Error("Git 正忙。"));
     await settle();
     assert.equal(content.hidden, false);
     assert.equal(content.textContent, "kept");
     const box = errorOf(host);
     assert.ok(box.classList.contains("mod-inline"));
     assert.ok(host.children.indexOf(box) < host.children.indexOf(content), "the error line sits above the content it keeps");
-    assert.ok(box.textContent.includes("Git is busy"));
+    assert.ok(box.textContent.includes("Git 正忙。"));
     retryOf(box).click();
     assert.equal(calls.length, 2);
     assert.equal(errorOf(host), null);
@@ -732,6 +750,25 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await settle();
     assert.deepEqual(reported.map(error => error.message), ["no sink"]);
     assert.equal(errorOf(host), null);
+  });
+
+  it("a system error is never shown: the surface says that it could not load, a failed retry of a save that it was not saved, and diagnostics get the messages", async () => {
+    const env = environment(), pushed = [];
+    env.doc.defaultView.app = { orbitDiagnostics: { push: record => pushed.push(record) } };
+    const { host, state } = surfaceHarness(env, { label: "Statistics" });
+    const { run, calls } = controlledRun();
+    const system = code => Object.assign(new Error(`${code}: failed, open '/Users/a/Vault/x.json'`), { code, errno: -1, syscall: "open" });
+    void state.request(run);
+    calls[0].reject(system("ENOENT"));
+    await settle();
+    assert.ok(errorOf(host).textContent.includes("无法加载。"));
+    assert.equal(errorOf(host).textContent.includes("ENOENT"), false);
+    const item = env.kit.el(env.doc.body, "div");
+    env.loading.markFailed(item, { message: "未保存。", retry: () => Promise.reject(system("EACCES")) });
+    retryOf(item).click();
+    await settle();
+    assert.equal(item.querySelector(".orbit-ui-mark-failed-text").textContent, "未保存。");
+    assert.deepEqual(pushed.map(record => [record.level, record.event, record.data.error.code]), [["error", "load.failed", "ENOENT"], ["error", "save.failed", "EACCES"]]);
   });
 
   it("a quiet first load is silent too: its skeleton holds the place, and its failure leaves no error state", async () => {
@@ -1077,10 +1114,10 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(button.classList.contains("is-pressed"));
     button.click();
     assert.equal(attempts.length, 1, "a second press while the retry runs is refused");
-    attempts[0].reject(new Error("Still offline."));
+    attempts[0].reject(new Error("仍然离线。"));
     await settle();
     assert.equal(byClass(item, "orbit-ui-mark-failed").length, 1);
-    assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("Still offline."));
+    assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("仍然离线。"));
     loading.markFailed(item);
     assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("未保存。"));
     assert.equal(retryOf(item), null);

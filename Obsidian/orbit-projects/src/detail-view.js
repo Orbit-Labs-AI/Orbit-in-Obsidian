@@ -57,6 +57,7 @@ class ItemPanel {
 
   buildToolbar() {
     const view = this.view;
+    this.session = view.plugin.sessionKey?.();
     this.bar = kit.toolbar(this.el);
     this.bar.el.classList.add("op-ibar");
     kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() }).dataset.action = "back";
@@ -84,9 +85,14 @@ class ItemPanel {
     let val = "";
     dialog(this.view.app, {
       title, size: "narrow", cancel: true,
-      primary: { label: t("Apply"), action: "apply", run: () => onSubmit(val.trim()) },
+      primary: { label: t("Apply"), action: "apply", run: () => this.checkSession() && onSubmit(val.trim()) },
       onOpen: h => { new Setting(h.body).setName(title).addText(c => c.setPlaceholder(placeholder).onChange(v => { val = v; })); },
     }).open();
+  }
+
+  checkSession() {
+    if (this.disposed || this.session !== this.view.plugin.sessionKey?.()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
+    return true;
   }
 
   openMergeDialog() {
@@ -96,7 +102,7 @@ class ItemPanel {
       title: t("Merge pull request"), size: "narrow", cancel: true,
       primary: {
         label: t("Merge pull request"), action: "merge-confirm",
-        run: () => require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, confirmed: true }),
+        run: () => this.checkSession() && require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, confirmed: true }),
       },
       onOpen: h => {
         new Setting(h.body).setName(t("Merge method")).addDropdown(d => d
@@ -516,7 +522,7 @@ class ItemPanel {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
   post(act, text) {
-    if (this.posting.has(act)) return Promise.resolve(false);
+    if (this.disposed || this.session !== this.view.plugin.sessionKey?.() || this.posting.has(act)) return Promise.resolve(false);
     this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
