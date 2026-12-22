@@ -10,6 +10,8 @@ const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { changeBus } = require("../../orbit-core/runtime/change-bus");
 
 const settle = async () => { for (let index = 0; index < 6; index++) await tick(); };
+const passage = (path, from, to) => ({ anchor: { kind: "range", path, from, to } });
+const keepText = (plugin, place, text) => { const { draft } = plugin.composeDrafts.open(place); draft.text = text; plugin.composeDrafts.keep(draft); };
 
 test("An unsent comment draft survives a reload of Orbit Comments and stays with its account", async () => {
   const Plugin = loadPlugin();
@@ -18,19 +20,19 @@ test("An unsent comment draft survives a reload of Orbit Comments and stays with
   startupScheduler(app).signal("identity:journal");
   const first = await bootPlugin(Plugin, app);
   await settle();
-  first.composeDrafts.set("a.md::range::3::9", "Half-written thought");
+  keepText(first, passage("a.md", 3, 9), "Half-written thought");
   first.drafts.set("document:t1", { text: "A reply in progress", open: true, parentId: "c2" });
   first.onunload();
   const second = await bootPlugin(Plugin, app);
   await settle();
-  assert.equal(second.composeDrafts.get("a.md::range::3::9"), "Half-written thought");
+  assert.equal(second.composeDrafts.open(passage("a.md", 3, 9)).draft.text, "Half-written thought");
   assert.equal(second.drafts.get("document:t1").text, "A reply in progress");
   assert.equal(second.drafts.get("document:t1").parentId, "c2");
   second.onunload();
   identity.setActor("bob");
   const third = await bootPlugin(Plugin, app);
   await settle();
-  assert.equal(third.composeDrafts.has("a.md::range::3::9"), false);
+  assert.equal(third.composeDrafts.size, 0);
   third.onunload();
 });
 
@@ -434,10 +436,10 @@ test("A HEAD move that does not follow the last known HEAD is read from that HEA
   }
 });
 
-test("Orbit Comments reports unsaved work while a composer holds text, a comment is being sent or a reply's write is pending or failed, and never for kept drafts", async () => {
+test("Orbit Comments reports unsaved work while a composer holds text, a comment is being sent or a reply's write is pending, and never for drafts and failed replies, which the device keeps", async () => {
   const scene = busScene();
   const { plugin } = await bootCounting(scene);
-  plugin.composeDrafts.set("shown.md::range::1::4", "Kept for later");
+  keepText(plugin, passage("shown.md", 1, 4), "Kept for later");
   plugin.drafts.set("document:t1", { text: "A kept reply", open: true });
   assert.equal(plugin.hasUnsavedWork(), false);
   const draft = { busy: false, editor: { getValue: () => "" } }, rail = { draft };
@@ -457,10 +459,36 @@ test("Orbit Comments reports unsaved work while a composer holds text, a comment
   assert.equal(plugin.hasUnsavedWork(), false);
   plugin.drafts.get("document:t1").pendingPosts = [{ state: "pending" }];
   assert.equal(plugin.hasUnsavedWork(), true);
-  plugin.drafts.get("document:t1").pendingPosts = [{ state: "failed" }];
-  assert.equal(plugin.hasUnsavedWork(), true);
+  plugin.drafts.get("document:t1").pendingPosts = [{ token: "p1", state: "failed", text: "A reply that failed" }];
+  assert.equal(plugin.hasUnsavedWork(), false);
+  const kept = [...scene.app.stored.values()].join();
+  assert.ok(["Kept for later", "A kept reply", "A reply that failed"].every(words => kept.includes(words)));
   plugin.onunload();
   assert.equal(plugin.hasUnsavedWork(), false);
+});
+
+test("Orbit Comments holds back a reload while the device cannot keep an unsent reply, an edit or a new comment, and says so once", async () => {
+  const notices = [], { Notice } = host;
+  host.Notice = class { constructor(text) { notices.push(text); } };
+  try {
+    const scene = busScene(), { plugin } = await bootCounting(scene), draft = { text: "", open: true };
+    plugin.drafts.set("document:t1", draft);
+    assert.equal(plugin.hasUnsavedWork(), false);
+    scene.app.storageLimit = 0;
+    for (const write of [
+      () => { draft.pendingPosts = [{ token: "p1", state: "failed", text: "A reply that failed" }]; },
+      () => { draft.pendingPosts = []; draft.editDrafts = { c1: { text: "Half rewritten", original: "Short" } }; },
+      () => { draft.editDrafts = {}; keepText(plugin, passage("shown.md", 1, 4), "A new comment"); },
+    ]) {
+      write();
+      assert.equal(plugin.hasUnsavedWork(), true);
+    }
+    assert.deepEqual(notices, ["What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian."]);
+    scene.app.storageLimit = Infinity;
+    assert.equal(plugin.hasUnsavedWork(), false);
+    assert.ok([...scene.app.stored.values()].join().includes("A new comment"));
+    plugin.onunload();
+  } finally { host.Notice = Notice; }
 });
 
 test("The Reading margin finds a passage's place inside its rendered section", async () => {

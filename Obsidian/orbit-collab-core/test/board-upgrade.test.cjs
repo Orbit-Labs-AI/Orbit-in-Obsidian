@@ -288,9 +288,9 @@ test("discussion rejects missing/conflicted topics, stale own edits, actor switc
   let card = f.view.board.querySelectorAll(".orbit-board-task-row")[0]; icon(card, "message-square").emit("click");
   icon(card.querySelectorAll(".orbit-discussion-comment")[0], "pencil").emit("click");
   const edit = card.querySelectorAll(".orbit-discussion-edit")[0], input = edit.querySelectorAll("textarea")[0]; input.value = "My edit"; input.emit("input");
-  own.heads = [newId()]; edit.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick(); assert.equal(f.writes.length, 0);
-  const draft = f.plugin.drafts.get(`task:${item.id}`); assert.equal(draft.editText, "My edit");
-  draft.editId = ""; f.plugin.notifyNow(); card = f.view.board.querySelectorAll(".orbit-board-task-row")[0];
+  own.values.text = "Saved elsewhere"; own.heads = [newId()]; edit.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick(); assert.equal(f.writes.length, 0);
+  const draft = f.plugin.drafts.get(`task:${item.id}`); assert.equal(draft.editDrafts[own.id].text, "My edit");
+  f.plugin.notifyNow(); card = f.view.board.querySelectorAll(".orbit-board-task-row")[0];
   card.querySelectorAll(".orbit-discussion-start")[0].emit("click");
   const composer = card.querySelectorAll(".orbit-discussion-editor")[0].querySelectorAll("textarea")[0]; composer.value = "Keep this draft"; composer.emit("input");
   const submit = () => f.view.board.querySelectorAll("button").find(node => node.textContent === "Send").emit("click");

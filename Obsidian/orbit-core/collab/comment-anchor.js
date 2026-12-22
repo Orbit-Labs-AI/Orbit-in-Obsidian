@@ -239,11 +239,11 @@ function approximate(text, basis, quote, edge, forward) {
   return best && best.dice >= SIMILAR ? (forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice }) : null;
 }
 
+const unitList = text => Array.from(String(text || "").matchAll(OWN_UNIT), x => x[0].toLowerCase());
 function unitsOf(text) {
-  const counts = new Map();
-  let total = 0;
-  for (const x of String(text || "").matchAll(OWN_UNIT)) { const u = x[0].toLowerCase(); counts.set(u, (counts.get(u) || 0) + 1); total++; }
-  return { counts, total };
+  const counts = new Map(), units = unitList(text);
+  for (const u of units) counts.set(u, (counts.get(u) || 0) + 1);
+  return { counts, total: units.length };
 }
 function sharedUnits(a, b) {
   let shared = 0;
@@ -396,6 +396,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
 module.exports = {
-  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitsOf, sharedUnits, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
   commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
 };

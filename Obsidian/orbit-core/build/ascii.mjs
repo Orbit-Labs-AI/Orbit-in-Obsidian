@@ -10,8 +10,7 @@ const LINE_BREAK_CH = /[\n\r\u2028\u2029]/;
 const HEX = /^[0-9a-fA-F]+$/;
 const UNICODE_FLAGS = /[uv]/;
 const POS_KEYS = new Set(["start", "end", "loc", "range"]);
-const TAG_PUNCTS = new Set([")", "]", "}", "?."]);
-const EXPR_WORDS = new Set(["return", "throw", "case", "default", "typeof", "void", "delete", "in", "instanceof", "new", "do", "else", "extends", "export"]);
+const CONTEXTUAL_TAGS = new Set(["await", "yield", "of"]);
 const WRAP_PRE = '(function (require, module, exports) {\n"use strict";\n((module, exports) => {\n';
 const WRAP_SUF = "\n});\n})";
 
@@ -47,11 +46,22 @@ function escapeBody(body, escFn, dropLineSeps) {
 
 const escapeName = name => [...name].map(ch => { const cp = ch.codePointAt(0); return cp > ASCII_MAX_CODE_POINT ? codePointEsc(cp) : ch; }).join("");
 const asciiGap = gap => (isAscii(gap) ? gap : [...gap].map(ch => { const cp = ch.codePointAt(0); return cp <= ASCII_MAX_CODE_POINT ? ch : cp === 0x2028 || cp === 0x2029 ? "\n" : " "; }).join(""));
-const mayBeTagged = prev => Boolean(prev) && (prev.type === "punct" ? TAG_PUNCTS.has(prev.value) : prev.type === "template" ? !prev.value.endsWith("${") : prev.type !== "name" || !EXPR_WORDS.has(prev.value));
 
-function templateParts(tok, prev, open) {
+function allowsTaggedOnlyEscape(text, start) {
+  const at = start + 1;
+  try {
+    vm.compileFunction(text.slice(0, at) + "\\u{}" + text.slice(at));
+    return true;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return false;
+  }
+}
+
+function templateParts(text, tok, prev, open) {
   const opens = tok.value.startsWith("`"), cont = tok.value.endsWith("${");
-  const untagged = opens ? !mayBeTagged(prev) : open.at(-1);
+  const tagged = opens && (tok.afterExpression || (CONTEXTUAL_TAGS.has(prev?.value) && allowsTaggedOnlyEscape(text, tok.start)));
+  const untagged = opens ? !tagged : open.at(-1);
   if (opens && cont) open.push(untagged);
   if (!opens && !cont) open.pop();
   const cLen = cont ? 2 : 1;
@@ -86,7 +96,7 @@ export function asciiJavaScript(source) {
     gapTo(tok.start);
     let esc = tok.value, kept = false;
     if (tok.type === "template") {
-      const p = templateParts(tok, tokens[idx - 1], open);
+      const p = templateParts(text, tok, tokens[idx - 1], open);
       if (!p.untagged) kept = true;
       else if (!isAscii(tok.value)) esc = `${p.open}${escapeBody(p.body, codePointEsc, true)}${p.close}`;
     } else if (!isAscii(tok.value)) {
@@ -154,7 +164,7 @@ function tokenMeanings(text) {
   return tokens.map((tok, i) => {
     const prev = tokens[i - 1], nl = prev && LINE_BREAK_CH.test(text.slice(prev.end, tok.start)) ? "\n" : "";
     if (tok.type === "template") {
-      const p = templateParts(tok, prev, open);
+      const p = templateParts(text, tok, prev, open);
       return p.untagged ? `${nl}template:${p.open}${literalMeaning(p.body)}${p.close}` : `${nl}template-raw:${tok.value}`;
     }
     if (tok.type === "string") return `${nl}string:${literalMeaning(tok.value.slice(1, -1))}`;
