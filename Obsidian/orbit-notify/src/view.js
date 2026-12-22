@@ -668,9 +668,15 @@ class ReminderView extends ItemView {
     let opened = 0;
     for (const [id, rows, open] of plan) {
       const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
-      this.paneState(pane, rows.length, open || emptying);
-      if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint, planned.get(id)); }
-      else this.clearPane(pane);
+      const draw = () => {
+        this.paneState(pane, rows.length, open || emptying);
+        if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint, planned.get(id)); }
+        else this.clearPane(pane);
+      };
+      if (open && !pane.total && !pane.open && !built && !tabChanged) {
+        pane.keyed ||= this.rowList(pane);
+        pane.keyed.around(draw);
+      } else draw();
       if (emptying) this.foldWhenLeft(pane);
     }
     this.menus = new Map([...this.panes.values()].flatMap(p => [...p.drawn].map(([id, i]) => [id, i.menus])));

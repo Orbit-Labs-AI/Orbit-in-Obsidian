@@ -63,3 +63,14 @@ test("a mark made while comment threads are loading is not undone by the earlier
   await env.advance(5);
   assert.equal(view.data.unread, 0);
 }));
+
+test("the first notification in a folded section glides the following sections from their old positions", () => inbox(async ({ view, env, replace }) => {
+  const mentions = view.panes.get("mentions").el, edits = view.panes.get("edits").el;
+  const glides = [];
+  edits.getBoundingClientRect = () => ({ top: mentions.classList.contains("is-folded") ? 40 : 240 });
+  edits.animate = frames => { glides.push(frames[0].transform); return { cancel() {} }; };
+  replace([activityRow(1), activityRow(2, { kind: "mention" })]);
+  await env.advance(500);
+  assert.ok(!mentions.classList.contains("is-folded"));
+  assert.deepEqual(glides, ["translateY(-200px)"]);
+}));
