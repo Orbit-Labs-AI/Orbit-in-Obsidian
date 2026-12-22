@@ -106,9 +106,35 @@ test("a team file that cannot be read for a moment leaves the admins as they wer
 });
 
 test("a vault whose team file names no maintainers is known to have no admins", async t => {
-  for (const files of [MARKER, { ...MARKER, ...syncFile([]) }, { ...MARKER, [SYNC_FILE]: "{ not json" }]) {
+  for (const files of [MARKER, { ...MARKER, ...syncFile([]) }]) {
     const host = await started(t, { login: "bob", files });
     assert.deepEqual([host.plugin.adminsKnown(), host.plugin.admins()], [true, []]);
     assert.ok(host.count("orbit-identity:changed") > 0);
   }
+});
+
+test("even when Identity settings are local, only maintainers verified by Orbit Sync are admins", async t => {
+  for (const text of [syncFile(["bob"])[SYNC_FILE], "{ not json"]) {
+    const { plugins } = withSync({ managed: false, maintainers: ["carol"] });
+    const host = await started(t, { login: "bob", plugins, files: { ...MARKER, [SYNC_FILE]: text } });
+    assert.deepEqual(host.plugin.admins(), ["carol"]);
+    assert.equal(host.plugin.isAdmin("bob"), false);
+    assert.equal(host.state.io.some(([op, path]) => op === "read" && path === SYNC_FILE), false);
+  }
+});
+
+test("a damaged team file leaves the admins unknown until a good read and never erases a known list", async t => {
+  const host = await started(t, { login: "bob", files: { ...MARKER, [SYNC_FILE]: "{ not json" } });
+  await host.clock.advance(1000);
+  assert.equal(host.plugin.adminsKnown(), false);
+  host.vault.files.set(SYNC_FILE, syncFile(["carol"])[SYNC_FILE]);
+  await host.clock.advance(5000);
+  assert.deepEqual([host.plugin.adminsKnown(), host.plugin.admins()], [true, ["carol"]]);
+  host.vault.files.set(SYNC_FILE, '{"maintainers":');
+  host.vault.emit("modify", new TFile(SYNC_FILE));
+  await host.clock.advance(1000);
+  assert.deepEqual(host.plugin.admins(), ["carol"]);
+  host.vault.files.set(SYNC_FILE, syncFile(["dave"])[SYNC_FILE]);
+  await host.clock.advance(5000);
+  assert.deepEqual(host.plugin.admins(), ["dave"]);
 });

@@ -326,7 +326,7 @@ async function createIdentityHost(options = {}) {
   const source = fs.readFileSync(path.join(SOURCE_DIR, "plugin.js"), "utf8");
   const module = { exports: {} };
   const factory = new Function("require", "module", "exports", "window", "document", source);
-  const bundle = createSandbox(obsidian, { overrides });
+  const bundle = createSandbox(obsidian, { overrides, globals: { globalThis, setTimeout: win.setTimeout, clearTimeout: win.clearTimeout } });
   const resolve = name => {
     if (name === "obsidian") return obsidian;
     if (Object.hasOwn(overrides, name)) return overrides[name];
