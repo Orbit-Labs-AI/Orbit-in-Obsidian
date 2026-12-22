@@ -120,6 +120,23 @@ test("B-sync-b-01: a maintainer hand-over leaves app.json and community-plugins.
   } finally { restore(); s.cleanup(); }
 });
 
+test("a damaged local plugin file is replaced from the commit the team manifest approves", async t => {
+  const s = scratch(), restore = installWindow(), main = ".obsidian/plugins/demo/main.js", approved = "approved\n";
+  s.commit(s.maint, "team", {
+    [SYNC]: syncFile(["maint"]), [main]: approved,
+    "Tools/obsidian/team-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": sha256(approved) } } } }),
+  });
+  const { git } = countingGit(s.maint, s.env);
+  const { config } = configSyncFor(s.maint, { git, login: "bob" });
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  await config.readSync();
+  config.resolveRole();
+  s.write(s.maint, main, "partial");
+  await config.verifyPluginBuild("demo");
+  assert.equal(s.read(s.maint, main), approved);
+  assert.ok((await config.verifyPluginBuild("demo")).ok);
+});
+
 test("B-sync-b-02: deleting a plugin manifest file disables no plugin and reports nothing as broken", async () => {
   const s = scratch();
   const restore = installWindow();

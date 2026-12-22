@@ -833,10 +833,6 @@ function judgeArtifact(facts, disk, opts = {}) {
   if (manifest?.listed) {
     if (manifest.expected.length) {
       if (manifest.expected.some(h => h !== head.hash)) return res(false, { reason: "manifest-mismatch" });
-      if (checkWt) {
-        if (!disk) return res(false, { reason: "worktree-missing" });
-        if (manifest.expected.some(h => h !== dh)) return res(false, { reason: "manifest-mismatch" });
-      }
     } else if (manifest.unlisted) return res(false, { reason: "unlisted-asset" });
   }
   if (checkWt) return !disk ? res(false, { reason: "worktree-missing" }) : dh !== head.hash ? res(false, { reason: "worktree-mismatch" }) : res(true, { headHash: head.hash });
