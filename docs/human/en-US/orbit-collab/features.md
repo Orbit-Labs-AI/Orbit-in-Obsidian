@@ -207,7 +207,8 @@ Notes rarely stand alone—each document links to tasks, decisions, reviews, com
 
 ### Team Guard Integration & Third-Party Plugin Compatibility
 
-- **Permission-aware guards**: Reflects Orbit Identity folder permissions directly in the tree—showing lock indicators on restricted folders and blocking create, rename, drop, or delete actions when rules are enforced.
+- **Permission-aware guards**: Orbit Split View asks Orbit Identity whether you may change a page or folder when you start an action, and again right before it writes. This covers dragging, cut and paste, archiving, renaming, new notes, files dropped in from outside, Undo and Restore; moving a folder counts for everything inside it. While the rules only remind, you see one reminder per action. Once they are enforced, a refused action changes nothing and names the people to ask. The tooltip of a folder shows who is in charge there.
+- **Right after Obsidian starts**: a new note waits a few seconds until your account and the rules are known; other changes ask you to try again in a moment. In a team's vault you cannot move files in the lists or create notes while Orbit Identity is turned off, and the message says so.
 - **Review badges and quick actions**: Folders and files holding pending agent reviews display subtle status badges and direct context-menu shortcuts into the review workflow.
 - **Ecosystem compatibility**: Works smoothly alongside Iconic folder icons/colors, Git status indicators, and native Obsidian file-menu actions.
 
