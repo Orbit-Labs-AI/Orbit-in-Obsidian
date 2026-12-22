@@ -167,6 +167,10 @@ test("a newly edited second pane blocks a rename at the final check, while an ex
   second.editor.setValue("Changed");
   assert.throws(pre.assertCurrent, /unsaved/);
   assert.equal(f.disk.text(other), "Private");
+  second.editor.setValue("Original");
+  assert.doesNotThrow(pre.assertCurrent);
+  f.metadataCache.trigger("resolved");
+  assert.throws(pre.assertCurrent, /ownership changed/, "links that were indexed since the check may point into the folder");
 });
 
 test("renames stop for link configuration, unsaved editors, exclusions and protected linking notes, not open files", async t => {
@@ -182,11 +186,23 @@ test("renames stop for link configuration, unsaved editors, exclusions and prote
     setViewData(text) { this.text = text; }
     clear() { this.text = ""; }
   }
-  const foreign = await f.showIn("kanban", Kanban, LINK);
-  foreign.text = "Unsaved";
-  await assert.rejects(f.preflight("New"), /unsaved/);
-  await f.until(foreign.leaf.setViewState({ type: "empty" }));
-  await f.vault.modify(f.fileAt(LINK), "---\norbit_author: bob\norbit_permission: owner\n---\n" + linkTo(old.boardPath));
+  class Outline extends f.obsidian.FileView {
+    editor = { getValue: () => "Never saved" };
+    getViewType() { return "outline"; }
+  }
+  for (const [type, View] of [["kanban", Kanban], ["outline", Outline]]) {
+    const foreign = await f.showIn(type, View, LINK);
+    foreign.text = "Unsaved";
+    await assert.rejects(f.preflight("New"), /unsaved/, type);
+    await f.until(foreign.leaf.setViewState({ type: "empty" }));
+  }
+  const link = linkTo(old.boardPath), restricted = "---\norbit_author: bob\norbit_permission: owner\n---\n" + link;
+  await f.vault.modify(f.fileAt(LINK), link);
+  await f.indexed();
+  await f.preflight("New");
+  f.disk.outside.write(LINK, restricted);
+  await assert.rejects(f.preflight("New"), /permission/, "the note was pulled a moment ago and its properties are not indexed yet");
+  await f.vault.adapter.update(LINK);
   await f.indexed();
   await assert.rejects(f.preflight("New"), /permission/);
   await f.vault.modify(f.fileAt(LINK), "No link any more");

@@ -120,12 +120,10 @@ test("reading-view decoration keeps excluded nodes untouched and uses the alias 
 });
 
 test("Live Preview feature-detects host modules and uses the same per-login colors", async t => {
-  const { liveMentionExtension } = await open(t, { overrides: { "@codemirror/view": {} } }).then(({ load, extension }) => {
-    const module = load("orbit-collab-core/identity-extension.js");
-    assert.equal(module.liveMentionExtension(extension), null);
-    return module;
-  });
-  assert.equal(typeof liveMentionExtension, "function");
+  for (const missing of [undefined, {}]) {
+    const host = await open(t, { overrides: { "@codemirror/view": missing } });
+    assert.equal(host.load("orbit-collab-core/identity-extension.js").liveMentionExtension(host.extension), null);
+  }
   const overrides = {
     "@codemirror/view": { ViewPlugin: { fromClass: Class => Class }, Decoration: { none: [], mark: spec => ({ range: (from, to) => ({ from, to, spec }) }), set: values => values } },
     "@codemirror/state": { StateEffect: { define: () => ({ of: value => ({ value }) }) } },
