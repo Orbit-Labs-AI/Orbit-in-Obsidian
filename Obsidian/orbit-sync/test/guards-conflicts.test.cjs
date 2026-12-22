@@ -34,7 +34,7 @@ function vaultOf(files, { folders = [FOLDER], list } = {}) {
     adapter,
     getAbstractFileByPath: fileOf,
     delete: async file => { files.delete(file.path); deleted.push(file.path); },
-    process: async (file, change) => { const next = change(files.get(file.path)); files.set(file.path, next); processed.push(file.path); return next; },
+    process: async (file, change) => { const before = files.get(file.path), next = change(before); if (next !== before) { files.set(file.path, next); processed.push(file.path); } return next; },
     readBinary: async file => Buffer.from(files.get(file.path)),
     modifyBinary: async (file, data) => { files.set(file.path, Buffer.from(data).toString("latin1")); },
     createBinary: async (name, data) => { files.set(name, Buffer.from(data).toString("latin1")); },
@@ -170,6 +170,52 @@ function passages(...parts) {
   return { ...vaultOf(files), ids: ids.slice(0, n), text: () => files.get(path), put: value => files.set(path, value) };
 }
 
+test("a deleted line can be taken back before or after settling a nearby passage", async () => {
+  const time = ["- 时间：周五上午九点\n", "- 时间：周三下午三点半\n"], travel = ["", "- 交通：坐高铁去，票由安娜订\n"];
+  for (const order of [[ID1, ID2], [ID2, ID1]]) {
+    const c = passages("# 周会\n\n", time, "- 地点：线上会议\n", travel, "\n## 备注\n");
+    for (const id of order) { await c.store.load(); await c.store.resolve(id, "theirs"); }
+    assert.equal(c.text(), "# 周会\n\n" + time[1] + "- 地点：线上会议\n" + travel[1] + "\n## 备注\n");
+    assert.equal(c.store.list().length, 0);
+  }
+});
+
+test("a repeated line is settled in the section whose position and full context still match", async () => {
+  const owner = ["- 负责人：小黄\n", "- 负责人：小杨\n"];
+  const c = passages("## 官网\n", owner[0], "\n## 海报\n", owner, "- 状态：未开始\n");
+  await c.store.load();
+  await c.store.resolve(ID1, "theirs");
+  assert.equal(c.text(), "## 官网\n- 负责人：小黄\n\n## 海报\n- 负责人：小杨\n- 状态：未开始\n");
+});
+
+test("neither a repeated line nor a deletion is matched by its offset alone", async () => {
+  for (const quote of ["Monday.\n", ""]) {
+    const c = passages("# First\nMonday.\n\n## Plans\n", [quote, "Friday.\n"], "\nEnd.\n");
+    const edited = c.text().replace("Plans", "Notes");
+    c.put(edited);
+    await c.store.load();
+    await assert.rejects(c.store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+    assert.equal(c.text(), edited);
+    assert.ok(c.store.get(ID1));
+  }
+});
+
+test("a line with no recorded neighbours cannot pick one of two identical lines", async () => {
+  const c = passages(["Monday.\n", "Friday.\n"]);
+  c.put("Monday.\nMonday.\n");
+  await c.store.load();
+  await assert.rejects(c.store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(c.text(), "Monday.\nMonday.\n");
+});
+
+test("two choices about the same gap are not neighbouring passages", async () => {
+  const c = passages("# Plan\n\n", ["", "Tuesday.\n"], ["", "Friday.\n"], "\nEnd.\n");
+  await c.store.load();
+  await c.store.resolve(ID1, "theirs");
+  await assert.rejects(c.store.resolve(ID2, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(c.text(), "# Plan\n\nTuesday.\n\nEnd.\n");
+});
+
 test("the first and last passages keep their place when someone edits the neighbouring line", async () => {
   const total = ["Total: 850\n", "Total: 900\n"], travel = "Travel: 300\n";
   for (const c of [passages(total, "\n", travel), passages(travel, "\n", total)]) {
@@ -199,6 +245,25 @@ for (const choice of ["theirs", "both"]) {
     assert.equal(c.text(), heading + [a, b, d].map(chosen).join("\n") + end);
   });
 }
+
+test("settling one passage never makes another choice replace what somebody wrote there since the conflict", async () => {
+  const c = passages("# Plan\n\n", ["We meet on Monday.\n", "We meet on Friday.\n"], "\n", ["Anna brings the budget.\n", "Bob brings the budget.\n"], "\nEnd.\n");
+  c.put(c.text().replace("Anna brings the budget.", "Nobody brings a budget."));
+  await c.store.load();
+  await c.store.resolve(ID1, "theirs");
+  await assert.rejects(c.store.resolve(ID2, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(c.text(), "# Plan\n\nWe meet on Friday.\n\nNobody brings a budget.\n\nEnd.\n");
+});
+
+test("of two conflicts about one passage, the second does not replace what was chosen for the first", async () => {
+  const at = { from: 8, to: 16, quote: "Monday.\n", prefix: "# Plan\n\n", suffix: "\nEnd.\n", ours: "Monday.\n" };
+  const files = new Map([["notes/plan.md", "# Plan\n\nMonday.\n\nEnd.\n"], [recordFile(ID1), json(record(ID1, { ...at, theirs: "Tuesday.\n" }))], [recordFile(ID2), json(record(ID2, { ...at, theirs: "Friday.\n" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  await store.resolve(ID1, "theirs");
+  await assert.rejects(store.resolve(ID2, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(files.get("notes/plan.md"), "# Plan\n\nTuesday.\n\nEnd.\n");
+});
 
 test("a rewritten last line is not replaced in a new section or at the end of a longer line", async () => {
   for (const changed of ["# Plan\n\nTuesday.\n\n## Minutes\n\nMonday.\n", "# Minutes\n\nNot on Monday.\n"]) {
@@ -273,6 +338,16 @@ test("A moved or special record offers keep only", async () => {
   assert.equal(store.get(ID1), null);
 });
 
+test("Got it on a note that two members renamed differently closes the card and leaves both notes as they are", async () => {
+  const notes = [["notes/Summer.md", "Bob's text\n"], ["notes/Winter.md", "Anna's text\n"]];
+  const files = new Map([...notes, [recordFile(ID1), json(record(ID1, { kind: "special", path: "notes/Summer.md", base: "notes/Plan.md", ours: "notes/Summer.md", theirs: "notes/Winter.md" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  for (const choice of ["theirs", "both"]) await assert.rejects(store.resolve(ID1, choice), { message: t("Only one version of this file can stay.") });
+  await store.resolve(ID1, "keep");
+  assert.deepEqual([...files], notes);
+});
+
 test("Keep removes a passage's long copy, and a second resolve of the same record is told it was resolved", async () => {
   const files = new Map([["notes/plan.md", "Mine.\n"], ["notes/plan (conflict maint 2026-11-20 1000).md", "long\n"], [recordFile(ID1), json(record(ID1, { quote: "Mine.\n", copyPath: "notes/plan (conflict maint 2026-11-20 1000).md" }))]]);
   const { store } = vaultOf(files);
@@ -282,4 +357,44 @@ test("Keep removes a passage's long copy, and a second resolve of the same recor
   assert.equal(second.reason?.message, t("This conflict was already resolved."));
   assert.equal(files.has("notes/plan (conflict maint 2026-11-20 1000).md"), false);
   assert.equal(files.get("notes/plan.md"), "Mine.\n");
+});
+
+test("A disputed field of a task: theirs changes the data, the box, the section and the readable line together, wherever the task stands by then", async () => {
+  const personal = require("../../orbit-core/collab/personal-tasks"), { mergeFile } = require("../src/merge");
+  const path = "团队/成员与分工/Bob B (@bob)/任务与待办.md", id = index => `0000000${index}-0000-4000-8000-000000000000`;
+  const change = (raw, index, patch) => personal.updatePersonalTask(raw, id(index), { updatedBy: "bob", ...patch }, { path });
+  const base = [1, 2].reduce((raw, index) => personal.appendTask(raw, {
+    version: 1, id: id(index), owner: "bob", title: `Task ${index}`, status: "todo", assignees: ["bob"], editors: [], permission: "team", priority: "none", createdAt: "2026-12-01T08:00:00.000Z",
+  }, "", { path }), "---\nOwner: bob\n---\n");
+  const stateOf = (raw, index) => { const task = personal.parsePersonalTasks(raw).tasks.find(entry => entry.data.id === id(index)); return [task.data.status, task.checkbox, task.section, task.shown]; };
+  const clash = async (ours, theirs, { later = raw => raw, windows = false } = {}) => {
+    const merged = mergeFile({ path, base: Buffer.from(base), ours: Buffer.from(change(base, 1, ours)), theirs: Buffer.from(change(base, 1, { updatedBy: "alice", ...theirs })), theirsLogin: "alice" });
+    assert.equal(merged.conflicts.length, 1);
+    const written = later(String(merged.content)), raw = windows ? `\uFEFF${written.replace(/\n/g, "\r\n")}` : written;
+    const files = new Map([[recordFile(ID1), json(record(ID1, { path, ...merged.conflicts[0] }))], [path, raw]]), { store } = vaultOf(files);
+    store.plugin.selfLogin = () => "bob";
+    await store.load();
+    return { files, store, raw };
+  };
+
+  const status = await clash({ status: "in-progress" }, { status: "done" }, { later: raw => change(raw, 2, { status: "canceled", title: "Renamed since" }) });
+  await status.store.resolve(ID1, "theirs");
+  assert.deepEqual([stateOf(status.files.get(path), 1), stateOf(status.files.get(path), 2)], [["done", "x", "done", "Task 1"], ["canceled", " ", "canceled", "Renamed since"]]);
+  assert.deepEqual(status.store.list(), []);
+
+  const title = await clash({ title: "Ship it" }, { title: "Ship the release" }, { windows: true });
+  await title.store.resolve(ID1, "theirs");
+  assert.equal(stateOf(title.files.get(path), 1)[3], "Ship the release");
+  assert.ok(title.files.get(path).startsWith("\uFEFF---\r\n") && !/[^\r]\n/.test(title.files.get(path)));
+
+  const due = await clash({ due: "2026-12-30" }, { due: "2026-12-31" });
+  await due.store.resolve(ID1, "theirs");
+  assert.match(due.files.get(path), /截止：2026-12-31 <!-- orbit-meta -->/);
+
+  const moved = await clash({ due: "2026-12-30" }, { due: "2026-12-31" }, { later: raw => change(raw, 1, { due: "2027-01-05" }) });
+  await assert.rejects(moved.store.resolve(ID1, "theirs"), error => error.message === t("The passage changed since the conflict. Open the note and edit it by hand."));
+  assert.equal(moved.files.get(path), moved.raw);
+  assert.equal(moved.store.list().length, 1);
+  await moved.store.resolve(ID1, "keep");
+  assert.deepEqual([moved.files.get(path), moved.store.list()], [moved.raw, []]);
 });

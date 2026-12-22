@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 import { createTeam, page, DAY, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
 
-const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "carol" }) });
+const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "bob" }) });
 const TASK = { id: createHash("sha256").update("a task").digest("hex"), kind: "task", targetId: "t-1", category: "assignment", title: "Plan the trip", reason: "Assigned to you" };
 const shown = device => device.rows().map(row => [row.id, row.read]).sort();
 
@@ -21,6 +21,28 @@ async function readAndUnread(t) {
   await team.clock.advance(20 * MINUTE);
   return { team, bob };
 }
+
+it("an unreadable account is not a new inbox and retries before setting the first read time", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  const stamp = team.clock.now() - HOUR;
+  bob.plugin.store().set("feed:readBefore", stamp);
+  bob.plugin.store().delete("feed:parts");
+  await team.clock.until(bob.flush());
+  const path = bob.plugin.store().path, before = bob.disk.text(path);
+  bob.end();
+  await bob.start({ identity: [] });
+  bob.plugin.pendingStart = { bob: team.clock.now() };
+  bob.disk.faults.fail("readFile", { path, code: "EBUSY" });
+  await assert.rejects(team.clock.until(bob.plugin.ensureAccount("bob", bob.api)), /could not read/i);
+  assert.equal(bob.disk.text(path), before);
+  assert.equal(bob.plugin.store().get("feed:parts"), undefined);
+  const store = await team.clock.until(bob.plugin.ensureAccount("bob", bob.api));
+  assert.equal(store.get("feed:readBefore"), stamp);
+  assert.ok(store.get("feed:parts") > stamp);
+  assert.equal(bob.plugin.pendingStart.bob, undefined);
+  bob.disk.faults.assertUsed();
+});
 
 describe("a delivery state that a power cut left without content", () => {
   it("is rebuilt from Git and the account: the inbox comes back with its read marks, without a banner, and Notify goes on", async t => {

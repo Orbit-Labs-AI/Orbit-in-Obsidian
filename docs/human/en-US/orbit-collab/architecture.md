@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -54,6 +54,8 @@ flowchart TB
 
 Each layer depends only downward, ensuring shared UI or storage improvements benefit every plugin without creating circular dependencies.
 
+The folders inside **Orbit Core** follow the same idea. Words and styles come first, then what runs everything (start, timing, language), then files, Git and the task graph, the text of a note, the controls on screen, and the statistics and the team's records. Comments, projects and the file explorer stand on top of these and never use each other. Tests refuse new code that breaks this order: a part that reaches upward, a circle of parts that need each other, or a plugin that reads another plugin's private data.
+
 ### 1. Orbit Core (Shared Foundation)
 
 At the base sits **Orbit Core**, a zero-dependency toolkit built exclusively on Node built-ins and Obsidian's desktop APIs. It provides the CommonJS bundler, the capability registry, structured diagnostics with laptop-sleep detection, atomic file helpers, sanitized Markdown renderers, numeric scoring curves, locale catalogs, and modular design-system stylesheets.
@@ -72,7 +74,7 @@ At the top sit the ten installable Obsidian plugins. Every plugin compiles from 
 
 ### Capability Registry Instead of Hard Imports
 
-No Orbit plugin ever imports internal source files from another plugin's folder. Instead, plugins discover each other at runtime through a frozen capability registry attached to the Obsidian app instance (`app.orbit`):
+Orbit plugins use public interfaces rather than importing each other's source files. During an update, a plugin can still use the previous interface if the other plugin has not reloaded yet. Obsidian also keeps a read-only registry of shared capabilities (`app.orbit`):
 
 - **Explicit provider ownership**: When **Orbit Identity** or **Orbit Comments** loads, it registers its versioned domain API and releases it cleanly when unloaded. Another plugin cannot silently overwrite an active provider.
 - **Honest absence instead of fake stubs**: When an optional plugin is disabled, querying its capability returns empty immediately rather than a silent no-op stub. Peer plugins can hide optional buttons or show a clear read-only banner without crashing.
@@ -109,7 +111,11 @@ Instead of rewriting one giant JSON database file whenever someone checks off a 
 
 ### Monotonic Account State Across Devices
 
-When you read notifications on a desktop workstation and open your laptop later, your inbox stays in sync through `Collaboration/state/accounts/<login>/`. Each device writes its own small content-free receipt file (`notify--<device>.json`, `reminders--<device>.json`, `workspace--<device>.json`), and **Orbit Identity** plus **Orbit Notify** merge read marks, archived to-dos, and snoozes newest-first across your devices so state never regresses or conflicts.
+If read marks disappear after you start a laptop, check its date and time. Orbit keeps marks dated more than a day ahead but sets them aside until the clock catches up. After correcting the clock, reopen the inbox to see them. A later change you made to a snooze or tab still takes precedence.
+
+When you read notifications on a desktop workstation and open your laptop later, your inbox stays in sync through `Collaboration/state/accounts/<login>/`. Each device writes its own small content-free receipt file (`notify--<device>.json`, `identity--<device>.json`, `workspace--<device>.json`), and **Orbit Identity** plus **Orbit Notify** merge read marks, archived to-dos, and snoozes newest-first across your devices so state never regresses or conflicts.
+
+If a file is temporarily locked when you open the vault, Orbit keeps your earlier marks and retries. You do not need to mark the same notifications as read again.
 
 ### Strict Separation of Shared vs. Device-Local Storage
 

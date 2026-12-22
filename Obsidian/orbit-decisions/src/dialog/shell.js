@@ -47,7 +47,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     super(containerEl);
     Object.assign(this, {
       plugin, id, sourcePath, closeDialog: close, embedded: !!embedded,
-      drafts: new Map(), discussionDrafts: new Map(), busy: false, alive: false,
+      drafts: new Map(), busy: false, alive: false,
       choosing: false, editingContext: false, editing: null,
     });
   }
@@ -392,7 +392,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const liveArchived = !!live?.archived;
     if (this.threadArchived !== undefined && this.threadArchived !== liveArchived) this.discussionCleanup?.refresh?.();
     this.threadArchived = liveArchived;
-    const team = V.teamOf(api), vote = !stale ? this.shownVote(api, d) : null;
+    const team = V.teamOf(api), now = Date.now(), vote = !stale ? this.shownVote(api, d, now) : null;
     Object.assign(this, { format2: team.decisionFormat >= 2, teamKnown: team.known, vote });
     this.setBanner(api, live, d, diagnostics, missing, warmErr, vote);
     if (!d) {
@@ -412,7 +412,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const shown = V.shownValues(v, vote), st = V.stateLabel(vote, { stale });
     setChip(this.statusEl, t(st.label), st.tone);
     this.statusEl.dataset.state = this.root.dataset.state = st.state;
-    const note = V.stateNote(vote, api, d);
+    const note = vote?.result?.incomplete ? null : V.stateNote(vote, api, d);
     setChip(this.noteChip, note?.text || "", note?.tone || "orange", !note);
     const prio = V.priorityOf(v);
     this.root.dataset.priority = prio;
@@ -463,8 +463,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderEditMode();
     this.renderAdminHint(v, api, writable);
     clearTimeout(this.deadlineTimer);
-    const delay = V.nextDeadlineDelay(vote);
-    if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
+    const delay = V.voteWakeDelay(vote, now);
+    if (delay !== null) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 
   setBanner(api, live, d, diagnostics, missing, warmErr, vote) {
@@ -491,7 +491,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       text = vote.result?.other ? t("Other leads, and its answers differ, so the votes give no result. {name} chooses the result.", { name: personName(api, d.values.owner) })
         : this.format2 ? t("Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.")
         : t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
-    } else if (vote?.counting) {
+    } else if (vote?.counting && !vote.result?.incomplete) {
       tone = "info";
       text = t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: V.localTime(new Date(Date.parse(vote.deadline) + V.GRACE_MS).toISOString()) });
     }
@@ -598,7 +598,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   renderOutcome(v, d, tally, unavailable = false, vote = null) {
-    const explained = V.outcomeRationale(d), multiple = v.status === "closed" && !v.outcome && v.mode === "multiple" && !unavailable && !!tally;
+    const explained = V.outcomeRationale(d), multiple = v.status === "closed" && !v.outcome && v.mode === "multiple" && !unavailable && !!tally && !vote?.result?.incomplete;
     const counts = multiple ? V.resultCounts(v, tally).map(x => [x.label, x.count]) : [];
     const selected = V.outcomeLabel(v, v.outcome), breaker = vote?.decidedBy === "tiebreak" ? d.tiebreak?.actor || "" : "";
     memo(this, "outcome", this.outcomeEl, !!(selected || multiple), [selected, explained ? v.rationale : "", counts, breaker], box => {
@@ -617,11 +617,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.contextEl.hidden = !context && !this.editingContext && this.contextButton.hidden;
   }
 
-  shownVote(api, d) {
+  shownVote(api, d, now) {
     const p = this.pendingBallot;
-    if (!p || p.decisionId !== d?.id) return voteState(api, d);
-    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], { team: V.teamOf(api), now: Date.now(), heldBallots: V.heldBallotsFor(api) }); }
-    catch { return voteState(api, d); }
+    if (!p || p.decisionId !== d?.id) return voteState(api, d, now);
+    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], V.voteInputs(api, now)); }
+    catch { return voteState(api, d, now); }
   }
 
   renderTally(v, tally, unavailable, api) {
@@ -809,7 +809,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     P.must(reviews?.version === 1, "Update and enable Orbit Identity first.");
     await this.runMutation({ checkOwner: false, checkRevision: false }, async () => {
       await reviews.transition(review.path, to, { expected: review.state });
-      this.say("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
+      this.say("Now {state}.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
     });
   }
 
@@ -1074,7 +1074,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const changed = !!patch && Object.keys(patch).length > 0, stale = ed.revision !== this.decisionRevision, lines = [];
     this.editSaveButton.disabled = stale || (!!patch && !changed);
     if (changed) {
-      const eff = V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: V.teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) });
+      const eff = V.editEffects(api, d, patch);
       for (const reason of Object.keys(V.VOID_EFFECTS)) {
         const actors = eff.voided.filter(e => e.reason === reason).map(e => e.actor);
         if (actors.length) lines.push([t(V.VOID_EFFECTS[reason], { names: U.namesOf(api, actors) }), "warning"]);

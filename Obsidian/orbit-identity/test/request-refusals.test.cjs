@@ -1,0 +1,61 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { createPageHost, page } = require("./helpers/page-host.cjs");
+
+const path = "Notes/Plan.md";
+
+async function host(t) {
+  const h = createPageHost({ actor: "bob", files: { [path]: page({ Owner: "alice", Author: ["alice"] }) } });
+  t.after(() => { h.extension.dispose(); h.plugin.access.dispose(); });
+  h.load("orbit-collab-core/store-layout.js").setLayout(1);
+  const { migrateStoreLayout } = h.load("orbit-identity/src/store-ops.js");
+  h.plugin.migrateStore = args => migrateStoreLayout(h.plugin, args);
+  h.plugin.refresh = async () => {};
+  h.plugin.team = () => ({ tieBreaker: "carol" });
+  await h.plugin.access.ready();
+  return h;
+}
+
+test("the bridge distinguishes a refusal before a write from a write whose outcome is unknown", async t => {
+  const h = await host(t), wrong = [];
+  for (const [operation, args, expected] of [
+    ["document.owner", { path, to: "bob" }, "FORBIDDEN"],
+    ["document.normalizeAll", { dryRun: false }, "FORBIDDEN"],
+    ["maintenance.clean", { dryRun: false, shared: true }, "FORBIDDEN"],
+    ["store.migrate", { force: true }, "FORBIDDEN"],
+    ["history.compact", {}, "FORBIDDEN"],
+    ["document.author", { path: "Notes/Gone.md", member: "bob" }, "NOT_FOUND"],
+    ["document.authors", { path, set: "bob" }, "INVALID_ARGUMENT"],
+    ["document.reviewers", { path, set: ["absent"] }, "INVALID_ARGUMENT"],
+    ["document.normalizeAll", { limit: 0 }, "INVALID_ARGUMENT"],
+    ["document.normalizeAll", { final: "yes" }, "INVALID_ARGUMENT"],
+    ["maintenance.clean", { shared: "no" }, "INVALID_ARGUMENT"],
+    ["store.migrate", { force: "yes" }, "INVALID_ARGUMENT"],
+  ]) {
+    const code = await h.request(operation, args).then(() => "accepted", error => error.code);
+    if (code !== expected) wrong.push({ operation, expected, code });
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(h.writes, []);
+  h.app.vault.process = async () => { throw new Error("I/O failure"); };
+  await assert.rejects(h.request("document.author", { path, member: "bob" }), { code: "FAILED" });
+});
+
+test("an unavailable account, an ongoing operation and a waiting team return actionable errors", async t => {
+  const h = await host(t);
+  h.state.actor = null;
+  for (const operation of ["document.normalizeAll", "maintenance.clean", "store.migrate"]) {
+    await assert.rejects(h.request(operation), { code: "NOT_READY" }, operation);
+  }
+  h.state.actor = "carol";
+  h.extension.normalizing = h.plugin.cleaning = h.plugin.storeClaimed = true;
+  for (const operation of ["document.normalizeAll", "maintenance.clean", "store.migrate"]) {
+    await assert.rejects(h.request(operation, operation === "store.migrate" ? {} : { dryRun: false }), { code: "CONFLICT" }, operation);
+  }
+  h.plugin.storeClaimed = false;
+  h.plugin.storeReadiness = () => ({ waiting: ["bob"] });
+  await assert.rejects(h.request("store.migrate"), { code: "NOT_READY" });
+  assert.deepEqual(h.writes, []);
+});

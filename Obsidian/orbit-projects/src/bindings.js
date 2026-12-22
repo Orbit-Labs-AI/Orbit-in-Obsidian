@@ -2,6 +2,7 @@
 
 const { agentFolderOf, isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
+const memberError = text => require("../../orbit-core/runtime/error-text").memberError(text);
 
 const SCHEMA = 1;
 const FILE = "projects.json";
@@ -25,18 +26,18 @@ function validate(value) {
     throw new Error(t("The projects file needs schema 1 and a projects object."));
   }
   const ids = Object.keys(value.projects);
-  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
+  if (ids.length > MAX_PROJECTS) throw memberError(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
   const projects = {};
   const seen = new Set();
   for (const id of ids.sort()) {
     const v = value.projects[id];
-    if (!ID.test(id)) throw new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
-    if (!plain(v)) throw new Error(t("Project {id} must be an object.", { id }));
+    if (!ID.test(id)) throw memberError(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
+    if (!plain(v)) throw memberError(t("Project {id} must be an object.", { id }));
     const name = typeof v.name === "string" ? v.name.trim() : "";
-    if (!name || name.length > 60) throw new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
-    if (!safeFolder(v.folder)) throw new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
-    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw new Error(t("Project {id} needs a repository as owner/name.", { id }));
-    if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
+    if (!name || name.length > 60) throw memberError(t("Project {id} needs a name of 1 to 60 characters.", { id }));
+    if (!safeFolder(v.folder)) throw memberError(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
+    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw memberError(t("Project {id} needs a repository as owner/name.", { id }));
+    if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw memberError(t("Project {id} has an invalid repository folder for published pages.", { id }));
     const low = folderKey(v.folder);
     if (seen.has(low)) throw new Error(t("Two projects bind the same folder."));
     seen.add(low);
@@ -53,12 +54,12 @@ function serialize(value, check = true) {
 }
 
 function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
+  if (text === null || text === undefined) return { projects: {}, error: null };
   try {
     if (typeof text !== "string" || byteLen(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
+    return { projects: validate(JSON.parse(text)).projects, error: null };
   } catch (e) {
-    return { projects: {}, problem: e instanceof SyntaxError ? t("The projects file is not valid JSON.") : e.message };
+    return { projects: {}, error: e instanceof SyntaxError ? new Error(t("The projects file is not valid JSON.")) : e };
   }
 }
 

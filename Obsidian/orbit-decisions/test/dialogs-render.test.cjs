@@ -55,6 +55,35 @@ describe("decision dialog rendering", () => {
     modal.close();
   });
 
+  for (const refused of [false, true]) it(`a language change while an edit is being saved ${refused ? "keeps an edit that is then refused" : "does not bring back an edit that is then saved"}`, async t => {
+    const host = await dialogHost(), id = await host.decision(), modal = host.openDialog(id), child = modal.child;
+    const day = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    t.after(() => modal.close());
+    host.click(child.editButton);
+    host.type(child.titleInput, "Mine");
+    child.editing.deadline.value = day;
+    const gate = host.device.holdNextWrite();
+    host.click(child.editSaveButton);
+    await host.settle();
+    host.load("orbit-core/runtime/i18n.js").configureI18n({ language: "zh-CN" });
+    host.app.workspace.trigger("orbit-language:changed");
+    host.env.flushFrames();
+    if (refused) {
+      const laptop = host.another();
+      await laptop.journal.refresh();
+      await laptop.journal.mutate("decision", id, { title: "Theirs" });
+    }
+    gate.resolve();
+    await host.settle(20);
+    assert.equal(host.api.get("decision", id).values.title, refused ? "Theirs" : "Mine");
+    assert.equal(child.root.classList.contains("is-editing"), refused);
+    assert.equal(host.app.keymap.stack.length, refused ? 1 : 0);
+    if (refused) {
+      assert.deepEqual([child.titleInput.value, child.editing.deadline.value, child.editing.time.disabled], ["Mine", day, false]);
+      assert.ok(child.editSaveButton.disabled);
+    }
+  });
+
   it("an embedded edit waits through a missing provider, missing vote and diagnostics without writing as a different maintainer", async () => {
     const host = await dialogHost(), id = await host.decision();
     const identity = host.app.plugins.plugins["orbit-identity"], { api } = host;

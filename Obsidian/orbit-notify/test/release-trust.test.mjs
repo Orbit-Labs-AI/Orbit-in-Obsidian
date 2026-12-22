@@ -106,6 +106,16 @@ describe("an official Orbit release", () => {
     bob.disk.faults.assertUsed();
   });
 
+  it("is recognized on Windows, where Git writes the record with CRLF line ends", async t => {
+    const { team, bob, settle } = await vault(t);
+    const text = JSON.stringify(JSON.parse(release()), null, 2) + "\n";
+    team.commit("maint", { [RELEASE]: text });
+    bob.pull();
+    bob.disk.outside.write(RELEASE, text.replaceAll("\n", "\r\n"));
+    bob.app.vault.trigger("modify", { path: RELEASE, extension: "json" });
+    assert.deepEqual(await settle(), shown);
+  });
+
   it("that a maintainer corrects shows the new text at once", async t => {
     const { pull } = await vault(t);
     assert.deepEqual(await pull("maint", { [RELEASE]: release({ title: "Orbti 0.2.0" }) }), { ...shown, title: "Orbti 0.2.0" });

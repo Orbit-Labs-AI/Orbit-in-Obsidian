@@ -4,15 +4,15 @@ const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText, plainTitle, reviewPage, documentLifecycle } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath } = require("../../orbit-core/collab/personal-tasks");
+const { isPersonalTaskPath } = require("../../orbit-core/collab/task-note-format");
 const { boardKindOf } = require("../../orbit-core/collab/properties");
 const { sameText } = require("../../orbit-core/collab/activity");
-const { decisionState } = require("../../orbit-core/collab/decisions-tally");
+const { notificationVotes, voteInputs } = require("../../orbit-collab-core/notification-votes");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { openPlace } = require("../../orbit-core/collab/reveal");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, sentinel } = require("../../orbit-core/ui/windowed-list");
-const { BULLETIN, DAY, ERR, memberList, fileOf, ballotsByDecision, outcomeText, bulletinState, safely, BoundedMap } = require("./common");
+const { BULLETIN, DAY, ERR, memberList, fileOf, outcomeText, bulletinState, safely, BoundedMap } = require("./common");
 const feed = require("./team-feed");
 
 const loadState = () => require("../../orbit-core/ui/load-state");
@@ -52,9 +52,27 @@ class BulletinView extends ItemView {
   getViewType() { return BULLETIN; }
   getDisplayText() { return t("Team activity"); }
   getIcon() { return "megaphone"; }
+  getEphemeralState() {
+    return { ...super.getEphemeralState?.(), orbitBulletin: { range: this.range, query: this.search?.input.value ?? this.query } };
+  }
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitBulletin;
+    if (typeof saved?.query !== "string" || !RANGES.some(([id]) => id === saved.range)) return;
+    this.search?.set(saved.query);
+    this.query = saved.query.trim();
+    this.range = saved.range;
+    if (this.mode === "feed" && this.loads) {
+      if (this.range !== this.readRange) void this.read();
+      else this.render();
+    }
+  }
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
+    this.openedIn = this.contentEl.ownerDocument;
     this.contentEl.classList.add("orbit-notify-bulletin");
-    if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
+    const main = this.app.workspace.containerEl?.ownerDocument;
+    if ((!main || main === this.openedIn) && this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
       this.reopenTimer = window.setTimeout(() => {
         this.reopenTimer = null;
         const shared = sharedTab().sharedTabLeaf(this.app, BULLETIN), keepsBoard = Boolean(shared) && shared.view?.getViewType?.() !== BULLETIN;
@@ -107,7 +125,8 @@ class BulletinView extends ItemView {
     for (const m of [this.feedMemo, this.countsMemo, this.rowNodes]) m.clear();
     this.disposeFeedLoading();
     this.stopStats();
-    if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
+    if (this.plugin.unloading || !this.plugin.active || this.openedIn !== this.contentEl?.ownerDocument
+      || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
     try { await this.plugin.markVisit(this.shownHead, this.shownAt); }
     catch (e) { this.plugin.logger?.warn?.("notify.visit-failed", { error: e?.name || "Error" }); }
   }
@@ -830,7 +849,7 @@ class Bulletin {
   bulletinRecords(api, { since, until, exists, resolve, shown }) {
     const list = k => safely(() => api.list(k) || [], []);
     const comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = list("task");
-    const team = safely(() => api.team?.() || null), byDec = ballotsByDecision(ballots), roots = new Map(comments.map(r => [r.id, r]));
+    const votes = notificationVotes(ballots, { ...voteInputs(api), now: until }), roots = new Map(comments.map(r => [r.id, r]));
     const topicPath = id => {
       const loc = safely(() => api.comments?.location?.(id));
       if (loc?.status === "deleted") return "";
@@ -846,7 +865,7 @@ class Bulletin {
     };
     const events = feed.recordEvents({ comments, decisions, ballots, tasks }, {
       since, until, topicPath, reviewPath, review: p => safely(() => api.reviews?.get?.(p) || null),
-      ended: d => safely(() => { const st = decisionState(d, byDec.get(d.id) || [], { team, now: until }); return st?.phase === "ended" ? Date.parse(st.deadline || "") || 0 : 0; }, 0),
+      ended: d => safely(() => votes.ended(d), 0),
     });
     for (const ev of events) if (ev.topic && ev.topic.kind !== "document") ev.topic.title = safely(() => api.get(ev.topic.kind, ev.topic.id)?.values?.title || "", "");
     return events;

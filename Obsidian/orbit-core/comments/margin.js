@@ -371,6 +371,8 @@ class MarginRail {
       }
       this.schedule();
     }) : null;
+    this.listen(this.doc, "visibilitychange", () => { if (this.historyReady && !this.doc.hidden) this.schedule(); });
+    this.listen(header, "focusin", () => { if (this.historyReady) this.schedule(); });
     this.listen(scroller, "pointermove", e => this.pointerMoved(e), { passive: true });
     this.listen(scroller, "pointerleave", () => { this.pointer.inside = false; this.track(); }, { passive: true });
     this.listen(scroller, "pointerdown", () => this.clear("hot"), { capture: true, passive: true });
@@ -505,6 +507,7 @@ class MarginRail {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0;
     const unseen = count > 0 && (info.unseen ?? info.others.some(c => Date.parse(c.at) > (this.plugin.changesSince?.(path) ?? 0)));
     this.changeCount = count;
+    this.historyReady = Boolean(info);
     this.changesUnseen = unseen;
     const text = unseen ? t(wordingOf("history-unseen", this.plugin?.adapter || undefined)) : t("Edit history of this note");
     for (const btn of [this.changes, this.changesTool]) { btn.setAttribute("aria-label", text); btn.classList.toggle("has-unseen", unseen); }
@@ -544,6 +547,7 @@ class MarginRail {
       mark: this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null,
       drift: !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0,
       width: scroller.clientWidth, frame: Math.round(box.width / (sx || 1)),
+      historyPath: this.historyReady && scroller.clientHeight > 0 && !this.doc.hidden && this.doc.visibilityState !== "hidden" ? this.adapter.path() : "",
       contentRight: content ? toX(content.right) : 0, extentRight: extent ? toX(extent.right) : 0,
       bottom: extent ? toY(extent.bottom) : 0, readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")),
       header: (this.header.offsetHeight || 0) + inset, headerHeight: this.header.offsetHeight || 0,
@@ -624,6 +628,8 @@ class MarginRail {
     };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const d = this.draft; d.wantsFocus = false; this.defer(() => { if (this.draft === d) d.editor.focus(); }); }
     if (ending) this.endGlide();
+    const toolShown = !this.changesTool.hidden && (this.headerShown || this.header.contains(this.doc.activeElement));
+    if (m.historyPath && m.historyPath === this.path && this.el.isConnected && (!this.changes.hidden || toolShown)) this.plugin.markChangesSeen?.(this.path);
     this.plugin.railChanged?.();
     return false;
   }
@@ -735,6 +741,7 @@ class MarginRail {
     }
     this.handedOff = on;
     this.cls("is-handed-off", on);
+    if (on) this.draftToPopover();
     if (this.mode === "reserve") this.reserve(true, this.plugin.settings?.marginWidth || 280);
     if (!on && this.reopenAfterHandOff && this.foldable && this.shown) {
       this.reopenAfterHandOff = false;
@@ -855,7 +862,11 @@ class MarginRail {
   }
 
   get headerShown() { return this.el.classList.contains("is-header-shown"); }
-  setHeader(on) { if (!on) this.clear("bar"); this.el.classList.toggle("is-header-shown", Boolean(on)); }
+  setHeader(on) {
+    if (!on) this.clear("bar");
+    else if (this.historyReady && !this.headerShown) this.schedule();
+    this.el.classList.toggle("is-header-shown", Boolean(on));
+  }
   get barAvailable() { return this.shown && !this.handedOff && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
 
   updateHeader(n = this.near()) {
@@ -959,10 +970,15 @@ class MarginRail {
 
   draftToPopover() {
     const d = this.draft;
-    if (!d || this.shown || d.busy) return;
-    const cap = d.capture, anchor = this.adapter.scroller;
+    if (!d || (this.shown && !this.handedOff) || d.busy) return;
+    const cap = d.capture;
     this.finishDraft(d);
-    void this.plugin.run(async () => { this.plugin.popover.compose(cap, anchor); });
+    const opened = safe(() => {
+      if (this.plugin.popover.current?.capture) return false;
+      this.plugin.popover.compose(cap, this.adapter.scroller);
+      return true;
+    }, false);
+    if (!opened) this.plugin.commentUnsent(cap);
   }
 
   popover(id) {

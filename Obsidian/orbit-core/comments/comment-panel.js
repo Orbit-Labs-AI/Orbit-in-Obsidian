@@ -45,6 +45,18 @@ function moveNode(parent, el, before = null) {
   return el;
 }
 
+function placeInOrder(container, nodes, editing = container.ownerDocument?.activeElement) {
+  const kids = [...container.children];
+  if (kids.length === nodes.length && kids.every((c, i) => c === nodes[i])) return;
+  const wanted = new Set(nodes);
+  for (const c of kids) if (!wanted.has(c)) c.remove();
+  let before = container.firstChild;
+  for (const el of nodes) {
+    if (el !== before && !(editing && el.contains(editing))) moveNode(container, el, before);
+    before = el.nextSibling;
+  }
+}
+
 const reveal = el => { for (let n = el?.parentNode; n; n = n.parentNode) if (n.tagName === "DETAILS" && !n.open) n.open = true; };
 
 function node(parent, tag, cls, opts) {
@@ -339,7 +351,7 @@ function renderPassageChanges(parent, { before = "", after = "", ended = false }
 }
 
 module.exports = {
-  safe, noteName, listen, rectOf, moveNode, reveal, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
+  safe, noteName, listen, rectOf, moveNode, placeInOrder, reveal, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
   mountComposer, createSender, SEND_TIMEOUT_CODE,
   BUTTON_BAND_PX, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
   FOLDED_QUOTE_CHARS, FULL_QUOTE_CHARS, sameQuote, threadQuote, anchorQuote,

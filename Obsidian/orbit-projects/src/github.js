@@ -11,6 +11,8 @@ const HTML_TYPE = "application/vnd.github.html+json";
 const PAGE_SIZE = 100;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const RETRY_FIRST_MS = 15000;
+const RETRY_MAX_MS = 300000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const ERRORS = {
   auth: () => t("GitHub did not accept the token."),
@@ -32,6 +34,18 @@ class GitHubError extends Error {
     if (reset) this.reset = reset;
   }
 }
+
+function mergeRefusal(status, message) {
+  if (status === 409) return t("Head branch was modified. Review and try the merge again.");
+  if (/approving review|reviews? (?:is |are )?required|required approvals?/i.test(message)) return t("GitHub needs more approvals before it can merge this pull request.");
+  if (/required (?:status )?checks?\b/i.test(message)) return t("A required check has not passed, so GitHub did not merge the pull request.");
+  if (/\bconflicts?\b/i.test(message)) return t("Resolve the merge conflicts and try again.");
+  if (/(?:merge method|squash merges?|rebase merges?|merge commits?).*(?:not allowed|not enabled|disabled)/i.test(message)) return t("This repository does not allow the selected merge method.");
+  if (/not mergeable/i.test(message)) return t("GitHub cannot merge this pull request; check its status on GitHub.");
+  return "";
+}
+
+const retryDelay = failures => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
 
 function loopbackHttpAllowed(flag) {
   if (typeof flag === "boolean") return flag;
@@ -99,6 +113,11 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
     let settled = false;
     const onAbort = () => req.destroy(new Error("Request aborted"));
     const done = (err, res) => { if (!settled) { settled = true; signal?.removeEventListener?.("abort", onAbort); err ? reject(err) : resolve(res); } };
+    const lost = err => {
+      if (settled || !req.reusedSocket || signal?.aborted || agents[parsed.protocol] !== agent) return done(err);
+      for (const idle of Object.values(agent.freeSockets).flat()) idle.destroy();
+      return method === "GET" && err?.code ? done(null, send({ url, headers, signal })) : done(err);
+    };
     const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs, agent }, res => {
       const status = +res.statusCode || 0;
       const rh = lowerHeaders(res.headers);
@@ -119,7 +138,7 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
     });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     req.on("timeout", () => req.destroy(new Error("Request timed out")));
-    req.on("error", done);
+    req.on("error", lost);
     if (body !== undefined) req.write(body);
     req.end();
   });
@@ -197,7 +216,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
     let msg = "";
-    if ((st === 403 || st === 405 || st === 409 || st === 422) && txt) {
+    if ((st === 403 || st === 405) && txt) {
       try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
     }
     const ra = +h["retry-after"];
@@ -211,7 +230,10 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
       return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
     }
-    if (st === 405 || st === 409) return new GitHubError("invalid", st, 0, msg);
+    if (st === 405 || st === 409) {
+      const detail = /\/pulls\/\d+\/merge$/.test(tUrl) ? mergeRefusal(st, msg) : "";
+      return new GitHubError("invalid", st, 0, detail);
+    }
     return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
   };
 
@@ -318,6 +340,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
 
 module.exports = {
   DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, PAGE_SIZE, JSON_TYPE, HTML_TYPE,
-  GitHubError, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
+  GitHubError, retryDelay, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
   createTransport, createClient, parseCardUrl, cardKey, cardSummary,
 };

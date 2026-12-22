@@ -110,6 +110,10 @@ test("a reload or an unload of Notify marks no team activity as seen; the member
   assert.deepEqual(reload.marks, []); assert.equal(reload.plugin.unloading, true);
   delete reload.plugin.markVisit;
   await assert.rejects(reload.plugin.markVisit("abc"), /unloading/);
+  const moved = setup(); moved.view.openedIn = {}; moved.view.contentEl = { ownerDocument: {} };
+  await moved.view.onClose(); assert.deepEqual(moved.marks, []);
+  const detached = setup(); detached.view.openedIn = {};
+  await detached.view.onClose(); assert.deepEqual(detached.marks, []);
   const own = setup(); await own.view.onClose(); assert.deepEqual(own.marks, ["abc"]);
   const glance = setup(); glance.view.activeMs = 1000; await glance.view.onClose(); assert.deepEqual(glance.marks, []);
   const week = setup(); week.view.range = "week"; await week.view.onClose(); assert.deepEqual(week.marks, []);

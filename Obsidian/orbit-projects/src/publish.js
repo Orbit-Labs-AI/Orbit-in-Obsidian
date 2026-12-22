@@ -5,7 +5,9 @@ const { ORDER } = require("../../orbit-core/collab/property-order");
 const { isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { splitFrontmatter, parseYamlKeyLine } = require("../../orbit-core/markdown/frontmatter");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+const { parseParenTarget, unesc } = require("../../orbit-core/markdown/link-target");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { memberError, readableError } = require("../../orbit-core/runtime/error-text");
 const publications = () => require("./publications");
 
 const PROPERTY = "orbit_published";
@@ -22,7 +24,6 @@ const publishing = new Set();
 const openDialogs = new Map();
 
 const extTarget = s => SCHEME.test(s) && !VAULT_SCHEME.test(s);
-const unesc = s => String(s).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
 const baseName = s => { const p = String(s).split("#")[0].split("|")[0].split("/").pop().trim(); try { return decodeURIComponent(p); } catch { return p; } };
 const vaultTarget = v => typeof v === "string" && v.trim() !== "" && !v.trim().startsWith("#") && !extTarget(v.trim());
 const isEscaped = (s, i) => { let n = 0; while (i > 0 && s[--i] === "\\") n++; return (n & 1) === 1; };
@@ -64,58 +65,6 @@ function restoreCodeSpans(text, spans, marker) {
   if (!spans.length) return text;
   const esc = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.replace(new RegExp(`${esc}(\\d+)\uE001`, "g"), (m, idx) => spans[Number(idx)] ?? m);
-}
-
-function parseParenTarget(ch, at) {
-  if (ch[at] !== "(") return null;
-  let p = at + 1;
-  let rawDest = "";
-  let target = "";
-  let title = null;
-  const ws = () => { while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; if (ch[p] === "\n") { p++; while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; } };
-  ws();
-  if (ch[p] === "<") {
-    const s = p++;
-    while (p < ch.length && ch[p] !== ">") {
-      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
-      else if (ch[p] === "<" || ch[p] === "\n") return null;
-      else p++;
-    }
-    if (ch[p] !== ">") return null;
-    rawDest = ch.slice(s, ++p);
-    target = unesc(rawDest.slice(1, -1).trim());
-  } else {
-    const s = p;
-    let d = 0;
-    while (p < ch.length) {
-      const c = ch[p];
-      if (c === "\\" && p + 1 < ch.length) { p += 2; continue; }
-      if (c === "(") d++;
-      else if (c === ")") { if (!d) break; d--; }
-      else if (c <= " " || c === "\x7f") { if (" \t\r\n".includes(c)) break; return null; }
-      p++;
-    }
-    if (d) return null;
-    rawDest = ch.slice(s, p);
-    target = unesc(rawDest);
-  }
-  const bWs = p;
-  ws();
-  if (p < ch.length && ch[p] !== ")") {
-    const op = ch[p];
-    const cl = op === "(" ? ")" : op;
-    if (p === bWs || !`"'(`.includes(op)) return null;
-    const ts = ++p;
-    while (p < ch.length && ch[p] !== cl) {
-      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
-      else if (op === "(" && ch[p] === "(") return null;
-      else p++;
-    }
-    if (ch[p] !== cl) return null;
-    title = unesc(ch.slice(ts, p++));
-    ws();
-  }
-  return ch[p] === ")" ? { rawDest, target, title, end: p + 1 } : null;
 }
 
 function splitPage(body, report) {
@@ -373,9 +322,13 @@ async function reviewKey(plugin, page) {
   return JSON.stringify([verdict.state, verdict.decisionId, verdict.round]);
 }
 
-function checkContext(plugin, file, plan) {
+function assertPublishable(plugin, file) {
   const reason = refusal(plugin, file);
-  if (reason) throw new Error(reason);
+  if (reason) throw memberError(reason);
+}
+
+function checkContext(plugin, file, plan) {
+  assertPublishable(plugin, file);
   const p = plugin.projectOf(file.path);
   if (plugin.active === false || file.path !== plan.page || p.repo !== plan.repo || p.id !== plan.project
     || p.folder !== plan.folder || p.docs !== plan.docs || plugin.sessionKey?.() !== plan.session
@@ -461,8 +414,7 @@ async function resumePublication(client, { saved, choice, repo, path, login, tex
 }
 
 async function publishPage(plugin, file, { target, pull = null, onStep = null, plan: confirmed = null, confirmReplace = null, confirmRestart = null }) {
-  const prob = refusal(plugin, file);
-  if (prob) throw new Error(prob);
+  assertPublishable(plugin, file);
   const path = targetPath(target);
   if (!path) throw new Error(t("Choose a repository path that ends in .md."));
   const page = file.path;
@@ -487,7 +439,7 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
     let saved = receipt.read();
     let branch = saved?.branch || choice?.branch || "";
     let step = t("the branch");
-    const inspect = () => new Error(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
+    const inspect = () => memberError(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
     try {
       let existing;
       if (saved) {
@@ -584,7 +536,11 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
       receipt.save(null);
       return { repo, path, branch, pr: saved.number, url: saved.url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
     } catch (e) {
-      throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: e?.message || String(e) }));
+      const reason = readableError(e);
+      const message = reason
+        ? t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason })
+        : t("Publishing stopped at {step} on branch {branch}. Your note is safe. Check Orbit diagnostics for details.", { step, branch: branch || "—" });
+      throw memberError(message, reason ? e?.cause : e);
     }
   } finally {
     publishing.delete(page);

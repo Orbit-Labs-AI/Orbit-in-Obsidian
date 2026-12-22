@@ -4,6 +4,30 @@ import { click, createViewEnv, shownRows } from "./helpers/view-env.mjs";
 import { issue, pullRequest } from "./helpers/fake-github.mjs";
 import { answer, item, projectModules, projectSession, repo, turn } from "./helpers/project-session.mjs";
 
+test("focus and reconnection defer list and branch checks until the Project tab is visible", async t => {
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  t.after(() => h.close());
+  h.plugin.openViews = () => [h.view];
+  const later = Date.now() + 120_000;
+  t.mock.method(Date, "now", () => later);
+  h.fake.reset();
+  h.env.setHidden(true);
+  const panel = h.view.panels.get("issues"), status = panel.status.bind(panel);
+  panel.status = () => ({ ...status(), fetchedAt: 0 });
+  h.plugin.onWindowFocus();
+  await h.settle();
+  h.plugin.onOnline(true);
+  h.plugin.onOnline(true);
+  await h.settle();
+  const requests = path => h.fake.log.filter(r => r.path === path).length;
+  assert.equal(requests("/repos/o/r/issues"), 0);
+  assert.equal(requests("/repos/o/r"), 0);
+  h.env.setHidden(false);
+  await h.settle();
+  assert.equal(requests("/repos/o/r/issues"), 1);
+  assert.equal(requests("/repos/o/r"), 1);
+});
+
 test("an explicit unlock restores replies while a partial refresh keeps the conversation locked", async t => {
   const row = { ...issue(repo, 1), locked: true, active_lock_reason: "resolved" };
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [row] } } });
@@ -401,4 +425,25 @@ test("cached review authors survive an older snapshot and a review that arrives 
   const restored = (await next.ready(repo)).entities.get(1);
   assert.equal(h.load("view-parts").involves(restored, "alice"), true);
   assert.equal(restored.review.decision, "approved");
+});
+
+test("a tab hidden during a reconnection refreshes a recent list when it is shown, even after the window got focus", async t => {
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  t.after(() => h.close());
+  h.plugin.openViews = () => [h.view];
+  h.fake.reset();
+  h.env.setHidden(true);
+  h.plugin.onOnline(true);
+  h.plugin.onWindowFocus();
+  await h.settle();
+  const lists = () => h.fake.log.filter(r => r.path === "/repos/o/r/issues").length;
+  assert.equal(lists(), 0);
+  h.env.setHidden(false);
+  await h.settle();
+  assert.equal(lists(), 1);
+  h.env.setHidden(true);
+  await h.settle();
+  h.env.setHidden(false);
+  await h.settle();
+  assert.equal(lists(), 1, "showing the tab again asks nothing");
 });

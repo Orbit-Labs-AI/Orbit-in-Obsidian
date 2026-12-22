@@ -90,6 +90,7 @@ class Component {
   addChild(child) { this.children.add(child); if (this.loaded) child.load(); return child; }
   removeChild(child) { child.unload(); this.children.delete(child); }
   register(callback) { this.cleanups.push(callback); }
+  registerEvent(ref) { this.register(() => ref.off()); }
   registerDomEvent() {}
   unload() { for (const child of this.children) child.unload(); for (const cleanup of this.cleanups.splice(0)) cleanup(); this.children.clear(); this.loaded = false; }
 }
@@ -98,7 +99,7 @@ const host = {
   Component,
   Plugin: class extends Component {
     registerView(type, create) { this.createView = create; }
-    registerEvent(ref) { this.register(() => this.app.workspace.offref(ref)); } addRibbonIcon() {} addCommand() {}
+    addRibbonIcon() {} addCommand() {}
     registerObsidianProtocolHandler(name, callback) { this.protocol = callback; }
   },
   ItemView: class extends Component {},
@@ -166,7 +167,7 @@ async function fixture({ tasks = [task("**Plan** $x^2$")], decisions = [], comme
     topics: filters => discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
       location: id => api.comments?.location?.(id) || { status: "detached" }, archived: (kind, id) => Boolean(api.comments?.archived?.(kind, id)) }, filters) };
   const app = { document: documentFixture(), plugins: { plugins: { "orbit-identity": { api, settings: { language } }, "orbit-comments": { api: commentsApi } } }, vault: { getName: () => "Test vault" }, workspace: {
-    on(name, callback) { const ref = { name, callback }; if (!events.has(name)) events.set(name, new Set()); events.get(name).add(ref); return ref; },
+    on(name, callback) { const ref = { name, callback, off: () => this.offref(ref) }; if (!events.has(name)) events.set(name, new Set()); events.get(name).add(ref); return ref; },
     offref(ref) { events.get(ref.name)?.delete(ref); },
     trigger(name) { for (const ref of [...(events.get(name) || [])]) ref.callback(); },
     getLeavesOfType: () => [], revealLeaf: async () => {}, detachLeavesOfType() {},
@@ -426,12 +427,17 @@ test("personal links validate exact vault and canonical member and always select
   f.plugin.protocol({ vault: "Test vault", member: "bob", panel: "tasks" }); await tick(); assert.equal(f.view.mode, "tasks"); assert.equal(f.view.state.filters.assignee, "bob"); f.cleanup();
 });
 
-test("document property controls call the optional guarded API with the full source hash", async () => {
+test("document property controls call the optional guarded API with the full source hash", async t => {
   const item = task("Mention"); item.nativeKind = "mention"; item.source = { path: "Notes/Source.md", documentHash: "e".repeat(64), text: "@alice mention" };
   const f = await fixture({ tasks: [item] }); f.view.mode = "mentions"; f.view.renderData();
+  t.after(f.cleanup);
+  const listeners = () => f.events.get("orbit-documents:changed")?.size || 0, before = listeners();
   icon(f.view.board, "sliders-horizontal").emit("click");
+  assert.equal(listeners(), before + 1);
   const control = f.app.document.body.querySelectorAll(".orbit-ui-popover")[0].querySelectorAll("select")[0]; control.value = "urgent"; control.emit("change"); await tick();
-  assert.deepEqual(f.writes[0], { path: "Notes/Source.md", patch: { priority: "urgent" }, hash: "e".repeat(64) }); f.cleanup();
+  assert.deepEqual(f.writes[0], { path: "Notes/Source.md", patch: { priority: "urgent" }, hash: "e".repeat(64) });
+  boardSandbox.require(path.join(__dirname, "../../orbit-core/ui/floating.js")).closeOverlays(f.plugin);
+  assert.equal(listeners(), before);
 });
 
 test("default Chinese and English option translate Board/discussion templates, not source Markdown", async () => {
@@ -468,7 +474,6 @@ test("Posts includes document and orphan topics, source/comment navigation, and 
 
 const Comments = loadLocal(path.join(__dirname, "../../orbit-comments/src/plugin.js"), {
   ...host, MarkdownRenderChild: class extends Component { constructor(container) { super(); this.containerEl = container; } },
-  ItemView: class extends Component { registerEvent(ref) { this.register(() => this.app.workspace.offref(ref)); } },
 }, { overrides: require("./comment-dom.cjs").cm });
 
 test("shared document discussion uses explicit topic/parent/source revisions and keeps a failed draft", async () => {
@@ -506,11 +511,14 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   f.api.comments = { version: 1, documents: () => allowed ? [{ path: markdownView.file.path }] : [], query: () => [{ kind: "document", resolved: false }] };
   f.app.workspace.getLeavesOfType = type => type === "markdown" ? [{ view: markdownView }] : [];
   f.app.workspace.getActiveViewOfType = () => markdownView; f.app.workspace.onLayoutReady = callback => callback();
-  const plugin = new Comments(); plugin.app = f.app; plugin.load(); const commands = [];
+  const plugin = new Comments(); plugin.app = f.app; plugin.manifest = require("../../orbit-comments/manifest.json");
+  plugin.load(); const commands = [];
   plugin.registerEditorExtension = extension => { plugin.editorExtension = extension; };
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
-  require("../../orbit-core/runtime/startup").startupScheduler(f.app).signal("identity:journal");
-  await plugin.onload(); await new Promise(resolve => setTimeout(resolve, 5));
+  const startup = require("../../orbit-core/runtime/startup").startupScheduler(f.app);
+  startup.signal("identity:journal");
+  await plugin.onload();
+  await startup.schedule(() => {}, { priority: "visible" });
   assert.deepEqual(commands.map(command => command.id), ["comment-document", "comment-selection", "show-sidebar", "comment-structure", "toggle-margin"]);
   assert.equal(plugin.api.version, 1); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
   assert.ok(plugin.editorExtension); assert.deepEqual(commands[1].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);
