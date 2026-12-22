@@ -207,6 +207,7 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
   let v = null;
   try { v = api.access.can(action, path, { ...(resolved !== undefined ? { actor: resolved } : {}), ...(to ? { to } : {}), ...(doc ? { doc } : {}) }); }
   catch { return { text: t("Access rules are still loading. Wait a moment and try again."), verdict: { ok: false, reason: "loading", enforced: true }, owners: [] }; }
+  if (v?.reason === "folder" && v.pendingBoardPage) return null;
   if (!v || v.ok || (v.enforced === false && !["loading", "protected", "manage", "unknown"].includes(v.reason))) return null;
   let text = "";
   if (typeof api.access.refusalText === "function") try { text = api.access.refusalText(v, action, path); } catch {}
@@ -223,7 +224,6 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
 }
 
 async function assertNoteAccess(app, api, path, opts = {}) {
-  if (typeof api?.access?.can !== "function" || !path) return null;
   let ref = noteAccessRefusal(app, api, path, opts);
   if (ref?.verdict?.reason === "loading" && typeof api.access.ready === "function") {
     try { await api.access.ready(); } catch {}
@@ -430,11 +430,15 @@ function compareTasks(sortBy, updatedAt, direction) {
 function between(before, after) {
   const lo = before ? rank(before) : null, hi = after ? rank(after) : null;
   const val = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : lo / 2 + hi / 2;
-  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("There is no space between these positions. Refresh the list and try again.");
   return val;
 }
 const nextRank = tasks => between({ values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.max(m, rank(r)), 0) } }, null);
-const firstRank = tasks => between(null, { values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0) } });
+function firstRank(tasks, id = "") {
+  const lowest = tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0);
+  const offset = (parseInt(id.slice(0, 6), 16) || 0) / 0x40000;
+  return between(null, { values: { rank: lowest } }) - offset;
+}
 
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
@@ -455,6 +459,13 @@ function renderConflicts(parent, record, snapshot) {
       }
     });
   }
+}
+
+function canShowStatus(view) {
+  const el = view?.contentEl;
+  return Boolean(view?.statusLine?.isConnected && el?.isConnected
+    && require("../../orbit-core/runtime/visibility").leafVisible(view)
+    && (typeof el.isShown === "function" ? el.isShown() : el.offsetParent !== null));
 }
 
 function errorText(error) {
@@ -546,7 +557,7 @@ module.exports = {
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
   documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
-  renderConflicts, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
+  renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
   kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,

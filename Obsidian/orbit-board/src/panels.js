@@ -343,10 +343,14 @@ const mentionsPanel = {
         icon: "file-text", iconKey: "file-text", folder: folderOf(path), count: records.length, rowKey, rowSig, renderRow,
         actions: records[0].source && !records[0].source.managed && canUpdateDoc ? [{
           icon: "sliders-horizontal", label: t("Source document properties"),
-          onClick: e => kit.popover(e.currentTarget || e.target, p => {
-            p.classList.add("orbit-board-doc-popover");
-            this.plugin.documentControls(p, records[0], { compact: true });
-          }, { width: 300 }),
+          onClick: e => {
+            const owner = new Component();
+            owner.load();
+            return kit.popover(e.currentTarget || e.target, p => {
+              p.classList.add("orbit-board-doc-popover");
+              this.plugin.documentControls(p, records[0], { compact: true, owner });
+            }, { width: 300, owner: this.plugin, onClose: () => owner.unload() });
+          },
         }] : [],
       }));
     }
@@ -985,7 +989,7 @@ const postsPanel = {
     if (place.lost) kindIcon(marks, "triangle-alert", t("Passage not found"), "orange");
     if (resolvedOf(topic)) kindIcon(marks, "circle-check", t("Resolved"), "green");
     const thread = this.discussion(row, record, kind, "posts", marks, {
-      className: "orbit-board-discussion-slot orbit-board-post-body", drafts: (this.plugin.postDrafts ||= new Map()),
+      className: "orbit-board-discussion-slot orbit-board-post-body", drafts: this.plugin.postDrafts,
       collapsed: true, peek: 2, foldStyle: "link",
     });
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
@@ -1054,7 +1058,7 @@ function heldBallotsFor(app) {
   let held = null;
   try { const api = pluginApi(app, "orbit-identity"); held = typeof api?.held === "function" ? api.held() : null; } catch {}
   const recs = Array.isArray(held?.records) ? held.records : [];
-  return { of: recs.length ? id => heldBallotsOf(held, id) : null, key: recs.map(e => String(e?.key || "")).sort().join("|") };
+  return { of: recs.length ? heldBallotsOf.bind(null, held) : null, key: recs.map(e => String(e?.key || "")).sort().join("|") };
 }
 
 function decisionState(rec, ballots = [], { team = null, now = Date.now(), name = l => `@${l}`, heldBallots = null } = {}) {
@@ -1074,7 +1078,7 @@ function decisionState(rec, ballots = [], { team = null, now = Date.now(), name 
       ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: shortDateTime(vote.deadline) }), tone: "orange" }
     : null;
   if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
-  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note };
+  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note, heldBallots };
   return { key: "closed", label: "Closed", tone: "green", vote, note };
 }
 
@@ -1097,7 +1101,7 @@ function decisionWaits(rec, actor, state, { team = null, members = [], ballots =
   if (!actor || !state || state.key === "conflict") return false;
   const cands = ballotsByDecision ? (ballotsByDecision.get(rec.id) || []) : ballots;
   return decisionWaitsFor(rec, state.vote, actor, {
-    team, memberIds: members.map(m => m?.id).filter(Boolean),
+    team, heldBallots: state.heldBallots, memberIds: members.map(m => m?.id).filter(Boolean),
     ballot: cands.find(i => ballotBelongs(i, rec.id, actor)) || null,
   });
 }
@@ -1932,6 +1936,7 @@ class NoticeModal extends BoardModal {
     form.addEventListener("submit", e => { e.preventDefault(); this.primary?.click(); });
     let known = [];
     try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch {}
+    this.draftActor = snap.actor;
     this.addressing = renderNoticeAddressing(form, { actor: snap.actor, members: snap.members || [], agents: known, onChange: () => this.check() });
     this.title = kitField(form, "Title (optional)", w => input(w, "text", ""), { field: "title" });
     this.title.maxLength = model.NOTICE_TITLE_MAX;
@@ -1942,7 +1947,7 @@ class NoticeModal extends BoardModal {
     this.body.addEventListener("input", () => this.check());
     this.status = this.statusLine();
     const { start, end } = this.footer();
-    kitButton(start, "Cancel", () => this.close(), { mods: ["quiet"] });
+    kitButton(start, "Cancel", () => this.discard(), { mods: ["quiet"] });
     this.primary = kitButton(end, "Send", () => { void this.send(); }, { icon: "send", mods: ["primary"] });
     this.primary.dataset.action = "send";
     this.check();
@@ -1957,12 +1962,33 @@ class NoticeModal extends BoardModal {
     this.setStatus(this.status, this.addressing.problem(), "info");
     return ready;
   }
+  reopenDraft() {
+    const { plugin } = this, title = this.title.value, body = this.body.value;
+    if (!title && !body) return null;
+    const recipients = this.recipients(), senders = this.addressing.senders();
+    return () => {
+      const api = notifyApi(plugin.app);
+      if (!api) throw new Error(NOTIFY_MISSING);
+      const modal = new NoticeModal(plugin, api);
+      modal.open();
+      modal.title.value = title;
+      modal.body.value = body;
+      for (const [key, selected] of Object.entries({ recipients, senders })) {
+        for (const [id, box] of modal.addressing.boxes[key]) box.checked = selected.includes(id);
+      }
+      modal.check();
+    };
+  }
   async send() {
     if (!this.check()) return;
     await this.attempt("Send", async () => {
       const senders = this.addressing.senders();
-      await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
-      this.close();
+      this.saving = true;
+      try {
+        await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
+        this.saved = true;
+        this.close();
+      } finally { this.finishSave(); }
     }, this.primary);
   }
   showError(msg) { this.setStatus(this.status, msg, "error"); }

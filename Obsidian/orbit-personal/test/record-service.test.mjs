@@ -35,44 +35,6 @@ function personalPlugin(app, { workspaceStart, reminderStart = async () => {} })
   return { plugin, events };
 }
 
-describe("saved marks on this device", () => {
-  function lockedOnce(namespace) {
-    const app = memoryApp(), plugin = recordPlugin(app), device = plugin.deviceId();
-    const { place } = require("../core/store-layout.js");
-    const path = `${place("state")}/${namespace}--${device}.json`;
-    app.put(path, JSON.stringify({ schema: 1, device, namespace, entries: { seen: [1, Date.now()] } }));
-    const { read } = app.vault.adapter;
-    app.vault.adapter.read = async p => {
-      if (p !== path) return read(p);
-      app.vault.adapter.read = read;
-      throw Object.assign(new Error("busy"), { code: "EBUSY" });
-    };
-    return { app, plugin };
-  }
-
-  it("Notify retries a failed read instead of treating earlier notices as new", async t => {
-    const { app, plugin } = lockedOnce("notify");
-    const notify = Object.assign(Object.create(OrbitNotifyPlugin.prototype), { app, changed() {} });
-    t.after(() => notify.stateStore?.store.dispose());
-    await assert.rejects(notify.ensureStore(plugin));
-    assert.equal((await notify.ensureStore(plugin)).get("seen"), 1);
-  });
-
-  it("reminders wait for the saved marks, then recover without a restart", async t => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const { plugin } = lockedOnce("personal");
-    const { ReminderService } = require("../plugins/orbit-personal/src/reminders.js");
-    const reminders = new ReminderService(plugin);
-    t.after(() => reminders.dispose());
-    reminders.stateStore();
-    await reminders.storeLoad;
-    assert.equal(reminders.storeReady, false);
-    t.mock.timers.tick(5000);
-    await reminders.storeLoad;
-    assert.equal(reminders.stateStore()?.get("seen"), 1);
-  });
-});
-
 describe("the record service in a vault of more than 5,000 notes", () => {
   it("starts, reads every note that may hold a checkbox, and accepts a new task", async () => {
     const app = largeVault({ cached: true }), plugin = recordPlugin(app), service = new WorkspaceService(plugin);

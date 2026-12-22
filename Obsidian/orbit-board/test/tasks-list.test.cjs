@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { syntheticTasks, settle, tasksFixture, drainFrames, countCalls, turns } = require("./helpers/tasks-fixture.cjs");
 
+const { realServiceFixture } = require("./helpers/real-service.cjs");
+
 const FIRST_PAINT_ROWS = 24;
 const TASK_LIST_CACHE_LIMIT = 3;
 
@@ -346,4 +348,46 @@ test("A refused edit stays visible: the cell's control says why it is refused", 
   const status = rowOf(f, "t1").querySelectorAll("button").find(node => node.dataset.focusKey === "t1-status");
   assert.equal(status.getAttribute("aria-disabled"), "true");
   assert.match(status.getAttribute("aria-label"), /Bob|bob/);
+});
+
+test("A shared card handed to another assignee leaves only its source lane, even when nested on drop", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const task = await f.createTask({ title: "Shared", assignees: ["alice", "bob", "carol"] });
+  f.view.setOpt("groupBy", "assignee", "tasks");
+  f.view.layout = "board";
+  f.view.renderData(true);
+  const sort = f.view.sortFor("tasks");
+  const card = laneOf(f, "alice").querySelector(".orbit-board-card");
+  const dt = transfer();
+  card.emit("dragstart", { dataTransfer: dt, target: card });
+  laneOf(f, "bob").emit("drop", { dataTransfer: dt, clientX: 900, clientY: 900 });
+  await f.settle();
+  assert.deepEqual([...f.stored(task.id).assignees], ["bob", "carol"]);
+  assert.equal(f.view.sortFor("tasks"), sort);
+  const parent = await f.createTask({ title: "Parent", assignees: ["bob"] });
+  await f.view.nestTask(task.id, parent.id, f.stored(task.id).heads, "bob", "carol");
+  assert.deepEqual([...f.stored(task.id).assignees], ["bob"]);
+  assert.equal(f.stored(task.id).values.parentId, parent.id);
+});
+
+test("Fixed Related to me groups explain why Alt+Down is unavailable without starting a drag or changing sort", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const tasks = [await f.createTask({ title: "First", assignees: ["alice"] }), await f.createTask({ title: "Second", assignees: ["alice"] })];
+  const counts = { actor: "alice", todo: { tasks: 2 }, activity: {}, keys: { tasks: tasks.map(r => "task:" + r.id) } };
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => counts } };
+  f.view.selectTab("tasks", "@me");
+  f.view.renderData(true);
+  const row = rows(f)[0], sort = f.view.sortFor("tasks");
+  row.emit("keydown", { key: "ArrowDown", altKey: true, target: row });
+  await f.settle();
+  assert.equal(f.view.sortFor("tasks"), sort);
+  assert.match(f.view.statusText.textContent, /fixed groups/);
+  assert.equal(row.draggable, false);
+  row.emit("dragstart", { dataTransfer: transfer(), target: row });
+  assert.ok(!f.plugin.dragged);
+  f.view.layout = "table";
+  f.view.renderData(true);
+  assert.ok(rows(f)[0].draggable);
 });

@@ -455,3 +455,26 @@ describe("the vote's limits (blocks.js)", () => {
     }
   });
 });
+
+it("Decision discussion replies and retries survive an update on the same device for the same account only", () => {
+  const { app, api, plugin } = createWorld(), store = new Map(), topic = "decision:" + ID;
+  app.loadLocalStorage = key => store.get(key) ?? null;
+  app.saveLocalStorage = (key, value) => store.set(key, value);
+  plugin.onload();
+  const post = { token: "abc", text: "Offline", state: "pending" };
+  plugin.commentDrafts.set(topic, { text: "Typed", pendingPosts: [post] });
+  assert.equal(plugin.hasUnsavedWork(), true);
+  post.state = "failed";
+  assert.equal(plugin.hasUnsavedWork(), false);
+  plugin.onunload();
+  const next = new plugin.constructor(app);
+  next.onload();
+  api.getActor = () => "bob";
+  assert.ok(!next.commentDrafts.has(topic));
+  api.getActor = () => "alice";
+  const restored = next.commentDrafts.get(topic);
+  assert.equal(restored?.text, "Typed");
+  assert.equal(restored.pendingPosts[0].text, "Offline");
+  assert.ok([...store.keys()].every(k => !k.startsWith("orbit-comments-")));
+  next.onunload();
+});

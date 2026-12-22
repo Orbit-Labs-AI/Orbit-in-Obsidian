@@ -146,6 +146,16 @@ describe("orbit-core safe Markdown escaping rules", () => {
     assert.equal(escapeHtmlOutsideCode(reference), reference.replace("![outside][real]", "outside"));
   });
 
+  it("a fence drawn in a formula or in a deeper quote neither opens nor closes a code block", () => {
+    const image = "![outside](https://example.org/outside.png)";
+    for (const prefix of ["", "> "]) {
+      const formula = ["$$", "~~~", "$$"].map(line => prefix + line).join("\n");
+      assert.equal(escapeHtmlOutsideCode(formula + "\n\n" + image), formula + "\n\noutside");
+    }
+    const example = "> ~~~\n> > ~~~\n> " + image + "\n> ~~~\n";
+    assert.equal(escapeHtmlOutsideCode(example + "> " + image), example + "> outside");
+  });
+
   it("an over-indented marker in an example cannot expose the image after the real closer", () => {
     for (const prefix of ["", "> ", "> > "]) {
       const example = ["~~~", "    ~~~", "<i>sample</i>", "~~~"].map(line => prefix + line).join("\n");

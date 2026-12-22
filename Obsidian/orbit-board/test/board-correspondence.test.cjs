@@ -234,7 +234,11 @@ test("a decision with a ballot this device cannot read says that its result wait
   assert.match(waiting.note?.text || "", /cannot be read|无法读取/);
   assert.ok(waiting.vote?.tally?.held > 0 || waiting.vote?.result?.incomplete === true, "the tally knows a ballot is held");
   f.identityApi.held = () => held;
-  assert.equal(f.decisionsModule.heldBallotsFor(f.app).of("d1"), 1);
+  const heldBallots = f.decisionsModule.heldBallotsFor(f.app).of;
+  assert.equal(heldBallots("d1"), 1);
+  const state = f.decisionsModule.decisionState(decision, ballots, { heldBallots });
+  assert.equal(f.decisionsModule.decisionWaits(decision, "bob", state, { ballots }), false);
+  assert.equal(f.decisionsModule.decisionWaits(decision, "carol", state, { ballots }), true);
   f.view.selectTab("tasks", "");
   f.flushRaf();
   f.bumpRevision(() => {});
