@@ -10,7 +10,7 @@ const props = require("./properties");
 let _gitHist = null;
 const gitHist = () => (_gitHist ||= require("./git-history"));
 const { t } = require("../orbit-core/runtime/i18n");
-const { isReviewDecision } = require("../orbit-core/collab/core-constants");
+const { ACCOUNT_CHANGED, isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
   PENDING_CALLOUT, reviewAttachment, staleBanner, unboundReview, canRequestReview, waitsFor, canStepReview, bannerLine, planReview, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
@@ -225,8 +225,15 @@ class ReviewService {
     const canRequest = !hardBlocked && canRequestReview(info, actor, { requester, canEditPage });
     return { hardBlocked, loading, owners, canEditPage, canReview, canRevise, canRequest };
   }
+  signedIn(actor) {
+    const now = this.plugin.getActor();
+    if (!now) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    if (actor && actor !== now) throw new Error(t(ACCOUNT_CHANGED));
+    return now;
+  }
   assertRequest(info, fm, actor) {
-    if (this.disposed || actor !== this.plugin.getActor()) throw notReady();
+    if (this.disposed) throw notReady();
+    this.signedIn(actor);
     const rights = this.rights(info.path, fm, info, actor, info.requester);
     if (rights.loading) throw notReady();
     if (rights.canRequest) return;
@@ -316,7 +323,8 @@ class ReviewService {
     const { page, isSure } = this.placeOf(decision, p);
     return page === p || (isSure ? false : null);
   }
-  transition(p, to, { expected, request = false } = {}) { return this.enqueue(p, () => this.step(p, to, expected, request)); }
+  transition(p, to, { expected } = {}) { return this.move(this.plugin.getActor(), p, to, { expected }); }
+  move(actor, p, to, options) { return this.enqueue(p, () => this.step(actor, p, to, options)); }
   enqueue(p, work) {
     const prev = this.queues.get(p) || Promise.resolve(), run = prev.catch(() => {}).then(work);
     this.queues.set(p, run);
@@ -325,19 +333,17 @@ class ReviewService {
     return run;
   }
   async request(p) {
-    const info = await this.ensureDecision(p, { propose: true });
-    return info.state === "approved" ? this.transition(p, "pending", { expected: "approved", request: true }) : info;
+    const actor = this.plugin.getActor(), info = await this.attach(actor, p, { propose: true });
+    return info.state === "approved" ? this.move(actor, p, "pending", { expected: "approved", request: true }) : info;
   }
   refusedProperties(file, raw, patch = null) {
     const preview = planReview(raw, file.path, { patch });
     if (preview.refused) throw propsRefusal(file.path, preview.refused);
   }
 
-  async step(p, to, expected, request = false) {
+  async step(pressedBy, p, to, { expected, request = false } = {}) {
     await this.ready();
-    const actor = this.plugin.getActor();
-    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    const file = this.file(p);
+    const actor = this.signedIn(pressedBy), file = this.file(p);
     let { raw, parsed } = await this.readFresh(file);
     await this.settleEditors(file, raw);
     const info = this.describe(file, parsed.frontmatter);
@@ -348,13 +354,14 @@ class ReviewService {
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
     const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
-    const { id: decisionId } = await this.decisionFor(info, { propose: Boolean(request), vote: Boolean(CHOICES[to]) });
+    const { id: decisionId } = await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) });
     if (CHOICES[to] && this.callouts.get(p)?.decisionId !== decisionId) {
       const restart = Boolean(!info.decisionId && this.callouts.get(p)?.decisionId);
-      raw = await this.rewrite(file, fm => reviewAttachment(fm, "pending", decisionId, restart), raw);
+      raw = await this.rewrite(file, fm => { this.signedIn(actor); return reviewAttachment(fm, "pending", decisionId, restart); }, raw);
     }
     await this.verdict(decisionId, to, actor);
     const buildChange = fm => {
+      this.signedIn(actor);
       const cur = this.describe(file, fm), leg = legacyReview(fm);
       if (cur && !MOVES[cur.state].includes(to) && cur.state !== to) throw new Error(t("This review changed. Review the page again before choosing."));
       return { banner: bannerLine(to, reviewersOf(fm), actor, decisionId, { legacy: leg }), patch: leg ? legacyPatch(to, (cur || info).round, decisionId) : null };
@@ -439,12 +446,11 @@ class ReviewService {
     return written;
   }
 
-  ensureDecision(p, { propose = false } = {}) {
+  ensureDecision(p, options) { return this.attach(this.plugin.getActor(), p, options); }
+  attach(askedBy, p, { propose = false } = {}) {
     return this.enqueue(p, async () => {
       await this.ready();
-      const actor = this.plugin.getActor();
-      if (propose && !actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-      const file = this.file(p), { raw, parsed } = await this.readFresh(file);
+      const actor = propose ? this.signedIn(askedBy) : askedBy || this.plugin.getActor(), file = this.file(p), { raw, parsed } = await this.readFresh(file);
       const existingInfo = this.describe(file, parsed.frontmatter);
       const info = existingInfo || (isReviewCandidate(parsed.frontmatter) ? this.describe(file, parsed.frontmatter, null, PENDING_CALLOUT) : null);
       if (!info) throw new Error(t("This page is not under review."));
@@ -457,7 +463,7 @@ class ReviewService {
         if (this.file(p) !== file || await this.app.vault.read(file) !== raw) throw new Error(t("This review changed. Review the page again before choosing."));
         this.assertRequest(info, parsed.frontmatter, actor);
       };
-      const decision = await this.decisionFor(info, { propose, beforeWrite });
+      const decision = await this.decisionFor(info, actor, { propose, beforeWrite });
       if (!existingInfo || decision.id !== info.decisionId || callout?.decisionId !== decision.id) {
         const restart = Boolean(!info.decisionId && callout?.decisionId);
         const nextText = await this.rewrite(file, fm => {
@@ -473,9 +479,10 @@ class ReviewService {
   }
 
   async thawDecision(id) { const api = this.plugin.api; if (id && api?.isCold?.("decision", id)) await api.thaw({ keys: [`decision/${id}`] }); }
-  async decisionFor(info, { propose = false, vote = false, beforeWrite = null } = {}) {
+  async decisionFor(info, actor, { propose = false, vote = false, beforeWrite = null } = {}) {
     await this.thawDecision(info.decisionId);
-    const api = this.plugin.api, actor = this.plugin.getActor(), existing = info.decisionId ? api.get("decision", info.decisionId) : null;
+    this.signedIn(actor);
+    const api = this.plugin.api, existing = info.decisionId ? api.get("decision", info.decisionId) : null;
     const replace = vote && existing && !existing.archived && missingReviewer(existing.values?.eligible, info.reviewers, actor);
     if (existing && !existing.archived && !replace) return existing;
     const requester = replace ? info.requester : propose ? actor : "";
@@ -499,8 +506,9 @@ class ReviewService {
     for (const rec of [decision, ...this.ballotsOf(decision)]) for (const e of rec.history || []) if (e.at && (!last || cmpTime(e.at, last) > 0)) last = e.at;
     return last;
   }
-  moveDecision(decision, patch) {
-    const { conflicts = {}, values = {} } = decision, actor = this.plugin.getActor(), others = Object.keys(conflicts).filter(f => !Object.hasOwn(patch, f));
+  moveDecision(decision, patch, actor) {
+    this.signedIn(actor);
+    const { conflicts = {}, values = {} } = decision, others = Object.keys(conflicts).filter(f => !Object.hasOwn(patch, f));
     if (others.length && values.owner !== actor && !this.isAdmin(actor)) {
       throw new Error(t("Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.", { owner: values.owner }));
     }
@@ -512,11 +520,12 @@ class ReviewService {
     let decision = api.get("decision", id) || { id, values: { status: "open" } };
     const says = replay(decision, this.ballotsOf(decision)).state, clear = !Object.keys(decision.conflicts || {}).length, status = decision.values?.status;
     if (choice && clear && status === "closed" && says === to) return id;
-    if (!clear || status !== "open" || (!choice && !["pending", "revised"].includes(says))) decision = await this.moveDecision(decision, { status: "open", outcome: "" });
+    if (!clear || status !== "open" || (!choice && !["pending", "revised"].includes(says))) decision = await this.moveDecision(decision, { status: "open", outcome: "" }, actor);
     if (!choice) return id;
+    this.signedIn(actor);
     const ballotId = `${id}--${actor}`, ballot = api.get("ballot", ballotId);
     await api.mutate("ballot", ballotId, { decisionId: id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [], resolve: true, notBefore: this.latestAt(decision) });
-    await this.moveDecision(decision, { status: "closed", outcome: choice });
+    await this.moveDecision(decision, { status: "closed", outcome: choice }, actor);
     return id;
   }
 
