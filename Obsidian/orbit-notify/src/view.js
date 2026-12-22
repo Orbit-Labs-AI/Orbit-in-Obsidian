@@ -213,18 +213,30 @@ class ReminderView extends ItemView {
   render(immediate = false) {
     if (!this.alive) return Promise.resolve();
     this.openedAt ||= Date.now();
-    if (this.relabelNeeded) { this.relabelNeeded = false; this.resetShell(false); }
+    if (this.relabelNeeded) { this.relabelNeeded = false; if (this.shell) this.relabel(); }
     if (this.opening) { this.opening = false; this.paintStart(this.ensureShell()); }
     if (!this.visible()) { this.redrawWhenShown = true; return Promise.resolve(); }
     return this.update(immediate);
   }
   ensureShell() { return this.shell?.list.isConnected ? this.shell : (this.shell = this.build()); }
-  resetShell(full) {
+  relabel() {
+    const { list, status } = this.shell;
+    status.parentNode.remove();
+    this.banners.clear();
+    this.shell = this.build(list);
+    list.dataset.tab = "";
+    for (const { box, panes } of this.tabBoxes.values()) {
+      for (const divider of qsa(box, '[data-action="divider"]')) sa(divider, "aria-label", t("Drag to resize the sections"));
+      for (const { header } of panes.values()) header.relabel();
+    }
+  }
+  resetShell() {
     this.shell?.bar?.destroy?.();
     this.contentEl.replaceChildren();
     this.shell = null;
-    if (full) { this.forget(); this.hasLive = false; this.actor = undefined; }
-    else { this.resetPanes(); this.replies.clear(); this.shownApi = this.data = null; }
+    this.forget();
+    this.hasLive = false;
+    this.actor = undefined;
     this.endStart();
     this.banners.clear();
     this.startShown = "";
@@ -305,7 +317,7 @@ class ReminderView extends ItemView {
     };
     read();
     if (!safely(() => this.plugin.current(liveActor, live), false) && kept()) return this.stall();
-    if (this.actor && liveActor !== this.actor) this.resetShell(true);
+    if (this.actor && liveActor !== this.actor) this.resetShell();
     this.loads ||= loadState().createLoadState();
     const loaded = await this.loads.request(() => this.plugin.snapshot(), { quiet: true, coalesce: true });
     if (!this.alive || gen !== this.generation) return;
@@ -315,7 +327,7 @@ class ReminderView extends ItemView {
       if (this.starting(loaded.error)) { this.paintStart(this.ensureShell()); return this.waitForIdentity(); }
       error = "Enable matching Orbit Identity and resolve its diagnostics to read notifications.";
     } else ({ rows, actor, api } = loaded.value);
-    if (this.actor && actor !== this.actor) this.resetShell(true);
+    if (this.actor && actor !== this.actor) this.resetShell();
     this.actor = actor;
     this.stalled = 0;
     clearTimeout(this.retryTimer);
@@ -363,10 +375,10 @@ class ReminderView extends ItemView {
     st.hidden = false;
   }
   select(id) { if (this.plugin.tab() !== id) { this.plugin.setTab(id); void this.render(true); } }
-  build() {
+  build(list) {
     this.shell?.bar?.destroy?.();
     const root = this.contentEl;
-    root.replaceChildren();
+    if (!list) root.replaceChildren();
     const header = node(root, "div", undefined, "orbit-notify-header"), bar = kit.toolbar(header);
     const tabs = kit.segmented(bar.start, {
       label: t("Notifications"), value: this.plugin.tab(),
@@ -385,10 +397,13 @@ class ReminderView extends ItemView {
     act("megaphone", "Team activity", () => this.plugin.openBulletin({ focus: true }), "2", "orbit-notify-bulletin-button");
     act("settings", "Notification settings", () => this.plugin.openSettings(), "1");
     const status = node(header, "div", undefined, "orbit-notify-status"), attention = node(header, "div", undefined, "orbit-notify-attention");
-    const list = node(root, "div", undefined, "orbit-notify-list");
-    list.id = `${this.uid}-list`;
-    sa(list, "role", "region");
-    this.wire(list);
+    if (list) root.insertBefore(header, list);
+    else {
+      list = node(root, "div", undefined, "orbit-notify-list");
+      list.id = `${this.uid}-list`;
+      sa(list, "role", "region");
+      this.wire(list);
+    }
     bar.fit();
     return { bar, readAll, refresh, tabs, status, attention, list };
   }
@@ -1053,7 +1068,11 @@ class ReminderView extends ItemView {
     const toggle = () => { if (el.getAttribute("aria-disabled") !== "true") { this.plugin.setPaneOpen(tab, id, el.getAttribute("aria-expanded") !== "true"); void this.render(true); } };
     onEl(el, "click", toggle);
     onEl(el, "keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); toggle(); } });
-    return { element: el, count, fresh };
+    const relabel = () => {
+      if (describe) el.title = t(describe);
+      (qs(title, ".orbit-ui-chip-label") || title).textContent = t(label);
+    };
+    return { element: el, count, fresh, relabel };
   }
   pair(box, line) {
     const panes = qsa(box, ":scope > .orbit-ui-pane"), open = p => !hasCls(p, "is-folded"), idx = panes.indexOf(line.nextElementSibling);
