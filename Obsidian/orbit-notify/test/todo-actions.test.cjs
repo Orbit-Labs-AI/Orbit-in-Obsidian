@@ -177,6 +177,58 @@ test("another change of the task's note never stands in the way of an action tha
   assert.equal(s.people.bob.store.entries("a:").size, 1);
 }));
 
+const pickerIn = env => env.host.document.querySelector(".orbit-ui-date-picker");
+const resized = env => { for (const observer of [...env.host.observers.live]) if (observer.kind === "resize") observer.callback([...observer.targets].map(target => ({ target })), observer); };
+
+test("a card that is drawn again leaves the date picker open with what was typed, and the date is saved", () => onBoard(async (s, env) => {
+  const enter = s.typeDate("2026-12-01"), pressed = s.button("complete");
+  s.pull("pulled", { priority: "high" });
+  await s.redraw();
+  assert.ok(s.button("complete") !== pressed, "the card was drawn again");
+  resized(env);
+  assert.equal(pickerIn(env)?.querySelector(".orbit-ui-date-picker-input").value, "2026-12-01");
+  enter();
+  await env.drain();
+  assert.equal(pickerIn(env), null);
+  assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
+}));
+
+test("Set due date chosen from a menu that was open before its card was drawn again opens the picker, and says so when the to-do has left", () => onBoard(async (s, env) => {
+  const { run } = s.view.menus.get(taskRow.id).find(item => item.action === "due");
+  s.pull("pulled", { priority: "high" });
+  await s.redraw();
+  run();
+  assert.ok(pickerIn(env));
+  env.fire(pickerIn(env).querySelector(".orbit-ui-date-picker-input"), "keydown", { key: "Enter" });
+  assert.equal(pickerIn(env), null);
+  s.plugin.snapshot = async () => ({ actor: "bob", api: s.people.bob.api, rows: [], signature: "gone" });
+  await s.redraw();
+  run();
+  await env.advance(1000);
+  assert.equal(pickerIn(env), null);
+  assert.match(s.banner(), /此通知已不在收件箱中/);
+}));
+
+test("a date chosen after a colleague set one is refused with the reason, also when the card was drawn again meanwhile", () => onBoard(async (s, env) => {
+  const enter = s.typeDate("2026-12-01");
+  s.pull("pulled", { due: "2026-11-25" });
+  await s.redraw();
+  resized(env);
+  enter();
+  await env.drain();
+  assert.deepEqual(s.writes, []);
+  assert.match(s.line().textContent, /任务在打开后有了变化/);
+}));
+
+test("the date picker closes when its card leaves the inbox", () => onBoard(async (s, env) => {
+  s.typeDate("2026-12-01");
+  s.plugin.snapshot = async () => ({ actor: "bob", api: s.people.bob.api, rows: [], signature: "gone" });
+  await s.redraw();
+  resized(env);
+  assert.equal(pickerIn(env), null);
+  assert.deepEqual(s.writes, []);
+}));
+
 test("a change that waits for the store is refused when the account or the shown value changes meanwhile", async () => {
   for (const [meanwhile, reason] of [[s => s.signIn("carol"), /账户/], [s => s.pull("saved-elsewhere", { status: "canceled" }), /任务在(打开|显示)后/]]) {
     await onBoard(async (s, env) => {

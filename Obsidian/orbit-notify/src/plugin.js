@@ -1423,7 +1423,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
   submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
   setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
-  pickDue(anchor, row, onPick) { require("../../orbit-core/ui/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
   async castVote(actor, api, id, choices) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const dec = this.decisionsApi();

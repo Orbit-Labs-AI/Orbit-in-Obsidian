@@ -635,10 +635,11 @@ class ReminderView extends ItemView {
     if (text && tone === "error") this.leaveFormer();
     const key = error.dataset.row || "", said = { text, tone };
     if (text && key) this.rowErrors.set(key, said); else this.rowErrors.delete(key);
-    const line = error.isConnected ? error : key && qs(rowsOf(this.shell?.list).find(row => row.dataset.key === key), ".orbit-notify-row-error[data-row]");
+    const line = qs(this.cardOf(error), ".orbit-notify-row-error[data-row]");
     if (line) this.drawSaid(line, said);
     else if (text && tone === "error") { this.viewError = text; void this.render(true); }
   }
+  cardOf(error) { return error.isConnected ? error.closest(".orbit-notify-row") : rowsOf(this.shell?.list).find(row => row.dataset.key === error.dataset.row) || null; }
   drawSaid(line, said) {
     line.textContent = said?.text || "";
     line.dataset.tone = said?.tone || "error";
@@ -1446,12 +1447,15 @@ class ReminderView extends ItemView {
         if (shown.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId, shown), { button: true });
         if (!row.due) {
           menu.push(["Set due date", "calendar", () => {
-            try {
-              p.pickDue(qs(bar, '[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
+            const card = this.cardOf(error);
+            if (!card) throw new Error("This notification is no longer in the inbox.");
+            require("../../orbit-core/ui/date-picker").openDatePicker(card, {
+              reference: () => qs(card, '[data-action="complete"]'),
+              onPick: due => this.rowAction(actor, api, error, async () => {
                 await p.setDue(actor, api, row.targetId, due, shown);
                 p.settleTodo(actor, row.id);
-              }, `due:${due}`)({}));
-            } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); }
+              }, `due:${due}`)({}),
+            });
           }, "due"]);
         }
       } else openDoc(src);
