@@ -293,7 +293,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     if (!doc.removed) { const end = endOf(doc); return keyOf(end) === keyOf(path) || !exists(end); }
     return doc.lines.some(setsPolicy) && !doc.removers.some(line => line.actor === actor || wroteAsAdmin(line) === true);
   }
-  function linesFor(op, path, { patch = {}, from = "", to = "", doc = "", page = null } = {}, { actor = "", device = "", eventId = "", seq = 0, now = Date.now() } = {}) {
+  function linesFor(op, path, { patch = {}, from = "", to = "", doc = "", page = null, seen = "" } = {}, { actor = "", device = "", eventId = "", seq = 0, now = Date.now() } = {}) {
     let records = doc ? [folded().get(doc)].filter(Boolean) : op === "restore" ? [removedAt(from || path)].filter(Boolean) : op === "move" ? recordsMoved(from, path, page) : recordsAt(path, page);
     if (op === "update") {
       records = [latest(records)];
@@ -306,7 +306,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
       const at = record && record.time + 1 > now && record.time <= now + DAY ? record.time + 1 : now;
       return {
         schema: 1, eventId: index ? newId() : eventId || newId(), kind: KIND, op, doc: id, path, at: new Date(at).toISOString(), seq: seq + index, actor, device,
-        ...(record ? { after: record.sign } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(left ? { gone: left.gone } : {}), patch: op === "move" || op === "restore" ? { ...record.raw } : patch,
+        ...(record ? { after: op === "delete" && record.lines.some(line => line.sign === seen) ? seen : record.sign } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(left ? { gone: left.gone } : {}), patch: op === "move" || op === "restore" ? { ...record.raw } : patch,
       };
     });
   }

@@ -303,7 +303,7 @@ class DocumentStore {
   }
   dueLines(entries, actor) {
     this.records.setLocal([]);
-    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(actor), eventId: line.eventId })); }
+    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc, seen: line.after }, { ...this.stamp(actor), eventId: line.eventId })); }
     finally { this.records.setLocal(this.owed.map(entry => entry.line)); }
   }
   async payOwed() {
