@@ -48,6 +48,7 @@ function bytesForBlob(data, oid) {
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
+const WRITES_FILES = new Set(["merge", "checkout"]);
 const mutating = args => MUTATING.has(cmdOf(args)) || (cmdOf(args) === "hash-object" && args.includes("-w"));
 
 function loginOf(email, name, members = [], { strict = false } = {}) {
@@ -332,7 +333,7 @@ async function revParseHead(git) {
 
 function createGit({
   execFile, cwd, binary = "git", env = {}, timeout = 60000,
-  mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS,
+  mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS, land = work => work(),
   clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
 }) {
   const base = { ...env, ...PROMPT_ENV };
@@ -396,10 +397,11 @@ function createGit({
       else child?.stdin?.end();
     });
   }
+  const inTurn = (args, { queued = false, ...opts } = {}) => (!queued && WRITES_FILES.has(cmdOf(args)) ? land(() => run(args, opts)) : run(args, opts));
   const text = async (args, opts) => (await run(args, opts)).stdout.toString("utf8");
   const trimmed = async (args, opts) => (await text(args, opts)).trim();
   const fields = async (args, opts) => (await text(args, opts)).split("\0").filter(Boolean);
-  const chunked = async (args, paths, opts) => { for (const batch of chunksOf(paths)) await run([...args, "--", ...batch], opts); };
+  const chunked = async (args, paths, opts) => { for (const batch of chunksOf(paths)) await inTurn([...args, "--", ...batch], opts); };
   const plain = (file, args) => new Promise(r => {
     try {
       execFile(file, args, { cwd, encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 16 * 1048576 }, (e, out) => r(e && !out ? null : String(out || "")));
@@ -446,7 +448,7 @@ function createGit({
     GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
     GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
   });
-  return { run, text, trimmed, fields, chunked, running, cwd, binary, configEnv };
+  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
 }
 
 module.exports = {

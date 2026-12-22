@@ -12,7 +12,7 @@ const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
 const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = require("./edition");
-const { boundDecision } = require("../collab/notification-links");
+const { decisionFrozen } = require("../collab/notification-links");
 
 const loadingKit = () => require("../ui/loading");
 const agentTags = () => require("../collab/agent-tags");
@@ -356,13 +356,13 @@ function renderDiscussion(parent, options = {}) {
   };
   const isArchived = api => safe(() => {
     const r = topicKind === "decision" ? api?.get("decision", topicId) : null;
-    return Boolean(r?.archived || (r && boundDecision(app, r)));
+    return decisionFrozen(app, r);
   }, false);
   const noErrors = api => !(typeof api.errors === "function" ? api.errors() : []).length && !(api.workspace?.diagnostics || []).length;
   const available = api => {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
-    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && noErrors(api));
+    return Boolean(allows("edit", target, api?.getActor()) && !(topicKind === "decision" ? decisionFrozen(app, target) : target?.archived) && noErrors(api));
   };
   const healthyLifecycle = api => Boolean(api && !isArchived(api) && noErrors(api) && !(topicKind === "document" && typeof api.comments?.healthy === "function" && !api.comments.healthy()));
   const canWriteLifecycle = api => {

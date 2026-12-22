@@ -3,51 +3,54 @@ import assert from "node:assert/strict";
 
 import { keptTexts, loadMargin, loadPlugin, railScene, topicOf, tick } from "./helpers-margin.mjs";
 
-test("a background tab cannot consume the new-changes mark before the history button is shown", t => {
+test("a background tab cannot consume the new-changes mark before the history button is shown", async t => {
   const { margin } = loadMargin(), scene = railScene({ settings: { marginAutoFold: true } });
-  const changed = "2026-12-10T00:00:00Z", visits = [];
+  const head = "a".repeat(40), visits = [];
   const Plugin = loadPlugin({ "../../orbit-collab-core/changes": {
-    lastSeen: () => visits.length ? Date.parse(changed) + 1 : 0,
-    markSeen: (_app, actor, path) => visits.push([actor, path]),
+    lastLook: (_app, actor) => ({ actor, at: 0, head: visits.at(-1)?.[2] }),
+    afterLook: change => change.afterLook,
+    readHistory: async (_app, _path, { look }) => ({ look, head, changes: [{ editor: "bob", afterLook: look.head !== head }] }),
+    markSeen: (_app, actor, path, _at, revision) => visits.push([actor, path, revision]),
   } });
   const plugin = Object.assign(new Plugin(), scene.plugin, {
-    changesOf: () => ({ others: [{ editor: "bob", at: changed }] }),
+    active: true, bubbles: new Map(), changesOf: Plugin.prototype.changesOf, changesGit: async () => null, syncReadingRails() {},
   });
-  const open = () => {
+  const open = async () => {
     const rail = new margin.MarginRail(plugin, scene.adapter);
     t.after(() => rail.destroy());
     rail.sync();
+    await tick();
     return rail;
   };
   const close = rail => { rail.destroy(); plugin.endVisits(); };
   scene.scroller.clientWidth = 0;
-  const background = open();
+  const background = await open();
   background.write(background.read());
   close(background);
   assert.deepEqual(visits, []);
   scene.scroller.clientWidth = 1400;
   scene.doc.hidden = true;
-  const minimized = open();
+  const minimized = await open();
   minimized.write(minimized.read());
   close(minimized);
   assert.deepEqual(visits, []);
   scene.doc.hidden = false;
   plugin.settings.marginAutoFold = false;
-  const hiddenButton = open();
+  const hiddenButton = await open();
   hiddenButton.write(hiddenButton.read());
   close(hiddenButton);
   assert.deepEqual(visits, []);
   plugin.settings.marginAutoFold = true;
-  const shown = open();
+  const shown = await open();
   assert.equal(shown.changesUnseen, true);
   assert.deepEqual(visits, []);
   shown.write(shown.read());
   shown.sync();
   shown.write(shown.read());
   assert.equal(shown.changesUnseen, true);
-  assert.deepEqual(visits, [["alice", "a.md"]]);
+  assert.deepEqual(visits, [["alice", "a.md", head]]);
   close(shown);
-  assert.equal(open().changesUnseen, false);
+  assert.equal((await open()).changesUnseen, false);
 });
 
 test("The margin keeps reserve mode when reserving room makes a scrollbar appear, and asks for no endless measure", () => {
