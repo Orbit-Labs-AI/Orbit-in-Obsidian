@@ -385,6 +385,10 @@ test("S9-04: TFolder right-click file-menu opens project workspace (bound folder
     const menuSplitSub = createMockMenu();
     plugin.onFileMenu(menuSplitSub, subFolder);
     assert.deepEqual(menuSplitSub.items.map(i => i.title), ["Open project workspace", "Bind GitHub repository…"]);
+    app.plugins.plugins["orbit-split-explorer"].api = { isSplitActive: () => false };
+    const inactive = createMockMenu();
+    plugin.onFileMenu(inactive, boundFolder);
+    assert.deepEqual(inactive.items.map(i => i.title), ["Open project workspace", "Edit repository binding…"]);
     delete app.plugins.plugins["orbit-split-explorer"];
 
     isAdmin = false;
@@ -403,6 +407,19 @@ test("S9-04: TFolder right-click file-menu opens project workspace (bound folder
   } finally {
     plugin.onunload();
   }
+});
+
+test("Projects queries Sync for the device's Git program on each use, including older builds", t => {
+  t.mock.method(auth, "createConnection", (_app, options) => options);
+  const sync = { local: { gitBinary: "/old/git" } };
+  const app = createMockApp({ plugins: { "orbit-sync": sync } });
+  const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects" });
+  const connection = plugin.connection;
+  assert.equal(connection.gitBinary(), "/old/git");
+  sync.api = { gitBinary: () => "/new/git" };
+  assert.equal(connection.gitBinary(), "/new/git");
+  sync.api.gitBinary = () => "";
+  assert.equal(connection.gitBinary(), "");
 });
 
 test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and ProjectsView auto-connect + cross-account chip + tab counts", async () => {
