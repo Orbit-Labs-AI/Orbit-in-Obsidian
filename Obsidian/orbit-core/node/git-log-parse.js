@@ -60,30 +60,24 @@ function parseLog(text, details = false) {
   });
 }
 
-function parseFileLog(text) {
-  return parseMarkLog(text, 2, ([sha, email, time, subject = "", body = ""]) => ({
-    ...makeCommit(sha, email, time), subject: subject.trim(), assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "",
-  }), (tok, tokens, i, cur) => {
-    const m = /^([ACDMRT])\d*$/.exec(tok);
-    if (!m || !cur) return i;
-    const two = "RC".includes(m[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
-    if (!cur.path) { cur.path = two ? second : first; cur.oldPath = two ? first : ""; }
+function parseFileLog(text, entries) {
+  return parseMarkLog(text, 2, ([sha, email, time, subject = "", body = ""]) => {
+    const entry = entries.get(sha);
+    if (!entry) throw unexpected("log");
+    return {
+      ...makeCommit(sha, email, time), subject: subject.trim(), assisted: /^Assisted-by:/mi.test(body),
+      path: entry.path, oldPath: entry.status === "R" ? entry.oldPath : "", added: 0, removed: 0,
+    };
+  }, (tok, tokens, i, cur) => {
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tok);
+    if (!m || !cur) throw unexpected("log");
+    if (!m[3]) i += 2;
+    if ((m[3] || tokens[i]) === cur.path) {
+      cur.added = m[1] === "-" ? 0 : Number(m[1]);
+      cur.removed = m[2] === "-" ? 0 : Number(m[2]);
+    }
     return i;
   });
-}
-
-function parseNumstat(text) {
-  const tokens = text.split("\0"), counts = new Map();
-  let sha = "";
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (tok === MARK) { sha = tokens[++i] || ""; continue; }
-    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tok);
-    if (!m || !SHA.test(sha)) continue;
-    if (!m[3]) i += 2;
-    if (!counts.has(sha)) counts.set(sha, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
-  }
-  return counts;
 }
 
 function parseRaw(text) {
@@ -183,6 +177,6 @@ function createCatFileParser({ onHeader, onBody, maxHeader = 65536 }) {
 
 module.exports = {
   FMT_BASE, MARK, RAW_RE, SHA, makeCommit, unexpected, zero,
-  parseFileLog, parseLog, parseMarkLog, parseNumstat, parseRaw, parseRawEntry, parseRawLog,
+  parseFileLog, parseLog, parseMarkLog, parseRaw, parseRawEntry, parseRawLog,
   windowArgs, unquote, headerPath, diffGitPath, createCatFileParser,
 };

@@ -496,9 +496,10 @@ class ChangesView extends ItemView {
       }
       this.unseen = all.filter(c => this.isUnseen(c, actor));
       const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
+      const atHead = SHA.test(this.head);
       this.sinceChange = oldest && newest ? {
-        path: newest.path, oldPath: value.base ? value.look.path : oldest.oldPath ?? oldest.path, base: value.base || oldest.base,
-        head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
+        path: atHead ? this.path : newest.path, oldPath: value.base ? value.look.path : oldest.oldPath ?? oldest.path, base: value.base || oldest.base,
+        head: atHead ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
       } : null;
       this.sinceSteps = oldest ? all.filter(c => !c.extra && afterLook(c, this.since)) : [];
       const keys = new Set(all.map(keyOf)), valid = k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k));

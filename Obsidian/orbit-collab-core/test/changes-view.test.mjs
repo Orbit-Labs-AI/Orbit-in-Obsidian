@@ -206,6 +206,24 @@ describe("the changes view", () => {
     assert.equal(view.unseen.length, 0);
   });
 
+  it("the net diff reads the merged page under its current name when the newest edit came from the old path", async t => {
+    const history = linearHistory({ editors: ["alice", "carol"], head: sha(9) }), git = fakeGit(history);
+    const [base, rename, offline] = history.commits(), path = "Plan.md", oldPath = "Old.md";
+    base.paths[0].path = oldPath;
+    rename.paths = [{ status: "R", oldPath, path }];
+    offline.paths = [{ status: "M", path: oldPath, oldPath }];
+    offline.parents = [base.sha];
+    git.reachable = async () => new Set([offline.sha]);
+    history.text = spec => spec === sha(9) + ":" + path ? "merged\n" : spec === rename.sha + ":" + path ? "before\n" : null;
+    const h = harness({ files: [path], git });
+    const look = { path, head: rename.sha, at: Date.UTC(2026, 10, 2), actor: "bob" };
+    const view = await h.open({ path, since: look.at, look });
+    t.after(async () => { await view.onClose(); h.changes.flushSeen(h.app); });
+    assert.equal(view.sinceChange.path, path);
+    assert.equal(view.model.diff.b[0], "merged");
+    assert.equal(view.unseen[0].path, oldPath);
+  });
+
   it("a tab restored after a restart is found again after its note moved: openChanges reuses it instead of opening a second tab", async () => {
     const h = harness({ files: ["Docs/Plan.md"], moves: { "Plan.md": "Docs/Plan.md" } });
     const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 5 } });
