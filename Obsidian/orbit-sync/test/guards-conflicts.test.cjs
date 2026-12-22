@@ -34,7 +34,7 @@ function vaultOf(files, { folders = [FOLDER], list } = {}) {
     adapter,
     getAbstractFileByPath: fileOf,
     delete: async file => { files.delete(file.path); deleted.push(file.path); },
-    process: async (file, change) => { const next = change(files.get(file.path)); files.set(file.path, next); processed.push(file.path); return next; },
+    process: async (file, change) => { const before = files.get(file.path), next = change(before); if (next !== before) { files.set(file.path, next); processed.push(file.path); } return next; },
     readBinary: async file => Buffer.from(files.get(file.path)),
     modifyBinary: async (file, data) => { files.set(file.path, Buffer.from(data).toString("latin1")); },
     createBinary: async (name, data) => { files.set(name, Buffer.from(data).toString("latin1")); },
@@ -153,6 +153,61 @@ test("A passage that was rewritten is not looked for elsewhere: the same words i
     if (expected) await store.resolve(ID1, "theirs");
     else await assert.rejects(store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") }, name);
     assert.equal(files.get("notes/plan.md"), expected ?? note, name);
+  }
+});
+
+function passages(...parts) {
+  const path = "notes/plan.md", text = parts.map(p => typeof p === "string" ? p : p[0]).join(""), files = new Map([[path, text]]);
+  const ids = [ID1, ID2, "33333333-3333-4333-8333-333333333333"];
+  let from = 0, n = 0;
+  for (const part of parts) {
+    if (typeof part === "string") { from += part.length; continue; }
+    const [quote, theirs] = part, to = from + quote.length, id = ids[n++];
+    const prefix = text.slice(Math.max(0, from - 64), from), suffix = text.slice(to, to + 64);
+    files.set(recordFile(id), json(record(id, { from, to, quote, prefix, suffix, ours: quote, theirs })));
+    from = to;
+  }
+  return { ...vaultOf(files), ids: ids.slice(0, n), text: () => files.get(path), put: value => files.set(path, value) };
+}
+
+test("the first and last passages keep their place when someone edits the neighbouring line", async () => {
+  const total = ["Total: 850\n", "Total: 900\n"], travel = "Travel: 300\n";
+  for (const c of [passages(total, "\n", travel), passages(travel, "\n", total)]) {
+    c.put(c.text().replace("300", "350"));
+    const expected = c.text().replace("850", "900");
+    await c.store.load();
+    await c.store.resolve(ID1, "theirs");
+    assert.equal(c.text(), expected);
+  }
+});
+
+for (const choice of ["theirs", "both"]) {
+  const chosen = pair => choice === "theirs" ? pair[1] : pair.join("\n");
+  test(`the last two passages can be settled from top to bottom: ${choice}`, async () => {
+    const heading = "# 周会\n\n大家先看上周的进展。\n\n";
+    const time = ["- 时间：周四上午十点\n", "- 时间：周五下午三点\n"], room = ["- 地点：线上会议\n", "- 地点：三楼会议室\n"];
+    const c = passages(heading, time, "\n", room);
+    for (const id of c.ids) { await c.store.load(); await c.store.resolve(id, choice); }
+    assert.equal(c.text(), heading + chosen(time) + "\n" + chosen(room));
+  });
+
+  test(`a passage between two settled conflicts can still be settled after the cards reload: ${choice}`, async () => {
+    const heading = "# 会议\n\n", end = "\n## 备注\n\n无。\n";
+    const a = ["- 设计例会：周五\n", "- 设计例会：周二下午三点\n"], b = ["- 产品例会：周六\n", "- 产品例会：周三下午四点\n"], d = ["- 增长例会：周日\n", "- 增长例会：周四下午五点\n"];
+    const c = passages(heading, a, "\n", b, "\n", d, end);
+    for (const index of [0, 2, 1]) { await c.store.load(); await c.store.resolve(c.ids[index], choice); }
+    assert.equal(c.text(), heading + [a, b, d].map(chosen).join("\n") + end);
+  });
+}
+
+test("a rewritten last line is not replaced in a new section or at the end of a longer line", async () => {
+  for (const changed of ["# Plan\n\nTuesday.\n\n## Minutes\n\nMonday.\n", "# Minutes\n\nNot on Monday.\n"]) {
+    const c = passages("# Plan\n\n", ["Monday.\n", "Friday.\n"]);
+    c.put(changed);
+    await c.store.load();
+    await assert.rejects(c.store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+    assert.equal(c.text(), changed);
+    assert.ok(c.store.get(ID1));
   }
 });
 

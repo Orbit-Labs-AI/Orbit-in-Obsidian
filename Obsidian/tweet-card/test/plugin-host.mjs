@@ -23,6 +23,7 @@ export function makeApp({ files = {}, notes = {}, data = null, plugins = {}, ena
         async exists(path) { io.push(["exists", path]); return fileMap.has(path); },
         async read(path) {
           io.push(["read", path]);
+          if (path === `${MANIFEST.dir}/data.json` && app.pluginData != null) return JSON.stringify(app.pluginData);
           if (!fileMap.has(path)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
           return fileMap.get(path);
         },

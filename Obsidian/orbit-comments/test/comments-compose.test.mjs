@@ -13,6 +13,7 @@ const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { captureAnchor } = require("../../orbit-core/collab/comment-anchor");
 const { legacyEnd } = require("../../orbit-core/collab/comment-origin");
 const { digest } = require("../../orbit-core/markdown/markdown");
+const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const { device, disposeDevices, sharedVault } = require("../../orbit-collab-core/test/comment-service-fixture.cjs");
 const { CommentsCorePlugin } = loadLocal(path.join(coreDir, "plugin-core.js"), host);
 
@@ -23,6 +24,34 @@ const LOST_PASSAGE = "You wrote this text for a passage that is no longer in the
 const NOT_SAVED = "Your comment on “a” was not saved. The text is kept.";
 const STALE_SOURCE = "Source revision changed. Refresh and review before commenting.";
 const UNSAVED_EDITOR = "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.";
+
+test("moving the Comments sidebar keeps its filters and live search without saving them in the workspace", async () => {
+  const app = storageApp(documentFixture()), box = threadSandbox();
+  box.core("edition.js").useEdition(box.source("team-adapter.js").TEAM_ADAPTER);
+  const { CommentsSidebarView } = box.core("sidebar.js");
+  const plugin = { app, provider: () => null }, leaf = { app };
+  let move, saved;
+  const first = new CommentsSidebarView(leaf, plugin);
+  first.leaf = leaf;
+  leaf.view = first;
+  leaf.rebuildView = () => { saved = first.getEphemeralState(); };
+  first.contentEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+  await first.onOpen();
+  first.state = "resolved";
+  first.flags.add("mine");
+  first.searchBox.input.value = "Budget";
+  move?.();
+  await first.onClose();
+  first.unload();
+  assert.ok(saved && !move);
+  const next = new CommentsSidebarView(leaf, plugin);
+  await next.onOpen();
+  next.setEphemeralState(saved);
+  assert.deepEqual([next.state, [...next.flags], next.searchBox.input.value, next.text], ["resolved", ["mine"], "Budget", "budget"]);
+  assert.equal(next.flagButtons.get("mine").getAttribute("aria-pressed"), "true");
+  await next.onClose();
+  next.unload();
+});
 
 async function noteScene({ text = NOTE, app: known = null, post = null, records = [] } = {}) {
   const doc = known?.document || documentFixture(), box = threadSandbox(), file = { path: "a.md" }, note = { file, text, typed: null }, handlers = { rename: [] };
@@ -244,12 +273,60 @@ test("a comment written while its note is renamed is saved on the renamed note a
   scene.stop();
 });
 
+test("a draft follows the open note's new name when typing continues or a send fails after the rename", async () => {
+  for (const send of [false, true]) {
+    const scene = await noteScene({ post: async () => { throw new Error("offline"); } });
+    (await scene.select(PASSAGE)).type("About the budget");
+    scene.rename("b.md");
+    if (send) await scene.send();
+    else scene.composer().type("About the budget, continued");
+    scene.close();
+    const words = send ? "About the budget" : "About the budget, continued";
+    assert.equal((await scene.select(PASSAGE)).getValue(), words);
+    scene.stop();
+    const at = NOTE.indexOf(PASSAGE);
+    assert.deepEqual([...olderBuild(scene.app).compose], [[`b.md::range::${at}::${at + PASSAGE.length}`, words]]);
+  }
+});
+
+test("a new note's draft is not offered in a note that used to have its name", async t => {
+  t.after(disposeDevices);
+  const ideas = "Ask Lin about the draft.", vault = sharedVault({ "Plan.md": NOTE, "Untitled.md": ideas });
+  const alice = device(vault), { api } = alice.plugin, moves = new PathMoves({ app: alice.app });
+  moves.noteRename("Untitled.md", "Plan.md");
+  api.moves = { history: name => moves.history(name) };
+  const plugin = Object.assign(Object.create(CommentsCorePlugin.prototype), { app: alice.app, provider: () => api, composeDrafts: new ComposeDrafts(), rails: new Set() });
+  await alice.workspace.scan();
+  const open = async (name, words) => {
+    const text = vault.files.get(name), from = text.indexOf(words), to = from + words.length;
+    const anchor = await api.comments.capture({ path: name, expectedHash: digest(text), from, to });
+    return plugin.openDraft({ anchor, api, actor: "alice", file: vault.objects.get(name), passage: { text, from, to, mode: "text" } });
+  };
+  const { draft, spot } = await open("Untitled.md", ideas);
+  draft.text = "Meant for the ideas";
+  plugin.composeDrafts.keep(draft, spot);
+  const other = await open("Plan.md", PASSAGE);
+  assert.deepEqual([other.draft.text, other.lost], ["", false]);
+  assert.equal((await open("Untitled.md", ideas)).draft.text, "Meant for the ideas");
+});
+
 test("an unsent comment follows its note when the note or a folder above it is renamed", async () => {
   const kept = new ComposeDrafts(), place = path => ({ anchor: { kind: "document", path } }), textAt = path => kept.open(place(path)).draft.text;
   for (const path of ["Plans/a.md", "Plans/2027/b.md", "Plans 2/c.md"]) { const { draft } = kept.open(place(path)); draft.text = `About ${path}`; kept.keep(draft); }
   kept.renamed("Plans", "Archive/Plans");
   kept.renamed("Archive/Plans/a.md", "a.md");
   assert.deepEqual(["a.md", "Archive/Plans/2027/b.md", "Plans 2/c.md", "Plans/a.md"].map(textAt), ["About Plans/a.md", "About Plans/2027/b.md", "About Plans 2/c.md", ""]);
+});
+
+test("an unsent comment comes back at its passage after a colleague's rename of the note arrived", async () => {
+  const scene = await noteScene();
+  (await scene.select(PASSAGE)).type("Half an hour of thought");
+  scene.close();
+  scene.note.file.path = "b.md";
+  scene.plugin.provider().moves = { history: path => (path === "b.md" ? [{ from: "a.md", to: "b.md" }] : []) };
+  assert.equal((await scene.select(PASSAGE)).getValue(), "Half an hour of thought");
+  assert.equal(scene.shownText().includes(LOST_PASSAGE), false);
+  scene.stop();
 });
 
 test("a comment is not saved in the name of an account that changed while its passage was looked up", async () => {
@@ -342,6 +419,18 @@ test("a comment whose write reported a failure although the journal holds it cou
   scene.stop();
 });
 
+test("a comment deleted in the journal before its send reports a failure is not offered for retry", async () => {
+  const scene = await noteScene({ post: async ({ id }) => {
+    scene.plugin.provider().hidden = (_kind, asked) => (id === asked ? { receipt: "gone", actor: "alice", at: new Date(0).toISOString() } : null);
+    throw new Error("offline");
+  } });
+  (await scene.select(PASSAGE)).type("Written and taken back");
+  await scene.send();
+  assert.equal(scene.error(), "");
+  assert.deepEqual(scene.drafts(), []);
+  scene.stop();
+});
+
 test("a comment that reached the journal before Obsidian closed is not offered again", async () => {
   let id = "", finish = null;
   const scene = await noteScene({ post: options => { id = options.id; return new Promise(resolve => { finish = resolve; }); } });
@@ -350,6 +439,22 @@ test("a comment that reached the journal before Obsidian closed is not offered a
   await settle();
   scene.stop();
   const later = await noteScene({ app: scene.app, records: [commentRecord(id, { text: "Saved after all" })] });
+  assert.equal((await later.select(PASSAGE)).getValue(), "");
+  later.stop();
+  assert.equal(scene.app.loadLocalStorage(STORED_DRAFTS), null);
+  finish();
+  await settle();
+});
+
+test("a comment that reached the journal and was deleted there since is not offered again", async () => {
+  let id = "", finish = null;
+  const scene = await noteScene({ post: options => { id = options.id; return new Promise(resolve => { finish = resolve; }); } });
+  (await scene.select(PASSAGE)).type("Said, then taken back");
+  void scene.plugin.popover.current.sender.send();
+  await settle();
+  scene.stop();
+  const later = await noteScene({ app: scene.app });
+  later.plugin.provider().hidden = (_kind, asked) => (asked === id ? { receipt: "gone", actor: "alice", at: new Date(0).toISOString() } : null);
   assert.equal((await later.select(PASSAGE)).getValue(), "");
   later.stop();
   assert.equal(scene.app.loadLocalStorage(STORED_DRAFTS), null);

@@ -138,6 +138,23 @@ describe("Sync checks a file and replaces it in one turn, so a write that was ah
     assert.equal(s.read(s.bob, FILE), text("one by bob", "two by bob", "three by maint"));
   });
 
+  it("a build that changes while a rollback waits for its turn is not reverted, even in part", async t => {
+    const { s, bob, once, used } = deviceOf(t);
+    const files = ["manifest.json", "styles.css"].map(name => `.obsidian/plugins/example/${name}`);
+    s.commitAs(s.maint, "approved build", Object.fromEntries(files.map(p => [p, "approved"])));
+    await bob.cycle("manual");
+    for (const p of files) s.write(s.bob, p, "old");
+    const head = s.head(s.bob), blobs = await bob.hashFiles(files), restored = [];
+    bob.hooks.filterCommit = () => ({ stage: [], revert: files, checkedReverts: [{ head, blobs }] });
+    bob.hooks.afterRevert = paths => restored.push(...paths);
+    once(() => true, () => s.write(s.bob, files[0], "new"));
+    await bob.cycle("manual");
+    used();
+    assert.deepEqual(files.map(p => s.read(s.bob, p)), ["new", "old"]);
+    assert.deepEqual(restored, []);
+    assert.equal(bob.dirty, true);
+  });
+
   it("a protected file that is put back: a newer version stays until it has been kept", async t => {
     const rules = rulesFor(parseProtection(JSON.stringify({ schema: 1, paths: ["AGENTS.md"], allow: [], topLevel: false })), "bob");
     const { s, bob, once, kept, write, used } = deviceOf(t, { protection: () => ({ rules }) }), FILE = "AGENTS.md";

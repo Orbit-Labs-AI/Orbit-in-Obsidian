@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createListenerRegistry, createStubDocument } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 import { collabPlugin, identityFake, syncFake, flush } from "./collab-host.mjs";
+import { team } from "./vault-device.mjs";
 
 const TEAM_FILES = { "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ["maint"] }) };
 const TEAM_TREE = ["Tools/", "Tools/obsidian/", "Tools/obsidian/sync.json"];
@@ -283,16 +284,16 @@ test("member-folder markers are read through Obsidian's index: one read per mark
   assert.equal(adapter.calls.length, before + 2);
 });
 
-test("a member root that is not one folder name is refused; a valid one opens the member's folders again", async () => {
-  const { plugin, policy } = await teamPlugin({ tree: ["团队/", "Team/"] });
-  plugin.settings.memberRoot = "团队";
+test("a member root that is not one folder name is refused; a valid one opens the member's folders again", async t => {
+  const { d, policy } = await team(t, { files: { "团队/n.md": "n", "Team/n.md": "n" }, settings: { memberRoot: "团队" } });
+  const { plugin } = d;
   for (const bad of ["a/b", "..", "x\\y"]) assert.equal(policy.setMemberRoot(bad), false);
   assert.equal(plugin.settings.memberRoot, "团队");
   const shown = policy.memberShownLogin;
-  assert.equal(policy.setMemberRoot(" Team/ "), true);
+  assert.equal(await d.on(policy.setMemberRoot(" Team/ ")), true);
   assert.equal(plugin.settings.memberRoot, "Team");
-  assert.notEqual(policy.memberShownLogin, shown);
-  assert.equal(policy.setMemberRoot(""), true);
+  assert.ok(policy.memberShownLogin !== shown);
+  assert.equal(await d.on(policy.setMemberRoot("")), true);
   assert.equal(plugin.settings.memberRoot, "");
 });
 
@@ -352,40 +353,6 @@ test("a change of the access rules forgets the owner tooltips without redrawing 
   workspace.trigger("orbit-access:changed");
   assert.equal(refreshed, 0);
   assert.equal(policy.ownerTips.size, 0);
-});
-
-test("a path is protected when a paths entry matches it and no allow entry does; only schema 1 counts", () => {
-  const { plugin } = collabPlugin();
-  const { inProtection, parseProtection } = plugin.constructor.__exports;
-  const protection = parseProtection({ schema: 1, paths: ["Guides/", "AGENTS.md", " ", 7], allow: ["Memory/Members/{login}.md", "Guides/Open/"] });
-  assert.deepEqual(protection, { paths: ["Guides/", "AGENTS.md"], allow: ["Memory/Members/{login}.md", "Guides/Open/"] });
-  assert.equal(parseProtection({ schema: 2, paths: ["Guides/"] }), null);
-  assert.equal(parseProtection({ schema: 1 }), null);
-  const table = [
-    ["Guides", null, true],
-    ["guides/intro.md", null, true],
-    ["/Guides/", null, true],
-    ["Guides/Open/a.md", null, false],
-    ["GuidesExtra/a.md", null, false],
-    ["AGENTS.md", null, true],
-    ["agents.md", null, true],
-    ["AGENTS.md/x", null, false],
-    ["Memory/Members/bob.md", "bob", false],
-    ["", null, false],
-  ];
-  const withMembers = parseProtection({ schema: 1, paths: ["Guides/", "AGENTS.md", "Memory/"], allow: ["Memory/Members/{login}.md", "Guides/Open/"] });
-  for (const [path, login, expected] of table) assert.equal(inProtection(path, withMembers, login), expected, `${path} as ${login}`);
-  assert.equal(inProtection("Memory/Members/bob.md", withMembers, null), true);
-  assert.equal(inProtection("Memory/Members/eve.md", withMembers, "bob"), true);
-});
-
-test("a protection entry matches a path written in the other Unicode normal form, as Identity and Orbit Sync compare paths", () => {
-  const { plugin } = collabPlugin();
-  const { inProtection, parseProtection } = plugin.constructor.__exports;
-  const protection = parseProtection({ schema: 1, paths: ["Caf\u00e9/"], allow: ["Caf\u00e9/{login}/"] });
-  assert.equal(inProtection("Cafe\u0301/menu.md", protection, null), true);
-  assert.equal(inProtection("Cafe\u0301/bob/menu.md", protection, "bob"), false);
-  assert.equal(inProtection("Cafe\u0301/eve/menu.md", protection, "bob"), true);
 });
 
 test("while Orbit Sync runs, Split View's writes leave Obsidian Git alone; without Orbit Sync they still nudge it", () => {

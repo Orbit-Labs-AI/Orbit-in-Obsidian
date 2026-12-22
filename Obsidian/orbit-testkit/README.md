@@ -8,6 +8,8 @@ Test parts for Orbit in Obsidian Team. Each part works alone; together they buil
 node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 ```
 
+The runner uses `impact.mjs` and `record-inputs.mjs` to [select affected tests and time each file](../orbit-collab-core/docs/testing.md#offline-suites). Tests need not import them.
+
 A test imports what it needs by path. The examples below are complete files for a package's `test/` folder; a test of this package runs every one of them.
 
 | File | What it gives |
@@ -18,6 +20,10 @@ A test imports what it needs by path. The examples below are complete files for 
 | `disk.mjs` | One `fs` over memory or a temporary folder, with faults and changes from outside |
 | `adapter.mjs` | `app.vault.adapter` over any disk |
 | `vault.mjs` | Obsidian's vault over any disk: files, folders, events, cache and settings |
+| `obsidian.mjs`, `obsidian/` | App, plugins, metadata, links, Markdown editors, views, panes and controls |
+| `network.mjs`, `github.mjs` | Offline HTTP routes and GitHub branch state |
+| `contracts/`, `fakes/` | The same cases against providers and consumer fakes |
+| `index.mjs`, `compose.mjs` | One import and a host with checked teardown |
 | `program.mjs` | Clock, disk and loader as one program that can end and start again |
 | `schedule.mjs` | `explore()`: the orders in which pending operations can finish |
 | `crash.mjs` | `everyCrash()`: the end of a program at every write |
@@ -201,6 +207,67 @@ test("the Enter that ends a composition does not send the reply", () => {
 - **Leftovers:** `const before = dom.snapshot()` and later `dom.leftovers(before)` name every listener, observer, element and class that stayed.
 
 What the DOM lacks fails loudly: shadow trees, pseudo-elements, `execCommand`, unknown media features and unknown style names.
+
+## Metadata
+
+Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/metadata.mjs` after `await vault.load()`. `await cache.initialize()` installs the listeners and fires `finished`, not `changed`. A previous parse stays visible until `await vault.clock.advance(20)` or `await cache.flush()`. Link resolution follows parsing. If size and modification time both match the cached entry, the index can miss an edit. Renames move the entry without a `changed` event. Use `await cache.dispose()` at teardown.
+
+## File manager
+
+`createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it.
+
+## Editor
+
+`createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. The kit models text and selection, not CodeMirror extensions or undo history.
+
+## Markdown views
+
+`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or await `view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger handles one disjoint edit per side; pass `merge(base, draft, outside)` for overlapping patches. Call `view.unload()` when done.
+
+## Workspace and leaves
+
+`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Await `workspace.dispose()` to close views and windows.
+
+## Obsidian host
+
+`createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
+
+## Offline HTTP
+
+`createNetwork({ clock, latency, addresses })` from `network.mjs` serves `fetch`, Obsidian’s `requestUrl` and Node’s `http` and `https` (`network.builtins`). Use `network.route("GET", url, { json: { ok: true } })`, a function of the request, or `failNext`, `redirect` and `limit(method, url, ms)`. The newest matching route wins. No unmatched URL or name lookup reaches the network. Only the test clock advances latency and deadlines.
+
+## GitHub
+
+`createGitHub({ network, repo: "org/notes", files })` in `github.mjs` adds offline routes for the current user, repository, refs, commits, text files and open pulls. A successful PUT moves only the named branch. Reading by the old commit still returns the old text; a stale file version returns 409. IDs are deterministic placeholders, not Git object hashes. Use `github.dispose()` to remove the routes.
+
+## Provider contracts
+
+`contract(name, cases, { provider: startReal, fake: startFake })` in `contracts/index.mjs` runs every case with a fresh provider and passes the test context to its factory. The suites cover Identity during startup and comments registration, Sync without an engine, Notify subscriptions, capability ownership and journal member edits. The corresponding factories in `fakes/index.mjs` implement these slices only. For other behavior use the real plugin or add a case against both before extending a fake.
+
+## Plugin and store lifecycles
+
+`pluginCases` runs the same registration and unload checks for all ten Team plugins. `storeCases` writes a value, closes the writer, opens a fresh module cache over the same disk and reads the value twice. The adapters in `test/store-contracts.test.mjs` cover the journal, document policy, legacy document metadata, history, project snapshots, notification delivery, sync conflicts and card heights. A new adapter supplies `read`, `write` and, when applicable, `close`.
+
+## Composition
+
+Import individual parts or use `index.mjs` from ESM or CommonJS. `await compose({ files, plugins, clock, disk, vault, dom, network, git })` supplies the missing test parts and starts the chosen plugins before restoring layout. Git is opt-in: pass a Git lab instead of a disk to work in a fresh clone. Share one clock among supplied parts. Each app has its own window and module registry. `dispose()` closes the host and reports timers, listeners, observers, windows, pending requests, Git processes and locks, file handles and watchers left behind. The caller still owns parts it supplied.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compose } from "../../orbit-testkit/index.mjs";
+
+test("typing in Live Preview changes the note on disk", async t => {
+  const host = await compose({ files: { "note.md": "before" } });
+  t.after(() => host.dispose());
+  const leaf = host.workspace.getLeaf(false);
+  const file = host.vault.getFileByPath("note.md");
+  await leaf.openFile(file);
+  leaf.view.editor.setValue("after");
+  await host.clock.advance(2000);
+  assert.equal(host.disk.text(file.path), "after");
+});
+```
 
 ## Short failures and memory
 

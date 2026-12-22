@@ -31,7 +31,7 @@ class ItemPanel {
       view, project, repo: project.repo, number, disposed: false, drawn: {},
       threadKeys: new Set(), authorNodes: new Map(), posting: new Set(), checksPoll: null,
       checks: null, files: null, commitsSec: null, diff: null, composer: null, links: null,
-      checksOpened: false, linksRequested: false, extrasRequested: false,
+      checksOpened: false, linksRequest: null, extrasRequested: false,
     });
     this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-item op-col");
     this.el.dataset.item = String(number);
@@ -163,18 +163,19 @@ class ItemPanel {
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
       const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
-      if (!quiet && force) this.inspectNext = revisionKey(res?.entity);
-      if (!this.disposed) this.requestExtras(res?.entity, force);
+      if (!quiet) this.inspectNext = revisionKey(res?.entity);
+      if (!this.disposed) this.requestExtras(res?.entity, { force, background: quiet });
       return res;
     }, { quiet, coalesce: quiet });
   }
 
-  requestExtras(entity, force = false) {
+  requestExtras(entity, { force = false, background = true } = {}) {
     const key = revisionKey(entity) || entity?.kind;
     const data = this.view.data();
     if (!key || (!force && key === this.extrasRequested) || !data.connected()) return;
     this.extrasRequested = key;
-    void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
+    void data.loadExtras?.({ repo: this.repo, number: this.number }, { background })
+      .then(found => { if (!found && this.extrasRequested === key) this.extrasRequested = false; }, () => null);
   }
 
   failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
@@ -303,14 +304,15 @@ class ItemPanel {
     this.facts.set(rows);
   }
 
-  forgetLinks() { this.links = null; this.linksRequested = false; }
+  forgetLinks() { this.links = null; this.linksRequest = null; }
 
   drawLinks(e) {
     const plugin = this.view.plugin;
-    if (e && !this.linksRequested) {
-      this.linksRequested = true;
-      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]).then(([tasks, notes]) => {
-        if (this.disposed) return;
+    if (e && !this.linksRequest) {
+      const request = Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]);
+      this.linksRequest = request;
+      request.then(([tasks, notes]) => {
+        if (this.disposed || this.linksRequest !== request) return;
         this.links = { tasks: Array.isArray(tasks) ? tasks : [], notes: Array.isArray(notes) ? notes : [] };
         this.view.invalidate();
       }, err => plugin.logger?.warn?.("projects.links-failed", { code: err?.code || err?.name || "error" }));
@@ -358,10 +360,18 @@ class ItemPanel {
     for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const note = entries === null ? (sec === "error" || (this.failed() && sec !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
+    const failedPage = sec === "error" || detail?.sections?.reviews === "error";
+    const cut = detail?.truncated?.some(name => name !== "files");
+    const note = failedPage ? "error" : entries === null ? (this.failed() && sec !== "loading" ? "error" : "loading") : cut ? "cut" : specs.length ? "" : "empty";
     parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
       if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
-      else if (note === "error") this.sectionError(this.threadNote);
+      else if (note === "error") this.sectionError(this.threadNote, undefined, Boolean(entries));
+      else if (note === "cut") {
+        controls.banner(this.threadNote, {
+          tone: "info", text: t("This conversation is too long to show in full; its newest replies are on GitHub."),
+          actions: [{ label: t("Open on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(this.url()) }],
+        });
+      }
       else if (note === "empty") kit.el(this.threadNote, "p", "op-muted", t("No comments yet."));
     });
   }
@@ -372,7 +382,7 @@ class ItemPanel {
     const hasBody = Boolean(String(text).trim());
     const chip = rev ? REVIEW_CHIPS[e.state] : null;
     return {
-      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${String(text).length}|${language()}`,
+      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${language()}|${e.bodyHtml ? "html" : "text"}|${text}`,
       lead: h => controls.kind(h, chip ? { icon: chip[2], tone: chip[1] } : { icon: "message-square", tone: "gray" }),
       head: h => parts.person(this.view.plugin, h, e.author || "?"),
       meta: [
@@ -394,9 +404,10 @@ class ItemPanel {
       this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section", build: b => this.drawChecks(b) });
       this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: b => this.drawFiles(b) });
     }
+    const error = detail?.sections?.checks === "error";
     const summary = detail?.checks?.summary || e.checks || null;
-    this.checks.setNote(parts.checksNote(summary));
-    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) {
+    this.checks.setNote(error && !detail.checks ? t("Could not load.") : parts.checksNote(summary));
+    if (!this.checksOpened && (error || summary?.state === "failure" || summary?.state === "pending")) {
       this.checksOpened = true;
       this.checks.setOpen(true);
     }
@@ -432,9 +443,12 @@ class ItemPanel {
     const detail = this.detail();
     const checks = detail?.checks ?? null;
     const sec = detail?.sections?.checks;
-    const shown = checks || (sec === "error" ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    const failed = sec === "error";
+    const shown = checks || (failed ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    parts.onceKey(this.drawn, "checksFailed", failed, null, () => { this.drawn.checks = null; });
     parts.onceKey(this.drawn, "checks", shown, body, () => {
-      if (shown === "error") { this.sectionError(body); return; }
+      if (failed) this.sectionError(body, undefined, Boolean(checks));
+      if (shown === "error") return;
       if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
       if (!checks?.runs?.length) { kit.el(body, "p", "op-muted", t("Nothing to show.")); return; }
       const list = kit.rows(body);
@@ -468,6 +482,9 @@ class ItemPanel {
       this.diff?.dispose();
       body.replaceChildren();
       const openDiff = { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) };
+      if (detail.truncated.includes("files")) {
+        controls.banner(body, { tone: "info", text: t("Only the first {count} files are shown here; the rest are on GitHub.", { count: files.length }), actions: [openDiff] });
+      }
       const truncated = files.filter(f => f.patchDropped || (!f.patch && (f.additions || f.deletions)));
       if (truncated.length) {
         controls.banner(body, {
@@ -509,9 +526,9 @@ class ItemPanel {
     );
   }
 
-  sectionError(host, retry = () => this.load({ force: true })) {
+  sectionError(host, retry = () => this.load({ force: true }), kept = false) {
     controls.banner(host, {
-      tone: "warning", text: t("Could not load."),
+      tone: "warning", text: kept ? t("Could not refresh; what you see is from the last successful load.") : t("Could not load."),
       actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }],
     });
   }
@@ -522,9 +539,10 @@ class ItemPanel {
     const review = e?.kind === "pull" && e.state === "open" && Boolean(lowV) && lower(e.author) !== lowV;
     const locked = Boolean(e?.locked);
     const offline = Boolean(this.view.data().status().offline);
-    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${offline ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
+    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
       this.composer?.dispose();
       this.composer = null;
+      this.drawn.replyOffline = null;
       if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
       let revision, check;
       this.composer = composer(this.replyEl, {
@@ -535,20 +553,25 @@ class ItemPanel {
           { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true },
         ] : [],
         moreLabel: t("Review"),
-        note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
+        note: host => { this.replyNote = host; },
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
         confirm: (act, _, anchor) => {
           revision = this.reviewRevision || null;
           check = require("./actions").actionGuard(this.view.plugin);
-          return this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor);
+          if (this.view.data().status().offline) {
+            new (require("obsidian").Notice)(t("You are offline. Your draft is still here. Refresh before sending."));
+            return false;
+          }
+          return this.posting.has(act) ? false : this.confirmPost(act, anchor);
         },
         onSubmit: (act, text) => this.post(act, text, { revision, check }),
       });
-      if (offline) {
-        for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
-          const b = this.replyEl.querySelector(sel);
-          if (b) b.disabled = true;
-        }
+    });
+    if (this.composer) parts.onceKey(this.drawn, "replyOffline", offline, null, () => {
+      this.replyNote.textContent = offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : "");
+      for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
+        const b = this.replyEl.querySelector(sel);
+        if (b) b.disabled = offline;
       }
     });
   }
@@ -571,7 +594,7 @@ class ItemPanel {
     this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
-      if (!this.disposed && this.session === this.view.plugin.sessionKey?.() && (err?.code === "post-storage" || err?.code === "pull-changed" || !this.detail()?.failed?.length)) {
+      if (!this.disposed && this.session === this.view.plugin.sessionKey?.()) {
         new (require("obsidian").Notice)(err?.message || t("Could not be sent."));
       }
       return false;
@@ -580,7 +603,7 @@ class ItemPanel {
   canRecover(e) {
     if (!e || !this.canPost(actionOfFailed(e))) return false;
     const detail = this.detail();
-    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown);
+    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown && entry.code === e.code);
   }
   async retryPost(e, h) {
     if (!this.canRecover(e)) return;
@@ -588,7 +611,7 @@ class ItemPanel {
     const check = require("./actions").actionGuard(this.view.plugin);
     const composer = this.composer;
     const draft = composer?.value;
-    if (!e.unknown && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    if (!e.checkOnly && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
     if (!this.canRecover(e)) return;
     if (await this.post(act, e.body, { revision, retryId: e.id, check }) && draft === e.body) composer.acknowledge(draft);
   }

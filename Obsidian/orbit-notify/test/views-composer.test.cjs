@@ -77,15 +77,73 @@ test("a reply under way stays in its card with its text when a newer comment lea
   same(field(), null, "a sent reply leaves the card");
 }));
 
-test("a reply under way is back in its card with its text after the inbox was closed and opened again", () => scene({}, async ({ view, plugin, reply }, env) => {
+test("a reply under way is back in its card with its text when the inbox opens again, also when a newer comment leads the card by then", () => scene({}, async ({ view, plugin, reply, newer }, env) => {
   reply("Half a sentence");
   await view.onClose();
+  await newer();
   const again = openView(env, env.ReminderView, plugin);
-  await again.onOpen();
-  await env.advance(2000);
-  assert.equal(again.contentEl.querySelector(CARD + " textarea")?.value, "Half a sentence");
-  await again.onClose();
+  try {
+    await again.onOpen();
+    await env.advance(2000);
+    assert.equal(again.contentEl.querySelector(CARD).dataset.comment, "comment-3");
+    assert.equal(again.contentEl.querySelector(CARD + " textarea")?.value, "Half a sentence");
+    assert.match(again.contentEl.querySelector(".orbit-notify-composer-for").textContent, /Alice/);
+  } finally { await again.onClose(); }
 }));
+
+test("Send and Cancel stay focusable but cannot interrupt a pending reply, and a failed send keeps keyboard focus", async () => {
+  let reject;
+  await scene({ add: (request, posted) => new Promise((_, no) => { posted.push(request); reject = no; }) }, async ({ card, reply, doc, posted }, env) => {
+    const input = reply("Checked");
+    const send = card().querySelector('[data-action="send"]'), cancel = card().querySelector('[data-action="cancel"]');
+    send.focus();
+    send.click();
+    await env.advance(200);
+    for (const button of [send, cancel]) {
+      assert.ok(!button.disabled, "a browser drops focus when a button is disabled");
+      assert.equal(button.getAttribute("aria-disabled"), "true");
+    }
+    cancel.click();
+    send.click();
+    assert.ok(input.isConnected && input.readOnly);
+    reject(new Error("Document thread changed. Review it before replying."));
+    await env.advance(500);
+    assert.equal(posted.length, 1);
+    same(doc.activeElement, send, "focus stays on Send for retry");
+    assert.ok(send.isConnected && !input.readOnly);
+    for (const button of [send, cancel]) assert.notEqual(button.getAttribute("aria-disabled"), "true");
+  });
+});
+
+test("a reply that is open in two inboxes has one text, is sent once and tells both why it failed", async () => {
+  let refuse;
+  await scene({ add: (request, posted) => { posted.push(request); return new Promise((_, no) => { refuse = no; }); } }, async ({ view, plugin, reply, key, field, posted }, env) => {
+    const second = openView(env, env.ReminderView, plugin), there = selector => second.contentEl.querySelector(selector);
+    try {
+      await second.onOpen();
+      await env.advance(1000);
+      reply("From the first");
+      there(CARD + ' [data-action="reply"]').click();
+      assert.equal(there(FIELD).value, "From the first");
+      there(FIELD).value = "From the second";
+      env.fire(there(FIELD), "input");
+      assert.equal(field().value, "From the second");
+      key({ key: "Enter", ctrlKey: true });
+      key({ key: "Enter", ctrlKey: true }, there(FIELD));
+      there('.orbit-notify-composer [data-action="send"]').click();
+      await env.advance(500);
+      assert.deepEqual(posted.map(item => item.text), ["From the second"]);
+      refuse(new Error("Document thread changed. Review it before replying."));
+      await env.advance(500);
+      for (const inbox of [view, second]) {
+        assert.notEqual(inbox.contentEl.querySelector(".orbit-notify-composer [role=alert]").textContent, "");
+        assert.equal(inbox.contentEl.querySelector(FIELD).readOnly, false);
+      }
+      there('.orbit-notify-composer [data-action="cancel"]').click();
+      assert.deepEqual([view, second].map(inbox => inbox.contentEl.querySelectorAll(FIELD).length), [0, 0]);
+    } finally { await second.onClose(); }
+  });
+});
 
 test("a language switch and a reload of Identity keep a reply under way: the text and the focus stay, and the buttons follow the language", () => scene({}, async ({ api, plugin, view, card, field, reply, doc }, env) => {
   const labels = () => [...card().querySelectorAll(".orbit-notify-composer button")].map(button => button.textContent);
@@ -93,14 +151,20 @@ test("a language switch and a reload of Identity keep a reply under way: the tex
   env.i18n.configureI18n(() => language);
   env.host.app.workspace.trigger("orbit-language:changed");
   await env.advance(1000);
-  reply("Half a sentence");
+  const input = reply("Half a sentence");
+  input.selectionStart = 2;
+  input.selectionEnd = 6;
+  env.fire(input, "compositionstart");
   assert.deepEqual(labels(), ["发送", "取消"]);
   language = "en";
   env.host.app.workspace.trigger("orbit-language:changed");
   await env.advance(1000);
   assert.equal(field()?.value, "Half a sentence");
   assert.deepEqual(labels(), ["Send", "Cancel"]);
-  field().focus();
+  same(field(), input, "the same editor stays connected during composition");
+  same(doc.activeElement, input, "the language switch keeps the focus");
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [2, 6]);
+  env.fire(input, "compositionend");
   const reloaded = { ...api };
   env.host.app.plugins.plugins["orbit-identity"] = { api: reloaded };
   plugin.snapshot = async () => ({ actor: reloaded.getActor(), api: reloaded, rows: [], signature: "reloaded" });
@@ -183,6 +247,124 @@ test("the send key posts a reply once, however often it is pressed or repeats wh
   assert.equal(posted.length, 1);
   same(field(), null, "the reply field has left");
 }));
+
+test("a change of account while the thread opens keeps the reply in the composer without sending it", () => scene({}, async ({ card, field, reply, posted, thread }, env) => {
+  const plugins = env.host.app.plugins.plugins, original = plugins["orbit-identity"];
+  let finish;
+  plugins["orbit-comments"].api.thread = () => new Promise(resolve => { finish = resolve; });
+  reply("Bob's private draft");
+  card().querySelector('[data-action="send"]').click();
+  await env.drain();
+  plugins["orbit-identity"] = { api: identityApi({ actor: "alice" }) };
+  finish(thread);
+  await env.drain();
+  plugins["orbit-identity"] = original;
+  assert.equal(posted.length, 0);
+  assert.equal(field()?.value, "Bob's private draft");
+  assert.match(card().querySelector(".orbit-notify-composer [role=alert]").textContent, /身份|Identity/);
+}));
+
+test("a replacement of Identity, even for the same account, cancels a pending change of thread state", () => scene({}, async ({ plugin, thread }, env) => {
+  const plugins = env.host.app.plugins.plugins, actions = [];
+  const api = plugins["orbit-comments"].api;
+  api.resolve = async () => { actions.push("resolve"); };
+  api.thread = async () => { plugins["orbit-identity"] = { api: identityApi() }; return thread; };
+  await assert.rejects(plugin.resolveCommentThread({ topicId: thread.id }, true), /Identity/);
+  assert.equal(actions.length, 0);
+}));
+
+test("a comment action that finishes under a different account never marks its inbox read", () => scene({}, async ({ plugin, thread }, env) => {
+  const plugins = env.host.app.plugins.plugins, original = plugins["orbit-identity"], marks = [];
+  const change = async () => { plugins["orbit-identity"] = { api: identityApi({ actor: "alice" }) }; };
+  Object.assign(plugins["orbit-comments"].api, { add: change, resolve: change, openThread: change });
+  plugin.markActivity = () => marks.push(plugin.actorNow());
+  const row = { topicId: thread.id, commentId: "comment-2", rows: [{ id: hex(8) }] };
+  await plugin.replyToComment(row, "Sent");
+  plugins["orbit-identity"] = original;
+  await plugin.resolveCommentThread(row, true);
+  plugins["orbit-identity"] = original;
+  await plugin.openCommentThread("bob", row, original.api);
+  assert.deepEqual(marks, []);
+}));
+
+test("a late post cannot discard a replacement reply or an edit back to the same words, even on reopening", async () => {
+  for (const replace of [true, false]) {
+    let answer;
+    await scene({ add: () => new Promise(resolve => { answer = resolve; }) }, async ({ view, card, field, reply, plugin, key }, env) => {
+      reply("Please check");
+      key({ key: "Enter", ctrlKey: true });
+      await env.advance(121000);
+      if (replace) {
+        card().querySelector('[data-action="cancel"]').click();
+        reply("A replacement");
+      } else {
+        for (const text of ["Please check again", "Please check"]) { field().value = text; env.fire(field(), "input"); }
+      }
+      answer({ ok: true });
+      await env.advance(1000);
+      assert.ok(plugin.hasUnsavedWork(), "the unsent reply still prevents a reload");
+      await view.onClose();
+      const again = openView(env, env.ReminderView, plugin);
+      try {
+        await again.onOpen();
+        await env.advance(1000);
+        assert.equal(again.contentEl.querySelector(FIELD)?.value, replace ? "A replacement" : "Please check");
+      } finally { await again.onClose(); }
+    });
+  }
+});
+
+test("reopening the inbox keeps a pending reply locked and a successful post closes the live editor", async () => {
+  let answer;
+  await scene({ add: (request, posted) => new Promise(resolve => { posted.push(request); answer = resolve; }) }, async ({ view, reply, key, posted, plugin }, env) => {
+    reply("Just once");
+    key({ key: "Enter", ctrlKey: true });
+    await env.advance(100);
+    await view.onClose();
+    const again = openView(env, env.ReminderView, plugin);
+    try {
+      await again.onOpen();
+      await env.advance(1000);
+      const field = again.contentEl.querySelector(FIELD);
+      key({ key: "Enter", metaKey: true }, field);
+      again.contentEl.querySelector('[data-action="send"]').click();
+      await env.advance(100);
+      assert.equal(posted.length, 1);
+      assert.ok(field.readOnly);
+      answer({ ok: true });
+      await env.advance(1500);
+      same(again.contentEl.querySelector(FIELD), null, "no stale composer remains in the reopened inbox");
+      assert.ok(!plugin.hasUnsavedWork());
+    } finally { await again.onClose(); }
+  });
+});
+
+test("a send failure after reopening appears on the current reply and clears on retry", async () => {
+  let reject, tries = 0;
+  await scene({ add: () => ++tries === 1 ? new Promise((_, no) => { reject = no; }) : Promise.resolve({ ok: true }) }, async ({ view, reply, key, plugin }, env) => {
+    reply("Try again");
+    key({ key: "Enter", ctrlKey: true });
+    await env.advance(100);
+    await view.onClose();
+    const again = openView(env, env.ReminderView, plugin);
+    try {
+      await again.onOpen();
+      await env.advance(1000);
+      env.host.app.workspace.trigger("orbit-language:changed");
+      await env.advance(1000);
+      reject(new Error("Document thread changed. Review it before replying."));
+      await env.advance(1000);
+      const field = again.contentEl.querySelector(FIELD), alert = again.contentEl.querySelector(".orbit-notify-composer [role=alert]");
+      assert.ok(alert.textContent, "the new editor says why sending failed");
+      assert.ok(!field.readOnly);
+      assert.equal(field.value, "Try again");
+      key({ key: "Enter", ctrlKey: true }, field);
+      assert.equal(alert.textContent, "");
+      await env.advance(1000);
+      assert.equal(tries, 2);
+    } finally { await again.onClose(); }
+  });
+});
 
 test("a key that belongs to an input method neither closes nor sends the reply", () => scene({}, async ({ field, reply, key, posted }, env) => {
   const input = reply("第二段的数字需要改成 shuzi");

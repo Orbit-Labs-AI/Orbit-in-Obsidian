@@ -1,7 +1,7 @@
 "use strict";
 
-const { parsePersonalTasks, isPersonalTaskPath } = require("./personal-tasks");
-const { documentAuthors, documentOwner } = require("./document-metadata");
+const { parsePersonalTasks, isPersonalTaskPath } = require("./task-note-format");
+const { documentAuthors, documentLogins, documentOwner } = require("./document-metadata");
 const { inStore, place, currentLayout } = require("./store-layout");
 const { agentFolderOf, within: withinFolder } = require("./vault-paths");
 const {
@@ -109,10 +109,19 @@ function documentHashes(raw, known) {
   return { documentHash, editorHash: editorText === raw ? documentHash : digest(editorText) };
 }
 
+function withRecorded(properties, recorded) {
+  if (!recorded || properties.orbit_kind === "task") return properties;
+  const assigned = documentLogins(properties.orbit_assignees), same = assigned.length === recorded.assignees.length && assigned.every(login => recorded.assignees.includes(login));
+  return {
+    ...properties, orbit_permission: recorded.permission, orbit_editors: recorded.editors, orbit_priority: recorded.priority, orbit_decision: recorded.decisionId,
+    orbit_document_id: recorded.documentId, ...(same ? {} : { orbit_assignees: recorded.assignees }),
+  };
+}
+
 function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   if (!safePath(path)) return [];
   if (hasConflictMarkers(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
-  const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
+  const { properties, body, offset } = splitFrontmatter(raw, parseYaml), fm = withRecorded(properties, known?.recorded);
   if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
   const normBody = body.includes("\r") ? body.replace(/\r\n/g, "\n") : body;
   const lines = normBody.split("\n"), records = [], provisional = [], duplicate = new Map();
@@ -314,7 +323,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !loginsOfSpans(ownSpansOf(), roster).length) continue;
     if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A candidate block exceeds 64 KiB; split it before indexing.");
 
-    const id = managed ? fm.orbit_id : explicit || stableId(`${key}\0${nth}`), assignees = managed ? assignedDocument : assigned;
+    const derived = again => { const next = stableId(`${key}\0${nth}${again ? `\0${again}` : ""}`); return node.type === "document" && known?.taken?.(next) ? derived(again + 1) : next; };
+    const id = managed ? fm.orbit_id : explicit || derived(0), assignees = managed ? assignedDocument : assigned;
     const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox), wholeTask = documentTask && node.type === "document";
     let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
     if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
@@ -369,16 +379,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     n.record.parentId = n.record.values.parentId = p?.record.id || "";
     n.record.depth = p ? p.record.depth + 1 : 0;
   }
-  const byId = new Map(records.map(r => [r.id, r]));
-  for (const r of records) {
-    if (!r.source.personal && !r.source.documentTask) continue;
-    const seen = new Set([r.id]);
-    for (let p = byId.get(r.parentId); p; p = byId.get(p.parentId)) {
-      if (seen.has(p.id)) throw new Error("Task parents form a cycle.");
-      seen.add(p.id);
-      r.depth++;
-    }
-  }
+  const { parentsOf, depthIn } = require("../tasks/task-tree"), parents = parentsOf(records);
+  for (const r of records) if (r.source.personal || r.source.documentTask) r.depth = depthIn(parents, r.id);
   return linkChildren(records);
 }
 

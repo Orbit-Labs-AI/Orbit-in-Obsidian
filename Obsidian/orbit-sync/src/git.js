@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const nodePath = require("node:path");
 const { createHash } = require("node:crypto");
+const { INHERITED_GIT_ENV } = require("../../orbit-core/node/git-binary");
 
 const PROMPT_ENV = {
   GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "",
@@ -33,11 +34,18 @@ const OFFLINE_RE = new RegExp(
   "i",
 );
 const NO_COMMIT_YET = /^fatal: Not a valid object name HEAD$/m;
-const LOCK_RE = /Unable to create '[^'\n]*\.lock'/i;
-const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i;
+const FILE_ERROR_RE = /^(?:fatal|error): (?:(?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|(?:write|read|create) (?:file|directory|symlink|leading directories))\b|(?:open|l?stat|unlink)\()/i;
+const LOCK_RE = /Unable to create '(.+\.lock)': File exists\b/i;
 
 const pathKey = v => String(v).normalize("NFC").toLowerCase();
 const blobOid = (data, length) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+const lfBytes = data => Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+function bytesForBlob(data, oid) {
+  if (blobOid(data, oid.length) === oid) return data;
+  if (!data.includes(13)) return null;
+  const normalized = lfBytes(data);
+  return blobOid(normalized, oid.length) === oid ? normalized : null;
+}
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
@@ -61,16 +69,18 @@ class GitError extends Error {
 
 function classify(text) {
   const lines = String(text || "").split(/\r?\n/).filter(l => ERR_LINE.test(l));
+  if (lines.some(l => FILE_ERROR_RE.test(l))) return "";
   const v = lines.join("\n");
   if (/hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(v)) return "";
   if (/^Git timed out/m.test(v)) return "timeout";
   if (/Host key verification failed/i.test(v)) return "hostkey";
   if (AUTH_RE.test(v)) return "auth";
   const local = lines.filter(l => !/^ ?remote: /.test(l)).join("\n");
-  if (LOCK_RE.test(local)) return IDX_LOCK_RE.test(local) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
+  const lock = LOCK_RE.exec(local);
+  if (lock) return /[\\/]index\.lock$/i.test(lock[1]) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
   if (REJECTED_RE.test(v)) return "rejected";
   if (OFFLINE_RE.test(v)) return "offline";
-  if (/index\.lock|another git process/i.test(v)) return "locked";
+  if (/^(?:fatal|error): another git process\b/im.test(local)) return "locked";
   if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(v)) return "dirty";
   return "";
 }
@@ -145,6 +155,22 @@ async function catCheck(git, specs, fmt = "") {
   return (await catIn(git, fmt ? `--batch-check=${fmt}` : "--batch-check", specs)).stdout.toString("utf8").split("\n");
 }
 
+async function versionInHistory(git, head, blobs) {
+  if (!blobs.size || ![...blobs.values()].every(Boolean)) return false;
+  if (blobs.size === 1) {
+    const [[p, oid]] = blobs;
+    return Boolean((await git.text(["log", "-1", "--format=%H", `--find-object=${oid}`, head, "--", p], { ok: [0] })).trim());
+  }
+  const paths = [...blobs.keys()];
+  const commits = (await git.text(["rev-list", head, "--", ...paths], { ok: [0] })).split("\n").filter(s => OID_RE.test(s));
+  for (let i = 0; i < commits.length; i += 128) {
+    const batch = commits.slice(i, i + 128);
+    const oids = await catCheck(git, batch.flatMap(s => paths.map(p => `${s}:${p}`)), "%(objectname)");
+    if (batch.some((_, n) => paths.every((p, j) => oids[n * paths.length + j] === blobs.get(p)))) return true;
+  }
+  return false;
+}
+
 async function catBatch(git, specs) {
   const out = new Map();
   if (!specs.length) return out;
@@ -193,19 +219,19 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function listTree(git, tree, flags, paths) {
+async function listTree(git, tree, flags, paths, { ok = [0, 128] } = {}) {
   const out = [];
   for (const batch of chunksOf(paths)) {
-    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok: [0, 128] });
+    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok });
     if (r.code !== 0 && !NO_COMMIT_YET.test(r.stderr)) throw new GitError(r.stderr.trim() || "git ls-tree failed", { code: r.code, stderr: r.stderr, args: ["ls-tree"] });
     for (const entry of r.stdout.toString("utf8").split("\0")) if (entry) out.push(entry);
   }
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths) {
+async function lsTreeBlobs(git, tree, paths, options) {
   const out = new Map();
-  for (const entry of await listTree(git, tree, [], paths)) {
+  for (const entry of await listTree(git, tree, [], paths, options)) {
     const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
@@ -213,6 +239,31 @@ async function lsTreeBlobs(git, tree, paths) {
 }
 
 async function lsTreeNames(git, tree, paths) { return new Set(await listTree(git, tree, ["-r", "--name-only"], paths)); }
+
+function parseMergeTree(raw) {
+  const fields = raw.split("\0"), stages = new Map(), renames = [];
+  let i = 1;
+  for (; fields[i]; i++) {
+    const m = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(fields[i]);
+    if (!m) continue;
+    if (!stages.has(m[4])) stages.set(m[4], {});
+    stages.get(m[4])[m[3]] = { mode: m[1], sha: m[2] };
+  }
+  for (i++; fields[i];) {
+    const count = Number(fields[i++]);
+    if (!Number.isInteger(count) || count < 0 || i + count + 2 > fields.length) break;
+    const type = fields[i + count];
+    if (count === 3 && type === "CONFLICT (rename/rename)") {
+      const paths = fields.slice(i, i + count);
+      if (paths.every((p, j) => {
+        const e = stages.get(p);
+        return e && Object.keys(e).length === 1 && e[j + 1]?.mode.startsWith("100");
+      })) renames.push({ base: paths[0], ours: paths[1], theirs: paths[2] });
+    }
+    i += count + 2;
+  }
+  return { tree: fields[0], stages, renames };
+}
 
 function parseStatus(raw) {
   const fields = raw.split("\0"), entries = [];
@@ -314,6 +365,7 @@ function createGit({
   clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
 }) {
   const base = { ...env, ...PROMPT_ENV };
+  for (const name of Object.keys(env)) if (INHERITED_GIT_ENV.includes(name.toUpperCase())) delete base[name];
   const pos = (v, fb) => (Number.isFinite(v) && v > 0 ? v : fb);
   const tRead = pos(timeout, 60000), tWrite = pos(mutatingTimeout, MUTATING_TIMEOUT_MS), tMaint = pos(maintenanceTimeout, MAINTENANCE_TIMEOUT_MS);
   const limitFor = (args, l) => (
@@ -429,8 +481,8 @@ function createGit({
 }
 
 module.exports = {
-  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid,
+  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid, bytesForBlob, lfBytes, versionInHistory,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
-  parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
+  parseMergeTree, parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };

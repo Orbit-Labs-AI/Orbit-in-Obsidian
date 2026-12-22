@@ -5,6 +5,7 @@ const { STRINGS, lang } = require('./strings');
 const { protectedLines, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
+const EDITOR_BUFFER = Symbol('fileless editor');
 const STEP = 80;
 const DEAD_ZONE = 3;
 const UNREADABLE = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
@@ -36,16 +37,17 @@ function isManagedVault(plugin) {
 
 const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
 
-function notePath(host) {
-  const w = host.orbitCard?.where;
-  if (!w) return '';
-  if (w.view) return tryGet(() => w.view.state.field(editorInfoField, false)?.file?.path) || '';
-  return w.sourcePath || '';
+function editorTarget(info) {
+  return tryGet(() => {
+    const file = info?.file;
+    return file === null ? EDITOR_BUFFER : file?.path;
+  });
 }
 
 function refusalOf(plugin, path) {
   if (plugin?.markerError) void plugin.probeManagedVault();
   if (plugin?.unloaded || plugin?._managedVault === null) return lang.T.rulesLoading;
+  if (path === EDITOR_BUFFER) return null;
   if (!path) return tryGet(() => !isManagedVault(plugin)) ? null : lang.T.rulesLoading;
   const access = pluginApi(plugin?.app, 'orbit-identity')?.access;
   let refused;
@@ -70,7 +72,11 @@ function refusalOf(plugin, path) {
   return lang.T.noEditRight(list);
 }
 
-const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
+function refusal(plugin, host) {
+  const where = host.orbitCard?.where;
+  const target = where?.view ? editorTarget(tryGet(() => where.view.state.field(editorInfoField, false))) : where?.sourcePath;
+  return refusalOf(plugin, target);
+}
 
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
@@ -248,7 +254,7 @@ function toggleLine(plugin, checking, editor, info) {
   const link = parseLinkLine(text);
   if (!link || insideBlock(editor, lineNo)) return false;
   if (checking) return true;
-  const denied = refusalOf(plugin, info?.file?.path);
+  const denied = refusalOf(plugin, editorTarget(info));
   if (denied) {
     new Notice(denied);
     return true;
@@ -279,7 +285,7 @@ function addControls(plugin, host) {
   }
 }
 
-function startResize(plugin, event, host, handle) {
+function startResize(plugin, event, host, handle, drag) {
   if (event.button !== 0 || !event.isPrimary) return;
   stop(event);
   const denied = refusal(plugin, host);
@@ -287,6 +293,7 @@ function startResize(plugin, event, host, handle) {
     new Notice(denied);
     return;
   }
+  drag.cancel?.();
   const doc = host.ownerDocument;
   const win = doc.defaultView;
   const card = host.orbitCard;
@@ -308,19 +315,23 @@ function startResize(plugin, event, host, handle) {
     if (!frame) frame = win.requestAnimationFrame(draw);
   };
   const finish = (next) => {
-    if (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId) return;
-    if (next.type === 'keydown') stop(next);
+    if (next && (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId)) return;
+    if (next?.type === 'keydown') stop(next);
+    drag.cancel = null;
+    tryGet(() => handle.releasePointerCapture(event.pointerId));
     for (const [t, fn] of listeners) doc.removeEventListener(t, fn, true);
     if (frame) win.cancelAnimationFrame(frame);
     host.removeClass('is-resizing');
     doc.body.removeClass('tweet-card-resizing');
-    if (next.type === 'pointerup' && moved && width !== now) {
+    if (host.orbitCard !== card) return;
+    if (next?.type === 'pointerup' && moved && width !== now) {
       draw();
       resizeCard(plugin, host, width);
     } else {
       setCardWidth(host, card.width, card.ref.provider.minWidth);
     }
   };
+  drag.cancel = () => finish();
   const listeners = [
     ['pointermove', move],
     ['pointerup', finish],
@@ -337,10 +348,11 @@ function startResize(plugin, event, host, handle) {
 
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
+  const drag = {};
   const handlers = [
     ['pointerdown', (e, h) => {
       const rh = e.target.closest('.tweet-card-resize');
-      if (rh) startResize(plugin, e, h, rh);
+      if (rh) startResize(plugin, e, h, rh, drag);
     }],
     ['dblclick', (e, h) => {
       if (!e.target.closest('.tweet-card-resize')) return;
@@ -374,11 +386,12 @@ function listen(plugin, doc) {
     return [type, listener];
   });
   plugin.listening.set(doc, () => {
+    drag.cancel?.();
     for (const [t, fn] of added) doc.removeEventListener(t, fn, { capture: true });
   });
 }
 
 module.exports = {
-  managedMarkers, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
+  managedMarkers, editorTarget, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
   openMenu, lineMenu, toggleLine, addControls, listen,
 };

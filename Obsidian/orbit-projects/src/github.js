@@ -11,6 +11,8 @@ const HTML_TYPE = "application/vnd.github.html+json";
 const PAGE_SIZE = 100;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const RETRY_FIRST_MS = 15000;
+const RETRY_MAX_MS = 300000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const ERRORS = {
   auth: () => t("GitHub did not accept the token."),
@@ -19,18 +21,21 @@ const ERRORS = {
   permissions: () => t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions."),
   access: () => t("The repository is private or does not exist for this account."),
   invalid: () => t("GitHub refused the request."),
+  "review-unavailable": () => t("Only an open pull request by someone else can be reviewed here."),
   offline: () => t("GitHub could not be reached."),
 };
 
 class GitHubError extends Error {
   constructor(code, status = 0, reset = 0, detail = "") {
-    super(detail || (ERRORS[code] || (() => t("GitHub answered with an error.")))());
+    super(detail || (Object.hasOwn(ERRORS, code) ? ERRORS[code]() : t("GitHub answered with an error.")));
     this.name = "GitHubError";
     this.code = code;
     this.status = status;
     if (reset) this.reset = reset;
   }
 }
+
+const retryDelay = failures => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
 
 function loopbackHttpAllowed(flag) {
   if (typeof flag === "boolean") return flag;
@@ -98,6 +103,11 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
     let settled = false;
     const onAbort = () => req.destroy(new Error("Request aborted"));
     const done = (err, res) => { if (!settled) { settled = true; signal?.removeEventListener?.("abort", onAbort); err ? reject(err) : resolve(res); } };
+    const lost = err => {
+      if (settled || !req.reusedSocket || signal?.aborted || agents[parsed.protocol] !== agent) return done(err);
+      for (const idle of Object.values(agent.freeSockets).flat()) idle.destroy();
+      return method === "GET" && err?.code ? done(null, send({ url, headers, signal })) : done(err);
+    };
     const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs, agent }, res => {
       const status = +res.statusCode || 0;
       const rh = lowerHeaders(res.headers);
@@ -118,7 +128,7 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
     });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     req.on("timeout", () => req.destroy(new Error("Request timed out")));
-    req.on("error", done);
+    req.on("error", lost);
     if (body !== undefined) req.write(body);
     req.end();
   });
@@ -191,17 +201,18 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
   const own = tUrl => { try { const u = new URL(tUrl); return u.origin === origin && (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`) || tUrl === graphqlUrl); } catch { return false; } };
   const shared = (k, run) => inflight.get(k) || (() => { const p = Promise.resolve().then(run).finally(() => { if (inflight.get(k) === p) inflight.delete(k); }); inflight.set(k, p); return p; })();
   const parseJson = (txt, st) => { if (!txt) return null; try { return JSON.parse(txt); } catch { throw new GitHubError("failed", st); } };
+  const resourceOf = target => target === graphqlUrl ? "graphql" : target.startsWith(`${base}/search/`) ? "search" : "core";
   const failOf = (st, h, txt, tUrl) => {
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
     let msg = "";
-    if ((st === 403 || st === 405 || st === 409 || st === 422) && txt) {
+    if (st === 403 && txt) {
       try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
     }
     const ra = +h["retry-after"];
     if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
       return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), {
-        limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || "core"),
+        limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || resourceOf(tUrl)),
       });
     }
     if (st === 403) {
@@ -209,7 +220,10 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
       return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
     }
-    if (st === 405 || st === 409) return new GitHubError("invalid", st, 0, msg);
+    if (st === 405 || st === 409) {
+      const changed = st === 409 && /\/pulls\/\d+\/merge$/.test(tUrl);
+      return new GitHubError("invalid", st, 0, changed ? t("Head branch was modified. Review and try the merge again.") : "");
+    }
     return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
   };
 
@@ -223,22 +237,29 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     };
     let ans;
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
-    catch (e) { if (e?.code === "session-changed" || signal?.aborted) throw e; throw new GitHubError("offline"); }
+    catch (e) {
+      if (e?.code === "session-changed" || e?.name === "AbortError" || e?.code === "ABORT_ERR" || signal?.aborted) throw e;
+      const error = new GitHubError("offline");
+      if (["ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e?.code)) error.notSent = true;
+      throw error;
+    }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;
     const rh = lowerHeaders(ans?.headers);
     if (st >= 300 && st < 400 && st !== 304) throw new GitHubError("invalid", st);
-    rate?.noteHeaders?.(rh);
+    rate?.noteHeaders?.(rh, resourceOf(tUrl));
     return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
   }
 
+  const runRequest = (target, work) => rate?.request ? rate.request(resourceOf(target), work) : work();
+
   function fetchJson(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal, allow304 = false, fresh = false } = {}) {
-    const run = async () => {
+    const run = () => runRequest(tUrl, async () => {
       const { status, headers, text, links } = await exchange(method, tUrl, { accept, body, etag, signal });
       if (allow304 && status === 304) return { status, body: null, etag: headers.etag || etag, links, headers };
       if (status < 200 || status >= 300) throw failOf(status, headers, text, tUrl);
       return { status, body: parseJson(text, status), etag: headers.etag || "", links, headers };
-    };
+    });
     return method === "GET" && !fresh ? shared(`${allow304 ? "C" : "G"} ${accept} ${tUrl} ${etag}`, run) : run();
   }
 
@@ -258,12 +279,18 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     conditional: (target, opts = {}) => (!own(target) ? Promise.reject(new GitHubError("invalid")) : fetchJson("GET", target, { ...opts, allow304: true })),
     async graphql(query, variables = {}, { signal } = {}) {
       if (!token) throw new GitHubError("auth", 401);
-      const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
-      if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
-      const ans = parseJson(text, status);
-      const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
-      if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError(errors.some(e => e.type === "RATE_LIMITED") ? "rate" : "invalid", status), { graphqlErrors: errors });
-      return { data: ans.data, errors };
+      return runRequest(graphqlUrl, async () => {
+        const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
+        if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
+        const ans = parseJson(text, status);
+        const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
+        if (errors.some(e => e.type.toUpperCase() === "RATE_LIMITED")) {
+          const reset = Date.parse(ans?.data?.rateLimit?.resetAt) || +headers["x-ratelimit-reset"] * 1000 || 0;
+          throw Object.assign(new GitHubError("rate", 429, reset), { resource: "graphql", graphqlErrors: errors });
+        }
+        if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError("invalid", status), { graphqlErrors: errors });
+        return { data: ans.data, errors };
+      });
     },
     viewer: () => req("GET", "/user"),
     repo: r => req("GET", repoPath(r)),
@@ -292,23 +319,17 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
     async openPulls(r, { head } = {}) {
       const [o] = splitRepo(r);
-      let next = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
-      const seen = new Set(), pulls = [];
-      while (next && !seen.has(next) && seen.size < 50) {
-        seen.add(next);
-        const page = await fetchJson("GET", next);
-        if (!Array.isArray(page.body)) throw new GitHubError("failed");
-        pulls.push(...page.body.filter(p => !head || p?.head?.ref === head));
-        next = page.links?.next;
-      }
-      if (next) throw new GitHubError("failed");
-      return pulls;
+      const start = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
+      const { readPages } = require("../../orbit-core/projects/pages");
+      const read = (u, opts) => fetchJson("GET", u, { ...opts, allow304: true });
+      const { rows } = await readPages(read, start, { maxPages: 50, key: p => p.number });
+      return rows.filter(p => !head || p.head?.ref === head);
     },
   };
 }
 
 module.exports = {
   DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, PAGE_SIZE, JSON_TYPE, HTML_TYPE,
-  GitHubError, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
+  GitHubError, retryDelay, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
   createTransport, createClient, parseCardUrl, cardKey, cardSummary,
 };

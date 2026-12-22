@@ -29,15 +29,22 @@ function nodeDeps() {
   } catch { return null; }
 }
 
-function withTimeout(promise, ms) {
-  if (!(ms > 0)) return Promise.reject(new Error('timeout'));
-  const settled = Promise.resolve(promise);
-  settled.catch(() => {});
-  let timer;
-  return Promise.race([
-    settled,
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); }),
-  ]).finally(() => clearTimeout(timer));
+async function withTimeout(ms, parent, run) {
+  if (!(ms > 0)) throw new Error('timeout');
+  if (parent?.aborted) throw abortErr(parent);
+  const ctl = new AbortController();
+  const abort = () => ctl.abort(abortErr(parent));
+  parent?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => ctl.abort(new Error('timeout')), ms);
+  try {
+    return await Promise.race([
+      new Promise((_, reject) => ctl.signal.addEventListener('abort', () => reject(abortErr(ctl.signal)), { once: true })),
+      run(ctl.signal),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener('abort', abort);
+  }
 }
 
 async function resolvePublicAddrs(host, dns, signal) {
@@ -90,18 +97,14 @@ function bomEncoding(bytes) {
 }
 
 function headScanner(collect) {
-  let tag = '', naming = false, quote = '', rawEnd = '', dashes = -1;
+  let tag = '', naming = false, value = '', rawEnd = '', comment = null;
   let start = 0, title = 0;
   return (text) => {
     for (let i = 0; i < text.length; i += 1) {
       const ch = text[i];
-      if (dashes >= 0) {
-        if (ch === '>' && dashes >= 2) dashes = -1;
-        else dashes = ch === '-' ? dashes + 1 : 0;
-        continue;
-      }
-      if (quote) {
-        if (ch === quote) quote = '';
+      if (comment !== null) {
+        if (ch === '>' && (!comment || comment === '-' || comment.endsWith('--') || comment === '--!')) comment = null;
+        else comment = (comment + ch).slice(-3);
         continue;
       }
       if (!tag || (naming && ch === '<')) {
@@ -112,14 +115,23 @@ function headScanner(collect) {
         if (!/[\s>]/.test(ch) && (ch !== '/' || tag === '<')) {
           if (tag.length < 10) tag += ch.toLowerCase();
           if (rawEnd && !rawEnd.startsWith(tag)) tag = '';
-          if (tag === '<!--') { tag = ''; dashes = 0; }
+          if (tag === '<!--') { tag = ''; comment = ''; }
           continue;
         }
         naming = false;
         if (rawEnd && rawEnd !== tag) { tag = ''; continue; }
       }
-      if (ch === '"' || ch === "'") quote = ch;
+      if (value === '=') {
+        if (/\s/.test(ch)) continue;
+        value = ch === '"' || ch === "'" ? ch : 'unquoted';
+      } else if (value === 'unquoted') {
+        if (/\s/.test(ch)) value = '';
+      } else if (value) {
+        if (ch === value) value = '';
+        continue;
+      } else if (ch === '=') value = '=';
       if (ch !== '>') continue;
+      value = '';
       if (rawEnd) {
         if (rawEnd === '</title') collect?.(text.slice(title, i + 1));
         rawEnd = '';
@@ -194,7 +206,7 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
         };
         let resEnded = false;
         const enc = (headersOf(response)['content-encoding'] || '').toLowerCase().trim();
-        if (enc && enc !== 'identity') {
+        if (enc && !/^(?:identity|none|utf-?8)$/.test(enc)) {
           if (!Object.hasOwn(DECODERS, enc) || !zlib?.[DECODERS[enc]]) return end(new Error('unsupported-content-encoding'));
           dec = zlib[DECODERS[enc]]();
         }
@@ -218,75 +230,67 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
   });
 }
 
-async function nodeRequest(url, opts, deps) {
+async function nodeRequest(url, opts, deps, signal) {
   const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  const ms = posNum(opts.timeout, TIMEOUT_MS);
   const maxBytes = posNum(opts.maxBytes, MAX_BYTES);
   const maxRedirects = posNum(opts.maxRedirects, MAX_REDIRECTS, 0);
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(new Error('timeout')), ms);
   let cur = url;
   let headers = opts.headers;
   let hops = 0;
-  try {
-    while (true) {
-      if (!validate(cur)) throw new Error('blocked-url');
-      const u = new URL(cur);
-      const transport = u.protocol === 'http:' ? deps.http?.request : deps.https?.request;
-      if (typeof transport !== 'function') throw new Error('node-http-unavailable');
-      const addrs = await resolvePublicAddrs(u.hostname, deps.dns, ctl.signal);
-      const hop = await singleHop({
-        url: cur,
-        headers,
-        addrs,
-        maxBytes,
-        truncate: Boolean(opts.truncate),
-        stopAtHead: Boolean(opts.stopAtHead),
-        signal: ctl.signal,
-        transport,
-        zlib: deps.zlib,
-      });
-      if (!REDIRECTS.has(hop.status) || !String(hop.headers?.location || '').trim()) {
-        return makeResponse(hop.status, hop.headers, hop.buffer);
-      }
-      if (++hops > maxRedirects) throw new Error('too-many-redirects');
-      const next = new URL(hop.headers.location, cur).href;
-      if (!validate(next)) throw new Error('blocked-redirect');
-      if (headers && u.origin !== new URL(next).origin) {
-        const stripped = Object.entries(headers).filter(([k]) => !/^(?:authorization|cookie|proxy-authorization)$/i.test(k));
-        headers = Object.fromEntries(stripped);
-      }
-      cur = next;
+  while (true) {
+    if (!validate(cur)) throw new Error('blocked-url');
+    const u = new URL(cur);
+    const transport = u.protocol === 'http:' ? deps.http?.request : deps.https?.request;
+    if (typeof transport !== 'function') throw new Error('node-http-unavailable');
+    const addrs = await resolvePublicAddrs(u.hostname, deps.dns, signal);
+    const hop = await singleHop({
+      url: cur,
+      headers,
+      addrs,
+      maxBytes,
+      truncate: Boolean(opts.truncate),
+      stopAtHead: Boolean(opts.stopAtHead),
+      signal,
+      transport,
+      zlib: deps.zlib,
+    });
+    if (!REDIRECTS.has(hop.status) || !String(hop.headers?.location || '').trim()) {
+      return makeResponse(hop.status, hop.headers, hop.buffer);
     }
-  } finally {
-    clearTimeout(timer);
+    if (++hops > maxRedirects) throw new Error('too-many-redirects');
+    const next = new URL(hop.headers.location, cur).href;
+    if (!validate(next)) throw new Error('blocked-redirect');
+    if (headers && u.origin !== new URL(next).origin) {
+      const stripped = Object.entries(headers).filter(([k]) => !/^(?:authorization|cookie|proxy-authorization)$/i.test(k));
+      headers = Object.fromEntries(stripped);
+    }
+    cur = next;
   }
 }
 
-const obsRequest = (url, headers, ms) => withTimeout(
-  requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }),
-  ms,
-);
+const obsRequest = (url, headers, ms, signal) => withTimeout(ms, signal, () =>
+  requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }));
 
 async function request(url, opts = {}) {
   const deps = nodeDeps();
-  if (deps) return nodeRequest(url, opts, deps);
+  const ms = posNum(opts.timeout, TIMEOUT_MS);
+  if (deps) return withTimeout(ms, opts.signal, signal => nodeRequest(url, opts, deps, signal));
   const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
   if (!validate(url)) throw new Error('blocked-url');
-  const res = await obsRequest(url, opts.headers, posNum(opts.timeout, TIMEOUT_MS));
+  const res = await obsRequest(url, opts.headers, ms, opts.signal);
   if (opts.maxBytes && res?.arrayBuffer?.byteLength > opts.maxBytes && !opts.truncate) {
     throw new Error('response-too-large');
   }
   return res;
 }
 
-function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS } = {}) {
+function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS, signal } = {}) {
   let u;
   try { u = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
   if (u.protocol !== 'https:' || u.username || u.password || u.port || !FIXED_HOSTS.has(u.hostname)) {
     return Promise.reject(new Error('blocked-url'));
   }
-  return obsRequest(url, headers, timeout);
+  return obsRequest(url, headers, timeout, signal);
 }
 
 module.exports = { request, fixedHostRequest, isRefusal, jsonOf, headersOf, bomEncoding, headMetadata };

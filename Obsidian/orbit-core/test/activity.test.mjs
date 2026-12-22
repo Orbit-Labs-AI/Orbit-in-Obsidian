@@ -137,6 +137,71 @@ describe("activity rows from journal events", () => {
   });
 });
 
+describe("what an analysis could not read", () => {
+  const timeout = () => Object.assign(new Error("git blame timed out."), { code: null, signal: "SIGTERM", timedOut: true });
+  const file = event => recordPath(2, "events", event.id, event.at);
+  const batchOf = events => eventBatch(events.map(event => ({ event, path: file(event) })));
+  const reasons = batch => batch.rows.map(row => row.reason).sort();
+  const failures = batch => batch.failed.map(({ path: where, commentId }) => [where, commentId]);
+  const run = (input, more) => analyzeBatch({ ...input, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({}), members: [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }], ...more });
+
+  it("a page whose authors Git cannot name is reported with its path instead of counting as read", async () => {
+    const input = pageBatch("Notes/plan.md", "# Plan\n", "# Plan\n\n@bob please look.\n");
+    const log = input.git.log;
+    input.git.log = async () => [...await log(), { sha: BASE, at: 900, login: "carol", email: "", message: "edit", paths: [{ path: "Notes/plan.md", status: "M" }] }];
+    input.git.blame = async () => { throw timeout(); };
+    const batch = await run(input);
+    assert.deepEqual([batch.rows, batch.notices, failures(batch)], [[], [], [["Notes/plan.md", undefined]]]);
+    assert.equal(batch.failed[0].error.timedOut, true);
+    assert.ok(batch.failed.every(entry => entry.error instanceof Error));
+  });
+
+  it("a comment that needs a pack nobody can read is set aside alone; the last try takes it as it stands", async () => {
+    const parent = newId();
+    const reply = commentEvent({ text: "Yes." });
+    reply.patch.parentId = parent;
+    const other = commentEvent();
+    const input = batchOf([reply, other]);
+    const asked = [];
+    input.journal.isCold = (kind, id) => id === parent;
+    input.journal.thaw = async ({ keys }) => { asked.push(keys.length); if (keys.includes("comment/" + parent)) throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); };
+    const first = await run(input);
+    assert.deepEqual([reasons(first), failures(first)], [["comment-mention"], [[file(reply), reply.entityId]]]);
+    assert.deepEqual(asked.slice(1), [1], "only the record that is still cold is asked for by itself");
+    const last = await run(input, { final: true });
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(reply), reply.entityId]]]);
+  });
+
+  it("a comment that may have been written back from a pack is not announced before the pack was read", async () => {
+    const event = commentEvent();
+    const input = batchOf([event]);
+    input.journal.packedEvent = async () => { throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); };
+    assert.deepEqual([reasons(await run(input)), failures(await run(input))], [[], [[file(event), event.entityId]]]);
+    const last = await run(input, { final: true });
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(event), event.entityId]]]);
+  });
+
+  it("an admin's change is not credited to its owner because its receipt could not be read once", async () => {
+    const decision = newId(), at = "2026-10-15T08:00:00.000Z";
+    const values = { owner: "carol", title: "Ship it?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], mode: "single", status: "open", eligible: [] };
+    const root = { schema: 1, id: newId(), entity: "decision", entityId: decision, actor: "carol", at, parents: [], patch: values };
+    const close = { schema: 1, id: newId(), entity: "decision", entityId: decision, actor: "carol", at: "2026-10-15T09:00:00.000Z", parents: [root.id], patch: { status: "closed", outcome: "yes" } };
+    const receipt = { schema: 1, event: close.id, entity: "decision", entityId: decision, admin: "alice", owner: "carol", at: close.at };
+    const input = batchOf([close]);
+    const { blobs } = input.git;
+    let broken = true;
+    input.git.blobs = async (specs, options) => {
+      const receipts = specs.filter(spec => spec.includes("/admin/"));
+      if (receipts.length && broken) throw timeout();
+      return receipts.length ? new Map(receipts.map(spec => [spec, { text: JSON.stringify(receipt) }])) : blobs(specs, options);
+    };
+    input.journal.get = (kind, id) => (kind === "decision" && id === decision ? { values, history: [root] } : null);
+    assert.deepEqual([(await run(input)).rows, failures(await run(input))], [[], [[file(close), ""]]]);
+    broken = false;
+    assert.deepEqual((await run(input)).rows.map(row => [row.reason, row.sender]), [["decision-result", "alice"]]);
+  });
+});
+
 describe("editing trailers", () => {
   const { trailerBlock, parseTrailers, formatTrailer } = require("../collab/editing.js");
 

@@ -3,7 +3,7 @@
 const {
   STATUSES, ARRAY_FIELDS, LABEL, META, stableJson, parsePersonalTasks, maskCodeFences, contentRange, commentMarks,
   metaLine, metadataLine, emptyRegion, insertBlocks, sameTaskBlock,
-} = require("./personal-tasks");
+} = require("./task-note-format");
 
 const REGION = "<!-- orbit-tasks:", MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/, DATA_START = "<!-- orbit-task:{", CONTENT_BEGIN = "<!-- orbit-content:begin -->";
 const BLOCK_MAX_BYTES = 65536, LIST_MAX = 100, LINKS_MAX = 20;

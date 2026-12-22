@@ -3,15 +3,16 @@
 const { Component, setIcon, Menu, Scope } = require("obsidian");
 const { liveMarkdown } = require("../collab/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
-const { safe, noteName, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
+const { safe, noteName, moveNode, placeInOrder, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
 const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
+const { hiddenOf, landed, joined } = require("./drafts");
 const { newId } = require("../runtime/ids");
 const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
 const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = require("./edition");
-const { boundDecision } = require("../collab/notification-links");
+const { decisionFrozen } = require("../collab/notification-links");
 
 const loadingKit = () => require("../ui/loading");
 const agentTags = () => require("../collab/agent-tags");
@@ -35,8 +36,6 @@ const createdAt = r => String(r?.history?.[0]?.at || "");
 const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 const memberList = api => safe(() => api?.getMembers?.() || [], []);
 const labelOf = (members, login) => members.find(m => m?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-const hiddenOf = (api, id) => safe(() => api?.hidden?.("comment", id) || null);
-const landed = (api, id) => Boolean(id && (safe(() => api?.get?.("comment", id)) || hiddenOf(api, id)));
 const heldOf = (api, id) => safe(() => api?.held?.("comment", id) || null);
 const canAdmin = (api, actor) => adminAccess(api, actor).admin;
 const heldStub = (e, rootId) => ({
@@ -123,15 +122,6 @@ function relativeTime(at, now = Date.now()) {
   return safe(() => (fmt ? fmt.format(Math.round(sec / span), unit) : new Date(time).toLocaleString()), new Date(time).toLocaleString());
 }
 
-function placeInOrder(container, nodes) {
-  const kids = [...container.children];
-  if (kids.length === nodes.length && kids.every((c, i) => c === nodes[i])) return;
-  const wanted = new Set(nodes);
-  for (const c of kids) if (!wanted.has(c)) c.remove();
-  if (typeof container.insertBefore !== "function") { for (const n of nodes) container.appendChild(n); return; }
-  nodes.forEach((n, i) => { const at = container.children[i]; if (at !== n) container.insertBefore(n, at || null); });
-}
-
 const action = (parent, icon, label, onClick, cls = "") => iconAction(parent, icon, label, onClick, `orbit-discussion-action ${cls}`.trim());
 
 function openMenu(btn, entries) {
@@ -175,11 +165,12 @@ function settleAt(app, until) {
       else if (ts < soonest) soonest = ts;
     }
     if (!Number.isFinite((state.next = soonest))) return;
+    const events = eventsOf("thread"), changed = eventsOf("posted").find(name => events.includes(name)) || events[0];
     const timer = setTimeout(() => {
       if (state.timer === timer) { state.timer = null; state.next = Infinity; }
       const tNow = Date.now();
       for (const ts of [...state.times]) if (ts <= tNow + 80) state.times.delete(ts);
-      safe(() => app.workspace.trigger("orbit-comments:changed"));
+      if (changed) safe(() => app.workspace.trigger(changed));
       arm();
     }, Math.max(0, soonest - now) + 80);
     timer?.unref?.();
@@ -243,11 +234,15 @@ function renderDiscussion(parent, options = {}) {
     draft = draftStore.get(key);
     S.edit = null;
     S.reopen = draft.editId || "";
-    S.composer?.setValue(draft.text || "");
+    showText();
   };
   const showText = () => {
-    const text = draft.text || "", shown = editorValue(S.composer);
-    if (S.composer && shown !== text && (!S.composer.hasFocus() || !shown.trim())) S.composer.setValue(text);
+    const text = draft.text || "";
+    if (S.composer && editorValue(S.composer) !== text) S.composer.setValue(text);
+  };
+  const putText = text => {
+    draft.text = text;
+    for (const v of views()) v.showText();
   };
   const tellUnsaved = words => {
     const body = app.workspace?.containerEl?.ownerDocument?.body || doc.body, path = topicKind === "document" ? renderPath() : "";
@@ -344,10 +339,8 @@ function renderDiscussion(parent, options = {}) {
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => {
         if (!draft.text) { draft.actor = provider()?.getActor(); draft.topicRevision = safe(() => topicRevision(provider())); }
-        draft.text = text;
+        putText(text);
         touchDraft();
-        updateComposer();
-        for (const v of others()) v.showText();
       },
       onSubmit: () => submit(),
       onEscape: () => cancelCompose(),
@@ -363,13 +356,13 @@ function renderDiscussion(parent, options = {}) {
   };
   const isArchived = api => safe(() => {
     const r = topicKind === "decision" ? api?.get("decision", topicId) : null;
-    return Boolean(r?.archived || (r && boundDecision(app, r)));
+    return decisionFrozen(app, r);
   }, false);
   const noErrors = api => !(typeof api.errors === "function" ? api.errors() : []).length && !(api.workspace?.diagnostics || []).length;
   const available = api => {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
-    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && noErrors(api));
+    return Boolean(allows("edit", target, api?.getActor()) && !(topicKind === "decision" ? decisionFrozen(app, target) : target?.archived) && noErrors(api));
   };
   const healthyLifecycle = api => Boolean(api && !isArchived(api) && noErrors(api) && !(topicKind === "document" && typeof api.comments?.healthy === "function" && !api.comments.healthy()));
   const canWriteLifecycle = api => {
@@ -469,8 +462,7 @@ function renderDiscussion(parent, options = {}) {
       actor, at: new Date().toISOString(), state: "pending", recordId: "", message: "",
     };
     pendingPosts().push(entry);
-    draft.text = "";
-    S.composer?.setValue("");
+    putText("");
     resetReply();
     draft.compose = S.focusWanted = false;
     S.composer?.release?.();
@@ -515,7 +507,8 @@ function renderDiscussion(parent, options = {}) {
 
   function restorePost(e) {
     dropPost(e);
-    Object.assign(draft, { text: e.text, parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
+    Object.assign(draft, { parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
+    putText(e.text);
     if (e.topicRevision) draft.topicRevision = e.topicRevision;
     if (e.actor) draft.actor = e.actor;
     S.expanded = true;
@@ -536,7 +529,7 @@ function renderDiscussion(parent, options = {}) {
     if (!waits(e)) { refresh(); return; }
     dropPost(e);
     const cur = draft.text || "";
-    draft.text = cur.trim() ? `${e.text}\n\n${cur}` : e.text;
+    putText(joined(e.text, cur));
     if (!draft.parentId && e.parentId && records(provider()).some(r => r.id === e.parentId && !r.values.deleted)) {
       draft.parentId = e.parentId;
       draft.parentHeads = e.parentHeads;
@@ -673,7 +666,7 @@ function renderDiscussion(parent, options = {}) {
       forgetEdit(id);
       if (S.edit?.id === id) S.edit = null;
       for (const v of others()) v.leaveEdit(id);
-      draft.text = (draft.text || "").trim() ? `${words}\n\n${draft.text}` : words;
+      putText(joined(words, draft.text));
       draft.compose = true;
       S.actionError = t("The comment you were editing was deleted. Your text is in the reply box.");
     }
@@ -1261,7 +1254,8 @@ function renderDiscussion(parent, options = {}) {
       }
       nodes.push(st.el);
     }
-    placeInOrder(S.ui.thread, nodes);
+    const composing = S.composer?.composing ? S.ui.editorBox : S.edit?.editor?.composing ? S.edit.form : undefined;
+    placeInOrder(S.ui.thread, nodes, composing);
     for (const m of [rows, articles, undoButtons, moreButtons]) m.clear();
     S.confirmBox = null;
     S.clamps = [];
@@ -1470,7 +1464,6 @@ function renderDiscussion(parent, options = {}) {
     showText() { showText(); updateComposer(); },
     tell(message, id = "") {
       if (id && S.edit?.id === id) S.edit.message = message; else S.actionError = message;
-      showText();
       refresh();
     },
   };

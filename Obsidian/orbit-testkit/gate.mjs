@@ -151,8 +151,14 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
     if (running.ended) return never();
     const outcome = async () => {
       if (running.ended) return { ended: true };
-      const ended = new Promise(resolve => running.endings.add(() => resolve({ ended: true })));
-      return Promise.race([execute(running, entry, plan, steps).then(value => ({ value }), error => ({ error })), ended]);
+      const { promise, resolve } = Promise.withResolvers();
+      const onEnd = () => resolve({ ended: true });
+      running.endings.add(onEnd);
+      try {
+        return await Promise.race([execute(running, entry, plan, steps).then(value => ({ value }), error => ({ error })), promise]);
+      } finally {
+        running.endings.delete(onEnd);
+      }
     };
     const turned = async () => {
       if (steps.turn !== false) await new Promise(resolve => macrotask(resolve));
@@ -250,6 +256,11 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
     labels: ({ writes = false } = {}) => log.filter(entry => !writes || entry.write).map(entry => entry.label),
     get program() {
       return program;
+    },
+    get clock() { return clock; },
+    attachClock(next) {
+      if (clock && next !== clock) throw new Error("The disk already uses another clock");
+      clock = next;
     },
     cutWith(cut) {
       program.cut = cut;

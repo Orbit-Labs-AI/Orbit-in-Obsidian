@@ -1,6 +1,8 @@
 'use strict';
 
-const { MarkdownView, Plugin, debounce } = require('obsidian');
+const { MarkdownView, Notice, Plugin, debounce } = require('obsidian');
+const { configureI18n, t } = require('../../orbit-core/runtime/i18n');
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = require('../../orbit-core/runtime/plugin-data');
 const { lang, setLanguage } = require('./strings');
 const { applyStyle, setCardWidth, tryGet, pluginApi } = require('./render');
 const { protectedLines, matchLinkLine, fetchable } = require('./links');
@@ -21,9 +23,11 @@ const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:load
 
 const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
 const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
+const identityActor = (app) => tryGet(() => pluginApi(app, 'orbit-identity')?.getActor?.()) || '';
 
 class TweetCardPlugin extends Plugin {
   onload() {
+    configureI18n(() => lang.locale);
     Object.assign(this, {
       settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: null,
       epochs: { x: 0, github: 0, web: 0 },
@@ -46,7 +50,7 @@ class TweetCardPlugin extends Plugin {
     ];
     this.commandLabels = cmds.map(([id, lbl, spec]) => [this.addCommand({ id, name: lang.T[lbl], ...spec }), lbl]);
     this.registerEditorExtension(editorExtension(this));
-    this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
+    this.registerMarkdownPostProcessor(require('../../orbit-core/runtime/post-processor').guardedPostProcessor(this.app, this.manifest?.id || 'orbit-tweet-card', (el, ctx) => renderLinks(this, el, ctx)));
     this.addSettingTab((this.settingTab = new TweetCardSettingTab(this.app, this)));
     const events = [
       ['editor-paste', (e, ed, info) => this.paste(e, ed, info)],
@@ -105,18 +109,13 @@ class TweetCardPlugin extends Plugin {
         return null;
       }
     };
-    const [saved, cache] = await Promise.all([
-      this.loadData().then((d) => ({ data: d || {}, failed: false }), (err) => {
-        this.warn('tweet-card.settings-read', err);
-        return { data: {}, failed: true };
-      }),
-      readCache(),
-    ]);
+    const [saved, cache] = await Promise.all([readPluginData(this), readCache()]);
     if (this.unloaded) return;
-    this.settings = sanitizeSettings(saved.data.settings);
-    this.settingsUnreadable = saved.failed;
+    this.settings = sanitizeSettings(saved.data?.settings);
+    this.settingsUnreadable = saved.state === 'unreadable';
     const purge = this.store.hydrate(cache);
     this.projectsConnection = this.projectsConnected();
+    this.actor = identityActor(this.app);
     this.hydrated = true;
     this.syncUi(this.renderedBeforeReady ? 'detect' : null);
     if (purge) void this.writeCache();
@@ -143,7 +142,13 @@ class TweetCardPlugin extends Plugin {
 
   async saveSettings() {
     await this.ready;
-    if (!this.settingsUnreadable && !this.unloaded) await this.saveData({ settings: this.settings });
+    if (this.unloaded || this.settingsUnreadable) return;
+    try {
+      const result = await savePluginData(this, { settings: { ...this.settings } });
+      if (result === 'changed') await this.onExternalSettingsChange();
+    } catch (error) {
+      if (!this.unloaded) new Notice(error?.code === SETTINGS_NOT_SAVED ? t(error.message) : t('The settings were not saved: the settings file could not be written.'));
+    }
   }
 
   setOffline(on) {
@@ -173,7 +178,13 @@ class TweetCardPlugin extends Plugin {
 
   suiteChanged(ev) {
     if (this.unloaded || !this.hydrated) return;
-    if (ev === 'identity:changed') this.projectsChanged({ reason: 'connection' });
+    if (ev === 'identity:changed') {
+      const actor = identityActor(this.app);
+      if (actor !== this.actor || (!actor && this.projectsConnection)) {
+        this.actor = actor;
+        this.projectsChanged({ reason: 'connection' });
+      }
+    }
     const prev = lang.locale;
     this.applySettings();
     if (lang.locale !== prev) this.refreshViews('content');
@@ -183,14 +194,11 @@ class TweetCardPlugin extends Plugin {
   async onExternalSettingsChange() {
     await this.ready;
     if (this.unloaded || !this.hydrated) return;
-    let saved;
-    try {
-      saved = await this.loadData();
-    } catch (err) {
-      console.error('[Tweet Card] settings read failed', err);
-      return;
-    }
-    const next = sanitizeSettings(saved?.settings);
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === 'unreadable';
+    if (this.settingsUnreadable) return;
+    const next = sanitizeSettings(data?.settings);
     const changed = Object.keys(next).filter((k) => next[k] !== this.settings[k]);
     if (!changed.length) return;
     this.settings = next;
@@ -408,7 +416,11 @@ class TweetCardPlugin extends Plugin {
       if (scope === 'detect') v.previewMode?.rerender(true);
     });
     if (previous) {
-      for (const h of previous) if (!h.orbitCard?.where?.view) this.unwatch(h);
+      for (const h of previous) {
+        if (!this.hosts.has(h) || h.orbitCard?.where?.view) continue;
+        if (h.isConnected) this.remount(h);
+        else this.unwatch(h);
+      }
       return;
     }
     for (const h of [...this.hosts]) {

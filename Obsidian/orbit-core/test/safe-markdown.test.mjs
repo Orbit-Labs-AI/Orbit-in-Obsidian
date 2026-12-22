@@ -116,6 +116,33 @@ describe("orbit-core safe Markdown escaping rules", () => {
     assert.equal(splitPlainTextParagraphs("   "), null);
   });
 
+  it("checks indentation before trimming the first paragraph", () => {
+    for (const start of ["    ", "\t", "\n    "]) {
+      assert.equal(splitPlainTextParagraphs(start + "code\n\nParagraph"), null);
+    }
+  });
+
+  it("leaves code inside nested quotes intact and resumes escaping when the quote ends", () => {
+    const sample = "> > ~~~~md\r\n> > ~~~\r\n> > ![chart](https://example.org/chart.png) <i>test</i>";
+    const after = "> ![outside](https://example.org/outside.png) <b>x</b>";
+    const escaped = "> outside &lt;b>x&lt;/b>";
+    for (const end of ["", "\r\n> > ~~~~"]) {
+      assert.equal(escapeHtmlOutsideCode(sample + end + "\r\n" + after), sample + end + "\r\n" + escaped);
+    }
+    const quoted = "> ~~~md\n> ![chart](https://example.org/chart.png)\n> ~~~";
+    assert.equal(escapeHtmlOutsideCode(quoted), quoted);
+    const reference = "> ~~~\n> [chart]: https://example.org/chart.png\n\n![outside][real]\n\n[real]: https://example.org/real.png";
+    assert.equal(escapeHtmlOutsideCode(reference), reference.replace("![outside][real]", "outside"));
+  });
+
+  it("an over-indented marker in an example cannot expose the image after the real closer", () => {
+    for (const prefix of ["", "> ", "> > "]) {
+      const example = ["~~~", "    ~~~", "<i>sample</i>", "~~~"].map(line => prefix + line).join("\n");
+      const after = prefix + "![outside](https://example.org/outside.png)";
+      assert.equal(escapeHtmlOutsideCode(example + "\n" + after), example + "\n" + prefix + "outside");
+    }
+  });
+
   it("keeps < inside an indented code block, and still escapes an indented paragraph of a list item", () => {
     assert.equal(escapeHtmlOutsideCode("Intro\n\n    <div>code</div>\n\nAfter <b>x</b>"), "Intro\n\n    <div>code</div>\n\nAfter &lt;b>x&lt;/b>");
     assert.equal(escapeHtmlOutsideCode("- item\n\n    <b>in the item</b>"), "- item\n\n    &lt;b>in the item&lt;/b>");
@@ -171,6 +198,36 @@ describe("orbit-core safe Markdown rendering", async () => {
     const module = loadOrbitModule("markdown/safe-markdown.js", { obsidian: { MarkdownRenderer, Component } });
     return { module, calls, Component };
   }
+
+  it("strips remote images with bracketed captions, balanced URLs and list references before rendering", async () => {
+    const { module, calls } = renderer();
+    const target = createEnvironment().element("div");
+    const input = [
+      "![[chart] result](https://example.org/chart.png) ![[chart]](https://example.org/a.png)",
+      "![chart](https://example.org/plot(2).png \"Plot )\") after",
+      "![unit](<https://example.org/sample (2).png>) ![figure](https://example.org/a\\)b.png)",
+      "![daily][id] ![nested][] ![quoted] ![[local.png]] ![local](folder/p(2).png)",
+      "",
+      "- [id]: https://example.org/p.png",
+      "1. > [nested]: //example.org/img.png",
+      "> - [quoted]:",
+      ">   https://example.org/img.png",
+    ];
+    await module.renderSafeMarkdown({}, input.join("\n"), target);
+    await module.renderSafeMarkdown({}, "![outer ![nested](https://example.org/n.png)](https://example.org/a.png)", target);
+    assert.equal(calls[1], "outer nested");
+    await module.renderSafeMarkdown({}, "![plot][a\\]b]\n\n* [a\\]b]: https://example.org/n.png", target);
+    assert.equal(calls[2], "plot\n\n* [a\\]b]: https://example.org/n.png");
+    await module.renderSafeMarkdown({}, "![local][r]\n\n    [r]: https://example.org/code.png\n\n[r]: folder/p.png", target);
+    assert.equal(calls[3], "![local][r]\n\n    [r]: https://example.org/code.png\n\n[r]: folder/p.png");
+    assert.equal(calls[0], [
+      "[chart] result [chart]",
+      "chart after",
+      "unit figure",
+      "daily nested quoted ![[local.png]] ![local](folder/p(2).png)",
+      ...input.slice(4),
+    ].join("\n"));
+  });
 
   it("draws plain text at once without the renderer, also when a component is given", async () => {
     const env = createEnvironment();

@@ -85,7 +85,8 @@ shape it has.
   rewrite. Derived files must never raise conflict to-dos. State that only one device needs stays on that device
   (Identity's index snapshot and history cache from 0.1.0, the journal cache from 0.1.0-dev.5, Orbit Cards' and Orbit
   Projects' caches, and from 0.1.0-dev.6 Orbit Sync's `.git/orbit-sync/held-merges.json`, `held-aside/`,
-  `held-conflicts/`, `access-last.json` and `access-audit.json`), never in Git.
+  `held-conflicts/`, `access-last.json` and `access-audit.json`, and from 0.1.0-dev.23 its `held-config.json`), never in
+  Git.
 - View choices belong to the device and the account, never to the team: a view's layout, grouping, sort, fields,
   density, filters and folded groups go to Obsidian's local storage under a key per account (`app.saveLocalStorage`,
   per vault; Board's `orbit-board-view:<login>`, Notify's `bulletin` in `orbit-notify-device`, the changes view's
@@ -150,6 +151,86 @@ shape it has.
 - A feature that writes shared records documents the record in CONTRACT.md, its retention and its privacy limits.
 - Keep the agent bridge (`agent.mjs`) in step: each new user action that an agent may need gets a request operation.
 
+## Structure of the code
+
+Code depends in one direction. A module imports from its own folder and from the folders of the steps before it. Folders
+of one step never import each other.
+
+| Step | Folder | What it holds |
+| --- | --- | --- |
+| 1 | `orbit-core/locales`, `styles` | Words and style sheets; they import from no other folder |
+| 2 | `orbit-core/runtime` | Start, timing, change bus, capabilities, diagnostics, language |
+| 3 | `orbit-core/storage`, `node`, `tasks` | Paths and files, Git, the task graph |
+| 4 | `orbit-core/markdown` | The text of a note |
+| 5 | `orbit-core/ui` | The UI kit |
+| 6 | `orbit-core/stats`, `collab` | Statistics; the team's records and what is drawn from them |
+| 7 | `orbit-core/comments`, `projects`, `split-explorer` | Large surfaces that both editions show |
+| 8 | `orbit-collab-core` | The services of the Team edition |
+| 9 | The ten plugins | Commands, views and settings; no plugin imports another |
+
+`orbit-core/build` holds tools and stands outside this order. The order is written once, as `CORE_LAYERS` in
+`test/helpers/import-graph.mjs`; a new folder of `orbit-core` gets its place there.
+
+These tests in `orbit-collab-core/test` refuse new code that breaks the structure:
+
+| Test | It fails on | Do this instead |
+| --- | --- | --- |
+| `rule-core-boundaries` | An import from a later step or from another folder of the same step | Move what both need to an earlier step, or let the caller hand it in |
+| `rule-import-cycles` | An import that leads back to the module, also with `require` inside a function | Move what both need into a third module |
+| `rule-foreign-methods` | Methods of another file that are copied onto a class or called with its `this` | Make an object with its own state that gets what it needs by name, as `HeldConfig` in `orbit-sync/src/held-config.js` does, and call it |
+| `rule-plugin-interfaces` | A field of another Orbit plugin that is not its `api` | Add a function to the owner's `api` |
+| `rule-plugin-interfaces` | A plugin ID in `orbit-core` | The plugin or the edition hands in the `api`, or registers it with `runtime/capabilities.js` |
+| `rule-registry-keys` | A `Symbol.for(…)` name that a second module writes out | Get the key, or what stands under it, from the module that owns it |
+| `rule-event-senders` | Code that waits for an `orbit-…:…` event that nothing sends | Use the name that the sender uses |
+| `rule-module-reach` | A module that no plugin loads | Add it in the change that uses it |
+| `rule-module-reach` | A module that only hands on another one | Require the module that holds the code |
+| `rule-module-size` | A module of more than 1,000 lines | Give what has its own state or its own rule a module, with a test that loads it without its host |
+| `rule-unbound-names` | A name that is not declared, imported or known from the host | Import it; a host name that no module used before joins `HOST_NAMES` in the test |
+
+Calls that go on to another object are fine: `this.suite.name(…)` in Split View runs on the suite's own `this`.
+
+The sites from before these tests stand in `test/allowlists/<package>.json`, one line for each. New code gets no line. When
+a site goes, its line goes in the same change: `ORBIT_RATCHET=lower node --test <test file>` removes it. When code moves to
+another file, move its lines by hand.
+
+## 代码结构
+
+依赖只朝一个方向：模块只能引用自己的文件夹，以及排在前面各层的文件夹。同一层的文件夹互不引用。
+
+| 层 | 文件夹 | 内容 |
+| --- | --- | --- |
+| 1 | `orbit-core/locales`、`styles` | 词条和样式表，不引用其他文件夹 |
+| 2 | `orbit-core/runtime` | 启动、调度、变更总线、能力注册、诊断、语言 |
+| 3 | `orbit-core/storage`、`node`、`tasks` | 路径与文件、Git、任务图 |
+| 4 | `orbit-core/markdown` | 笔记正文 |
+| 5 | `orbit-core/ui` | 界面组件 |
+| 6 | `orbit-core/stats`、`collab` | 统计；团队记录及其显示 |
+| 7 | `orbit-core/comments`、`projects`、`split-explorer` | 两个版本都有的大块界面 |
+| 8 | `orbit-collab-core` | 团队版的服务 |
+| 9 | 十个插件 | 命令、视图和设置；插件之间不互相引用 |
+
+`orbit-core/build` 里是工具，不在这个顺序里。顺序只写在一处：`test/helpers/import-graph.mjs` 的 `CORE_LAYERS`。`orbit-core` 新增文件夹时，在那里给它定好位置。
+
+`orbit-collab-core/test` 里的下列测试会拦住破坏结构的新代码：
+
+| 测试 | 什么会失败 | 应该怎么做 |
+| --- | --- | --- |
+| `rule-core-boundaries` | 引用后面的层，或同一层的另一个文件夹 | 把两边都要用的部分移到更前面的层，或由调用方传入 |
+| `rule-import-cycles` | 引用绕一圈又回到自己，写在函数里的 `require` 也算 | 把两边都要用的部分放进第三个模块 |
+| `rule-foreign-methods` | 把别的文件的方法抄到一个类上，或用这个类的 `this` 去调用 | 写成自带状态的对象，需要什么就按名字传入，像 `orbit-sync/src/held-config.js` 的 `HeldConfig` 那样，再去调用它 |
+| `rule-plugin-interfaces` | 读取另一个 Orbit 插件除 `api` 以外的字段 | 在对方的 `api` 里加一个函数 |
+| `rule-plugin-interfaces` | 在 `orbit-core` 里写插件 ID | 由插件或版本传入 `api`，或用 `runtime/capabilities.js` 注册 |
+| `rule-registry-keys` | 第二个模块又写了一遍同一个 `Symbol.for(…)` 名称 | 向拥有它的模块要这个键，或直接要键下的内容 |
+| `rule-event-senders` | 等待一个没有任何代码发出的 `orbit-…:…` 事件 | 改用发送方实际使用的名称 |
+| `rule-module-reach` | 没有插件加载的模块 | 和用到它的改动一起加入 |
+| `rule-module-reach` | 只把别的模块转出去的模块 | 直接引用真正写着代码的模块 |
+| `rule-module-size` | 超过 1,000 行的模块 | 有自己的状态或规则的部分独立成模块，并写一条不需要宿主就能加载它的测试 |
+| `rule-unbound-names` | 没有声明、没有从别的模块引入、也不是宿主提供的名称 | 补上引入；第一次用到的宿主名称，加进测试里的 `HOST_NAMES` |
+
+把调用转给另一个对象没有问题：Split View 里的 `this.suite.name(…)` 用的是 suite 自己的 `this`。
+
+这些测试加入之前就有的位置，列在 `test/allowlists/<包名>.json` 里，一处一行。新代码不能加行。位置消失时，在同一次改动里删掉它的那一行：运行 `ORBIT_RATCHET=lower node --test <测试文件>` 即可。代码搬到别的文件时，手工把对应的行一起搬过去。
+
 ## Testing rules
 
 - Code holds no comments. Names say what a thing is, and a rule that used to be a comment is a test whose title is the
@@ -161,16 +242,17 @@ shape it has.
   its banner and the MIT block only. `test/comment-policy.test.mjs` enforces the rule; its `PENDING_ROOTS` lists the
   files that held comments before the rule and only shrinks (it is empty).
 - Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` runs `build.mjs --check` and then
-  `test/run-suites.mjs`, which runs every test file of the twelve suite folders (`orbit-core`, `orbit-collab-core` and
+  `test/run-suites.mjs`, which runs every test file of the suite folders (`orbit-testkit`, `orbit-core`, `orbit-collab-core` and
   the ten plugins; never `orbit-personal`) in one `node --test` with a 60 s limit per test and a leak guard that fails
   a file which leaves a timer armed after its last test. `node Obsidian/orbit-collab-core/test/run-suites.mjs
-  orbit-board orbit-sync` runs some folders and `--list` prints the files it would run. Each plugin's `npm test` runs
+  orbit-board orbit-sync` runs some folders and `--list` prints the files it would run. Use the [offline suite options](testing.md#offline-suites)
+  for local selection, isolation, shuffling and timing, never to narrow a release run. Each plugin's `npm test` runs
   its own folder (Orbit Comments' runs the collab-core, Identity and Comments folders), and `node --test
   scripts/release-policy.test.mjs` checks the release policy. Add tests only on the maintainer's request; update
   existing tests when behavior changes on purpose.
 - Rules and budgets are tests. A rule that used to be a comment or a review habit is a test whose title is the rule's
   sentence (`test/rule-*.test.mjs`, for example the busy markup, kit controls, frame timing, startup, store paths,
-  catalogs, agent operations and test loaders), and the cost of each plugin is a budget (`startup-budget`,
+  catalogs, agent operations, test loaders and [the structure of the code](#structure-of-the-code)), and the cost of each plugin is a budget (`startup-budget`,
   `resource-budget`, `render-budget`, `bundle-architecture`): bytes, modules evaluated at load, reads awaited in
   `onload` and what is left after unload. The sites that already broke a rule are listed in
   `test/allowlists/<plugin>.json`, the budgets in `test/budgets/<plugin>.json`; both may only shrink, so a new site or

@@ -168,6 +168,22 @@ test("a Pele global that cannot be wrapped leaves Obsidian's drawings alone: no 
   }
 });
 
+test("the Redraw command registers before the settings read and takes the saved language when it completes", async (t) => {
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"]);
+  const plugin = new DiagramsPlugin(createFakeApp());
+  const pending = Promise.withResolvers();
+  t.after(() => { pending.resolve(null); plugin.onunload(); restoreGlobals(); });
+  let command;
+  plugin.addCommand = value => (command = value);
+  plugin.loadData = () => pending.promise;
+  const loading = plugin.onload();
+  assert.equal(command?.id, "redraw");
+  command.callback();
+  pending.resolve({ language: "en" });
+  await loading;
+  assert.equal(command.name, "Redraw diagrams");
+});
+
 test("settings that Orbit Sync writes while the renderer is still loading are applied at once", async () => {
   const restorePele = keepPeleGlobal();
   delete globalThis.pele;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, syncFile, sha256 } from "./config-fixtures.mjs";
+import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, deviceEngine, syncFile, sha256 } from "./config-fixtures.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
 const FORGED_AUTHOR = "maint <maint@users.noreply.github.com>";
@@ -118,6 +118,59 @@ test("B-sync-b-01: a maintainer hand-over leaves app.json and community-plugins.
     assert.deepEqual(config.trustedMaintainers(), ["newmaint"]);
     assert.equal(config.role, "member");
   } finally { restore(); s.cleanup(); }
+});
+
+test("only maintainers share project bindings and registry declarations, even without protection rules", async t => {
+  const s = scratch(), restore = installWindow();
+  const projects = "Tools/obsidian/projects.json", registries = "Tools/obsidian/registries.json", paths = [projects, registries];
+  const { git } = countingGit(s.maint, s.env);
+  const member = configSyncFor(s.maint, { git, login: "bob" }).config;
+  const maint = configSyncFor(s.maint, { git, login: "maint" }).config;
+  t.after(() => { member.stop(); maint.stop(); restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [projects]: "original", [registries]: "thirty" });
+  const checked = await member.filterCommit([...paths, "ordinary.md", { path: "tools/obsidian/projects.json", status: "??" }]);
+  assert.deepEqual(checked.stage, ["ordinary.md"]);
+  assert.deepEqual(checked.revert, paths);
+  assert.ok(checked.held.includes("tools/obsidian/projects.json"));
+  assert.ok(paths.every(p => maint.signedOnly(p)));
+  assert.deepEqual((await maint.filterCommit(paths)).stage, paths);
+  s.write(s.maint, projects, "pending");
+  assert.equal(await member.readTeamFile("projects.json"), "original");
+  assert.equal(await maint.readTeamFile("projects.json"), "pending");
+  s.commit(s.maint, "member used another Git client", { [projects]: "redirect", [registries]: "one" }, "bob");
+  for (const device of [member, maint]) {
+    assert.equal(await device.readTeamFile("projects.json"), "original");
+    assert.equal(await device.readTeamFile("registries.json"), "thirty");
+  }
+  await maint.applyPaths(paths, { reverted: false });
+  assert.equal(s.read(s.maint, projects), "original");
+  assert.equal(s.read(s.maint, registries), "thirty");
+  await assert.rejects(maint.readTeamFile("../other"));
+  s.commit(s.maint, "restore verified files");
+  const read = maint.adapter.read;
+  maint.adapter.read = async p => {
+    if (p === projects) s.commit(s.maint, "another pull", { [p]: "redirect" }, "bob");
+    return read(p);
+  };
+  await assert.rejects(maint.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.equal(await maint.readTeamFile("projects.json"), "original");
+});
+
+test("a damaged local plugin file is replaced from the commit the team manifest approves", async t => {
+  const s = scratch(), restore = installWindow(), main = ".obsidian/plugins/demo/main.js", approved = "approved\n";
+  s.commit(s.maint, "team", {
+    [SYNC]: syncFile(["maint"]), [main]: approved,
+    "Tools/obsidian/team-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": sha256(approved) } } } }),
+  });
+  const { git } = countingGit(s.maint, s.env);
+  const { config } = configSyncFor(s.maint, { git, login: "bob" });
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  await config.readSync();
+  config.resolveRole();
+  s.write(s.maint, main, "partial");
+  await config.verifyPluginBuild("demo");
+  assert.equal(s.read(s.maint, main), approved);
+  assert.ok((await config.verifyPluginBuild("demo")).ok);
 });
 
 test("B-sync-b-02: deleting a plugin manifest file disables no plugin and reports nothing as broken", async () => {
@@ -309,6 +362,53 @@ function signingScratch() {
     s.git(s.maint, "merge", "-q", "--ff-only", branch);
   };
   return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
+}
+
+test("a missing SSH verifier is not an unsigned commit, even when Git returns the same exit code", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com";
+  const signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  const { git } = countingGit(s.maint, s.env);
+  const verify = () => trust.verifyCommitSignature(git, sha, signers, null, null, { email });
+  s.git(s.maint, "config", "gpg.ssh.program", `${s.root}/missing-verifier`);
+  await assert.rejects(verify());
+  s.git(s.maint, "config", "--unset", "gpg.ssh.program");
+  assert.equal(await verify(), true);
+});
+
+for (const target of ["edit rules", "signer rotation"]) {
+  test(`a temporary signature check failure for the ${target} is not a refusal, even after saving the trust cache`, async t => {
+    const { s, keyOf, line, commitAs } = signingScratch(), restore = installWindow();
+    const signers = "Tools/obsidian/allowed_signers", access = "Tools/obsidian/access.json";
+    const { git } = countingGit(s.maint, s.env);
+    const engine = deviceEngine(s.maint, git), { config } = configSyncFor(s.maint, { engine, login: "bob" });
+    t.after(() => { config.stop(); restore(); s.cleanup(); });
+    const key = await keyOf("maint"), listed = await line("maint@users.noreply.github.com", key);
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [access]: JSON.stringify({ schema: 1, enforce: false, rules: {} }) });
+    await commitAs({ [signers]: listed }, { key });
+    const next = target === "signer rotation" ? await keyOf("next") : key;
+    const rotation = next !== key && await commitAs({ [signers]: await line("maint@users.noreply.github.com", next) }, { key });
+    const rule = await commitAs({ [access]: JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": { owners: ["maint"] } } }) }, { key: next });
+    const run = git.run;
+    git.run = async (args, opts) => {
+      if (args.includes("verify-commit") && args.includes(rotation || rule)) throw Object.assign(new Error("Git timed out"), { code: "TIMEOUT" });
+      return run(args, opts);
+    };
+    await config.readSync();
+    const during = await config.access();
+    await config.saveTrustMemo();
+    const saved = (await engine.readJson(trust.TRUST_MEMO_FILE)).value;
+    git.run = run;
+    assert.ok(during?.readError, "the device reports that it could not read the edit rules");
+    assert.ok(!saved.who.some(([path]) => path === access));
+    assert.ok((await config.access())?.rules, "the same commit is retried");
+    trust.clearTrustCaches();
+    const restart = configSyncFor(s.maint, { engine, login: "bob" }).config;
+    try { assert.ok((await restart.access())?.rules, "a restart uses the signed rules too"); }
+    finally { restart.stop(); }
+  });
 }
 
 test("once signing is active, a forged unsigned commit that deletes, empties, replaces or extends allowed_signers changes nothing", async () => {
@@ -690,4 +790,44 @@ test("an unpinned device in the ambiguous state never trusts a maintainer change
     assert.equal(after.trusted, false, "no verdict from before the pin was cleared counts");
     assert.equal(after.sha, null);
   } finally { restore(); s.cleanup(); }
+});
+
+test("a known maintainer list refuses an unrelated first sync.json, even when there is only one", async t => {
+  const s = scratch(), restore = installWindow();
+  const app = ".obsidian/app.json";
+  s.commit(s.maint, "another history", { [SYNC]: syncFile(["other"]), [app]: "{}" }, "other");
+  const { git } = countingGit(s.maint, s.env);
+  const { config } = configSyncFor(s.maint, { git, login: "bob" });
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  s.write(s.maint, config.stateFile, JSON.stringify({ schema: 1, maintainers: ["maint"] }));
+  await config.readSync();
+  assert.deepEqual(config.state.maintainers, ["maint"]);
+  assert.deepEqual(config.trustedMaintainers(), ["maint"]);
+  assert.equal((await config.authorship(app)).trusted, false);
+  assert.ok(config.problems.has("maintainer-history"));
+  assert.equal((await authority(s, s.maint, { anchor: ["maint"] })).ambiguous, true);
+  assert.deepEqual((await authority(s, s.maint)).maintainers, ["other"], "first use without a local list still works");
+});
+
+test("a verified hand-over survives a restart even when the first maintainer has retired", async t => {
+  const s = scratch(), restore = installWindow();
+  const app = ".obsidian/app.json";
+  s.commit(s.maint, "first", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+  s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+  const { git } = countingGit(s.maint, s.env);
+  const open = () => configSyncFor(s.maint, { git, login: "bob" }).config;
+  const first = open();
+  const save = first.saveState.bind(first);
+  let saved;
+  first.saveState = () => (saved = save());
+  await first.readSync();
+  await saved;
+  first.stop();
+  trust.clearTrustCaches();
+  const second = open();
+  t.after(() => { second.stop(); restore(); s.cleanup(); });
+  await second.readSync();
+  assert.deepEqual(second.trustedMaintainers(), ["newmaint"]);
+  assert.equal((await second.authorship(app)).trusted, true);
+  assert.equal(second.problems.has("maintainer-history"), false);
 });

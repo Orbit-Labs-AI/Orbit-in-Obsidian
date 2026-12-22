@@ -91,6 +91,89 @@ test("a note with a heading inside a numbered step takes comments like any other
   assert.deepEqual((await alice.comments.threads({ path: "Notes/a.md" })).threads[0].anchor.headings, ["步骤"]);
 });
 
+async function rangeChange() {
+  const vault = sharedVault(), members = [{ id: "alice" }, { id: "bob" }];
+  const alice = device(vault, { members }), bob = device(vault, { members, actor: "bob" });
+  const { id } = await documentThread(alice, vault), path = "Notes/a.md", raw = vault.files.get(path);
+  await bob.journal.load(); await bob.workspace.scan(); await bob.comments.refresh();
+  const documentHash = md.digest(raw), from = raw.indexOf("After");
+  const anchor = await bob.comments.capture({ path, expectedHash: documentHash, from, to: from + 5 });
+  const map = () => bob.comments.persistHint(id, { path, documentHash, from: 8, to: 23, source: "mapped" });
+  return { vault, alice, bob, id, anchor, map };
+}
+
+for (const phase of ["read", "write", "remove"]) test(`a range chosen while a previous hint waits to ${phase} wins on disk and in the running session`, async t => {
+  const { vault, bob, id, anchor, map } = await rangeChange();
+  const { comments } = bob;
+  if (phase === "remove") await map();
+  const host = phase === "read" ? bob.app.vault : vault.adapter;
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const run = host[phase];
+  t.mock.method(host, phase, async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return run(...args);
+  }, { times: 1 });
+  const first = phase === "remove" ? comments.hints.remove(id, "bob", comments.deviceId()) : map();
+  await entered.promise;
+  const selected = comments.changeRange(id, anchor);
+  await new Promise(resolve => setImmediate(resolve));
+  release.resolve();
+  await Promise.all([first, selected]);
+  const disk = JSON.parse(vault.files.get(hintPath(id, "bob", comments.deviceId())) || "{}");
+  assert.deepEqual([disk.source, disk.quote], ["selected", "After"]);
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "After");
+});
+
+test("a hint that waited through an account change is neither saved nor reported as a successful choice", async () => {
+  for (const choice of [false, true]) {
+    const { vault, bob, id, anchor, map } = await rangeChange();
+    const read = bob.app.vault.read;
+    bob.app.vault.read = async file => { bob.as("alice"); return read(file); };
+    if (choice) await assert.rejects(bob.comments.changeRange(id, anchor));
+    else assert.equal(await map(), false);
+    assert.deepEqual(hintNames(vault, id), []);
+  }
+});
+
+for (const resolved of [false, true]) test(`a member's choice made ${resolved ? "after" : "before"} resolution survives reopening on another device`, async () => {
+  const { vault, alice, bob, id, anchor } = await rangeChange();
+  const setResolved = async value => {
+    const service = alice.comments;
+    await service.resolve(id, value, { ...service.revision("document", id), expectedHeads: service.comment(id).heads });
+    await bob.journal.load();
+  };
+  if (resolved) await setResolved(true);
+  assert.equal(bob.comments.canChangeRange(id), true);
+  assert.equal((await bob.comments.changeRange(id, anchor)).mode, "hint");
+  if (!resolved) await setResolved(true);
+  await bob.comments.cleanHints();
+  assert.equal(hintNames(vault, id).length, 1);
+  alice.comments.hints.reset(); await alice.comments.hints.load();
+  await alice.comments.cleanHints();
+  await setResolved(false);
+  await alice.comments.refresh();
+  assert.equal(alice.comments.location(id).quote, "After");
+});
+
+test("packing keeps a chosen range without loading the thread; automatic hints can be discarded", async () => {
+  const { vault, bob, id, anchor } = await rangeChange();
+  await bob.comments.changeRange(id, anchor);
+  const own = bob.comments.deviceId(), selected = hintPath(id, "bob", own);
+  await bob.comments.hints.write(hintFor(vault, bob.comments.comment(id), { writer: "alice", device: "aaaaaaaa", at: new Date(Date.now() - 31 * 864e5).toISOString() }));
+  const packed = device(vault, { actor: "bob" });
+  packed.comments.device = own;
+  await packed.comments.hints.load();
+  packed.journal.isCold = (kind, key) => kind === "comment" && key === id;
+  let reads = 0;
+  packed.journal.get = () => { reads++; return null; };
+  await packed.comments.cleanHints();
+  assert.equal(reads, 0);
+  assert.deepEqual(hintNames(vault, id), [selected]);
+});
+
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {
   const vault = sharedVault(), alice = device(vault);
   const root = await documentThread(alice, vault);
@@ -101,6 +184,22 @@ test("a device never deletes another device's hint for a thread that its own jou
   assert.equal(bob.comments.hints.get(root.id).length, 1);
   await bob.comments.cleanHints();
   assert.deepEqual(hintNames(vault, root.id), [hintPath(root.id, "alice", "aaaaaaaa")]);
+});
+
+test("a later selection from a former editor cannot retire a current editor's shared choice", async () => {
+  for (const members of [[{ id: "alice" }, { id: "bob" }], []]) {
+    const path = "Notes/a.md", raw = "开头。\n\n最初的段落。\n\n有效的选择。\n\n已离开团队的选择。\n\n结尾。\n";
+    const vault = sharedVault({ [path]: raw }), alice = device(vault, { members }), span = quote => ({ from: raw.indexOf(quote), to: raw.indexOf(quote) + quote.length });
+    const { id, values: { anchor } } = await documentThread(alice, vault, span("最初的段落。")), now = Date.now();
+    for (const [writer, quote, deviceId, at] of [["bob", "有效的选择。", "12345678", now], ["carol", "已离开团队的选择。", "abababab", now + 1]]) {
+      await alice.comments.hints.write(makeHint({ topicId: id, writer, device: deviceId, source: "selected", anchor, path, raw, ...span(quote), at: new Date(at).toISOString() }));
+    }
+    await alice.comments.cleanHints();
+    assert.ok(vault.files.has(hintPath(id, "bob", "12345678")));
+    if (!members.length) members.push({ id: "alice" }, { id: "bob" });
+    await alice.comments.refresh();
+    assert.equal(alice.comments.location(id).quote, "有效的选择。");
+  }
 });
 
 test("a device deletes another device's hint only when the hint predates the anchor revision this device holds", async () => {

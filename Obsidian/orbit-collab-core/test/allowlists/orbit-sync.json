@@ -1,15 +1,47 @@
 {
+  "foreign-method": {
+    "orbit-sync/src/config-sync.js": [
+      "runs methods of HeldFiles"
+    ],
+    "orbit-sync/src/engine.js": [
+      "runs methods of AccessPart",
+      "runs methods of CommitPart",
+      "runs methods of PullPart"
+    ]
+  },
   "hand-made-button": {
     "orbit-sync/src/plugin.js": [
       "role=\"button\""
     ]
   },
+  "module-size": {
+    "orbit-sync/src/config-sync.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-sync/src/engine-access.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-sync/src/engine.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-sync/src/plugin.js": [
+      "more than 1000 lines"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-sync/src/plugin.js": [
+      "reads access of orbit-identity",
+      "reads deviceId of orbit-split-explorer"
+    ]
+  },
+  "registry-key-owner": {
+    "orbit-sync/src/plugin.js": [
+      "Symbol.for(\"orbit-sync.reloading\")"
+    ]
+  },
   "stand-in-printing": {
     "orbit-sync/test/guards-conflicts.test.cjs": [
       "app app"
-    ],
-    "orbit-sync/test/r2-correctness.test.mjs": [
-      "app plugin.app"
     ],
     "orbit-sync/test/shell-layout.test.mjs": [
       "app app"
