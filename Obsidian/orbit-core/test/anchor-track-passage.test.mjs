@@ -316,6 +316,16 @@ describe("a comment stays on its passage", () => {
     for (const label of ["甲", "乙", "丙"]) assert.equal(spot(label, added).from, at(added, label));
   });
 
+  it("a comment on a table cell stays in its row when every row is padded anew, a column is added or the rows are sorted", () => {
+    const table = (rows, width = 2, column = "") => ["说明。", "", ...[["事项", "状态"], ["-".repeat(width), "--"], ...rows].map(([name, state]) => `| ${name.padEnd(width)} | ${state} |${column}`)].join("\n") + "\n";
+    const rows = [["预算", "完成"], ["合同", "待定"], ["人员", "待定"]];
+    for (const after of [table(rows, 9), table(rows, 2, " 甲 |"), table([...rows].reverse())]) {
+      const result = follow(table(rows), "待定", [after]);
+      assert.equal(result.passage, "待定");
+      assert.ok(after.slice(after.lastIndexOf("\n", result.from) + 1).startsWith("| 合同"));
+    }
+  });
+
   it("a word or a whole paragraph that nobody touches keeps its comment, whatever is written, removed, edited, swapped or trimmed around it", async () => {
     const words = "用户 价格 访谈 上线 数据 模型 需要 确认 方案 问题 下周 完成 指标 增长 review plan launch cost team".split(" ");
     const paragraph = rng => ({ text: `${rng.bool(0.2) ? "## " : ""}${Array.from({ length: rng.int(1, 9) }, () => rng.pick(words)).join("")}${rng.int(100, 999)}` });

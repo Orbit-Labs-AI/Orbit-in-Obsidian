@@ -482,36 +482,27 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     repoInput.dispatchEvent("input");
     assert.equal(idInput.value, "sample-calendar");
     modal.contentEl.querySelector('[data-action="save"]').click();
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await h.settle();
     assert.equal(plugin.projects().length, 1);
     assert.equal(plugin.project("sample-calendar")?.repo, "example-org/sample-calendar");
 
-    await h.settle();
     const autoBtn = view.bodyEl.querySelector('[data-action="connect-auto"]');
     const hintEl = view.bodyEl.querySelector('[data-role="connect-hint"]');
     assert.ok(autoBtn, "Primary 1-click auto-connect button rendered");
     assert.match(autoBtn.textContent, /@yhyfhgs/);
     assert.match(hintEl.textContent, /@yhyfhgs/);
 
-    const waitEl = async (fn, timeoutMs = 2000) => {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        const val = fn();
-        if (val) return val;
-        await new Promise(resolve => setTimeout(resolve, 15));
-      }
-      return fn();
-    };
     obsidianState.openModals.length = 0;
     const connectModal = plugin.openConnect();
     const manualSources = connectModal.contentEl.querySelectorAll("[data-source]").map(el => el.dataset.source);
     assert.deepEqual(manualSources, ["token", "gh", "git"]);
     connectModal.contentEl.querySelector('[data-action="connect-auto"]').click();
-    const allowMismatchBtn = await waitEl(() => connectModal.contentEl.querySelector('[data-action="allow-mismatch"]'));
+    await h.settle();
+    const allowMismatchBtn = connectModal.contentEl.querySelector('[data-action="allow-mismatch"]');
     assert.ok(unavailable.mock.calls.some(call => call.arguments[0] === nonExistentGit), "auto-connect tried the program configured in the earlier Sync build");
     assert.ok(allowMismatchBtn, "Offers explicit cross-account authorization button when viewer !== actor");
     allowMismatchBtn.click();
-    await waitEl(() => plugin.connection.state().login === "owner-work");
+    await h.settle();
     assert.equal(plugin.connection.state().login, "owner-work");
 
     await view.refresh(true);
@@ -532,11 +523,12 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.ok(plugin._settingTab.containerEl.querySelector('[data-action="bind"]'));
     const editModal = settings.openBindDialog(plugin, { existing: plugin.project("sample-calendar") });
     editModal.contentEl.querySelector('[data-action="delete"]').click();
-    const ask = await waitEl(() => obsidianState.openModals.find(modal => modal !== editModal && modal.modalEl.querySelector('[data-action="confirm"]')));
+    await h.settle();
+    const ask = obsidianState.openModals.find(modal => modal !== editModal && modal.modalEl.querySelector('[data-action="confirm"]'));
     assert.ok(ask, "Removing a team binding asks first");
     assert.equal(plugin.projects().length, 1, "Nothing is removed before the confirmation");
     ask.modalEl.querySelector('[data-action="confirm"]').click();
-    await waitEl(() => plugin.projects().length === 0);
+    await h.settle();
     assert.equal(plugin.projects().length, 0);
   } finally {
     await h.close();

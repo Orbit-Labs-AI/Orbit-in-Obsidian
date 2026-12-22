@@ -2,7 +2,7 @@
 
 const { TFile } = require("obsidian");
 const { safePath } = require("../../orbit-core/storage/vault-paths");
-const { documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
+const { documentLifecycle, deletedDocument, pageStands } = require("../../orbit-core/collab/notification-links");
 const { place } = require("../../orbit-core/collab/store-layout");
 const { isUuid } = require("../../orbit-core/runtime/ids");
 const { provider } = require("./providers");
@@ -38,6 +38,7 @@ class DecisionHomes {
     for (const p of Array.isArray(saved.checked) ? saved.checked : []) {
       if (typeof p === "string" && safePath(p)) this.checked.set(p, { deletion: saved.deletions?.[p] || "" });
     }
+    if (!saved.visibleOnly) return;
     for (const [p, s] of Object.entries(isObj(saved.stamps) ? saved.stamps : {})) if (safePath(p) && typeof s === "string" && s) this.stamps.set(p, s);
   }
 
@@ -50,7 +51,7 @@ class DecisionHomes {
     try {
       const checks = [...this.checked].filter(([, c]) => !c.failed).slice(-2000);
       this.app.saveLocalStorage(STORAGE_KEY, {
-        schema: 1,
+        schema: 1, visibleOnly: true,
         paths: Object.fromEntries([...this.byPath].filter(([, ids]) => ids.size).slice(-5000).map(([p, ids]) => [p, [...ids]])),
         checked: checks.map(([p]) => p),
         deletions: Object.fromEntries(checks.map(([p, c]) => [p, c.deletion])),
@@ -229,10 +230,10 @@ class DecisionHomes {
     try { if (this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`)) return null; } catch { return null; }
     let newest = null;
     for (const p of paths) {
-      if (this.app.vault.getAbstractFileByPath(p)) return null;
+      if (pageStands(this.app, p, lc)) return null;
       const gone = deletedDocument(this.app, p, lc);
-      if (!gone) return null;
-      if (!newest || gone.at > newest.at) newest = gone;
+      if (!gone && !this.scanned) return null;
+      if (gone && (!newest || gone.at > newest.at)) newest = gone;
     }
     return newest;
   }
