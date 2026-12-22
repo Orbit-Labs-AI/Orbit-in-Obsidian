@@ -1049,7 +1049,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   editValues(d = this.lastDecision) {
     const fields = this.editFields(), orig = d.values.closesAt || "";
-    const rows = fields.options.map(e => ({ id: e.id || undefined, label: e.label.replace(/\s+/g, " ").trim() })).filter(r => r.label);
+    const rows = fields.options.map(e => V.optionRow(d.values.options, e.id || undefined, e.label)).filter(r => r.label);
     let closesAt = V.deadlineIso(fields.deadline, fields.time);
     if (orig && closesAt && Math.floor(Date.parse(orig) / 60000) === Math.floor(Date.parse(closesAt) / 60000)) closesAt = orig;
     const valid = V.validateDecisionInput({

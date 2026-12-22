@@ -33,22 +33,17 @@ function checkKeys(obj, allowed, msg) {
   ok(!unknown.length, msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
 }
 
-function parseRawOptions(raw, { collapse = false } = {}) {
+function parseRawOptions(raw, current = []) {
   ok(Array.isArray(raw), "values.options must list the options, as labels or {id, label}.");
-  const clean = s => (collapse ? s.replace(/\s+/g, " ").trim() : s.trim());
-  const rows = raw.map(x => (
-    typeof x === "string" ? { label: clean(x) }
-      : isObj(x) && typeof x.label === "string" && Object.keys(x).every(k => k === "id" || k === "label")
-        ? { id: x.id, label: clean(x.label) } : null
-  ));
-  ok(!rows.some(r => r === null), "Each option is a label or {id, label}.");
-  for (const r of rows) {
+  return raw.map(x => {
+    const r = typeof x === "string" ? { label: x } : x;
+    ok(isObj(r) && typeof r.label === "string" && Object.keys(r).every(k => k === "id" || k === "label"), "Each option is a label or {id, label}.");
     ok(
       r.id === undefined || (typeof r.id === "string" && V.OPTION_ID.test(r.id) && r.id !== "other"),
       "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
     );
-  }
-  return rows;
+    return V.optionRow(current, r.id ?? V.matchOptionId(current, r.label), r.label);
+  });
 }
 
 function checkExtra(input, target) {
@@ -87,9 +82,8 @@ function editPatch(d, input, now = Date.now()) {
   ok(!given("title") || typeof input.title === "string", "title must be text.");
   let rows = null;
   if (given("options")) {
-    rows = parseRawOptions(input.options, { collapse: true });
+    rows = parseRawOptions(input.options, v.options);
     ok(!rows.some(r => !r.label), "Each option needs a label.");
-    for (const r of rows) if (r.id === undefined) r.id = (v.options || []).find(o => o.label.trim() === r.label)?.id;
     const ids = rows.map(r => r.id).filter(Boolean);
     ok(new Set(ids).size === ids.length, "Option IDs must differ.");
   }

@@ -331,8 +331,24 @@ function outcomeRationale(d) {
 
 const usedOptionIds = d => new Set([...(d?.values?.options || []), ...(d?.history || []).flatMap(e => (Array.isArray(e?.patch?.options) ? e.patch.options : []))].map(o => o?.id).filter(Boolean));
 
+const optionText = label => String(label).trim();
+const wording = label => optionText(label).normalize("NFC").replace(/\s+/g, " ");
+
+function matchOptionId(options, label) {
+  const raw = optionText(label), key = wording(raw);
+  const exact = options.filter(o => optionText(o.label) === raw);
+  const matches = exact.length ? exact : options.filter(o => wording(o.label) === key);
+  need(matches.length < 2, "invalid", "Several options have this wording. Specify the option ID; no changes were saved.");
+  return matches[0]?.id;
+}
+
+function optionRow(options, id, label) {
+  const current = id && options.find(o => o.id === id);
+  return { id, label: current && wording(current.label) === wording(label) ? current.label : optionText(label) };
+}
+
 function newOptionId(label, taken) {
-  const name = `option-${createHash("sha256").update(String(label).normalize("NFC").replace(/\s+/g, " ").trim()).digest("hex").slice(0, 8)}`;
+  const name = `option-${createHash("sha256").update(wording(label)).digest("hex").slice(0, 8)}`;
   let id = name;
   for (let n = 2; taken.has(id); n++) id = `${name}-${n}`;
   taken.add(id);
@@ -499,6 +515,6 @@ module.exports = {
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
   tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, outcomeRationale,
-  withNewOptionIds, assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
+  withNewOptionIds, assignOptionIds, optionText, optionRow, matchOptionId, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

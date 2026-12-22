@@ -54,7 +54,7 @@ function decisionDefinition({
   title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1",
   deadline = "", time = "", open = false, priority = "none", permission = "team", rationale = "", taskId = "",
 } = {}, { api = null, now = Date.now() } = {}) {
-  const opts = labels.map(l => String(l).trim()).filter(Boolean);
+  const opts = labels.map(V.optionText).filter(Boolean);
   P.must(opts.length >= 2 && opts.length <= 20, "A decision needs 2–20 option labels.");
   const closesAt = V.deadlineIso(deadline, time), status = open ? "open" : "draft";
   const valid = V.validateDecisionInput({ title, labels: opts, mode, allowOther, eligible, quorum, closesAt, api, now: status === "open" ? now : null });

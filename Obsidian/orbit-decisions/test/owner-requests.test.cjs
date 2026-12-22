@@ -21,6 +21,49 @@ const pageOf = (device, id) => {
 };
 
 describe("what an agent may do with a decision in its owner's name", () => {
+  it("a deadline edit and an agent adding an option leave an unchanged label, its ID and its ballot intact", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    const options = [{ id: "a", label: "Plan  A" }, { id: "b", label: "Plan B" }];
+    const id = await alice.decide({ options }), bob = await team.device("bob");
+    team.pass(MINUTE);
+    await bob.vote(id, ["a"]);
+    await team.sync();
+    team.pass(MINUTE);
+    const { host, request } = await alice.screen(), modal = host.openDialog(id);
+    modal.child.startEdit();
+    modal.child.editing.deadline.value = "2027-01-01";
+    await modal.child.saveEdit();
+    modal.close();
+    assert.deepEqual(alice.get(id).values.options, options);
+    assert.ok(!alice.state(id).tally.ballots[0].preEdit);
+    const edit = options => request({ operation: "decision.edit", id, expectedHeads: alice.heads(id), patch: { options } });
+    const added = await edit(["Plan  A", "Plan B", "Plan C"]);
+    assert.deepEqual(added.voided, []);
+    assert.deepEqual(added.decision.options.slice(0, 2), options);
+    const unchanged = await edit(["Plan A", "Plan B", "Plan C"]);
+    assert.deepEqual(unchanged.changed, []);
+    assert.equal(unchanged.recheck, false);
+    assert.deepEqual(unchanged.decision.options.slice(0, 2), options);
+  });
+
+  it("wording matches exact spaces first and asks for an ID rather than guessing between similar options", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    const options = [{ id: "a", label: "Plan  A" }, { id: "b", label: "Plan A" }, { id: "c", label: "Plan C" }];
+    const id = await alice.decide({ options }), bob = await team.device("bob"), carol = await team.device("carol");
+    await bob.vote(id, ["a"]);
+    await carol.vote(id, ["b"]);
+    await team.sync();
+    const { request } = await alice.screen(), before = alice.heads(id);
+    const edit = options => request({ operation: "decision.edit", id, expectedHeads: before, patch: { options } });
+    await assert.rejects(edit(["Plan   A", "Plan C"]), { detail: "invalid", message: /ID/ });
+    const unchanged = await edit([{ id: "a", label: "Plan A" }, "Plan A", "Plan C"]);
+    assert.deepEqual(unchanged.changed, []);
+    const removed = await edit(["Plan  A", "Plan C"]);
+    assert.deepEqual(removed.decision.options, [options[0], options[2]]);
+    assert.deepEqual(removed.voided.map(b => b.actor), ["carol"]);
+    assert.deepEqual(alice.state(id).tally.ballots.map(b => b.actor), ["bob"]);
+  });
+
   it("a page review is decided on its page: its owner's agent can neither conclude it as approved nor reopen it, and the page keeps waiting for its reviewer", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
     const id = await alice.decide(REVIEW);
