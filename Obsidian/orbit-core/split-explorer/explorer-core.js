@@ -2724,7 +2724,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   _dropJournal() {
-    return require('./drop-journal').openJournal(this.app.vault, this.manifest, this.deviceId);
+    return require('./drop-journal').openJournal(this.app, this.manifest, this.deviceId);
   }
 
   _journalError(err) {
@@ -2792,7 +2792,7 @@ class SplitExplorerCorePlugin extends Plugin {
       ch.pathsFirst = true;
       ch.journal = journal;
       ch.paths = paths;
-      ch.links = prepared?.links ?? [];
+      ch.links = prepared?.links ?? (history ? await pending.links() : []);
       for (const c of prepared?.rules ?? []) {
         if ((c.kind === 'vault' || c.kind === 'device') && sameValue(c.after, this.rulesOf(c.kind))) {
           ch.rules.push({ change: c, saved: Promise.resolve(true) });
@@ -3120,7 +3120,8 @@ class SplitExplorerCorePlugin extends Plugin {
             kept.push(op.path);
           }
         } else if (op.kind === 'path') {
-          await this._captureLinks(ch.linkSources, sources?.get(op)?.file ?? this.vaultItem(op.from));
+          const files = await this._captureLinks(ch.linkSources, sources?.get(op)?.file ?? this.vaultItem(op.from));
+          if (ch.journal && this.settings.history) await ch.journal.capture(step, files, ch.linkSources);
           await this.moveOnDisk(op, { archive, expected: sources?.get(op)?.file });
           ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder, ...(op.archive ? { archive: true } : {}) });
         }
@@ -3161,6 +3162,7 @@ class SplitExplorerCorePlugin extends Plugin {
         this.fail('relink.read', 'could not read link targets', err, { path }, 'warn');
       }
     });
+    return files;
   }
 
   async relinkMoves(ch, undo = null) {

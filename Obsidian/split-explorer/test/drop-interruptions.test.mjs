@@ -70,6 +70,31 @@ test("recovery keeps the interrupted drop for another try if the rule could not 
   assert.equal(d.text(".split-explorer"), RULES);
 });
 
+for (const edited of [false, true]) test("Undo after an interrupted move " + (edited ? "keeps a later link edit" : "restores the original relative link"), async t => {
+  const path = "Other/Specs/n.md";
+  const original = "Private text. [keep](../keep.md#part) [web](https://example.org)";
+  const changed = "Typed later. [other](../b.md#part)";
+  const { d } = await open(t, {
+    config: { alwaysUpdateLinks: true, newLinkFormat: "relative" },
+    files: { "Work/Specs/n.md": original, "Work/keep.md": "kept" },
+  });
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  assert.equal(d.text(path), original.replace("../keep.md", "../../Work/keep.md"));
+  assert.doesNotMatch(d.text(pending(d)), /Private text|example\.org/);
+  if (edited) d.disk.outside.write(path, changed);
+  await d.restart();
+  const drops = (await d.history()).filter(e => e.type === "drop");
+  assert.equal(drops.length, 1);
+  assert.doesNotMatch(JSON.stringify(drops), /Private text|example\.org|Typed later/);
+  if (edited) assert.deepEqual(drops[0].links, []);
+  assert.equal(d.text(path), edited ? changed : original.replace("../keep.md", "../../Work/keep.md"));
+  await d.on(d.plugin.undoLast());
+  await d.settle();
+  assert.equal(d.text("Work/Specs/n.md"), edited ? changed.replace("../b.md", "../../Other/b.md") : original);
+});
+
 test("a quit during the rule write leaves only complete rules, including unrelated sections", async t => {
   const before = RULES + "/Lab\n";
   const { d } = await open(t, { files: { ".split-explorer": before } });

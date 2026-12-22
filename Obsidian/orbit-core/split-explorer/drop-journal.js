@@ -2,7 +2,8 @@
 
 const { safeVaultPath, sameValue } = require('./settings-core');
 const { HISTORY_VERSION, PLUGIN_ID } = require('./constants');
-const { actionableEntry } = require('./history');
+const { actionableEntry, laterNames } = require('./history');
+const { inside, recoveredTargets } = require('./disk-move');
 
 function witness(file) {
   if (!file) return null;
@@ -10,12 +11,44 @@ function witness(file) {
   return [file.stat?.ctime ?? file.stat?.size ?? null];
 }
 
-function openJournal(vault, manifest, device) {
+async function recoverLinks(app, paths, captured) {
+  const links = [];
+  const moves = paths.filter((op) => op.kind === 'path');
+  for (const [op, notes] of captured) {
+    const index = moves.indexOf(op);
+    if (index < 0) continue;
+    const moved = laterNames(moves.slice(index)).path;
+    for (const note of notes) {
+      if (!safeVaultPath(note?.path) || !inside(note.path, op.from) || !Array.isArray(note.targets)) continue;
+      const path = moved(note.path);
+      const file = app.vault.getAbstractFileByPath(path);
+      if (file?.extension !== 'md') continue;
+      const resolve = (p) => app.metadataCache?.getFirstLinkpathDest?.(p, path);
+      const targets = recoveredTargets(await app.vault.cachedRead(file), note.targets, resolve, moved);
+      if (targets.length) links.push({ path, targets });
+    }
+  }
+  return links;
+}
+
+function openJournal(app, manifest, device) {
+  const { vault } = app;
   const { adapter } = vault;
   const base = manifest?.dir || `${vault.configDir}/plugins/${manifest?.id || PLUGIN_ID}`;
   const path = `${base}/pending-drop-${device}.jsonl`;
   const exists = () => adapter.exists(path);
   const append = (data) => adapter.append(path, JSON.stringify(data) + '\n');
+  const capture = async (step, files, sources) => {
+    const notes = [];
+    for (const file of files) {
+      const targets = [];
+      for (const [at, { raw, target }] of sources.get(file) ?? []) {
+        if (target) targets.push([at, raw, target.path]);
+      }
+      if (targets.length) notes.push({ path: file.path, targets });
+    }
+    if (notes.length) await append({ capture: step, notes });
+  };
   const clear = () => adapter.remove(path);
   const setAside = async () => {
     const damaged = `${base}/damaged-drop-${device}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}.jsonl`;
@@ -48,6 +81,7 @@ function openJournal(vault, manifest, device) {
       return setAside();
     }
     const done = new Set();
+    const captured = new Map();
     let next = 0;
     let prepared = null;
     let final = null;
@@ -55,7 +89,9 @@ function openJournal(vault, manifest, device) {
       let part;
       try { part = JSON.parse(line); } catch { break; }
       if (!part) break;
-      if (Number.isInteger(part.step)) {
+      if (Number.isInteger(part.capture) && Array.isArray(part.notes)) {
+        captured.set(ops[part.capture], part.notes);
+      } else if (Number.isInteger(part.step)) {
         next = part.step + 1;
         if (part.done) done.add(part.step);
       } else if (Array.isArray(part.rules) && part.rules.every((c) => ['vault', 'device'].includes(c?.kind) && valid([c]))) prepared = part;
@@ -72,9 +108,10 @@ function openJournal(vault, manifest, device) {
     const stable = paths.length === done.size && !paths.includes(ops[next]);
     const actual = final?.changes.filter((c) => ['path', 'mkdir', 'rmdir'].includes(c.kind));
     const meta = { type: 'drop', target: entry.target, ...(entry.archive ? { archive: true } : {}), ...(entry.section ? { section: entry.section } : {}) };
-    return { id, entry: meta, history, paths, prepared: stable ? prepared : null, final: stable && sameValue(actual, paths) ? final : null };
+    const links = () => recoverLinks(app, paths, captured);
+    return { id, entry: meta, history, paths, links, prepared: stable ? prepared : null, final: stable && sameValue(actual, paths) ? final : null };
   };
-  return { begin, append, clear, read };
+  return { begin, append, capture, clear, read };
 }
 
 module.exports = { openJournal };
