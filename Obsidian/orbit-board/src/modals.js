@@ -60,11 +60,33 @@ function applyStatus(node, msg, tone = "warning") {
   node.hidden = !msg;
 }
 
+const controlChanges = new WeakMap();
+
+function savingControl(control, previous, action, key = "value") {
+  const submitted = control[key], token = {};
+  const input = control.querySelector?.("input"), typed = input?.value;
+  return async () => {
+    controlChanges.set(control, token);
+    try { return await action(submitted); }
+    catch (error) {
+      if (controlChanges.get(control) === token && same(control[key], submitted)) {
+        const later = input?.value;
+        control[key] = previous;
+        if (input && later !== typed) input.value = later;
+      }
+      throw error;
+    } finally { if (controlChanges.get(control) === token) controlChanges.delete(control); }
+  };
+}
+
 function runHostAttempt(host, plugin, label, action, ctrl) {
   return plugin.run(label, async () => {
     host.error = "";
     try { await action(); }
-    catch (err) { host.error = t("{field}: {value}", { field: t(label), value: errorText(err) }); }
+    catch (err) {
+      if (host.disposed) throw err;
+      host.error = t("{field}: {value}", { field: t(label), value: errorText(err) });
+    }
     if (!host.disposed) host.showError?.(host.error);
   }, ctrl);
 }
@@ -124,7 +146,33 @@ class BoardModal extends Modal {
   setStatus(n, msg, tone) { applyStatus(n, msg, tone); }
   attempt(l, a, c) { return runHostAttempt(this, this.plugin, l, a, c); }
   watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
-  onClose() { this.disposed = true; this.unsubscribe?.(); this.plugin.modals.delete(this); this.renderOwner.unload(); this.contentEl.replaceChildren(); }
+  discard() { this.discarded = true; this.close(); }
+  finishSave() {
+    this.saving = false;
+    if (this.disposed) this.offerUndo();
+  }
+  offerUndo() {
+    const { plugin, draftActor, reopen } = this;
+    this.reopen = null;
+    if (!reopen || this.saved || !plugin.active) return;
+    require("../../orbit-core/ui/overlay").toast(this.contentEl, {
+      owner: plugin, timeoutMs: 10000, text: t("Closed without saving your draft."),
+      action: { label: t("Undo"), onClick: () => plugin.run("Undo", () => {
+        if (!plugin.active || plugin.provider()?.getActor() !== draftActor) throw new Error("Reopen drafts with the account that wrote them.");
+        reopen();
+      }) },
+    });
+  }
+  onClose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.draftActor && this.plugin.active && !this.saved && !this.discarded) this.reopen = this.reopenDraft?.();
+    this.unsubscribe?.();
+    this.plugin.modals.delete(this);
+    this.renderOwner.unload();
+    this.contentEl.replaceChildren();
+    if (!this.saving) this.offerUndo();
+  }
 }
 
 class SaveViewModal extends BoardModal {
@@ -216,11 +264,17 @@ class ScopeModal extends BoardModal {
     const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
     save.type = "submit";
     const lines = n => n.value.split("\n").map(p => p.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    const expected = copy(svc.scope);
+    const lists = () => {
+      const folders = lines(watched);
+      return { watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) };
+    };
+    const shown = lists();
     form.addEventListener("submit", e => {
       e.preventDefault();
       void this.attempt("Save and scan", async () => {
-        const api = await this.plugin.readyProvider(true), folders = lines(watched);
-        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        const api = await this.plugin.readyProvider(true);
+        await api.workspace.configure(changedFields(shown, lists()), { expected });
         this.close();
       }, save);
     });
@@ -266,7 +320,7 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       const ck = input(item, "checkbox", row.check.checked);
       ck.className = "orbit-ui-list-check"; ck.disabled = Boolean(row.check.disabled);
       ck.setAttribute("aria-label", row.check.label || row.hint || ""); ck.dataset.focusKey = `${focusKey}-${row.id}-check`;
-      ck.addEventListener("change", () => act("Toggle task", () => row.check.onChange(ck.checked), ck));
+      ck.addEventListener("change", () => act("Toggle task", savingControl(ck, row.check.checked, row.check.onChange, "checked"), ck));
     } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
     const title = kit.el(item, row.onOpen ? "button" : "span", "orbit-ui-list-title");
     if (row.onOpen) { title.type = "button"; title.addEventListener("click", () => act(row.openLabel || "Open details", () => row.onOpen(row.id))); }
@@ -427,6 +481,6 @@ function relatedTasks(snapshot, record, idx) {
 }
 
 module.exports = {
-  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList,
+  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 };

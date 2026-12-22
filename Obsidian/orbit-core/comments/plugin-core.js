@@ -22,7 +22,6 @@ const CHANGED = "Source or identity changed. Capture the passage again.";
 const RECAPTURE = "Identity or view changed. Recapture the passage; your text is kept.";
 const PASSAGE_CHANGED = "The passage changed while you were writing. Select it again; your text is kept.";
 const UNSAVED_NOTE = "Save the source before capturing a comment.";
-const NOT_KEPT = "What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.";
 const NOTE_SAVE_MS = 4000, NOTE_LOOK_MS = 250;
 const BUS_KINDS = Object.freeze(["store.records", "vault.content", "vault.metadata", "identity.actor", "settings", "git.head"]);
 const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
@@ -96,7 +95,7 @@ class CommentsCorePlugin extends Plugin {
       sectionMemo: new WeakMap(), revivedViews: new WeakMap(), thaws: new Map(), railWaiters: new Set(), pendingDirty: new Set(),
     });
     this.draftKeeper = draftKeeper(this.app, {
-      compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(NOT_KEPT), 10000); },
+      compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(draftsMod().NOT_KEPT), 10000); },
     });
     this.settingsAccount = this.account();
     this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null, this.settingsAccount, this.deviceKey()) };
@@ -992,8 +991,7 @@ class CommentsCorePlugin extends Plugin {
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
     for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
-    for (const d of this.drafts?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending")) return true;
-    return this.draftKeeper?.flush() === false;
+    return draftsMod().repliesBusy(this.drafts, this.draftKeeper);
   }
 
   onunload() {

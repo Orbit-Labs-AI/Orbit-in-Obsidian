@@ -892,13 +892,31 @@ class WorkspaceService {
       fail(this.scopeError);
     }
   }
-  async configure(scope) {
-    const next = validateScope({ ...this.scope, ...scope });
-    await this.ensureStore();
-    const p = place("scope"), adapter = this.adapter;
-    assertPhysicalPath(adapter.getBasePath?.(), p);
-    if (await adapter.exists(p)) JSON.parse(await adapter.read(p));
-    await adapter.write(p, `${JSON.stringify(next, null, 2)}\n`);
+  async configure(scope, { expected } = {}) {
+    const actor = this.actor;
+    await this.enqueue(async () => {
+      await this.ensureStore();
+      const p = place("scope"), adapter = this.adapter, file = this.fileAt(p);
+      assertPhysicalPath(adapter.getBasePath?.(), p);
+      const update = text => {
+        this.assertActor(actor);
+        const raw = text === undefined ? this.scope : JSON.parse(text);
+        const current = validateScope(raw);
+        if (expected && Object.keys(scope).some(key => !sameJson(current[key], expected[key]))) {
+          fail("The scan scope changed elsewhere. Your input is still here; reopen the dialog to review the new settings.");
+        }
+        const next = validateScope({ ...current, ...scope });
+        if (text !== undefined && sameJson(current, next)) return text;
+        const result = text === undefined ? next : { ...raw };
+        for (const key of Object.keys(next)) if (Object.hasOwn(scope, key)) result[key] = next[key];
+        return `${JSON.stringify(result, null, 2)}\n`;
+      };
+      if (file instanceof TFile) await this.vault.process(file, update);
+      else {
+        if (this.scopeConfigured || await adapter.exists(p)) fail("Settings disappeared. Restore the reviewed scope.");
+        await this.vault.create(p, update());
+      }
+    });
     await this.loadScope();
     await this.scan();
     return clone(this.scope);
@@ -1846,7 +1864,7 @@ class WorkspaceService {
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
       const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
-      if (tracked) return tracked;
+      if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
       const member = source && assignees.includes(actor) ? actor : assignees[0] || actor;
@@ -2194,23 +2212,29 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
-  async promote(id, values, { notes } = {}) {
+  async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
-    const tracked = () => this.findRecord(i => i.source.managed && i.values.sourceId === id);
-    if (tracked()) return tracked();
+    const tracked = () => {
+      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      if (existing) onReuse?.(existing);
+      return existing;
+    };
+    let existing = tracked();
+    if (existing) return existing;
     if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
     if (!rec.source.stable) {
       try { rec = await this.pinTask(id, { expectedHeads: rec.heads }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
-      if (tracked()) return tracked();
+      existing = tracked();
+      if (existing) return existing;
     }
     return this.createTask(
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec },
+      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse },
     );
   }
 

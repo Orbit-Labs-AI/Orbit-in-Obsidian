@@ -460,3 +460,33 @@ test("a thread drawn before the account is known takes over the kept reply, the 
   const kept = JSON.stringify(scene.stored());
   assert.ok(["Kept from yesterday", "The reply that failed", "Short, half rewritten"].every(words => kept.includes(words)));
 });
+
+test("An embedded discussion keeps a failed send and newer draft with the original account across reload", async () => {
+  let reject;
+  const scene = threadScene({ add: () => new Promise((_, fail) => { reject = fail; }) });
+  const { discussionDrafts } = scene.box.core("drafts.js");
+  const load = () => discussionDrafts(scene.app, scene.api.getActor);
+  const before = load(), thread = scene.open(before.open("embedded"));
+  send(scene, thread, "Offline");
+  thread.compose();
+  scene.reply(thread).type("A newer draft");
+  await settle();
+  assert.equal(before.busy(), true);
+  scene.state.actor = "bob";
+  thread.refresh();
+  assert.equal(scene.reply(thread)?.getValue() || "", "");
+  reject(new Error("offline"));
+  await settle();
+  assert.equal(before.busy(), false);
+  thread();
+  before.dispose();
+  assert.equal(scene.stored(), null);
+  const after = load();
+  assert.ok(!after.open("embedded").get(THREAD_KEY)?.text);
+  scene.state.actor = "alice";
+  const restored = after.open("embedded").get(THREAD_KEY);
+  assert.equal(restored?.text, "A newer draft");
+  assert.equal(restored.pendingPosts[0].text, "Offline");
+  assert.equal(restored.pendingPosts[0].state, "failed");
+  after.dispose();
+});

@@ -47,7 +47,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     super(containerEl);
     Object.assign(this, {
       plugin, id, sourcePath, closeDialog: close, embedded: !!embedded,
-      drafts: new Map(), discussionDrafts: new Map(), busy: false, alive: false,
+      drafts: new Map(), busy: false, alive: false,
       choosing: false, editingContext: false, editing: null,
     });
   }

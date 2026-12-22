@@ -631,3 +631,71 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   await renderActivity(f.plugin, f.app, "missing", empty, () => true);
   assert.ok(empty.textContent.includes("No recorded activity yet."));
 });
+
+test("Due today, overdue badges and counts follow local midnight and a sleeping window without a task change", async t => {
+  const midnight = new Date(2026, 2, 8).getTime();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: midnight - 100 });
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const { view } = f;
+  f.state.tasks = tasksOf(f.makeRecord);
+  for (const [i, r] of f.state.tasks.entries()) r.values.due = ["2026-03-07", "2026-03-08", "2026-03-08"][i];
+  f.bumpRevision();
+  view.setFilter("due", ["today"], "tasks");
+  view.renderData(true);
+  const rows = () => view.board.querySelectorAll(".orbit-board-task-row").map(r => r.orbitItem.record.id).sort();
+  assert.deepEqual(rows(), ["t1"]);
+  const counts = countCalls(view, "drawCount");
+  t.mock.timers.tick(100);
+  assert.deepEqual(rows(), ["t2", "t3"]);
+  assert.ok(counts.args.some(([tab]) => tab === "tasks"));
+  view.renderData(true);
+  assert.deepEqual(rows(), ["t2", "t3"]);
+  view.setFilter("due", ["overdue"], "tasks");
+  view.renderData(true);
+  assert.deepEqual(rows(), ["t1"]);
+  t.mock.timers.setTime(new Date(2026, 2, 9, 8).getTime());
+  f.doc.emit("visibilitychange");
+  assert.deepEqual(rows(), ["t1", "t2", "t3"]);
+  assert.ok(view.board.querySelector(".is-overdue"));
+  await f.cleanup();
+  const refresh = countCalls(view, "refreshVisible");
+  t.mock.timers.setTime(new Date(2026, 2, 10, 8).getTime());
+  f.win.emit("focus");
+  t.mock.timers.tick(15 * 60000);
+  assert.equal(refresh.calls, 0);
+});
+
+test("A closed dialog reports its late refusal once, even after the busy deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin);
+  editor.open();
+  let refuse;
+  const attempt = editor.attempt("Save task", () => new Promise((_, reject) => { refuse = reject; }), editor.save);
+  editor.close();
+  t.mock.timers.tick(ACTION_DEADLINE_MS);
+  await attempt;
+  refuse(new Error("Save refused"));
+  await settle();
+  assert.equal(f.host.Notice.messages.length, 1);
+  assert.match(f.host.Notice.messages[0], /Save refused/);
+});
+
+for (const state of ["closed", "hidden"]) {
+  test(`A move refused after the Board is ${state} raises one notice instead of refreshing the old view`, async t => {
+    const f = await createBoardFixture();
+    t.after(() => f.cleanup());
+    let refuse;
+    const move = f.plugin.run("Move task", () => new Promise((_, reject) => { refuse = reject; }), null, f.view);
+    if (state === "closed") await f.view.onClose();
+    else f.view.contentEl.isShown = () => false;
+    const refresh = countCalls(f.view, "refreshSafely");
+    refuse(new Error("Move refused"));
+    assert.equal(await move, false);
+    assert.equal(f.host.Notice.messages.length, 1);
+    assert.match(f.host.Notice.messages[0], /Move refused/);
+    assert.equal(refresh.calls, 0);
+  });
+}
