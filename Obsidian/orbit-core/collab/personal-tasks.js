@@ -14,6 +14,7 @@ const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", prio
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
 const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
+const TASKS_PLUGIN_DATE = /(?:\s+[✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2})+$/;
 const RESERVED_DELIM = /(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/;
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
@@ -333,7 +334,7 @@ function parsePersonalTasks(raw) {
     tasks.push({
       data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
       primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "",
+      checkbox: primary[1], shown: primary[2], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "",
     });
   }
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
@@ -391,7 +392,9 @@ function updatePersonalTask(raw, id, patch, ctx = {}) {
     edits.push({ ...r, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
   if (patch.title !== undefined || patch.status !== undefined) {
-    edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+    const box = patch.status === undefined ? task.checkbox : data.status === "done" ? "x" : " ", typed = task.shown === task.data.title ? task.shown : task.shown.replace(TASKS_PLUGIN_DATE, "");
+    const shown = patch.title === undefined ? typed : data.title;
+    edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${box}] ${shown} ^orbit-${id}` });
   }
   const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, ctx)), eol);
   if (meta) edits.push(meta);

@@ -46,7 +46,7 @@ function partsOf(task) {
   const [line, metaText, contentText, commentText] = spans.map(([from, to]) => block.slice(from, to));
   return {
     words, line, meta: metaText, content: contentText, comments: commentText, typed: Boolean(comments?.typed),
-    shown: /^- \[[^\]]\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(line)[1], end: block.slice(close),
+    shown: task.shown, end: block.slice(close),
   };
 }
 

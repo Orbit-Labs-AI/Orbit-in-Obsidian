@@ -1012,6 +1012,24 @@ async function taskDevice(login, { sync = "synced", ...options } = {}) {
 const minutes = async (t, count, ...devices) => { for (let step = 0; step < count * 4; step++) { t.mock.timers.tick(15000); for (const device of devices) await device.settled(); } };
 const clockAt = (t, at) => t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse(at) });
 
+test("words typed into a task's line stay when its box is ticked; the date that the Tasks plugin adds to a ticked line goes", async () => {
+  for (const [line, expected] of [["Call the printer after lunch", "Call the printer after lunch"], ["Call the printer ✅ 2026-12-22", "Call the printer"], ["Call him first ✅ 2026-12-22", "Call him first"]]) {
+    const bob = await taskDevice("bob");
+    bob.put(BOBS, bob.note().replace("- [ ] Call the printer", `- [x] ${line}`));
+    await bob.service.scan();
+    assert.ok(bob.note().includes(`\n- [x] ${expected} ^orbit-${CALL}\n`), line);
+    assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+    bob.service.dispose();
+  }
+});
+
+test("a new title or another status changes only its own part of a task's line", () => {
+  const change = (raw, patch) => /^- \[.\] .*(?= \^orbit-00000001)/m.exec(personal.updatePersonalTask(raw, CALL, patch))[0], ticked = tick(bobsNote());
+  assert.equal(change(ticked, { title: "Call the new printer" }), "- [x] Call the new printer", "a box ticked by hand stays");
+  assert.equal(change(ticked, { status: "in-progress" }), "- [ ] Call the printer");
+  assert.equal(change(bobsNote({ title: "Checked ✅ 2026-11-30" }), { status: "done" }), "- [x] Checked ✅ 2026-11-30", "a date in the title is the title's");
+});
+
 test("a note open in Reading view takes a task edit after a pull changed it, and refuses one while newer text waits to be saved", async () => {
   const leaves = [], bob = await taskDevice("bob", { leaves }), pulled = bob.note().replace("Book the room", "Book the big room");
   const view = { file: bob.objects.get(BOBS), shown: bob.note(), getMode: () => "preview", getViewData: () => view.shown, editor: { getValue: () => bobsNote() } };
