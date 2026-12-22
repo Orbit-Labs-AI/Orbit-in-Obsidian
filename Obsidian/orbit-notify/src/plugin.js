@@ -673,7 +673,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (device) {
       try {
         store = new AccountState(this.app, {
-          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, keep: ["feed:"], forever: ["visit:"],
+          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, forever: ["visit:", "feed:"],
           onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed(),
         });
       } catch (e) { console.error("Orbit Notify account state", e); }

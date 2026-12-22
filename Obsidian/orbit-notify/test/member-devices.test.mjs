@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { createTeam, page, MINUTE, SESSION } from "./helpers/member-devices.mjs";
+import { createTeam, page, DAY, MINUTE, SESSION } from "./helpers/member-devices.mjs";
 
 const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "bob" }) });
 
@@ -35,6 +35,23 @@ describe("the devices of a member that these tests drive", () => {
     assert.equal(laptop.unread().length, 2);
     await team.share(desk, laptop);
     assert.deepEqual(laptop.unread(), []);
+  });
+
+  it("rebuilding delivery after six months keeps the account's original start and leaves recent activity unread", async t => {
+    const team = createTeam(t, { files: plan() });
+    const bob = await team.ready("bob");
+    const start = bob.plugin.store().get("feed:readBefore");
+    assert.ok(Number.isSafeInteger(start));
+    await team.clock.until(bob.flush());
+    bob.end();
+    await team.clock.advance(185 * DAY);
+    team.commit("alice", plan("@小鲍 please look."), { session: SESSION, at: team.clock.now() - DAY });
+    bob.pull();
+    bob.disk.outside.write(bob.stateFile, "");
+    await bob.start();
+    await bob.cycle();
+    assert.equal(bob.plugin.store().get("feed:readBefore"), start);
+    assert.deepEqual(bob.unread().map(row => row.kind).sort(), ["edit", "mention"]);
   });
 
   it("a Git command that a test plans to fail is met once and answers like a timeout", async t => {
