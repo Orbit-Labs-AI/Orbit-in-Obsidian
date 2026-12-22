@@ -248,16 +248,19 @@ test("incomplete checks on a previously green pull no longer report success", as
   assert.ok(shown.entity.checks?.state !== "success");
 });
 
-test("checking a lost comment response also looks for a match beyond page one and never resends", async t => {
+test("checking a lost comment response finds a new match on a later page and never resends", async t => {
+  let sent = false;
   const h = await projectSession(t, ({ method, url }) => {
-    if (method === "POST") throw Error("Lost response");
+    if (method === "POST") { sent = true; throw Error("Lost response"); }
     const n = pageNumber(url);
-    return page(url, [{ id: n, user: { login: "alice" }, body: n === 1 ? "later" : "sent" }], "page" + n, n === 1 ? 2 : 0);
+    return page(url, [{ id: n, user: { login: "alice" }, body: n === 1 ? "earlier" : "sent" }], "page" + n, n === 1 && sent ? 2 : 0);
   });
   await assert.rejects(h.data.comment({ ...item, body: "sent" }));
   const retryId = h.data.detail(item).failed[0].id;
-  await assert.rejects(h.data.comment({ ...item, body: "sent", retryId }), { code: "post-matched" });
+  await h.data.comment({ ...item, body: "sent", retryId });
+  assert.deepEqual(h.data.detail(item).failed, []);
   assert.equal(h.calls.filter(c => c.method === "POST").length, 1);
+  assert.ok(h.calls.some(c => pageNumber(c.url) === 2));
 });
 
 const requestRow = (number, name = repo) => ({
