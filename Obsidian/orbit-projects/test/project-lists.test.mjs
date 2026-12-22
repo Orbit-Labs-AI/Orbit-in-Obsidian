@@ -113,7 +113,7 @@ function boardLinks() {
     const id = "task" + h.writes.push(q);
     return { id, nativeKind: "task", values: q.values };
   };
-  const plugin = { actor: () => h.actor, identity: () => ({ request }), canCreateTask: () => true };
+  const plugin = { actor: () => h.actor, identity: () => ({ request, workspace: h.workspace }), canCreateTask: () => true };
   h.links = projectModules()("orbit-core/projects/smart-bind").createLinks({ plugin });
   h.create = (number = 1) => h.links.createTask({ repo, name: "Demo" }, { number, kind: "issue" });
   return h;
@@ -146,6 +146,24 @@ test("two panes share one task creation and reuse it while the workspace index c
   h.rows = [both[0].task];
   assert.equal((await h.create()).created, false);
   h.rows = [];
+  assert.equal((await h.create()).task.id, "task2");
+});
+
+test("a redraw tracks a new task until the index sees it and permits recreation after deletion", async () => {
+  const h = boardLinks();
+  const first = await h.create();
+  assert.equal((await h.links.tasksFor(repo, 1))[0].id, first.task.id);
+  h.rows = [first.task];
+  assert.equal((await h.links.tasksFor(repo, 1))[0].id, first.task.id);
+  h.rows = [];
+  assert.equal((await h.create()).task.id, "task2");
+});
+
+test("a task indexed when created from a list can be deleted and recreated without opening the item", async () => {
+  const h = boardLinks();
+  h.workspace = { has: id => id === "task1" };
+  assert.equal((await h.create()).task.id, "task1");
+  h.workspace.has = () => false;
   assert.equal((await h.create()).task.id, "task2");
 });
 

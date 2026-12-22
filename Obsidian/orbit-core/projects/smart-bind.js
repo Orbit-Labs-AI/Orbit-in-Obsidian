@@ -222,7 +222,7 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const ref = `${repo}#${number}`;
     const key = taskKey(ref);
     const cached = taskCache.get(key);
-    if (!fresh && cached && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
+    if (!fresh && cached && !cached.pending && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
     const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i");
     const ans = await req({ operation: "workspace.query", text: ref });
     const rows = Array.isArray(ans) ? ans : ans?.records;
@@ -246,7 +246,11 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
     const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
     const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
-    if (key === taskKey(ref)) taskCache.set(key, { at: now(), tasks: [taskOf(task)], pending: true });
+    if (key === taskKey(ref)) {
+      let pending = true;
+      try { pending = plugin.identity()?.workspace?.has?.(task.id) !== true; } catch {}
+      taskCache.set(key, { at: now(), tasks: [taskOf(task)], pending });
+    }
     return { created: true, task };
   }
 
