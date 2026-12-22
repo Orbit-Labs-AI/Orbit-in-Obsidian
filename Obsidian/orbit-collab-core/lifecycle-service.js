@@ -1088,7 +1088,8 @@ class LifecycleService {
   async isOver(id) { return await stateOnDisk(this.app.vault.adapter, id) !== "planned"; }
   isHeld(id) { return A(this.syncStatus().holds).some(h => h.operationId === id); }
   async withSync(work, { operationId, isOver = () => this.isOver(operationId) }) {
-    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operation: operationId ? { id: operationId, isOver } : null }, work); }
+    const isShared = this.records.get(operationId)?.state === "planned" && !this.isHeld(operationId);
+    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operation: isShared ? null : { id: operationId, isOver } }, work); }
     catch (e) {
       if (e?.syncWaits && !(e instanceof Halted)) e.message = t("Orbit could not finish this yet and tries again by itself: {error}", { error: e.message });
       throw e;
@@ -1508,7 +1509,7 @@ class LifecycleService {
         if (why) left.push({ d, why }); else todo.push(d);
       }
       return this.carryOut(op, { todo, seen, left, actor });
-    }, { operationId: !planned || this.isHeld(op.id) ? op.id : "" });
+    }, { operationId: op.id });
     const isOther = planned && op.actor !== this.actor(), action = t(op.action);
     if (cur?.state === "rolled-back" || isOther) {
       this.tell(isOther
