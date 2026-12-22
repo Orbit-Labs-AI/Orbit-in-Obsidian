@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { createAdapter } from "../../orbit-testkit/adapter.mjs";
@@ -16,20 +16,28 @@ const record = n => ({
 });
 const LOOSE = Object.fromEntries([1, 2, 3].map(n => [pathOf(n), `${JSON.stringify(record(n))}\n`]));
 
-async function open(t, ignore = "") {
-  const files = { "README.md": "init\n", ".gitignore": ignore, "Collaboration/store.json": "{\"schema\":1,\"layout\":2}", ...LOOSE };
-  const { devices: [bob], lab } = await createTeam(t, { devices: ["bob"], files });
-  const { source } = loader.createSandbox({}, { builtins: { fs: bob.disk.fs }, globals: bob.time.globals() });
+const vaultFiles = ignore => ({ "README.md": "init\n", ".gitignore": ignore, "Collaboration/store.json": "{\"schema\":1,\"layout\":2}", ...LOOSE });
+
+function historyOn(device) {
+  const { source } = loader.createSandbox({}, { builtins: { fs: device.disk.fs }, globals: device.time.globals() });
   source("orbit-core/collab/store-layout.js").setLayout(2);
-  const adapter = createAdapter(bob.disk, { clock: bob.time });
+  const adapter = createAdapter(device.disk, { clock: device.time });
   const { HistoryStore, PACK_LIMITS } = source("orbit-collab-core/history-store.js"), { compactHistory } = source("orbit-collab-core/history-compact.js");
-  const store = new HistoryStore(adapter), prepare = async () => { if (!await adapter.exists(PACKS)) await adapter.mkdir(PACKS); };
+  const prepare = async () => { if (!await adapter.exists(PACKS)) await adapter.mkdir(PACKS); };
   return {
-    bob, lab, store, prepare,
+    prepare, open: () => new HistoryStore(adapter),
     passes: {
       "a maintainer's compaction": () => compactHistory(new HistoryStore(adapter), { prepare }),
       "a device's own packing": () => new HistoryStore(adapter).pack("bob", { prepare, limits: { ...PACK_LIMITS, minAge: 0, minFiles: 1 } }),
     },
+  };
+}
+
+async function open(t, ignore = "") {
+  const { devices: [bob], lab } = await createTeam(t, { devices: ["bob"], files: vaultFiles(ignore) });
+  const { prepare, passes, open: openHistory } = historyOn(bob), store = openHistory();
+  return {
+    bob, lab, store, prepare, passes,
     async shared() {
       for (const p of Object.keys(LOOSE)) bob.engine.touch(p);
       assert.equal((await bob.sync()).state, "synced");
@@ -76,3 +84,20 @@ for (const pass of PASSES) {
     assert.deepEqual((await vault.shared()).filter(p => LOOSE[p]), []);
   });
 }
+
+test("a device that ignores packs, one that shares them and one that returns a week later keep every record for the team", async t => {
+  const team = await createTeam(t, { devices: ["bob", { name: "laptop", login: "bob" }, "carol"], files: vaultFiles("") });
+  const [bob, laptop, carol] = team.devices, info = path.join(laptop.folder, ".git", "info"), pack = device => historyOn(device).passes["a device's own packing"]();
+  mkdirSync(info, { recursive: true });
+  appendFileSync(path.join(info, "exclude"), "**/packs/\n");
+  await pack(laptop).catch(error => assert.match(error.message, IGNORES));
+  await team.run(["laptop", "bob"]);
+  await pack(bob);
+  await bob.sync();
+  carol.write(pathOf(4), `${JSON.stringify({ ...record(4), observedBy: "carol" })}\n`);
+  await team.clock.advance(7 * 864e5);
+  await team.settle();
+  for (const device of team.devices) assert.deepEqual((await historyOn(device).open().query("", 50)).map(item => item.id).sort(), [1, 2, 3, 4].map(idOf), device.name);
+  assert.deepEqual(team.lab.remotePaths().filter(p => p.includes("/log/history/")), [pathOf(4)]);
+  assert.deepEqual(team.devices.map(device => device.status().heldDeletes), [null, null, null]);
+});
