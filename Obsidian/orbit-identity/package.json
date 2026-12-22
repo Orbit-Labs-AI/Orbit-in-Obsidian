@@ -16,7 +16,7 @@
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
     "check": "node --check src/plugin.js",
-    "test": "node --test test/*.test.cjs"
+    "test": "node --test test/*.test.cjs test/*.test.mjs"
   },
   "keywords": ["obsidian", "github", "identity", "collaboration", "attribution"]
 }
