@@ -98,6 +98,33 @@ describe("a dispute between typing and another version of a note", () => {
     }
   });
 
+  it("that begins while the older ones of the note are handed over stays on record", async () => {
+    const at = deskOf(createMemoryDisk({})), held = new HeldConflicts(at.desk), { publish } = at.desk;
+    await held.keep([{ path: NOTE, conflict: disputeOf(BASE, MINE, TEAM).conflict }], 1);
+    at.desk.publish = async items => { await held.open(NOTE, [disputeOf(TEAM, MINE, "one by an agent\n\ntwo\n")]); return publish(items); };
+    held.beginStep();
+    await held.release(new Set([NOTE]), new Set());
+    assert.deepEqual([at.published.length, held.count(NOTE), held.waits(NOTE)], [1, 1, true]);
+  });
+
+  it("whose record is damaged is set aside with everything that belongs to it, and the other disputes of the note go on", async () => {
+    for (const when of ["before a restart", "before the note leaves"]) {
+      const disk = createMemoryDisk({}), at = deskOf(disk), first = new HeldConflicts(at.desk), log = [];
+      at.desk.log = (level, event, data) => { log.push([event, data?.file]); };
+      const conflicts = [disputeOf(BASE, MINE, TEAM), disputeOf(BASE, "one\n\ntwo by bob\n", "one\n\ntwo by the team\n")].map(({ conflict }) => ({ path: NOTE, conflict }));
+      await first.keep(conflicts, 1);
+      const [damaged, whole] = (await first.load()).get(NOTE), held = when === "before a restart" ? new HeldConflicts(at.desk) : first;
+      await disk.fs.promises.writeFile(disk.at(`held/${damaged}.copy`), TEAM);
+      await disk.fs.promises.writeFile(disk.at(`held/${damaged}.json`), '{"path": "notes');
+      held.beginStep();
+      await held.sort();
+      await held.release(new Set([NOTE]), new Set());
+      assert.deepEqual([at.published.map(({ id }) => id), held.count(NOTE)], [[whole], 0], when);
+      assert.deepEqual(log.filter(([event]) => event === "sync.record-set-aside"), [["sync.record-set-aside", `.git/orbit-sync/held-conflicts/${damaged}.json`]], when);
+      assert.deepEqual((await disk.fs.promises.readdir(disk.at("held"))).map(name => name.replace(/-\d{4}-\d\d-.*$/, "")).sort(), [`${damaged}.copy`, `${damaged}.json.unreadable`], when);
+    }
+  });
+
   it("that cannot be recorded in full leaves nothing behind that would keep the note from the team", async () => {
     const disk = createMemoryDisk({}), at = deskOf(disk), held = new HeldConflicts(at.desk), disputes = [disputeOf(BASE, MINE, TEAM), disputeOf(BASE, MINE, "one by an agent\n\ntwo\n")];
     disk.faults.fail("rename", { nth: 3, code: "ENOSPC" });
