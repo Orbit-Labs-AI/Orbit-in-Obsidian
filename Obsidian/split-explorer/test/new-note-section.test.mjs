@@ -113,10 +113,11 @@ function setup() {
     viewSection: () => "agent",
     targetFolder: () => agentFolder,
     allowedParent: (folder) => folder,
+    whenReady: () => undefined,
     createRefusal: () => null,
     claimCreated: (item, view, section) => claims.push({ path: item.path, view, section }),
   };
-  watchFileManagerCreation(plugin);
+  watchFileManagerCreation(plugin, { refusalIn: () => null, creating: (run) => run() });
   return { manager, claims, human, agentView };
 }
 
