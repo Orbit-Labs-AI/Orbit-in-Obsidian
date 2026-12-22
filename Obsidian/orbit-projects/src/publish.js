@@ -322,9 +322,13 @@ async function reviewKey(plugin, page) {
   return JSON.stringify([verdict.state, verdict.decisionId, verdict.round]);
 }
 
-function checkContext(plugin, file, plan) {
+function assertPublishable(plugin, file) {
   const reason = refusal(plugin, file);
-  if (reason) throw new Error(reason);
+  if (reason) throw memberError(reason);
+}
+
+function checkContext(plugin, file, plan) {
+  assertPublishable(plugin, file);
   const p = plugin.projectOf(file.path);
   if (plugin.active === false || file.path !== plan.page || p.repo !== plan.repo || p.id !== plan.project
     || p.folder !== plan.folder || p.docs !== plan.docs || plugin.sessionKey?.() !== plan.session
@@ -410,8 +414,7 @@ async function resumePublication(client, { saved, choice, repo, path, login, tex
 }
 
 async function publishPage(plugin, file, { target, pull = null, onStep = null, plan: confirmed = null, confirmReplace = null, confirmRestart = null }) {
-  const prob = refusal(plugin, file);
-  if (prob) throw new Error(prob);
+  assertPublishable(plugin, file);
   const path = targetPath(target);
   if (!path) throw new Error(t("Choose a repository path that ends in .md."));
   const page = file.path;
