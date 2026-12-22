@@ -469,7 +469,7 @@ try {
           if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
             Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
           }
-          $list = @(Read-Json $pf)
+          $list = @((Read-Json $pf))
           foreach ($r in $list) {
             $name = [string]$r.tag_name
             if (-not $name.StartsWith($TagPrefix) -or $r.draft -or ($r.prerelease -and -not $Pre)) { continue }

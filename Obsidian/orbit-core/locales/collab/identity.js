@@ -405,6 +405,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Empty it yourself when you no longer need what it holds.": "确认不再需要其中内容后，请自行清空。",
   "Show in folder": "在文件夹中显示",
   "Shared files (maintainers)": "共享文件（维护者）",
+  "Orbit could not list all shared folders, so nothing was removed.": "未能列出所有共享文件夹的内容，因此没有删除任何文件。",
   "{count} index snapshot(s) stay until these devices run this build: {devices}": "{count} 个索引快照会保留到这些设备运行本版本：{devices}",
   "{count} generated README file(s) stay until these devices run this build: {devices}": "{count} 个自动生成的 README 会保留到这些设备运行本版本：{devices}",
   "Nothing to remove.": "没有需要移除的内容。",
