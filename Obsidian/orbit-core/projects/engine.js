@@ -36,7 +36,7 @@ const FULL_TYPE = "application/vnd.github.full+json";
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
-const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
+const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".");
 const posInt = k => {
   const n = Number(k);
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -174,10 +174,17 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     file: pathOf("inbox"),
     value: null,
   }));
+  async function readPart(p) {
+    const data = await readJson(p.file);
+    if (data || p.kind !== "repo") return data;
+    const legacy = slug(p.repo).replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
+    const file = pathOf(`repo-${legacy}`);
+    return file !== p.file ? readJson(file) : null;
+  }
   const loadOnce = (p, apply) => {
     if (!p) return Promise.resolve(null);
     if (p.loaded) return Promise.resolve(p);
-    return (p.loading ||= readJson(p.file).then(d => {
+    return (p.loading ||= readPart(p).then(d => {
       if (!p.retired && d?.v === SNAPSHOT_VERSION && d.account === p.account) apply(p, d);
       p.loaded = true;
       p.loading = null;
@@ -238,6 +245,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       return true;
     },
     ready: repo => loadOnce(rp(repo), (p, d) => {
+      if (repoKey(d.repo) !== repoKey(p.repo)) return;
       hydrate(p.entities, d.entities, posInt, Boolean);
       hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
       hydrate(p.details, d.details, posInt, Boolean);
