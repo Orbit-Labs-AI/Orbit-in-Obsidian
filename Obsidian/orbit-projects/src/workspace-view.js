@@ -350,7 +350,7 @@ class ProjectsView extends ItemView {
     const panel = this.panelFor(tab);
     for (const [k, other] of this.panels) other.show(k === tab);
     if (tab === "published" && this.publishedStale && this.published && panel.requestedKey === panel.key() && this.shownNow()) {
-      void panel.loadNow({ quiet: true, localOnly: true });
+      void panel.scanPublished(this.current());
     }
     panel.update();
   }
@@ -480,6 +480,7 @@ class ProjectsView extends ItemView {
       const session = this.plugin.sessionKey?.();
       if (session !== this.drawnSession) {
         this.drawnSession = session;
+        this.published = null;
         this.loadedKeys.clear();
         this.countMemo.clear();
         this.drawnKeys.repoRequested = "";

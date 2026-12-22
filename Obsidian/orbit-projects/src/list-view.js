@@ -150,7 +150,15 @@ class ListPanel {
     this.surface.update(this.snapshot());
   }
 
-  loadNow({ quiet = false, force = false, localOnly = false } = {}) {
+  scanPublished(project, quiet = true) {
+    this.view.publishedStale = false;
+    return this.load.request(async ({ signal }) => {
+      await this.view.loadPublished(project, signal);
+      return this.view.published;
+    }, { quiet, coalesce: quiet });
+  }
+
+  loadNow({ quiet = false, force = false } = {}) {
     const project = this.disposed ? null : this.view.current();
     if (!project) return Promise.resolve(null);
     const cold = quiet && !Array.isArray(this.stored()?.items);
@@ -161,14 +169,8 @@ class ListPanel {
     this.loadKey = this.requestedKey = key;
     this.view.loadedKeys.add(key);
     if (this.kind === "published") {
-      this.view.publishedStale = false;
-      return this.load.request(async ({ signal }) => {
-        await this.view.loadPublished(project, signal);
-        if (!signal.aborted && !localOnly && this.view.shownNow()) {
-          void data.loadList({ repo: project.repo, kind: "pulls", state: "open" }, { background: true }).catch(() => null);
-        }
-        return this.view.published;
-      }, { quiet, coalesce: quiet });
+      if (this.view.shownNow()) void data.loadList({ repo: project.repo, kind: "pulls", state: "open" }, { background: true }).catch(() => null);
+      return this.scanPublished(project, quiet);
     }
     const q = this.query();
     return this.load.request(async ({ signal, progress }) => {
