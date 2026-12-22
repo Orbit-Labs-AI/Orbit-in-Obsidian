@@ -1506,7 +1506,7 @@ class OrbitBoardPlugin extends Plugin {
     return taskModals().openConvertTask(this, cur);
   }
 
-  linkMention(record) { return panelsModule().linkMention(this, record); }
+  linkMention(record, onLinked) { return panelsModule().linkMention(this, record, onLinked); }
 
   async migrateTasksToDb(options = {}) {
     const api = options.dryRun === false ? this.writableProvider() : this.liveProvider();
