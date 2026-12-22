@@ -5,12 +5,14 @@ const { el, button, popRow } = require("./ui-kit");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { renderSafeMarkdown } = require("../markdown/safe-markdown");
 const { reportUncaught, whenIdle } = require("../runtime/frame");
+const { readableError } = require("../runtime/error-text");
 
 const FIRST_PAINT = 24;
 const REVEALS_KEPT = 8;
 const DRAFT_PREFIX = "orbit-ui-draft:";
 const COMPOSER_DRAFT_SAVE_MS = 1000;
 const COMPOSER_DRAFT_FAILED_EVENT = "composer.draft-failed";
+const COMPOSER_SEND_FAILED_EVENT = "composer.send-failed";
 const ENTRY_STATES = new Set(["", "pending", "failed"]);
 
 function prepare(doc) {
@@ -25,7 +27,12 @@ function prepare(doc) {
 const hasKey = s => Boolean(s) && s.key !== undefined && s.key !== null && s.key !== "";
 const joinedDraft = (restored, cur) => (cur.trim() ? `${restored}\n\n${cur}` : restored);
 const timedOut = err => Boolean(err) && err.code === require("./load-state").LOAD_TIMEOUT_CODE;
-const failureMessage = err => (timedOut(err) ? t("No answer yet. It may still arrive; check before you retry.") : (typeof err?.message === "string" && err.message.trim()) || t("Could not be sent."));
+function failureMessage(err, win) {
+  if (timedOut(err)) return t("No answer yet. It may still arrive; check before you retry.");
+  const text = readableError(err);
+  if (!text && err) reportUncaught(win, err, COMPOSER_SEND_FAILED_EVENT);
+  return text || t("Could not be sent.");
+}
 
 function appendContent(target, val) {
   if (val === undefined || val === null || val === false || val === "") return;
@@ -391,7 +398,7 @@ function composer(parent, options = {}) {
     try {
       const limits = { ...(Number.isFinite(deadlineMs) ? { deadlineMs } : {}), onSlow: () => { outgoing.slow = true; tellAll("changed"); } };
       answer.sent = (await require("./loading").runBusy(ctrl, ({ signal }) => Promise.resolve().then(() => onSubmit?.(action, text, { signal })), limits)) !== false;
-    } catch (err) { answer.message = failureMessage(err); }
+    } catch (err) { answer.message = failureMessage(err, win); }
     Object.assign(outgoing, { text: null, slow: false });
     if (answer.sent && drafts?.read() === text) drafts.write("");
     tellAll("answered", answer);
@@ -424,7 +431,7 @@ function composer(parent, options = {}) {
       } catch (err) {
         if (!pending.removed && pending._attempt === myAttempt) {
           pending.setState("failed", {
-            message: failureMessage(err),
+            message: failureMessage(err, win),
             retry: h => submitAction(action, { retryOf: h, text }),
             edit: h => { if (!disposed) { setText(joinedDraft(text, textOf())); thread?.remove(h); focus(); } },
           });

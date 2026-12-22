@@ -696,6 +696,20 @@ describe("orbit-core ui/timeline: composer", () => {
     }
   });
 
+  it("a post that fails with a system error says only that it was not sent, and diagnostics get the message", async () => {
+    const base = setup(), records = [];
+    base.win.app = { orbitDiagnostics: { push: record => records.push(record) } };
+    const { composer, writes } = composerSetup({ timeline: false, pendingEntry: null }, base);
+    typeInto(composer, "keep me", base.Event);
+    press(composer);
+    await base.clock.frame();
+    writes[0].reject(Object.assign(new Error("ECONNRESET: socket hang up"), { code: "ECONNRESET", errno: -54, syscall: "read" }));
+    await base.clock.drain();
+    assert.deepEqual([statusOf(composer), composer.value], ["发送失败。", "keep me"]);
+    assert.deepEqual(records.map(record => [record.event, record.data.error.message]), [["composer.send-failed", "ECONNRESET: socket hang up"]]);
+    composer.dispose();
+  });
+
   it("text that arrives while the member confirms, such as the link of a picture still being saved, is neither sent nor erased", async () => {
     const base = setup();
     const { app, draftOf } = draftStorage(base), answer = deferred();
