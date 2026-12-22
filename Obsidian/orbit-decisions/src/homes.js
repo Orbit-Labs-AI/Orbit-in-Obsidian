@@ -19,7 +19,7 @@ const blockIds = s => (String(s ?? "").includes("orbit-decision") ? [...new Set(
 class DecisionHomes {
   constructor(plugin) {
     Object.assign(this, {
-      plugin, app: plugin.app, byPath: new Map(), stamps: new Map(), checked: new Set(),
+      plugin, app: plugin.app, byPath: new Map(), stamps: new Map(), checked: new Map(),
       byId: null, disposed: false, scanned: false, scanning: null, backfill: null,
       backfillAgain: false, gitMissing: false, saveTimer: null,
     });
@@ -35,7 +35,9 @@ class DecisionHomes {
       const kept = ids.filter(id => isUuid(id)).map(id => id.toLowerCase());
       if (kept.length) this.byPath.set(p, new Set(kept));
     }
-    for (const p of Array.isArray(saved.checked) ? saved.checked : []) if (typeof p === "string") this.checked.add(p);
+    for (const p of Array.isArray(saved.checked) ? saved.checked : []) {
+      if (typeof p === "string" && safePath(p)) this.checked.set(p, { deletion: saved.deletions?.[p] || "" });
+    }
     for (const [p, s] of Object.entries(isObj(saved.stamps) ? saved.stamps : {})) if (safePath(p) && typeof s === "string" && s) this.stamps.set(p, s);
   }
 
@@ -46,10 +48,12 @@ class DecisionHomes {
   flush() {
     if (typeof this.app.saveLocalStorage !== "function") return;
     try {
+      const checks = [...this.checked].filter(([, c]) => !c.failed).slice(-2000);
       this.app.saveLocalStorage(STORAGE_KEY, {
         schema: 1,
         paths: Object.fromEntries([...this.byPath].filter(([, ids]) => ids.size).slice(-5000).map(([p, ids]) => [p, [...ids]])),
-        checked: [...this.checked].slice(-2000),
+        checked: checks.map(([p]) => p),
+        deletions: Object.fromEntries(checks.map(([p, c]) => [p, c.deletion])),
         stamps: Object.fromEntries([...this.stamps].slice(-5000)),
       });
     } catch (e) { this.warn("decisions.homes-save-failed", { paths: this.byPath.size, error: msg(e) }); }
@@ -71,7 +75,10 @@ class DecisionHomes {
   indexable(f) { return f instanceof TFile && f.extension === "md" && safePath(f.path); }
 
   async readNote(file, stamp) {
-    try { return !this.disposed && this.set(file.path, blockIds(await this.app.vault.cachedRead(file)), stamp); }
+    try {
+      const path = file.path, text = await this.app.vault.cachedRead(file);
+      return !this.disposed && this.app.vault.getAbstractFileByPath(path) === file && stampOf(file) === stamp && this.set(path, blockIds(text), stamp);
+    }
     catch (e) { this.warn("decisions.homes-read-failed", { error: msg(e) }); return false; }
   }
 
@@ -115,10 +122,9 @@ class DecisionHomes {
   remove(file) {
     const p = typeof file === "string" ? file : file?.path;
     if (!p) return false;
-    const had = this.byPath.delete(p), st = this.stamps.delete(p);
-    if (had) this.byId = null;
-    if (had || st) this.save();
-    return had;
+    const stamped = this.stamps.delete(p);
+    if (this.checked.delete(p) || stamped) this.save();
+    return this.byPath.has(p);
   }
 
   rename(file, prev) {
@@ -174,7 +180,17 @@ class DecisionHomes {
     if (Array.isArray(homeless) && !homeless.length) return false;
     let deleted = [];
     try { deleted = lc.deletedPaths() || []; } catch {}
-    const wanted = deleted.filter(p => typeof p === "string" && /\.md$/i.test(p) && safePath(p) && !this.byPath.has(p) && !this.checked.has(p)).slice(0, HOMES_GIT_BATCH);
+    const deletionOf = p => {
+      const gone = deletedDocument(this.app, p, lc);
+      return gone && (gone.commit || String(gone.at));
+    };
+    const wanted = [];
+    for (const p of deleted) {
+      if (typeof p !== "string" || !/\.md$/i.test(p) || !safePath(p) || this.byPath.has(p)) continue;
+      const deletion = deletionOf(p);
+      if (deletion && this.checked.get(p)?.deletion !== deletion) wanted.push([p, deletion]);
+      if (wanted.length === HOMES_GIT_BATCH) break;
+    }
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!wanted.length || !root) return false;
     let git = null, learned = false, failures = 0;
@@ -182,11 +198,13 @@ class DecisionHomes {
       const { GitHistory, gitBinary } = require("../../orbit-core/node/git-history");
       git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
       if (!await git.available()) { this.gitMissing = true; return false; }
-      for (const p of wanted) {
+      for (const [p, deletion] of wanted) {
         if (this.disposed) break;
-        let text = "";
-        try { text = await this.lastText(git, p); } catch { failures++; }
-        this.checked.add(p);
+        let text;
+        try { text = await this.lastText(git, p); }
+        catch { failures++; this.checked.set(p, { deletion, failed: true }); continue; }
+        if (this.disposed || deletionOf(p) !== deletion) continue;
+        this.checked.set(p, { deletion });
         const ids = blockIds(text);
         if (ids.length && !this.byPath.has(p)) learned = this.set(p, ids) || learned;
       }

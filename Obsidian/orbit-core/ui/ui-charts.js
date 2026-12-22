@@ -25,7 +25,8 @@ const hiddenKey = c => [...c.hidden].map(String).sort().join("\0");
 const boxOf = s => { const w = Math.round(num(s?.width)), h = Math.round(num(s?.height)); return w > 0 ? { width: w, height: Math.max(0, h) } : null; };
 const parseDay = k => parseIsoDay(k) || new Date(1970, 0, 1, 12);
 const plain = v => formatNumber(v, { compact: false });
-const fmtVal = (o, v) => (o.format || o.yFormat || plain)(v);
+const fmtVal = (o, v) => v === null ? "–" : (o.format || o.yFormat || plain)(v);
+const lineValue = v => v == null ? null : num(v);
 
 function svgNode(doc, tag, attrs = {}, cls = "") {
   const n = doc.createElementNS(SVG_NS, tag);
@@ -288,6 +289,25 @@ function curve(pts) {
   return out.join("");
 }
 
+function linePaths(points, floor) {
+  let line = "", area = "", start = 0;
+  for (let i = 0; i <= points.length; i++) {
+    if (points[i]) continue;
+    if (i > start) {
+      const segment = curve(points.slice(start, i));
+      line += i - start === 1 ? segment + "h0" : segment;
+      if (floor != null) area += `${segment}L${rnd(points[i - 1][0])},${rnd(floor)}L${rnd(points[start][0])},${rnd(floor)}Z`;
+    }
+    start = i + 1;
+  }
+  return { line, area };
+}
+
+function hoverPoint(mark, point) {
+  if (point) setNumAttrs(mark, { cx: point[0], cy: point[1] });
+  mark.classList.toggle("is-shown", Boolean(point));
+}
+
 function dot(parent, x, y, color, cls = "") {
   const n = svg(parent, "circle", { cx: x, cy: y, r: 4 }, `orbit-ui-chart-dot ${cls}`.trim());
   if (color) n.style.fill = color;
@@ -347,25 +367,30 @@ function sparkline(parent, options = {}) {
   function applyGeometry(values) {
     const { width: w, height: h } = chart, n = values.length, pad = chart.options.highlightLast ? 6 : 2;
     let hi = 0, lo = 0;
-    for (const v of values) { if (v > hi) hi = v; if (v < lo) lo = v; }
+    for (const v of values) { if (v === null) continue; if (v > hi) hi = v; if (v < lo) lo = v; }
     const sy = hi - lo || 1, sx = w - 2 * pad, ih = h - 2 * pad;
-    const pts = values.map((v, i) => [pad + (i * sx) / (n - 1), h - pad - ((v - lo) / sy) * ih]);
-    const color = chart.options.color || ACCENT, d = curve(pts);
+    const pts = values.map((v, i) => v === null ? null : [pad + (i * sx) / (n - 1), h - pad - ((v - lo) / sy) * ih]);
+    const color = chart.options.color || ACCENT, paths = linePaths(pts, live.areaPath ? h : null);
     Object.assign(live, { values, points: pts, pad, color });
     shown = -1;
-    live.linePath.setAttribute("d", d);
+    live.linePath.setAttribute("d", paths.line);
     live.linePath.style.stroke = color;
     if (live.areaPath) {
-      live.areaPath.setAttribute("d", `${d}L${rnd(pts[n - 1][0])},${h}L${rnd(pts[0][0])},${h}Z`);
+      live.areaPath.setAttribute("d", paths.area);
       live.stop0.style.cssText = `stop-color: ${color}; stop-opacity: .22`;
       live.stop1.style.cssText = `stop-color: ${color}; stop-opacity: 0`;
     }
-    if (live.endDot) { setNumAttrs(live.endDot, { cx: pts[n - 1][0], cy: pts[n - 1][1] }); live.endDot.style.fill = color; }
+    if (live.endDot) {
+      const end = pts[n - 1];
+      live.endDot.setAttribute("visibility", end ? "visible" : "hidden");
+      if (end) setNumAttrs(live.endDot, { cx: end[0], cy: end[1] });
+      live.endDot.style.fill = color;
+    }
     live.hoverDot.style.fill = color;
     live.hoverDot.classList.remove("is-shown");
   }
   function draw() {
-    const o = chart.options, { width: w, height: h } = chart, values = (o.values || []).map(num), n = values.length;
+    const o = chart.options, { width: w, height: h } = chart, values = (o.values || []).map(lineValue), n = values.length;
     const inputs = [w, h, o.values, o.color, o.area, o.highlightLast];
     if (live && live.layer.parentNode === plot && sameInputs(live.inputs, inputs)) return;
     if (live && n >= 2 && live.area === Boolean(o.area) && live.highlightLast === Boolean(o.highlightLast) && live.w === w && live.h === h && live.layer.parentNode === plot) {
@@ -402,8 +427,7 @@ function sparkline(parent, options = {}) {
       if (!live || live.values.length < 2) return;
       const [px] = pointerIn(chart, e), len = live.values.length;
       const i = clampNum(Math.round(((px - live.pad) / Math.max(1, live.w - 2 * live.pad)) * (len - 1)), 0, len - 1);
-      setNumAttrs(live.hoverDot, { cx: live.points[i][0], cy: live.points[i][1] });
-      live.hoverDot.classList.add("is-shown");
+      hoverPoint(live.hoverDot, live.points[i]);
       tip.show(e.clientX, e.clientY, i === shown ? null : p => {
         const cur = chart.options;
         if (cur.x?.[i] !== undefined) tipTitle(p, String(cur.x[i]));
@@ -435,28 +459,34 @@ function lineChart(parent, options = {}) {
     const base = seriesCanvas(chart);
     if (!base) return;
     const { w, series, n, layer } = base, measure = measurer(root);
-    const vals = series.map(s => Array.from({ length: n }, (_, i) => num(s.values?.[i]))), flat = vals.flat();
+    const vals = series.map(s => Array.from({ length: n }, (_, i) => lineValue(s.values?.[i]))), flat = vals.flat().filter(v => v !== null);
     const ends = o.endLabels !== false && o.endLabels !== "none" && series.length <= 4 && (o.endLabels === true || o.endLabels === "always" || w >= 360);
     const room = ends ? Math.min(w * 0.22, Math.max(...series.map(s => measure(s.label ?? "", 11.5)))) : 0;
     const axis = axes(chart, layer, {
       count: n, min: Math.min(0, ...flat), max: Math.max(0, ...flat), whole: flat.every(Number.isInteger),
       band: false, endRoom: ends ? room + 18 : 8, labels: (o.x || []).map(String), xTicks: o.xTicks, yFormat: o.yFormat,
     });
-    const pts = vals.map(list => list.map((v, i) => [axis.x(i), axis.y(v)])), defs = svg(layer, "defs");
+    const pts = vals.map(list => list.map((v, i) => v === null ? null : [axis.x(i), axis.y(v)])), defs = svg(layer, "defs");
     chart.layout = { n, axis, series, vals, pts, layer, defs, sel: null, cross: null, marks: [], shown: -1, inputs };
     placeSel();
     series.forEach((s, k) => {
-      const col = s.color || ACCENT;
+      const col = s.color || ACCENT, paths = linePaths(pts[k], o.area ? axis.zero : null);
       if (o.area) {
         const id = `orbit-ui-chart-${chart.uid}-wash-${k}`;
         makeWash(doc, defs, id, col, series.length > 1 ? 0.1 : 0.18);
-        svg(layer, "path", { d: `${curve(pts[k])}L${rnd(pts[k][n - 1][0])},${rnd(axis.zero)}L${rnd(pts[k][0][0])},${rnd(axis.zero)}Z`, fill: `url(#${id})` }, "orbit-ui-chart-area");
+        svg(layer, "path", { d: paths.area, fill: `url(#${id})` }, "orbit-ui-chart-area");
       }
-      svg(layer, "path", { d: curve(pts[k]) }, `orbit-ui-chart-line${s.dashed ? " is-dashed" : ""}`).style.stroke = col;
+      svg(layer, "path", { d: paths.line }, `orbit-ui-chart-line${s.dashed ? " is-dashed" : ""}`).style.stroke = col;
     });
-    series.forEach((s, k) => dot(layer, pts[k][n - 1][0], pts[k][n - 1][1], s.color || ACCENT));
+    const items = [];
+    series.forEach((s, k) => {
+      const end = pts[k][n - 1];
+      if (!end) return;
+      dot(layer, end[0], end[1], s.color || ACCENT);
+      if (ends) items.push({ s, x: end[0], y: end[1] });
+    });
     if (ends) {
-      const items = series.map((s, k) => ({ s, x: pts[k][n - 1][0], y: pts[k][n - 1][1] })).sort((a, b) => a.y - b.y);
+      items.sort((a, b) => a.y - b.y);
       let at = -Infinity, floor = axis.bottom;
       for (const e of items) { e.ly = Math.max(axis.top, e.y, at + 13); at = e.ly; }
       for (let i = items.length - 1; i >= 0; i--) { items[i].ly = Math.max(axis.top, Math.min(items[i].ly, floor)); floor = items[i].ly - 13; }
@@ -477,10 +507,10 @@ function lineChart(parent, options = {}) {
     const l = chart.layout;
     if (!l) return;
     const { axis, series, vals, pts, cross, marks } = l, at = Math.round(axis.x(i)) + 0.5;
-    if (cx === undefined) [cx, cy] = screen(chart, axis.x(i), Math.min(...pts.map(p => p[i][1])));
+    if (cx === undefined) [cx, cy] = screen(chart, axis.x(i), Math.min(...pts.map(p => p[i]?.[1] ?? axis.bottom)));
     setNumAttrs(cross, { x1: at, x2: at });
     cross.classList.add("is-shown");
-    marks.forEach((m, k) => { setNumAttrs(m, { cx: pts[k][i][0], cy: pts[k][i][1] }); m.classList.add("is-shown"); });
+    marks.forEach((m, k) => hoverPoint(m, pts[k][i]));
     tip.show(cx, cy, i === l.shown ? null : p => {
       const o = chart.options;
       tipTitle(p, o.tipTitle ? o.tipTitle(i) : String(o.x?.[i] ?? ""));

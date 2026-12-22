@@ -9,7 +9,7 @@ const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
-const { documentPolicy } = require("./document-metadata");
+const { readDocument } = require("../orbit-core/collab/document-store");
 const { serialize, pageProperties } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
@@ -244,7 +244,7 @@ class MemberFolders {
       this.guard(a, p, true);
       const f = await this.lookup(p);
       if (!f) die(t("A linking note is unavailable: {path}", { path: p }));
-      assertCanEdit(documentPolicy(mc?.getFileCache?.(f)?.frontmatter || splitFrontmatter(await v.read(f), parseYaml).properties), a);
+      assertCanEdit(readDocument(this.app, f.path, mc?.getFileCache?.(f)?.frontmatter || splitFrontmatter(await v.read(f), parseYaml).properties), a);
     }
     const assertCurrent = () => {
       this.guard(a, fr);
@@ -374,5 +374,5 @@ class MemberFolders {
   }
 }
 
-module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission: documentPolicy, DEFAULT_LAYOUT, MARKER };
+module.exports = { MemberFolders, folderPaths, layoutOf, DEFAULT_LAYOUT, MARKER };
 Object.defineProperty(module.exports, "MAP_ROOT", { get: MAP_ROOT_OF, enumerable: true });

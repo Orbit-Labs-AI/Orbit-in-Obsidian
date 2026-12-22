@@ -30,6 +30,8 @@ const L = {
   git: () => mod("git", () => require("../orbit-core/node/git-history")),
   startup: () => mod("startup", () => require("../orbit-core/runtime/startup")),
   guard: () => mod("guard", () => require("../orbit-core/runtime/post-processor")),
+  openNote: () => mod("openNote", () => require("../orbit-core/storage/open-editor")),
+  docs: () => mod("docs", () => require("../orbit-core/collab/document-store")),
 };
 
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
@@ -63,10 +65,6 @@ const refusal = (p, r) => new Error(
     path: p, reason: t(L.props().REFUSALS[r] || L.props().REFUSALS.syntax),
   }),
 );
-const accessDocOf = fm => {
-  const m = L.meta();
-  return { owner: m.documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: m.documentLogins(fm.orbit_editors), assignees: m.documentLogins(fm.orbit_assignees) };
-};
 const excludedFolderOf = (folders, p) => {
   const lo = foldPath(p);
   return (folders || []).some(f => {
@@ -948,7 +946,8 @@ class IdentityExtension {
       const read = props.parse(text);
       if (read.refused) { problem = refusal(p, read.refused); return null; }
       const fm = read.frontmatter, changed = ep.ended ? ep.changed : bodyOf(text, end) !== ep.baseline;
-      if (!L.perm().canEdit(L.meta().documentPolicy(fm), actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc: accessDocOf(fm) }))) return null;
+      const doc = L.docs().readDocument(this.app, p, fm);
+      if (!L.perm().canEdit(doc, actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc }))) return null;
       if (!changed) {
         const rev = revertedFrontmatter(fm, end, ep.applied, actor, text[end] || "");
         if (!rev) return ep.applied ? { revert: true } : null;
@@ -1024,10 +1023,18 @@ class IdentityExtension {
     return written;
   }
   async settleEditors(file) {
-    for (const l of this.mdLeaves()) {
-      const v = l.view;
-      if (v?.file === file && v.editor?.getValue && typeof v.save === "function" && normLF(v.editor.getValue()) !== normLF(await this.vault.read(file))) await v.save();
+    const { OPEN_NOTE_CHANGED, saveOpenNote } = L.openNote();
+    if (await saveOpenNote(this.app, file) === "changed") throw refused(t(OPEN_NOTE_CHANGED), "CONFLICT");
+  }
+  assertNoteEdit({ file, path, actor }, fm) {
+    if (this.disposed || this.actor() !== actor || file.path !== path || this.vault.getAbstractFileByPath(path) !== file) {
+      throw refused(t("This note was moved or replaced, or your account changed, before the change was saved. Nothing was changed; open the note and try again."), "CONFLICT");
     }
+    this.plugin.validateNotePath(path);
+    this.ws.assertWrite();
+    const doc = L.docs().readDocument(this.app, path, fm);
+    this.plugin.access?.assert?.("edit", path, { actor, doc });
+    L.perm().assertCanEdit(doc, actor);
   }
   async prepareNoteEdit(p, { read = false } = {}) {
     this.plugin.validateNotePath(p);
@@ -1038,11 +1045,13 @@ class IdentityExtension {
     if (!actor) throw refused(t("Refresh your own Git identity first."), "NOT_READY");
     this.ws.assertWrite();
     this.plugin.access?.assert?.("edit", p, { actor });
-    if (!read) return { file, actor };
+    const edit = { file, path: p, actor };
+    if (!read) return edit;
     await this.settleEditors(file);
     const raw = await this.vault.read(file), parsed = L.props().parse(raw);
     if (parsed.refused) throw refusal(p, parsed.refused);
-    return { file, actor, raw, fm: parsed.frontmatter };
+    this.assertNoteEdit(edit, parsed.frontmatter);
+    return Object.assign(edit, { raw, fm: parsed.frontmatter });
   }
   async setAuthor(p, login) {
     if (!L.login().validLogin(login) || !this.members().some(m => m.id === login)) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
@@ -1051,8 +1060,8 @@ class IdentityExtension {
   async setAuthors(p, { add = [], remove = [], set } = {}) {
     const list = v => (v == null ? [] : Array.isArray(v) ? v : [v]);
     if (set !== undefined && !Array.isArray(set)) throw refused(t("Contributors must be a list of GitHub logins."), "INVALID_ARGUMENT");
-    const { file, actor, raw, fm: fm0 } = await this.prepareNoteEdit(p, { read: true });
-    const { canonicalAuthors, documentOwner } = L.meta(), { documentPermission } = L.folders(), { assertCanEdit } = L.perm();
+    const edit = await this.prepareNoteEdit(p, { read: true }), { file, actor, raw, fm: fm0 } = edit;
+    const { canonicalAuthors, documentOwner } = L.meta();
     const before = canonicalAuthors(fm0), rev = authorRevision(fm0), owner = documentOwner(fm0);
     const members = new Set(this.members().map(m => m.id)), dropped = new Set(list(remove).map(loginOf));
     const wanted = (set !== undefined ? set : [...before, ...list(add)]).map(v => {
@@ -1062,20 +1071,15 @@ class IdentityExtension {
     });
     const authors = [...new Set(wanted)].filter(id => !dropped.has(id));
     if (has(fm0, "Author") && JSON.stringify(authors) === JSON.stringify(before)) return { path: p, authors };
-    const check = (fm = fm0) => {
-      if (this.disposed || this.actor() !== actor || file.path !== p || this.vault.getAbstractFileByPath(p) !== file) throw new Error(t("The note or identity changed before updating the author."));
-      this.plugin.validateNotePath(p);
-      this.ws.assertWrite();
-      this.plugin.access?.assert?.("edit", p, { actor, doc: accessDocOf(fm) });
+    const check = fm => {
+      this.assertNoteEdit(edit, fm);
       if (excludedFolderOf(this.ws.scope?.excludedFolders, p)) throw new Error(t("This document is excluded by the shared scope."));
       if (this.unsaved(file, raw)) throw new Error(t("Save the document's unsaved text before changing its author."));
     };
-    check();
-    assertCanEdit(documentPermission(fm0), actor);
+    check(fm0);
     const intent = await this.ws.audit({ action: "author-change-intent", actor, path: p, before: { Author: before, Owner: owner }, after: { Author: authors, Owner: owner } });
     await this.rewrite(file, fm => {
       check(fm);
-      assertCanEdit(documentPermission(fm), actor);
       if (authorRevision(fm) !== rev) throw new Error(t("Author changed while choosing; review the property again."));
       return { Author: [...authors], ...(!hasOwner(fm) && owner ? { Owner: owner } : {}), updated: localDate() };
     });
@@ -1085,17 +1089,22 @@ class IdentityExtension {
   }
   async setOwner(p, to) {
     const next = loginOf(to);
-    const { file, actor, fm } = await this.prepareNoteEdit(p, { read: true });
+    const edit = await this.prepareNoteEdit(p, { read: true }), { file, actor, fm } = edit;
     if (!L.login().validLogin(next) || next === L.props().AGENT_ID || !this.members().some(m => m.id === next)) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
     const { documentOwner, canonicalAuthors } = L.meta(), owner = documentOwner(fm);
-    if (!this.plugin.isAdmin?.(actor) && owner !== actor && !(!owner && canonicalAuthors(fm).includes(actor))) {
-      throw refused(t("Only the page's owner or a maintainer can hand the page to another member."), "FORBIDDEN");
-    }
+    const assertMayHandOver = cur => {
+      if (!this.plugin.isAdmin?.(actor) && owner !== actor && !(!owner && canonicalAuthors(cur).includes(actor))) {
+        throw refused(t("Only the page's owner or a maintainer can hand the page to another member."), "FORBIDDEN");
+      }
+    };
+    assertMayHandOver(fm);
     if (owner === next) return { path: p, owner };
     const intent = await this.ws.audit({ action: "owner-change-intent", actor, path: p, before: { Owner: owner || "" }, after: { Owner: next } });
+    if (owner) await L.docs().taskStoreOf(this.app)?.ownerChanged(p, owner, next, { frontmatter: fm });
     await this.rewrite(file, cur => {
-      if (this.actor() !== actor || documentOwner(cur) !== owner) throw refused(t("The owner changed while choosing; review the property again."), "CONFLICT");
-      this.plugin.access?.assert?.("edit", p, { actor, doc: accessDocOf(cur) });
+      this.assertNoteEdit(edit, cur);
+      if (documentOwner(cur) !== owner) throw refused(t("The owner changed while choosing; review the property again."), "CONFLICT");
+      assertMayHandOver(cur);
       return { Owner: next, updated: localDate() };
     });
     await this.ws.audit({ action: "owner-change-completed", actor, path: p, intent });
@@ -1104,28 +1113,25 @@ class IdentityExtension {
   }
   async setReviewers(p, { add = [], remove = [], set } = {}) {
     if (set !== undefined && !Array.isArray(set)) throw refused(t("Name the reviewers as a list of GitHub logins; an empty list removes all of them."), "INVALID_ARGUMENT");
-    const { file, actor, fm: fm0 } = await this.prepareNoteEdit(p, { read: true });
+    const edit = await this.prepareNoteEdit(p, { read: true }), { file, fm: fm0 } = edit;
     const members = new Set(this.members().map(m => m.id)), { reviewersOf } = L.review(), dropped = new Set(remove.map(loginOf));
     const changed = fm => {
       const before = reviewersOf(fm), wanted = [...new Set((set ?? [...before, ...add]).map(loginOf))].filter(id => !dropped.has(id));
       if (wanted.some(id => !before.includes(id) && (id === L.props().AGENT_ID || !members.has(id)))) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
       return wanted;
     };
-    const { documentPermission } = L.folders(), { assertCanEdit } = L.perm();
-    assertCanEdit(documentPermission(fm0), actor);
     let reviewers = changed(fm0);
     if (JSON.stringify(reviewersOf(fm0)) === JSON.stringify(reviewers) && has(fm0, "Reviewer")) return { path: p, reviewers };
     await this.rewrite(file, fm => {
-      if (this.actor() !== actor) throw refused(t("The note or identity changed before updating the author."), "CONFLICT");
-      assertCanEdit(documentPermission(fm), actor);
+      this.assertNoteEdit(edit, fm);
       reviewers = changed(fm);
-      return { Reviewer: [...reviewers], updated: localDate() };
+      return { Reviewer: [...reviewers], ...(has(fm, "orbit_reviewers") ? { orbit_reviewers: reviewers.length ? [...reviewers] : undefined } : {}), updated: localDate() };
     });
     this.queueDecorate(p);
     return { path: p, reviewers };
   }
   async normalizeDocument(p, { final = false } = {}) {
-    const { file, actor } = await this.prepareNoteEdit(p);
+    const edit = await this.prepareNoteEdit(p), { file } = edit;
     const skipped = { path: p, kind: null, changed: false, changes: [], details: [], kept: [], missing: [], skipped: "drawing" };
     if (drawing(p)) return skipped;
     const section = this.sectionOf(p);
@@ -1137,13 +1143,11 @@ class IdentityExtension {
     if (result.refused === "drawing") return skipped;
     if (result.refused) throw refusal(p, result.refused);
     if (result.changed) {
-      const checkFm = fm => { L.perm().assertCanEdit(L.meta().documentPolicy(fm), actor); this.plugin.access?.assert?.("edit", p, { actor, doc: accessDocOf(fm) }); };
-      checkFm(props.parse(text).frontmatter);
+      this.assertNoteEdit(edit, props.parse(text).frontmatter);
       await this.vault.process(file, data => {
-        if (this.vault.getAbstractFileByPath(p) !== file || this.actor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
         result = finalCallout(data, props.plan(data, opts), opts.final);
         if (result.refused) throw refusal(p, result.refused);
-        checkFm(props.parse(data).frontmatter);
+        this.assertNoteEdit(edit, props.parse(data).frontmatter);
         return result.text;
       });
     }
@@ -1265,10 +1269,9 @@ class IdentityExtension {
       if (!dry) { cs.forEach(el => el.remove()); rs.forEach(el => el.classList.remove("orbit-property-person")); }
       return cs.length > 0 || rs.length > 0;
     }
-    const p = view.file.path, fm = this.shownFrontmatter(view), { documentAuthors, documentPolicy } = L.meta();
-    const authors = documentAuthors(fm), members = this.members(), actor = this.actor(), docPolicy = documentPolicy(fm, "team");
-    const av = this.plugin.access?.can?.("edit", p, { actor, doc: { ...docPolicy.values, assignees: docPolicy.assignees } });
-    const editable = !(av && !av.ok && (av.enforced || ["loading", "protected", "unknown"].includes(av.reason))) && L.perm().canEdit(docPolicy, actor);
+    const p = view.file.path, fm = this.shownFrontmatter(view), authors = L.meta().documentAuthors(fm), members = this.members(), actor = this.actor();
+    const doc = L.docs().readDocument(this.app, p, fm), av = this.plugin.access?.can?.("edit", p, { actor, doc });
+    const editable = !(av && !av.ok && (av.enforced || ["loading", "protected", "unknown"].includes(av.reason))) && L.perm().canEdit(doc, actor);
     const failed = e => this.plugin.notifyError(e);
     const fields = this.personFields(p, fm, { actor, editable, authors, members, root });
     const rev = JSON.stringify([p, fields.map(f => [f.key, f.values, f.editable]), language(), members.map(m => m.id)]);
