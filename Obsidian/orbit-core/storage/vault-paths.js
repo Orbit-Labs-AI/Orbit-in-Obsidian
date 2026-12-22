@@ -158,7 +158,12 @@ function queueFileChange(key, change) {
   return next;
 }
 
-function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [], current = () => true } = {}) {
+async function flushFile(fs, file) {
+  const handle = await fs.open(file, "r+");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [], current = () => true, flush = false } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
   return queueFileChange(queueKey || filePath, async () => {
     const initial = current();
@@ -181,6 +186,7 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         let moved = false;
         try {
           await fs.promises.writeFile(tmp, content, "utf8");
+          if (flush) await flushFile(fs.promises, tmp);
           const ready = current();
           if (ready !== true && !await ready) return false;
           await fs.promises.rename(tmp, target);
@@ -207,5 +213,5 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
   normalizePath, within, renamedPath, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
-  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile, queueFileChange,
+  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, flushFile, atomicWriteFile, queueFileChange,
 };

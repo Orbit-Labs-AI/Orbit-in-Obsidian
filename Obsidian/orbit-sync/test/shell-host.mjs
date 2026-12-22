@@ -144,6 +144,7 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
     exists: async path => files.has(path),
     read: async path => { if (!files.has(path)) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" }); return files.get(path); },
     write: async (path, text) => { files.set(path, text); },
+    copy: async (from, to) => { files.set(to, files.get(from)); },
     list: async () => ({ files: [], folders: [] }),
   };
   const storage = new Map();

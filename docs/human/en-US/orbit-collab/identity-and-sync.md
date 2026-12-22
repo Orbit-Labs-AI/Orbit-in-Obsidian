@@ -180,7 +180,7 @@ Every member can keep personal scratch notes, rough drafts, and private referenc
 
 ## Everyday Controls and Pause Workflows
 
-If Orbit Sync cannot read `device.json` at startup, it stays off and leaves your notes and settings in place. Check the file in the Orbit Sync plugin folder, then reload Orbit Sync. Do not delete the file to fix a read error: a new installation starts with sync on.
+If Orbit Sync cannot read this device's settings (`device.json`) when Obsidian starts, sync is off for the moment and your notes stay on this device. It tries again by itself and starts to sync as soon as it can read them. If the file is damaged, for example after a power cut, open Orbit Sync's settings and choose: turn on **Sync this vault with Git**, or click **Keep sync off**. The damaged file is kept beside the new one. Do not delete `device.json` yourself: without it, Orbit Sync takes the device for a new installation and turns sync on.
 
 Most days you never need to touch **Orbit Sync**. The status bar item shows the time of the last sync and turns only while changes are committed, pulled or pushed, not at every background check; while Orbit Sync starts it says **Sync starting**, and it also shows when you are offline with unpushed commits, paused, or holding a file for review. When you need manual control:
 

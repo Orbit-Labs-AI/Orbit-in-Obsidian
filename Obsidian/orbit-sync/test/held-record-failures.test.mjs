@@ -8,6 +8,12 @@ const base = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks", SEL
 const unlisted = { ...base, ...listOf({ [SELF]: "v1" }) };
 const cannotStart = who => (id, version) => id === who && version === "v2" ? "broken file" : "";
 const busy = () => Object.assign(new Error("file is busy"), { code: "EBUSY" });
+const RECORD_FILE = `.git/${RECORD}`, TRUST = ".git/orbit-sync/trust-cache.json";
+function holdRecordOpen(device) {
+  const { fs } = device.engine;
+  device.engine.fs = { ...fs, readFile: (name, ...rest) => (String(name).endsWith("held-config.json") ? Promise.reject(busy()) : fs.readFile(name, ...rest)) };
+  return () => { device.engine.fs = fs; };
+}
 const timeout = cmd => Object.assign(new Error("Git timed out: git " + cmd), { code: "TIMEOUT" });
 
 async function setup(t, { files = base, login = "maint", fails } = {}) {
@@ -35,10 +41,9 @@ test("an unreadable record at startup never makes a maintainer publish a kept se
   await keepSetting(team, d);
   await d.quit();
   d.open();
-  const read = d.engine.readJson.bind(d.engine);
-  d.engine.readJson = rel => rel === RECORD ? Promise.resolve({ unreadable: true }) : read(rel);
+  const readable = holdRecordOpen(d);
   await d.start("engine first");
-  d.engine.readJson = read;
+  readable();
   await d.cycle();
   assert.equal(team.remote(APP), NEXT, team.lastAuthor(APP));
 });
@@ -144,13 +149,12 @@ test("a record read failure leaves the record and the setting in place without b
   const saved = d.record(), note = "Notes/fresh.md";
   await d.quit();
   d.open();
-  const read = d.engine.readJson.bind(d.engine);
-  d.engine.readJson = rel => rel === RECORD ? Promise.resolve({ unreadable: true }) : read(rel);
+  const readable = holdRecordOpen(d);
   d.write(note, "an unrelated change");
   await d.start("engine first");
   await d.cycle();
   assert.deepEqual([d.record(), d.read(APP), team.remote(APP), team.remote(note)], [saved, OLD, NEXT, "an unrelated change"]);
-  d.engine.readJson = read;
+  readable();
   await d.cycle();
   assert.deepEqual([d.read(APP), team.remote(APP)], [NEXT, NEXT]);
 });
@@ -294,10 +298,9 @@ test("an unreadable record at startup does not strand Orbit Sync's waiting build
   await d.cycle("manual", { reloads: false });
   await d.quit();
   d.open();
-  const read = d.engine.readJson.bind(d.engine);
-  d.engine.readJson = rel => rel === RECORD ? Promise.resolve({ unreadable: true }) : read(rel);
+  const readable = holdRecordOpen(d);
   await d.start("engine first", { reloads: false });
-  d.engine.readJson = read;
+  readable();
   await d.cycle();
   assert.deepEqual([d.plugins.plugins[SELF]?.version, Object.keys(d.record().paths)], ["v2", []]);
 });
@@ -306,10 +309,90 @@ test("a busy record while preparing a reload does not leave the plugin off", asy
   const { team, d } = await setup(t, { login: "carol" });
   team.push("tasks v2", release({ tasks: "v2", [SELF]: "v1" }));
   await d.cycle("manual", { reloads: false });
-  const read = d.engine.readJson.bind(d.engine);
-  d.engine.readJson = rel => rel === RECORD ? Promise.resolve({ unreadable: true }) : read(rel);
+  const readable = holdRecordOpen(d);
   await d.config.runReloads();
-  d.engine.readJson = read;
+  readable();
   await d.cycle();
   assert.equal(d.plugins.plugins.tasks?.version, "v2");
+});
+
+const DAMAGED = { empty: "", "cut short": '{"schema":1,"pa', "full of zeros": "\0".repeat(64) };
+async function restartWith(d, text) {
+  await d.quit();
+  d.write(RECORD_FILE, text);
+  d.open();
+  await d.start();
+}
+
+for (const [how, damaged] of Object.entries(DAMAGED)) test(`a maintainer's settings go out again after a power cut left the record of kept files ${how}`, async t => {
+  const { team, d } = await setup(t);
+  await restartWith(d, damaged);
+  d.write(APP, NEXT);
+  await d.cycle();
+  await d.cycle();
+  const kept = d.logged.find(([, event]) => event === "sync.record-set-aside")?.[2].kept;
+  assert.deepEqual([team.remote(APP), d.config.problems.get("config-record"), d.read(kept)], [NEXT, undefined, damaged]);
+});
+
+test("a maintainer whose record was damaged still does not publish the older setting that was kept back", async t => {
+  const { team, d } = await setup(t);
+  await keepSetting(team, d);
+  await restartWith(d, "");
+  await d.cycle();
+  await d.cycle();
+  assert.deepEqual([team.remote(APP), d.read(APP)], [NEXT, NEXT], team.lastAuthor(APP));
+});
+
+test("a plugin whose update does not load here runs its previous build again after the record was damaged", async t => {
+  const { team, d } = await setup(t, { login: "carol", fails: cannotStart("tasks") });
+  team.push("a broken update", release({ tasks: "v2", [SELF]: "v1" }));
+  await d.cycle();
+  assert.equal(d.record().paths[MAIN].reason, "load-failed");
+  await restartWith(d, "");
+  await d.cycle();
+  await d.cycle();
+  const { tasks } = d.plugins.plugins;
+  assert.deepEqual([tasks?.version, tasks?.started, d.read(MAIN), d.record().paths[MAIN]?.reason], ["v1", true, "tasks v1\n", "load-failed"]);
+});
+
+test("a forged setting that a pull could not check yet is still taken back after the record was damaged", async t => {
+  const { team, d } = await setup(t, { login: "carol" });
+  const before = team.s.git(d.dir, "rev-parse", "HEAD").trim(), run = d.git.run;
+  const forged = team.push("a member changes the team's setting", { [APP]: '{"font":1}' }, "mallory");
+  d.git.run = async (args, opts) => {
+    if (args[0] === "ls-tree" && args[2] === before && args.includes(APP) && d.config.currentHead() !== before) throw timeout("ls-tree");
+    return run(args, opts);
+  };
+  await d.cycle();
+  await d.cycle();
+  await d.config.saveTrustMemo();
+  assert.deepEqual([d.record().pending[APP], JSON.parse(d.read(TRUST)).checked, d.read(APP)], [before, forged, '{"font":1}']);
+  await restartWith(d, "");
+  await d.cycle();
+  assert.equal(d.read(APP), OLD);
+});
+
+test("Orbit Sync's own waiting update still arrives, with its fallback, after the record was damaged", async t => {
+  for (const loads of [true, false]) {
+    const { team, d } = await setup(t, { login: "carol", fails: loads ? undefined : cannotStart(SELF) });
+    team.push("Orbit Sync v2", release({ tasks: "v1", [SELF]: "v2" }));
+    await d.cycle("manual", { reloads: false });
+    assert.equal(d.record().paths[OWN].reason, "waiting");
+    await restartWith(d, "");
+    await d.cycle();
+    await d.cycle();
+    assert.deepEqual([d.plugins.plugins[SELF]?.version, d.read(OWN)], loads ? ["v2", SELF + " v2\n"] : ["v1", SELF + " v1\n"]);
+  }
+});
+
+test("a file kept back by a later build is not published, and the other settings go on", async t => {
+  const extra = ".obsidian/core-plugins.json";
+  const { team, d } = await setup(t, { files: { ...base, [extra]: '["graph"]' } });
+  await keepSetting(team, d);
+  const { paths, ...rest } = d.record();
+  d.write(extra, '["graph","backlink"]');
+  await restartWith(d, JSON.stringify({ ...rest, paths: { [APP]: { ...paths[APP], reason: "a reason of a later build" } } }));
+  await d.cycle();
+  await d.cycle();
+  assert.deepEqual([team.remote(APP), d.read(APP), team.remote(extra), d.record().paths], [NEXT, NEXT, '["graph","backlink"]', {}], team.lastAuthor(APP));
 });

@@ -1009,13 +1009,11 @@ class SyncEngine {
   }
   async guardRemote(repo, tip) {
     if (!tip) return;
-    const file = this._gitRel(REMOTE_TIP), key = `${repo.tracking}\0${repo.url || ""}\0${await this.configStamp()}`;
+    const key = `${repo.tracking}\0${repo.url || ""}\0${await this.configStamp()}`;
     if (this.remoteSeenKey !== key) {
-      this.remoteSeenKey = key; this.remoteSeen = "";
-      try {
-        const [ref, sha, url] = (await this.fs.readFile(file, "utf8")).trim().split(" ");
-        if (ref === repo.tracking && HASH_RE.test(sha || "") && (!url || !repo.url || url === repo.url)) this.remoteSeen = sha;
-      } catch {}
+      const saved = await this.records.text(REMOTE_TIP).catch(err => { throw new SyncWait("Waiting for another Git process", `${this._gitRel(REMOTE_TIP)} (${err?.code || "Error"})`); });
+      const [ref, sha, url] = (saved || "").trim().split(" "), known = ref === repo.tracking && HASH_RE.test(sha || "") && (!url || !repo.url || url === repo.url);
+      Object.assign(this, { remoteSeenKey: key, remoteSeen: known ? sha : "" });
     }
     const seen = this.remoteSeen;
     if (seen === tip) return;
@@ -1023,7 +1021,7 @@ class SyncEngine {
       throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
     }
     this.remoteSeen = tip;
-    try { await ensureWrite(this.fs, file, `${repo.tracking} ${tip}${repo.url ? ` ${repo.url}` : ""}\n`); } catch {}
+    await this.records.put(REMOTE_TIP, `${repo.tracking} ${tip}${repo.url ? ` ${repo.url}` : ""}\n`).catch(() => {});
   }
   async onBranch(repo) {
     const b = await this.currentBranch();
@@ -1123,15 +1121,12 @@ class SyncEngine {
     return { ...val };
   }
   async proactiveAuthAllowed() {
-    if (this.proactiveAuth === undefined) {
-      try { this.proactiveAuth = JSON.parse(await this.fs.readFile(this._gitRel(TRANSPORT_FILE), "utf8"))?.proactiveAuth !== false; } catch { this.proactiveAuth = true; }
-    }
-    return this.proactiveAuth;
+    return (this.proactiveAuth ??= (await this.readJson(TRANSPORT_FILE)).value?.proactiveAuth !== false);
   }
   async dropProactiveAuth() {
     if (this.proactiveAuth === false) return;
     this.proactiveAuth = false;
-    try { await ensureWrite(this.fs, this._gitRel(TRANSPORT_FILE), `${JSON.stringify({ proactiveAuth: false, at: this.clock.now() })}\n`); } catch {}
+    await this.writeJson(TRANSPORT_FILE, { proactiveAuth: false, at: this.clock.now() }).catch(() => {});
     try { this.deviceRecord("sync.proactive-auth-off", {}); } catch {}
   }
   async transfer(repo, args) {
@@ -1953,17 +1948,14 @@ class SyncEngine {
   async maintain({ force = false } = {}) {
     if (this.stopped || this.running || this.busy() || (!force && this.isActive())) return false;
     await this.locate();
-    const file = this._gitRel(MAINTAINED);
-    if (this.maintainedAt === undefined) {
-      try { this.maintainedAt = Number(JSON.parse(await this.fs.readFile(file, "utf8")).at) || 0; } catch { this.maintainedAt = 0; }
-    }
+    this.maintainedAt ??= Number((await this.readJson(MAINTAINED)).value?.at) || 0;
     if (!force && this.clock.now() - this.maintainedAt < DAY) return false;
     const budget = Number.isFinite(this.settings?.maintenanceTimeoutMs) && this.settings.maintenanceTimeoutMs > 0 ? this.settings.maintenanceTimeoutMs : MAINTENANCE_TIMEOUT_MS;
     return this.exclusive(async () => {
       if (this.stopped || await this.halted() || (await this.heldLocks()).length) return false;
       const started = this.clock.now();
       this.maintainedAt = started;
-      try { await ensureWrite(this.fs, file, `${JSON.stringify({ at: started })}\n`); } catch {}
+      await this.writeJson(MAINTAINED, { at: started }).catch(() => {});
       let failed = "";
       try {
         await this.git.run(["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "maintenance", "run", "--auto", "--quiet"], { timeout: budget });
