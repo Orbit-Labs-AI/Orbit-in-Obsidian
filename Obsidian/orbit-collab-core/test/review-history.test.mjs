@@ -377,6 +377,22 @@ test("the review of a deleted page is archived with it on every device, also whe
   }
 });
 
+test("a review that ended with its page does not show as open again while the commits of a pull are read", async t => {
+  const { team, alice, bob, git, ended } = await pendingReport(t);
+  await bob.step("approved");
+  await git.commit(["M", PAGE]);
+  alice.remove(PAGE);
+  await git.commit(["D", PAGE]);
+  alice.write(PAGE, pageText(["bob"], { body: "Another report" }));
+  await git.commit(["A", PAGE]);
+  bob.moves.pullBegins({ target: "f".repeat(40) });
+  assert.equal(bob.moves.isRead(), false, "the pull has not been read");
+  assert.equal(ended(bob)?.path, PAGE);
+  const late = await team.device("carol", { start: false, indexed: false });
+  await late.journal.refresh();
+  assert.equal(ended(late), null, "a device that has never read the history cannot tell");
+});
+
 test("a review goes on, and is not archived, while its page lives, was put back at once, or its deletion is not known yet", async t => {
   const { team, alice, git, ended } = await pendingReport(t), nobody = what => { for (const device of team.devices) assert.equal(ended(device), null, what + ", " + device.name); };
   nobody("the page is there");

@@ -1,7 +1,7 @@
 import { expressionEnd, isMemberName, isName, isPunct, literalText } from "./source-walk.mjs";
 
 export const EACH = Symbol("each element");
-const ANY = Symbol("any property");
+export const ANY = Symbol("any property");
 const CALL = Symbol("the result of the call");
 const REST = Symbol("the remaining arguments");
 const DECLARERS = new Set(["const", "let", "var"]);

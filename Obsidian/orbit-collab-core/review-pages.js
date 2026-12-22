@@ -9,7 +9,7 @@ const samePath = (a, b) => String(a || "").normalize("NFC") === String(b || "").
 function historyOf({ moves, lifecycle }) {
   const ask = (owner, name, unknown) => (...values) => { try { return owner[name](...values) ?? unknown(...values); } catch { return unknown(...values); } };
   return {
-    isRead: ask(moves, "ready", () => false), trail: ask(moves, "trail", path => [path]), stepsTo: ask(moves, "history", () => []), moves: ask(moves, "list", () => []),
+    isRead: ask(moves, "ready", () => false), wasRead: path => ask(moves, "leftFrom", () => null)(path) !== null, trail: ask(moves, "trail", path => [path]), stepsTo: ask(moves, "history", () => []), moves: ask(moves, "list", () => []),
     eventsOf: ask(lifecycle, "history", () => []), deletionsAt: ask(lifecycle, "deletionsAt", () => []),
   };
 }
@@ -66,7 +66,7 @@ function pageOfReview(decision, holders, { locate = path => path, reviewAt = () 
   };
   const { page, isSure, began, mayGuess, end = null } = linked ? follow(linked, asked) : { page: holders.length === 1 ? holders[0] : "", isSure: true, began: asked };
   const unread = mayGuess ? holders.filter(path => !birthOf(history.eventsOf(path), path)) : [];
-  return unread.length === 1 ? { page: unread[0], isSure: false, began } : { page, isSure: isSure && isRead, began, end: isRead ? end : null };
+  return unread.length === 1 ? { page: unread[0], isSure: false, began } : { page, isSure: isSure && isRead, began, end: end && (isRead || history.wasRead(end.path)) ? end : null };
 }
 
 function vacatedAt(path, sources) {

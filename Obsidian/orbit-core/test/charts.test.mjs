@@ -11,7 +11,7 @@ const WEEK_B = days({ "2026-11-17": 40, "2026-11-18": 2, "2026-11-19": 3, "2026-
 
 function setup() {
   const env = chartsEnv();
-  return { env, charts: env.orbit("ui/ui-charts.js"), levels: env.orbit("stats/levels.js") };
+  return { env, charts: env.orbit("ui/ui-charts.js"), levels: env.orbit("ui/levels.js") };
 }
 
 function expectedLevels(levels, list) {

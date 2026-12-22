@@ -869,8 +869,120 @@ test("a task keeps naming a page that is gone, never another page that only has 
   assert.deepEqual([f.shown(), f.stored()], [["README.md"], ["README.md"]]);
 });
 
-test("a task follows the link in its note that Obsidian rewrote when the page moved, also when no move is known", async t => {
-  for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written("Notes/Plan.md", 1)), commitOf(2, removed("Notes/Plan.md", 1)), commitOf(3, written("Work/Plan.md", 2))]]]) {
+const PLAN = "Notes/Plan.md", WORK = "Work/Plan.md";
+for (const [fate, history] of [
+  ["was deleted, while another page has its file name", [commitOf(1, written(PLAN, 1)), commitOf(2, removed(PLAN, 1)), commitOf(3, written(WORK, 2))]],
+  ["moved and was deleted there, before another page was written at that place", [commitOf(1, written(PLAN, 1)), commitOf(2, renamed(PLAN, WORK)), commitOf(3, removed(WORK, 1)), commitOf(4, written(WORK, 2))]],
+  ["had moved before it was ever committed and was deleted, before another page was written at that place", [commitOf(1, written(WORK, 1)), commitOf(2, removed(WORK, 1)), commitOf(3, written(WORK, 2))]],
+]) test(`a link that was rewritten in the text of a task leads to no other page when the page ${fate}`, async t => {
+  for (const change of [f => f.settle(), f => f.service.updateTask(f.service.list()[0].id, { title: "Read it again" })]) {
+    const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), { moves } = movesOf(t, f, history);
+    f.drop(PLAN);
+    f.put(WORK, "Another plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+    await f.service.scan();
+    assert.deepEqual(f.shown(), [PLAN], "nor while Git has not been read");
+    await moves.start();
+    f.service.vaultGeneration++;
+    assert.deepEqual(f.shown(), [PLAN]);
+    await change(f);
+    assert.deepEqual([f.shown(), f.stored()], [[PLAN], [PLAN]]);
+  }
+});
+
+test("a page that only the rewritten link of a task names stays linked when the member changes the other links", async t => {
+  for (const change of [links => [...links, BUDGET], links => [...links].reverse()]) {
+    const f = await linkedTask(t, { [PLAN]: "Plan\n", [BUDGET]: "Budget\n", [LAST_YEAR]: "Last year\n" }, PLAN), [{ id }] = f.service.list();
+    await f.service.updateTask(id, { links: [PLAN, LAST_YEAR] });
+    f.drop(PLAN);
+    f.put(WORK, "Plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+    await f.service.scan();
+    const { values: { links }, movedLinks, heads } = f.service.get(id);
+    assert.deepEqual([links, movedLinks], [[WORK, LAST_YEAR], { [WORK]: [PLAN] }]);
+    await f.service.updateTask(id, { links: change(links) }, { expectedHeads: heads, movedLinks });
+    assert.deepEqual([f.shown(), f.stored()], [change(links), change(links)]);
+  }
+});
+
+test("a link that was rewritten in the text of a task leads nowhere while a pull brings another page to the place that it names", async t => {
+  const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), history = [commitOf(1, written(WORK, 1))], { moves } = movesOf(t, f, history), head = history[0].sha;
+  f.drop(PLAN);
+  f.put(WORK, "Plan\n");
+  f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+  await moves.start();
+  await f.service.scan();
+  assert.deepEqual(f.shown(), [WORK], "Git has never seen the page at its old place, and one page alone at the new one");
+  history.push(commitOf(2, removed(WORK, 1)), commitOf(3, written(WORK, 2)));
+  moves.git.head = async () => head;
+  f.fireWorkspace("orbit-sync:pulling", { before: head, target: history[2].sha });
+  await moves.refresh();
+  assert.deepEqual(f.shown(), [PLAN]);
+  moves.git.head = async () => history[2].sha;
+  f.fireWorkspace("orbit-sync:pulled", { before: head, after: history[2].sha });
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [[PLAN], [PLAN]]);
+});
+
+test("while a pull lands, a task shows and stores the link that it was given when the pull touches the page, and every other page at its new place", async t => {
+  const f = workspaceFixture({ [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n", [PLAN]: "Plan\n" }), history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR)), commitOf(3, renamed(PLAN, WORK))];
+  t.after(() => f.service.dispose());
+  const [budget, plan] = [await f.service.createTask({ title: "Read the budget", links: [BUDGET] }), await f.service.createTask({ title: "Read the plan", links: [PLAN] })];
+  const shown = () => [budget, plan].map(({ id }) => f.service.get(id).values.links[0]), stored = () => personal.parsePersonalTasks(f.files.get(memberPath("alice"))).tasks.map(task => task.data.links[0]).sort();
+  for (const path of [BUDGET, PLAN]) f.drop(path);
+  f.put(WORK, "Plan\n");
+  const { moves } = movesOf(t, f, history);
+  await moves.start();
+  f.service.vaultGeneration++;
+  assert.deepEqual(shown(), [LAST_YEAR, WORK]);
+  history.push(commitOf(4, written(BUDGET, 2)), commitOf(5, removed(BUDGET, 2)));
+  const head = moves.git.head;
+  moves.git.head = async () => commitOf(3).sha;
+  f.fireWorkspace("orbit-sync:pulling", { before: commitOf(3).sha, target: commitOf(5).sha });
+  assert.deepEqual(shown(), [BUDGET, PLAN], "until the commits of the pull have been read");
+  await moves.refresh();
+  assert.deepEqual(shown(), [BUDGET, WORK]);
+  await f.service.updateTask(budget.id, { title: "Read this year's budget" });
+  await f.service.repairRelations();
+  assert.deepEqual(stored(), [BUDGET, PLAN], "nothing is stored while the files land");
+  moves.git.head = head;
+  f.fireWorkspace("orbit-sync:pulled", { before: commitOf(3).sha, after: commitOf(5).sha });
+  await moves.refresh();
+  await f.service.repairRelations();
+  assert.deepEqual([shown(), stored()], [[BUDGET, WORK], [BUDGET, WORK]]);
+});
+
+test("the new place of a page that a colleague moved is stored seconds after the pull, and a repair that falls into the next pull is made up for", async t => {
+  const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), history = [commitOf(1, written(PLAN, 1))], { git, moves } = movesOf(t, f, history);
+  let head = commitOf(1).sha;
+  Object.assign(git, { head: async () => head });
+  moves.onChange = () => f.fireWorkspace("orbit-moves:changed");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pass = async ms => { for (let left = ms; left > 0; left -= 100) { t.mock.timers.tick(100); await turns(6); } };
+  const pull = async (change, ms) => {
+    history.push(commitOf(history.length + 1, change));
+    const before = head, { sha: after } = history.at(-1);
+    f.fireWorkspace("orbit-sync:pulling", { before, target: after });
+    await pass(ms);
+    head = after;
+    f.fireWorkspace("orbit-sync:pulled", { before, after });
+  };
+  f.service.listen();
+  await moves.start();
+  f.drop(PLAN);
+  f.put(WORK, "Plan\n");
+  await pull(renamed(PLAN, WORK), 100);
+  await pass(2000);
+  assert.deepEqual([f.shown(), f.stored()], [[WORK], [PLAN]]);
+  await pull(written(BUDGET, 3), 1000);
+  assert.deepEqual(f.stored(), [PLAN], "nothing is stored while files land");
+  await pass(3000);
+  assert.deepEqual(f.stored(), [WORK]);
+});
+
+test("a task follows the link in its note that Obsidian rewrote when the page moved, when Git has never seen the page", async t => {
+  for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written(BUDGET, 1))]]]) {
     const f = await linkedTask(t, { "Notes/Plan.md": "Plan\n" }, "Notes/Plan.md");
     if (history) await movesOf(t, f, history).moves.start();
     f.drop("Notes/Plan.md");
@@ -1241,7 +1353,7 @@ test("views re-read a record after a move only when the move changed where one o
   await f.service.updateTask(linked.id, { links: ["Notes/old.md"] }, { expectedHeads: f.service.get(linked.id).heads });
   await f.service.quiet();
   f.put("Notes/new.md", "# Old\n");
-  f.plugin.moves = { resolve: p => p === "Notes/old.md" ? "Notes/new.md" : null };
+  f.plugin.moves = { whereabouts: p => (p === "Notes/old.md" ? { state: "moved", at: "Notes/new.md" } : { state: "gone", at: null }) };
   f.events.length = 0;
   f.fireWorkspace("orbit-moves:changed");
   const [event] = f.changes();

@@ -50,7 +50,7 @@ async function openVault(t, files = { [PLAN]: LAST }, { storage, history = creat
   const api = identity.api = {
     ...provider, workspace, getActor: identity.getActor, getMembers: identity.getMembers, admins: () => [], errors: () => [], refresh: async () => {}, journalRevision: () => journal.revision(),
     registerCommentsProvider: factory => provider.registerCommentsProvider(() => (identity.commentsService = factory(identity))), get comments() { return identity.commentsService; },
-    moves: { ...Object.fromEntries(["resolve", "history", "list", "trail", "leftFrom", "current"].map(name => [name, call(name)])), ready: () => moves.ready === true },
+    moves: { ...Object.fromEntries(["resolve", "history", "list", "trail", "leftFrom", "current"].map(name => [name, call(name)])), ready: path => moves.isRead(path) },
   };
   app.plugins.plugins["orbit-identity"] = identity;
   await clock.until(workspace.scan());
