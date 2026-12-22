@@ -69,6 +69,7 @@ for (const [name, change, status] of [
   await git.commit(["R", PAGE, NEXT]);
   await waits(session, NEXT);
   change(alice);
+  assert.equal(alice.review(NEXT), "pending, round 1", "before the commit as well");
   await git.commit([status, OLD]);
   await waits(session, NEXT);
 });
@@ -102,6 +103,31 @@ test("an approved report that is deleted and put back with the text that was rea
   alice.write(PAGE, text);
   await git.commit(["A", PAGE]);
   await shows(session, PAGE, "approved, round 1");
+});
+
+test("a report that is renamed and renamed back keeps its approval although another page had its name in between", async t => {
+  const session = await renamedReport(t), { alice, git } = session;
+  alice.write(PAGE, pageText(["bob"], { body: UNREAD }));
+  await git.commit(["A", PAGE]);
+  alice.remove(PAGE);
+  await git.commit(["D", PAGE]);
+  alice.rename(OLD, PAGE);
+  await git.commit(["R", OLD, PAGE]);
+  await shows(session, PAGE, "approved, round 1");
+});
+
+test("a report that a merge keeps although a colleague deleted it keeps its review; an approval given before counts for publishing only once it is renewed", async t => {
+  const { team, alice, bob, git } = await approvedReport(t);
+  await git.commit(["D", PAGE]);
+  for (const device of team.devices) {
+    assert.equal(device.review(), "approved, round 1", device.name);
+    await assert.rejects(check(device, PAGE), { code: "NOT_READY" }, device.name);
+  }
+  await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  await bob.step("approved", { expected: "pending" });
+  await git.commit(["M", PAGE]);
+  await shows({ team }, PAGE, "approved, round 2");
 });
 
 test("a page that moves to the place of a deleted report does not take over its approval", async t => {

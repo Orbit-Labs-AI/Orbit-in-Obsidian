@@ -43,6 +43,12 @@ describe("the page that a review belongs to", () => {
     assert.equal(pageOf(reviewOf("a.md"), [], ["a.md"], [...deleted, went("other.md", "a.md", 4, "c4")]), "");
   });
 
+  it("is still the page at its name when a merge kept it although a commit deleted it, for sure once the review went on after that", () => {
+    const kept = vault(["a.md"], [born("a.md", -9, "c1"), died("a.md", 3, "c3")]);
+    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], kept) }, { page: "a.md", isSure: false });
+    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], { ...kept, lastStepAt: () => after(4) }) }, { page: "a.md", isSure: true });
+  });
+
   it("goes on in the page that began in the very commit that removed the named one, since Git misses a rename with many edits", () => {
     const events = [born("a.md", -9, "c1"), born("copy.md", 1, "c2"), died("a.md", 3, "c3"), born("b.md", 3, "c3")];
     assert.equal(pageOf(reviewOf("a.md"), ["b.md"], ["b.md"], events), "b.md");
@@ -58,6 +64,12 @@ describe("the page that a review belongs to", () => {
     const late = [born("a.md", -9, "c1"), went("a.md", "old.md", 5, "c2"), born("a.md", 5, "c2")];
     assert.equal(pageOf(reviewOf("a.md"), ["a.md"], ["old.md", "a.md"], late), "old.md", "the review is older than the last commit before the rename");
     assert.equal(pageOf(reviewOf("a.md"), ["a.md"], ["old.md", "a.md"], late, { reviews: { "old.md": reviewOf("a.md", -3) } }), "a.md", "the earlier page has an older review of its own");
+  });
+
+  it("is found through its rename when the clock of whoever asked was ahead of the commit", () => {
+    const events = [born("a.md", -9, "c1"), born("copy.md", -2, "c2"), went("a.md", "b.md", -1, "c3")];
+    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["copy.md", "b.md"], vault(["copy.md", "b.md"], events)) }, { page: "b.md", isSure: true });
+    assert.equal(pageOf(reviewOf("a.md"), ["copy.md"], ["copy.md", "b.md"], events), "");
   });
 
   it("is only a guess while the history is unread or a change is not committed, and then never one between two pages", () => {

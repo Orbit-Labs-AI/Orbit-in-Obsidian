@@ -27,30 +27,32 @@ function placeSince(named, began, { history, locate }) {
   return places.find(path => locate(path) || isRecorded(history.stepsTo(path))) || places[0];
 }
 
-function heirsOf(decision, { named, ends }, holders, history) {
-  const isKnown = ends.length > 0 || history.eventsOf(named).some(e => samePath(e.path, named) || samePath(e.to, named)), sinceRequest = ({ at }) => at + SECOND > beganAt(decision) && at - beganAt(decision) <= COMMIT_DELAY_MS;
-  return holders.filter(path => {
-    const events = history.eventsOf(path);
-    return isKnown ? ends.includes(birthOf(events, path)?.commit) : events.some(sinceRequest);
-  });
+function heirsOf({ named, own, began, ends }, holders, history) {
+  if (ends.length) return holders.filter(path => { const birth = birthOf(history.eventsOf(path), path); return ends.some(end => end.commit === birth?.commit); });
+  if (!samePath(own, named)) return [];
+  const leavers = holders.filter(path => history.stepsTo(path).some(step => samePath(step.from, named)));
+  if (leavers.length) return leavers;
+  const isKnown = history.eventsOf(named).some(e => samePath(e.path, named) || samePath(e.to, named)), sinceRequest = ({ at }) => at + SECOND > began && at - began <= COMMIT_DELAY_MS;
+  return isKnown ? [] : holders.filter(path => history.eventsOf(path).some(sinceRequest));
 }
 
-function successorOf(decision, { named, own, left }, holders, { history, reviewAt }) {
+function successorOf({ named, own, began, left }, holders, { history, reviewAt }) {
   if (!left?.sha || holders.some(path => samePath(path, own))) return "";
-  const other = reviewAt(own), began = beganAt(decision), isLater = left.at - began <= COMMIT_DELAY_MS || Boolean(other && beganAt(other) < began);
+  const other = reviewAt(own), isLater = left.at - began <= COMMIT_DELAY_MS || Boolean(other && beganAt(other) < began);
   return (isLater && holders.find(path => cameIn(history.eventsOf(path), named, left.sha))) || "";
 }
 
-function pageOfReview(decision, holders, { locate = path => path, reviewAt = () => null, ...sources } = {}) {
-  const history = historyOf(sources), isRead = history.isRead(), named = linkedPath(decision?.values?.rationale);
-  if (!named) return { page: holders.length === 1 ? holders[0] : "", isSure: isRead };
-  const began = beganAt(decision), since = began - began % SECOND, own = placeSince(named, began, { history, locate });
-  const isMoved = !samePath(own, named), left = isMoved && history.stepsTo(own).find(step => samePath(step.from, named) && step.at >= since);
-  const ends = history.deletions(own, since).map(({ commit }) => commit);
-  if (locate(own) && (isMoved ? left : !ends.length)) return { page: successorOf(decision, { named, own, left }, holders, { history, reviewAt }) || locate(own), isSure: isRead };
-  const heirs = heirsOf(decision, { named, ends }, holders, history), unread = holders.filter(path => !birthOf(history.eventsOf(path), path));
-  if (heirs.length || ends.length || unread.length !== 1) return { page: heirs.length === 1 ? heirs[0] : "", isSure: isRead };
-  return { page: unread[0], isSure: false };
+function pageOfReview(decision, holders, { locate = path => path, reviewAt = () => null, lastStepAt = beganAt, ...sources } = {}) {
+  const history = historyOf(sources), found = (page, isSure = history.isRead()) => ({ page, isSure }), named = linkedPath(decision?.values?.rationale);
+  if (!named) return found(holders.length === 1 ? holders[0] : "");
+  const began = beganAt(decision), since = began - began % SECOND, own = placeSince(named, began, { history, locate }), page = locate(own);
+  const left = history.stepsTo(own).find(step => samePath(step.from, named) && step.at >= since), ends = history.deletions(own, since), isAtName = Boolean(page) && samePath(own, named);
+  if (page && (left || (isAtName && !ends.length))) return found(successorOf({ named, own, began, left }, holders, { history, reviewAt }) || page);
+  const heirs = heirsOf({ named, own, began, ends }, holders, history);
+  if (heirs.length) return found(heirs.length === 1 ? heirs[0] : "");
+  if (isAtName && ends.every(({ at }) => at < lastStepAt(decision))) return found(page);
+  const unread = isAtName || !ends.length ? holders.filter(path => !birthOf(history.eventsOf(path), path)) : [];
+  return unread.length === 1 ? found(unread[0], false) : found("");
 }
 
 function vacatedAt(path, sources) {

@@ -184,7 +184,8 @@ class ReviewService {
     const { api } = this.plugin, holders = new Set(this.hooks.get(decision.id));
     if (candidate) holders.add(candidate);
     const reviewAt = p => { const id = this.callouts.get(p)?.decisionId; return id ? api.get("decision", id) : null; };
-    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt }), holders };
+    const lastStepAt = d => Date.parse(this.latestAt(d)) || 0;
+    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt }), holders };
   }
   decisionsByPage() {
     const api = this.plugin.api, pages = new Map();
