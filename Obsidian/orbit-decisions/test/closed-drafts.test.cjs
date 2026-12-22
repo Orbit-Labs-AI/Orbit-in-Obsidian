@@ -299,7 +299,7 @@ describe("New decision while the account changes or a save runs", () => {
     assert.match(words(modal), /Private question/, "an account that cannot be read for a moment changes nothing");
     await accountIs(host, "bob");
     assert.doesNotMatch(words(modal), /Private/);
-    assert.match(words(modal), /Another account started this decision/);
+    assert.match(words(modal), /@alice started this dialog/);
     modal.submit(true);
     await accountIs(host, null);
     assert.doesNotMatch(words(modal), /Private/, "nor does it bring the words back");
