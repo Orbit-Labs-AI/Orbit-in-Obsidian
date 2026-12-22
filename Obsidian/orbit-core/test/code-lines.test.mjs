@@ -60,7 +60,7 @@ test("a code block at the start of a line keeps its text for plugins that draw i
 });
 
 test("a class diagram in a list item, a quote or a callout reaches the plugin that draws it unchanged", () => {
-  const diagram = ["```mermaid", "classDiagram", "<<interface>> Shape", "Shape : first<br/>second<br>third", "```"];
+  const diagram = ["```mermaid", "classDiagram", "<<interface>> Shape", "<<value_type2>> Size", "Shape : first<br/>second<br>third", "```"];
   for (const [first, indent] of [["- a", "  "], ["1. a", "   "], ["> a", "> "], ["> [!note] a", "> "], ["- > a", "  > "]]) {
     const text = [first, ...diagram.map(line => indent + line)].join("\n");
     assert.equal(escapeHtmlOutsideCode(text), text, first);
