@@ -25,6 +25,7 @@ const DECISION_FORMAT = 2, VERSION = 1, DAY = 86400000;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.";
 const ADMIN_WORDS = "Admins can change others' comments but never their words.";
 const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
 const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
@@ -485,7 +486,7 @@ const retireOrder = events => causalOrder(events).reverse();
 
 module.exports = {
   ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ACCOUNT_CHANGED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
   eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
   VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
   MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,

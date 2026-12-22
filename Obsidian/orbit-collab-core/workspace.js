@@ -1694,7 +1694,7 @@ class WorkspaceService {
     const installed = this.app.plugins?.plugins?.["orbit-sync"], id = "history-compaction";
     let isWhole = !installed?.api?.status?.()?.holds?.some(h => h.operationId === id);
     const run = () => compactMod().compactHistory(this.historyStore, {
-      dryRun, check: async () => this.assertActor(actor), prepare: () => { isWhole = false; return this.ensureFolder(place("historyPacks")); },
+      dryRun, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")), beforeRemoval: () => { isWhole = false; },
     });
     if (dryRun) return run();
     return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operation: { id, isOver: () => isWhole } }, async () => {

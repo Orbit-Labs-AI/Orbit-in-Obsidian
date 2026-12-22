@@ -3,6 +3,7 @@
 const { Component } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { openTrajectory, reviewsByDecision, stateChip } = require("../../orbit-collab-core/trajectory");
+const { shownRationale } = require("../../orbit-core/collab/review-replay");
 const { tallyDecision, voteWakeAt } = require("../../orbit-core/collab/decisions-tally");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const { pluginApi, element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, chip } = require("./ui");
@@ -76,7 +77,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
     element(props, "dt", "", l);
     element(props, "dd").textContent = rec.conflicts?.[f] ? t("Unresolved") : (f === "closesAt" && closes ? txt : t(txt));
   }
-  if (v.rationale) renderMarkdown(plugin, element(section(state.key === "closed" ? "Outcome rationale" : "Context"), "div", "orbit-ui-markdown"), v.rationale, "", host.markdownOwner);
+  if (v.rationale) renderMarkdown(plugin, element(section(state.key === "closed" ? "Outcome rationale" : "Context"), "div", "orbit-ui-markdown"), shownRationale(v), "", host.markdownOwner);
   renderConflicts(host.body, rec, snap);
   const act = (label, fn, icon) => kitButton(host.footerStart, label, () => { void host.attempt(label, fn); }, { icon, mods: ["quiet"] });
   if (v.taskId) act("Open linked task", () => (host.openTask ? host.openTask(v.taskId) : plugin.openTask(v.taskId)), "list-checks");
