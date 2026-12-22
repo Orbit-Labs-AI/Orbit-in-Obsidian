@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import { gitFailure } from "../../orbit-testkit/git.mjs";
+import { joinNote } from "../src/note-merge.js";
 
 const RECORD = ".git/orbit-sync/pull.json", LOCK = ".git/index.lock", PENDING = ".git/orbit-sync/held-merges.json";
 const PAGES = ["team/a.md", "team/b.md", "team/c.md", "team/d.md"];
@@ -360,11 +361,12 @@ describe("a change that waits for its owner while a pull lands", () => {
   it("takes in the team's version, like a note that is open, whichever read of Git fails after the files have arrived", async t => {
     const OPEN = "open.md";
     let editor = null, typed = "", version = 1, failed = true;
-    const { team, bob } = await setup(t, device => ({ editors: async list => (editor === null || !(await list()).includes(OPEN) ? null : {
-      paths: [OPEN], composing: () => [], holdReload() {}, close() {},
-      read: async () => ({ text: editor.text, seen: [], base: editor.base }),
-      write: async (name, text) => { editor = { text, base: text }; device.write(name, text); return true; },
-    }) }));
+    const { team, bob } = await setup(t, device => ({ saveEditors: () => {
+      const disk = device.text(OPEN), { text } = editor ? joinNote(OPEN, editor.base, editor.text, disk) : { text: disk };
+      if (editor) editor = { text, base: text };
+      if (text !== disk) device.write(OPEN, text);
+      return { saved: text === disk ? [] : [OPEN], failed: [] };
+    } }));
     for (let nth = 0; failed; nth += 1, version += 1) {
       let arrived = false, index = 0;
       failed = false;
@@ -625,36 +627,31 @@ describe("a pull while somebody else works in the same repository", () => {
 describe("a note that is open during a pull takes the team's change", () => {
   const SETTINGS = ".obsidian/app.json", NOTE = "team/a.md", OLD = "first\n\nlast\n";
 
-  for (const [when, { verifyObsidian, read = value => value, state }] of Object.entries({
+  for (const [when, { verifyObsidian, unreadable = 0, state }] of Object.entries({
     "also when the pulled settings cannot be checked": { verifyObsidian: busy, state: "error" },
-    "also when the note cannot be read at the first try": { read: (value, count) => (count === 1 ? busy() : value), state: "synced" },
+    "also when the note cannot be read at the first try": { unreadable: 1, state: "synced" },
   })) {
     it(`${when}, and its old text never goes back to the team`, async t => {
-      const opened = [], closed = [];
-      let typed = OLD, reads = 0;
+      let pane = { base: OLD, text: OLD }, failures = 0;
       const hooks = device => ({
         verifyObsidian,
-        saveEditors: () => { if (device.text(NOTE) !== typed) device.write(NOTE, typed); },
-        editors: async list => {
-          if (!(await list()).includes(NOTE)) return null;
-          opened.push(NOTE);
-          return {
-            paths: [NOTE], composing: () => [], holdReload() {}, close: () => closed.push(NOTE),
-            read: async () => read({ text: typed, seen: [], base: OLD }, reads += 1),
-            write: async (name, text) => { typed = text; device.write(name, text); return true; },
-          };
+        saveEditors: () => {
+          if (failures-- > 0) return { saved: [], failed: [NOTE] };
+          const disk = device.text(NOTE), { text } = joinNote(NOTE, pane.base, pane.text, disk);
+          pane = { base: text, text };
+          if (text !== disk) device.write(NOTE, text);
+          return { saved: text === disk ? [] : [NOTE], failed: [] };
         },
       });
       const { team, bob } = await alone(t, { files: { ...START, [NOTE]: OLD, [SETTINGS]: "{}\n" }, hooks });
       team.lab.push("maint", { [NOTE]: "first by the team\n\nlast\n", [SETTINGS]: "{\"a\":1}\n" });
-      bob.faults.after("git update-ref", {}, () => { typed = "first\n\nlast by bob\n"; });
+      bob.faults.after("git update-ref", {}, () => { pane.text = "first\n\nlast by bob\n"; failures = unreadable; });
       await bob.sync("timer");
       assert.equal(bob.status().state, state, bob.status().detail);
       await bob.sync("manual");
       await bob.sync("manual");
-      assert.equal(typed, "first by the team\n\nlast by bob\n");
-      assert.equal(teamsText(team, NOTE), typed);
-      assert.deepEqual(closed, opened, "every editor session ends");
+      assert.equal(pane.text, "first by the team\n\nlast by bob\n");
+      assert.equal(teamsText(team, NOTE), pane.text);
     });
   }
 });

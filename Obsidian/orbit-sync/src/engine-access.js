@@ -6,16 +6,17 @@ const access = require("../../orbit-collab-core/access");
 const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
+const { plain } = require("../../orbit-core/storage/open-editor");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
 const { mergeFile } = require("./merge");
-const { mergeOpen } = require("./note-merge");
+const { holdsNothingOf } = require("./note-merge");
 const { keptFolder, isProtected } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
   chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
-  parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE, lf,
+  parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
 class SyncStop extends Error {
@@ -33,11 +34,10 @@ class SyncWait extends Error {
 
 const UNREAD_MERGES = "Orbit Sync cannot read yet which changes are still to be merged, so it commits nothing until it can. Your files stay as they are.";
 const TEXT = /\.(?:md|canvas)$/i, ID_FILE = /^[0-9a-f-]{36}$/, HASH_RE = /^[0-9a-f]{40,64}$/;
-const RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
+const MERGE_TRIES = 5, RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
-const HELD_CONFLICTS = "orbit-sync/held-conflicts", ASIDE = "orbit-sync/held-aside";
+const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
-const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50, EDITOR_BUDGET_MS = 1000, TYPING_LIST_MS = 120000, TYPING_FILE_MS = 600000;
 const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
 const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
@@ -117,9 +117,8 @@ class AccessPart {
     } else if (this.state.accessError?.kind === "read") this.set({ accessError: null });
     const actionOf = this.actionOf(candidates, tracked), held = new Map();
     for (const p of stage) {
-      if (pending.has(p)) {
-        held.set(p, { path: p, action: actionOf(p), owners: [], reason: pending.get(p).kind === "editor" ? "typing" : "merge", mixed: false });
-      }
+      const reason = pending.has(p) ? "merge" : this.waitsForNote(p) ? "typing" : "";
+      if (reason) held.set(p, { path: p, action: actionOf(p), owners: [], reason, mixed: false });
     }
     if (guard?.unknown) this.holdUnjudged(stage, actionOf, held);
     if (guard?.rules) {
@@ -138,7 +137,7 @@ class AccessPart {
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p));
     await this.settleAccess(held);
-    out.push(...await this.releaseHeldConflicts(new Set(out), skip));
+    out.push(...await this.heldConflicts.release(new Set(out), skip));
     return out;
   }
 
@@ -341,18 +340,10 @@ class AccessPart {
 
   showHeld() {
     const listed = this.heldList(), total = [...(this.accessHeld?.values() || [])].filter(e => e.reason !== "typing").length;
-    const now = this.clock.now();
-    const waiting = [...(this.pendingHeld || [])]
-      .filter(([, i]) => i.kind === "editor" && now - i.at >= TYPING_LIST_MS)
-      .map(([p, i]) => ({ path: p, since: i.at })).sort((a, b) => a.since - b.since).slice(0, MAX_LISTED);
-    const same = JSON.stringify(listed) === JSON.stringify(this.state.heldAccess || [])
-      && total === (this.state.heldTotal || 0)
-      && JSON.stringify(waiting) === JSON.stringify(this.state.waitingMerge || []);
-    if (!same) this.set({ heldAccess: listed, heldTotal: total, waitingMerge: waiting });
+    if (JSON.stringify(listed) !== JSON.stringify(this.state.heldAccess || []) || total !== (this.state.heldTotal || 0)) this.set({ heldAccess: listed, heldTotal: total });
   }
 
   heldList() {
-    const counts = this.heldConflictIndex || new Map();
     return [...(this.accessHeld?.values() || [])]
       .filter(e => e.reason !== "typing")
       .sort((a, b) => a.since - b.since || a.path.localeCompare(b.path)).slice(0, MAX_LISTED)
@@ -360,7 +351,7 @@ class AccessPart {
         path: e.path, action: e.action, owners: [...(e.owners || [])], since: e.since, reason: e.reason,
         ...(e.from ? { from: e.from } : {}), ...(e.mixed ? { mixed: true } : {}),
         ...(e.guess ? { guess: true } : {}), ...(e.orphan ? { orphan: true } : {}),
-        ...(counts.get(e.path)?.length ? { conflicts: counts.get(e.path).length } : {}),
+        ...(this.heldConflicts.count(e.path) ? { conflicts: this.heldConflicts.count(e.path) } : {}),
       }));
   }
 
@@ -469,151 +460,53 @@ class AccessPart {
     await this.writePending();
   }
 
-  async settleHeld(prep, session) {
+  async settleHeld(prep) {
     if (!prep) return;
-    if (!prep.paths.length) return;
-    const at = this.clock.now(), records = [];
-    for (const p of prep.paths) {
-      try {
-        const res = await this.mergeHeld(p, prep.base.get(p) || "", session, at, prep.from.get(p) || p);
-        records.push(...res.records);
-        if (res.done) await this.dropPending([p]);
-        this._log("info", "sync.access-merged", {
-          path: p, done: res.done, conflicts: res.records.length, ...(prep.from.has(p) ? { from: prep.from.get(p) } : {}),
-        }, { keep: true });
-      } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
-    }
-    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+    const at = this.clock.now();
+    for (const p of prep.paths) await this.finishMerge(p, prep.base.get(p) || "", at, prep.from.get(p) || p);
   }
 
-  async mergeHeld(p, baseSha, session, at, theirsPath = p, { deadline = Infinity, settle = false } = {}) {
-    const file = this.workFile(p), theirs = await this.blobAt(`HEAD:${theirsPath}`);
-    if (theirs === null) return { done: true, records: [] };
-    const base = baseSha ? await this.blobAt(baseSha) : null;
-    if (session?.paths?.includes?.(p)) {
-      const res = await this.mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline });
-      if (res) return res;
-    }
-    let disk = null, stat = null;
-    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); }
-    catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) return { done: false, records: [] }; }
-    if (disk === null) return { done: true, records: [] };
-    let res = mergeFile({ path: p, base, ours: disk, theirs, now: new Date(at) });
-    if (res.copies.length) res = mergeFile({ path: p, base, ours: disk, theirs, theirsLogin: await this.lastAuthor(theirsPath), now: new Date(at) });
-    if (res.content === null) return { done: true, records: [] };
-    const records = res.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
-    const changes = !res.content.equals(disk);
-    const written = await this.inFileQueue(async () => {
-      const now = await this.fs.stat(file).catch(() => null);
-      if (!now || now.mtimeMs !== stat.mtimeMs || now.size !== stat.size) return false;
-      for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
-      if (changes) await this.fs.writeFile(file, res.content);
-      return true;
-    });
-    return written && !(settle && changes) ? { done: true, records } : { done: false, records: [] };
+  async finishMerge(p, base, at, theirsPath) {
+    try {
+      const conflicts = await this.mergeHeld(p, base, at, theirsPath);
+      await this.dropPending([p]);
+      this._log("info", "sync.access-merged", { path: p, conflicts, ...(theirsPath === p ? {} : { from: theirsPath }) }, { keep: true });
+    } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
   }
 
-  async mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline = Infinity }) {
-    const baseText = base === null ? null : lf(base.toString("utf8")), theirsText = lf(theirs.toString("utf8"));
-    for (let i = 0; i < EDITOR_TRIES; i++) {
-      if (i) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
-      let disk;
-      try { disk = await this.fs.readFile(this.workFile(p)); } catch { return { done: true, records: [] }; }
-      const diskText = lf(disk.toString("utf8")), open = await session.read(p, diskText);
-      if (!open || typeof open.text !== "string") return null;
-      const editorText = lf(open.text);
-      const out = this.mergeOpen({
-        path: p, baseText, theirsText, disk: diskText, saves: Array.isArray(open.seen) ? open.seen : [],
-        editor: editorText, editorBase: typeof open.base === "string" ? lf(open.base) : null, at,
+  async mergeHeld(p, baseSha, at, theirsPath = p) {
+    const theirs = await this.blobAt(`HEAD:${theirsPath}`), base = baseSha ? await this.blobAt(baseSha) : null, now = new Date(at);
+    if (theirs === null) return 0;
+    for (let i = 0, kept = "[]"; i < MERGE_TRIES; i++) {
+      const { conflicts, done } = await this.inFileQueue(async () => {
+        let ours;
+        try { ours = await this.fs.readFile(this.workFile(p)); } catch (err) { if (["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) return { conflicts: [], done: true }; throw err; }
+        let res = mergeFile({ path: p, base, ours, theirs, now });
+        if (res.copies.length) res = mergeFile({ path: p, base, ours, theirs, theirsLogin: await this.lastAuthor(theirsPath), now });
+        if (JSON.stringify(res.conflicts) !== kept) return { conflicts: res.conflicts, done: false };
+        for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
+        return { conflicts: res.conflicts, done: res.content === null || res.content.equals(ours) || await this.replaceText(p, ours, res.content) };
       });
-      if (!out) return { done: true, records: [] };
-      const records = out.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
-      if (out.text === diskText && out.text === editorText) return { done: true, records };
-      let written;
-      try { written = await session.write(p, out.text, editorText, diskText); } catch { written = "changed"; }
-      if (written === "changed") continue;
-      return written ? { done: true, records } : { done: false, records: [] };
+      if (done) return conflicts.length;
+      await this.heldConflicts.keep(conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath })), at);
+      kept = JSON.stringify(conflicts);
     }
-    this._log("info", "sync.editor-merge-deferred", { path: p, tries: EDITOR_TRIES, held: true }, { keep: true });
-    return { done: false, records: [] };
+    throw new Error("The file changed each time it was merged.");
   }
 
-  async deferEditorMerge(p, before) {
-    const pending = await this.loadPending();
-    if (pending.has(p)) return;
-    pending.set(p, { base: (await this.treeEntries(before, [p])).get(p)?.sha || "", at: this.clock.now(), kind: "editor" });
-    await this.writePending();
-    this._log("info", "sync.editor-merge-deferred", { path: p, tries: EDITOR_TRIES }, { keep: true });
-  }
-
-  async settleDeferredForPull(list, session) {
-    const pending = await this.loadPending(), deferred = [...pending].filter(([, i]) => i.kind === "editor");
-    if (!deferred.length) return;
-    const changed = new Set(await list()), touched = deferred.filter(([p]) => changed.has(p));
-    if (!touched.length) return;
-    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
-    let left = 0;
-    for (const [p, item] of touched) {
-      const late = at - item.at >= TYPING_FILE_MS;
-      const res = await this.mergeHeld(p, item.base, late ? null : session, at, p, { deadline, settle: late });
-      records.push(...res.records);
-      if (res.done) pending.delete(p); else left++;
+  async mergeOverwritten(paths, before) {
+    const bases = await this.treeEntries(before, paths), pending = await this.loadPending(), at = this.clock.now(), lost = [];
+    for (const p of paths) {
+      const [disk, ...texts] = await Promise.all([this.fs.readFile(this.workFile(p)).catch(() => null), this.blobAt(`${before}:${p}`), this.blobAt(`HEAD:${p}`)]);
+      if (disk && !pending.has(p) && texts.every(Boolean) && holdsNothingOf(...[disk, ...texts].map(text => plain(text.toString("utf8"))))) lost.push(p);
     }
-    await this.writePending();
-    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
-    this._log("info", "sync.editor-merge-before-pull", { count: touched.length, merged: touched.length - left }, { keep: true });
-    if (left) {
-      throw new SyncWait(
-        "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.",
-        touched.map(([p]) => p).join("\n"),
-      );
-    }
-    throw Object.assign(new Error("A merged note is committed before the pull."), { commitFirst: true });
+    for (const p of lost) pending.set(p, { base: bases.get(p)?.sha || "", at });
+    if (lost.length) await this.writePending();
+    for (const p of lost) await this.finishMerge(p, pending.get(p).base, at, p);
+    return lost.length > 0;
   }
 
-  async mergeDeferred(p) {
-    const res = await this.exclusive(async () => {
-      await this.locate();
-      await this.assertGoing();
-      const pending = await this.loadPending(), item = pending.get(p);
-      if (!item || item.kind !== "editor") throw new Error("This note does not wait for a merge.");
-      const at = this.clock.now(), session = await this.openEditors("", "", async () => [p]);
-      let out;
-      try { out = await this.mergeHeld(p, item.base, session, at, p, { deadline: at + EDITOR_BUDGET_MS }); }
-      finally { try { session?.close?.(); } catch {} }
-      if (!out.done) {
-        out = await this.mergeHeld(p, item.base, null, at, p, { settle: true });
-        if (!out.done) item.at = Math.min(item.at, at - TYPING_FILE_MS);
-      }
-      if (out.records.length) await this.recordEditorConflicts(out.records, at, { local: true });
-      if (out.done) pending.delete(p);
-      await this.writePending();
-      this.showHeld();
-      this._log("info", "sync.editor-merge-now", { path: p, done: out.done }, { keep: true });
-      return { path: p, merged: out.done };
-    });
-    await this.sync("manual");
-    return res;
-  }
-
-  mergeOpen(texts) { return mergeOpen(texts); }
-
-  async noteEditorMerge(p, conflicts, other) {
-    this.dirty = true;
-    const clashes = conflicts.filter(c => c.theirs);
-    if (!clashes.length) return;
-    await this.exclusive(async () => {
-      await this.locate();
-      const head = await this.blobAt(`HEAD:${p}`), team = head === null ? "" : lf(head.toString("utf8")), at = this.clock.now();
-      const shared = clashes.filter(c => team.includes(c.theirs));
-      if (shared.length) await this.recordEditorConflicts(shared.map(conflict => ({ path: p, conflict, theirs: head, theirsPath: p })), at);
-      if (shared.length === clashes.length) return;
-      const folder = keptFolder(at);
-      await ensureWrite(this.fs, nodePath.join(this._gitRel(folder), ...p.split("/")), other);
-      this._log("info", "sync.editor-kept", { path: p, folder: `.git/${folder}` }, { keep: true });
-      this.hooks.onEditorKept?.({ path: p, folder: `.git/${folder}` });
-    });
-  }
+  waitsForNote(p) { return this.unsavedNotes.has(p) || this.heldConflicts.waits(p) || Boolean(this.hooks.notes?.isHalfWritten?.(p)); }
 
   async lastAuthor(p) {
     try { return (await this.authorsFor("HEAD", [p], (await this.hooks.members?.()) || [])).get(p) || ""; }
@@ -643,7 +536,7 @@ class AccessPart {
       try {
         const oursLogin = await this.localLogin(), list = [];
         for (const p of orphans) list.push({ item: this.makeConflictItem(p, { kind: "deleted", deletedBy: "theirs" }, now, oursLogin, await this.lastAuthor(p)), copy: null });
-        await this.keepHeldConflicts(list);
+        await this.heldConflicts.add(list);
       } catch (err) { this._log("warn", "sync.access-orphan-record-failed", { count: orphans.length, error: errName(err) }); }
     }
   }
@@ -738,90 +631,9 @@ class AccessPart {
     }
     await this.landLate();
     if (!pending.size) return;
-    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
-    const late = i => i.kind === "editor" && at - i.at >= TYPING_FILE_MS;
-    const session = await this.openEditors("", "", async () => [...pending].filter(([, i]) => !late(i)).map(([p]) => p));
-    let changed = false;
-    try {
-      for (const [p, item] of [...pending]) {
-        try {
-          const res = await this.mergeHeld(p, item.base, late(item) ? null : session, at, item.from || p, { deadline, settle: late(item) });
-          records.push(...res.records);
-          if (res.done) { pending.delete(p); changed = true; }
-        } catch (err) { this._log("warn", "sync.access-merge-failed", { path: p, error: errName(err) }); }
-      }
-    } finally { try { session?.close?.(); } catch {} }
-    if (changed) await this.writePending();
-    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+    const at = this.clock.now();
+    for (const [p, item] of [...pending]) await this.finishMerge(p, item.base, at, item.from || p);
     this.showHeld();
-  }
-
-  async heldConflicts() {
-    if (this.heldConflictIndex) return this.heldConflictIndex;
-    const index = new Map(), dir = this._gitRel(HELD_CONFLICTS);
-    for (const name of await this.fs.readdir(dir).catch(() => [])) {
-      const m = /^([0-9a-f-]{36})\.json$/.exec(name);
-      if (!m) continue;
-      try {
-        const item = JSON.parse(await this.fs.readFile(nodePath.join(dir, name), "utf8"));
-        if (typeof item?.path === "string") pushMap(index, item.path, m[1]);
-      } catch {}
-    }
-    return (this.heldConflictIndex = index);
-  }
-
-  async keepHeldConflicts(items) {
-    const index = await this.heldConflicts(), dir = this._gitRel(HELD_CONFLICTS);
-    await this.fs.mkdir(dir, { recursive: true });
-    for (const { item, copy } of items) {
-      if (copy) await this.fs.writeFile(nodePath.join(dir, `${item.id}.copy`), copy);
-      await this.writeJson(`${HELD_CONFLICTS}/${item.id}.json`, item);
-      pushMap(index, item.path, item.id);
-    }
-    this.showHeld();
-  }
-
-  async _unlinkIds(dir, ids) {
-    for (const id of ids) {
-      await this.fs.unlink(nodePath.join(dir, `${id}.json`)).catch(() => {});
-      await this.fs.unlink(nodePath.join(dir, `${id}.copy`)).catch(() => {});
-    }
-  }
-
-  async releaseHeldConflicts(staging, skip) {
-    const index = await this.heldConflicts();
-    if (!index.size) return [];
-    const dir = this._gitRel(HELD_CONFLICTS), out = [];
-    let changed = false;
-    for (const [p, ids] of [...index]) {
-      if (skip.has(p)) continue;
-      if (staging.has(p)) {
-        const items = [];
-        for (const id of ids) {
-          try {
-            const item = JSON.parse(await this.fs.readFile(nodePath.join(dir, `${id}.json`), "utf8"));
-            const copy = item.copyPath ? await this.fs.readFile(nodePath.join(dir, `${id}.copy`)).catch(() => null) : null;
-            items.push({ item, copy });
-          } catch {}
-        }
-        try { out.push(...await this.writeConflicts(items)); }
-        catch (err) { this._log("warn", "sync.access-conflict-release-failed", { path: p, error: errName(err) }); continue; }
-        if (items.length) {
-          this._log("info", "sync.conflict", { count: items.length, held: "released", items: items.map(e => ({ path: e.item.path, kind: e.item.kind })) }, { keep: true });
-          try { this.hooks.onConflicts?.(items.map(e => e.item)); } catch {}
-        }
-      }
-      await this._unlinkIds(dir, ids);
-      index.delete(p);
-      changed = true;
-    }
-    if (changed) this.showHeld();
-    return out;
-  }
-
-  async dropHeldConflicts(paths) {
-    const index = await this.heldConflicts(), dir = this._gitRel(HELD_CONFLICTS);
-    for (const p of paths) { await this._unlinkIds(dir, index.get(p) || []); index.delete(p); }
   }
 
   async _backupKept(p, keptRoot) {
@@ -868,7 +680,7 @@ class AccessPart {
       });
       await this.git.chunked(["reset", "-q"], all);
       await this.dropPending(all);
-      await this.dropHeldConflicts(all);
+      await this.heldConflicts.drop(all);
       for (const e of entries) {
         this.accessHeld.delete(e.path);
         this.accessVerdicts?.delete(e.path);
@@ -903,7 +715,7 @@ class AccessPart {
       this.pendingHeld.delete(p);
       this.heldOrphans.delete(p);
       this.accessVerdicts?.delete(p);
-      await this.dropHeldConflicts([p]);
+      await this.heldConflicts.drop([p]);
       this.noteAccess({ path: p, kind: "kept", kept: `.git/${folder}` });
       kept.push(p);
     }
@@ -1097,6 +909,5 @@ class AccessPart {
 
 module.exports = {
   AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE,
-  EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS,
   BLOB_BATCH_BYTES, chunksOf,
 };

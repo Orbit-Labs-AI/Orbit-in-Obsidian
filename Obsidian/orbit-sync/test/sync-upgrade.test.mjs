@@ -499,7 +499,7 @@ test("V3-04: access-guard rejects foreign decisions, @all mentions, unauthorized
   assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: legacyRewrite }).exempt, false);
 });
 
-test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remote rename and remote delete, and fires orbit-sync:pulled", async () => {
+test("V3-09 & @w2-explorer: a pull tells the open notes which of them it moves or deletes before Git writes, records a deletion that typing outlived, and fires orbit-sync:pulled", async () => {
   const s = makeScratch();
   try {
     const oldBase = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
@@ -517,93 +517,40 @@ test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remot
     s.git(s.maint, "commit", "-q", "-m", "rename old and delete keep");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
-    const disk = { "notes/old.md": oldBase, "notes/keep.md": "original\n" };
-    const redirected = [];
-    const written = new Map();
-    const session = {
-      paths: ["notes/old.md", "notes/keep.md"],
-      read: async rel => {
-        if (rel === "notes/old.md") return { text: "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6\n", saved: disk["notes/old.md"] };
-        if (rel === "notes/keep.md") return { text: "original bob unsaved\n", saved: disk["notes/keep.md"] };
-        return null;
-      },
-      write: async (rel, text) => {
-        written.set(rel, text);
-        fs.writeFileSync(path.join(s.bob, rel), text);
-        return true;
-      },
-      redirect: (from, to, text) => { redirected.push([from, to, text]); },
-      close: async () => {},
+    const events = [], heads = [], told = [];
+    const notes = {
+      composing: () => [], paths: () => ["notes/old.md", "notes/keep.md", "README.md"],
+      expect: moves => { told.push([...moves].sort(), fs.existsSync(path.join(s.bob, "notes/old.md"))); },
+      settle: async () => { s.write(s.bob, "notes/keep.md", "original bob unsaved\n"); return [{ path: "notes/old.md", to: "notes/renamed.md" }, { path: "notes/keep.md" }]; },
     };
-
-    const events = [], heads = [];
     const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
       app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },
       publish: (kind, detail) => heads.push({ kind, detail }),
     });
     const eng = s.engineFor(s.bob, {
-      editors: async () => session,
+      notes,
       pulling: detail => SyncPlugin.prototype.announcePulling.call(pluginHost, detail),
       pulled: detail => SyncPlugin.prototype.announcePulled.call(pluginHost, detail),
     });
     await eng.cycle("manual");
 
-    assert.deepEqual(redirected, [["notes/old.md", "notes/renamed.md", "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n"]]);
-    assert.equal(s.read(s.bob, "notes/renamed.md"), "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
-    assert.equal(s.read(s.bob, "notes/keep.md"), "original bob unsaved\n", "unsaved deleted buffer preserved on disk");
-    const conflictDir = path.join(s.bob, "Agent/collaboration/conflicts");
-    const delRecords = fs.readdirSync(conflictDir).map(name => JSON.parse(fs.readFileSync(path.join(conflictDir, name), "utf8")));
-    assert.ok(delRecords.some(c => c.path === "notes/keep.md" && c.kind === "deleted" && c.deletedBy === "theirs"));
+    assert.deepEqual(told, [[["notes/keep.md", ""], ["notes/old.md", "notes/renamed.md"]], true]);
+    assert.equal(eng.dirty, true, "what was typed goes out with the next cycle");
+    const landed = s.git(s.bob, "rev-parse", "HEAD").trim();
+    await eng.cycle("timer");
+    assert.equal(s.git(s.remote, "show", "collab:notes/keep.md"), "original bob unsaved\n");
+    const records = s.git(s.remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => /conflicts\/[^/]+\.json$/.test(name)).map(name => JSON.parse(s.git(s.remote, "show", `collab:${name}`)));
+    assert.deepEqual(records.map(({ path: p, kind, deletedBy }) => [p, kind, deletedBy]), [["notes/keep.md", "deleted", "theirs"]]);
 
     assert.deepEqual(events.map(event => event.name), ["orbit-sync:pulling", "orbit-sync:pulled"]);
     const pulled = events[1].payload;
     assert.deepEqual([...pulled.changed].sort(), ["notes/keep.md", "notes/old.md", "notes/renamed.md"]);
     assert.deepEqual({ added: pulled.added, modified: pulled.modified, deleted: [...pulled.deleted].sort() }, { added: ["notes/renamed.md"], modified: [], deleted: ["notes/keep.md", "notes/old.md"] });
-    assert.equal(pulled.after, s.git(s.bob, "rev-parse", "HEAD").trim());
+    assert.equal(pulled.after, landed);
     assert.notEqual(pulled.before, pulled.after);
     assert.deepEqual(heads.map(head => [head.kind, head.detail.own, head.detail.after]), [["git.head", false, pulled.after]]);
   } finally {
     s.cleanup();
-  }
-});
-
-test("V3-10: writeThroughEditor emits ChangeSpec[] for multi-hunk updates and attaches Transaction.addToHistory.of(false)", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v310-"));
-  try {
-    const file = "multi.md";
-    const before = "line1\nline2\nline3\nline4\nline5\n";
-    const after = "line1 remote\nline2\nline3\nline4\nline5 remote\n";
-    fs.writeFileSync(path.join(root, file), after);
-
-    const dispatched = [];
-    let current = before;
-    const pane = {
-      file: { path: file },
-      containerEl: { isConnected: true },
-      lastSavedData: before,
-      getViewData: () => current,
-      save: async () => {},
-      setViewData: text => { current = text; },
-      editor: {
-        getValue: () => current,
-        cm: {
-          composing: false,
-          dispatch: spec => { dispatched.push(spec); },
-        },
-      },
-    };
-    const host = {
-      app: { vault: { process: async (note, change) => change(fs.readFileSync(path.join(root, file), "utf8")) } },
-    };
-    const result = await SyncPlugin.prototype.writeThroughEditor.call(host, pane, after, before, [pane]);
-    assert.equal(result, true);
-    assert.equal(dispatched.length, 1);
-    assert.equal(Array.isArray(dispatched[0].changes), true, "multi-hunk edit emits ChangeSpec[]");
-    assert.equal(dispatched[0].changes.length, 2);
-    assert.deepEqual(dispatched[0].annotations, [{ type: "addToHistory", value: false }], "remote write must bypass editor undo history");
-    assert.equal(pane.lastSavedData, after, "skips redundant view.save when disk already holds merged text");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
