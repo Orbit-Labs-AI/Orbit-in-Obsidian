@@ -1108,6 +1108,9 @@ class WorkspaceService {
     if (rescan) this.schedule();
   }
 
+  toldOfPulls() {
+    try { return !["off", "unsupported"].includes(this.app.plugins.plugins["orbit-sync"].api.status().state); } catch { return false; }
+  }
   async settleTasks() {
     const { unsettled } = this, open = unsettled.open(this.records), written = new Set(), told = open.length > 0 && this.toldOfPulls();
     let next = Infinity;
@@ -1669,7 +1672,6 @@ class WorkspaceService {
     const api = this.app.plugins?.plugins?.["orbit-sync"]?.api;
     return typeof api?.pause === "function" && typeof api?.resume === "function" && typeof api?.status === "function" ? api : null;
   }
-  toldOfPulls() { try { return !["off", "unsupported"].includes(this.syncApi().status().state); } catch { return false; } }
   async compactHistory({ dryRun = false } = {}) {
     this.assertWrite();
     const actor = this.actor;

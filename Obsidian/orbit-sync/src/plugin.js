@@ -632,9 +632,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     clearTimeout(this.conflictTimer);
     window.clearInterval(this.sessionTimer);
     this.sessionTimer = null;
+    this.landing?.dispose();
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     this.engine?.stop();
-    this.landing?.dispose();
     void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch {}
     this.api = undefined;

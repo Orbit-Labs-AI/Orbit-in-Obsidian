@@ -283,8 +283,7 @@ function createGit({
       : !mutating(args) ? tRead
         : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
   );
-  const run = (args, { queued = false, ...opts } = {}) => (!queued && WRITES_FILES.has(cmdOf(args)) ? land(() => start(args, opts)) : start(args, opts));
-  function start(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] }) {
+  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
     const full = [
       "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
       ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
@@ -320,10 +319,11 @@ function createGit({
       else child?.stdin?.end();
     });
   }
+  const inTurn = (args, { queued = false, ...opts } = {}) => (!queued && WRITES_FILES.has(cmdOf(args)) ? land(() => run(args, opts)) : run(args, opts));
   const text = async (args, opts) => (await run(args, opts)).stdout.toString("utf8");
   const trimmed = async (args, opts) => (await text(args, opts)).trim();
   const fields = async (args, opts) => (await text(args, opts)).split("\0").filter(Boolean);
-  const chunked = async (args, paths, opts) => { for (const batch of chunksOf(paths)) await run([...args, "--", ...batch], opts); };
+  const chunked = async (args, paths, opts) => { for (const batch of chunksOf(paths)) await inTurn([...args, "--", ...batch], opts); };
   const plain = (file, args) => new Promise(r => {
     try {
       execFile(file, args, { cwd, encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 16 * 1048576 }, (e, out) => r(e && !out ? null : String(out || "")));
@@ -351,7 +351,7 @@ function createGit({
     GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
     GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
   });
-  return { run, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
+  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
 }
 
 module.exports = {
