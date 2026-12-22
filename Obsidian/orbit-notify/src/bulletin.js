@@ -125,7 +125,8 @@ class BulletinView extends ItemView {
     for (const m of [this.feedMemo, this.countsMemo, this.rowNodes]) m.clear();
     this.disposeFeedLoading();
     this.stopStats();
-    if (this.openedIn !== this.contentEl.ownerDocument || this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
+    if (this.plugin.unloading || !this.plugin.active || this.openedIn !== this.contentEl?.ownerDocument
+      || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
     try { await this.plugin.markVisit(this.shownHead, this.shownAt); }
     catch (e) { this.plugin.logger?.warn?.("notify.visit-failed", { error: e?.name || "Error" }); }
   }

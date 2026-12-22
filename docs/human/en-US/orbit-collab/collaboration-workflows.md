@@ -27,7 +27,7 @@ Different stages of planning call for different lenses on the exact same task ba
 
 Every view reads and updates the same underlying event log—moving a card on the Kanban board or updating a due date in the Table view reflects everywhere immediately.
 
-**Board and Team activity in one tab.** The Board and Orbit Notify's **Team activity** open in the same tab: the two icons at the start of the toolbar switch between them, and opening either one from a command, the ribbon or the inbox reuses that tab instead of opening a second one. When Obsidian starts while the tab shows the Board, Team activity does not take it over.
+**Board and Team activity in one tab.** The Board and Orbit Notify's **Team activity** open in the same tab: the two icons at the start of the toolbar switch between them, and opening either one from a command, the ribbon or the inbox reuses that tab instead of opening a second one. When Obsidian starts while the tab shows the Board, Team activity does not take it over. Moving the **Team activity** tab to another window or reloading Orbit Notify does not mark activity as seen.
 
 After a restart the Board shows the last task list at once, with placeholder rows while **Orbit Identity** reads the workspace. Changes to status, priority, due date, assignees and archive, and drag-and-drop moves, show at once; a refused change puts the task back and says why. Task rows and cards show only the comment count and load the discussion when you open it.
 
