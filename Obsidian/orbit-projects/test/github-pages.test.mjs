@@ -173,3 +173,89 @@ test("a later conversation page failure keeps the saved comments visible with Re
   assert.equal(h.view.item.el.querySelectorAll("li.orbit-ui-entry").length, 2);
   assert.ok(h.view.item.threadNote.querySelector('[data-action="retry"]'));
 });
+
+async function checksFixture(t) {
+  const pull = pulls(1)[0];
+  const h = await projectSession(t, ({ path, etag, url }) => {
+    if (path === "/graphql") return answer({}, 404);
+    if (path === "/repos/o/r") return answer({ default_branch: "main" });
+    if (path.endsWith("/branches/main")) return answer({ commit: { sha: pull.head.sha } });
+    if (path.endsWith("/pulls")) return answer([pull]);
+    if (path.endsWith("/pulls/1")) return answer(pull);
+    const n = pageNumber(url);
+    if (path.endsWith("/reviews")) return page(url, [{ id: n, user: { login: "bob" }, state: n === 1 ? "APPROVED" : "CHANGES_REQUESTED" }], "review" + n, n === 1 ? 2 : 0);
+    if (!path.endsWith("/status") && !path.endsWith("/check-runs")) return answer([]);
+    const runs = path.endsWith("/check-runs");
+    const version = n === 1 ? "first" : h.fail ? "failing" : "passing";
+    if (!h.truncated && etag === version) return answer(null, 304);
+    const result = n === 2 && h.fail ? "failure" : "success";
+    const rows = Array.from({ length: n === 2 ? 1 : 100 }, (_, i) => runs
+      ? { id: n * 100 + i, status: "completed", conclusion: result }
+      : { context: "build-" + (n * 100 + i), state: result });
+    return page(url, { total_count: 101, [runs ? "check_runs" : "statuses"]: rows }, version, n === 1 && !h.truncated ? 2 : 0);
+  });
+  h.fail = true;
+  return h;
+}
+
+test("later check runs and status contexts can fail a pull request and the default branch", async t => {
+  const h = await checksFixture(t);
+  const pull = { ...item, kind: "pull" };
+  const check = summary => {
+    assert.equal(summary?.total, 202);
+    assert.equal(summary.failed, h.fail ? 2 : 0);
+    assert.equal(summary.state, h.fail ? "failure" : "success");
+  };
+  for (h.fail of [true, false]) {
+    check((await h.data.loadDetail(pull)).checks?.summary);
+    check((await h.plugin.repoStates.load(repo)).head.checks);
+  }
+  assert.ok(h.calls.some(c => c.etag === "failing" && pageNumber(c.url) === 2));
+});
+
+test("the REST fallback reads all reviews and checks even after an unchanged first page", async t => {
+  const h = await checksFixture(t);
+  await h.data.loadList({ repo });
+  for (h.fail of [true, false]) {
+    await h.data.pullStates({ repo, numbers: [1] });
+    const row = h.data.item(item);
+    assert.equal(row.review.decision, "changes_requested");
+    assert.equal(row.checks.total, 202);
+    assert.equal(row.checks.failed, h.fail ? 2 : 0);
+  }
+});
+
+test("a missing advertised check page cannot turn a partial answer into success", async t => {
+  const h = await checksFixture(t);
+  h.truncated = true;
+  const shown = await h.data.loadDetail({ ...item, kind: "pull" });
+  assert.equal(shown.sections.checks, "error");
+  assert.ok(!shown.checks);
+  const state = await h.plugin.repoStates.load(repo);
+  assert.ok(state.head.checks?.state !== "success");
+  assert.ok(state.head.checks?.incomplete);
+});
+
+test("incomplete checks on a previously green pull no longer report success", async t => {
+  const h = await checksFixture(t);
+  const pull = { ...item, kind: "pull" };
+  h.fail = false;
+  assert.equal((await h.data.loadDetail(pull)).checks.summary.state, "success");
+  h.truncated = true;
+  const shown = await h.data.loadDetail(pull);
+  assert.equal(shown.sections.checks, "error");
+  assert.ok(shown.checks?.summary.state !== "success");
+  assert.ok(shown.entity.checks?.state !== "success");
+});
+
+test("checking a lost comment response also looks for a match beyond page one and never resends", async t => {
+  const h = await projectSession(t, ({ method, url }) => {
+    if (method === "POST") throw Error("Lost response");
+    const n = pageNumber(url);
+    return page(url, [{ id: n, user: { login: "alice" }, body: n === 1 ? "later" : "sent" }], "page" + n, n === 1 ? 2 : 0);
+  });
+  await assert.rejects(h.data.comment({ ...item, body: "sent" }));
+  const retryId = h.data.detail(item).failed[0].id;
+  await assert.rejects(h.data.comment({ ...item, body: "sent", retryId }), { code: "post-matched" });
+  assert.equal(h.calls.filter(c => c.method === "POST").length, 1);
+});

@@ -421,6 +421,18 @@ function createRateTracker({ now = () => Date.now() } = {}) {
   };
 }
 
+async function readChecks(gh, repo, sha, { previous, fresh } = {}) {
+  const base = `${gh.repoPath(repo)}/commits/${sha}`;
+  const read = (path, field, slim) => readPages(gh.conditional, gh.url(`${base}/${path}`, { per_page: PAGE_SIZE }), {
+    maxPages: 10, field, slim, previous, fresh,
+  });
+  const [runs, statuses] = await Promise.all([
+    read("check-runs", "check_runs", entities.slimCheckRun),
+    read("status", "statuses", entities.slimStatus),
+  ]);
+  return { runs: [...runs.rows, ...statuses.rows], pages: [...runs.pages, ...statuses.pages] };
+}
+
 async function runPool(items, limit, work) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -532,8 +544,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 8 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews] = clearables;
+  const clearables = Array.from({ length: 9 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
@@ -665,36 +677,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       else if (e?.code === "rate") { tracker.noteRateError(e, group); emit("status"); }
       throw e;
     }
-  }
-
-  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}`, commitValidator = true, signal } = {}) {
-    const etag = fresh ? "" : db.rp(repo, false)?.validators.get(url)?.etag || "";
-    const a = await gh.conditional(url, { etag, fresh, accept, signal });
-    if (commitValidator && a.etag) db.setValidator(repo, url, a.etag);
-    return a;
-  }
-
-  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false, cachedRuns = null } = {}) {
-    if (!sha) return null;
-    const rp = gh.repoPath(repo);
-    const u1 = gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
-    const u2 = gh.url(`${rp}/commits/${sha}/status`);
-    const ask = (u, forceFresh = fresh) => {
-      const p = getCond(gh, repo, u, { fresh: forceFresh, group });
-      return safe ? p.catch(() => null) : p;
-    };
-    let [r1, r2] = await Promise.all([ask(u1), ask(u2)]);
-    if (r1?.status === 304 && r2?.status === 304 && (safe || cachedRuns)) return { notMod: true, runs: cachedRuns || [] };
-    if (r1?.status === 304 && !cachedRuns) r1 = await ask(u1, true);
-    if (r2?.status === 304 && !cachedRuns) r2 = await ask(u2, true);
-    const prevRuns = Array.isArray(cachedRuns) ? cachedRuns : [];
-    const checkRuns = r1?.status === 304
-      ? prevRuns.filter(r => !String(r?.id || "").startsWith("status:"))
-      : (r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun).filter(Boolean) : []);
-    const statuses = r2?.status === 304
-      ? prevRuns.filter(r => String(r?.id || "").startsWith("status:"))
-      : (r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus).filter(Boolean) : []);
-    return { notMod: false, runs: [...checkRuns, ...statuses] };
   }
 
   function cachedPages(repo, number, section, items) {
@@ -874,20 +856,25 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           await runPool(wanted, 4, async n => {
             const e = entityOf(repo, n);
             const sha = e?.head?.sha || "";
-            const cachedChecks = detailOf(repo, n)?.checks;
-            const [revR, chk] = await Promise.all([
-              getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
-              fetchChecks(gh, repo, sha, { group, safe: true, cachedRuns: cachedChecks?.sha === sha ? cachedChecks.runs : null }),
+            const previous = url => statePages.get(url);
+            const url = gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE });
+            const [reviews, checks] = await Promise.all([
+              readPages(gh.conditional, url, { maxPages: 5, slim: entities.slimReview, previous }).catch(() => null),
+              sha ? readChecks(gh, repo, sha, { previous }).catch(() => null) : null,
             ]);
-            const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
+            for (const page of reviews?.pages || []) {
+              const rows = page.rows.map(({ id, author, state }) => ({ id, author, state }));
+              remember(statePages, page.url, { ...page, rows }, 300);
+            }
+            for (const page of checks?.pages || []) remember(statePages, page.url, page, 300);
             const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
             batchStates.set(n, {
               draft: Boolean(e?.draft),
               state: e?.state || "open",
               updatedAt: e?.updatedAt || "",
               headSha: sha,
-              review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
-              checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
+              review: reviews ? entities.reviewSummary(reviews.rows, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
+              checks: checks ? entities.checksSummary(checks.runs, sha, at) : null,
               merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
             });
           });
@@ -929,7 +916,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       ? [...(s.comments || []), ...(s.reviews || [])].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")))
       : null;
     const revision = revisionKey(entity);
-    const checks = revision && s?.checks?.sha === entity.head.sha ? s.checks : null;
+    const checks = revision && s?.checks?.sha === entity.head.sha && sectionStates.get(key)?.checks !== "error" ? s.checks : null;
     const files = revision && s?.filesRevision === revision ? s.files : null;
     const comb = layer.apply(`detail:${key}`, { entity, body: s?.body || null, timeline: tl, checks, files });
     const extra = detailExtras.get(key);
@@ -1050,21 +1037,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         setSec(key, "checks", "loading");
         try {
           const prevChecks = detailOf(repo, number)?.checks;
-          const chk = await fetchChecks(gh, repo, sha, {
-            group: `detail:${repo}`,
-            fresh,
-            cachedRuns: prevChecks?.sha === sha ? prevChecks.runs : null,
+          const { runs, pages } = await readChecks(gh, repo, sha, {
+            fresh, previous: cachedPages(repo, number, "checks", prevChecks?.sha === sha ? prevChecks.runs : null),
           });
           if (sha !== entityOf(repo, number)?.head?.sha) return;
-          if (chk && !(chk.notMod && prevChecks?.sha === sha)) {
-            const summary = entities.checksSummary(chk.runs, sha, now());
-            db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
-            db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
-            emit("items", key);
-          }
+          const summary = entities.checksSummary(runs, sha, now());
+          db.putDetail(repo, number, { checks: { sha, summary, runs } });
+          savePages(repo, number, "checks", pages);
+          db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
+          emit("items", key);
           done("checks");
         } catch (e) {
-          if (sha === entityOf(repo, number)?.head?.sha) done("checks", "error");
+          if (sha === entityOf(repo, number)?.head?.sha) {
+            if (e?.code === "incomplete") {
+              db.patchEntity(repo, number, row => ({ ...row, checks: null }));
+              emit("items", key);
+            }
+            done("checks", "error");
+          }
           throw e;
         }
       };
@@ -1148,9 +1138,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const review = entry.kind === "review";
     const path = review ? `/pulls/${number}/reviews` : `/issues/${number}/comments`;
     const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE, ...(!review ? { sort: "created", direction: "desc" } : {}) });
-    const res = await gh.conditional(url, { fresh: true, accept: FULL_TYPE });
+    const { rows } = await readPages(gh.conditional, url, { maxPages: 5, fresh: true, accept: FULL_TYPE });
     const login = connection.state().login?.toLowerCase();
-    const match = login && Array.isArray(res.body) && res.body.some(row => row?.id && row.user?.login?.toLowerCase() === login
+    const match = login && rows.some(row => row?.id && row.user?.login?.toLowerCase() === login
       && (row.body || "").trim() === entry.body.trim() && (!review || (row.state === entry.state && row.commit_id === entry.sha)));
     const code = match ? "post-matched" : "post-unknown";
     if (box.read().some(e => e.id === entry.id && e.unknown)) {
@@ -1552,15 +1542,19 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
       sha: String(b?.commit?.sha || ""),
       at: String(b?.commit?.commit?.committer?.date || b?.commit?.commit?.author?.date || "") || null,
     }));
-    let checks = null;
+    let checks = null, pages = [];
     if (SHA_RE.test(head.sha)) {
-      const [runs, statuses] = await Promise.all([
-        cond(gh, gh.url(`${base}/commits/${head.sha}/check-runs`, { per_page: PAGE_SIZE }), b => (Array.isArray(b?.check_runs) ? b.check_runs : []).map(entities.slimCheckRun).filter(Boolean)),
-        cond(gh, gh.url(`${base}/commits/${head.sha}/status`), b => (Array.isArray(b?.statuses) ? b.statuses : []).map(entities.slimStatus).filter(Boolean)),
-      ]);
-      checks = entities.checksSummary([...runs, ...statuses], head.sha, now());
+      try {
+        const answer = await readChecks(gh, repo, head.sha, { previous: url => model.validators[url] });
+        checks = entities.checksSummary(answer.runs, head.sha, now());
+        pages = answer.pages;
+      } catch (error) {
+        if (error?.code !== "incomplete") throw error;
+        checks = { ...entities.checksSummary([], head.sha, now()), incomplete: true };
+      }
     }
     if (account !== loadedFor) return get(repo);
+    for (const page of pages) model.validators[page.url] = { ...page, repo: key };
     const state = { repo: String(repo), defaultBranch: branch, private: info.private, pushedAt: info.pushedAt, head: { ...head, checks }, fetchedAt: now() };
     const prev = model.repos[key];
     model.repos[key] = state;
@@ -1569,7 +1563,7 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const kept = new Set(Object.keys(model.repos));
     for (const u of Object.keys(model.validators)) {
       const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u);
-      const rk = m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "";
+      const rk = model.validators[u]?.repo || (m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "");
       const cm = /\/commits\/([0-9a-f]{40})\//i.exec(u);
       if (!rk || !kept.has(rk) || (cm && cm[1].toLowerCase() !== String(model.repos[rk]?.head?.sha || "").toLowerCase())) {
         delete model.validators[u];

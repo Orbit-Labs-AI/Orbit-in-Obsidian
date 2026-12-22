@@ -15,6 +15,7 @@ async function fixture(t) {
   const h = await projectSession(t, ({ path, method, body }) => {
     if (path.endsWith("/pulls")) return answer([h.pull]);
     if (path.endsWith("/pulls/1")) return answer(h.pull);
+    if (path.endsWith("/status")) return answer({ statuses: [] });
     if (path.endsWith("/check-runs")) return gateFor(gate, "checks", answer({ check_runs: [
       { id: 1, status: "completed", conclusion: path.includes(a) ? "success" : "failure" },
     ] }));

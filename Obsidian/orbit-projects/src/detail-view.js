@@ -393,9 +393,10 @@ class ItemPanel {
       this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section", build: b => this.drawChecks(b) });
       this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: b => this.drawFiles(b) });
     }
+    const error = detail?.sections?.checks === "error";
     const summary = detail?.checks?.summary || e.checks || null;
-    this.checks.setNote(parts.checksNote(summary));
-    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) {
+    this.checks.setNote(error ? t("Could not load.") : parts.checksNote(summary));
+    if (!this.checksOpened && (error || summary?.state === "failure" || summary?.state === "pending")) {
       this.checksOpened = true;
       this.checks.setOpen(true);
     }
@@ -431,7 +432,7 @@ class ItemPanel {
     const detail = this.detail();
     const checks = detail?.checks ?? null;
     const sec = detail?.sections?.checks;
-    const shown = checks || (sec === "error" ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    const shown = sec === "error" ? "error" : checks || (sec === "loading" || this.loader.busy ? "loading" : "none");
     parts.onceKey(this.drawn, "checks", shown, body, () => {
       if (shown === "error") { this.sectionError(body); return; }
       if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
