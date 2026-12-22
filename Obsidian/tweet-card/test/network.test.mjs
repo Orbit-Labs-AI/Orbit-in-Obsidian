@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import http from "node:http";
 import test from "node:test";
 import zlib from "node:zlib";
@@ -87,6 +88,49 @@ test("a refused web card keeps a cached copy on screen and offers Retry, and the
   }
 });
 
+test("unloading Cards closes web requests, releases waiting callers and ignores late answers", async (t) => {
+  const restore = installGlobals();
+  const { overrides } = fakeWebServer(() => ({}));
+  const requests = [];
+  overrides["node:https"].request = ({ signal }) => {
+    const req = new EventEmitter();
+    requests.push(req);
+    return Object.assign(req, { signal, end() {}, destroy() { this.closed = true; } });
+  };
+  const { OrbitCardsPlugin, resolve, MAX_PARALLEL } = loadPlugin(["OrbitCardsPlugin", "resolve", "MAX_PARALLEL"], { overrides });
+  const plugin = await startPlugin(OrbitCardsPlugin, makeApp());
+  t.after(() => { for (const req of requests) req.emit("error", new Error("closed")); if (!plugin.unloaded) plugin.onunload(); restore(); });
+  const ref = n => resolve(`https://example.com/slow/${n}`, true);
+  const pending = Array.from({ length: MAX_PARALLEL + 1 }, (_, i) => plugin.store.load(ref(i)));
+  await settle();
+  assert.equal(requests.length, MAX_PARALLEL);
+  plugin.onunload();
+  assert.ok(requests.every(req => req.signal.aborted && req.closed));
+  const results = await Promise.all([...pending, plugin.store.load(ref("after"))]);
+  assert.ok(results.every(result => result.state === "error"));
+  assert.equal(requests.length, MAX_PARALLEL);
+  assert.equal(plugin.store.loading.size, 0);
+  assert.equal(plugin.store.failures.size, 0);
+});
+
+test("a late X response after unload does not start the text fallback", async (t) => {
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const host = { requestUrl: () => { calls += 1; return pending.promise; } };
+  const { CardStore, resolve } = loadPlugin(["CardStore", "resolve"], { host });
+  const store = new CardStore(null, () => {});
+  t.after(() => store.dispose());
+  const loading = store.load(resolve("https://x.com/sample/status/123", false));
+  await settle();
+  assert.equal(calls, 1);
+  store.dispose();
+  pending.resolve(response(429, ""));
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal((await loading).state, "error");
+  assert.equal(store.failures.size, 0);
+});
+
 test("the request deadline covers the DNS lookup", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const overrides = { "node:dns": { lookup: () => {} } };
@@ -103,7 +147,8 @@ test("the request deadline covers the DNS lookup", async (t) => {
 test("a fetch that never answers frees its slot at the job deadline, so the next card starts", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { CardStore, FETCH_JOB_DEADLINE_MS, MAX_PARALLEL } = loadPlugin(["CardStore", "FETCH_JOB_DEADLINE_MS", "MAX_PARALLEL"]);
-  const provider = recordingProvider("fake", { fetch: () => new Promise(() => {}) });
+  const signals = [];
+  const provider = recordingProvider("fake", { fetch: (_, { signal }) => { signals.push(signal); return new Promise(() => {}); } });
   const store = new CardStore(null, () => {}, new Map([["fake", provider]]));
   const loads = Array.from({ length: MAX_PARALLEL + 1 }, (_, index) => store.load(refOf(provider, `p${index}`)));
   await settle();
@@ -111,6 +156,8 @@ test("a fetch that never answers frees its slot at the job deadline, so the next
   t.mock.timers.tick(FETCH_JOB_DEADLINE_MS);
   await settle();
   assert.equal(provider.calls.fetch, MAX_PARALLEL + 1, "the fifth card starts once the deadline frees a slot");
+  assert.ok(signals.slice(0, MAX_PARALLEL).every(signal => signal?.aborted));
+  assert.equal(signals.at(-1).aborted, false);
   const results = await Promise.all(loads.slice(0, MAX_PARALLEL));
   assert.ok(results.every((result) => result.state === "error"), "each stalled card ends in its error state");
   store.dispose();
