@@ -1739,7 +1739,7 @@ class WorkspaceService {
         if (child.id) {
           const cur = this.get(child.id);
           if (!cur) fail(taskGraphMod().REASONS.missing);
-          if (cur.values.parentId !== rec.id) await this.updateTask(child.id, { parentId: rec.id }, { expectedHeads: cur.heads });
+          if (cur.values.parentId !== rec.id) await this.updateTask(child.id, { parentId: rec.id }, { expectedHeads: cur.heads, beforeWrite: () => this.assertActor(actor) });
         } else entry.id = (await this.createTask({ title: child.title, parentId: rec.id, assignees: rec.assignees || [] })).id;
         results.push({ ...entry, ok: true });
       } catch (e) {
@@ -2021,7 +2021,7 @@ class WorkspaceService {
       const related = list.filter(o => o !== id);
       if (!canEdit(other, actor, { related }) || this.accessDenied(this.accessVerdict("edit", other.source.path, { doc: this.accessDoc(this.documents.get(other.source.path)), actor }))) continue;
       try {
-        await this._updateTask(otherId, { related }, { expectedHeads: other.heads, skipScan: true });
+        await this._updateTask(otherId, { related }, { expectedHeads: other.heads, skipScan: true, beforeWrite: () => this.assertActor(actor) });
         written = true;
       } catch (e) { this.warn("workspace.second-relation-kept", { id, otherId, error: errMsg(e) }); }
     }

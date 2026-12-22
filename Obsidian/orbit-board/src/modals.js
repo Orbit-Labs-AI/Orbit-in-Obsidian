@@ -434,8 +434,8 @@ async function editRelation(plugin, id, change, actor) {
   catch (error) { throw error.refused ? memberError(about(error.refused.title, errorText(error)), error) : error; }
 }
 
-async function addRelation(plugin, kind, from, to) {
-  const snap = plugin.snapshot(), actor = snap.actor, refused = relationRefuser(snap, plugin)(kind, from, to);
+async function addRelation(plugin, kind, from, to, actor = plugin.snapshot().actor) {
+  const snap = plugin.snapshot(), refused = relationRefuser(snap, plugin)(kind, from, to);
   if (refused) throw new Error(refused);
   const find = id => taskIndexOf(snap.tasks)?.byId.get(id);
   if (kind === "parent") return editRelation(plugin, to, { set: { parentId: from }, shown: { parentId: find(to)?.values.parentId || "" } }, actor);
@@ -446,8 +446,8 @@ async function addRelation(plugin, kind, from, to) {
   return editRelation(plugin, store, { add: { related: [other] } }, actor);
 }
 
-async function removeRelation(plugin, kind, from, to) {
-  const snap = plugin.snapshot(), actor = snap.actor, find = id => taskIndexOf(snap.tasks)?.byId.get(id);
+async function removeRelation(plugin, kind, from, to, actor = plugin.snapshot().actor) {
+  const snap = plugin.snapshot(), find = id => taskIndexOf(snap.tasks)?.byId.get(id);
   if (kind === "parent") return editRelation(plugin, to, task => task.values.parentId === from ? [{ set: { parentId: "" }, shown: { parentId: from } }] : [], actor);
   if (kind === "blocks") return editRelation(plugin, to, { remove: { blockedBy: [from] } }, actor);
   const storing = [[from, to], [to, from]].filter(([id, peer]) => (find(id)?.values?.related || []).includes(peer));

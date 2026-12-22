@@ -17,7 +17,7 @@ const {
 } = require("./ui");
 const { shownOf, asStored } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
-const { writeTask, createTask } = require("./task-write");
+const { writeTask, eachTask, createTask } = require("./task-write");
 const {
   BoardModal, kitButton, kitField, sortableList, draftTasks, relatedLinkState, removeRelation, relatedTasks,
 } = require("./modals");
@@ -726,11 +726,11 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
-      const kept = [];
-      for (const id of this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o))) {
-        await removeRelation(this.plugin, "related", this.id, id).catch(err => { kept.push(errorText(err)); });
-      }
-      if (kept.length) announce(this.plugin, kept.join(" "), "error");
+      const kept = [], unlinked = this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o));
+      const left = await eachTask(this.plugin, unlinked, (id, actor) => removeRelation(this.plugin, "related", this.id, id, actor), {
+        actor: this.draftActor, failed: err => { kept.push(errorText(err)); },
+      });
+      if (left || kept.length) announce(this.plugin, [...kept, left].filter(Boolean).join(" "), "error");
       this.saved = true;
       this.close();
     } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }

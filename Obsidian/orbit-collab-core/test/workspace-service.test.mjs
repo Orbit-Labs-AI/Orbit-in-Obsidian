@@ -890,6 +890,28 @@ for (const [fate, history] of [
   }
 });
 
+test("what a save of one task changes in other tasks is written for the member who saved it, and not at all once another account is there", async t => {
+  const f = workspaceFixture({}), { service } = f, create = (title, values = {}) => service.createTask({ title, assignees: ["alice"], ...values });
+  t.after(() => service.dispose());
+  await service.scan();
+  const first = await create("First"), second = await create("Second"), task = await create("Launch", { related: [first.id, second.id] });
+  for (const { id } of [first, second]) await service.updateTask(id, { related: [task.id] });
+  const { process } = f.app.vault, relationsOf = () => [task, first, second].map(({ id }) => service.get(id).values.related.length);
+  let writes = 0;
+  f.app.vault.process = async (...args) => { const raw = await process(...args); if (++writes === 2) f.as("bob"); return raw; };
+  await service.updateTask(task.id, { related: [] });
+  assert.deepEqual(relationsOf(), [0, 0, 1]);
+  Object.assign(f.app.vault, { process });
+  f.as("alice");
+  const waiting = Promise.withResolvers(), saved = create("Trip", { children: [{ id: second.id }, { title: "Book" }] });
+  void service.enqueue(() => waiting.promise);
+  for (let turn = 0; turn < 500 && !service.list().some(({ values }) => values.title === "Trip"); turn++) await new Promise(resolve => setImmediate(resolve));
+  f.as("bob");
+  waiting.resolve();
+  const { children } = await saved;
+  assert.deepEqual([children.map(({ ok }) => ok), service.get(second.id).values.parentId, service.list().some(({ values }) => values.title === "Book")], [[false, false], "", false]);
+});
+
 test("a page that only the rewritten link of a task names stays linked when the member changes the other links", async t => {
   for (const change of [links => [...links, BUDGET], links => [...links].reverse()]) {
     const f = await linkedTask(t, { [PLAN]: "Plan\n", [BUDGET]: "Budget\n", [LAST_YEAR]: "Last year\n" }, PLAN), [{ id }] = f.service.list();
