@@ -1,14 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import loader from "../../orbit-testkit/loader.cjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 
-import { freshModule } from "./helpers/runtime-host.mjs";
-
-const require = createRequire(import.meta.url);
-const i18n = require("../runtime/i18n.js");
-const personalCommon = require("../locales/personal/common.js");
-const collabCommon = require("../locales/collab/common.js");
-const MODULE_URL = new URL("../runtime/i18n.js", import.meta.url);
+const languageEngine = globals => loader.createSandbox({}, { globals }).source("orbit-core/runtime/i18n.js");
 
 function countingCatalog(entries) {
   const reads = { count: 0 };
@@ -23,6 +18,10 @@ function countingCatalog(entries) {
 
 describe("orbit-core runtime/i18n", () => {
   it("loads zero static catalogs and respects registerCatalogs / configureI18n", () => {
+    const { source } = loader.createSandbox({});
+    const i18n = source("orbit-core/runtime/i18n.js");
+    const personalCommon = source("orbit-core/locales/personal/common.js");
+    const collabCommon = source("orbit-core/locales/collab/common.js");
     i18n.resetCatalogs([]);
     i18n.configureI18n({ language: "zh-CN" });
     assert.equal(i18n.hasTranslation("Done"), false);
@@ -40,7 +39,7 @@ describe("orbit-core runtime/i18n", () => {
   });
 
   it("a catalog registered as a function is evaluated only when a Chinese lookup needs it, and never for English", () => {
-    const engine = freshModule(MODULE_URL);
+    const engine = languageEngine();
     let evaluations = 0;
     engine.registerCatalogs([{ Open: "打开" }, () => { evaluations += 1; return { Close: "关闭", Open: "后来的打开" }; }]);
     engine.configureI18n({ language: "en" });
@@ -58,7 +57,7 @@ describe("orbit-core runtime/i18n", () => {
   });
 
   it("the first registration of a key wins, whether its catalog is an object or a function", () => {
-    const engine = freshModule(MODULE_URL);
+    const engine = languageEngine();
     engine.configureI18n({ language: "zh-CN" });
     const shared = { Save: "保存" };
     engine.registerCatalogs([() => shared, { Save: "储存", Cancel: "取消" }, () => shared]);
@@ -70,7 +69,7 @@ describe("orbit-core runtime/i18n", () => {
   });
 
   it("a catalog function that throws counts as an empty catalog and the others still translate", () => {
-    const engine = freshModule(MODULE_URL);
+    const engine = languageEngine();
     engine.configureI18n({ language: "zh-CN" });
     engine.registerCatalogs([() => { throw new Error("not ready"); }, { Retry: "重试" }]);
     assert.equal(engine.t("Retry"), "重试");
@@ -78,7 +77,7 @@ describe("orbit-core runtime/i18n", () => {
   });
 
   it("after the first Chinese lookup, later lookups never scan the registered catalogs again", () => {
-    const engine = freshModule(MODULE_URL);
+    const engine = languageEngine();
     engine.configureI18n({ language: "zh-CN" });
     const { catalog, reads } = countingCatalog({ Open: "打开", Close: "关闭" });
     engine.registerCatalogs([catalog]);
@@ -93,7 +92,7 @@ describe("orbit-core runtime/i18n", () => {
   });
 
   it("a placeholder is filled only from the values' own properties, and a missing or undefined value leaves it in place", () => {
-    const engine = freshModule(MODULE_URL);
+    const engine = languageEngine();
     engine.configureI18n({ language: "en" });
     assert.equal(engine.t("Hello {constructor}", {}), "Hello {constructor}");
     assert.equal(engine.t("Due {date}", { date: undefined }), "Due {date}");
@@ -102,35 +101,33 @@ describe("orbit-core runtime/i18n", () => {
   });
 
   it("a template's placeholders are parsed once, however often it is filled", () => {
-    const engine = freshModule(MODULE_URL);
-    engine.configureI18n({ language: "en" });
-    const realSplit = String.prototype.split;
     let splits = 0;
-    String.prototype.split = function countedSplit(...args) {
-      splits += 1;
-      return realSplit.apply(this, args);
-    };
-    try {
-      for (let index = 0; index < 50; index++) engine.t("{count} replies on {note}", { count: index, note: "a" });
-    } finally {
-      String.prototype.split = realSplit;
-    }
+    const template = "{count} replies on {note}";
+    const measured = Object.assign(new String(template), {
+      split(...args) { splits++; return template.split(...args); },
+    });
+    const engine = languageEngine({ String: value => value === template || value === measured ? measured : String(value) });
+    engine.configureI18n({ language: "en" });
+    for (let index = 0; index < 50; index++) assert.equal(engine.t(template, { count: index, note: "a" }), index + " replies on a");
     assert.equal(splits, 1);
   });
 
   it("any Chinese tag means Chinese, an empty one means the suite default, and every other tag means English", () => {
+    const i18n = languageEngine();
     for (const [tag, expected] of [["zh", "zh-CN"], ["zh-TW", "zh-CN"], ["ZH-cn", "zh-CN"], ["", "zh-CN"], [undefined, "zh-CN"], ["en", "en"], ["en-GB", "en"], ["de", "en"], ["ja", "en"]]) {
       assert.equal(i18n.normalizeLanguage(tag), expected, String(tag));
     }
   });
 
-  it("the shared language resolver takes the member's preference first, then Obsidian's language, and reads Obsidian's only once", () => {
+  it("the shared language resolver takes the member's preference first, then Obsidian's language, and reads Obsidian's only once", t => {
+    const host = createObsidian();
+    t.after(() => host.dispose());
+    const { app } = host;
+    const i18n = languageEngine();
     const settings = { language: "en" };
     let configReads = 0;
-    const app = {
-      plugins: { plugins: { "orbit-identity": { settings } } },
-      vault: { getConfig: key => { configReads += 1; return key === "language" ? "de" : undefined; } },
-    };
+    app.plugins.plugins["orbit-identity"] = { settings };
+    app.vault.getConfig = key => { configReads++; return key === "language" ? "de" : undefined; };
     const resolve = i18n.languageResolver(app, { preferredBy: "orbit-identity" });
     assert.equal(resolve(), "en");
     settings.language = "zh-CN";
@@ -142,7 +139,8 @@ describe("orbit-core runtime/i18n", () => {
     assert.equal(resolve(), "en");
     for (let index = 0; index < 10; index++) resolve();
     assert.equal(configReads, 1);
-    const withoutPreference = i18n.languageResolver({ vault: { getConfig: () => "" } });
+    app.vault.getConfig = () => "";
+    const withoutPreference = i18n.languageResolver(app);
     assert.equal(withoutPreference(), "zh-CN");
   });
 });
