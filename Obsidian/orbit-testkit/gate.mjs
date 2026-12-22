@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import assert from "node:assert/strict";
 
+import { printsAs } from "./print.mjs";
 import { systemError } from "./system-error.mjs";
 
 const macrotask = globalThis.setImmediate;
@@ -241,7 +242,7 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
     },
   };
 
-  return {
+  const gate = {
     log,
     faults,
     perform,
@@ -267,4 +268,5 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
       schedule = next;
     },
   };
+  return printsAs(gate, () => `gate${owner && ` of ${owner}`} after ${log.length} operations`);
 }

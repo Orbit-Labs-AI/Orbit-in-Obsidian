@@ -31,7 +31,7 @@ describe("ending the program at every write", () => {
     assert.deepEqual(options, { replay: "inside writeFile state.json" });
     const again = await failureOf(everyCrash({ ...scenario, ...options }));
     assert.equal(again.cause.message, error.cause.message);
-    assert.equal(again.message, error.message);
+    assert.deepEqual(pastedOptions(again.message), options);
   });
 
   it("accepts a file that is written beside and renamed, at every point", async () => {

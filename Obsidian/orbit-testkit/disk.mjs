@@ -6,6 +6,7 @@ import nodePath from "node:path";
 
 import { createGate } from "./gate.mjs";
 import { createMemoryFiles } from "./memory-files.mjs";
+import { printsAs } from "./print.mjs";
 import { systemError } from "./system-error.mjs";
 
 export const MEMORY_BASES = Object.freeze({ darwin: "/Users/member/Vault", linux: "/home/member/Vault", win32: "C:\\Users\\member\\Vault" });
@@ -49,6 +50,8 @@ function removePart(raw, target, keep) {
   for (const name of names.slice(0, Math.ceil(names.length * (1 - keep)))) raw.rm(raw.join(target, name), { recursive: true, force: true });
 }
 
+const swapCase = name => (name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase());
+
 function memoryBackend(options) {
   const files = createMemoryFiles(options);
   const { operations, path } = files;
@@ -56,6 +59,7 @@ function memoryBackend(options) {
     kind: "memory",
     base: MEMORY_BASES[files.platform],
     platform: files.platform,
+    ignoresCase: files.ignoresCase,
     path,
     files,
     raw: { ...operations, join: path.join },
@@ -69,13 +73,26 @@ function memoryBackend(options) {
   };
 }
 
-function folderBackend({ folder }) {
-  const home = nodeFs.realpathSync.native(folder);
-  const base = nodePath.join(home, "vault");
-  nodeFs.mkdirSync(base);
+const DATED = new Set(["writeFile", "appendFile", "copyFile", "truncate", "mkdir"]);
+
+function folderBackend({ base, home, removes, now }) {
   const raw = { join: nodePath.join };
-  for (const op of DISK_OPERATIONS) if (typeof nodeFs[`${op}Sync`] === "function") raw[op] = nodeFs[`${op}Sync`];
-  raw.access = nodeFs.accessSync;
+  let ticks = 0;
+  const date = (op, args) => {
+    if (!now || !DATED.has(op)) return;
+    ticks = (ticks + 1) % 1000;
+    const seconds = (now() + ticks / 1000) / 1000;
+    nodeFs.utimesSync(TWO_PATHS.has(op) ? args[1] : args[0], seconds, seconds);
+  };
+  for (const op of DISK_OPERATIONS) {
+    const work = nodeFs[`${op}Sync`];
+    if (typeof work !== "function") continue;
+    raw[op] = (...args) => {
+      const value = work(...args);
+      date(op, args);
+      return value;
+    };
+  }
   const guard = (op, args) => {
     if (!WRITES.includes(op)) return;
     for (const target of TWO_PATHS.has(op) ? args.slice(0, 2) : op === "symlink" ? args.slice(1, 2) : args.slice(0, 1)) {
@@ -86,12 +103,18 @@ function folderBackend({ folder }) {
   return {
     kind: "folder",
     base,
+    home,
     platform: process.platform,
+    ignoresCase: nodeFs.existsSync(nodePath.join(nodePath.dirname(base), swapCase(nodePath.basename(base)))),
     path: nodePath,
     raw,
     call: (op, args) => {
       guard(op, args);
-      return nodeFs.promises[op](...args);
+      if (!now || !DATED.has(op)) return nodeFs.promises[op](...args);
+      return nodeFs.promises[op](...args).then(value => {
+        date(op, args);
+        return value;
+      });
     },
     callSync: (op, args) => {
       guard(op, args);
@@ -99,7 +122,7 @@ function folderBackend({ folder }) {
     },
     turn: false,
     typedRealpath: nodeFs.realpathSync,
-    remove: () => nodeFs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }),
+    remove: () => { if (removes) nodeFs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); },
   };
 }
 
@@ -121,9 +144,11 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
 
   const absolute = relative => (relative === "" || relative === "/" ? base : path.join(base, ...String(relative).split("/")));
   const nameOf = target => {
-    const relative = path.relative(base, path.resolve(base, String(target)));
+    const full = path.resolve(base, String(target));
+    const relative = path.relative(base, full);
     if (relative === "") return "/";
-    return relative.startsWith("..") || path.isAbsolute(relative) ? String(target) : relative.split(path.sep).join("/");
+    const fromHome = path.relative(backend.home ?? base, full);
+    return fromHome.startsWith("..") || path.isAbsolute(fromHome) ? String(target) : relative.split(path.sep).join("/");
   };
   const operationOf = (op, args) => {
     const [target, dest] = op === "symlink" ? [args[1]] : args;
@@ -280,6 +305,7 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
   const disk = {
     base,
     platform: backend.platform,
+    ignoresCase: backend.ignoresCase,
     path,
     gate,
     faults: gate.faults,
@@ -323,7 +349,7 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
       }
     },
   };
-  return disk;
+  return printsAs(disk, () => `${backend.kind} disk ${base} (${backend.platform})`);
 }
 
 function seed(disk, files) {
@@ -341,10 +367,16 @@ export function createMemoryDisk(files = {}, { platform = "darwin", ignoresCase,
 }
 
 export function createFolderDisk(t, files = {}, { clock = null, owner, names, prefix = "orbit-disk-" } = {}) {
-  const folder = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), prefix));
-  const disk = createDisk(folderBackend({ folder }), { clock, owner, names });
-  t?.after?.(() => nodeFs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 }));
+  const home = nodeFs.realpathSync.native(nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), prefix)));
+  const base = nodePath.join(home, "vault");
+  nodeFs.mkdirSync(base);
+  const disk = createDisk(folderBackend({ base, home, removes: true, now: clock?.now }), { clock, owner, names });
+  t?.after?.(() => nodeFs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
   return seed(disk, files);
+}
+
+export function openFolderDisk(folder, { home = folder, clock = null, now = clock?.now, owner, names } = {}) {
+  return createDisk(folderBackend({ base: nodeFs.realpathSync.native(folder), home: nodeFs.realpathSync.native(home), removes: false, now }), { clock, owner, names });
 }
 
 export { systemError, HANDLE_OPERATIONS };

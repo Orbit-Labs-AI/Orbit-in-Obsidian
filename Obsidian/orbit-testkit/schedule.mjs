@@ -81,6 +81,7 @@ function byPreference(options, current) {
 
 async function playOnce(scenario, choose, { seed, timers, stay = true }) {
   const clock = createClock();
+  clock.govern();
   const random = createRandom(seed);
   const schedule = createSchedule();
   const activities = new Map();
@@ -221,7 +222,7 @@ function failureOf({ error, trace, pairs, where }) {
     pairs.length ? "To keep this order as a fixed test, pass explore() this option (in each pair the first operation runs before the second):" : "This is the usual order, one activity after the other. To keep it as a fixed test, pass explore() this option:",
     replayText(pairs),
   ].join("\n");
-  const failure = new assert.AssertionError({ message, actual: error?.actual, expected: error?.expected, operator: error?.operator ?? "explore" });
+  const failure = new assert.AssertionError({ message, operator: "explore" });
   failure.cause = error;
   failure.replay = pairs;
   return failure;

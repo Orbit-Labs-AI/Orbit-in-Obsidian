@@ -2,6 +2,7 @@ import { createClock } from "./clock.mjs";
 import { createMemoryDisk } from "./disk.mjs";
 import { inActivity } from "./gate.mjs";
 import loader from "./loader.cjs";
+import { printsAs } from "./print.mjs";
 import { createRandom } from "./random.mjs";
 
 export function createProgram({ files = {}, clock = createClock(), random = createRandom(1), disk = createMemoryDisk(files, { clock }), offsetMs = 0, obsidian = {}, overrides = {}, builtins = {}, globals = {} } = {}) {
@@ -37,5 +38,5 @@ export function createProgram({ files = {}, clock = createClock(), random = crea
     },
   };
   start();
-  return program;
+  return printsAs(program, () => `program over ${disk.base}`);
 }

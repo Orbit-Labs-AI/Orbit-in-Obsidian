@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 
+import { printsAs } from "./print.mjs";
+
 export const FRAME_MS = 16;
 export const IDLE_DELAY_MS = 1;
 export const IDLE_BUDGET_MS = 50;
@@ -63,6 +65,9 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
   const thrown = [];
   const powerListeners = new Set();
   const waiters = [];
+  const goals = [];
+  let pumping = false;
+  let governed = false;
 
   const fail = error => {
     if (onError) onError(error);
@@ -179,13 +184,56 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     }
   };
 
-  const stepOnce = async limit => {
-    await settle();
-    const next = nextEntry(limit);
-    if (!next) return 0;
-    passTo(next.at);
-    return run(next.entry);
+  const standstill = goal => {
+    const waiting = clock.describe();
+    return new Error(waiting.length ? `The promise did not settle within ${goal.maxMs} ms; still planned:\n${waiting.join("\n")}` : "The promise can never settle: no timer, frame, idle callback or file operation is left to wake it");
   };
+  const finish = (goal, error = null) => {
+    goals.splice(goals.indexOf(goal), 1);
+    const broken = thrown.splice(0);
+    if (broken.length) goal.reject(broken.length === 1 ? broken[0] : new AggregateError(broken, `${broken.length} callbacks of the clock threw; the first: ${broken[0]?.message ?? broken[0]}`));
+    else if (error) goal.reject(error);
+    else goal.resolve(goal.ran);
+  };
+  const pump = async () => {
+    for (let step = 0; goals.length; step += 1) {
+      await settle();
+      const reached = goals.filter(goal => goal.reached());
+      if (reached.length) {
+        for (const goal of reached) finish(goal);
+        step = 0;
+        continue;
+      }
+      if (!goals.length) break;
+      if (step > MAX_STEPS) {
+        finish(goals.at(-1), new Error(`The clock ran more than ${MAX_STEPS} callbacks and is not done; the next one: ${clock.describe()[0]}`));
+        continue;
+      }
+      const limit = Math.min(...goals.map(goal => goal.limit));
+      const next = nextEntry(limit);
+      if (next) {
+        passTo(next.at);
+        const ran = run(next.entry);
+        for (const goal of goals) goal.ran += ran;
+        continue;
+      }
+      const strict = goals.filter(goal => goal.limit === limit && goal.passes);
+      if (strict.length) {
+        passTo(limit);
+        continue;
+      }
+      const stuck = goals.at(-1);
+      finish(stuck, stuck.failure(stuck));
+    }
+    pumping = false;
+  };
+  const drive = goal => new Promise((resolve, reject) => {
+    goals.push({ ran: 0, limit: Infinity, passes: false, failure: standstill, ...goal, resolve, reject });
+    if (pumping) return;
+    pumping = true;
+    void pump();
+  });
+  const governedOnly = name => { throw new Error(`explore() moves this clock; ${name} would take a decision out of its hands`); };
 
   const clock = {
     ...host,
@@ -196,19 +244,10 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       return entries.size;
     },
     settle,
-    async advance(ms = 0) {
+    advance(ms = 0) {
+      if (governed) return new Promise(resolve => host.setTimeout(resolve, ms));
       const target = awakeMs + ms;
-      let ran = 0;
-      for (let step = 0; ; step += 1) {
-        if (step > MAX_STEPS) throw new Error(`The clock ran more than ${MAX_STEPS} callbacks within ${ms} ms; the next one: ${clock.describe()[0]}`);
-        const count = await stepOnce(target);
-        if (!count) break;
-        ran += count;
-      }
-      passTo(target);
-      await settle();
-      raise();
-      return ran;
+      return drive({ limit: target, passes: true, reached: () => awakeMs >= target && !nextEntry(target) });
     },
     async next() {
       await settle();
@@ -228,36 +267,21 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       }
       return ran;
     },
-    async drain({ maxMs = 3_600_000, intervals = false } = {}) {
-      const limit = awakeMs + maxMs;
+    drain({ maxMs = 3_600_000, intervals = false } = {}) {
+      if (governed) governedOnly("drain()");
       const finite = () => [...entries.values()].some(entry => intervals || entry.kind !== "interval");
-      for (let step = 0; ; step += 1) {
-        await settle();
-        if (!finite()) break;
-        if (step > MAX_STEPS) throw new Error(`The clock did not run dry within ${MAX_STEPS} callbacks; the next one: ${clock.describe()[0]}`);
-        if (!(await stepOnce(limit))) throw new Error(`Work is still planned after ${maxMs} ms:\n${clock.describe().join("\n")}`);
-      }
-      raise();
+      return drive({ limit: awakeMs + maxMs, reached: () => !finite(), failure: () => new Error(`Work is still planned after ${maxMs} ms:\n${clock.describe().join("\n")}`) });
     },
     async until(promise, { maxMs = 3_600_000 } = {}) {
-      const limit = awakeMs + maxMs;
-      let outcome = null;
-      Promise.resolve(promise).then(value => { outcome = { value }; }, error => { outcome = { error }; });
-      while (!outcome) {
-        await settle();
-        if (outcome) break;
-        const next = nextEntry(limit);
-        if (!next) {
-          raise();
-          const waiting = clock.describe();
-          throw new Error(waiting.length ? `The promise did not settle within ${maxMs} ms; still planned:\n${waiting.join("\n")}` : "The promise can never settle: no timer, frame, idle callback or file operation is left to wake it");
-        }
-        passTo(next.at);
-        run(next.entry);
-      }
-      raise();
-      if (Object.hasOwn(outcome, "error")) throw outcome.error;
-      return outcome.value;
+      if (governed) return promise;
+      let settledYet = false;
+      const watched = Promise.resolve(promise);
+      watched.then(() => { settledYet = true; }, () => { settledYet = true; });
+      await drive({ limit: awakeMs + maxMs, maxMs, reached: () => settledYet });
+      return watched;
+    },
+    govern() {
+      governed = true;
     },
     advanceSync(ms = 0) {
       const target = awakeMs + ms;
@@ -431,7 +455,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       powerListeners.clear();
     },
   };
-  return clock;
+  return printsAs(clock, () => `clock at ${new RealDate(wallMs).toISOString()} with ${entries.size} planned`);
 }
 
 export async function withTimeZone(zone, work) {

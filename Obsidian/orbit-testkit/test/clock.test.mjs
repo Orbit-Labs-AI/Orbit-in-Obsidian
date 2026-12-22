@@ -103,6 +103,17 @@ describe("waiting on the clock", () => {
     await assert.rejects(clock.until(new Promise(() => {}), { maxMs: 1000 }), /did not settle within 1000 ms[\s\S]*timeout in 5000 ms: function saveLater/);
   });
 
+  it("a wait inside another wait finishes first, and the outer one does not take the pause between them for a standstill", async () => {
+    const clock = createClock();
+    const { sleep } = clock.globals();
+    const inner = async () => {
+      for (let round = 0; round < 3; round += 1) await clock.until(sleep(100));
+      await clock.advance(50);
+      return clock.now() - START_MS;
+    };
+    assert.equal(await clock.until(inner()), 350);
+  });
+
   it("until() passes on the rejection of the promise", async () => {
     const clock = createClock();
     const { sleep } = clock.globals();
