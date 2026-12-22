@@ -2,13 +2,13 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { EDITIONS } from "../../installer/editions.mjs";
+import { BUILD_FILES, EDITIONS } from "../../installer/editions.mjs";
 import { installerText, packageRelease, zipArchive } from "../../installer/package-release.mjs";
 
 const run = promisify(execFile);
@@ -59,7 +59,10 @@ async function install(args, { script = INSTALL } = {}) {
   const homeDir = path.join(root, `home-${Math.random().toString(36).slice(2)}`);
   mkdirSync(homeDir, { recursive: true });
   try {
-    const result = await run(BASH, [script, ...args], { cwd: root, env: { PATH: process.env.PATH, HOME: homeDir, TMPDIR: root }, encoding: "utf8", timeout: 40000 });
+    const shell = supported ? BASH : path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const command = supported ? [script, ...args] : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", PS1, ...args.map(arg => arg.replace(/^--/, "-"))];
+    const env = supported ? { PATH: process.env.PATH, HOME: homeDir, TMPDIR: root } : { ...process.env, APPDATA: homeDir, TEMP: root, TMP: root };
+    const result = await run(shell, command, { cwd: root, env, encoding: "utf8", timeout: 40000 });
     return { code: 0, out: result.stdout + result.stderr };
   } catch (error) {
     return { code: error.code ?? 1, out: `${error.stdout ?? ""}${error.stderr ?? ""}` };
@@ -67,10 +70,56 @@ async function install(args, { script = INSTALL } = {}) {
 }
 
 before(() => {
-  if (!supported) return;
   release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: builds(path.join(root, "builds"), LABEL, PERSONAL.plugins), edition: "personal" }).out;
 });
 after(() => rmSync(root, { recursive: true, force: true }));
+
+describe("switching editions in a standalone vault", () => {
+  for (const edition of ["team", "personal"]) {
+    const { other, refuses, plugins } = EDITIONS[edition];
+    it("installs " + edition + " after uninstalling " + other + " without losing either plugin's settings", async () => {
+      const previous = refuses[0];
+      const target = vault("switch to " + edition, { plugins: ["other", previous, "orbit-board"], files: {
+        [`plugins/${previous}/main.js`]: "old",
+        [`plugins/${previous}/data.json`]: "kept",
+        "plugins/orbit-board/main.js": "old",
+        "plugins/orbit-board/data.json": "also kept",
+      } });
+      const args = ["--vault", target, "--yes"];
+      const removed = await install([...args, "--edition", other, "--uninstall"]);
+      assert.equal(removed.code, 0, removed.out);
+      const folder = edition === "personal" ? release : packageRelease({
+        out: path.join(root, "team-release"), label: LABEL, from: builds(path.join(root, "team-builds"), LABEL, plugins), edition,
+      }).out;
+      const added = await install([...args, "--edition", edition, "--offline", folder]);
+      assert.equal(added.code, 0, added.out);
+      const config = tree(path.join(target, ".obsidian"));
+      assert.deepEqual(config.plugins[previous], { "data.json": "kept" });
+      assert.equal(config.plugins["orbit-board"]["data.json"], "also kept");
+      assert.deepEqual(JSON.parse(config["community-plugins.json"]), ["other", ...(EDITIONS[edition].defaultPlugins ?? plugins)]);
+    });
+  }
+
+  for (const marker of ["enabled", ...BUILD_FILES, "linked folder"]) {
+    it("does not remove shared plugins when the only sign of the other edition is " + marker, async () => {
+      const id = "orbit-identity";
+      const target = vault("refuse " + marker, { plugins: marker === "enabled" ? [id] : [], files: {
+        "plugins/orbit-board/main.js": "shared",
+        ...(BUILD_FILES.includes(marker) ? { [`plugins/${id}/${marker}`]: "disabled" } : {}),
+      } });
+      if (marker === "linked folder") {
+        const dir = path.join(root, "outside");
+        mkdirSync(dir);
+        symlinkSync(dir, path.join(target, ".obsidian", "plugins", id), "junction");
+      }
+      const before = tree(target);
+      const result = await install(["--edition", "personal", "--uninstall", "--yes", "--vault", target]);
+      assert.notEqual(result.code, 0, result.out);
+      assert.match(result.out, /orbit-identity/);
+      assert.deepEqual(tree(target), before);
+    });
+  }
+});
 
 describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: !supported && "bash installer" }, () => {
   it("packages an Orbit in Obsidian Personal release under its own tag, with distinct plugin archives and installers that install Orbit in Obsidian Personal by default", () => {
