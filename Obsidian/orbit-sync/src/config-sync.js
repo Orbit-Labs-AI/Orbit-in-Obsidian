@@ -621,13 +621,24 @@ class ConfigSync {
   }
   async readTeamFile(name) {
     if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
-    if (!this.git || this.stopped) throw teamFileUnavailable();
-    await this._readyRole();
-    const head = this.currentHead(), p = this.teamPath(name);
-    if (!head || !this.sync) throw teamFileUnavailable();
-    const text = await this.trustedText(p);
-    if (this.stopped || head !== this.currentHead() || head !== this.trustHeadOid) throw teamFileUnavailable();
-    return text;
+    for (let tries = 0; this.git && !this.stopped && tries < HEAD_TRIES; tries++) {
+      const head = this.currentHead();
+      if (!head) break;
+      try {
+        await this._readyRole();
+        const p = this.teamPath(name);
+        const local = this.syncError?.error === "missing" && (await this.authorship(this.teamPath("sync.json"))).untracked && !this.trustedMaintainers().length;
+        const text = local ? (await this._readBytes(p))?.toString("utf8") ?? null : await this.trustedText(p);
+        if (head !== this.currentHead() || head !== this.trustHeadOid) continue;
+        if (this.stopped || (!local && !this.sync && !this.trustedMaintainers().length)) break;
+        return text;
+      } catch (error) {
+        if (head !== this.currentHead()) continue;
+        this.warnOnce(`trust.team-file-read:${name}`, { path: this.teamPath(name), error: errTag(error) });
+        break;
+      }
+    }
+    throw teamFileUnavailable();
   }
   async trustedText(p) {
     if (!this.git) return null;
@@ -1002,6 +1013,7 @@ class ConfigSync {
       const checked = await checkBuilds(groups, manifests, {
         git: this.git, head, listings, history, next: this.buildHistory,
         read: (p, blobs) => this.buildCandidate(p, blobs),
+        currentManifests: () => this.trustManifests(ctx),
         committed: p => this.headFactsFor(p, ctx),
         verify: p => this.verifyObsidian(p, { context: ctx, checkWorktree: false }),
       });
@@ -1095,12 +1107,13 @@ class ConfigSync {
       res.held.push(this.appearancePath);
     }
     const heads = res.revert.length && this.git ? await this.heldFiles.headBlobs(res.revert) : new Map();
+    const builds = new Map((res.checkedReverts || []).flatMap(({ id, blobs }) => [...blobs.keys()].map(p => [p, id])));
     this.beforeRevert = new Map();
     for (const p of res.revert) {
       const disk = await this.worktreeDigest(p), done = this.undoAttempts.plan(p, disk?.blob || "", heads.get(p) || "");
       if (!done) { res.held.push(p); continue; }
-      const text = !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
-      this.beforeRevert.set(p, { text, done });
+      const plugin = builds.get(p), text = !plugin && !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
+      this.beforeRevert.set(p, { plugin, text, done });
     }
     res.revert = [...this.beforeRevert.keys()];
     return res;
@@ -1110,10 +1123,12 @@ class ConfigSync {
     if (!Array.isArray(paths) || !paths.length) return;
     await this.ensureState();
     for (const p of paths) {
-      const before = this.beforeRevert?.get(p);
+      const { plugin, text, done } = this.beforeRevert?.get(p) || {};
       this.beforeRevert?.delete(p);
-      before?.done();
-      if (!this.told.has(p) && await this.userChange(p, before?.text)) {
+      done?.();
+      if (plugin) {
+        this._notice(`restored-build:${plugin}`, t("Orbit Sync restored {plugin} to the build in the team manifest; to use an older build, update the manifest along with the files.", { plugin }), 8000);
+      } else if (!this.told.has(p) && await this.userChange(p, text)) {
         this._notice(p, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: p.split("/").pop() }), 8000);
       }
     }

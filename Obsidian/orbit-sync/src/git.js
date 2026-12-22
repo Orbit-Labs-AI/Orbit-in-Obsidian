@@ -179,7 +179,7 @@ async function versionInHistory(git, head, blobs) {
   return false;
 }
 
-async function catBatch(git, specs) {
+async function catBatch(git, specs, type = "blob") {
   const out = new Map();
   if (!specs.length) return out;
   const { stdout } = await catIn(git, "--batch", specs);
@@ -192,7 +192,7 @@ async function catBatch(git, specs) {
     if (!m) continue;
     const size = Number(m[2]);
     if (at + size > stdout.length) break;
-    if (m[1] === "blob") out.set(spec, Buffer.from(stdout.subarray(at, at + size)));
+    if (m[1] === type) out.set(spec, Buffer.from(stdout.subarray(at, at + size)));
     at += size + 1;
   }
   return out;

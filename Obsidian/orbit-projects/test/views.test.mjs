@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const { LIST_POLL_INTERVAL_MS } = require("../src/workspace-view.js");
 const { LIST_PAGE_ROWS } = require("../src/list-view.js");
 const { startupScheduler } = require("../../orbit-core/runtime/startup.js");
+const { teamFileUnavailable } = require("../../orbit-collab-core/team-file.js");
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 async function frames(h, count = 8) {
@@ -254,7 +255,7 @@ test("an unreadable binding hides the item and restores its draft only if the sa
   await reload();
   assert.equal(h.view.mode(), "none");
   assert.ok(!h.view.item);
-  assert.match(h.view.bannersEl.textContent, /Waiting for verification/);
+  assert.match(h.view.bannersEl.textContent, /Waiting for Orbit Sync to verify the project bindings/);
   await reload(bindings);
   assert.equal(h.view.item?.number, 3);
   assert.equal(h.view.item.composer.value, "Unfinished review");
@@ -427,6 +428,67 @@ async function openItem(h, number) {
 async function confirmShown(h) {
   return until(h, () => h.env.doc.querySelector('.orbit-ui-confirm [data-action="confirm"]'));
 }
+
+test("while Orbit Sync starts the Projects tab and settings wait rather than report invalid or missing bindings", async t => {
+  const h = await createViewEnv({ open: false });
+  t.after(() => h.close());
+  h.app.plugins.enabledPlugins.add("orbit-sync");
+  await h.plugin.loadBindings();
+  h.view.onOpen();
+  await h.settle();
+  h.plugin._settingTab.display();
+  for (const el of [h.view.contentEl, h.plugin._settingTab.containerEl]) {
+    assert.doesNotMatch(el.textContent, /projects file is invalid|No project folder is bound/);
+    assert.match(el.textContent, /Waiting for Orbit Sync/);
+  }
+  assert.equal(listRequests(h.fake).length, 0);
+  h.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => h.app._files.get("Tools/obsidian/projects.json") } };
+  h.app.workspace.trigger("orbit-sync:team-settings");
+  await h.settle();
+  assert.equal(h.plugin.project("demo")?.repo, "o/r");
+  assert.doesNotMatch(h.view.contentEl.textContent, /Waiting for Orbit Sync/);
+});
+
+test("a delayed check keeps an already verified pull request open without approving an upload", async t => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  t.after(() => h.close());
+  const api = { readTeamFile: async () => h.app._files.get("Tools/obsidian/projects.json") };
+  h.app.plugins.plugins["orbit-sync"] = { api };
+  await h.plugin.loadBindings();
+  const opened = await openItem(h, 3), verify = api.readTeamFile;
+  assert.ok(opened);
+  api.readTeamFile = async () => { throw teamFileUnavailable(); };
+  h.app.workspace.trigger("orbit-sync:team-settings");
+  await h.settle();
+  assert.equal(h.plugin.project("demo")?.repo, "o/r");
+  assert.ok(itemOf(h) === opened, "the review stays open");
+  assert.doesNotMatch(h.view.contentEl.textContent, /projects file is invalid/);
+  await assert.rejects(h.plugin.checkBinding("Projects/Demo/README.md", { ...h.plugin.project("demo"), project: "demo" }), { code: "NOT_READY" });
+  api.readTeamFile = verify;
+  h.app.workspace.trigger("orbit-sync:changed", { state: "synced" });
+  await h.settle();
+  assert.ok(!h.plugin.bindingsProblem);
+  assert.ok(itemOf(h) === opened);
+});
+
+test("a comment being written is still there after Orbit Sync could not verify the bindings for a moment", async () => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  try {
+    typeInto(h, (await openItem(h, 3)).querySelector('textarea[data-field="body"]'), "a long review");
+    await h.settle();
+    const verified = h.app._files.get("Tools/obsidian/projects.json");
+    const api = { readTeamFile: async () => { throw teamFileUnavailable(); } };
+    h.app.plugins.plugins["orbit-sync"] = { api };
+    h.app.workspace.trigger("orbit-sync:team-settings");
+    await h.settle();
+    api.readTeamFile = async () => verified;
+    h.plugin.onWindowFocus();
+    await h.settle();
+    assert.equal(itemOf(h).querySelector('textarea[data-field="body"]').value, "a long review");
+  } finally {
+    await h.close();
+  }
+});
 
 test("an equal-length review edit replaces the visible text even without an updated time", async t => {
   const pulls = [pullRequest("o/r", 3, { author: "alice" })];

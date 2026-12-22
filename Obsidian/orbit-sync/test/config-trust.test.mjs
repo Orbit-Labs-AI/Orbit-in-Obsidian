@@ -179,8 +179,63 @@ test("only maintainers share project bindings and registry declarations, even wi
     if (p === projects) s.commit(s.maint, "another pull", { [p]: "redirect" }, "bob");
     return read(p);
   };
-  await assert.rejects(maint.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.equal(await maint.readTeamFile("projects.json"), "original", "a read overtaken by one pull retries at the new commit");
   assert.equal(await maint.readTeamFile("projects.json"), "original");
+});
+
+test("an invalid or newer sync.json still lets the last verified maintainers decide the bindings and registries", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  const projects = "Tools/obsidian/projects.json", registries = "Tools/obsidian/registries.json";
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [projects]: "original", [registries]: "thirty" });
+  s.commit(s.maint, "broken description", { [SYNC]: "{" });
+  s.commit(s.maint, "unauthorized edits", { [projects]: "redirect", [registries]: "one" }, "bob");
+  for (const error of ["invalid", "newer"]) {
+    if (error === "newer") s.commit(s.maint, "newer description", { [SYNC]: JSON.stringify({ schema: 99, maintainers: ["bob"] }) });
+    await config.readSync();
+    assert.equal(config.syncError?.error, error);
+    assert.deepEqual(config.trustedMaintainers(), ["maint"]);
+    assert.equal(await config.readTeamFile("projects.json"), "original");
+    assert.equal(await config.readTeamFile("registries.json"), "thirty");
+  }
+});
+
+test("a vault with no sync.json reads its local bindings only until the team starts sharing settings", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  const projects = "Tools/obsidian/projects.json";
+  s.commit(s.maint, "local bindings", { [projects]: "standalone" });
+  s.write(s.maint, projects, "pending");
+  assert.equal(await config.readTeamFile("projects.json"), "pending");
+  assert.equal(await config.readTeamFile("registries.json"), null);
+  s.commit(s.maint, "enable sharing", { [SYNC]: syncFile(["maint"]), [projects]: "verified" });
+  s.write(s.maint, projects, "redirect");
+  assert.equal(await config.readTeamFile("projects.json"), "verified");
+});
+
+test("an unfinished team file check is not an absent file and never falls back to disk", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), "Tools/obsidian/projects.json": "verified" });
+  await config.readSync();
+  const read = config.trustedText.bind(config);
+  config.trustedText = async () => { throw new Error("Git could not verify the commit"); };
+  await assert.rejects(config.readTeamFile("projects.json"), { code: "NOT_READY" });
+  let reads = 0;
+  config.trustedText = async () => {
+    s.commit(s.maint, "another pull", { "note.md": String(++reads) });
+    return "stale";
+  };
+  await assert.rejects(config.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.ok(reads > 1 && reads <= 3);
+  config.trustedText = read;
+  assert.equal(await config.readTeamFile("projects.json"), "verified");
 });
 
 test("a damaged local plugin file is replaced from the commit the team manifest approves", async t => {
@@ -391,6 +446,17 @@ function signingScratch() {
   return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
 }
 
+test("a failure to create Git's temporary signature file is retried for the same commit", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com";
+  const signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  const verify = env => trust.verifyCommitSignature(countingGit(s.maint, env).git, sha, signers, null, null, { email });
+  await assert.rejects(verify({ ...s.env, TMPDIR: `${s.root}/missing` }));
+  assert.equal(await verify(s.env), true);
+});
+
 test("a missing SSH verifier is not an unsigned commit, even when Git returns the same exit code", async t => {
   const { s, keyOf, line, commitAs } = signingScratch();
   t.after(s.cleanup);
@@ -403,6 +469,54 @@ test("a missing SSH verifier is not an unsigned commit, even when Git returns th
   await assert.rejects(verify());
   s.git(s.maint, "config", "--unset", "gpg.ssh.program");
   assert.equal(await verify(), true);
+});
+
+test("a commit counts as unsigned unless its first signature is an SSH one, whatever other signature programs the device lacks", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com", signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  for (const format of ["openpgp", "x509"]) s.git(s.maint, "config", `gpg.${format}.program`, `${s.root}/not-on-this-device`);
+  const raw = s.git(s.maint, "cat-file", "commit", sha), end = raw.indexOf("\n\n"), ssh = raw.slice(raw.indexOf("\ngpgsig "), end), unsigned = raw.slice(0, end - ssh.length);
+  const block = name => `\ngpgsig -----BEGIN ${name}-----\n \n c3ludGhldGlj\n -----END ${name}-----`, web = block("PGP SIGNATURE");
+  const { execFileSync } = await import("node:child_process");
+  const store = (signature, message = "") => execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], { cwd: s.maint, env: s.env, input: `${unsigned}${signature}${raw.slice(end)}${message}`, encoding: "utf8" }).trim();
+  const { git } = countingGit(s.maint, s.env), verify = id => trust.verifyCommitSignature(git, id, signers, null, null, { email });
+  const field = text => Buffer.concat([Buffer.from([0, 0, 0, text.length]), Buffer.from(text)]), hash = field("sha512");
+  const blob = Buffer.from(ssh.split("\n").slice(2, -1).join("").replaceAll(" ", ""), "base64"), at = blob.indexOf(hash);
+  const quoting = Buffer.concat([blob.subarray(0, at), field("x\nerror: text of the author"), blob.subarray(at + hash.length)]).toString("base64");
+  assert.equal(await verify(store(ssh)), true, "the maintainer's SSH signature");
+  for (const [what, signature, message] of [
+    ["the PGP signature of GitHub's web pages", web],
+    ["an S/MIME signature", block("SIGNED MESSAGE")],
+    ["a signature of a format Git does not know", "\ngpgsig something else"],
+    ["a PGP signature with the SSH one behind it", web + ssh],
+    ["a PGP signature with the SSH one in the header of the other hash", web + ssh.replace("gpgsig", "gpgsig-sha256")],
+    ["an SSH signature quoted in the message", "", ssh],
+    ["an SSH signature whose text reads like an error of Git", `\ngpgsig -----BEGIN SSH SIGNATURE-----\n ${quoting}\n -----END SSH SIGNATURE-----`],
+  ]) assert.equal(await verify(store(signature, message)), false, what);
+  await assert.rejects(verify("1".repeat(40)), "a commit that Git cannot read is no answer");
+});
+
+test("a long signed history is checked in parts, so no single time limit has to cover all of it", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const { execFileSync } = await import("node:child_process");
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com", signers = { active: true, roots: [], text: await line(email, key) };
+  const raw = s.git(s.maint, "cat-file", "commit", await commitAs({ [SYNC]: syncFile(["maint"]) }, { key })), files = [];
+  for (let n = 0; n < 130; n++) { files.push(`${s.root}/history/${n}`); s.write(s.root, `history/${n}`, `${raw}${n}\n`); }
+  const shas = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin-paths"], { cwd: s.maint, env: s.env, input: files.join("\n"), encoding: "utf8" }).trim().split("\n");
+  const { git } = countingGit(s.maint, s.env), run = git.run, asked = [];
+  git.run = async (args, opts) => {
+    if (!args.includes("verify-commit")) return run(args, opts);
+    const list = args.slice(args.indexOf("verify-commit") + 1);
+    asked.push(...list);
+    if (list.length > 60) throw Object.assign(new Error("Git timed out"), { code: "TIMEOUT" });
+    return { code: 0, stdout: Buffer.alloc(0), stderr: list.map(() => `Good "git" signature for ${email} with ED25519 key SHA256:synthetic`).join("\n") };
+  };
+  const commits = shas.map(sha => ({ sha, parents: [], email, login: "maint" })), context = { signatures: new Map(), signers };
+  assert.equal((await trust.authorship(git, SYNC, ["maint"], [], commits, { context })).trusted, true);
+  assert.deepEqual(asked, shas, "each commit is checked once");
 });
 
 for (const target of ["edit rules", "signer rotation"]) {
