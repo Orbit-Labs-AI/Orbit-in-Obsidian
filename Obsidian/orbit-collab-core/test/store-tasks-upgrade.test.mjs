@@ -18,6 +18,7 @@ const storePages = require("../store-pages");
 const { moveStore } = require("../store-move");
 const { settleTimes } = require("../../orbit-core/collab/pack.js");
 const { captureAnchor } = require("../../orbit-core/collab/comment-anchor.js");
+const { openTaskStore } = require("../../orbit-core/collab/document-store.js");
 
 const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 const DAY_MS = 86400000;
@@ -81,6 +82,7 @@ function createServiceFixture(entries = {}, options = {}) {
       put(p, raw, true);
       writes.push(p);
     },
+    append: async (p, text) => { put(p, (files.get(p) || "") + text, true); writes.push(p); },
     remove: async (p) => {
       drop(p);
     },
@@ -186,6 +188,7 @@ function createServiceFixture(entries = {}, options = {}) {
     },
   };
 
+  openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin);
   plugin.journal = new core.Journal({
     adapter,
