@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2625321,
+      "main": 2622479,
       "styles": 18896
     },
     "evaluation": {
-      "ratio": 3.86,
+      "ratio": 3.25,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,29 +17,22 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 114
+      "modulesEvaluated": 111
     },
     "bootModules": [
-      "orbit-collab-core/core.js",
       "orbit-collab-core/store-layout.js",
       "orbit-core/collab/comment-anchor.js",
       "orbit-core/collab/core-constants.js",
-      "orbit-core/collab/core.js",
       "orbit-core/collab/decisions-tally.js",
-      "orbit-core/collab/document-metadata.js",
       "orbit-core/collab/journal.js",
-      "orbit-core/collab/mentions.js",
       "orbit-core/collab/pack.js",
       "orbit-core/collab/packed-ids.js",
       "orbit-core/collab/permissions.js",
-      "orbit-core/collab/properties.js",
-      "orbit-core/collab/property-order.js",
-      "orbit-core/collab/review-state.js",
+      "orbit-core/collab/review-options.js",
       "orbit-core/collab/store-layout.js",
       "orbit-core/markdown/fences.js",
       "orbit-core/markdown/frontmatter.js",
       "orbit-core/markdown/markdown.js",
-      "orbit-core/node/git-ignores.js",
       "orbit-core/runtime/i18n.js",
       "orbit-core/runtime/ids.js",
       "orbit-core/runtime/login.js",

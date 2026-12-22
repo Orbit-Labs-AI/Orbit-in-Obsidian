@@ -40,6 +40,23 @@ function observed(n, ids, from = "todo", to = "done", observedBy = "alice") {
     action: "source-observation", actor: null, taskId: "", before: side(from), after: side(to), changes: "fields" };
 }
 
+describe("a history record without a store", () => {
+  it("a compact copy can omit repeated items but cannot change the remaining observation or its observer", () => {
+    const isolated = require("./load.cjs").createSandbox({});
+    const { compactRecord, compactedFrom } = isolated.require(require.resolve("../history-record.js"));
+    const record = observed(1, ["a", "b"]);
+    record.before[0].values.title = record.after[0].values.title = "Unchanged";
+    const copy = compactRecord(record);
+    assert.equal(Object.hasOwn(copy.before[0].values, "title"), false);
+    assert.equal(record.before[0].values.title, "Unchanged");
+    assert.equal(compactedFrom(copy, record), true);
+    const subset = observed(1, ["b"]);
+    assert.equal(compactedFrom(subset, record), true);
+    assert.equal(compactedFrom({ ...subset, observedBy: "bob" }, record), false);
+    assert.equal(compactedFrom(observed(1, ["b"], "done", "todo"), record), false);
+  });
+});
+
 describe("HistoryStore", () => {
   it("compaction keeps a task being checked, reopened and checked again but drops another observer's duplicate per item", async t => {
     const records = [observed(1, ["task", "other"]), observed(2, ["task"], "done", "todo"), observed(3, ["task", "other"], "todo", "done", "bob")];
