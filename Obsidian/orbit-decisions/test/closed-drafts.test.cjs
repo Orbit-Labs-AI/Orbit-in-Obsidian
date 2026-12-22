@@ -154,6 +154,38 @@ describe("closing a vote with unsaved words in it", () => {
   });
 });
 
+describe("an update that wants to load Orbit Decisions again", () => {
+  it("waits while words in a vote, in its closed dialog or in New decision are not saved, and not for a card or an empty form", async t => {
+    const { host, modal, child } = await openVote(t), { plugin } = host, { DecisionCardChild } = host.load("orbit-decisions/src/card.js");
+    const card = new DecisionCardChild(host.doc.body.appendChild(host.doc.createElement("div")), plugin, DECISION_ID, "Notes/Plan.md");
+    card.load();
+    t.after(() => card.unload());
+    const asks = () => plugin.hasUnsavedWork();
+    assert.equal(asks(), false);
+    host.click(child.contextButton);
+    assert.equal(asks(), false);
+    FIELDS.context.write(host, child, "Two paragraphs");
+    assert.equal(asks(), true);
+    modal.close();
+    await host.settle();
+    assert.equal(asks(), true, "Undo still holds them");
+    host.click(undoOf(host));
+    await host.settle();
+    FIELDS.context.write(host, onlyModal(host).child, "");
+    onlyModal(host).close();
+    await host.settle();
+    assert.equal(asks(), false);
+    const { CreateDecisionModal } = host.load("orbit-decisions/src/modals.js"), form = new CreateDecisionModal(plugin, null, "alice");
+    form.open();
+    assert.equal(asks(), false);
+    host.type(form.titleInput, "Which one?");
+    assert.equal(asks(), true);
+    form.close();
+    host.env.tick(11000);
+    assert.equal(asks(), false, "nobody took the offer");
+  });
+});
+
 describe("closing the New decision dialog", () => {
   it("by accident offers to open it again with every field as it was left", async t => {
     const { host, modal } = await openForm(t, { taskId: "" });

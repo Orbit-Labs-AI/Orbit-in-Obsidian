@@ -484,10 +484,11 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
+  unsavedVotes() { return [...this.renderers].filter(view => view.unsavedDrafts?.()).map(view => view.id); }
+
   offerVote(target, id, drafts, reopen = null) {
-    const newer = () => [...this.renderers].some(view => view.id === id && view.unsavedDrafts());
     return this.offerDraft(target, drafts.map(draft => draft.actor), async () => {
-      if (!reopen || newer() || await reopen(drafts) === false) this.openDecision(id, { editDraft: drafts });
+      if (!reopen || this.unsavedVotes().includes(id) || await reopen(drafts) === false) this.openDecision(id, { editDraft: drafts });
     });
   }
 
@@ -523,7 +524,7 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   hasUnsavedWork() {
-    return Boolean(this.active && (this.keptReplies?.busy() || this.offers?.some(offer => offer.open) || [...this.renderers].some(view => view.unsavedDrafts()) || [...this.modals].some(modal => modal.unsaved)));
+    return Boolean(this.active && (this.keptReplies?.busy() || this.offers?.some(offer => offer.open) || this.unsavedVotes().length || [...this.modals].some(modal => modal.unsaved)));
   }
 
   openDiscussion(id, { anchor = null } = {}) {

@@ -366,7 +366,7 @@ class CreateDecisionModal extends Modal {
     this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
     this.summarize();
-    this.setBusy(this.busy);
+    if (this.busy) this.setBusy(true);
     this.titleInput.focus();
   }
 
@@ -385,8 +385,8 @@ class CreateDecisionModal extends Modal {
   get unsaved() { this.readForm(); return !this.createdId && !this.discarded && !!this.draft?.unsaved; }
 
   setBusy(busy) {
-    this.busy = !!busy;
-    for (const part of this.form?.children || []) if (!part.contains(this.openButton)) part.toggleAttribute("inert", this.busy);
+    this.busy = busy;
+    for (const part of this.form?.children || []) if (!part.contains(this.openButton)) { if (busy) part.setAttribute("inert", ""); else part.removeAttribute("inert"); }
   }
 
   leave() {

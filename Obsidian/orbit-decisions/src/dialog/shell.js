@@ -90,8 +90,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.plugin.renderers.add(this);
     this.register(() => {
       const unloadingPlugin = !this.plugin.active;
-      if (!unloadingPlugin && (this.ballotTimer || this.ballotQueued)) { this.closing = true; this.flushBallot(); }
-      else if (!unloadingPlugin && this.unsavedVote() && !this.wordingChanged) { this.closing = true; void this.saveDraft(); }
+      if (!unloadingPlugin && (this.ballotTimer || this.ballotQueued)) this.flushBallot();
+      else if (!unloadingPlugin && this.unsavedVote() && !this.wordingChanged) void this.saveDraft();
       else this.clearBallot(true);
       this.alive = false;
       this.plugin.renderers.delete(this);
@@ -793,13 +793,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (id === "other" || !ballot.written) this.otherInput?.focus();
       return;
     }
-    if (v.mode === "multiple") {
+    if (!single) {
       this.clearBallot();
       if (!needsReview) this.ballotTimer = setTimeout(() => { this.ballotTimer = null; void this.saveDraft(); }, BALLOT_PAUSE_MS);
-      this.refresh();
-      return;
     }
-    return this.saveDraft();
+    this.refresh();
+    return single ? this.saveDraft() : undefined;
   }
 
   saveDraft() {
