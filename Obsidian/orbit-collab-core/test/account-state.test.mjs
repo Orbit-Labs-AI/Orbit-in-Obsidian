@@ -1,11 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 import { createProgram } from "../../orbit-testkit/program.mjs";
 import { forAll } from "../../orbit-testkit/random.mjs";
 import { createVault } from "../../orbit-testkit/vault.mjs";
 
 const NOW = 1_800_000_000_000, DAY = 864e5, FUTURE = DAY;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOCAL = "11111111-1111-4111-8111-111111111111", THIRD = "33333333-3333-4333-8333-333333333333", PEER = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 
 const fileOf = (namespace, entries, device = PEER) => JSON.stringify({ schema: 1, login: "al", namespace, device, entries });
@@ -218,6 +220,18 @@ describe("account state that a member's devices share", () => {
       assert.deepEqual(one, other);
     },
   }));
+
+  it("a device finds the ID it once made in Obsidian's storage again, and keeps one for the session when that storage refuses", async t => {
+    const host = createObsidian(), start = () => host.sandbox().source("orbit-collab-core/account-state.js").deviceIdOf;
+    t.after(() => host.dispose());
+    const first = start()(host.app), refuse = () => { throw new Error("blocked"); }, blocked = { loadLocalStorage: refuse, saveLocalStorage: refuse };
+    assert.match(first, UUID);
+    assert.equal(host.app.loadLocalStorage("orbit-identity-device"), first);
+    assert.equal(start()(host.app), first, "the next start of Obsidian");
+    const idOf = start(), session = idOf(blocked);
+    assert.match(session, UUID);
+    assert.equal(idOf(blocked), session);
+  });
 
   it("folds a write of many keys once, not once per key", async t => {
     const state = await accounts(t).open(), fold = state.applyFold.bind(state);
