@@ -85,7 +85,8 @@ shape it has.
   rewrite. Derived files must never raise conflict to-dos. State that only one device needs stays on that device
   (Identity's index snapshot and history cache from 0.1.0, the journal cache from 0.1.0-dev.5, Orbit Cards' and Orbit
   Projects' caches, and from 0.1.0-dev.6 Orbit Sync's `.git/orbit-sync/held-merges.json`, `held-aside/`,
-  `held-conflicts/`, `access-last.json` and `access-audit.json`), never in Git.
+  `held-conflicts/`, `access-last.json` and `access-audit.json`, and from 0.1.0-dev.23 its `held-config.json`), never in
+  Git.
 - View choices belong to the device and the account, never to the team: a view's layout, grouping, sort, fields,
   density, filters and folded groups go to Obsidian's local storage under a key per account (`app.saveLocalStorage`,
   per vault; Board's `orbit-board-view:<login>`, Notify's `bulletin` in `orbit-notify-device`, the changes view's
