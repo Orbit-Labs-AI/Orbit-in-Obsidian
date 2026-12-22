@@ -205,6 +205,7 @@ describe("formal verification (b): comment anchor-tracking FSM (C1-C7, E1-E4, R1
         const splitVersion = versions[split - 1];
         const resumed = trackAnchor({
           base: { id: splitVersion.id, text: splitVersion.text },
+          certain: [{ id: "v0", text: base }, ...versions].find(version => version.id === serializedCheckpoint.last.version),
           versions: versions.slice(split),
           resume: serializedCheckpoint,
         });

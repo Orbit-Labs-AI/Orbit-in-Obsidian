@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createComponentClasses } from "../../orbit-testkit/obsidian/components.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createControlsEnvironment } from "./helpers/controls-dom.mjs";
 import { loadOrbitModule } from "./helpers/kit-dom.mjs";
 
@@ -43,7 +46,70 @@ function reviewIdentity({ timeline, get = () => ({ path: "Notes/a.md", state: "p
 }
 const reviewTimeline = (count = 2) => ({ kind: "review", lanes: ["alice"], events: Array.from({ length: count }, (_, index) => ({ type: "commit", sha: `${index}`.padStart(40, "0"), at: 1_800_000_000_000 + index * 60000, actor: "alice", subject: `Change ${index}` })) });
 
+async function watchReview(t, identity, path) {
+  const { trajectory } = setup(), clock = createClock(), { Events } = createComponentClasses(clock);
+  clock.install(t);
+  const app = printsAs(appWith(identity), describeApp);
+  app.workspace = new Events();
+  app.vault = new Events();
+  const modal = await trajectory.openTrajectory(app, path);
+  t.after(() => { modal.close(); clock.dispose(); });
+  await clock.advance();
+  return { app, modal, clock };
+}
+
 describe("review trajectory and decision history dialogs", () => {
+  it("a reply on the page's old name refreshes its review history, but other threads do not", async t => {
+    const page = "Notes/New.md", old = "Notes/Old.md", reads = [];
+    const root = (id, path) => ({ id, heads: [id], values: { documentId: id, anchor: { path } } });
+    const comments = [root("here", old), root("there", "Other.md")];
+    const identity = reviewIdentity({ timeline: async path => { reads.push(path); return reviewTimeline(reads.length); } });
+    identity.moves = { resolve: path => path === old ? page : path };
+    identity.list = kind => kind === "comment" ? [...comments] : [];
+    identity.journalRevision = () => comments.length;
+    const { app, modal, clock } = await watchReview(t, identity, page);
+    const reply = async id => {
+      comments.push({ id: id + "-reply", heads: [id + "-head"], values: { documentId: id, parentId: id } });
+      app.workspace.trigger("orbit-collab:changed");
+      await clock.advance(500);
+    };
+    await reply("there");
+    assert.deepEqual(reads, [page]);
+    await reply("here");
+    assert.deepEqual(reads, [page, page]);
+    assert.equal(modal.body.querySelectorAll(".orbit-trajectory-row").length, 2);
+  });
+
+  it("an open review follows local and synced moves without offering actions on the old path while a read is pending", async t => {
+    const first = "Notes/A.md", next = "Moved/A.md", last = "Moved/B.md", reads = [];
+    let finish;
+    const identity = reviewIdentity({
+      get: path => ({ path, title: path, state: "pending", next: ["approved"] }),
+      timeline: async path => {
+        reads.push(path);
+        if (reads.length === 2) await new Promise(resolve => { finish = resolve; });
+        return reviewTimeline();
+      },
+    });
+    const { app, modal, clock } = await watchReview(t, identity, first);
+    app.workspace.trigger("orbit-reviews:changed", first);
+    await clock.advance(500);
+    assert.deepEqual(reads, [first, first]);
+    app.vault.trigger("rename", { path: "Moved" }, "Notes");
+    assert.ok(!modal.hero.querySelector('[data-step="approved"]'));
+    await clock.advance(500);
+    assert.equal(modal.row?.path, next);
+    finish();
+    await clock.advance();
+    assert.equal(modal.row?.path, next);
+    identity.moves = { resolve: path => path === next ? last : path };
+    app.workspace.trigger("orbit-moves:changed");
+    await clock.advance(500);
+    assert.equal(modal.row?.path, last);
+    assert.deepEqual(reads, [first, first, next, last]);
+    assert.ok(modal.hero.querySelector('[data-step="approved"]'));
+  });
+
   it("the review trajectory shows an error with Retry instead of its placeholder when Orbit Identity is missing", async () => {
     const { trajectory } = setup();
     const modal = await trajectory.openTrajectory(appWith(null), "Notes/a.md");

@@ -2,7 +2,7 @@
 
 const { FileSystemAdapter, FuzzySuggestModal, Notice, TFile, TFolder, debounce, normalizePath } = require('obsidian');
 const { t: translate } = require('../runtime/i18n');
-const { ADAPTER_METHODS, AGENT, CORE_VIEW, EXPLORER_METHODS, GIT_PLUGIN, YIELD_MS, yieldToFrame } = require('./constants');
+const { ADAPTER_METHODS, AGENT, CORE_VIEW, EXPLORER_METHODS, GIT_PLUGIN, VAULT_RULES_FILE, YIELD_MS, yieldToFrame } = require('./constants');
 const { parentOf, revealHidden } = require('./hidden');
 const { errorInfo, isHiddenPath, nowMs } = require('./settings-core');
 const { isRoot } = require('./classifier');
@@ -368,6 +368,36 @@ function watchFileManagerCreation(p, guard) {
   watch('createNewFolder', () => 'folder');
 }
 
+async function processVaultRules(adapter, change, check) {
+  const path = VAULT_RULES_FILE;
+  const exists = await adapter.exists(path);
+  check(exists);
+  const base = adapter.getBasePath?.();
+  if (!base) {
+    if (!exists) await adapter.append(path, '');
+    return adapter.process(path, (text) => change(!exists && !text ? null : text));
+  }
+  const { assertPhysicalPath, atomicWriteFile } = require('../storage/vault-paths');
+  const allowHiddenRoots = [path];
+  const fs = require('node:fs');
+  const read = async () => {
+    assertPhysicalPath(base, path, { allowHiddenRoots });
+    try { return await fs.promises.readFile(adapter.getFullPath(path), 'utf8'); }
+    catch (err) { if (err.code === 'ENOENT' && fs.existsSync(base)) return null; throw err; }
+  };
+  await adapter.queue(async () => {
+    const before = await read();
+    const after = change(before);
+    if (before === after) return;
+    const current = async () => {
+      if (await read() !== before) throw new Error('The vault rules changed on disk. Reload before saving.');
+      check();
+      return true;
+    };
+    await atomicWriteFile(adapter, path, after, { allowHiddenRoots, current });
+  });
+}
+
 async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
   if (!preserveLinks && typeof app?.vault?.rename === 'function') return app.vault.rename(item, to);
   if (typeof app?.fileManager?.renameFile === 'function') return app.fileManager.renameFile(item, to);
@@ -519,7 +549,7 @@ const watchPluginEnable = (app, cb) => (
 
 module.exports = {
   wrapMethod, folderPicker, adapterSupported, installHiddenAdapter, reconcileHiddenOnAdapter, restoreHiddenOnUnload,
-  hasExplorerHooks, patchExplorerPrototype, patchCoreRevealCommand, watchFileManagerCreation, moveVaultItem,
+  hasExplorerHooks, patchExplorerPrototype, patchCoreRevealCommand, watchFileManagerCreation, moveVaultItem, processVaultRules,
   removeEmptyFolderOnDisk, watchTreeSearch, expandAllNonBlocking, iconicApi, attachIconicPlugin, paintIconicView,
   observeIconicView, nudgeGitPlugin, watchPluginEnable,
 };

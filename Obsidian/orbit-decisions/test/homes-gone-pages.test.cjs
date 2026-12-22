@@ -4,6 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createMockObsidian, loadDecisionModule } = require("./helpers/mock-env.cjs");
 const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle.js");
+const { PathMoves } = require("../../orbit-collab-core/path-moves.js");
 
 const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", BLOCK = `\`\`\`orbit-decision\n${JSON.stringify({ id: ID })}\n\`\`\`\n`;
 const REFERENCE = `Agent/collaboration/decisions/${ID}.md`;
@@ -15,7 +16,10 @@ async function world(t, { scanned = true } = {}) {
     vault: { getMarkdownFiles: () => [...files.values()].map(f => f.file), getAbstractFileByPath: p => files.get(p)?.file || null, cachedRead: async f => files.get(f.path).text, adapter: { getBasePath: () => "/vault" } },
     metadataCache: { getFileCache: () => ({ sections: [{ type: "code" }] }) }, plugins: { plugins: { "orbit-identity": { api } } },
   };
-  const lifecycle = new DocumentLifecycle({ app });
+  const commits = [];
+  let head = "";
+  const moves = new PathMoves({ app, index: null, git: { available: async () => true, head: async () => head, isAncestor: async () => true, changes: async () => commits.splice(0), blobs: async () => new Map(), dispose() {} } });
+  const lifecycle = new DocumentLifecycle({ app, moves });
   api.documentLifecycle = { version: 1, status: p => lifecycle.status(p), deletedPaths: () => lifecycle.deletedPaths() };
   class Git {
     async available() { return true; }
@@ -25,7 +29,7 @@ async function world(t, { scanned = true } = {}) {
   }
   const { DecisionHomes } = loadDecisionModule("homes.js", obsidian, { "../../orbit-core/node/git-history": { GitHistory: Git, gitBinary: async () => "git" } });
   const homes = new DecisionHomes({ app });
-  t.after(() => { homes.dispose(); lifecycle.dispose(); });
+  t.after(() => { homes.dispose(); lifecycle.dispose(); moves.dispose(); });
   if (scanned) await homes.scan();
   let n = 0;
   return {
@@ -34,8 +38,9 @@ async function world(t, { scanned = true } = {}) {
     drop(p) { const { file } = files.get(p); files.delete(p); homes.remove(file); },
     async commit(...changes) {
       for (const c of changes) if (c.path) inGit.set(c.path, BLOCK);
-      const sha = String(++n).padStart(40, "0");
-      lifecycle.ingest([{ sha, login: "bob", at: n * 1000, changes }], { full: n === 1, head: sha, moves: [] });
+      head = String(++n).padStart(40, "0");
+      commits.push({ sha: head, login: "bob", email: "", at: n * 1000, changes });
+      await moves.refresh();
       await homes.fromGit();
     },
   };

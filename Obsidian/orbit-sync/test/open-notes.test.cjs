@@ -23,13 +23,13 @@ async function scene(t, { mode = "source", early = false, queued = false, notes 
   const host = new NoteHost(s.bob), plugin = host.plugin(SyncPlugin);
   const editors = list => { const prepare = beforeSession; beforeSession = null; prepare?.(host); return plugin.editorSession(list); };
   const engine = (plugin.engine = engineFor(s, s.bob, { hooks: { editors, saveEditors: () => plugin.saveEditors(), ...(verify ? { verifyObsidian: verify } : {}) } }));
-  const run = engine.git.run;
-  engine.git.run = async (args, options) => {
-    if (args[0] !== "merge") return run(args, options);
+  if (queued) engine.git.land = work => host.vault.adapter.queue(work);
+  const land = engine.landVersions;
+  engine.landVersions = async (...pull) => {
     const prepare = beforeGit;
     beforeGit = null;
     prepare?.(host);
-    const result = await (queued ? host.vault.adapter.queue(() => run(args, options)) : run(args, options));
+    const result = await land.apply(engine, pull);
     await afterFastForward?.(host);
     if (early) await host.noticed();
     return result;

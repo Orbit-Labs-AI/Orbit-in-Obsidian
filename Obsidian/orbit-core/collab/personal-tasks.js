@@ -15,7 +15,20 @@ const RESERVED_DELIM = /(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/;
 const TEAM_OFFSET_MS = 8 * 3600000;
 const teamClock = ms => new Date(ms + TEAM_OFFSET_MS);
 const rolledTitle = p => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-const checkReserved = content => { if (RESERVED_DELIM.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters."); };
+function closeCodeFence(text, eol) {
+  if (!text.includes("```") && !text.includes("~~~")) return text;
+  const track = require("../markdown/fences").fenceTracker();
+  let open;
+  for (const line of text.split(/\r?\n/)) open = track(line)?.open;
+  if (!open || open.itemStart) return text;
+  const prefix = open.scope.map(level => level === ">" ? "> " : " ".repeat(level)).join("");
+  return text + (text.endsWith("\n") ? "" : eol) + prefix + open.marker;
+}
+function descriptionText(content, eol) {
+  const text = closeCodeFence(content.replace(/\r?\n/g, eol), eol);
+  if (RESERVED_DELIM.test(maskCodeFences(text))) throw new Error("Task content contains reserved managed delimiters.");
+  return text;
+}
 
 function rolledTaskPath(path, at) {
   const time = teamClock(Number(at)), folder = path.slice(0, path.lastIndexOf("/") + 1);
@@ -43,11 +56,10 @@ function metaEdit(block, task, meta, eol) {
 }
 
 function taskBlock(data, content = "", eol = "\n", ctx = {}) {
-  checkReserved(content);
   const meta = metaLine(data, ctx);
   return [
     metadataLine(data), `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}`, "",
-    ...(meta ? [meta] : []), "<!-- orbit-content:begin -->", content.replace(/\r?\n/g, eol),
+    ...(meta ? [meta] : []), "<!-- orbit-content:begin -->", descriptionText(content, eol),
     "<!-- orbit-content:end -->", `<!-- orbit-task:end ${data.id} -->`, "",
   ].join(eol);
 }
@@ -68,10 +80,9 @@ function updatePersonalTask(raw, id, patch, ctx = {}) {
   let block = task.text;
   const edits = [];
   if (patch.description !== undefined) {
-    checkReserved(patch.description);
     const r = contentRange(block);
     if (!r) throw new Error("Task content region is missing; preserve its manual text.");
-    edits.push({ ...r, text: patch.description.replace(/\r?\n/g, eol) + eol });
+    edits.push({ ...r, text: descriptionText(patch.description, eol) + eol });
   }
   if (patch.title !== undefined || patch.status !== undefined) {
     const box = patch.status === undefined ? task.checkbox : data.status === "done" ? "x" : " ", typed = task.shown === task.data.title ? task.shown : task.shown.replace(TASKS_PLUGIN_DATE, "");
@@ -104,16 +115,8 @@ const teamTime = at => {
   return Number.isFinite(ms) ? teamClock(ms).toISOString().slice(0, 16).replace("T", " ") : "";
 };
 function commentRows(text) {
-  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
-  let fence = null;
-  for (const row of rows) {
-    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(row);
-    if (!m) continue;
-    if (!fence) fence = m[1];
-    else if (m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
-  }
-  if (fence) rows.push(fence);
-  return rows;
+  const escaped = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1");
+  return closeCodeFence(escaped, "\n").split("\n");
 }
 function projectComments(comments, taskId, eol = "\n") {
   const items = comments.filter(r => r.values.taskId === taskId);
