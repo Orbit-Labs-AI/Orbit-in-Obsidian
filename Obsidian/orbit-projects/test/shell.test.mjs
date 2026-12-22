@@ -421,6 +421,24 @@ test("B-x-projects-product-05: Create a task writes a neutral title and a live c
   }
 });
 
+test("linked notes distinguish GitHub, Enterprise origins and unrelated services even in one folder", async () => {
+  const app = createMockApp({ files: {
+    "Docs/Public.md": "https://github.com/o/r/issues/1",
+    "Docs/Alias.md": "http://www.github.com/O/R/pull/1/files",
+    "Docs/Enterprise.md": "https://git.example.org:8443/o/r/pull/1",
+    "Docs/Other.md": "https://git.example.org/o/r/issues/1",
+    "Docs/Unrelated.md": "https://other.example.org/o/r/issues/1",
+  } });
+  const plugin = { app, settings: { apiBase: "https://api.github.com" } };
+  const links = createLinks({ plugin });
+  const project = { folder: "Docs", repo: "o/r" };
+  const paths = async item => (await links.notesFor(project, item)).map(row => row.path);
+  assert.deepEqual(await paths({ url: "https://github.com/o/r/issues/1" }), ["Docs/Alias.md", "Docs/Public.md"]);
+  plugin.settings.apiBase = "https://git.example.org:8443/api/v3";
+  assert.deepEqual(await paths({ number: 1 }), ["Docs/Enterprise.md"]);
+  assert.deepEqual(await paths({ url: "https://git.example.org:8443/o/r/pull/1" }), ["Docs/Enterprise.md"]);
+});
+
 test("linked tasks match the item's reference exactly, and linked notes come from the project folder, read again only when a note changed", async () => {
   const records = [
     { id: "a", values: { title: "Review o/r#12", status: "todo" }, source: { path: "M/a.md" } },

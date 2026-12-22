@@ -1,10 +1,16 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
-const { REPO_RE } = require("./entities");
+const { REPO_RE, itemKey } = require("./entities");
+const { GITHUB_WEB, webBase, webUrl } = require("./web-origin");
 
 const ITEM_URL_RE = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d{1,9})(?=$|[^0-9])/gi;
 const LINKED_TASKS_REUSE_MS = 60000;
+const linkKey = (origin, repo, number) => `${origin}/${itemKey(repo, number)}`;
+function itemAddress(match) {
+  const origin = match && webUrl(match[0])?.origin;
+  return origin ? { origin, repo: `${match[2]}/${match[3]}`, number: Number(match[4]) } : null;
+}
 
 const cleanPath = v => {
   const raw = String(v || "").replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
@@ -120,7 +126,11 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
       if (scanned.get(key) !== scan) return;
       if (path !== file.path || stamp !== stampOf(file)) { scanned.delete(key); return; }
       if (raw === null) continue;
-      const refs = new Set([...String(raw).matchAll(ITEM_URL_RE)].map(m => `${m[2].toLowerCase()}/${m[3].toLowerCase()}#${Number(m[4])}`));
+      const refs = new Set();
+      for (const match of String(raw).matchAll(ITEM_URL_RE)) {
+        const ref = itemAddress(match);
+        if (ref) refs.add(linkKey(ref.origin, ref.repo, ref.number));
+      }
       detach(path);
       byPath.set(path, { stamp, refs, file });
       for (const r of refs) {
@@ -134,7 +144,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
     scan.at = now();
   }
   return {
-    async notesFor(folder, repo, number) {
+    async notesFor(folder, repo, number, origin = GITHUB_WEB) {
       if (!folder || !repo || !number) return [];
       const clean = cleanPath(folder);
       const fKey = clean.toLowerCase();
@@ -150,7 +160,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
       }
       await scan.work;
       if (scanned.get(fKey) !== scan) return [];
-      const hits = inverted.get(`${String(repo).toLowerCase()}#${number}`);
+      const hits = inverted.get(linkKey(origin, repo, number));
       if (!hits?.size) return [];
       const pfx = `${fKey}/`;
       const out = [];
@@ -191,12 +201,11 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const api = !plugin.identityPending?.() ? plugin.identity?.() : null;
     return typeof api?.request === "function" ? api.request.bind(api) : null;
   };
-  const urlOf = item => {
-    const u = String(item?.url || item?.html_url || "");
-    ITEM_URL_RE.lastIndex = 0;
-    const ok = /^https:\/\//i.test(u) && ITEM_URL_RE.test(u);
-    ITEM_URL_RE.lastIndex = 0;
-    return ok ? u : "";
+  const addressOf = item => {
+    const url = String(item?.url || item?.html_url || "");
+    const match = /^https:\/\//i.test(url) && url.matchAll(ITEM_URL_RE).next().value;
+    const ref = match?.index === 0 && itemAddress(match);
+    return ref ? { ...ref, url } : null;
   };
 
   async function tasksFor(repo, number, { fresh = false } = {}) {
@@ -225,7 +234,7 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const req = idReq();
     if (key !== taskKey(ref) || !req || !plugin.canCreateTask?.()) throw new Error(t("Could not check for an existing task; no task was created."));
     if (existing.length) return { created: false, task: existing[0] };
-    const url = urlOf(item);
+    const url = addressOf(item)?.url || "";
     const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
     const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
     const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
@@ -236,10 +245,12 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
   return {
     tasksFor,
     async notesFor(project, item) {
-      const m = /\/([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d+)/i.exec(urlOf(item));
-      const repo = m ? m[1] : project?.repo;
-      const num = m ? Number(m[2]) : Number(item?.number || 0);
-      return project?.folder && repo && num ? (await index.notesFor(project.folder, repo, num)).slice(0, 50) : [];
+      const ref = addressOf(item);
+      const origin = plugin.settings?.apiBase ? webBase(plugin.settings.apiBase) : ref?.origin || GITHUB_WEB;
+      if (ref && ref.origin !== origin) return [];
+      const repo = ref?.repo || project?.repo;
+      const num = ref?.number || Number(item?.number || 0);
+      return project?.folder && repo && num ? (await index.notesFor(project.folder, repo, num, origin)).slice(0, 50) : [];
     },
     async createTask(project, item) {
       const req = idReq();

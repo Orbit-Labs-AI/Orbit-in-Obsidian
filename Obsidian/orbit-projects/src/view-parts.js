@@ -5,12 +5,11 @@ const kit = require("../../orbit-core/collab/ui-kit");
 const { createLoadState } = require("../../orbit-core/ui/load-state");
 const { httpsUrl } = require("../../orbit-core/projects/safe-gfm");
 const { FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, reviewedBy } = require("../../orbit-core/projects/entities");
-const { isGitHubCom } = require("./github");
+const { webBase } = require("../../orbit-core/projects/web-origin");
 
 const STALE_AFTER_MS = 300000;
 const MAX_ROW_LABELS = 3;
 const MAX_ROW_PEOPLE = 3;
-const GITHUB_WEB = "https://github.com";
 
 const PULL_KINDS = {
   open: ["git-pull-request", "green"], draft: ["git-pull-request-draft", "gray"],
@@ -130,7 +129,6 @@ function rowSignature(e) {
   return s;
 }
 
-const webBase = b => { try { return isGitHubCom(b) ? GITHUB_WEB : new URL(b).origin; } catch { return GITHUB_WEB; } };
 const itemUrl = (e, b) => httpsUrl(e?.url) || (e?.repo && e.number ? `${webBase(b)}/${e.repo}/${e.kind === "pull" ? "pull" : "issues"}/${e.number}` : "");
 
 function person(plugin, parent, login) {

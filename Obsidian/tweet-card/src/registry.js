@@ -7,6 +7,7 @@ const {
   renderLinkCard, renderLinkLoading, renderLinkStatus,
 } = require('./render');
 const x = require('./providers/x').provider;
+const { GITHUB_WEB, webUrl } = require('../../orbit-core/projects/web-origin');
 
 const HOUR = 3600e3;
 const MAX_WEB_BYTES = 512 * 1024;
@@ -38,8 +39,8 @@ function ghLimitFor(ctx) {
 }
 
 function ghTarget(href) {
-  const u = tryGet(() => new URL(href));
-  if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password || u.port || !/^(www\.)?github\.com$/i.test(u.hostname)) return null;
+  const u = webUrl(href);
+  if (u?.origin !== GITHUB_WEB) return null;
   const [owner, rawRepo, kind, ref, ...rest] = u.pathname.split('/').filter(Boolean);
   const repo = String(rawRepo || '').replace(/\.git$/i, '');
   if (!GH_NAME.test(owner || '') || !GH_NAME.test(repo) || GH_RESERVED.has(owner.toLowerCase())) return null;
@@ -64,7 +65,7 @@ function ghShort(_key, url) {
 
 function ghProjectsUrl(t) {
   const suffix = { repo: '', issue: `/issues/${t.number}`, pr: `/pull/${t.number}`, commit: `/commit/${t.sha}` }[t.kind];
-  return `https://github.com/${t.owner}/${t.repo}${suffix}`;
+  return `${GITHUB_WEB}/${t.owner}/${t.repo}${suffix}`;
 }
 
 function ghProjects(app) {

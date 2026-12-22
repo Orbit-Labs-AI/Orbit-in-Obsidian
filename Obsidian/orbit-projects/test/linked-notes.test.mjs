@@ -9,6 +9,14 @@ import { cardUrl, projectModules, repo } from "./helpers/project-session.mjs";
 const { createLinkIndex } = projectModules()("orbit-core/projects/smart-bind");
 const path = "Docs/A.md";
 
+test("GitHub aliases share a web origin, but Enterprise ports stay distinct", () => {
+  const { webUrl, webBase } = projectModules()("orbit-core/projects/web-origin");
+  assert.equal(webUrl("http://www.github.com/o/r")?.origin, webBase("https://api.github.com/"));
+  assert.equal(webUrl("https://git.example.org:8443/o/r")?.origin, webBase("https://git.example.org:8443/api/v3"));
+  assert.notEqual(webUrl("https://github.com:8443/o/r")?.origin, webBase("https://api.github.com"));
+  assert.equal(webUrl("https://member@github.com/o/r"), null);
+});
+
 function holdFirstRead(app) {
   const index = createLinkIndex({ app });
   const gate = createGate(), hold = gate.faults.hold("read");
