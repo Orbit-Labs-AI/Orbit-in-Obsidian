@@ -16,7 +16,12 @@ async function conditional(read, url, cached, { fresh = false, ...options } = {}
   return ans;
 }
 
-const pageOf = url => Number(new URL(url).searchParams.get("page") || 1);
+function pageOf(url) {
+  let raw;
+  try { raw = new URL(url).searchParams.get("page") ?? "1"; } catch { throw incomplete(); }
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw incomplete();
+  return Number(raw);
+}
 
 function follows(start, next, index) {
   const base = new URL(start);
@@ -73,7 +78,10 @@ async function readPages(read, start, {
         total = page.total;
       }
       next = page.links.next || "";
-      if (page.links.last) last = pageOf(page.links.last);
+      if (page.links.last) {
+        last = pageOf(page.links.last);
+        if (last < index || (next && last === index)) throw incomplete();
+      }
       if (next && (!page.size || !follows(start, next, index))) throw incomplete();
       if (!next && last > index) throw incomplete();
       for (const row of page.rows) {
