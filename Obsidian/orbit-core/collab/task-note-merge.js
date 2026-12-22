@@ -215,9 +215,13 @@ function joinNotes(baseRaw, oursRaw, theirsRaw, [ours, theirs], { path = "", mer
 }
 
 function mergeIntoNote(raw, { base = null, other, keeps }, options) {
-  const { id } = other.data, here = taskIn(raw, id), result = mergeTask(base, ...(keeps === "here" ? [here, other] : [other, here]), { ...options, away: other });
-  const text = withTask(raw, here, result), { start } = taskIn(text, id);
-  return { text, conflicts: result.conflicts.map(entry => ({ ...entry, from: entry.from + start, to: entry.to + start })) };
+  const { id } = other.data, here = taskIn(raw, id);
+  if (!here) return null;
+  const result = mergeTask(base, ...(keeps === "here" ? [here, other] : [other, here]), { ...options, away: other });
+  let text = "";
+  try { text = withTask(raw, here, result); } catch {}
+  const placed = taskIn(text, id);
+  return placed ? { text, conflicts: result.conflicts.map(entry => ({ ...entry, from: entry.from + placed.start, to: entry.to + placed.start })) } : null;
 }
 
 const aroundTasks = raw => { const note = readNote(raw); return note && frameOf(raw, note).text; };

@@ -55,13 +55,13 @@ async function allowRecordMoves(refused, stage, actionOf, { tracked, actor, engi
 
 class PagePolicies {
   constructor({ headBlobs, readBlobs }) {
-    Object.assign(this, { headBlobs, readBlobs, tracked: new Set(), admins: [], moves: null, files: new Map() });
+    Object.assign(this, { headBlobs, readBlobs, tracked: new Set(), wroteAsAdmin: () => false, moves: null, files: new Map() });
     this.records = createDocumentRecords({
-      exists: path => this.tracked.has(path), isAdmin: login => this.admins.includes(login),
+      exists: path => this.tracked.has(path), wroteAsAdmin: ({ actor, sign }) => this.wroteAsAdmin(actor, sign),
       moves: { trail: (path, seen) => this.moves?.trail?.(path, seen) || [path], leftFrom: () => null },
     });
   }
-  async follow({ tracked, admins, moves, pages }) {
+  async follow({ tracked, wroteAsAdmin, moves, pages }) {
     const paths = activeRecords(tracked);
     if (paths.length && moves?.current) {
       let current;
@@ -71,7 +71,7 @@ class PagePolicies {
     const committed = paths.length ? await this.headBlobs(paths) : new Map();
     const news = [...committed].filter(([file, blob]) => this.files.get(file) !== blob), texts = news.length ? await this.readBlobs(news.map(([, blob]) => blob), { maxBytes: RECORDS_MAX }) : new Map();
     if (news.some(([, blob]) => !texts.has(blob))) throw new Error("The committed page permissions could not be read.");
-    Object.assign(this, { tracked, admins, moves });
+    Object.assign(this, { tracked, wroteAsAdmin, moves });
     for (const file of [...this.files.keys()]) if (!committed.has(file)) { this.records.drop(file); this.files.delete(file); }
     for (const [file, blob] of news) { this.records.setText(file, texts.get(blob).toString("utf8")); this.files.set(file, blob); }
     this.records.replace();
