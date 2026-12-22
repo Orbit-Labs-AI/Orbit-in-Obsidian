@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 
 import path from "node:path";
 
+import { printsAs } from "../../orbit-testkit/print.mjs";
 import { ComposeDrafts, coreDir, documentFixture, host, loadLocal, storageApp } from "./helpers-margin.mjs";
 import { commentRecord, nextFrame, olderBuild, settle, STORED_DRAFTS, threadSandbox, threadService, toastAction } from "./helpers-threads.mjs";
 
@@ -66,7 +67,7 @@ async function noteScene({ text = NOTE, app: known = null, post = null, records 
   const composer = () => box.editors.filter(editor => !editor.destroyed).at(-1);
   const select = async (words, { at = note.text.indexOf(words), mode = "text" } = {}) => { await plugin.captureOffsets(view, note.text, at, at + words.length, null, undefined, mode); return composer(); };
   const line = place => plugin.popover.current?.content.querySelectorAll(place).filter(item => !item.hidden).map(item => item.textContent).join(" ") || "";
-  return {
+  return printsAs({
     doc, app, plugin, state, note, view, select, composer, records,
     comment: async () => { await plugin.captureDocument(view); return composer(); },
     send: async () => { const { sender } = plugin.popover.current, done = sender.send(); await settle(); return done; },
@@ -79,7 +80,7 @@ async function noteScene({ text = NOTE, app: known = null, post = null, records 
     drafts: () => [...plugin.composeDrafts.values()].map(draft => (typeof draft === "string" ? draft : draft.text)).filter(words => words.trim()),
     toast: () => doc.body.querySelector(".orbit-ui-toast"),
     stop: () => plugin.onunload(),
-  };
+  }, "note scene");
 }
 
 test("a comment is saved on its passage although the note changed elsewhere while it was written", async () => {

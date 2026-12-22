@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 
+import { printsAs } from "../../orbit-testkit/print.mjs";
 import { cm, Component, coreDir, documentFixture, host, srcDir, storageApp, tick } from "./helpers-margin.mjs";
 
 const require = createRequire(import.meta.url);
@@ -8,14 +9,14 @@ const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const { Element } = require("../../orbit-collab-core/test/comment-dom.cjs");
 
 if (!("insertBefore" in Element.prototype)) {
+  Element.prototype.insertBefore = function (child, before) {
+    if (!before) return this.appendChild(child);
+    child.remove();
+    this.children.splice(this.children.indexOf(before), 0, child);
+    child.parentNode = this;
+    return child;
+  };
   Object.defineProperties(Element.prototype, {
-    insertBefore: { value(child, before) {
-      if (!before) return this.appendChild(child);
-      child.remove();
-      this.children.splice(this.children.indexOf(before), 0, child);
-      child.parentNode = this;
-      return child;
-    } },
     firstChild: { get() { return this.children[0] || null; } },
     nextSibling: { get() { const siblings = this.parentNode?.children || []; return siblings[siblings.indexOf(this) + 1] || null; } },
   });
@@ -129,7 +130,7 @@ export function threadScene(options = {}) {
   };
   const composer = () => box.editors.filter(editor => !editor.destroyed).at(-1);
   const stored = () => { const kept = [STORED_DRAFTS, STORED_UNSENT].map(key => app.loadLocalStorage(key)).filter(Boolean); return kept.length ? kept : null; };
-  return { doc, box, app, api, state, records, create, save, device, open, composer, stored, form: view => editorIn(view, ".orbit-discussion-edit"), reply: view => editorIn(view, ".orbit-discussion-editor") };
+  return printsAs({ doc, box, app, api, state, records, create, save, device, open, composer, stored, form: view => editorIn(view, ".orbit-discussion-edit"), reply: view => editorIn(view, ".orbit-discussion-editor") }, "thread scene");
 }
 
 export function olderBuild(app, login = "alice") {
