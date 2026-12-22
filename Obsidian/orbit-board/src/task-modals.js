@@ -265,32 +265,67 @@ async function guardTaskWrite(plugin, app, id, { resolve = false, check = null, 
   return { api, current: cur };
 }
 
-function documentControls(plugin, parent, record, { compact = false } = {}) {
-  const api = plugin.provider();
-  if (!record.source || record.source.managed || typeof api?.workspace?.updateDocument !== "function") return null;
+function documentControls(plugin, parent, record, { compact = false, owner } = {}) {
+  const api = plugin.provider(), path = record.source?.path;
+  if (!path || record.source.managed || typeof api?.workspace?.updateDocument !== "function") return null;
+  const { readDocument, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
   const section = element(parent, compact ? "div" : "details", `orbit-board-document-controls${compact ? " is-compact" : ""}`);
   if (!compact) element(section, "summary", "orbit-board-help", "Source document properties");
   element(section, "p", "orbit-board-help", "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.");
+  const controls = new Map(), actor = api.getActor();
+  let hash = record.source.documentHash, shown, saving = false, refresh = false;
+  const policy = cur => {
+    const doc = readDocument(plugin.app, path);
+    return doc.state === "absent" ? { ...doc, ...docPolicyOf(cur), priority: cur.values.priority } : doc;
+  };
+  const allowed = (doc, field) => doc.state !== "loading" && canEdit(doc, actor) && (field !== "permission" || permissions.canChangePolicy(doc, actor));
+  const draw = doc => {
+    shown = doc;
+    const refused = noteAccessRefusal(plugin.app, plugin.provider(), path, { action: "edit", actor, doc });
+    for (const [field, ctrl] of controls) {
+      ctrl.value = doc[field] || (field === "priority" ? "none" : "team");
+      ctrl.disabled = !plugin.canWrite() || plugin.provider()?.getActor() !== actor || !allowed(doc, field) || Boolean(refused);
+      ctrl.title = refused?.text || (doc.state === "loading" ? t("Access rules are still loading. Wait a moment and try again.") : "");
+    }
+  };
   for (const [field, entries] of [["priority", PRIORITIES.map(id => [id, titleCase(id)])], ["permission", permEntries()]]) {
-    const ctrl = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
-    const refused = record.source?.path ? noteAccessRefusal(plugin.app, api, record.source.path, { action: "edit", actor: api.getActor(), doc: docPolicyOf(record) }) : null;
-    const locked = () => !plugin.canWrite() || !canEdit(record, api.getActor()) || Boolean(refused) || (field === "permission" && !permissions.canChangePolicy(record, api.getActor()));
-    let accepted = ctrl.value;
-    ctrl.disabled = locked();
-    if (refused) ctrl.title = refused.text;
+    const ctrl = select(property(section, fieldLabel(field)), entries, "");
+    controls.set(field, ctrl);
     ctrl.addEventListener("change", () => {
-      ctrl.disabled = true;
-      void plugin.run("Update document properties", savingControl(ctrl, accepted, async next => {
-        const live = await plugin.readyProvider(true), cur = live.get("task", record.id);
-        if (!cur || !canEdit(cur, live.getActor()) || (field === "permission" && !permissions.canChangePolicy(cur, live.getActor()))) throw new Error("Only the explicit owner can change document permissions.");
-        const target = cur.source?.path || record.source?.path;
-        if (target) await assertNoteAccess(plugin.app, live, target, { action: "edit", doc: docPolicyOf(cur) });
-        if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
-        await live.workspace.updateDocument(target, { [field]: next }, record.source.documentHash);
-        accepted = next;
-      }), ctrl).then(() => { ctrl.disabled = locked(); });
+      if (saving) return;
+      const next = ctrl.value, baseline = shown;
+      void plugin.run("Update document properties", async () => {
+        saving = true;
+        for (const input of controls.values()) input.disabled = true;
+        try {
+          const live = await plugin.readyProvider(true), cur = live.get("task", record.id);
+          if (!cur || cur.source?.path !== path || live.getActor() !== actor) throw new Error("The task changed since it was displayed. Review it and try again.");
+          const doc = policy(cur);
+          if (doc.state === "loading") throw new Error("Access rules are still loading. Wait a moment and try again.");
+          if (!allowed(doc, field)) throw new Error("You do not have permission to edit this item.");
+          await assertNoteAccess(plugin.app, live, path, { action: "edit", actor, doc });
+          if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
+          const result = await live.workspace.updateDocument(path, { [field]: next }, hash, { policyRevision: baseline.revision });
+          hash = result?.documentHash || hash;
+          shown = { ...baseline, [field]: next, revision: result?.policyRevision ?? baseline.revision };
+        } catch (error) {
+          refresh = true;
+          if (error?.code === "CONFLICT") throw new Error("The document properties changed elsewhere. Review the current values before trying again.");
+          throw error;
+        } finally {
+          saving = false;
+          draw(refresh ? policy(plugin.provider()?.get("task", record.id) || record) : shown);
+          refresh = false;
+        }
+      }, ctrl);
     });
   }
+  draw(policy(record));
+  owner?.registerEvent(plugin.app.workspace.on(DOCUMENTS_CHANGED, ({ paths } = {}) => {
+    if (paths && !paths.includes(path)) return;
+    if (saving) refresh = true;
+    else draw(policy(record));
+  }));
   return section;
 }
 
@@ -1296,7 +1331,7 @@ class TaskDetailPane {
     else if (writable && !native && !(rec.source && !rec.source.managed)) {
       qBtn(this.summary, "Add a description", () => new TaskEditorModal(this.plugin, rec).open(), { icon: "pencil", mods: ["quiet", "small", "flush"] });
     }
-    if (rec.source && !rec.source.managed) documentControls(this.plugin, this.summary, rec);
+    if (rec.source && !rec.source.managed) documentControls(this.plugin, this.summary, rec, { owner: this.sectionOwners.get("summary") });
     this.summary.hidden = !this.summary.children.length;
   }
 

@@ -334,10 +334,14 @@ const mentionsPanel = {
         icon: "file-text", iconKey: "file-text", folder: folderOf(path), count: records.length, rowKey, rowSig, renderRow,
         actions: records[0].source && !records[0].source.managed && canUpdateDoc ? [{
           icon: "sliders-horizontal", label: t("Source document properties"),
-          onClick: e => kit.popover(e.currentTarget || e.target, p => {
-            p.classList.add("orbit-board-doc-popover");
-            this.plugin.documentControls(p, records[0], { compact: true });
-          }, { width: 300 }),
+          onClick: e => {
+            const owner = new Component();
+            owner.load();
+            return kit.popover(e.currentTarget || e.target, p => {
+              p.classList.add("orbit-board-doc-popover");
+              this.plugin.documentControls(p, records[0], { compact: true, owner });
+            }, { width: 300, owner: this.plugin, onClose: () => owner.unload() });
+          },
         }] : [],
       }));
     }
