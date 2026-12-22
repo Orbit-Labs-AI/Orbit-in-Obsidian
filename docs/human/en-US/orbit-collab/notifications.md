@@ -34,8 +34,8 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | A task of yours that somebody submitted for acceptance | **Complete**. If something is missing, click the card and change the status of the task |
 | A page with the status `review` that is assigned to you | **Open document** |
 | A vote in which you have not voted, or which was changed after you did | **Cast your vote**; the to-do then moves to **Archived**, even if you do not vote. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
-| A vote that you have not started yet | **Start voting** |
-| Your vote without a deadline, when everybody has voted | **End voting** |
+| A vote that you have drafted but not started | **Start voting** |
+| A vote of yours that has no deadline, when everybody has voted | **End voting** |
 | A tie, or a vote without a result, when the decision is yours | Click the card |
 | A page that waits for your review | **Approve**, **Request changes** |
 | Your page, when a reviewer wants changes | **Mark revised**, **Open document** |
@@ -45,7 +45,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 
 - Overdue tasks stand at the top, then what came last.
 - From 3 days before its due date, a task comes back every day, unread and with a banner, until you finish or archive it.
-- If somebody else was faster, nothing is saved, and the card says so. Look at it again and decide.
+- If somebody else was faster, nothing is saved, and the card says so. Look again and decide.
 - The [Board](tasks.md) shows the same tasks, votes and reviews under **Waiting for me**. What you settle or archive in one place leaves the other.
 
 ## What is new
@@ -138,7 +138,7 @@ If somebody has missed a mention, open the page and run **Send this page's menti
 | **Mark all activity read** | Marks all cards under **Activity** as read |
 | **Send this page's mentions again** | [Reminds](#send-mentions-again) everybody whom the page in front mentions |
 | **Enable system notifications** | Asks your system to allow banners, if it has not been asked yet |
-| **Send test banner** | Shows a banner to see whether they work |
+| **Send test banner** | Shows a banner as a check |
 | **Retry failed banners** | For banners that your system refused. The inbox has the items in any case |
 | **Open team activity** | Opens [Team activity](activity.md) |
 
@@ -166,4 +166,4 @@ The gear at the top of the inbox opens them. Maintainers can set them for the wh
 | **Grouping** | | |
 | **Fold window (minutes)** | How long more from the same person about the same page raises no banner, from 5 to 240. For comments it is 5 | 30 |
 | **Git activity** | | |
-| **Checking Git activity…** | Whether Orbit has read the history of the vault, and when. Later the name is **Git activity up to date** or **Git activity unavailable**. The round arrow reads it again | |
+| **Checking Git activity…** | Whether Orbit has read the history of the vault, and when. Later it says **Git activity up to date** or **Git activity unavailable**. The round arrow reads it again | |
