@@ -29,6 +29,16 @@ test("a vault without a layout marker reads its own archives after a refresh and
   assert.ok(!d.service.files.has(source));
 });
 
+test("the next load sees receipts on disk even when Obsidian still lists the previous files", async t => {
+  const d = await startDevice(t, {});
+  d.put(path(1), JSON.stringify(archive(d, 1)));
+  await d.service.load();
+  d.put(path(2), JSON.stringify(archive(d, 2)), { indexed: false });
+  d.drop(path(1), { indexed: false });
+  await d.service.load();
+  assert.deepEqual(d.service.operations().map(o => o.id), [uuid(2)]);
+});
+
 test("an older listing finishing late cannot hide a pulled archive or roll back its receipt", async t => {
   const d = await startDevice(t, {});
   d.put(path(1), JSON.stringify({ ...archive(d, 1), state: "planned" }));

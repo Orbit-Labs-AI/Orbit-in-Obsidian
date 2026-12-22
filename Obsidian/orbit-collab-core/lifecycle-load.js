@@ -23,11 +23,9 @@ async function loadRecords(app, { key, files, records, problems, stamps, parse, 
   try {
     for (const d of await directories(ad, root)) {
       if (!current()) return null;
-      const children = app.vault.getAbstractFileByPath?.(d)?.children;
-      const entries = Array.isArray(children)
-        ? children.filter(c => !Array.isArray(c.children)).map(c => ({ path: c.path, size: c.stat?.size, mtime: c.stat?.mtime }))
-        : (await ad.list(d)).files.map(path => ({ path }));
-      for (const f of entries) {
+      for (const path of (await ad.list(d)).files) {
+        const stat = app.vault.getAbstractFileByPath?.(path)?.stat;
+        const f = { path, size: stat?.size, mtime: stat?.mtime };
         if (onTmp && f.path.endsWith(".json.tmp")) { tmp.push(f); continue; }
         if (!f.path.endsWith(".json")) continue;
         seen.add(f.path);
