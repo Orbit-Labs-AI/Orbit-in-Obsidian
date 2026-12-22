@@ -240,6 +240,10 @@ class WorkspaceService {
   get boards() { return (this._boards ||= new (require("./board-positions").BoardPositions)(this)); }
   boardLayout() { return this.boards.boardLayout(); }
   setBoardLayout(change) { return this.boards.setBoardLayout(change); }
+  get discussions() { return (this._discussions ||= new (require("./discussion-projection").DiscussionProjection)(this)); }
+  syncDiscussionProjections() { return this.discussions.syncDiscussionProjections(); }
+  syncTaskComments(taskId) { return this.discussions.syncTaskComments(taskId); }
+  projectDiscussionsAgain() { this.discussions.again(); }
   get unsettled() { return (this._unsettled ||= new (unsettledMod().UnsettledTasks)()); }
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
@@ -2076,71 +2080,6 @@ class WorkspaceService {
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
       stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse, beforeWrite },
     );
-  }
-
-  async syncDiscussionProjections() {
-    if (this.syncingDiscussions) return this.syncingDiscussions;
-    let jRev;
-    try { jRev = this.journal.revision?.(); } catch { jRev = undefined; }
-    const gate = jRev === undefined ? null : `${this.actor}\0${jRev}\0${this.recordsRevision}`;
-    if (gate !== null && gate === this.discussionGate && typeof this.discussionSignature === "string") return;
-    const textDigest = r => r.source.hash || digest(r.source.text);
-    this.syncingDiscussions = (async () => {
-      const actor = this.actor, byTask = new Map();
-      for (const r of this.journal.list("comment")) if (r.values.taskId) pushMap(byTask, r.values.taskId, [r.id, r.heads]);
-      const notes = [...this.records.values()].filter(r => r.source?.personal).map(r => [r.id, textDigest(r)]);
-      const sig = JSON.stringify([actor, [...byTask], notes]);
-      if (sig === this.discussionSignature) { this.discussionGate = gate; return; }
-      this.projectedComments ||= new Map();
-      let complete = true;
-      for (const [id, heads] of byTask) {
-        const task = this.records.get(id);
-        if (!task?.source.personal || !canEdit(task, actor, { admin: false })) continue;
-        if (this.projectedComments.get(id) === JSON.stringify([actor, heads, textDigest(task)])) continue;
-        try {
-          const after = await this.syncTaskComments(id);
-          this.projectedComments.set(id, JSON.stringify([actor, heads, after?.source?.text ? textDigest(after) : ""]));
-        } catch { complete = false; }
-      }
-      if (complete) { this.discussionSignature = sig; this.discussionGate = gate; }
-    })().finally(() => { this.syncingDiscussions = null; });
-    return this.syncingDiscussions;
-  }
-  syncTaskComments(taskId) {
-    const actor = this.actor;
-    return this.enqueue(async () => {
-      await this.readyAccess();
-      await this.indexReady();
-      for (let attempt = 0; ; attempt++) {
-        this.assertActor(actor);
-        const rec = this.get(taskId) || this.journal.get("task", taskId) || fail("Task is no longer indexed.");
-        if (!rec.source?.personal) return rec;
-        if (this.diagnostics.length) fail("Resolve workspace diagnostics before projecting comments.");
-        const file = this.fileAt(rec.source.path);
-        if (!attempt && file instanceof TFile && this.allowedSource(file.path) && digest(await this.vault.read(file)) !== rec.source.documentHash) { await this.scan(); continue; }
-        this.assertSourceEditor(rec, file, actor);
-        assertCanEdit(rec, actor);
-        this.assertEditDoc(file.path, this.documents.get(file.path), actor);
-        const changed = await this.queueEdit(file.path, async () => {
-          const raw = await this.vault.read(file), { syncComments } = personalMod();
-          if (digest(raw) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
-          if (syncComments(raw, taskId, this.journal.list("comment")) === raw) return false;
-          await processNote(this.vault, file, cur => {
-            this.assertSourceEditor(rec, file, actor);
-            if (digest(cur) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
-            const liveDoc = this.documentSnapshot(file.path, cur), members = this.members();
-            this.assertEditDoc(file.path, liveDoc, actor);
-            assertCanEdit(this.parsedRecords(file.path, cur, undefined, members).find(i => i.id === taskId), actor);
-            assertCanEdit(liveDoc, actor);
-            return this.prepareWritten(file.path, syncComments(cur, taskId, this.journal.list("comment")), members);
-          });
-          return true;
-        });
-        if (!changed) return rec;
-        await this.scan();
-        return this.get(taskId);
-      }
-    });
   }
 
   scheduleRepair() { if (!this.disposed) armTimer(this, "repairTimer", 2500, () => { void this.repairRelations().catch(() => {}); }); }

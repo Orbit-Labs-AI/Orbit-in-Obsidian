@@ -1103,7 +1103,7 @@ test("discussion projections list the comments again only after the journal or t
   const listed = f.counts.comments;
   await f.service.syncDiscussionProjections();
   assert.equal(f.counts.comments, listed);
-  f.service.discussionSignature = null;
+  f.service.projectDiscussionsAgain();
   await f.service.syncDiscussionProjections();
   assert.equal(f.counts.comments, listed + 1, "Identity's reset after a failed projection still forces a pass");
 });
