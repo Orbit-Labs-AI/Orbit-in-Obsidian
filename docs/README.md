@@ -62,6 +62,7 @@ A contract page says what must stay true between devices, plugins and versions: 
 | [Store](agent/orbit-collab/contract/store.md) | Every place where Orbit keeps something, who writes it, and when it goes |
 | [Journal](agent/orbit-collab/contract/journal.md) | How a change of a shared record is written, which changes count, how old ones are packed |
 | [People and pages](agent/orbit-collab/contract/people-and-pages.md) | Who a member is, the properties of a page, and what the team records about a page |
+| [Rights](agent/orbit-collab/contract/rights.md) | Who may do what in every plugin, and what an undo takes back |
 | [Document lifecycle](agent/orbit-collab/contract/lifecycle.md) | What renaming, archiving, deleting and restoring do to a page and to what belongs to it |
 | [Tasks and mentions](agent/orbit-collab/contract/tasks.md) | What counts as a task or a mention, and how a task page is written |
 | [Decisions and votes](agent/orbit-collab/contract/decisions.md) | Which votes count, when a vote ends, and who breaks a tie |

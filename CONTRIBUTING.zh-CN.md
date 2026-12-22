@@ -64,6 +64,7 @@ npm test
 | 成员看到的或能做的：视图、菜单、命令、设置、消息 | 对应主题的[指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#给成员)。指南里的表格列出所有命令和设置 |
 | 只有维护者做的事：团队设置、受保护的文件、插件发布、签名 | [维护者指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/zh-CN/orbit-collab/maintainers.md)，以及[团队文件](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/team-files.zh-CN.md)的契约页 |
 | 共享记录、设备之间的规则、错误代码、插件向其他插件提供的内容 | 对应主题的[契约页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#契约) |
+| 谁可以做某件事，或者撤销会收回什么 | [权限](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/rights.zh-CN.md)，以及对应主题的[契约页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#契约) |
 | Agent 发送的请求：参数、回答、拒绝的情形 | [桥接参考](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/agent-bridge-reference.md)（英文） |
 | 包、插件、启动、变更和打包怎样配合 | [架构](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/architecture.zh-CN.md) |
 | 界面组件库里的组件 | [界面组件库](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/ui-kit.zh-CN.md) |

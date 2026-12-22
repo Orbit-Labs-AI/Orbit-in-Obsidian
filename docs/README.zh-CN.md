@@ -62,6 +62,7 @@ updated: 2026-12-23
 | [协作存储](agent/orbit-collab/contract/store.zh-CN.md) | Orbit 保存内容的每一个位置，由谁写入，什么时候清除 |
 | [协作日志](agent/orbit-collab/contract/journal.zh-CN.md) | 共享记录的改动怎样写入，哪些改动有效，旧的改动怎样打包 |
 | [成员和页面](agent/orbit-collab/contract/people-and-pages.zh-CN.md) | 成员是谁，页面有哪些属性，团队为页面记录什么 |
+| [权限](agent/orbit-collab/contract/rights.zh-CN.md) | 每个插件里谁可以做什么，撤销会收回什么 |
 | [文档生命周期](agent/orbit-collab/contract/lifecycle.zh-CN.md) | 改名、归档、删除和恢复对页面和它关联的内容有什么影响 |
 | [任务和提及](agent/orbit-collab/contract/tasks.zh-CN.md) | 什么算任务或提及，任务页面怎样写 |
 | [决策与投票](agent/orbit-collab/contract/decisions.zh-CN.md) | 哪些选票有效，投票什么时候结束，平票由谁拍板 |
