@@ -230,13 +230,13 @@ async function reloadPlugin(app, id, between = null, { rollback = null, undo = n
   if (!plugins?.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
   if (!(await pluginsSettled(plugins, settleMs))) return { reloaded: false, error: "loading" };
   if (!plugins.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
-  if (busy?.()) return { reloaded: false, error: "busy" };
+  if (busy?.() || signal?.aborted) return { reloaded: false, error: "busy" };
   const before = allLeaves(app).map(leaf => {
     const parent = leaf.parent, root = leaf.getRoot?.();
     const side = root === app.workspace.rightSplit ? "right" : root === app.workspace.leftSplit ? "left" : "tab";
     return { leaf, state: leaf.getViewState(), parent, index: parent?.children?.indexOf(leaf) ?? -1, side };
   });
-  await unloadBuild(app, id, signal);
+  await unloadBuild(app, id);
   let betweenError = "", lost = [], ok = false, rolledBack = false;
   try {
     try { if (between) await between(); } catch (e) { betweenError = String(e?.message || e); }
@@ -244,7 +244,7 @@ async function reloadPlugin(app, id, between = null, { rollback = null, undo = n
     lost = resume || before.filter(x => x.state?.type && !registered(app, x.state.type) && (!attached.has(x.leaf) || x.leaf.getViewState().type !== x.state.type));
   } finally {
     try { await plugins.loadManifests?.(); } catch {}
-    ({ ok, rolledBack } = await enableBuild(app, id, { rollback, undo, signal }));
+    ({ ok, rolledBack } = await enableBuild(app, id, { rollback, undo }));
   }
   const extra = betweenError ? { betweenError } : {};
   return ok ? { reloaded: true, restored: await restoreLeaves(app, lost), rolledBack, ...extra } : { reloaded: false, error: "load", rolledBack, lost, ...extra };

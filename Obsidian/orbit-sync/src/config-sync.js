@@ -1563,7 +1563,7 @@ class ConfigSync {
     this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, late ? RELOAD_SLOW_MS : RETRY_MS);
   }
   async runReloads() {
-    if (!this.running || !this.reloads.size) return;
+    if (!this.running || !this.reloads.size || this.reloadingNow) return;
     if (!this.idle(null)) { this.scheduleReloads(); return; }
     const rank = id => (id === this.selfId ? 1000 : RELOAD_FIRST.includes(id) ? RELOAD_FIRST.indexOf(id) : 100);
     const ids = [...this.reloads.keys()].sort((a, b) => rank(a) - rank(b));
@@ -1596,6 +1596,7 @@ class ConfigSync {
         if (res.error === "gone") return;
         if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
+        if (!this.running) return;
         this._log("info", "sync.plugin-reload", {
           plugin: id, reloaded: Boolean(res.reloaded), rolledBack: Boolean(res.rolledBack),
           error: res.error || undefined, between: res.betweenError ? true : undefined,
