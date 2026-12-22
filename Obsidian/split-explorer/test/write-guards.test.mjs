@@ -73,6 +73,48 @@ test("a move checks the actual collision name and checks permission again after 
   assert.equal(d.text("Other/a 1.md"), null);
 });
 
+test("a drop of several notes moves none of them when one may not take its final name", async t => {
+  const { d, identity } = await team(t, { files: { "Work/z.md": "z", "Other/z.md": "original" } });
+  identity.state.rules = { "Other/z 1.md": { owners: ["ann"], editors: [] } };
+  await d.on(d.plugin.moveToFolder(d.items("Work/a.md", "Work/z.md"), d.item("Other")));
+  assert.deepEqual([d.text("Work/a.md"), d.text("Work/z.md")], ["a", "z"]);
+});
+
+test("rights lost while an Undo waits behind another change stop the whole Undo, not only the refused part", async t => {
+  const { d, identity } = await team(t, { files: { "Work/z.md": "z" } });
+  await d.on(d.plugin.moveToFolder(d.items("Work/a.md", "Work/z.md"), d.item("Other")));
+  const [drop] = await d.history();
+  const ready = Promise.withResolvers();
+  d.plugin.moveQueue = ready.promise;
+  const undo = d.plugin.undo(drop);
+  await d.clock.advance(50);
+  identity.state.rules = { "Work/a.md": { owners: ["ann"], editors: [] } };
+  ready.resolve();
+  await d.on(undo);
+  assert.deepEqual([d.text("Other/a.md"), d.text("Other/z.md")], ["a", "z"]);
+});
+
+test("Restore says who is in charge instead of opening a dialog for a change that would be refused", async t => {
+  const { d, identity } = await team(t);
+  await d.on(d.plugin.moveToFolder(d.items("Work/a.md"), d.item("Other")));
+  const [drop] = await d.history();
+  identity.state.rules = { "Work/": { owners: ["ann"], editors: [] } };
+  await d.on(d.plugin.restore(drop));
+  assert.ok(!d.modal);
+  assert.ok(d.lastNotice().message.includes("ann"));
+});
+
+test("an Undo that cannot save the rules leaves the files where they are", async t => {
+  const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { ".split-explorer": "/Work/Specs\n", "Work/Specs/s.md": "s" } });
+  await d.on(d.plugin.moveToFolder(d.items("Work/Specs"), d.item("Other")));
+  const [drop] = await d.history();
+  d.faults.fail("writeFile", { path: /\.split-explorer$/ });
+  await d.on(d.plugin.undo(drop));
+  await d.settle();
+  d.faults.assertUsed();
+  assert.deepEqual([d.text("Other/Specs/s.md"), d.text(".split-explorer")], ["s", "/Other/Specs\n"]);
+});
+
 test("a queued host link update rechecks the move when it finally calls the vault", async t => {
   const { d, identity } = await team(t);
   const fm = d.app.fileManager;

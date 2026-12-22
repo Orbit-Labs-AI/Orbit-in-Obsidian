@@ -43,6 +43,23 @@ test("verified maintainers even under local settings outrank the working copy, a
   assert.ok(policy.isMaintainer());
 });
 
+test("while Orbit Sync is loading or has no verified list yet, a changed sync.json makes nobody a maintainer", async t => {
+  const { d, policy } = await team(t, {
+    identity: identityWith({ actor: "bob", admins: [], enforce: true }), enabledPlugins: ["orbit-identity", "orbit-sync"],
+    files: { "Tools/obsidian/sync.json": JSON.stringify({ schema: 1, maintainers: ["bob"], plugins: {} }) },
+  });
+  const sync = syncWith({ maintainers: [], managed: false });
+  for (const loaded of [false, true]) {
+    if (loaded) d.app.plugins.plugins["orbit-sync"] = sync.plugin;
+    assert.ok(!policy.isMaintainer());
+    await d.on(d.plugin.moveToFolder(d.items("Work"), d.item("Other")));
+    assert.equal(d.text("Work/a.md"), "a");
+  }
+  sync.state.maintainers = ["maint"];
+  await d.on(d.plugin.moveToFolder(d.items("Work/a.md"), d.item("Other")));
+  assert.equal(d.text("Other/a.md"), "a");
+});
+
 test("removing Identity never reuses a maintainer's last login as a Git fallback", async t => {
   const { d, policy } = await team(t, { identity: identityWith({ actor: "maint" }) });
   await d.on(policy.refreshLogin());

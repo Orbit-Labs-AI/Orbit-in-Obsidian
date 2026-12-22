@@ -91,13 +91,23 @@ test("cut and copy cannot use native paste to cross root or protected paths; cut
 
 test("a cut from this view cannot move a different file that replaced the selected one", async t => {
   const { d } = await team(t);
-  const { paste, view } = clipboard(d);
+  const { paste, view, native } = clipboard(d);
   const selected = d.item("Work/a.md");
   view.itemsBeingCut = [{ file: selected }];
   await d.on(d.app.vault.delete(selected));
   await d.on(d.app.vault.create("Work/a.md", "replacement"));
   await paste("cut", ["Work/a.md"], "Other");
+  assert.equal(native(), 0);
   assert.deepEqual([d.text("Work/a.md"), d.text("Other/a.md")], ["replacement", null]);
+});
+
+test("a paste of several copies writes none of them when one is not allowed", async t => {
+  const { d, identity } = await team(t, { files: { "Work/z.md": "z" } });
+  identity.state.rules = { "Other/z.md": { owners: ["ann"], editors: [] } };
+  const { paste, native } = clipboard(d);
+  await paste("copy", ["Work/a.md", "Work/z.md"], "Other");
+  assert.equal(native(), 0);
+  assert.deepEqual([d.text("Other/a.md"), d.text("Other/z.md")], [null, null]);
 });
 
 test("a copy checks the available name and every descendant before writing", async t => {
