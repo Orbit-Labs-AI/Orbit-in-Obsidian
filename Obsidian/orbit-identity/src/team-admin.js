@@ -7,7 +7,7 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { refuse, fail, teamSettings, messageOf } = require("./ui");
+const { refuse, fail, pluginApi, teamSettings, messageOf } = require("./ui");
 
 const TEAM_KEY = "orbit-identity-team", TEAM_BYTES = 16384, DEVICE_BYTES = 4096, SYNC_BYTES = 262144, STORE_BUILD = [0, 0, 6];
 const ADMIN_RETRY_MS = 5000;
@@ -235,6 +235,18 @@ function verifiedAdmins(plugin) {
   return team?.managed === true || team?.maintainers?.length ? adminLogins(team.maintainers) : null;
 }
 
+function toldBySync(app, login, line) {
+  const sync = pluginApi(app, "orbit-sync");
+  if (!sync) return app.plugins?.enabledPlugins?.has?.("orbit-sync") ? null : undefined;
+  try { return sync.wroteAsMaintainer?.(login, line); } catch { return null; }
+}
+
+function wroteAsAdmin(plugin, login, line) {
+  const told = toldBySync(plugin.app, login, line);
+  if (typeof told === "boolean" || (told === null && verifiedAdmins(plugin))) return told;
+  return plugin.isAdmin(login) || (told === null ? null : false);
+}
+
 const nextAdminTurn = plugin => (plugin.adminTurn = (plugin.adminTurn || 0) + 1);
 
 function syncFileChanged(plugin) {
@@ -268,5 +280,5 @@ async function refreshAdminList(plugin) {
 module.exports = {
   parentFolders, readsLayout2, syncFileOf, isSyncFile, adminLogins,
   readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary,
-  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins, syncFileChanged,
+  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins, syncFileChanged, wroteAsAdmin,
 };

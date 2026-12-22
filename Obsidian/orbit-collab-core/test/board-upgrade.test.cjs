@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const { loadLocal, createSandbox } = require("./load.cjs");
-const { newId } = require("../core");
+const { newId } = require("../../orbit-core/runtime/ids");
 
 function matchesSelector(node, selector) {
   return selector.split(",").some(raw => {

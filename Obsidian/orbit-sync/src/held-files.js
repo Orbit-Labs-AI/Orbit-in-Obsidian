@@ -6,7 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { t } = require("../../orbit-core/runtime/i18n");
 const policy = require("./config-policy");
 const trust = require("./trust");
-const { lsTreeBlobs, versionInHistory } = require("./git");
+const { lsTreeBlobs, versionInHistory, committedHere } = require("./git");
 const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
@@ -169,10 +169,10 @@ class HeldFiles {
     const res = await this.config.verifyObsidian(p, { context, checkWorktree: false, hint }), login = res.login || "", listed = !trust.OFF_LIST.has(res.reason);
     if (trust.UNVERIFIABLE_REASONS.has(res.reason)) return { unverifiable: true, reason: "unverified", why: res.reason };
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
-    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase());
+    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), sha = res.reason === "contested" ? "" : res.sha || "";
     return {
-      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login,
-      publish: listed && Boolean(res.sha) && stranger && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
+      reason: listed ? "untrusted" : "manifest", sha, login,
+      publish: listed && Boolean(sha) && stranger && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
   async isListed(p, oid, context) {
@@ -187,7 +187,7 @@ class HeldFiles {
     if (verdict.reason === "untrusted") {
       if (verdict.sha) want = (await this.blobsIn(verdict.sha, [p])).get(p);
       if (!want && attributes) want = EMPTY_BLOB;
-      if (want === null && head && build && (atHead || !disk) && had !== head) want = had;
+      if (want === null && head && build && (atHead || !disk) && had !== head && !(atHead && await committedHere(this.git, this.config.currentHead() || "HEAD", p))) want = had;
       if (want !== null && want !== disk && changedHere && (!want || attributes)) want = null;
     } else {
       const listed = verdict.reason === "manifest";
@@ -205,13 +205,13 @@ class HeldFiles {
   tellHeld(p, entry, { login = "", sha = "", quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
-      untrusted: () => this.refusedBuild(p, entry)
+      untrusted: () => (this.refusedBuild(p, entry)
         ? t("Orbit Sync moved {path} to {folder} so Obsidian will not load the unapproved file.", { path: p, folder: `.git/${KEPT_DIR}/` })
-        : (entry.found
+        : this.config.whyRefused(p, login) || (entry.found
         ? t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" })
         : (sha
           ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path: p, login: login || "?" })
-          : t("{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.", { path: p, login: login || "?" }))),
+          : t("{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.", { path: p, login: login || "?" })))),
       manifest: () => t("The files of {plugin} differ from the build that the team's plugin list names; this device keeps the build it ran until the two agree.", { plugin: id }),
       unverified: () => (entry.found
         ? t("Orbit Sync could not check who wrote {path}; this device keeps it as it is until it can.", { path: p })
@@ -257,14 +257,15 @@ class HeldFiles {
     await this.held.drop(paths);
   }
 
-  async checkPulled(paths, before) {
+  async checkPulled(paths, before, here = new Map()) {
     await this.held.refresh();
-    const context = this.config._newCtx(), plans = [], taken = [], behind = new Set(), own = this.ownDevice();
+    const context = this.config._newCtx(), plans = [], taken = [], behind = new Set(), switched = new Set(), own = this.ownDevice();
     let heads, earlier = new Map(), again = false;
     try {
       heads = await this.headBlobs(paths);
       if (before) earlier = await this.blobsIn(before, paths).catch(() => this.blobsIn(before, paths));
     } catch (e) {
+      await this.held.defer([...here.keys()], "");
       await this.held.defer(paths, before);
       this.config.warnOnce("config.tree-unavailable", { error: tagOf(e) });
       this.problem();
@@ -287,10 +288,11 @@ class HeldFiles {
         taken.push(p);
         continue;
       }
-      const plan = await this.planFor(p, verdict, { head, ...state, ran, had: entry ? entry.disk : earlier.get(p) ?? null, context })
+      const plan = await this.planFor(p, verdict, { head, ...state, ran, had: entry ? entry.disk : here.has(p) ? here.get(p) : earlier.get(p) ?? null, context })
         .catch(() => ({ path: p, entry: { head, disk: state.disk, reason: "unverified", found: true }, write: false }));
       if (!plan) { taken.push(p); continue; }
       plans.push(plan);
+      if (id && plan.write && plan.entry.disk && !ran.includes(plan.entry.disk) && this.runs(id)) switched.add(id);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
     const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
@@ -301,7 +303,7 @@ class HeldFiles {
       else taken.push(p);
     }
     if (this.held.unsaved) await this.held.save();
-    await this.keepVersions(plans);
+    if (await this.keepVersions(plans)) for (const id of switched) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
     for (const p of taken) this.clearTold(p);
     const late = taken.filter(p => this.held.has(p) || behind.has(p));
     if (late.length) await this.takeHead(late, await this.headBlobs(late));

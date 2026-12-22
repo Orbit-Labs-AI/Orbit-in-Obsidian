@@ -8,7 +8,7 @@ added: 2026-12-23
 
 决策、投票、评论、回应、成员名片和保存的视图，都记在这份共享日志里。本页说明一次改动是什么样子，哪些改动算数，一条记录怎样删除和恢复，旧记录又怎样移入历史记录包。各个文件夹见[协作存储](store.zh-CN.md)，谁能做什么见 `rights` 页。
 
-源码：`Obsidian/orbit-core/collab/journal.js`、`Obsidian/orbit-core/collab/core-constants.js`、`Obsidian/orbit-core/collab/pack.js`、`Obsidian/orbit-core/storage/staged-files.js`、`Obsidian/orbit-collab-core/history-store.js`、`Obsidian/orbit-collab-core/history-compact.js`、`Obsidian/orbit-collab-core/workspace.js`
+源码：`Obsidian/orbit-core/collab/journal.js`、`Obsidian/orbit-core/collab/journal-pack.js`、`Obsidian/orbit-core/collab/core-constants.js`、`Obsidian/orbit-core/collab/pack.js`、`Obsidian/orbit-core/storage/staged-files.js`、`Obsidian/orbit-collab-core/history-store.js`、`Obsidian/orbit-collab-core/history-compact.js`、`Obsidian/orbit-collab-core/workspace.js`
 
 ## 记录
 

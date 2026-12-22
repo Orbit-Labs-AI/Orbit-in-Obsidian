@@ -1,7 +1,11 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { Journal, newId, loginFromEmail, validLogin, safeNotePath, parseDecisionBlock, tallyDecision, ROOT } = require("../core");
+const { Journal, loginFromEmail } = require("../../orbit-core/collab/journal");
+const { ROOT_OF, validLogin, safeNotePath } = require("../../orbit-core/collab/core-constants");
+const { parseDecisionBlock, tallyDecision } = require("../../orbit-core/collab/decisions-tally");
+const { newId } = require("../../orbit-core/runtime/ids");
+const ROOT = ROOT_OF();
 
 class MemoryAdapter {
   constructor(files = new Map()) { this.files = new Map(files); this.dirs = new Set(this.files.size ? [".orbit-collab", ROOT] : []); }

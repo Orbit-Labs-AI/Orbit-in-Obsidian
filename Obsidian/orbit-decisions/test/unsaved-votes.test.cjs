@@ -346,6 +346,132 @@ describe("typing while a save is on its way", () => {
   });
 });
 
+describe("Cancel and Escape after a save that failed", () => {
+  const LOCKED = () => new Error("EBUSY: resource busy or locked, rename");
+  const FAILURES = {
+    "while the account could not be read": async ({ host, gate }) => { host.device.as(""); await redraw(host, "orbit-identity:changed"); gate.resolve(); },
+    "after the vote had moved to another window": async ({ t, host, mounted, gate }) => {
+      const editDraft = mounted.editDraft();
+      mounted.destroy();
+      const second = host.plugin.mountDecisionDetail(host.doc.body.appendChild(host.doc.createElement("div")), DECISION_ID, { editDraft });
+      t.after(() => second.destroy());
+      gate.reject(LOCKED());
+      return second.child;
+    },
+  };
+  const LEAVES = {
+    Cancel: (host, child, name) => host.click(action(child.root, name === "context" ? "cancel-context" : "cancel-edit")),
+    Escape: (host, child, name) => {
+      (name === "context" ? child.rationaleInput.editor.input : child.titleInput).focus();
+      host.app.keymap.stack.at(-1).keys.find(entry => entry.key === "Escape").handler();
+    },
+  };
+  for (const name of ["context", "question"]) for (const [when, fail] of Object.entries(FAILURES)) for (const [way, leave] of Object.entries(LEAVES)) it(`${way} closes the ${name} ${when}`, async t => {
+    const { host, mounted, child } = await openVote(t, { embedded: true }), field = FIELDS[name], gate = host.device.holdNextWrite();
+    field.write(host, child, "First words");
+    field.save(host, child);
+    await host.settle();
+    leave(host, child, name);
+    assert.equal(field.read(child), "First words", "that save still runs");
+    const shown = await fail({ t, host, mounted, gate }) || child;
+    await host.settle(20);
+    assert.equal(field.read(shown), "First words");
+    leave(host, shown, name);
+    assert.deepEqual([field.read(shown), field.saved(host)], [null, field.before]);
+  });
+});
+
+describe("an option that the owner removes while it is ticked", () => {
+  const OPTIONS = [{ id: "a", label: "First" }, { id: "b", label: "Second" }, { id: "c", label: "Third" }], values = { options: OPTIONS, mode: "multiple" };
+  const removeSecond = host => pull(host, { options: OPTIONS.filter(option => option.id !== "b") });
+  const ticked = child => [...child.optionElements].filter(([, view]) => view.control.getAttribute("aria-checked") === "true").map(([id]) => id);
+  const tick = (host, child, ...ids) => { for (const id of ids) host.click(child.optionElements.get(id).control); };
+  const told = child => child.ballotEl.textContent.split("The vote changed, so nothing was submitted").length - 1;
+
+  for (const [what, other, save] of [["a written answer", "other", child => child.saveButton], ["another tick", "c", child => child.saveAgainButton]]) it(`leaves with its tick, and Save sends ${what} that is still there`, async t => {
+    const { host, child } = await openVote(t, { values });
+    tick(host, child, "b", other);
+    if (other === "other") host.type(child.otherInput.editor.input, "My view");
+    await removeSecond(host);
+    assert.deepEqual([ticked(child), told(child)], [[other], 1]);
+    host.click(save(child));
+    await host.settle(20);
+    assert.deepEqual([host.api.get("ballot", KEY)?.values.choices, ticked(child), told(child)], [[other], [other], 0]);
+  });
+
+  it("is told to a voter who had ticked nothing else, and the next tick is saved as usual", async t => {
+    const { host, modal, child } = await openVote(t, { values });
+    tick(host, child, "b");
+    await removeSecond(host);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 1, true, null]);
+    tick(host, child, "c");
+    child.flushBallot();
+    await host.settle(12);
+    assert.deepEqual([host.api.get("ballot", KEY).values.choices, told(child)], [["c"], 0]);
+  });
+
+  it("brings the saved ballot back when it was the only new tick, and nothing withdraws that ballot", async t => {
+    const { host, id, modal, child } = await openVote(t, { values });
+    await host.ballot(id, ["a"]);
+    await redraw(host);
+    tick(host, child, "a", "b");
+    assert.deepEqual(ticked(child), ["b"]);
+    await removeSecond(host);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [["a"], 1, true, null]);
+    modal.close();
+    await host.settle(20);
+    assert.deepEqual([host.api.get("ballot", KEY).values.choices, host.api.get("ballot", KEY).values.withdrawn], [["a"], false]);
+  });
+
+  it("leaves while a save with it still runs: that save writes nothing, the voter is told once, and what is left can be saved again", async t => {
+    for (const [mode, others, left] of [["multiple", ["c"], ["c"]], ["single", [], ["a"]]]) for (const fails of [false, true]) {
+      const { host, id, child } = await openVote(t, { values: { ...values, mode } });
+      if (mode === "single") { await host.ballot(id, ["a"]); await redraw(host); }
+      const gate = host.device.holdNextWrite(), before = host.api.get("ballot", KEY)?.heads;
+      tick(host, child, "b", ...others);
+      child.flushBallot();
+      await host.settle();
+      await removeSecond(host);
+      if (fails) gate.reject(new Error("EBUSY: resource busy or locked, rename")); else gate.resolve();
+      await host.settle(20);
+      assert.deepEqual([host.api.get("ballot", KEY)?.heads, ticked(child), told(child), child.saveAgainButton.hidden], [before, left, 1, mode === "single"]);
+      if (mode === "single") continue;
+      host.click(child.saveAgainButton);
+      await host.settle(20);
+      assert.deepEqual(host.api.get("ballot", KEY)?.values.choices, left);
+    }
+  });
+
+  it("is gone too when Undo opens the vote again after the option was removed, and the written answer beside it can be saved", async t => {
+    const { host, modal, child } = await openVote(t, { values });
+    tick(host, child, "b", "other");
+    host.type(child.otherInput.editor.input, "My view");
+    modal.close();
+    await host.settle(12);
+    await removeSecond(host);
+    host.click(host.doc.querySelector('.orbit-ui-toast [data-action="toast-action"]'));
+    await host.settle(12);
+    const again = [...host.plugin.modals].at(-1);
+    t.after(() => again.close());
+    assert.deepEqual([ticked(again.child), FIELDS.answer.read(again.child), told(again.child)], [["other"], "My view", 1]);
+    host.click(again.child.saveButton);
+    await host.settle(20);
+    assert.deepEqual([host.api.get("ballot", KEY)?.values.choices, FIELDS.answer.saved(host)], [["other"], "My view"]);
+  });
+
+  it("leaves a ballot that was saved with it as it is: it is void, nothing counts as unsaved, and closing the vote writes nothing", async t => {
+    const { host, id, modal, child } = await openVote(t, { values });
+    await host.ballot(id, ["b"]);
+    await removeSecond(host);
+    const { heads } = host.api.get("ballot", KEY);
+    assert.match(child.ballotSaved.textContent, /Your vote is void/);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 0, true, null]);
+    modal.close();
+    await host.settle(20);
+    assert.deepEqual(host.api.get("ballot", KEY).heads, heads);
+  });
+});
+
 describe("a vote that cannot be saved for a moment", () => {
   const OUTAGES = {
     "Orbit Identity is missing": host => { const slot = host.app.plugins.plugins["orbit-identity"]; slot.api = undefined; return () => { slot.api = host.api; }; },
@@ -411,6 +537,24 @@ describe("a written answer that nobody has pressed Save answer for", () => {
       host.type(child.otherInput.editor.input, "");
       await redraw(host);
       assert.deepEqual([FIELDS.answer.read(child), modal.pane.editDraft()], [null, null]);
+    }
+  });
+
+  it("can be sent again when the owner takes written answers again, also after another choice was saved in between, and is offered when the vote is closed", async t => {
+    for (const mode of ["multiple", "single"]) {
+      const { host, modal, child } = await openVote(t, { values: { mode } });
+      FIELDS.answer.write(host, child, "Three lines");
+      await pull(host, { allowOther: false });
+      host.click(child.optionElements.get("a").control);
+      if (mode === "multiple") host.click(child.saveAgainButton);
+      await host.settle(12);
+      assert.deepEqual(host.api.get("ballot", KEY).values.choices, ["a"]);
+      await pull(host, { allowOther: true });
+      assert.deepEqual([FIELDS.answer.read(child), child.saveButton.disabled, host.api.get("ballot", KEY).values.choices], ["Three lines", false, ["a"]]);
+      assert.ok(modal.pane.editDraft());
+      host.click(child.saveButton);
+      await host.settle(12);
+      assert.deepEqual([FIELDS.answer.saved(host), host.api.get("ballot", KEY).values.choices], ["Three lines", mode === "multiple" ? ["a", "other"] : ["other"]]);
     }
   });
 
