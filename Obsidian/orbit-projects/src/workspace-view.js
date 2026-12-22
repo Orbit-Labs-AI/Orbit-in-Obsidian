@@ -5,8 +5,8 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
 const { statusLine, runBusy } = require("../../orbit-core/ui/loading");
-const { frameScheduler } = require("../../orbit-core/runtime/frame");
-const { leafVisible, whenVisible, pollWhileVisible } = require("../../orbit-core/runtime/visibility");
+const { frameScheduler, windowTiming } = require("../../orbit-core/runtime/frame");
+const { leafVisible, whenVisible, pollWhileVisible, rebuildWhenMoved } = require("../../orbit-core/runtime/visibility");
 const { repoHealthWidget } = require("../../orbit-core/projects/widgets");
 const { folderNotes } = require("../../orbit-core/projects/smart-bind");
 const { parsePublished, prepare, textHash, PROPERTY } = require("./publish");
@@ -62,7 +62,28 @@ class ProjectsView extends ItemView {
     this.invalidate();
   }
 
+  getEphemeralState() {
+    const project = this.item?.project ?? this.current();
+    return { ...super.getEphemeralState?.(), orbitProjects: {
+      filter: this.search?.input.value ?? this.view.filter,
+      detail: this.detail && project ? { project: project.id, repo: project.repo, number: this.detail.number } : null,
+    } };
+  }
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitProjects;
+    if (typeof saved?.filter !== "string") return;
+    this.view.filter = saved.filter;
+    this.search?.set(saved.filter);
+    const d = saved.detail, project = this.current();
+    if (project && d?.project === project.id && d.repo === project.repo && Number.isSafeInteger(d.number) && d.number > 0) {
+      this.detail = { project: d.project, repo: d.repo, number: d.number };
+    }
+    this.invalidate();
+  }
+
   onOpen() {
+    rebuildWhenMoved(this);
     this.closed = false;
     this.build();
     this.registerEvent(this.app.workspace.on("orbit-projects:changed", d => this.onChanged(d)));
@@ -80,7 +101,7 @@ class ProjectsView extends ItemView {
     this.closed = true;
     this.resumeAge = null;
     for (const k of ["cancelDraw", "cancelVisible", "stopPolling"]) { this[k]?.(); this[k] = null; }
-    this.contentEl.ownerDocument.defaultView?.clearTimeout(this.publishedTimer);
+    this.cancelPublished?.();
     for (const off of this.listeners || []) off();
     this.listeners = [];
     this.teardown();
@@ -526,8 +547,8 @@ class ProjectsView extends ItemView {
     const hit = x => typeof x === "string" && ((x.endsWith(".md") && this.plugin.projectOf(x)?.id === p.id) || (x.endsWith(".json") && publications().isPublicationPath(x)));
     if (!hit(file?.path) && !hit(oldPath)) return;
     const win = this.contentEl.ownerDocument.defaultView;
-    win.clearTimeout(this.publishedTimer);
-    this.publishedTimer = win.setTimeout(() => { this.publishedTimer = null; this.publishedStale = true; this.invalidate(); }, PUBLISHED_RESCAN_DELAY_MS);
+    this.cancelPublished?.();
+    this.cancelPublished = windowTiming(win).later(() => { this.cancelPublished = null; this.publishedStale = true; this.invalidate(); }, PUBLISHED_RESCAN_DELAY_MS);
   }
 
   onContentClick(e) {

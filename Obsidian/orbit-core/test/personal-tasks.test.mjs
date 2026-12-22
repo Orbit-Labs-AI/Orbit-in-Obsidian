@@ -45,6 +45,20 @@ describe("member task documents", () => {
     assert.match(written[0], /^## 已取消 <!-- orbit-status-section:canceled -->$/m);
   });
 
+  it("the time of a comment and the quarter of a period page follow the team's clock, wherever the device stands", () => {
+    const comment = at => ({ id: id(9), conflicts: {}, values: { taskId: id(1), owner: "bob", text: "Can we ship?", parentId: "", deleted: false }, history: [{ id: "e", at, parents: [] }] });
+    const live = "Team/Alice (@alice)/任务与待办.md", zone = process.env.TZ, told = new Set();
+    try {
+      for (process.env.TZ of ["Asia/Shanghai", "America/New_York", "America/Los_Angeles", "UTC", "Pacific/Kiritimati"]) {
+        told.add(JSON.stringify([
+          ["2026-10-20T01:30:00.000Z", "2026-07-01T16:00:00.000Z"].map(at => /· ([-\d :]+)：/.exec(tasks.projectComments([comment(at)], id(1)))[1]),
+          ["2026-03-31T15:59:59.000Z", "2026-03-31T16:30:00.000Z", "2026-12-31T16:00:00.000Z"].map(at => tasks.rolledTaskPath(live, Date.parse(at)).split("/").at(-1)),
+        ]));
+      }
+    } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+    assert.deepEqual([...told].map(text => JSON.parse(text)), [[["2026-10-20 09:30", "2026-07-02 00:00"], ["已完成任务 2026 Q1.md", "已完成任务 2026 Q2.md", "已完成任务 2027 Q1.md"]]]);
+  });
+
   it("a region written in English by an older build still parses", () => {
     const english = tasks.emptyRegion().replace("待规划", "Backlog").replace("待处理", "To do").replace("进行中", "In progress").replace("待验收", "In review").replace("已完成", "Done").replace("已取消", "Canceled");
     const raw = tasks.appendTask(`# Tasks\n\n${english}`, task(1), "body");

@@ -55,11 +55,17 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
 
+Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If the settings file cannot be read, Identity keeps the last known list and tries again.
+
+**Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. For example, if you changed only the priority, the new list of editors stays in place.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
-Instead, **Orbit Sync** places a **commit-time access hold** on the affected path:
+With edit rules enforced, **Orbit Sync** checks the team’s saved page settings even when the properties include YAML comments or use the older JSON format. If it cannot read the properties of a page that may be restricted, it keeps your edit on this device until it can confirm you may edit.
+
+**Orbit Sync** shows these changes as held:
 
 1. Permitted edits in your vault continue syncing to teammates normally without being blocked by the held file.
 2. The status bar says how many changes are not synced for lack of permission, and the sync status lists each held note with the people in charge of it.
@@ -67,7 +73,11 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 
 ## How Orbit Sync Merges Work Without Friction
 
-**Which repository syncs?** Orbit Sync uses the vault’s own Git repository even if you opened Obsidian from a terminal set up for another one. If you cloned an empty repository, the first push creates the upstream branch. If a fetch reports a missing upstream branch, Sync checks whether this device has seen it before or the remote already has other branches or tags. In either case your changes stay here until a maintainer checks the upstream. A repository inside the vault appears under **Not synced**; sync that folder separately.
+**Which repository syncs?** Orbit Sync uses the vault’s own Git repository even if you opened Obsidian from a terminal set up for another one. A repository inside the vault appears under **Not synced**; sync that folder separately.
+
+**Starting an empty repository.** Let one member push the first note before anyone else clones the repository. If two people make independent first commits, Sync leaves the second person’s notes on their device. Clone the team repository into a new folder, then copy your edits across. Compare notes with the same name before replacing anything.
+
+**Missing upstream branch.** If the branch disappears, Sync does not recreate it with your next edit, even after a restart. Your changes stay on this device. Ask a maintainer to check the branch, then use **Sync now** once it is restored. A first push can create a branch only if the remote has no branches or tags and this device has no record of the branch.
 
 ### Three-Way Word, Frontmatter, and JSON Merging
 
@@ -96,8 +106,11 @@ When a note you currently have open receives remote updates during a background 
 - **Who may change the team settings**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit, so a member's commit of `Tools/obsidian/sync.json` never makes that member a maintainer. Once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also carry a valid SSH signature made with that maintainer's own key: each line of the file names its maintainer by GitHub login, commit e-mail address or GitHub noreply address, and a signature with another person's key does not count.
 - **Names that differ only in letter case**: Mac and Windows keep `Notes/Plan.md` and `Notes/plan.md`, or `.obsidian` and `.OBSIDIAN`, as one file. When a pulled change would add such a second spelling, **Orbit Sync** pulls nothing and stops with a message that names both paths; a maintainer removes one of them with Git, and the sync continues by itself.
 - **Pictures and other binary files**: when the repository's `.gitattributes` would change a picture, PDF or archive as if it were text, **Orbit Sync** keeps that file on your device instead of committing a damaged copy, and the sync status says so; it goes out as it is once a maintainer fixes `.gitattributes` (for example with `*.png binary`).
-- **Nothing is deleted or turned off because a check failed**: When **Orbit Sync** cannot check who changed a pulled settings or plugin file, this device keeps the version it ran before the pull, holds the file from commits and lists it in the sync status with the reason. That also holds after a restart, and it ends by itself: as soon as the check succeeds, or the team's plugin list names the update, the device takes the new version. A file the pull added stays on the device, held. Only plugins missing from the maintainers' list of enabled plugins are turned off.
+- **Nothing is deleted or turned off because a check failed**: When **Orbit Sync** cannot check who changed a pulled settings or plugin file, this device keeps the version it ran before the pull, holds the file from commits and lists it in the sync status with the reason. That also holds after a restart, and it ends by itself: as soon as the check succeeds, or the team's plugin list names the update, the device takes the new version. A new file stays on the device. If a member adds a plugin file that no maintainer has approved, Orbit Sync moves it to `.git/orbit-sync/kept/` so Obsidian cannot load it. If the move fails, contact a maintainer before restarting. Only plugins missing from the maintainers' list of enabled plugins are turned off.
 - **Safe plugin hot-reload**: When shared plugin files update on pull, **Orbit Sync** validates bundle SHA-256 hashes before reloading plugins in place, keeping your workspace current without requiring an Obsidian restart. A reload waits while you write a comment, while a popover or notice is open, or while the plugin says it has unsaved work, and an update that does not start goes back to the version that ran before, also after a restart, until the next update arrives or you update Obsidian. **Orbit Sync**'s own update waits beside the running version until it is loaded, so a faulty one cannot leave your device without sync.
+- **If a plugin does not update**: Finish any draft, including in a pop-out window, then pause for five seconds. Orbit Sync tries a reload up to three times. **Apply team settings now** retries a failed start. If a plugin stops responding, Orbit Sync names it after 30 seconds and continues with the others.
+- **Local settings**: A team update keeps local changes you just saved, such as excluded folders. After reinstalling a plugin, a maintainer's device restores missing settings from the team instead of sharing the defaults.
+- **If the vault history changes**: A device that knows the maintainers keeps its list if the new history starts with a list from someone it does not recognize. Ask a maintainer to check the history before applying updates.
 
 ### Signed maintainer commits
 
@@ -138,6 +151,7 @@ Accidental folder drags or misfired external scripts can delete dozens of files 
 Every member can keep personal scratch notes, rough drafts, and private references inside the top-level `私有/` folder right inside the same vault:
 
 - **Orbit Sync** automatically excludes `私有/` from Git staging and commits so private files stay strictly on your local machine.
+- Orbit Sync leaves `*.tmp` files in the collaboration store on this device, even if you stage them in Git. If a save fails, the temporary copy stays out of the team’s history. This rule does not apply to your own files outside the store.
 - **Orbit Identity**, **Orbit Notify**, and the agent bridge refuse automated reads, searches, and link indexing inside `私有/`, ensuring personal notes never leak into shared summaries or team statistics.
 
 ## Everyday Controls and Pause Workflows
@@ -153,5 +167,5 @@ Most days you never need to touch **Orbit Sync**. The status bar item shows the 
 - **Busy moments check more often**: While a teammate has just pushed or someone is editing, a device in use checks for the team's changes every 5 seconds.
 - **What a teammate waits**: Measured in the isolated test environment, three trials each: while your teammate uses Obsidian, your comment shows on their device after about 3.5 seconds (5.1 at worst) and your task on their Board after about 4.7 seconds (6.9 at worst). While their window is untouched or in the background, their device checks once a minute, so a change takes 20 to 40 seconds at the median and up to a minute; 5 seconds after a check that brought in a change it checks again, so several changes in a row do not wait a minute each. Real times add the round trips to GitHub.
 - **Offline and sleep**: Offline, sync retries at least once a minute, and an edit made offline tries again after 15 seconds. When the network comes back or the computer wakes from sleep, **Orbit Sync** syncs at once, and a Git command's time limit counts only the time the computer was awake.
-- **The team layout**: The team's sidebars are in place when Obsidian opens. On a new device they apply at its second start, or at once with **Apply now** in the sync status; the middle pane of **Orbit Split View** appears as soon as the team's settings arrive. A maintainer collapsing or resizing a sidebar or switching tabs does not change the team layout, and every member keeps their own sidebar widths and collapse state.
+- **The team layout**: The team's sidebars are in place when Obsidian opens. On a new device they apply at its second start, or at once with **Apply now** in the sync status; the middle pane of **Orbit Split View** appears as soon as the team's settings arrive. A maintainer collapsing or resizing a sidebar or switching tabs does not change the team layout, and every member keeps their own sidebar widths and collapse state. If you maintain the team layout and quit right after rearranging the sidebars, the new order survives a restart unless the team layout has changed in the meantime.
 - **Asking GitHub first**: The maintainers can turn on the team setting **Ask GitHub before each check** (off by default). With **Orbit Projects** connected to GitHub, **Orbit Sync** then asks GitHub every 2 seconds while you work and every 15 seconds otherwise whether the branch moved, and fetches as soon as it did; the regular checks go on.

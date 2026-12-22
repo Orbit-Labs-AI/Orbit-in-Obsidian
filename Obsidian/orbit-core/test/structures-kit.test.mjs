@@ -34,6 +34,11 @@ afterEach(() => {
   delete globalThis[KIT_KEY];
 });
 
+it("the structures module exposes only the dialog sizes and the four builders the plugins use", () => {
+  const { structures } = setup();
+  assert.deepEqual(Object.keys(structures).sort(), ["DIALOG_SIZES", "dialog", "disclosure", "meta", "props"]);
+});
+
 describe("dialog body that loads", () => {
   it("a dialog body that loads shows a skeleton from its first frame, then the content, and nothing is left loading after close", async () => {
     const environment = setup();
@@ -67,54 +72,5 @@ describe("dialog body that loads", () => {
     assert.equal(attempts, 2);
     assert.equal(dialog.body.querySelector(".orbit-ui-load-content").textContent, "ok");
     dialog.close();
-  });
-});
-
-describe("sections and re-renders for status panels", () => {
-  it("a section outside a dialog is the dialog's section: a titled block", () => {
-    const environment = setup();
-    const host = environment.element("div");
-    const box = environment.structures.section(host, "Changes waiting");
-    assert.equal(box.parentNode, host);
-    assert.ok(box.classList.contains("orbit-ui-modal-section"));
-    assert.equal(box.querySelector(".orbit-ui-modal-section-title").textContent, "Changes waiting");
-  });
-
-  it("a re-render keeps the focus on the control that has the same hook, and the caret in a field", () => {
-    const environment = setup();
-    const { doc, structures } = environment;
-    const panel = environment.element("div");
-    const draw = () => {
-      panel.replaceChildren();
-      const sync = environment.element("button", { parent: panel, text: "Sync now", attributes: { "data-action": "sync" } });
-      const note = environment.element("input", { parent: panel, attributes: { "data-field": "note" } });
-      note.setSelectionRange = (start, end) => { note.selection = [start, end]; };
-      return { sync, note };
-    };
-    const first = draw();
-    first.sync.focus();
-    const second = structures.keepFocus(panel, draw);
-    assert.equal(doc.activeElement, second.sync);
-    second.note.focus();
-    second.note.selectionStart = 2; second.note.selectionEnd = 4; second.note.selectionDirection = "forward";
-    const third = structures.keepFocus(panel, draw);
-    assert.equal(doc.activeElement, third.note);
-    assert.deepEqual(third.note.selection, [2, 4]);
-  });
-
-  it("a re-render leaves the focus alone when it was outside the container or its node survived", () => {
-    const environment = setup();
-    const { doc, structures } = environment;
-    const panel = environment.element("div");
-    const outside = environment.element("button", { text: "Elsewhere" });
-    const kept = environment.element("button", { parent: panel, text: "Kept", attributes: { "data-action": "kept" } });
-    outside.focus();
-    structures.keepFocus(panel, () => environment.element("span", { parent: panel }));
-    assert.equal(doc.activeElement, outside);
-    kept.focus();
-    let moves = environment.counts.focusMoves;
-    structures.keepFocus(panel, () => environment.element("span", { parent: panel }));
-    assert.equal(doc.activeElement, kept);
-    assert.equal(environment.counts.focusMoves, moves);
   });
 });

@@ -135,16 +135,24 @@ function patchRender(plugin) {
     const width = raw ? Math.max(200, Math.round(raw - (plugin.settings.theme ? 30 : 0))) : 0;
     const sized = plugin.settings.fit && WIDTH_DRIVEN.has(type);
     const src = sized && width ? withSize(text, type, width) : text;
-    if (sized && width) plugin.widths.set(id, width);
-    const key = typeof id === 'string' && id.length >= 8 && !isCheck && !/^\s*click\s/m.test(src) ? `${sized ? width : ''}\0${src}` : null;
+    const doc = el?.ownerDocument || document;
+    const heatmap = (!type || type === 'heatmap') && C.heatmapSource(text);
+    const palette = heatmap ? C.hashKey(plugin.paletteFor(doc).key) : '';
+    const key = typeof id === 'string' && id.length >= 8 && !isCheck && !/^\s*click\s/m.test(src) ? `${sized ? width : ''}\0${palette}\0${src}` : null;
     const hit = key && plugin.svgLru.get(key);
+    if (heatmap) plugin.heatmapTargets.set(id, { doc, width: sized && width, title: heatmap.title });
+    plugin.sources.delete(id);
+    let drawn = Boolean(hit);
     try {
       if (hit) return { svg: hit.svg.split(C.ID_TOKEN).join(id), diagramType: hit.diagramType, bindFunctions: () => {} };
-      if (document.fonts?.status === 'loading') await document.fonts.ready;
+      if (doc.fonts?.status === 'loading') await doc.fonts.ready;
+      if (isCheck) plugin.lifetime.signal.throwIfAborted();
       const t0 = performance.now();
       const result = await orig.call(this, id, src, el);
+      if (plugin.unloaded || sig !== plugin.signature) return result;
+      drawn = typeof result?.svg === 'string' && Boolean(result.svg);
       C.perf(plugin, 'render', t0, { engine: 'mermaid', type, cached: false });
-      if (key && typeof result?.svg === 'string' && result.svg.includes(id) && sig === plugin.signature && document.fonts?.status !== 'loading') {
+      if (key && drawn && result.svg.includes(id) && doc.fonts?.status !== 'loading') {
         plugin.svgLru.put(key, { svg: result.svg.split(id).join(C.ID_TOKEN), diagramType: result.diagramType }, result.svg.length);
       }
       const host = el && !isCheck && !el.classList?.contains('orbit-diagrams-temp')
@@ -152,11 +160,11 @@ function patchRender(plugin) {
       if (host) plugin.queue(host);
       return result;
     } catch (err) {
-      if (!isCheck) C.warn(plugin, 'render-error', { engine: 'mermaid', type });
+      if (!isCheck && !plugin.unloaded) C.warn(plugin, 'render-error', { engine: 'mermaid', type });
       throw err;
     } finally {
-      plugin.widths.delete(id);
-      if (!isCheck) plugin.sources.add(id);
+      plugin.heatmapTargets.delete(id);
+      if (drawn && !isCheck && !plugin.unloaded && sig === plugin.signature) C.lruSet(plugin.sources, id, true, 400);
     }
   };
 }
