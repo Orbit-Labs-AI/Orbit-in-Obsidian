@@ -77,6 +77,10 @@ const authorsUnreadable = fm => {
   try { L.meta().canonicalAuthors(fm); return false; } catch { return true; }
 };
 const controlButton = c => c.querySelector(":scope > button.orbit-person") || c.querySelector("button.orbit-person") || c.querySelector("button");
+function removePeopleControls(root) {
+  root?.querySelectorAll?.(".orbit-author-control").forEach(el => el.remove());
+  root?.querySelectorAll?.(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
+}
 function focusControl(c) {
   const b = controlButton(c);
   if (!b) return false;
@@ -169,14 +173,6 @@ function textFrontmatterEnd(text) {
 const bodyOf = (text, end) => (end ? text.slice(end).replace(/^\r?\n/, "") : text);
 const docBody = doc => bodyOf(doc.toString(), frontmatterEnd(doc));
 
-function dispatchFrontmatter(cm, Transaction, to, insert) {
-  const changes = cm.state.changes({ from: 0, to, insert });
-  cm.dispatch({
-    changes, selection: cm.state.selection.map(changes, 1), scrollIntoView: false,
-    annotations: [Transaction.addToHistory.of(false), Transaction.userEvent.of("orbit.contributors")],
-  });
-}
-
 function contributionExtension(extension) {
   let EditorView, editorInfoField;
   try { ({ EditorView } = require("@codemirror/view")); ({ editorInfoField } = require("obsidian")); } catch { return null; }
@@ -202,9 +198,20 @@ function contributionExtension(extension) {
     if (!file) return;
     let body = false;
     for (const tr of update.transactions) {
-      if (!tr.docChanged || tr.isUserEvent("orbit.contributors") || !inBody(tr)) continue;
-      if (!typed(tr)) extension.externalChange(file, tr.startState.doc);
-      else if (update.view.hasFocus) { extension.typedChange(file, tr.startState.doc); body = true; }
+      if (!tr.docChanged || tr.isUserEvent("orbit.contributors")) continue;
+      if (tr.isUserEvent("set")) {
+        const ep = extension.episodes.get(file);
+        if (!ep || ep.ended) continue;
+        const other = ep.source.deref() !== update.view;
+        if (other && tr.state.doc.eq?.(ep.typed)) continue;
+        const next = docBody(tr.state.doc);
+        if (other && next === docBody(ep.typed)) continue;
+        if (next === docBody(tr.startState.doc)) continue;
+        extension.externalChange(file, tr.startState.doc);
+      } else if (inBody(tr)) {
+        if (!typed(tr)) extension.externalChange(file, tr.startState.doc);
+        else if (update.view.hasFocus) { extension.typedChange(file, tr, update.view); body = true; }
+      }
     }
     if (body) extension.queueContribution(file);
   });
@@ -456,7 +463,7 @@ const trackedRepos = new Map();
 const provenanceError = () => new Error(t("Cannot establish local-file provenance; attribution was not written."));
 const gitLsFiles = (base, args, maxBuffer, onDone) => {
   const { resolveGitShim, gitEnv } = L.git();
-  execFile(resolveGitShim("git"), ["-C", base, "ls-files", ...args], { timeout: 5000, maxBuffer, windowsHide: true, env: gitEnv() }, onDone);
+  execFile(resolveGitShim("git"), ["-C", base, "--literal-pathspecs", "ls-files", ...args], { timeout: 5000, maxBuffer, windowsHide: true, env: gitEnv() }, onDone);
 };
 function refreshTracked(base) {
   const cached = trackedRepos.get(base);
@@ -480,7 +487,7 @@ function refreshTracked(base) {
 }
 async function untracked(base, path, { warmOnly = false } = {}) {
   const key = String(path ?? "").normalize("NFC"), cached = trackedRepos.get(base);
-  if (cached?.set && Date.now() - cached.at < TRACKED_TTL_MS) return !cached.set.has(key);
+  if (warmOnly && cached?.set && Date.now() - cached.at < TRACKED_TTL_MS) return !cached.set.has(key);
   if (warmOnly) { if (!cached?.promise) void refreshTracked(base).catch(() => {}); return null; }
   return !(await refreshTracked(base)).has(key);
 }
@@ -640,7 +647,7 @@ class IdentityExtension {
     const ext = this, vault = this.vault, { hiddenPath } = L.md();
     this.originalCreate = vault.create;
     this.wrappedCreate = async function (p, data, ...args) {
-      const intent = { actor: ext.actor(), file: null };
+      const intent = { actor: ext.actor(), file: null, path: p };
       if (!ext.disposed && ext.allowed(p)) ext.localCreates.set(p, intent);
       try {
         const contents = ext.localCreates.get(p) === intent ? await ext.withCreationProperties(p, data, intent) : data;
@@ -648,6 +655,7 @@ class IdentityExtension {
         if (ext.localCreates.get(p) === intent && file.path === p && vault.getAbstractFileByPath(p) === file) {
           intent.file = file;
           if (intent.injected) { ext.watchTemplate(file, intent); void ext.created(file, intent).catch(e => ext.quiet("attribution", e)); }
+          else if (intent.tracked) ext.clearIntent(p);
           else ext.schedule(file);
         } else if (ext.localCreates.get(p) === intent) ext.localCreates.delete(p);
         return file;
@@ -737,65 +745,60 @@ class IdentityExtension {
     const p = file.path, intent = this.localCreates.get(p);
     let retry = false;
     if (!intent) return;
-    const props = L.props();
-    const current = () => !this.disposed && this.ready && this.plugin.settings.autoAttributeNewNotes
+    const current = () => !this.disposed && this.plugin.settings.autoAttributeNewNotes
       && intent.file === file && this.localCreates.get(p) === intent && file.path === p
       && this.vault.getAbstractFileByPath(p) === file && this.allowed(p) && this.actor() === intent.actor;
-    const defer = () => { if (current() && (intent.waitAttempts = (intent.waitAttempts || 0) + 1) <= 10) { retry = true; this.schedule(file); } };
+    const defer = () => {
+      if (!current()) return;
+      intent.waitAttempts = (intent.waitAttempts || 0) + 1;
+      if (intent.waitAttempts > 10) throw new Error(t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: p }));
+      retry = true;
+      this.schedule(file);
+    };
     try {
       if (!current()) return;
+      if (!this.ready) return defer();
       const actor = intent.actor;
       if (!L.login().validLogin(actor)) throw new Error(t("New-note attribution requires an identified creator."));
-      const adapter = this.vault.adapter;
-      if (await adapter.exists(".git/index.lock")) { if (current()) { retry = true; this.schedule(file); } return; }
-      if (!await untracked(adapter.getBasePath(), p) || !current()) return;
+      if (!this.creationTarget(p, actor)) return;
       const section = this.sectionOf(p);
-      if (!section) { defer(); return; }
+      if (!section) return defer();
       const v = this.plugin.access?.can?.("edit", p, { actor });
       if (v && !v.ok) { if (v.reason === "loading") defer(); return; }
-      const fm = props.parse(await this.vault.read(file)).frontmatter;
-      if (managedKind(fm, p) || drawing(p, fm)) return;
-      const dates = ps => Object.fromEntries(["added", "updated"].filter(k => !ps[k]).map(k => [k, localDate()]));
       const cm = this.editorFor(file)?.editor?.cm;
-      let Transaction = null;
-      if (cm) try { ({ Transaction } = require("@codemirror/state")); } catch {}
-      if (cm && (cm.composing || cm.compositionStarted)) { defer(); return; }
-      const apply = async patchFn => {
-        if (cm && Transaction) {
-          const liveText = cm.state.doc.toString(), lr = props.parse(liveText);
-          if (!lr.refused && !managedKind(lr.frontmatter, p) && !drawing(p, lr.frontmatter)) {
-            const patch = patchFn(lr.frontmatter);
-            if (patch) {
-              const res = props.plan(liveText, { section, location: this.locationOf(p), path: p, patch });
-              if (!res.refused && res.changed) { this.ws.assertWrite(); dispatchFrontmatter(cm, Transaction, res.to, res.insert); return res; }
-            }
-          }
-        }
-        this.ws.assertWrite();
-        return this.rewrite(file, ps => {
-          if (!current()) throw new Error(t("The created note or identity changed before attribution."));
-          this.ws.assertWrite();
-          return patchFn(ps);
-        });
-      };
-      if (section === "agent") {
-        if ((!has(fm, "added") || !has(fm, "updated")) && current()) await apply(ps => (managedKind(ps, p) ? null : dates(ps)));
-      } else if (!hasAttribution(fm) && current()) {
-        const written = await apply(ps => (hasAttribution(ps) || managedKind(ps, p) ? null : { ...newPage(ps, actor), ...dates(ps) }));
-        if (written) await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
-      }
+      if (cm?.composing || cm?.compositionStarted || this.editingProperties(file)) return defer();
+      const adapter = this.vault.adapter;
+      if (await adapter.exists(".git/index.lock")) return defer();
+      if (this.mdLeaves().some(l => l.view?.file === file)) await this.settleEditors(file);
+      if (!current()) return;
+      const text = await this.vault.read(file);
+      const ep = this.episodes.get(file);
+      const local = intent.path === p && intent.original !== undefined && (text === intent.original
+        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text)))));
+      if (!local && !await untracked(adapter.getBasePath(), p)) return;
+      if (intent.path && intent.path !== p && intent.original === undefined && !await untrackedSingle(adapter.getBasePath(), intent.path)) return;
+      if (!current()) return;
+      const written = await this.rewrite(file, (fm, data) => {
+        if (!current() || data !== text || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
+        if (managedKind(fm, p) || drawing(p, fm) || this.ws.personalPaths?.has(p)) return null;
+        if (section !== "agent" && hasAttribution(fm)) return null;
+        this.assertNoteEdit({ file, path: p, actor }, fm);
+        const dates = Object.fromEntries(["added", "updated"].filter(k => !fm[k]).map(k => [k, localDate()]));
+        return section === "agent" ? (Object.keys(dates).length ? dates : null) : { ...newPage(fm, actor), ...dates };
+      });
+      if (written && section !== "agent") await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
     } finally { if (!retry && this.localCreates.get(p) === intent) this.clearIntent(p); }
   }
 
   async withCreationProperties(p, data, intent) {
     try {
-      if (typeof data !== "string" || /^(?:\uFEFF)?---\r?\n/.test(data) || !this.creationTarget(p, intent.actor)) return data;
-      if (!data.trim() && this.templaterRuns(p)) return data;
+      if (typeof data !== "string" || !this.creationTarget(p, intent.actor)) return data;
       const adapter = this.vault.adapter, base = adapter.getBasePath?.();
       if (!base || await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
-      const quick = await untracked(base, p, { warmOnly: true });
-      const isUntracked = typeof quick === "boolean" ? quick : await untrackedSingle(base, p);
-      if (!isUntracked || !this.creationTarget(p, intent.actor)) return data;
+      if (!await untrackedSingle(base, p)) { intent.tracked = true; return data; }
+      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
+      intent.original = data;
+      if (!this.ready || /^(?:\uFEFF)?---\r?\n/.test(data) || (!data.trim() && this.templaterRuns(p))) return data;
       if (accessBlocks(this.plugin.access?.can?.("create", p, { actor: intent.actor }))) return data;
       const date = localDate(), section = this.sectionOf(p);
       if (!section) return data;
@@ -806,7 +809,7 @@ class IdentityExtension {
     } catch { return data; }
   }
   creationTarget(p, actor) {
-    return !this.disposed && this.ready && this.plugin.settings.autoAttributeNewNotes
+    return !this.disposed && this.plugin.settings.autoAttributeNewNotes
       && L.login().validLogin(actor) && this.actor() === actor && this.allowed(p) && !drawing(p) && !this.ws.personalPaths?.has(p);
   }
   templaterRuns(p) {
@@ -840,11 +843,13 @@ class IdentityExtension {
     const cur = () => !this.disposed && this.actor() === actor && file.path === p && this.vault.getAbstractFileByPath(p) === file && this.allowed(p);
     const lost = fm => !managedKind(fm, p) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
     if (!cur()) return;
+    if (this.mdLeaves().some(l => l.view?.file === file)) await this.settleEditors(file);
     const read = L.props().parse(await this.vault.read(file));
     if (read.refused || !lost(read.frontmatter) || !cur()) return;
     this.ws.assertWrite();
     await this.rewrite(file, fm => {
-      if (!cur() || !lost(fm)) return null;
+      if (!cur() || !lost(fm) || this.sectionOf(p) !== (agent ? "agent" : "human")) return null;
+      this.assertNoteEdit({ file, path: p, actor }, fm);
       const date = localDate(), patch = {};
       if (!agent && !hasAttribution(fm)) { patch.Author = [actor]; if (!hasOwner(fm)) patch.Owner = actor; }
       if (!has(fm, "added")) patch.added = date;
@@ -890,10 +895,16 @@ class IdentityExtension {
     } catch {}
     return excludedFolderOf(folders.filter(f => typeof f === "string"), p);
   }
-  typedChange(file, startDoc) {
-    const now = Date.now(), ep = this.episodes.get(file);
-    if (ep && !ep.ended && (now - ep.last < EPISODE_QUIET || this.contributions.has(file.path))) { ep.last = now; return; }
-    this.episodes.set(file, { baseline: docBody(startDoc), last: now, applied: null, ended: false });
+  typedChange(file, tr, view) {
+    const now = Date.now(), actor = this.actor();
+    let ep = this.episodes.get(file);
+    if (!ep || ep.actor !== actor || ep.ended || (now - ep.last >= EPISODE_QUIET && !this.contributions.has(file.path))) {
+      ep = { actor, baseline: docBody(tr.startState.doc), applied: null, ended: false };
+      this.episodes.set(file, ep);
+    }
+    ep.last = now;
+    ep.typed = tr.state.doc;
+    if (ep.source?.deref() !== view) ep.source = new WeakRef(view);
   }
   externalChange(file, startDoc) {
     const ep = this.episodes.get(file);
@@ -936,16 +947,20 @@ class IdentityExtension {
     const actor = this.actor(), ep = this.episodes.get(file), mode = this.contributionTarget(file, actor);
     if (!ep) return;
     const finish = () => { if ((ep.ended || !this.editorFor(file)) && this.episodes.get(file) === ep && !this.contributions.has(file.path)) this.episodes.delete(file); };
-    if (!mode || (ep.applied && ep.applied.actor !== actor)) { this.episodes.delete(file); return; }
+    if (this.localCreates.get(file.path)?.file === file) return;
+    if (!mode || ep.actor !== actor) { this.episodes.delete(file); return; }
     if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
     const props = L.props(), today = localDate(), cm = this.editorFor(file)?.editor?.cm, p = file.path;
     const opts = { people: mode === "people", path: p }, section = this.sectionOf(p), location = this.locationOf(p);
     let problem = null;
     const canonical = (text, patch) => { const r = props.plan(text, { section, location, path: p, patch }); if (r.refused) { problem = refusal(p, r.refused); return null; } return r; };
-    const plan = (text, end) => {
-      const read = props.parse(text);
+    const decide = text => {
+      if (file.path !== p || this.episodes.get(file) !== ep || this.contributionTarget(file, actor) !== mode) return null;
+      const read = props.parse(text), end = read.span?.to || 0;
       if (read.refused) { problem = refusal(p, read.refused); return null; }
-      const fm = read.frontmatter, changed = ep.ended ? ep.changed : bodyOf(text, end) !== ep.baseline;
+      const fm = read.frontmatter, body = normLF(bodyOf(text, end));
+      if (!ep.ended && body !== docBody(ep.typed)) throw refused(t(L.openNote().OPEN_NOTE_CHANGED), "CONFLICT");
+      const changed = ep.ended ? ep.changed : body !== ep.baseline;
       const doc = L.docs().readDocument(this.app, p, fm);
       if (!L.perm().canEdit(doc, actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc }))) return null;
       if (!changed) {
@@ -969,35 +984,24 @@ class IdentityExtension {
     };
     const record = step => { ep.applied = step.revert ? null : ep.applied ? { ...ep.applied, wrote: step.next } : { actor, front: step.front, before: step.before, wrote: step.next }; };
     if (cm) {
-      let Transaction;
-      try { ({ Transaction } = require("@codemirror/state")); } catch { return; }
-      const doc = cm.state.doc, end = frontmatterEnd(doc);
+      const end = frontmatterEnd(cm.state.doc);
       if (cm.composing || cm.compositionStarted || cm.state.selection.ranges.some(r => end && r.from <= end)) { if (attempt < 20) this.queueContribution(file, 1000, attempt + 1); return; }
-      const step = plan(doc.toString(), end);
-      if (!step) { finish(); if (problem) throw problem; return; }
-      if (step.insert !== undefined) { this.ws.assertWrite(); dispatchFrontmatter(cm, Transaction, step.to, step.insert); }
-      record(step);
-      finish();
-      if (problem) throw problem;
-      return;
     }
-    const decide = data => {
-      if (this.contributionTarget(file, actor) !== mode) return null;
-      const text = normLF(data), end = textFrontmatterEnd(text), step = plan(text, end);
-      if (!step || step.insert === undefined) return step && { step, data };
-      const res = step.insert + text.slice(step.to);
-      return { step, data: data.includes("\r\n") ? res.replace(/\n/g, "\r\n") : res };
-    };
     try {
-      const first = decide(await this.vault.read(file));
-      if (first) {
-        let done = first.step;
-        if (first.data !== undefined && first.step.insert !== undefined) {
+      const first = decide(cm ? cm.state.doc.toString() : await this.vault.read(file));
+      if (first?.insert !== undefined) {
+        await this.settleEditors(file);
+        let done = null, expected;
+        const written = await this.vault.process(file, data => {
+          done = decide(data);
+          if (done?.insert === undefined) return data;
           this.ws.assertWrite();
-          await this.vault.process(file, data => { const ag = decide(data); done = ag?.step || null; return ag ? ag.data : data; });
-        }
+          expected = done.insert + data.slice(done.to);
+          return expected;
+        });
+        if (done?.insert !== undefined && typeof written === "string" && written !== expected) throw refused(t(L.openNote().OPEN_NOTE_CHANGED), "CONFLICT");
         if (done) record(done);
-      }
+      } else if (first) record(first);
     } finally { finish(); }
     if (problem) throw problem;
   }
@@ -1013,7 +1017,7 @@ class IdentityExtension {
       written = null;
       const read = props.parse(data);
       if (read.refused) throw refusal(p, read.refused);
-      const patch = change(read.frontmatter);
+      const patch = change(read.frontmatter, data);
       if (patch === null) return data;
       const res = props.plan(data, { section, location, path: p, patch, fill });
       if (res.refused) throw refusal(p, res.refused);
@@ -1073,14 +1077,14 @@ class IdentityExtension {
     if (has(fm0, "Author") && JSON.stringify(authors) === JSON.stringify(before)) return { path: p, authors };
     const check = fm => {
       this.assertNoteEdit(edit, fm);
-      if (excludedFolderOf(this.ws.scope?.excludedFolders, p)) throw new Error(t("This document is excluded by the shared scope."));
-      if (this.unsaved(file, raw)) throw new Error(t("Save the document's unsaved text before changing its author."));
+      if (excludedFolderOf(this.ws.scope?.excludedFolders, p)) throw refused(t("This document is excluded by the shared scope."), "HIDDEN_PATH");
+      if (this.unsaved(file, raw)) throw refused(t("Save the document's unsaved text before changing its author."), "CONFLICT");
     };
     check(fm0);
     const intent = await this.ws.audit({ action: "author-change-intent", actor, path: p, before: { Author: before, Owner: owner }, after: { Author: authors, Owner: owner } });
     await this.rewrite(file, fm => {
       check(fm);
-      if (authorRevision(fm) !== rev) throw new Error(t("Author changed while choosing; review the property again."));
+      if (authorRevision(fm) !== rev) throw refused(t("Author changed while choosing; review the property again."), "CONFLICT");
       return { Author: [...authors], ...(!hasOwner(fm) && owner ? { Owner: owner } : {}), updated: localDate() };
     });
     await this.ws.audit({ action: "author-change-completed", actor, path: p, intent });
@@ -1135,7 +1139,7 @@ class IdentityExtension {
     const skipped = { path: p, kind: null, changed: false, changes: [], details: [], kept: [], missing: [], skipped: "drawing" };
     if (drawing(p)) return skipped;
     const section = this.sectionOf(p);
-    if (!section) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
+    if (!section) throw refused(t("Orbit Split View is still loading. Try again in a moment."), "NOT_READY");
     await this.settleEditors(file);
     const props = L.props(), opts = { section, location: this.locationOf(p), path: p, fill: true, final: final === true };
     const text = await this.vault.read(file);
@@ -1165,14 +1169,14 @@ class IdentityExtension {
   }
   async normalizeAll({ dryRun = true, folder = "", limit, expected = null, final = false } = {}) {
     if (typeof dryRun !== "boolean" || typeof final !== "boolean" || typeof folder !== "string" || (limit !== undefined && (!Number.isInteger(limit) || limit <= 0))) {
-      throw new Error(t("document.normalizeAll takes dryRun (true or false), final (true or false), folder (a vault folder) and limit (a positive whole number)."));
+      throw refused(t("document.normalizeAll takes dryRun (true or false), final (true or false), folder (a vault folder) and limit (a positive whole number)."), "INVALID_ARGUMENT");
     }
     await this.plugin.access?.ready?.();
     const actor = this.actor();
-    if (!actor) throw new Error(t("Refresh your own Git identity first."));
-    if (!dryRun && !this.plugin.isAdmin?.(actor)) throw new Error(t("Only a maintainer can normalize the properties of all documents."));
-    if (this.normalizing) throw new Error(t("Document properties are already being normalized. Please wait."));
-    if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
+    if (!actor) throw refused(t("Refresh your own Git identity first."), "NOT_READY");
+    if (!dryRun && !this.plugin.isAdmin?.(actor)) throw refused(t("Only a maintainer can normalize the properties of all documents."), "FORBIDDEN");
+    if (this.normalizing) throw refused(t("Document properties are already being normalized. Please wait."), "CONFLICT");
+    if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw refused(t("Orbit Split View is still loading. Try again in a moment."), "NOT_READY");
     const base = folder.replace(/^\/+|\/+$/g, ""), span = this.plugin.logger?.span?.("properties.normalize-all", { dryRun });
     let files = this.vault.getMarkdownFiles().filter(f => (!base || f.path.startsWith(`${base}/`)) && this.normalizable(f.path)).sort((a, b) => a.path.localeCompare(b.path));
     if (limit) files = files.slice(0, limit);
@@ -1265,9 +1269,9 @@ class IdentityExtension {
     if (this.disposed || !view) return false;
     const root = view.containerEl;
     if (!(view instanceof MarkdownView) || !view.file || !this.allowed(view.file.path)) {
-      const cs = [...(root?.querySelectorAll(".orbit-author-control") || [])], rs = [...(root?.querySelectorAll(".orbit-property-person") || [])];
-      if (!dry) { cs.forEach(el => el.remove()); rs.forEach(el => el.classList.remove("orbit-property-person")); }
-      return cs.length > 0 || rs.length > 0;
+      if (dry) return Boolean(root?.querySelector?.(".orbit-author-control, .orbit-property-person"));
+      removePeopleControls(root);
+      return false;
     }
     const p = view.file.path, fm = this.shownFrontmatter(view), authors = L.meta().documentAuthors(fm), members = this.members(), actor = this.actor();
     const doc = L.docs().readDocument(this.app, p, fm), av = this.plugin.access?.can?.("edit", p, { actor, doc });
@@ -1491,12 +1495,12 @@ class IdentityExtension {
     this.observer?.disconnect();
     this.refreshMentions?.();
     this.mentionViews?.clear();
+    this._memberFolders?.dispose();
     this.ws.dispose();
     for (const [el, h] of this.keyContainers || []) el.removeEventListener("keydown", h, true);
     this.keyContainers?.clear();
     this.focusReturn = null;
-    this.app.workspace.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
-    this.app.workspace.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
+    for (const { view } of this.mdLeaves()) removePeopleControls(view?.containerEl);
   }
 }
 
