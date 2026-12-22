@@ -391,6 +391,23 @@ test("task comment create/edit/delete project only after successful journal writ
   await assert.rejects(f.plugin.mutate("comment", "c", { text: "Unwritten" }), /Append failed/); assert.equal(projected.length, 3);
 });
 
+test("a direct decision comment write checks for a deleted page again after waiting to append", async () => {
+  const { app, plugin } = fixture();
+  const decision = { id: "vote", values: { title: "Vote" } };
+  let gone = true, writes = 0;
+  plugin.api.documentLifecycle = { version: 1, status: () => ({ state: "live" }) };
+  app.plugins.plugins["orbit-decisions"] = { api: { version: 1, documentBound: () => gone ? { path: "Deleted.md" } : null } };
+  plugin.refresh = async () => {};
+  plugin.withJournal = fn => fn();
+  plugin.journal.get = kind => kind === "decision" ? decision : null;
+  plugin.journal.mutate = async (_kind, _id, _patch, opts) => { await opts.beforeWrite?.(); writes++; };
+  const send = opts => plugin.mutate("comment", "new", { decisionId: decision.id, text: "Comment" }, opts);
+  await assert.rejects(send(), { code: "archived" });
+  gone = false;
+  await assert.rejects(send({ beforeWrite: async () => { gone = true; } }), { code: "archived" });
+  assert.equal(writes, 0);
+});
+
 test("document.update forwards the reviewed document hash and fails clearly on older workspace providers", async () => {
   const f = fixture(), request = { operation: "document.update", path: "Notes/A.md", patch: { priority: "high" }, expectedHash: "hash" };
   await assert.rejects(f.plugin.request(request), /unavailable/);

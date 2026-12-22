@@ -45,6 +45,41 @@ test("a rewritten passage is followed through the history: the thread stays on w
   assert.equal(thread.anchor.follow.state, "followed");
 });
 
+test("a confirmed position on the current revision keeps the history and changes action of the comment", async () => {
+  const { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }]));
+  const { comments } = node, location = comments.location(id), root = comments.comment(id);
+  assert.equal(location.follow.changed, true);
+  const doc = comments.locate(id, root.values.anchor).doc;
+  const hint = comments.buildHint(id, root, doc, AFTER, location.from, location.to, "confirmed", comments.actor(), comments.deviceId());
+  await comments.hints.write(hint);
+  await comments.refresh(); await settle(node);
+  const now = comments.location(id);
+  assert.equal(now.quote, location.quote);
+  assert.equal(now.follow?.changed, true);
+  assert.equal(now.follow.since, "c1");
+});
+
+test("replacing one of two identical tables never transfers its discussion to the surviving table", async () => {
+  const table = "| Owner | Status |\n| --- | --- |\n| Pat | Open |";
+  const before = `# Report\n\n## Monday\n\n${table}\n\n## Tuesday\n\n${table}\n\nEnd.\n`;
+  const after = before.replace(table, "Monday needs no table."), path = "Notes/a.md";
+  const vault = sharedVault({ [path]: before }), node = device(vault);
+  registerHistorySource(node.app, listSource(before, [{ id: "c2", at: 2, text: after }]));
+  await node.workspace.scan();
+  const make = async from => {
+    const anchor = await node.comments.capture({ path, expectedHash: digest(before), from, to: from + table.length, mode: "structure" });
+    return node.comments.add({ topicKind: "document", anchor, text: "Who fills this in?", expectedSourceHash: anchor.documentHash });
+  };
+  const first = await make(before.indexOf(table)), second = await make(before.lastIndexOf(table));
+  await node.comments.refresh();
+  assert.equal(node.comments.location(first.id).exact, true);
+  await edited(node, vault, after);
+  assert.notEqual(node.comments.location(first.id).from, after.indexOf(table));
+  assert.equal(node.comments.location(second.id).from, after.indexOf(table));
+  assert.equal(node.comments.placeIn(first, after, digest(after), []).status, "ambiguous");
+  assert.equal(node.comments.placeIn(second, after, digest(after), []).exact, false);
+});
+
 test("the matcher's answer shows until the walk has caught up, and the walk runs off the refresh", async () => {
   const { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }]), { settled: false });
   assert.equal(node.comments.location(id).follow, undefined);

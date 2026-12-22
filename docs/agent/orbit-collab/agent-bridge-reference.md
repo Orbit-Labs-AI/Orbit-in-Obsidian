@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 ---
 
 # Orbit in Obsidian Team Agent Bridge Reference
@@ -94,7 +94,7 @@ Notes that hold for many operations:
 | `comment.edit` | checked by Orbit Comments; see the answer | `id`, `patch` (`text`, or `deleted` for its owner or an admin), `expectedHeads` and the topic and source revisions, optional `agent` |
 | `comment.open` | checked by Orbit Comments; see the answer | `id`, optional `source` (`true` opens the source note) and `anchor`: opens the comment's topic in Obsidian |
 | `comment.post` | checked by Orbit Comments; see the answer | 0.1.0. `path`, `selector`, `text` and `agent` (`{harness, model}`, required); anchors a new thread with the operator's rights (the same checks as a member's comment), records `authors: ["agent", <operator>]`, the agent, the origin and the extended anchor in the comment's [record](../../../Obsidian/orbit-collab-core/CONTRACT.md#comment-authorship-and-agents-010) and returns the thread |
-| `comment.query` | checked by Orbit Comments; see the answer | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. A document thread's `path` is its page's current path, and so is every record's `values.anchor.path` (also in its `history`); `originalPath` is the path the thread was written on. A `path` that names a page's earlier path finds that page's threads through the move; they come back with the current `path`. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
+| `comment.query` | checked by Orbit Comments; see the answer | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. Deleting a decision's page hides its discussion here. Until the page is restored, adding or editing comments, replying, resolving and reacting return `archived`. A document thread's `path` is its page's current path, and so is every record's `values.anchor.path` (also in its `history`); `originalPath` is the path the thread was written on. A `path` that names a page's earlier path finds that page's threads through the move; they come back with the current `path`. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
 | `comment.react` | checked by Orbit Comments; see the answer | `id`, `value`, the own reaction's `expectedHeads`, `expectedCommentHeads`, the topic and source revisions, optional `resolve: true` |
 | `comment.reactions` | checked by Orbit Comments; see the answer | `id`: the reaction summary of the comment `{counts, mine}` |
 | `comment.reattach` | checked by Orbit Comments; see the answer | `id`, `anchor` (from `comment.capture`) and the revisions: moves a detached document thread to a new anchor |
