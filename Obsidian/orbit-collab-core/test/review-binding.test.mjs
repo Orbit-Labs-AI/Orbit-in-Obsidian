@@ -65,7 +65,7 @@ test("a first check on a cold device cannot publish a copy with the original's a
 
 test("a rename keeps the review even when a copy takes the old path", async t => {
   const { team, alice, decisionId } = await approved(t);
-  team.pass(60000);
+  await team.pass(60000);
   alice.rename(PAGE, COPY);
   alice.write(PAGE, alice.text(COPY));
   await alice.refresh();

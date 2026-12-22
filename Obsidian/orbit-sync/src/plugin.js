@@ -844,18 +844,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let memberRoot = "", members = [], rev = "";
     try { memberRoot = (await this.configSync?.memberRoot?.()) || ""; } catch {}
     try { members = this.membersList().map(m => ({ id: m.id, label: m.label })); rev = String(api?.journalRevision?.() || ""); } catch {}
-    const decisionOf = id => {
+    const decisionOf = (id, page = "") => {
       if (!api || typeof id !== "string") return null;
       try {
         if (api.isCold?.("decision", id)) return null;
         const r = api.get("decision", id);
         if (r) {
-          const home = api.reviews?.pageOf?.(id) || "";
-          const row = home ? api.reviews.get?.(home) : null;
+          const isOwn = page ? api.reviews?.owns?.(page, id) ?? null : null, row = isOwn ? api.reviews.get?.(page) : null;
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
-            home: home || require("../../orbit-collab-core/review-pages").livePage(r, { moves: api.moves }),
+            isOwn,
             review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
             eligible: r.values?.eligible,
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],
@@ -871,7 +870,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         return d ? require("../../orbit-collab-core/review-state").reviewRequester(info, d, api.get("ballot", `${d.id}--${d.values?.owner}`)) : "";
       } catch { return ""; }
     };
-    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${rev}\0${members.map(m => `${m.id}:${m.label}`).join(",")}` };
+    const isRead = api?.moves?.ready?.() === true;
+    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${rev}\0${isRead}\0${members.map(m => `${m.id}:${m.label}`).join(",")}` };
   }
   onAccessHeld(r) {
     if (Date.now() - (this.accessNoticeAt || 0) >= 60000) {

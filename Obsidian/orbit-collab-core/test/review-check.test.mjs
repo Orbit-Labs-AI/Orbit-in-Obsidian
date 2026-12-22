@@ -14,6 +14,17 @@ test("a first lookup starts reading the review line even if nobody opens a list"
   assert.ok(bob.heard.some(([event, path]) => event === "orbit-reviews:changed" && path === PAGE));
 });
 
+test("while the line of an approved page is still being read after a start, the page does not wait for its reviewer again", async t => {
+  const team = reviewTeam(t), bob = await team.device("bob");
+  await bob.step("approved");
+  await team.sync();
+  const cold = await team.device("bob", { start: false });
+  await team.settle(cold.plugin.currentRefresh());
+  assert.equal(cold.row().state, "approved");
+  await team.settle(cold.reviews.warming);
+  assert.equal(cold.row().state, "approved");
+});
+
 test("before the first index a review check reads the journal and the page, and distinguishes a page outside review", async t => {
   const team = reviewTeam(t);
   const alice = await team.device("alice");

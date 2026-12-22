@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import loader from "../../orbit-testkit/loader.cjs";
 import { PAGE, pageText, reviewTeam } from "../../orbit-collab-core/test/helpers/review-team.mjs";
+import { recordedHistory } from "../../orbit-collab-core/test/helpers/review-history.mjs";
 
 const host = new Proxy({ Platform: { isDesktopApp: true }, setIcon() {}, parseYaml: () => ({}) }, { get: (o, key) => key in o ? o[key] : class {} });
 const { source } = loader.createSandbox(host);
@@ -78,6 +79,21 @@ for (const reused of [false, true]) test(`a reviewer may attach a copy's own rev
   bob.write(copy, before);
   bob.edit(text => text.replace(/^> \[!success.*\n\n/m, ""), reused ? other : PAGE);
   assert.notEqual((await bob.run(reviews => reviews.request(copy))).decisionId, original);
+  await judge(bob, before, copy);
+});
+
+for (const state of ["still waiting for its review", "already approved"]) test(`a reviewer's verdict on a copy goes out after the original, ${state}, was deleted`, async t => {
+  const team = teamOf(t, { authors: ["alice"] }), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), copy = "Docs/report v2.md";
+  await git.commit(["A", PAGE]);
+  await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  if (state === "already approved") { await bob.step("approved"); await git.commit(["M", PAGE]); }
+  alice.write(copy, alice.text().replace("Body", "Second version"));
+  await git.commit(["A", copy]);
+  alice.remove(PAGE);
+  await git.commit(["D", PAGE]);
+  const before = bob.text(copy);
+  await bob.step("changes-requested", { file: copy, expected: "pending" });
   await judge(bob, before, copy);
 });
 

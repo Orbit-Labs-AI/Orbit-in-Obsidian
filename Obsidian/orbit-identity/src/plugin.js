@@ -359,6 +359,7 @@ class OrbitIdentityPlugin extends Plugin {
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
         history: p => this.lifecycleCall(() => this.lifecycle.history(p), []),
+        deletions: (p, since) => this.lifecycleCall(() => this.lifecycle.deletions(p, since), []),
         deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []),
       }),
       properties: Object.freeze({
@@ -384,7 +385,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),

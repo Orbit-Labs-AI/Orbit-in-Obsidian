@@ -151,6 +151,26 @@ describe("DocumentLifecycle", () => {
     setup.moves.dispose(); setup.lifecycle.dispose();
   });
 
+  it("lists the deletions at a path that no return of the same text undid, also after a restart", async () => {
+    const history = [commit(1, [add("Notes/a.md", 1), add("Notes/b.md", 2)]), commit(2, [remove("Notes/a.md", 1), remove("Notes/b.md", 2)]), commit(200, [add("Notes/a.md", 1), add("Notes/b.md", 3)]), commit(300, [remove("Notes/a.md", 1)])];
+    const app = appWith(["Notes/b.md"]), git = fakeGit(history), saved = { model: null }, index = { read: async () => saved, write: async model => { saved.model = structuredClone(model); } };
+    const read = async () => {
+      const moves = new PathMoves({ app, git, index }), lifecycle = new DocumentLifecycle({ app, moves });
+      await moves.restoreIndex();
+      await moves.refresh();
+      await settle();
+      const commits = (path, since) => lifecycle.deletions(path, since).map(({ commit: made }) => history.findIndex(({ sha: id }) => id === made));
+      assert.deepEqual([commits("Notes/a.md"), commits("Notes/b.md"), commits("Notes/b.md", history[2].at), commits("Notes/none.md")], [[3], [1], [], []]);
+      moves.saveIndex();
+      await settle();
+      lifecycle.dispose();
+      moves.dispose();
+    };
+    await read();
+    assert.ok(saved.model);
+    await read();
+  });
+
   it("never calls a page deleted that is merely missing here", async () => {
     const setup = await lifecycleOn([commit(1, [add("Notes/kept.md", 1)])]);
     assert.equal(setup.lifecycle.status("Notes/kept.md").state, "unknown");

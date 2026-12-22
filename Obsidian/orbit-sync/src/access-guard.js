@@ -95,7 +95,7 @@ function liveReview(d) {
 }
 
 function pageDecision(d, path) {
-  return liveReview(d) && Boolean(path) && (!d.home || d.home === path)
+  return liveReview(d) && Boolean(path) && d.isOwn !== false
     && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
 }
 
@@ -107,11 +107,11 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
   let info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
-  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
+  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id, path) || null : null; } catch { return null; } };
   const target = frontOf(after);
   const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
   const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
-  const copied = oldDec?.home && oldDec.home !== path && liveReview(oldDec);
+  const copied = liveReview(oldDec) && oldDec.isOwn === false;
   const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
     && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
   if (copied || replacement) {
@@ -122,7 +122,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const newDec = id => replaceable && pageDecision(ask(id), path);
   let asked = "";
   try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
-  if (!legacy && liveReview(oldDec) && oldDec.home === path && nextDec === info.decisionId && oldDec.review
+  if (!legacy && liveReview(oldDec) && oldDec.isOwn && nextDec === info.decisionId && oldDec.review
     && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
     const to = oldDec.review.state;
     const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));

@@ -352,6 +352,10 @@ class DocumentLifecycle {
       }));
     } catch { return []; }
   }
+  deletions(p, since = 0) {
+    const own = this.byP.get(nfc(p)) || [], isPutBack = (gone, next) => next?.event === "restored" && Boolean(gone.blob) && next.blob === gone.blob;
+    return own.filter((e, i) => e.event === "deleted" && e.at >= since && !isPutBack(e, own[i + 1])).map(({ at, commit }) => ({ at, commit }));
+  }
   deletedPaths() {
     try {
       if (!this.cache) {
