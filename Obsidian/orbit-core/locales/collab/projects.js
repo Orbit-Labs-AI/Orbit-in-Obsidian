@@ -87,6 +87,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Enable Orbit Identity first: it says who you are in the vault.": "请先启用 Orbit Identity：它确定你在库中的身份。",
   "The GitHub API address is not valid.": "GitHub API 地址无效。",
   "GitHub did not accept the token.": "GitHub 不接受这个令牌。",
+  "GitHub did not return a consistent list; saved results are unchanged.": "未能从 GitHub 获取完整列表，已保留原来的结果。",
   "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
   "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
   "GitHub refused the request.": "GitHub 拒绝了这个请求。",

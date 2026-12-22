@@ -53,7 +53,8 @@ test("further pages load in parallel waves of three after the first, and a list 
   assert.equal(shown.items.length, MAX_LIST_ITEMS);
   assert.equal(shown.complete, false);
   assert.deepEqual(order, [1, 2, 3, 4, 5]);
-  assert.equal(apiCalls(fake).length, 5);
+  assert.deepEqual(apiCalls(fake).map(entry => entry.page), [1, 2, 3, 4, 5, 1, 2, 3, 4]);
+  assert.ok(apiCalls(fake).slice(5).every(entry => entry.conditional && entry.status === 304));
   assert.equal(fake.state.maxInFlight, PAGE_CONCURRENCY);
   await data.dispose();
 });
@@ -62,7 +63,7 @@ test("loads of one list that overlap share one run", async () => {
   const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(140) } } });
   const results = await Promise.all([data.loadList(PULLS), data.loadList(PULLS), data.loadList(PULLS)]);
   assert.deepEqual(results.map(result => result.items.length), [140, 140, 140]);
-  assert.equal(apiCalls(fake).length, 2);
+  assert.deepEqual(apiCalls(fake).map(entry => [entry.page, entry.conditional]), [[1, false], [2, false], [1, true]]);
   assert.equal(fake.count(entry => entry.path === "/user"), 1);
   await data.dispose();
 });

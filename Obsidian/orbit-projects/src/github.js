@@ -304,17 +304,11 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
     async openPulls(r, { head } = {}) {
       const [o] = splitRepo(r);
-      let next = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
-      const seen = new Set(), pulls = [];
-      while (next && !seen.has(next) && seen.size < 50) {
-        seen.add(next);
-        const page = await fetchJson("GET", next);
-        if (!Array.isArray(page.body)) throw new GitHubError("failed");
-        pulls.push(...page.body.filter(p => !head || p?.head?.ref === head));
-        next = page.links?.next;
-      }
-      if (next) throw new GitHubError("failed");
-      return pulls;
+      const start = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
+      const { readPages } = require("../../orbit-core/projects/pages");
+      const read = (u, opts) => fetchJson("GET", u, { ...opts, allow304: true });
+      const { rows } = await readPages(read, start, { maxPages: 50, key: p => p.number });
+      return rows.filter(p => !head || p.head?.ref === head);
     },
   };
 }

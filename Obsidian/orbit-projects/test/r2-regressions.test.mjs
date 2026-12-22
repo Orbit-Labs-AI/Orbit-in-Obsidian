@@ -139,7 +139,7 @@ test("R2 P0-5: multi-page list refresh preserves page 2+ and updates ETags when 
 
   const third = await data.loadList({ repo: "o/r", kind: "pulls", state: "open" });
   assert.equal(third.items.length, 140);
-  assert.deepEqual(condHits, ["1:304", "2:304"]);
+  assert.deepEqual(condHits, ["1:304", "1:304", "1:304", "2:304"], "each changed result verifies page one; an unchanged result reuses both pages");
   await data.dispose();
 });
 

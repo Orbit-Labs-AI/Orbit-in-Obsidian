@@ -4,6 +4,7 @@ const { t } = require("../runtime/i18n");
 const { optimisticLayer, optimistic } = require("../ui/optimistic");
 const { viewSnapshot } = require("../storage/view-snapshot");
 const entities = require("./entities");
+const { conditional, incomplete, readPages } = require("./pages");
 
 const { REPO_RE, repoKey, itemKey, revisionKey, mergeEntity, sameValue } = entities;
 const SNAPSHOT_VERSION = 1;
@@ -526,8 +527,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 7 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras] = clearables;
+  const clearables = Array.from({ length: 8 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
@@ -719,8 +720,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const stored = queryOf(repo, kind, state);
     const loading = running.has(`L:${lk}`);
     const error = listErrors.get(lk) || null;
-    if (!stored) return { items: null, fetchedAt: 0, complete: false, loading, error };
-    const ids = stored.pages.flatMap(p => p.ids || []);
+    if (!stored) return { items: previews.get(lk) || null, fetchedAt: 0, complete: false, loading, error };
+    const all = stored.pages.flatMap(p => p.ids || []);
+    const ids = [...new Set(all)];
     const memo = listMemo.get(lk);
     let items = memo?.stored === stored && memo.len === ids.length
       && ids.every((id, i) => memo.items[i] === overlay(entityOf(repo, id)))
@@ -730,7 +732,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       items = ids.map(id => overlay(entityOf(repo, id))).filter(Boolean);
       listMemo.set(lk, { stored, len: ids.length, items });
     }
-    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete), loading, error };
+    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
   }
 
   function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null, signal } = {}) {
@@ -742,74 +744,50 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       try {
         const gh = await readyClient(repo, { background, group: `list:${repo}` });
         const stored = queryOf(repo, kind, state);
-        const prevPages = stored?.pages || [];
-        const pageUrl = p => gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: p });
-        const maxPages = kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES;
+        const previous = new Map();
+        for (const p of stored?.pages || []) {
+          if (!Array.isArray(p.ids) || !p.links) continue;
+          const rows = p.ids.map(id => entityOf(repo, id));
+          if (rows.every(Boolean)) previous.set(p.url, { ...p, rows, size: p.size ?? rows.length });
+        }
+        const url = gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: 1 });
+        const result = await readPages(gh.conditional, url, {
+          maxPages: kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES,
+          width: kind === "pulls" ? PAGE_CONCURRENCY : 1, limit: MAX_LIST_ITEMS, truncate: true,
+          previous: u => previous.get(u), fresh: fresh || listErrors.get(lk)?.code === "incomplete", signal,
+          slim: r => entities.slimItem(r, repo), key: r => r.number, include: r => kind !== "issues" || r.kind === "issue",
+          onChunk(rows, progress) {
+            const chunk = rows.map(overlay);
+            if (!stored) {
+              previews.set(lk, [...(previews.get(lk) || []), ...chunk]);
+              emit("lists", lk);
+            }
+            onChunk?.(chunk, progress);
+          },
+        });
+        assertCurrent();
         const changedCards = [];
-        const pages = [];
-        let collected = 0;
-
-        const fetchPage = async (idx, url) => {
-          const prev = prevPages[idx]?.url === url ? prevPages[idx] : null;
-          const ans = await gh.conditional(url, { etag: fresh ? "" : prev?.etag || "", signal });
-          const notMod = ans.status === 304 && Boolean(prev);
-          const links = notMod ? (ans.links?.next || ans.links?.last ? ans.links : prev.links) : ans.links;
-          let ids;
-          if (notMod) {
-            ids = prev.ids;
-          } else {
-            const slim = (Array.isArray(ans.body) ? ans.body : []).map(e => entities.slimItem(e, repo)).filter(Boolean);
-            changedCards.push(...db.putEntities(repo, slim));
-            ids = (kind === "issues" ? slim.filter(e => e.kind === "issue") : slim).map(e => e.number);
-          }
-          pages[idx] = { url, etag: ans.etag || (notMod ? prev.etag : ""), links, ids };
-          collected += ids.length;
-          return { notMod, links, rows: ids.map(id => overlay(entityOf(repo, id))).filter(Boolean) };
-        };
-
-        const p1 = await fetchPage(0, pageUrl(1));
-        const lastPg = p1.links?.last ? Number(new URL(p1.links.last).searchParams.get("page")) : 0;
-        const est = Math.min(maxPages, lastPg > 0 ? lastPg : (p1.links?.next ? 2 : 1));
-        let complete = !p1.links?.next;
-        if (!complete && collected < MAX_LIST_ITEMS && !p1.notMod) {
-          db.putQuery(repo, kind, state, { pages: pages.filter(Boolean), fetchedAt: now(), complete: false });
-          emit("lists", lk);
-        }
-        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, done: 1, total: est });
-
-        const total = kind === "pulls" ? Math.min(MAX_LIST_PAGES, lastPg || MAX_LIST_PAGES) : maxPages;
-        let nextUrl = p1.links?.next || "";
-        for (let pg = 2; !complete && pg <= total && collected < MAX_LIST_ITEMS && (kind === "pulls" || nextUrl);) {
-          const batch = kind === "pulls"
-            ? Array.from({ length: Math.min(PAGE_CONCURRENCY, total - pg + 1) }, (_, i) => [pg + i, pageUrl(pg + i)])
-            : [[pg, nextUrl]];
-          pg += batch.length;
-          const resList = await Promise.all(batch.map(async ([n, u]) => [n, await fetchPage(n - 1, u)]));
-          for (const [n, rec] of resList) {
-            if (rec.rows.length) onChunk?.(rec.rows, { page: n, done: n, total: Math.max(n, kind === "pulls" ? total : est) });
-            nextUrl = rec.links?.next || "";
-            if (!nextUrl) { complete = true; break; }
-          }
-        }
-
-        const trimmed = [];
         let budget = MAX_LIST_ITEMS;
-        for (const p of pages.filter(Boolean)) {
-          if (budget <= 0) { complete = false; break; }
-          if (p.ids.length <= budget) { trimmed.push(p); budget -= p.ids.length; }
-          else { trimmed.push({ ...p, ids: p.ids.slice(0, budget) }); budget = 0; complete = false; }
-        }
-        db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
+        const pages = result.pages.map(p => {
+          const rows = p.rows.slice(0, budget);
+          budget -= rows.length;
+          if (previous.get(p.url) !== p) changedCards.push(...db.putEntities(repo, rows));
+          else for (const row of rows) db.rp(repo).checkedAt.set(row, now());
+          return { url: p.url, etag: rows.length === p.rows.length ? p.etag : "", links: p.links, size: p.size, ids: rows.map(r => r.number) };
+        });
+        db.putQuery(repo, kind, state, { pages, fetchedAt: now(), complete: result.complete });
         listErrors.delete(lk);
         emit("lists", lk);
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
         return list({ repo, kind, state });
       } catch (e) {
-        if (!background || !queryOf(repo, kind, state)) {
-          listErrors.set(lk, { code: errCode(e), message: e?.message || "", at: now() });
+        if (!signal?.aborted && (!background || !queryOf(repo, kind, state) || !["offline", "rate", "not-connected"].includes(errCode(e)))) {
+          listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
         throw e;
+      } finally {
+        previews.delete(lk);
       }
     });
   }
