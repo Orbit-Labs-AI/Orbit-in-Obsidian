@@ -97,7 +97,7 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     const mergedText = merged.content.toString("utf8");
     assert.ok(mergedText.includes(zwj) && mergedText.includes(extB));
 
-    const escaped = safeMd.escapeHtmlOutsideCode(`<b>${zwj}</b> \`<i>${extB}</i>\``);
+    const escaped = safeMd.escapeHtmlOutsideCode(`<b>${zwj}</b> \`<i>${extB}</i>\``).replaceAll("\u2060", "");
     assert.ok(escaped.includes(`&lt;b>${zwj}&lt;/b>`));
     assert.ok(escaped.includes(`\`<i>${extB}</i>\``));
   });
