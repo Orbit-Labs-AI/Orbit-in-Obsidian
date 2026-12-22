@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { printsAs } from "./print.mjs";
-import { nextTurn } from "./turn.mjs";
+import { nextTurn, realFileWork } from "./turn.mjs";
 
 export const FRAME_MS = 16;
 export const IDLE_DELAY_MS = 1;
@@ -233,6 +233,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
         await new Promise(resolve => waiters.push(resolve));
         quiet = -1;
       }
+      if (await realFileWork()) quiet = -1;
     }
   };
 
