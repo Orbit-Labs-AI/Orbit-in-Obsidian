@@ -87,6 +87,45 @@ test("a merge that brings back a superseded sync.json is a change the merge's au
   } finally { s.cleanup(); }
 });
 
+const listWith = (people, plugins = {}) => `${JSON.stringify({ schema: 1, maintainers: people, plugins }, null, 2)}\n`;
+function mergeByMaintainer(s, { start, side, sideAuthor, main, mainAuthor = null, merged }) {
+  s.commit(s.maint, "team", { [SYNC]: listWith(["maint"]) });
+  if (start.length > 1) s.commit(s.maint, "the team grows", { [SYNC]: listWith(start) });
+  s.git(s.maint, "checkout", "-q", "-b", "side");
+  s.commit(s.maint, "on the side", { [SYNC]: side }, sideAuthor);
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.commit(s.maint, "meanwhile", main ? { [SYNC]: main } : { "note.md": "text\n" }, mainAuthor);
+  try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side"); } catch {}
+  return s.commit(s.maint, "merge", { [SYNC]: merged });
+}
+const own = { a: { policy: "local" } };
+
+for (const [what, start, mallorys] of [["writes herself into the list", ["maint", "dave"], ["maint", "dave", "mallory"]], ["takes a maintainer off the list", ["maint", "dave"], ["maint"]]]) {
+  for (const [how, main, merged] of [["takes her text as it is", null, listWith(mallorys)], ["joins it with the maintainer's own change", listWith(start, own), listWith(mallorys, own)]]) {
+    test(`a member who ${what} changes nothing about who maintains the team when a maintainer's device merges it (the merge ${how})`, async t => {
+      const s = scratch();
+      t.after(() => s.cleanup());
+      const merge = mergeByMaintainer(s, { start, side: listWith(mallorys), sideAuthor: "mallory", main, merged });
+      assert.equal(s.git(s.maint, "log", "-1", "--format=%P", merge).trim().split(" ").length, 2);
+      assert.deepEqual((await authority(s, s.maint)).maintainers, start);
+      s.commit(s.maint, "the maintainer's own commit", { [SYNC]: listWith(["maint", "mallory"], { b: { policy: "local" } }) });
+      assert.deepEqual((await authority(s, s.maint)).maintainers, ["maint", "mallory"], "what a maintainer writes in a commit of his own still counts");
+    });
+  }
+}
+
+test("a merge keeps what the maintainers on both sides decided about the list", async t => {
+  for (const [side, main, merged, expected] of [
+    [["maint", "dave", "erin"], ["maint", "dave", "frank"], ["maint", "dave", "frank", "erin"], ["maint", "dave", "frank", "erin"]],
+    [["maint", "dave", "erin"], ["maint"], ["maint", "erin"], ["maint", "erin"]],
+  ]) {
+    const s = scratch();
+    t.after(() => s.cleanup());
+    mergeByMaintainer(s, { start: ["maint", "dave"], side: listWith(side), sideAuthor: "dave", main: listWith(main), merged: listWith(merged) });
+    assert.deepEqual((await authority(s, s.maint)).maintainers, expected);
+  }
+});
+
 test("configuration committed before the team had a sync.json is judged by the first sync.json's list", async () => {
   const s = scratch();
   try {

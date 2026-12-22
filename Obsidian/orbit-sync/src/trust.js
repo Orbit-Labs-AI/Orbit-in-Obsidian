@@ -362,6 +362,7 @@ function ancestorsOf(graph, start) {
 
 const intersectLists = ls => (ls.length ? ls.slice(1).reduce((k, l) => k.filter(x => l.includes(x)), [...ls[0]]) : null);
 const samePeople = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+const settledByMerge = (list, sides) => [...new Set(sides.flat())].filter(x => list.includes(x) || sides.every(l => l.includes(x)));
 function onMainLine(graph, candidates) {
   let at = candidates.length > 1 ? graph.tip : "";
   while (at && !candidates.includes(at)) at = graph.parents.get(at)?.[0];
@@ -456,7 +457,8 @@ function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roste
     blobOf.set(sha, blob);
     let seen = parentSeen;
     if (sha === genesis || (r && !(inForce.length && inForce.every(i => versions[i].blob === blob)) && beforeList?.includes(loginAt(r)) && signed(sha))) {
-      versions.push({ sha, blob, maintainers: Object.freeze([...(sha === genesis ? adoptedList : listOfBlob(blob) || beforeList)]), ancestors: new Set(parentSeen) });
+      const list = listOfBlob(blob) || beforeList, sides = r.parents.length > 1 ? parents.flatMap(p => maximal(seenOf.get(p) || empty)).map(i => versions[i].maintainers) : null;
+      versions.push({ sha, blob, maintainers: Object.freeze(sides ? settledByMerge(list, sides) : [...list]), ancestors: new Set(parentSeen) });
       seen = new Set([...parentSeen, versions.length - 1]);
       allowed.add(sha);
     }
