@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const nodePath = require("node:path");
 const { createHash } = require("node:crypto");
+const { INHERITED_GIT_ENV } = require("../../orbit-core/node/git-binary");
 
 const PROMPT_ENV = {
   GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "",
@@ -336,6 +337,7 @@ function createGit({
   clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
 }) {
   const base = { ...env, ...PROMPT_ENV };
+  for (const name of Object.keys(env)) if (INHERITED_GIT_ENV.includes(name.toUpperCase())) delete base[name];
   const pos = (v, fb) => (Number.isFinite(v) && v > 0 ? v : fb);
   const tRead = pos(timeout, 60000), tWrite = pos(mutatingTimeout, MUTATING_TIMEOUT_MS), tMaint = pos(maintenanceTimeout, MAINTENANCE_TIMEOUT_MS);
   const limitFor = (args, l) => (

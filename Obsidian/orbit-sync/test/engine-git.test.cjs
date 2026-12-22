@@ -5,7 +5,37 @@ const os = require("node:os");
 const { EventEmitter } = require("node:events");
 const { execFile } = require("node:child_process");
 const { createGit, classify, MUTATING_TIMEOUT_MS } = require("../src/git");
-const { fakeClock, settle } = require("./engine-helpers.cjs");
+const { fakeClock, settle, scratchRepos, engineFor } = require("./engine-helpers.cjs");
+
+test("a shell's Git repository never receives vault edits even when its branch and upstream names match", async t => {
+  const vault = scratchRepos(), other = scratchRepos(), note = "notes/a.md";
+  t.after(vault.cleanup);
+  t.after(other.cleanup);
+  const original = other.head(other.remote);
+  vault.write(vault.bob, note, "only for vault members\n");
+  const env = { ...vault.env, GIT_DIR: other.bob + "/.git" };
+  const engine = engineFor({ ...vault, env }, vault.bob, { settings: { branch: "collab", upstream: "origin/collab" } });
+  t.after(() => engine.stop());
+  await engine.cycle("startup");
+  assert.equal(engine.status().state, "synced", engine.status().detail);
+  assert.equal(other.head(other.remote), original);
+  assert.equal(vault.remoteText(note), "only for vault members\n");
+});
+
+test("repository variables are stripped case-insensitively before setting a private index", async () => {
+  const calls = [];
+  const git = createGit({
+    cwd: os.tmpdir(), env: { Git_Dir: "outside", git_index_file: "outside", GIT_WORK_TREE: "outside", HOME: "here" },
+    execFile(binary, args, opts, callback) { calls.push(opts.env); callback(null); },
+  });
+  await git.run(["status"]);
+  await git.run(["write-tree"], { env: { GIT_INDEX_FILE: "private" } });
+  for (const env of calls) {
+    assert.equal(env.HOME, "here");
+    assert.equal(Object.values(env).includes("outside"), false);
+  }
+  assert.equal(calls[1].GIT_INDEX_FILE, "private");
+});
 
 const PRODUCTION_OFFLINE = [
   "error: RPC failed; curl 16 Error in the HTTP2 framing layer\nfatal: expected flush after ref listing",
