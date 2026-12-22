@@ -80,6 +80,42 @@ test("a section rule waits for the page edit check at save time, not only when t
   }
 });
 
+test("a note named while a pull holds its creation rule keeps its section under the final name", async t => {
+  const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { ".split-explorer": "/Tools\n" } });
+  const file = await d.on(d.app.vault.create("Work/Untitled.md", human));
+  d.app.workspace.trigger("orbit-sync:pulling", { modified: ["Other/b.md"] });
+  const created = d.plugin.assignCreated(file, "agent");
+  await d.on(d.app.fileManager.renameFile(file, "Work/Design.md"));
+  await d.on(d.app.fileManager.renameFile(file, "Work/Final.md"));
+  assert.equal(d.text(".split-explorer"), "/Tools\n");
+  d.app.workspace.trigger("orbit-sync:pulled", { modified: ["Other/b.md"] });
+  await d.on(created);
+  await d.settle();
+  assert.equal(d.text(".split-explorer"), "/Tools\n/Work/Final.md\n");
+  assert.equal(d.plugin.api.sectionOf(file.path), "agent");
+  assert.equal(d.text(file.path), human);
+  assert.deepEqual(d.notices(), []);
+});
+
+test("a creation rule held by a pull checks permission on the name the note gets", async t => {
+  const identity = identityWith({ actor: "maint" });
+  const { d } = await team(t, { identity, files: { ".split-explorer": "/Tools\n" } });
+  const file = d.item("Work/a.md");
+  d.app.workspace.trigger("orbit-sync:pulling");
+  const created = d.plugin.assignCreated(file, "agent");
+  await d.on(d.app.fileManager.renameFile(file, "Work/Final.md"));
+  const api = identity.plugin.api.access;
+  const can = api.can;
+  api.can = (action, path, opts) => action === "edit" && path === file.path
+    ? { ok: false, enforced: true, reason: "document", owners: ["ann"] }
+    : can(action, path, opts);
+  d.app.workspace.trigger("orbit-sync:pulled");
+  await d.on(created);
+  await d.settle();
+  assert.equal(d.text(".split-explorer"), "/Tools\n");
+  assert.match(d.notices().join(" "), /ann/);
+});
+
 test("restoring a legacy team snapshot cannot add an eighth property", async t => {
   const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { "Work/a.md": human } });
   const changes = [{ kind: "property", path: "Work/a.md", before: null, after: { key: "workspace", value: "agent" } }];
