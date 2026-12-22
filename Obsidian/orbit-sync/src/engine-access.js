@@ -148,13 +148,13 @@ class AccessPart {
     const pages = paths.filter(p => /\.md$/i.test(p) && !managedPath(p) && tracked.has(p));
     if (!pages.length) return new Map();
     this.policies ||= new PagePolicies({ headBlobs: list => this.headBlobs(list), readBlobs: (list, options) => this.catBlobs(list, options) });
-    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.() });
+    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.(), pages });
     const texts = await this.catBlobs(pages.map(p => `HEAD:${p}`));
     return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
   }
 
-  policiesOnDevice(paths, actionOf) {
-    return new Map(paths.filter(p => this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
+  policiesOnDevice(paths, actionOf, failure) {
+    return new Map(paths.filter(p => failure?.waitingForMoves?.has(p) || this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
   }
 
   pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map() } = {}) {

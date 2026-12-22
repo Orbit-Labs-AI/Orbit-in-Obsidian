@@ -57,8 +57,14 @@ class PagePolicies {
       moves: { trail: (path, seen) => this.moves?.trail?.(path, seen) || [path], leftFrom: () => null },
     });
   }
-  async follow({ tracked, admins, moves }) {
-    const paths = activeRecords(tracked), committed = paths.length ? await this.headBlobs(paths) : new Map();
+  async follow({ tracked, admins, moves, pages }) {
+    const paths = activeRecords(tracked);
+    if (paths.length && moves?.current) {
+      let current;
+      try { current = (typeof moves.ready === "function" ? moves.ready() : moves.ready) === false || await moves.current(); } catch {}
+      if (!current) throw Object.assign(new Error("The rename index is not up to date."), { waitingForMoves: new Set(pages) });
+    }
+    const committed = paths.length ? await this.headBlobs(paths) : new Map();
     const news = [...committed].filter(([file, blob]) => this.files.get(file) !== blob), texts = news.length ? await this.readBlobs(news.map(([, blob]) => blob), { maxBytes: RECORDS_MAX }) : new Map();
     if (news.some(([, blob]) => !texts.has(blob))) throw new Error("The committed page permissions could not be read.");
     Object.assign(this, { tracked, admins, moves });
