@@ -18,7 +18,7 @@ const swapPfx = (full, from, to) => (nfc(from) === full ? to : to + full.slice(n
 
 class PathMoves {
   constructor({ app, actor = () => null, onChange = () => {}, git = null, index } = {}) {
-    Object.assign(this, { app, actor, onChange, git, iOpt: index, moves: [], ks: new Set(), rds: new Set(), head: null, gc: 0, sc: 0, uns: 0, pathIndex: null });
+    Object.assign(this, { app, actor, onChange, git, iOpt: index, moves: [], ks: new Set(), rds: new Set(), head: null, gc: 0, sc: 0, uns: 0, pathIndex: null, ready: false });
   }
   watch(r) {
     const e = typeof r === "function" ? { ingest: r } : typeof r?.ingest === "function" ? r : null;
@@ -88,6 +88,8 @@ class PathMoves {
           this.head = h;
           this.deliv = true;
           for (const r of [...this.rds]) try { r.ingest(cs, { full: !b, base: b, head: h, git: this.git, moves: fm }); } catch {}
+          ch ||= !this.ready;
+          this.ready = true;
           this.uns += cs.length;
           if (!b || this.uns >= MOVES_INDEX_SAVE_COMMITS) this.saveIndex();
         } catch { this.rdy = false; break; }
@@ -130,6 +132,7 @@ class PathMoves {
       }
       this.resetWith(ms);
       this.head = m.head;
+      this.ready = true;
       aps.forEach(f => f());
       this.chg();
       return true;

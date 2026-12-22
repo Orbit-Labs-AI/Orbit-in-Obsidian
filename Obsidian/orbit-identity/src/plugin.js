@@ -23,6 +23,8 @@ const textWidthMod = () => require("../../orbit-collab-core/text-width");
 const propsMod = () => require("../../orbit-collab-core/properties");
 const permMod = () => require("../../orbit-collab-core/permissions");
 const vaultPathsMod = () => require("../../orbit-collab-core/vault-paths");
+const documentsMod = () => require("../../orbit-core/collab/document-store");
+const NO_POLICY = Object.freeze({ priority: "none", permission: "team" });
 const TEXT_WIDTH_DEFAULTS = Object.freeze({ textWidthSlider: false, textWidthDefault: 0, textWidthSliderLength: 100 });
 
 const IDENTITY_FALLBACK_ZH = Object.freeze({
@@ -86,7 +88,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 });
 const DISPOSABLE_FIELDS = Object.freeze([
   "_reminderService", "_reviewService", "reviews", "commentsService", "extension",
-  "access", "_guide", "references", "_lifecycle", "_moves", "statusSnapshot", "_docStore", "textWidth",
+  "access", "_guide", "references", "_lifecycle", "_moves", "statusSnapshot", "textWidth",
 ]);
 
 const changesMod = () => require("../../orbit-collab-core/changes");
@@ -215,7 +217,7 @@ class OrbitIdentityPlugin extends Plugin {
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
       pendingStorePaths: null, membersSettled: false, adminList: null, syncFileAdmins: null, device: null,
       settingsTrusted: false, storeMoving: false, storeClaimed: false, work: new Set(), storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
-      commentsService: null, _docStore: null, _docStoreReady: null, _sharedRegistered: false,
+      commentsService: null, closeDocuments: null, _sharedRegistered: false,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
     });
     permMod().configurePermissions({ isAdmin: l => this.isAdmin(l) });
@@ -232,6 +234,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.settings.language !== DEFAULT_SETTINGS.language) this.registerIdentityCommands();
 
     setLayout(layoutOf(app));
+    this.openDocuments();
     this.workspaceService = new (require("../../orbit-collab-core/workspace").WorkspaceService)(this);
     this.extension = new (require("../../orbit-collab-core/identity-extension").IdentityExtension)(this);
     this.extension.registerEditor();
@@ -347,7 +350,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list"]) }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list"]), ready: () => this.moves.ready === true }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -406,6 +409,7 @@ class OrbitIdentityPlugin extends Plugin {
     void this.refreshAdmins();
     this.registerEvent(workspace.on("orbit-workspace:changed", () => this.workspacePublished()));
     this.registerEvent(workspace.on("orbit-sync:pulled", d => this.pulled(d)));
+    this.registerEvent(workspace.on("orbit-documents:changed", () => { this.renderDocumentBadge(); this.access?.changed(); }));
     this.register(this.bus.subscribe(["git.head"], d => this.headMoved(d)));
     void Promise.resolve(this.workspaceService.whenPublished()).then(() => this.signalMilestone("identity:workspace"));
     try {
@@ -427,6 +431,7 @@ class OrbitIdentityPlugin extends Plugin {
     void layoutChecked.then(() => {
       if (this.disposed) return;
       this.layoutConfirmed = true;
+      this.emit("orbit-store:changed");
       sched("identity:device", "background", () => this.announceDevice());
       sched("identity:moves", "background", () => this.withGitSlot(() => this.moves.start()));
       sched("identity:lifecycle", "background", () => this.withGitSlot(() => this.lifecycle?.start()));
@@ -443,33 +448,15 @@ class OrbitIdentityPlugin extends Plugin {
     try { return await work(); } finally { release(); }
   }
 
-  async ensureDocStore() {
-    if (this.disposed) return null;
-    if (!this._docStore) {
-      const { createUnifiedStore } = require("../../orbit-core/storage/unified-store");
-      this._docStore = createUnifiedStore({
-        adapter: this.app.vault.adapter,
-        folderOf: col => place(col),
-        actor: () => this.getActor() || "",
-        device: () => this.deviceId() || "local",
-      });
-    }
-    if (!this._docStoreReady) this._docStoreReady = this._docStore.load().catch(() => {});
-    await this._docStoreReady;
-    return this._docStore;
-  }
-  cachedDocumentMeta(p) { return this._docStore?.getDocMeta?.(p) || null; }
-  async readDocumentMeta(p) {
-    return typeof this.workspaceService?.getDocumentPolicy === "function"
-      ? this.workspaceService.getDocumentPolicy(p)
-      : (await this.ensureDocStore())?.getDocMeta(p) || null;
-  }
-  async saveDocumentPolicy(p, patch) {
-    if (typeof this.workspaceService?.setDocumentPolicy === "function") await this.workspaceService.setDocumentPolicy(p, patch);
-    else await (await this.ensureDocStore())?.setDocMeta(p, patch);
-    this.renderDocumentBadge();
-    this.access?.changed?.();
-    this.emit("orbit-workspace:changed");
+  openDocuments() {
+    this.closeDocuments = documentsMod().openTaskStore(this.app, {
+      owner: this, logger: this.logger, actor: () => this.getActor(), device: () => this.deviceId(),
+      isAdmin: login => this.isAdmin(login), adminsKnown: () => this.adminsKnown(),
+      resolveMove: p => this.moves.resolve(p), movesReady: () => this.moves.ready,
+      folder: () => (this.layoutConfirmed || currentLayout() === 2 ? place("tasksDb") : ""),
+      exclusive: work => this.withStore(work),
+      onProblem: text => this.setIssue("documents", text ? new Error(text) : null),
+    });
   }
 
   referencesService() {
@@ -700,7 +687,6 @@ class OrbitIdentityPlugin extends Plugin {
   routeEntry(entry, p) {
     if (entry.key === "team") this.debounce("team", 300, () => void this.backgroundRefresh(false));
     else if (entry.key === "devices") this.debounce("devices", 300, () => void this.readDevices().then(() => { if (!this.disposed) this.changed(); }).catch(() => {}));
-    else if (entry.key === "tasksDb") void this._docStore?.invalidate?.([p]);
     else return JOURNAL_PLACES.includes(entry.key);
     return false;
   }
@@ -824,15 +810,16 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.disposed || file?.extension !== "md" || Array.isArray(file.children)) return false;
     try { this.validateNotePath(file.path); return true; } catch { return false; }
   }
+  knownPolicy(p) {
+    const doc = documentsMod().readDocument(this.app, p);
+    return doc.state === "loading" ? NO_POLICY : { priority: doc.priority, permission: PERMISSION_LABELS[doc.permission] ? doc.permission : "team" };
+  }
   renderDocumentBadge() {
     const el = this.badgeEl;
     if (!el || this.disposed) return;
     const file = this.activeMarkdownFile(), allowed = this.policyTarget(file);
-    const policy = require("../../orbit-collab-core/document-metadata").documentPolicy(allowed ? this.app.metadataCache.getFileCache(file)?.frontmatter : null);
-    const meta = allowed ? (this.cachedDocumentMeta(file.path) || this.workspaceService?.getDocumentPolicy?.(file.path) || null) : null;
-    const priority = meta?.priority || policy.values.priority;
-    const permission = meta?.permission || policy.values.permission;
-    const restricted = permMod().PERMISSIONS.includes(permission) && permission !== "team";
+    const { priority, permission } = allowed ? this.knownPolicy(file.path) : NO_POLICY;
+    const restricted = permission !== "team";
     const rev = JSON.stringify([allowed && file.path, priority, permission, this.settings.language]);
     if (el.dataset.revision === rev) return;
     el.dataset.revision = rev;
@@ -847,7 +834,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (restricted) setIcon(span(el, "orbit-document-priority-lock", undefined, { "aria-hidden": "true" }), "lock");
     el.setAttribute("aria-label", t("Priority: {priority} · Permissions: {permission}", {
       priority: t(PRIORITY_LABELS[priority]),
-      permission: t(PERMISSION_LABELS[permission] || PERMISSION_LABELS.team),
+      permission: t(PERMISSION_LABELS[permission]),
     }));
   }
 
@@ -877,6 +864,11 @@ class OrbitIdentityPlugin extends Plugin {
     const p = this.journalQueue.then(() => { this.assertActive(); return op(); });
     this.journalQueue = p.catch(() => {});
     return p;
+  }
+  withStore(work) {
+    const run = (this.storeClaimed ? this.journalQueue : Promise.resolve()).then(work);
+    this.journalQueue = Promise.all([this.journalQueue, run.catch(() => {})]).then(() => {});
+    return run;
   }
 
   refresh({ identity = false, journal = true, paths = null } = {}) {
@@ -1633,6 +1625,7 @@ class OrbitIdentityPlugin extends Plugin {
     const steps = [
       ["diagnostics", () => { if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } }); }],
       ["logger", () => void logger?.dispose().catch(() => {})],
+      ["documents", () => void this.closeDocuments?.().catch(() => {})],
       ...DISPOSABLE_FIELDS.map(field => [field, () => this[field]?.dispose?.()]),
       ["journal", () => void this.journal?.dispose?.()?.catch?.(() => {})],
       ["intercept", () => this.lifecycleIntercept?.()],
@@ -1645,7 +1638,7 @@ class OrbitIdentityPlugin extends Plugin {
     for (const [k, fn] of steps) this.unloadStep(k, fn);
     Object.assign(this, {
       commentsService: null, commentsRegistration: null, lifecycleIntercept: null, references: null,
-      liveLinks: null, _docStore: null, _docStoreReady: null, _sharedRegistered: false,
+      liveLinks: null, closeDocuments: null, _sharedRegistered: false,
       stopHead: null, syncNotice: null, actor: null, api: undefined, identityRequested: false,
     });
     for (const timer of this.timers?.values?.() || []) window.clearTimeout(timer);

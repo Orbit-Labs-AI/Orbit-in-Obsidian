@@ -1,8 +1,11 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { test } = require("node:test");
+const { afterEach, test } = require("node:test");
 const { createPageHost, page } = require("./helpers/page-host.cjs");
+
+const opened = [];
+afterEach(() => { for (const { plugin } of opened.splice(0)) { plugin.extension.dispose(); plugin.access.dispose(); } });
 
 const PLAN = "Notes/Plan.md", GUIDE = "Guides/Rules.md";
 const MEMBERS = ["alice", "bob", "carol", "dave"];
@@ -11,6 +14,7 @@ const shown = host => host.extension.personFields(PLAN, host.properties(PLAN), {
 
 async function open(options = {}) {
   const host = createPageHost({ members: MEMBERS, files: { [PLAN]: plan() }, ...options });
+  opened.push(host);
   await host.plugin.access.ready();
   const picks = [];
   Object.assign(host.load("orbit-core/collab/people.js"), {

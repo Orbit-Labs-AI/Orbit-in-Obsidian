@@ -249,7 +249,7 @@ api.deviceId()                        // this device's random ID (a UUID); null 
 api.preferences()                     // {language: "zh-CN" | "en"}: the suite preferences other plugins follow
 api.tiebreak(id, choice)              // the tie-breaker's choice for a tied single-choice vote (decision format 2)
 api.reviews                           // review service of agent pages (list, get, transition, timeline, ensureDecision, pageOf), or null
-api.moves                             // renamed documents: {version: 1, resolve(path, {since}), history(path), list()} (renamed documents below)
+api.moves                             // renamed documents: {version: 1, resolve(path, {since}), history(path), list(), ready()} (renamed documents below; ready(), 0.1.0-dev.23: the index has been restored or Git read once, announced by one orbit-moves:changed)
 api.properties                        // the document property model, properties.js (document properties below)
 api.access                            // owners and permissions: {version: 1, can, effective, rules, enforce, set, remove, setEnforce, openDialog, history} (0.1.0-dev.5)
 api.errors()                          // journal diagnostics

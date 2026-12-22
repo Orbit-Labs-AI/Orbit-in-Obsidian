@@ -31,6 +31,7 @@ const L = {
   startup: () => mod("startup", () => require("../orbit-core/runtime/startup")),
   guard: () => mod("guard", () => require("../orbit-core/runtime/post-processor")),
   openNote: () => mod("openNote", () => require("../orbit-core/storage/open-editor")),
+  docs: () => mod("docs", () => require("../orbit-core/collab/document-store")),
 };
 
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
@@ -64,10 +65,6 @@ const refusal = (p, r) => new Error(
     path: p, reason: t(L.props().REFUSALS[r] || L.props().REFUSALS.syntax),
   }),
 );
-const accessDocOf = fm => {
-  const m = L.meta();
-  return { owner: m.documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: m.documentLogins(fm.orbit_editors), assignees: m.documentLogins(fm.orbit_assignees) };
-};
 const excludedFolderOf = (folders, p) => {
   const lo = foldPath(p);
   return (folders || []).some(f => {
@@ -949,7 +946,8 @@ class IdentityExtension {
       const read = props.parse(text);
       if (read.refused) { problem = refusal(p, read.refused); return null; }
       const fm = read.frontmatter, changed = ep.ended ? ep.changed : bodyOf(text, end) !== ep.baseline;
-      if (!L.perm().canEdit(L.meta().documentPolicy(fm), actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc: accessDocOf(fm) }))) return null;
+      const doc = L.docs().readDocument(this.app, p, fm);
+      if (!L.perm().canEdit(doc, actor) || accessBlocks(this.plugin.access?.can?.("edit", p, { actor, doc }))) return null;
       if (!changed) {
         const rev = revertedFrontmatter(fm, end, ep.applied, actor, text[end] || "");
         if (!rev) return ep.applied ? { revert: true } : null;
@@ -1034,8 +1032,9 @@ class IdentityExtension {
     }
     this.plugin.validateNotePath(path);
     this.ws.assertWrite();
-    this.plugin.access?.assert?.("edit", path, { actor, doc: accessDocOf(fm) });
-    L.perm().assertCanEdit(L.meta().documentPolicy(fm), actor);
+    const doc = L.docs().readDocument(this.app, path, fm);
+    this.plugin.access?.assert?.("edit", path, { actor, doc });
+    L.perm().assertCanEdit(doc, actor);
   }
   async prepareNoteEdit(p, { read = false } = {}) {
     this.plugin.validateNotePath(p);
@@ -1101,6 +1100,7 @@ class IdentityExtension {
     assertMayHandOver(fm);
     if (owner === next) return { path: p, owner };
     const intent = await this.ws.audit({ action: "owner-change-intent", actor, path: p, before: { Owner: owner || "" }, after: { Owner: next } });
+    if (owner) await L.docs().taskStoreOf(this.app)?.ownerChanged(p, owner, next, { frontmatter: fm });
     await this.rewrite(file, cur => {
       this.assertNoteEdit(edit, cur);
       if (documentOwner(cur) !== owner) throw refused(t("The owner changed while choosing; review the property again."), "CONFLICT");
@@ -1269,10 +1269,9 @@ class IdentityExtension {
       if (!dry) { cs.forEach(el => el.remove()); rs.forEach(el => el.classList.remove("orbit-property-person")); }
       return cs.length > 0 || rs.length > 0;
     }
-    const p = view.file.path, fm = this.shownFrontmatter(view), { documentAuthors, documentPolicy } = L.meta();
-    const authors = documentAuthors(fm), members = this.members(), actor = this.actor(), docPolicy = documentPolicy(fm, "team");
-    const av = this.plugin.access?.can?.("edit", p, { actor, doc: { ...docPolicy.values, assignees: docPolicy.assignees } });
-    const editable = !(av && !av.ok && (av.enforced || ["loading", "protected", "unknown"].includes(av.reason))) && L.perm().canEdit(docPolicy, actor);
+    const p = view.file.path, fm = this.shownFrontmatter(view), authors = L.meta().documentAuthors(fm), members = this.members(), actor = this.actor();
+    const doc = L.docs().readDocument(this.app, p, fm), av = this.plugin.access?.can?.("edit", p, { actor, doc });
+    const editable = !(av && !av.ok && (av.enforced || ["loading", "protected", "unknown"].includes(av.reason))) && L.perm().canEdit(doc, actor);
     const failed = e => this.plugin.notifyError(e);
     const fields = this.personFields(p, fm, { actor, editable, authors, members, root });
     const rev = JSON.stringify([p, fields.map(f => [f.key, f.values, f.editable]), language(), members.map(m => m.id)]);
