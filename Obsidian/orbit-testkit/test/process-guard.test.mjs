@@ -15,11 +15,11 @@ const PLANTED_CEILING_MB = 900;
 const STARTS_WITHIN_MS = 30_000;
 const ENDS_WITHIN_MS = 15_000;
 
-function planted(t, body) {
+function planted(t, body, setup = "guardProcess();") {
   const folder = mkdtempSync(path.join(os.tmpdir(), "orbit-process-guard-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const file = path.join(folder, "planted.test.mjs");
-  writeFileSync(file, `import { describe, it } from "node:test";\nimport { guardProcess } from ${JSON.stringify(GUARD)};\nguardProcess();\n${body}\n`);
+  writeFileSync(file, `import { describe, it } from "node:test";\nimport { guardProcess } from ${JSON.stringify(GUARD)};\n${setup}\n${body}\n`);
   return file;
 }
 
@@ -63,12 +63,19 @@ describe("the guard of a test process", () => {
   });
 
   it("lets an ordinary file end by itself and does not keep it waiting", async t => {
-    const file = planted(t, "it(\"is quick\", () => {});");
-    const started = performance.now();
+    const file = planted(t, "it(\"is quick\", () => {});", `
+      import { mock } from "node:test";
+      import { Worker } from "node:worker_threads";
+      const unref = mock.method(Worker.prototype, "unref");
+      const watcher = guardProcess();
+      if (!unref.mock.calls.some(call => call.this === watcher)) {
+        watcher.unref();
+        throw new Error("the watcher keeps the process running");
+      }
+    `);
     const { code, signal, output } = await run(file);
     assert.deepEqual([code, signal], [0, null], output);
     assert.doesNotMatch(output, /process guard/);
-    assert.ok(performance.now() - started < ENDS_WITHIN_MS);
   });
 
   it("ends a process whose parent is gone, as after an alarm that killed only the outer one", { skip: process.platform === "win32" }, async t => {

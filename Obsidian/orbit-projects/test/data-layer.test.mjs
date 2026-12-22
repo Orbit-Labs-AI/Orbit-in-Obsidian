@@ -9,7 +9,7 @@ installObsidianMock();
 const require = createRequire(import.meta.url);
 const auth = require("../src/auth.js");
 const github = require("../src/github.js");
-const { createProjectsData, deviceIdOf, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
+const { createProjectsData, deviceIdOf, CARD_REUSE_MS, CARD_GONE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
 
 const BASE = "https://api.github.com";
 const PLUGIN_DIR = ".obsidian/plugins/orbit-projects";
@@ -342,6 +342,25 @@ test("background revalidation stops below the rate-limit reserve, a member's own
   await data.dispose();
 });
 
+for (const phase of ["login", "list"]) test("setting the clock back during a failed " + phase + " does not extend the background wait", async t => {
+  const clock = createClock();
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(1) } }, now: clock.now });
+  t.after(() => data.dispose());
+  if (phase === "list") await data.loadList(PULLS);
+  fake.state.offline = true;
+  for (let i = 0; i < 2; i++) await assert.rejects(data.loadList(PULLS), { code: "offline" });
+  fake.state.offline = false;
+  fake.reset();
+  const check = () => data.loadList(PULLS, { background: true });
+  await assert.rejects(check(), { code: "offline" });
+  assert.equal(fake.log.length, 0);
+  clock.shiftWallClock(-60 * 60_000);
+  clock.advanceSync(60_000);
+  assert.equal((await check()).items.length, 1);
+  assert.equal(apiCalls(fake).length, 1);
+  assert.equal(data.status().offline, false);
+});
+
 test("while GitHub cannot be reached, background revalidation sends nothing at first; the window's online event ends the wait at once", async () => {
   const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } } });
   await data.loadList(PULLS);
@@ -428,6 +447,56 @@ test("remoteHead says changed: false only when GitHub answers 304, so Orbit Sync
   await data.dispose();
 });
 
+test("an unavailable GitHub card hides its earlier list row and rechecks without the obsolete ETag after cooldown", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const { data, fake, events } = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1";
+  await data.loadList(PULLS);
+  assert.equal((await data.fetchCard(url)).title, "Pull 1");
+  await data.flush();
+  clock.advanceSync(2000);
+  pulls.pop();
+  events.length = 0;
+  const gone = { state: "gone", status: 404 };
+  assert.deepEqual(await data.fetchCard(url, { status: true, force: true }), gone);
+  assert.equal(data.lookup(url), null);
+  assert.ok(events.some(e => e.reason === "cards" && e.keys.includes("o/r#1")));
+  fake.reset();
+  assert.deepEqual(await data.fetchCard(url, { status: true }), gone);
+  assert.equal(fake.log.length, 0);
+  clock.shiftWallClock(-1000);
+  assert.equal(data.lookup(url), null, "a clock correction does not make an older row a new answer");
+  clock.shiftWallClock(1000);
+  clock.advanceSync(CARD_GONE_MS);
+  assert.equal(data.lookup(url), null);
+  pulls.push(pullRequest("o/r", 1, { title: "Restored" }));
+  assert.equal((await data.fetchCard(url))?.title, "Restored");
+  assert.equal(data.lookup(url)?.title, "Restored");
+  assert.deepEqual(apiCalls(fake).map(call => call.conditional), [false]);
+});
+
+test("reopening Projects cannot restore a deleted card from either snapshot, but a later list can restore it", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const first = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => first.data.dispose());
+  const url = "https://github.com/o/r/pull/1";
+  await first.data.loadList(PULLS);
+  await first.data.fetchCard(url);
+  await first.data.flush();
+  pulls.pop();
+  assert.equal((await first.data.fetchCard(url, { status: true, force: true })).state, "gone");
+  await first.data.dispose();
+  const { data } = setup({ app: first.app, fake: first.fake, now: clock.now });
+  t.after(() => data.dispose());
+  await data.preload(["o/r"]);
+  assert.equal(data.lookup(url), null);
+  clock.advanceSync(CARD_GONE_MS);
+  pulls.push(pullRequest("o/r", 1, { title: "Available again" }));
+  await data.loadList(PULLS);
+  assert.equal(data.lookup(url)?.title, "Available again");
+});
+
 test("a start with stored cards sends no card request: fetchCard answers from this device's card while it is younger than an hour, then revalidates it", async () => {
   const app = createMockApp();
   let clock = Date.parse("2026-11-22T08:00:00Z");
@@ -504,6 +573,26 @@ test("creating the data layer reads no file, sends no request and starts no time
   await turn();
   assert.ok(reads.every(path => path.startsWith(`${PLUGIN_DIR}/snapshots/`)), reads.join(", "));
   await data.dispose();
+});
+
+test("a clock correction invalidates both saved and missing cards and prefers a current answer over a future row", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1", missing = "https://github.com/o/r/pull/2";
+  await data.loadList(PULLS);
+  assert.equal((await data.fetchCard(url)).title, "Pull 1");
+  assert.equal((await data.fetchCard(missing, { status: true })).state, "gone");
+  pulls[0].title = "New title";
+  pulls.push(pullRequest("o/r", 2));
+  fake.reset();
+  clock.shiftWallClock(-3600_000);
+  assert.equal(data.lookup(url).stale, true);
+  assert.equal((await data.fetchCard(url)).title, "New title");
+  assert.equal(data.lookup(url).stale, false);
+  assert.equal((await data.fetchCard(missing))?.title, "Pull 2");
+  await data.fetchCard(url);
+  assert.equal(apiCalls(fake).length, 2);
 });
 
 test("GitHub cards expose the age of rows and refresh after an hour even when GitHub keeps the edit timestamp", async t => {

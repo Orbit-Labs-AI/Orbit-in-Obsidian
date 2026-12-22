@@ -401,6 +401,49 @@ test("View choices never go to data.json, and only a maintainer saves the team's
   assert.equal(saves, 0);
 });
 
+async function teamFixture(t) {
+  const f = await createBoardFixture({ initialData: { layout: "table", projectRoot: "产品与研发", future: "keep" } });
+  t.after(() => f.cleanup());
+  f.plugin.teamEditable = () => true;
+  f.app.vault.adapter.read = async () => JSON.stringify(f.plugin._saved);
+  return f;
+}
+
+test("Unreadable team defaults keep the project folder and cannot be overwritten with built-in defaults", async t => {
+  const { plugin, view } = await teamFixture(t);
+  const read = plugin.loadData;
+  const saves = countCalls(plugin, "saveData");
+  plugin.loadData = async () => undefined;
+  await plugin.onExternalSettingsChange();
+  assert.deepEqual([plugin.teamPrefs.tabs.tasks.layout, plugin.prefs.projectRoot], ["table", "产品与研发"]);
+  await assert.rejects(plugin.saveTeamPrefs(view.teamData()), /cannot be read/);
+  assert.equal(saves.calls, 0);
+  plugin.loadData = read;
+  await plugin.onExternalSettingsChange();
+  await plugin.saveTeamPrefs({ ...view.teamData(), layout: "board" });
+  assert.deepEqual([plugin._saved.layout, plugin._saved.projectRoot, plugin._saved.future], ["board", "产品与研发", "keep"]);
+});
+
+test("A team default save reports a dropped write and reloads a competing write instead of claiming success", async t => {
+  const { plugin, view } = await teamFixture(t);
+  plugin.saveData = async () => {};
+  const save = () => plugin.saveTeamPrefs({ ...view.teamData(), layout: "board" });
+  assert.equal(await plugin.run("Save as team default", save, null, view), false);
+  assert.match(view.statusText.textContent, /not saved/);
+  assert.equal(plugin.teamPrefs.tabs.tasks.layout, "table");
+  plugin.saveData = async () => { plugin._saved = { layout: "list", projectRoot: "New project folder" }; };
+  await assert.rejects(save(), /changed/);
+  assert.deepEqual([plugin.teamPrefs.tabs.tasks.layout, plugin.prefs.projectRoot], ["list", "New project folder"]);
+});
+
+test("A team default save checks the maintainer again after reading the file", async t => {
+  const { plugin, app, view } = await teamFixture(t);
+  const saves = countCalls(plugin, "saveData");
+  app.vault.adapter.read = async () => { plugin.teamEditable = () => false; return JSON.stringify(plugin._saved); };
+  await assert.rejects(plugin.saveTeamPrefs(view.teamData()), /maintainer/);
+  assert.equal(saves.calls, 0);
+});
+
 test("An open Board stays open across a plugin reload: unloading detaches no Board tab", async () => {
   const f = await createBoardFixture();
   let detached = 0;
@@ -636,6 +679,23 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   f.workspace.history = async () => [];
   await renderActivity(f.plugin, f.app, "missing", empty, () => true);
   assert.ok(empty.textContent.includes("No recorded activity yet."));
+});
+
+test("Task History lists a completion seen again after the task was reopened on the Board, and joins what several devices saw of one", async t => {
+  const f = await createBoardFixture({ snapshot: { tasks: [] } });
+  t.after(() => f.cleanup());
+  f.state.tasks = tasksOf(f.makeRecord);
+  f.bumpRevision();
+  const at = hour => new Date(Date.UTC(2026, 10, 1, hour)).toISOString();
+  const seen = (hour, observedBy) => ({ id: `o${hour}`, at: at(hour), action: "source-observation", observedBy, changes: "fields", before: [{ id: "t1", values: { status: "todo" } }], after: [{ id: "t1", values: { status: "done" } }] });
+  const onBoard = { actor: "alice", observedBy: "alice", taskId: "t1" };
+  f.workspace.history = async () => [
+    seen(1, "alice"), seen(2, "bob"), { ...onBoard, id: "i3", at: at(3), action: "source-edit-intent", patch: { status: "todo" } },
+    { ...onBoard, id: "c4", at: at(4), action: "source-edit-completed", intent: "i3" }, seen(5, "alice"), seen(6, "bob"),
+  ].reverse();
+  const list = f.doc.createElement("div");
+  await f.activityModule.renderActivity(f.plugin, f.app, "t1", list, () => true);
+  assert.deepEqual([...list.querySelectorAll(".orbit-board-activity-row")].map(row => row.classList.contains("is-observed")), [true, false, true]);
 });
 
 test("Due today, overdue badges and counts follow local midnight and a sleeping window without a task change", async t => {

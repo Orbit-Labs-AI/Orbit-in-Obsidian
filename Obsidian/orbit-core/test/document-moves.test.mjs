@@ -1,4 +1,4 @@
-import { describe, it, mock } from "node:test";
+import { beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -14,10 +14,12 @@ const MINUTE = 60000, HOUR = 60 * MINUTE;
 const byAlice = () => ({ Owner: "alice" });
 const from = ms => new Date(Date.now() + ms).toISOString();
 const ago = minutes => from(-minutes * MINUTE);
-const tick = async () => { const now = Date.now(); while (Date.now() <= now + 1) await new Promise(done => setTimeout(done, 1)); };
 const restricted = (at, patch = {}, extra = {}) => ({ [fileOf("alice", at)]: lineOf("alice", PLAN, { permission: "owner", ...patch }, { at, ...extra }) });
 
+beforeEach(t => t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 1, 12) }));
+
 async function open(t, login, { pages, files = {}, vault = createVault({ pages, files }), ...options }) {
+  const tick = () => t.mock.timers.tick(2);
   const device = openDevice(vault, login, options), store = taskStoreOf(device.app), { notes } = vault;
   t.after(() => device.close());
   await store.whenReady();
@@ -28,9 +30,9 @@ async function open(t, login, { pages, files = {}, vault = createVault({ pages, 
   return {
     login, vault, device, store, page, create, trash,
     permission: path => page(path).permission, documentId: path => page(path).documentId,
-    save: async (path, patch) => { const saved = await store.saveDocument(path, patch); await tick(); return saved; },
-    rename: async (old, path) => { renamePage(vault, device, old, path); await turns(); await tick(); },
-    remove: async path => { await trash(path); const told = await store.documentRemoved(path); await tick(); return told; },
+    save: async (path, patch) => { const saved = await store.saveDocument(path, patch); tick(); return saved; },
+    rename: async (old, path) => { renamePage(vault, device, old, path); await turns(); tick(); },
+    remove: async path => { await trash(path); const told = await store.documentRemoved(path); tick(); return told; },
     pull: async renames => { for (const [old, path] of renames) { const front = notes.get(old); await trash(old); await create(path, front); } await device.pull(); await turns(); },
   };
 }
@@ -250,6 +252,22 @@ describe("the record of a deleted page", () => {
     assert.equal(await alice.remove(RENAMED), true);
     for (const path of [PLAN, RENAMED]) await alice.create(path);
     assert.deepEqual([alice.permission(PLAN), alice.permission(RENAMED)], ["team", "team"]);
+  });
+
+  it("leaves a maintainer's restriction to the next page of that name when only the earlier owner tells of the deletion, for a page that was never deleted has the same lines, until whoever owns it now chooses once", async t => {
+    const told = [], admins = ["carol"];
+    for (const isDeleted of [true, false]) {
+      const files = { [fileOf("carol", ago(9))]: lineOf("carol", PLAN, { permission: "owner", priority: "urgent" }, { at: ago(9) }) }, alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files, admins });
+      if (isDeleted) await alice.trash(PLAN);
+      await alice.store.documentRemoved(PLAN);
+      const bob = await open(t, "bob", { vault: alice.vault, admins }), name = isDeleted ? "a new page of bob's" : "the same page, with bob typed in as its owner", settings = () => { const { permission, priority } = bob.page(PLAN); return [permission, priority]; };
+      await bob.create(PLAN, { Owner: "bob" });
+      told.push(alice.vault.lines().map(({ op, actor, path, patch, from, gone }) => ({ op, actor, path, patch, from, gone })));
+      assert.deepEqual(settings(), ["owner", "urgent"], name);
+      await bob.save(PLAN, { permission: "team", priority: "none" });
+      assert.deepEqual(settings(), ["team", "none"], name);
+    }
+    assert.deepEqual(told[0], told[1]);
   });
 
   it("two pages that used one name come back from their deletion each with its own record", async t => {

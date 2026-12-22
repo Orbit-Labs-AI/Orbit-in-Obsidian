@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
-const { saveOpenNote, unsavedTexts } = createRequire(import.meta.url)("../storage/open-editor.js");
+const { saveOpenNote, hasUnsavedText, unsavedTexts } = createRequire(import.meta.url)("../storage/open-editor.js");
 
 function open(disk, ...panes) {
   const file = { path: "a.md" }, writes = [];
@@ -23,6 +23,16 @@ function open(disk, ...panes) {
   at.save = () => saveOpenNote(at.app, file);
   return at;
 }
+
+test("the current mode supplies the text even when empty, and an unreadable pane never borrows the hidden source", () => {
+  const file = { path: "a.md" }, view = { file, editor: { getValue: () => "disk\n" } };
+  const unsaved = () => hasUnsavedText([{ view }], file, "\uFEFFdisk\r\n");
+  assert.equal(unsaved(), false);
+  view.getViewData = () => "";
+  assert.equal(unsaved(), true);
+  view.getViewData = () => undefined;
+  assert.equal(unsaved(), true);
+});
 
 test("a note with no loaded editor never enters the vault write queue to save typing", async () => {
   for (const at of [open("text"), open("text", { shown: "", saved: null, dirty: true })]) {

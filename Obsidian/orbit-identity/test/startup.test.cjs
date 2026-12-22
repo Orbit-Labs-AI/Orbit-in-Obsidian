@@ -346,6 +346,17 @@ test("peer APIs read the current member folder and store readiness and delegate 
   assert.deepEqual(calls, [["Notes/a.md", "bob"]]);
 });
 
+test("a refused edit request rejects the public API without also showing a notice", async t => {
+  const { plugin } = await started();
+  t.after(() => plugin.unload());
+  const notices = [];
+  plugin.notifyError = error => notices.push(error.message);
+  plugin.workspaceService.createTask = async () => { throw Object.assign(new Error("workspace still loading"), { code: "NOT_READY" }); };
+  await assert.rejects(plugin.api.access.askToEdit("Notes/a.md", "alice"), { code: "NOT_READY", message: "workspace still loading" });
+  await assert.rejects(plugin.api.access.askToEdit("Notes/a.md", ""), /Nobody is in charge|负责人/);
+  assert.deepEqual(notices, []);
+});
+
 test("access rules are read in onload, so verdicts need no layout", async t => {
   const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }) };
   const host = await started({ files, folders: ["Notes", "Restricted"] });
@@ -355,6 +366,27 @@ test("access rules are read in onload, so verdicts need no layout", async t => {
   await host.plugin.refresh({ identity: true });
   assert.equal(host.plugin.api.access.can("edit", "Notes/a.md").ok, true);
   assert.equal(host.plugin.api.access.can("edit", "Restricted/a.md").reason, "folder");
+});
+
+test("access.check refuses malformed source and destination paths before looking up a note", async t => {
+  const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Résumé/": { owners: ["bob"], editors: ["bob"] } } }) };
+  const host = await started({ files, folders: ["Notes", "Résumé"] });
+  t.after(() => host.plugin.unload());
+  await host.settle();
+  await host.plugin.refresh({ identity: true });
+  const check = (path, other) => host.plugin.api.request({ operation: "access.check", action: "move", path, ...other });
+  const seen = [], resolve = host.plugin.access.docOf.bind(host.plugin.access);
+  host.plugin.access.docOf = p => { seen.push(p); return resolve(p); };
+  for (const bad of ["./Résumé/a.md", "/Résumé/a.md", "Notes/../Résumé/a.md", "Résumé\\a.md", "Résumé//a.md", "Résumé./a.md", "C:/Résumé/a.md", "Résumé/a.md\0", "", null, 12]) {
+    await assert.rejects(check(bad), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(check("Notes/a.md", { to: bad }), { code: "INVALID_ARGUMENT" });
+  }
+  assert.deepEqual(seen, []);
+  const folded = await check("RÉSUMÉ/".normalize("NFD"));
+  assert.equal(folded.reason, "folder");
+  assert.deepEqual(plain(folded.effective.owners), ["bob"]);
+  assert.equal((await check("Notes/pic.png", { to: "Résumé/pic.png" })).reason, "folder");
+  assert.equal((await check("Notes/a.pdf", { to: "Notes/b.pdf" })).ok, true);
 });
 
 test("api.access.editRefusal answers with the suite's one refusal table: pending while the rules load, the owners once they refuse", async t => {
@@ -447,6 +479,51 @@ test("refusing another member's comment reaction speaks the member's language", 
   await assert.rejects(host.plugin.api.mutate("reaction", "c1--someone", { commentId: "c1", value: "+1" }), /只能修改自己的评论回应/);
 });
 
+test("a change to access rules is worked out again in its write turn: what a pull brought meanwhile stays, a first file is never written over, and another account changes nothing", async t => {
+  const { createMemoryDisk } = await import("../../orbit-testkit/disk.mjs");
+  const { createAdapter } = await import("../../orbit-testkit/adapter.mjs");
+  const { app, resolveModule } = await createIdentityHost();
+  const { AccessHost } = resolveModule("./access");
+  const rule = who => ({ owners: [who], editors: [who], duty: "" });
+  const text = rules => JSON.stringify({ schema: 1, enforce: true, rules });
+  for (const present of [true, false]) {
+    const disk = createMemoryDisk(), adapter = createAdapter(disk);
+    app.vault.adapter = adapter;
+    const notices = [];
+    let actor = "maint", inTurn = null;
+    const host = new AccessHost({ app, getActor: () => actor, isAdmin: () => true, admins: () => ["maint"], notifyError: err => notices.push(err.message) });
+    t.after(() => { host.dispose(); disk.end(); });
+    const file = host.file, rules = { "Plans/": rule("maint") };
+    if (present) disk.outside.write(file, text(rules));
+    await host.ready();
+    for (const op of ["process", "write"]) {
+      const run = adapter[op];
+      adapter[op] = (p, ...args) => {
+        if (p === file && inTurn) { const act = inTurn; inTurn = null; act(); }
+        return run(p, ...args);
+      };
+    }
+    const pulled = text({ ...rules, "Salaries/": rule("carol") }), pull = () => { inTurn = () => disk.outside.write(file, pulled); };
+    pull();
+    if (!present) {
+      await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
+      assert.equal(disk.text(file), pulled);
+    }
+    await host.set("Notes/", rule("maint"));
+    assert.deepEqual(Object.keys(host.rules()).sort(), ["Notes/", "Plans/", "Salaries/"]);
+    disk.outside.mkdir("Budget");
+    pull();
+    host.followRename(new TFolder("Budget"), "Plans");
+    await host.queue;
+    const saved = disk.text(file);
+    assert.deepEqual(Object.keys(JSON.parse(saved).rules).sort(), ["Budget/", "Salaries/"]);
+    assert.deepEqual(notices, []);
+    inTurn = () => { actor = "carol"; };
+    await assert.rejects(host.set("Team/", rule("maint")), { code: "NOT_READY" });
+    assert.equal(disk.text(file), saved);
+  }
+});
+
 test("a rename of a ruled folder is followed after a sync cycle that pulled nothing, and held back only for the paths a pull names", async () => {
   const host = await createIdentityHost();
   const { AccessHost } = host.resolveModule("./access");
@@ -477,6 +554,15 @@ test("a rename of a ruled folder is followed after a sync cycle that pulled noth
   access.followRename(folder, "Projects/Alpha");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(writes.length, 2);
+});
+
+test("Identity refuses a handoff when the device choice cannot be read", async () => {
+  const host = await createIdentityHost();
+  const { restoreObsidianGit } = host.resolveModule("./sync-takeover");
+  const writes = [];
+  const adapter = { exists: async () => true, read: async () => '{"enabled":', write: async p => writes.push(p) };
+  await assert.rejects(restoreObsidianGit({ vault: { configDir: ".obsidian", adapter } }), /device\.json/);
+  assert.deepEqual(writes, []);
 });
 
 test("letting Obsidian Git sync restores its timers and restarts them", async () => {
@@ -575,7 +661,7 @@ test("the access rules load reads the two rule files and only checks that the sy
   t.after(() => host.plugin.unload());
   await host.plugin.access.ready();
   const reads = host.state.io.filter(([kind]) => kind === "read").map(([, filePath]) => filePath);
-  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")), ["Tools/obsidian/access.json"]);
+  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")).sort(), ["Tools/obsidian/access.json", "Tools/obsidian/protection.json"]);
   assert.equal(host.plugin.access.managed, true);
 });
 

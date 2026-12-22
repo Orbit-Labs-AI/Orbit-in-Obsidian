@@ -195,7 +195,7 @@ describe("the reference graph", () => {
     assert.deepEqual(types, [["dangling", "task:t"], ["orphan", "comment:r"], ["orphan", "position:z"], ["orphan-attachment", "x.png"]]);
   });
 
-  it("plans a folder of five hundred documents with their tasks quickly", () => {
+  it("plans a folder of five hundred documents with a bounded number of passes over its records", () => {
     const documents = [], records = [];
     for (let i = 0; i < 500; i++) {
       documents.push(doc("Big/" + i + ".md"));
@@ -204,11 +204,14 @@ describe("the reference graph", () => {
     }
     documents.push(doc("Other.md"));
     const graph = buildGraph({ documents, records });
-    const started = performance.now();
+    let visits = 0;
+    const values = graph.nodes.values.bind(graph.nodes);
+    graph.nodes.values = function* () {
+      for (const node of values()) { visits++; yield node; }
+    };
     const result = plan(graph, { paths: ["Big"] });
-    const ms = performance.now() - started;
     assert.equal(result.items.length, 500);
     assert.equal(result.shared.length, 500);
-    assert.ok(ms < 500, "planned in " + ms.toFixed(1) + " ms");
+    assert.ok(visits <= 9 * records.length, `planning visited ${visits} nodes for ${records.length} records`);
   });
 });

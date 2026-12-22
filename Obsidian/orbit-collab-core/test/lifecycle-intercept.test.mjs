@@ -60,6 +60,18 @@ test("a delete of one page from a note's editor asks about that page only, thoug
   } finally { h.done(); }
 });
 
+test("Note Composer can redirect links after either Orbit or Obsidian deletes the merged note, but not after cancellation", async () => {
+  for (const [outcome, nativeResult, expected] of [["applied", false, true], ["cancelled", true, false], ["native", true, true], ["native", false, false]]) {
+    let calls = 0;
+    const app = { workspace: {}, fileManager: { trashFile: async () => { calls++; return nativeResult; } } };
+    const remove = installIntercept(app, { intercept: async () => outcome });
+    try {
+      assert.equal(await app.fileManager.trashFile({ path: "Notes/Source.md" }), expected, outcome);
+      assert.equal(calls, outcome === "native" ? 1 : 0);
+    } finally { remove(); }
+  }
+});
+
 test("a deletion from code that Orbit refuses or cannot finish rejects, and Obsidian does not delete the file instead", async () => {
   const deleted = [], app = { workspace: {}, fileManager: { trashFile: async file => { deleted.push(file.path); } } };
   const remove = installIntercept(app, { intercept: async () => ({ failed: new Error("You may not delete Notes/a.md") }) });

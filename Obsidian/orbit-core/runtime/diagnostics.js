@@ -194,7 +194,7 @@ function withinDeadline(work, deadlineMs) {
   return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
 }
 
-function createSink(options = {}) {
+function createSink({ app, ...options } = {}) {
   const settings = { ...DEFAULTS, ...options };
   const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
   const ringSlots = new Array(capacity), pending = [], summary = new Map(), attachments = new Map(), localTierRecords = new WeakSet();
@@ -202,7 +202,7 @@ function createSink(options = {}) {
   const home = homeDirectory();
   let ringStart = 0, ringLength = 0, sleepDetector = null, writer = null, perfWriter = null, sharedMode = false;
   let device = "", login = "", timer = null, timerAt = 0, flushing = null, dropped = 0, fullMonth = "";
-  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home), binding = 0;
+  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home), binding = 0, offQuit = null;
   const retried = new WeakSet();
   const counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
 
@@ -250,15 +250,19 @@ function createSink(options = {}) {
     sink.configure({});
   };
 
+  const waiting = () => Boolean(flushing || pending.length || summary.size || dropped);
+
+  async function flushPending(active) {
+    clearTimer();
+    const written = await sink.flush().catch(() => 0);
+    if (!active() || !waiting()) return written;
+    return written + await sink.flush().catch(() => 0);
+  }
+
   async function drain(owns) {
     const current = binding, active = () => current === binding && owns();
     if (!active()) return 0;
-    clearTimer();
-    try {
-      const written = await sink.flush().catch(() => 0);
-      if (!active() || (!flushing && !pending.length && !summary.size)) return written;
-      return written + await sink.flush().catch(() => 0);
-    } finally { if (active()) resetHost(); }
+    try { return await flushPending(active); } finally { if (active()) resetHost(); }
   }
 
   function noteWriteFailure(error, month) {
@@ -346,7 +350,14 @@ function createSink(options = {}) {
         for (const entry of [...pending, ...ringRecords()]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
       }
       for (const entry of pending) { if (login) entry.login ??= login; entry.device ??= device || undefined; }
-      if (writable()) schedule(settings.urgentMs); else clearTimer();
+      if (writable()) {
+        offQuit ||= require("./quit").onQuit(app, () => waiting() ? flushPending(writable) : null);
+        schedule(settings.urgentMs);
+      } else {
+        offQuit?.();
+        offQuit = null;
+        clearTimer();
+      }
     },
     configured: () => writable(),
     attach(plugin) {
@@ -454,7 +465,7 @@ function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
   if (existing && Number(existing.version) >= SINK_VERSION) return existing;
-  const sink = createSink();
+  const sink = createSink({ app });
   if (existing && typeof existing === "object") {
     sink[DIAG_STATE].seedFromLegacy(existing);
     if (existing.orbitOwner) sink.orbitOwner = existing.orbitOwner;

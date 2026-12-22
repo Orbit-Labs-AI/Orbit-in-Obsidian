@@ -4,17 +4,16 @@ const { stableId, archivedPath, hiddenPath, safePath } = require("./markdown");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { isUuid } = require("../orbit-core/runtime/ids");
 const { place, recordAt, currentLayout, inStore } = require("./store-layout");
-const { movesOf } = require("./git-history");
 const { documentIdOf } = require("./file-evidence");
-const { _p: { nfc, push, has, SHA } } = require("./path-moves");
+const { _p: { has } } = require("./path-moves");
+const { SHA, inOrder, nfc, once, stepOf } = require("./page-stays");
 
 const KEYS = ["schema", "id", "event", "path", "to", "documentId", "at", "by", "commit"];
 const KEY_SIG = "at,by,commit,documentId,event,id,path,schema,to";
 const REC = ["deleted", "restored", "moved"];
-const EV = ["created", "moved", "archived", "deleted", "restored"];
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const SINCE = Date.parse("2026-10-28T00:00:00.000Z");
-const page = p => typeof p === "string" && /\.md$/i.test(p) && !hiddenPath(p) && !inStore(p);
+const isPage = p => typeof p === "string" && /\.md$/i.test(p) && !hiddenPath(p) && !inStore(p);
 const recordId = (c, e, p) => stableId(JSON.stringify([c, e, p]));
 const recordText = r => JSON.stringify(Object.fromEntries(KEYS.map(k => [k, r[k]])), null, 2) + "\n";
 
@@ -28,40 +27,15 @@ function validRecord(v, n = "") {
   return v;
 }
 
-function eventsOf(cs, moves, { before = new Map(), archived = p => archivedPath(p) } = {}) {
-  const events = [], last = new Map([...before].map(([k, v]) => [nfc(k), v]));
-  const cuts = new Set(), arr = new Map();
-  for (const m of moves) if (m.inferred) { cuts.add((m.left?.sha || m.sha) + "\0" + nfc(m.from)); arr.set(m.sha + "\0" + nfc(m.to), m); }
-  const put = (c, event, path, ex) => { const it = { event, path, to: "", at: c.at, by: c.login || "", commit: c.sha, ...ex }; events.push(it); last.set(nfc(path), it); };
-  const mv = (a, b) => (archived(b) && !archived(a) ? "archived" : "moved");
-  const arrive = k => { if (!last.has(k) || ["deleted", "moved", "archived"].includes(last.get(k).event)) last.set(k, { event: "arrived" }); };
-  cs.forEach(c => {
-    for (const { status: st, path: p, oldPath: o, oldBlob: ob, newBlob: nb } of c.changes) {
-      if (st === "R" && (page(o) || page(p))) {
-        put(c, mv(o, p), o, { to: p, blob: ob });
-        arrive(nfc(p));
-      } else if (st === "D" && page(o)) {
-        if (!cuts.has(c.sha + "\0" + nfc(o))) put(c, "deleted", o, { blob: ob });
-      } else if (st === "A") {
-        const m = arr.get(c.sha + "\0" + nfc(p));
-        if (m && page(m.from)) { put(c, mv(m.from, p), m.from, { to: p, blob: nb, inferred: true }); arrive(nfc(p)); }
-        else if (page(p)) put(c, last.get(nfc(p))?.event === "deleted" ? "restored" : "created", p, { blob: nb });
-      }
-    }
-  });
-  return { events, last };
-}
-
 class DocumentLifecycle {
   constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
     Object.assign(this, {
       app, moves, tracked, docsOf: documents, canWrite, ensureFolder, onChange, onNotice,
-      evs: [], last: new Map(), byP: new Map(), arr: new Map(), seq: 0, records: new Map(),
-      files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(),
-      dels: [], fc: 0, trk: new Map(), sig: "",
+      records: new Map(), files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(), trk: new Map(), sig: "",
     });
-    this.unw = moves?.watch?.({ key: "lifecycle", ingest: (c, i) => this.ingest(c, i), snapshot: e => this.snap(e), restore: (p, d) => this.rest(p, d) }) || null;
+    this.unw = moves?.watch?.({ key: "lifecycle", ingest: info => this.ingest(info), snapshot: () => [...this.bids], restore: part => this.rest(part) }) || null;
   }
+  get read() { return this.moves?.ready === true; }
   async start() {
     if (this.on || this.dead) return;
     this.on = true;
@@ -72,7 +46,7 @@ class DocumentLifecycle {
         const ps = [f?.path, n === "rename" ? o : null];
         if (Array.isArray(f?.children) || ps.includes(place("scope"))) this.trk.clear();
         if (ps.some(x => typeof x === "string" && x.startsWith(place("documents") + "/"))) return this.sched();
-        if (!ps.some(page)) return;
+        if (!ps.some(isPage)) return;
         this.kIdx = null;
         if (n !== "modify") { clearTimeout(this.cTm); this.cTm = setTimeout(() => { this.cache = this.kIdx = null; this.chg(); }, 500); }
       }));
@@ -82,46 +56,46 @@ class DocumentLifecycle {
     void this.persist();
   }
   retry() { if (this.blk && !this.busy) void this.persist(); }
-  layoutSwitched() { for (const m of [this.records, this.files, this.problems, this.wr, this.st]) m.clear(); this.sched(0); }
-  ingest(cs, { full = false, head = null, git = null, moves = null } = {}) {
+  layoutSwitched() {
+    for (const m of [this.records, this.files, this.problems, this.wr, this.st]) m.clear();
+    this.lines = null;
+    this.sched(0);
+  }
+  ingest({ head = null, git = null } = {}) {
     if (this.dead) return;
-    if (git) this.git = git;
-    const rb = full || !this.gR;
-    const found = Array.isArray(moves) ? moves : movesOf(cs);
-    if (full) { this.evs = []; this.last = new Map(); this.seq = 0; }
-    if (!rb) for (const m of found) if (m.left) this.takeBack(m);
-    const { events, last } = eventsOf(cs, found, { before: this.last, archived: p => archivedPath(p, this.app) });
-    for (const e of events) { e.seq = ++this.seq; this.evs.push(e); }
-    this.last = last;
-    this.gR = true;
-    this.head = head;
-    rb ? this.reindex() : this.idxEv(events);
+    Object.assign(this, { git: git || this.git, head, cache: null, kIdx: null });
     void this.after();
   }
-  takeBack({ from, left }) {
-    const key = nfc(from), own = this.byP.get(key) || [], i = own.findIndex(e => e.event === "deleted" && e.commit === left.sha);
-    if (i < 0) return;
-    const [gone] = own.splice(i, 1);
-    for (const list of [this.evs, this.dels]) list.splice(list.indexOf(gone), 1);
-    this.fc--;
-    if (own[i]?.event === "restored") own[i].event = "created";
-    if (this.last.get(key) === gone) this.last.set(key, { event: "arrived" });
+  rest(part) {
+    for (const [blob, id] of Array.isArray(part) ? part : []) if (SHA.test(blob) && (id === "" || isUuid(id))) this.bids.set(blob, id);
   }
-  reindex() { this.byP = new Map(); this.arr = new Map(); this.dels = []; this.fc = 0; this.idxEv(this.gR ? this.evs : this.recEvs()); }
-  idxEv(ev) {
-    for (const e of ev) {
-      push(this.byP, nfc(e.path), e);
-      if (e.to) push(this.arr, nfc(e.to), e);
-      if (e.event !== "created") this.fc++;
-      if (e.event === "deleted") this.dels.push(e);
+  passages(p) {
+    if (!this.read) return this.recorded().get(nfc(p)) || [];
+    let found = [];
+    const add = (event, path, to, step, extra) => found.push({ event, path, to, at: step.at, by: step.login || "", commit: step.sha, step, ...extra });
+    const moved = (from, exit, comes) => (isPage(from) || isPage(exit.to.path)) && add(archivedPath(exit.to.path, this.app) && !archivedPath(from, this.app) ? "archived" : "moved", from, exit.to.path, stepOf(exit), { exit, comes });
+    for (const stay of this.moves.pages.at(p)) {
+      const into = stay.prev.flatMap(before => before.left.filter(exit => exit.to === stay && exit.by.sha && nfc(before.path) !== nfc(p)).map(exit => [before.path, exit]));
+      for (const [from, exit] of into) moved(from, exit, true);
+      if (!into.length && stay.seen && stay.came.sha && isPage(p)) add("created", stay.path, "", stay.came, { comes: true });
+      for (const exit of stay.left) if (exit.by.sha) {
+        if (exit.to && nfc(exit.to.path) !== nfc(p)) moved(stay.path, exit, false);
+        else if (isPage(p)) add("deleted", stay.path, "", exit.by, { blob: exit.blob, exit });
+      }
     }
-    this.cache = this.kIdx = null;
+    found = once(found, e => [e.event, e.path, e.to, e.commit].join("\0")).sort((a, b) => inOrder(a.step, b.step) || Boolean(a.comes) - Boolean(b.comes));
+    found.forEach((e, i) => { if (e.event === "created" && found[i - 1]?.event === "deleted") e.event = "restored"; });
+    return found;
+  }
+  deletions() {
+    if (!this.read) return [];
+    return this.moves.pages.all.flatMap(({ path, left }) => (isPage(path) ? left.filter(exit => !exit.to && exit.by.sha).map(({ by, blob }) => ({ path, blob, at: by.at, by: by.login || "", commit: by.sha })) : []));
   }
   async after() {
     try {
       if (!this.git) return;
       this.up = typeof this.git.upstream === "function" ? await this.git.upstream() : null;
-      const w = [...new Set(this.dels.filter(e => SHA.test(e.blob || "") && !this.bids.has(e.blob) && this.isTrk(e.path)).map(e => e.blob))];
+      const w = [...new Set(this.deletions().filter(e => SHA.test(e.blob) && !this.bids.has(e.blob) && this.isTrk(e.path)).map(e => e.blob))];
       for (let i = 0; i < w.length && !this.dead; i += 200) {
         const s = w.slice(i, i + 200), r = await this.git.blobs(s, { maxBytes: 65536 });
         for (const b of s) this.bids.set(b, documentIdOf(r.get(b)?.text || ""));
@@ -140,43 +114,10 @@ class DocumentLifecycle {
     this.trk.set(p, { v, at: now });
     return v;
   }
-  snap(enc) {
-    if (!this.gR) return null;
-    const pos = new Map(this.evs.map((e, i) => [e, i]));
-    return {
-      events: this.evs.map(e => [
-        enc.commit({ sha: e.commit, login: e.by, email: "", at: e.at }), EV.indexOf(e.event),
-        enc.path(e.path), e.to ? enc.path(e.to) : -1, ["deleted", "restored"].includes(e.event) && SHA.test(e.blob || "") ? e.blob : "", e.inferred ? 1 : 0,
-      ]),
-      last: [...this.last].map(([p, e]) => [enc.path(p), pos.has(e) ? pos.get(e) : -1]),
-      blobs: [...this.bids],
-    };
-  }
-  rest(part, dec) {
-    if (!part || !Array.isArray(part.events) || !Array.isArray(part.last) || !Array.isArray(part.blobs)) return null;
-    const ok = x => { if (!x) throw 0; };
-    const evs = part.events.map((r, i) => {
-      ok(Array.isArray(r) && r.length === 6 && EV[r[1]] && typeof r[4] === "string" && (!r[4] || SHA.test(r[4])) && Number.isInteger(r[5]));
-      const c = dec.commit(r[0]);
-      return {
-        event: EV[r[1]], path: dec.path(r[2]), to: r[3] === -1 ? "" : dec.path(r[3]), at: c.at, by: c.login || "",
-        commit: c.sha, seq: i + 1, ...(r[4] ? { blob: r[4] } : {}), ...(r[5] & 1 ? { inferred: true } : {}),
-      };
-    });
-    const last = new Map(part.last.map(r => {
-      ok(Array.isArray(r) && r.length === 2 && Number.isInteger(r[1]) && r[1] >= -1 && r[1] < evs.length);
-      return [nfc(dec.path(r[0])), r[1] === -1 ? { event: "arrived" } : evs[r[1]]];
-    }));
-    const bids = new Map(part.blobs.map(r => {
-      ok(Array.isArray(r) && r.length === 2 && SHA.test(r[0]) && (r[1] === "" || isUuid(r[1])));
-      return r;
-    }));
-    return () => { if (!this.dead) { Object.assign(this, { evs, last, seq: evs.length, bids, gR: true }); this.reindex(); } };
-  }
   sched(d = 1500) {
     if (this.dead) return;
     clearTimeout(this.rTm);
-    this.rTm = setTimeout(() => { void this.loadRecords().then(() => { if (!this.gR) { this.reindex(); this.chg(); } }).catch(() => {}); }, d);
+    this.rTm = setTimeout(() => { void this.loadRecords().then(() => { if (!this.read) this.chg(); }).catch(() => {}); }, d);
   }
   async loadRecords() {
     const { loadRecords, statK } = require("./lifecycle-load");
@@ -194,16 +135,19 @@ class DocumentLifecycle {
       },
     });
     if (res) for (const id of this.records.keys()) this.wr.add(id);
+    this.lines = null;
     if (res) try { this.onNotice([...this.problems].map(([path, reason]) => ({ path, reason }))); } catch {}
   }
-  recEvs() {
-    const l = [...this.records.values()], mv = new Set(l.filter(r => r.event === "moved").map(r => r.commit + "\0" + r.path));
-    return l.filter(r => !(r.event === "deleted" && mv.has(r.commit + "\0" + r.path)))
-      .sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-      .map((r, i) => ({
-        event: r.event === "moved" && archivedPath(r.to, this.app) ? "archived" : r.event,
-        path: r.path, to: r.to, at: Date.parse(r.at), by: r.by, commit: r.commit, documentId: r.documentId, seq: i + 1,
-      }));
+  recorded() { return (this.lines ||= this.linesOf([...this.records.values()])); }
+  linesOf(l) {
+    const mv = new Set(l.filter(r => r.event === "moved").map(r => r.commit + "\0" + r.path)), byPath = new Map();
+    const put = (path, e) => { const list = byPath.get(nfc(path)); if (list) list.push(e); else byPath.set(nfc(path), [e]); };
+    for (const r of l.filter(x => !(x.event === "deleted" && mv.has(x.commit + "\0" + x.path))).sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+      const e = { event: r.event === "moved" && archivedPath(r.to, this.app) ? "archived" : r.event, path: r.path, to: r.to, at: Date.parse(r.at), by: r.by, commit: r.commit, documentId: r.documentId, exit: r };
+      put(r.path, { ...e, comes: r.event === "restored" });
+      if (r.to) put(r.to, { ...e, comes: true });
+    }
+    return byPath;
   }
   async persist() {
     if (this.dead || !this.on) return;
@@ -212,12 +156,12 @@ class DocumentLifecycle {
     try {
       do {
         this.ag = this.blk = false;
-        if (!this.gR || !this.up || !this.git) break;
+        if (!this.read || !this.up || !this.git) break;
         const ad = this.app.vault.adapter;
-        for (const e of this.dels) {
+        for (const e of this.deletions()) {
           if (this.dead) break;
-          if (!(e.at >= SINCE) || (SHA.test(e.blob || "") && !this.bids.has(e.blob))) continue;
-          const id = recordId(e.commit, "moved", e.path), docId = e.documentId || this.bids.get(e.blob) || "";
+          if (!(e.at >= SINCE) || (SHA.test(e.blob) && !this.bids.has(e.blob))) continue;
+          const id = recordId(e.commit, "moved", e.path), docId = this.bids.get(e.blob) || "";
           const lv = !this.wr.has(id) ? this.liveId(docId, e.path) : "";
           if (!lv || !this.isTrk(e.path)) continue;
           if (!await this.git.isAncestor(e.commit, this.up).catch(() => false)) continue;
@@ -232,6 +176,7 @@ class DocumentLifecycle {
           this.wr.add(id);
           this.records.set(id, r);
           this.files.set(p, id);
+          this.lines = null;
         }
       } while (this.ag && !this.dead && !this.blk);
     } catch { this.blk = true; } finally { this.busy = false; }
@@ -252,23 +197,20 @@ class DocumentLifecycle {
     } catch { return ""; }
   }
   endOf(way, p) {
-    for (const { path, sha } of way.ends) {
-      const own = this.byP.get(nfc(path)) || [], came = sha ? [...own, ...(this.arr.get(nfc(path)) || [])].find(e => e.commit === sha) : null;
-      if (came && path !== p && archivedPath(path, this.app)) return { ...came, event: "archived", to: path };
-      const end = came ? own.find(e => e.event === "deleted" && e.seq > came.seq) : sha ? null : own.at(-1);
-      if (end?.event === "deleted") return end;
-    }
-    return null;
+    const ends = way.ends.filter(({ path }) => isPage(path));
+    for (const { path, came } of ends) if (path !== p && archivedPath(path, this.app)) return { event: "archived", to: path, at: came.at, by: came.login, commit: came.sha };
+    const [last] = ends.filter(end => end.exit?.by.sha).sort((a, b) => inOrder(a.exit.by, b.exit.by)).slice(-1);
+    return last ? { event: "deleted", path: last.path, blob: last.exit.blob, at: last.exit.by.at, by: last.exit.by.login, commit: last.exit.by.sha } : null;
   }
-  lastOf(p) {
-    const seen = new Set();
-    let c = p, a = 0;
+  recordedEnd(p) {
+    const lines = this.recorded(), seen = new Set();
+    let c = p, from = null;
     for (let i = 0; i < 64; i++) {
-      const e = (this.byP.get(nfc(c)) || []).findLast(x => x.seq > a);
+      const line = lines.get(nfc(c)) || [], e = line.slice(line.findIndex(x => x.exit === from) + 1).findLast(x => !x.comes || x.event === "restored");
       if (e?.event !== "moved" || seen.has(nfc(e.to)) || has(this.app, e.to)) return e || null;
       seen.add(nfc(c));
       c = e.to;
-      a = e.seq;
+      from = e.exit;
     }
     return null;
   }
@@ -279,14 +221,13 @@ class DocumentLifecycle {
     try {
       if (!fr || this.dead) return mk("unknown", fr);
       if (has(app, fr)) return mk("live", fr);
-      const inOf = t => (this.arr.get(nfc(t)) || []).at(-1) || null;
       const way = this.moves?.way?.(fr) || null, res = way?.at;
       if (res && res !== fr) {
         let s = null;
         try { s = this.moves.history?.(res)?.at(-1) || null; } catch {}
-        return mk(mvSt(res), res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : inOf(res));
+        return mk(mvSt(res), res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : null);
       }
-      const f = way && this.gR ? this.endOf(way, fr) : this.lastOf(fr);
+      const f = this.read ? this.endOf(way, fr) : this.recordedEnd(fr);
       if (f?.event === "moved" && has(app, f.to)) return mk(mvSt(f.to), f.to, f);
       if (f?.event === "archived") return mk("archived", f.to, f);
       if (f?.event === "deleted") {
@@ -309,16 +250,16 @@ class DocumentLifecycle {
     try {
       if (typeof p !== "string" || !p) return [];
       const st = this.status(p), o = [], seen = new Set();
-      let c = ["moved", "archived", "deleted"].includes(st.state) ? st.path : p, bef = Infinity;
-      for (let i = 0; i < 64 && !seen.has(nfc(c)); i++) {
-        const nc = nfc(c);
-        seen.add(nc);
-        const into = (this.arr.get(nc) || []).filter(e => e.seq < bef).at(-1) || null;
-        o.push(...(this.byP.get(nc) || []).filter(e => e.seq < bef && e.seq > (into?.seq ?? 0)).reverse());
+      let c = ["moved", "archived", "deleted"].includes(st.state) ? st.path : p, line = this.passages(c);
+      for (let i = 0; i < 64 && line.length && !seen.has(nfc(c)); i++) {
+        seen.add(nfc(c));
+        const start = line.findLastIndex(e => e.comes && e.to), into = line[start];
+        o.push(...line.slice(start + 1).reverse());
         if (!into) break;
         o.push(into);
-        bef = into.seq;
         c = into.path;
+        const before = this.passages(c);
+        line = before.slice(0, before.findIndex(e => e.exit === into.exit));
       }
       return o.reverse().map(e => ({
         event: e.event, path: e.path, ...(e.to ? { to: e.to } : {}),
@@ -329,11 +270,15 @@ class DocumentLifecycle {
   deletedPaths() {
     try {
       if (!this.cache) {
-        const del = new Set(), q = [];
-        const add = p => { if (!del.has(p) && !has(this.app, p) && this.status(p).state === "deleted") { del.add(p); q.push(p); } };
-        for (const [p, l] of this.byP) if (l.at(-1)?.event === "deleted") add(p); else if (l.some(e => e.event === "deleted")) q.push(p);
-        for (let i = 0; i < q.length && i < 1e5; i++) for (const m of this.arr.get(nfc(q[i])) || []) if (this.byP.get(nfc(m.path)).at(-1) === m) add(m.path);
-        this.cache = del;
+        const names = new Set(), seen = new Set(), go = stay => {
+          if (seen.has(stay)) return;
+          seen.add(stay);
+          if (isPage(stay.path)) names.add(nfc(stay.path));
+          stay.prev.forEach(go);
+        };
+        if (this.read) this.moves.pages.all.filter(stay => stay.left.some(exit => !exit.to && exit.by.sha)).forEach(go);
+        else for (const p of this.recorded().keys()) names.add(p);
+        this.cache = new Set([...names].filter(p => !has(this.app, p) && this.status(p).state === "deleted"));
       }
       return [...this.cache];
     } catch { return []; }
@@ -341,7 +286,7 @@ class DocumentLifecycle {
   chg() {
     if (this.dead) return;
     this.cache = this.kIdx = null;
-    const s = JSON.stringify([this.deletedPaths().sort(), this.fc, this.records.size, this.bids.size]);
+    const pages = this.moves?.pages, s = JSON.stringify([this.deletedPaths().sort(), pages?.left, pages?.changes, this.records.size, this.bids.size]);
     if (s !== this.sig) { this.sig = s; try { this.onChange(); } catch {} }
   }
   listDeletedRecordPaths() { return [...this.files].filter(([, id]) => this.records.get(id)?.event === "deleted").map(([p]) => p).sort(); }
@@ -352,10 +297,8 @@ class DocumentLifecycle {
     this.unw?.();
     (this.refs || []).forEach(r => this.app?.vault?.offref?.(r));
     if (this.sRef) this.app?.workspace?.offref?.(this.sRef);
-    this.evs = [];
-    this.dels = [];
     this.cache = this.kIdx = null;
-    for (const m of [this.last, this.byP, this.arr, this.records, this.files, this.problems, this.wr, this.bids, this.trk, this.st]) m.clear();
+    for (const m of [this.records, this.files, this.problems, this.wr, this.bids, this.trk, this.st]) m.clear();
   }
 }
 

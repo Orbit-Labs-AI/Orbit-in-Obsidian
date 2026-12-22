@@ -18,6 +18,7 @@ const L = {
   dates: () => mod("dates", () => require("../orbit-core/runtime/dates")),
   folders: () => mod("folders", () => require("./member-folders")),
   perm: () => mod("perm", () => require("./permissions")),
+  hold: () => mod("hold", () => require("./sync-hold")),
   liveEd: () => mod("liveEd", () => require("../orbit-core/ui/live-editor")),
   kitCss: () => mod("kitCss", () => {
     const rt = require("../orbit-core/ui/kit-styles-runtime");
@@ -55,7 +56,7 @@ const dateText = v => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISO
 const loginOf = v => (typeof v === "string" ? v.trim().replace(/^@/, "").toLowerCase() : "");
 const localDate = () => L.dates().todayIso();
 const foldPath = v => String(v ?? "").normalize("NFC").toLowerCase();
-const normLF = s => String(s ?? "").replace(/\r\n/g, "\n");
+const normLF = s => L.openNote().plain(s);
 const listOf = v => (Array.isArray(v) ? v : v === undefined || v === null || v === "" ? [] : [v]);
 const refused = (message, code) => require("../orbit-core/runtime/request-errors").requestRefusal(message, code);
 const peopleChange = (shown, chosen) => ({ add: chosen.filter(l => !shown.includes(l)), remove: shown.filter(l => !chosen.includes(l)) });
@@ -121,11 +122,9 @@ function contributedProperties(fm, actor, today, { people = true, path = "" } = 
 
 function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
   if (!end || !applied) return null;
-  const dropLen = nextChar === "\r" ? 2 : nextChar === "\n" ? 1 : 0;
-  if (plainProps(L.props().ordered(fm)) === plainProps(applied.wrote)) {
-    return applied.front ? { to: end, insert: applied.front } : { to: end + dropLen, insert: "" };
-  }
-  const { before, wrote } = applied;
+  const { before, wrote, front } = applied, bare = !front || front === "\uFEFF";
+  const asBefore = { to: end + (!bare ? 0 : nextChar === "\r" ? 2 : Number(nextChar === "\n")), insert: front };
+  if (plainProps(L.props().ordered(fm)) === plainProps(wrote)) return asBefore;
   const next = { ...fm };
   let touched = false;
   const hasActor = v => listOf(v).some(x => loginOf(x) === actor);
@@ -144,7 +143,7 @@ function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
     if (!has(before, k) && has(wrote, k) && has(next, k) && dateText(next[k]) === dateText(wrote[k])) { delete next[k]; touched = true; }
   }
   if (!touched) return null;
-  if (!Object.keys(next).length && !applied.front) return { to: end + dropLen, insert: "" };
+  if (!Object.keys(next).length && bare) return asBefore;
   return { patch: Object.fromEntries(["Author", "updated", "added", "Owner"].filter(k => has(fm, k) || has(next, k)).map(k => [k, has(next, k) ? next[k] : undefined])) };
 }
 
@@ -504,7 +503,7 @@ function untrackedSingle(base, path) {
 class IdentityExtension {
   constructor(plugin) {
     Object.assign(this, {
-      plugin, app: plugin.app, localCreates: new Map(), timers: new Map(), contributions: new Map(),
+      plugin, app: plugin.app, localCreates: new Map(), unattributed: new Map(), timers: new Map(), contributions: new Map(),
       episodes: new Map(), disposed: false, ready: false, _memberFolders: null,
       stages: new Map(), signalled: new Set(), joinQueue: Promise.resolve(),
     });
@@ -654,7 +653,7 @@ class IdentityExtension {
         const file = await ext.originalCreate.call(this, p, contents, ...args);
         if (ext.localCreates.get(p) === intent && file.path === p && vault.getAbstractFileByPath(p) === file) {
           intent.file = file;
-          if (intent.injected) { ext.watchTemplate(file, intent); void ext.created(file, intent).catch(e => ext.quiet("attribution", e)); }
+          if (intent.injected) { ext.watchTemplate(file, intent); void ext.created(file, intent).catch(e => ext.quiet("attribution-check", e)); }
           else if (intent.tracked) ext.clearIntent(p);
           else ext.schedule(file);
         } else if (ext.localCreates.get(p) === intent) ext.localCreates.delete(p);
@@ -662,13 +661,21 @@ class IdentityExtension {
       } catch (e) { if (ext.localCreates.get(p) === intent) ext.localCreates.delete(p); throw e; }
     };
     vault.create = this.wrappedCreate;
+    this.plugin.registerEvent(vault.on("modify", file => {
+      if (this.unattributed.has(file)) void this.checkAttribution(file);
+    }));
     this.plugin.registerEvent(vault.on("rename", (file, old) => {
+      if (this.unattributed.has(file)) void this.checkAttribution(file);
       if (hiddenPath(old) && hiddenPath(file.path)) return;
       const intent = this.localCreates.get(old);
       this.clearIntent(old);
-      if (intent?.file === file && this.allowed(file.path)) { this.localCreates.set(file.path, intent); this.schedule(file); }
+      if (intent?.file !== file || !this.allowed(file.path)) return;
+      this.localCreates.set(file.path, intent);
+      if (intent.original !== undefined) intent.free = untrackedSingle(vault.adapter.getBasePath(), file.path).catch(() => false);
+      this.schedule(file);
     }));
     this.plugin.registerEvent(vault.on("delete", file => {
+      if (this.unattributed.delete(file)) this.showUnattributed();
       if (!hiddenPath(file.path)) { this.clearIntent(file.path); this.episodes.delete(file); }
     }));
   }
@@ -736,10 +743,33 @@ class IdentityExtension {
     clearTimeout(this.timers.get(p));
     this.timers.set(p, setTimeout(() => {
       this.timers.delete(p);
-      void this.attribute(file).then(() => this.plugin.setIssue?.("attribution", null), e => this.quiet("attribution", e));
+      void this.attribute(file).then(() => this.plugin.setIssue?.("attribution-check", null), e => this.quiet("attribution-check", e));
     }, 1500));
   }
   clearIntent(p) { clearTimeout(this.timers.get(p)); this.timers.delete(p); this.localCreates.delete(p); }
+
+  needsAttribution(fm, p, section) {
+    return !managedKind(fm, p) && !drawing(p, fm) && !this.ws.personalPaths?.has(p) && (section === "agent" ? !fm.added || !fm.updated : !hasAttribution(fm));
+  }
+  async checkAttribution(file, text) {
+    if (this.disposed) return;
+    if (!this.allowed(file.path)) { if (this.unattributed.delete(file)) this.showUnattributed(); return; }
+    const check = {};
+    this.unattributed.set(file, check);
+    let read;
+    try { read = L.props().parse(text ?? await this.vault.read(file)); } catch {}
+    if (this.disposed || this.unattributed.get(file) !== check) return;
+    const p = file.path;
+    if (this.vault.getAbstractFileByPath(p) !== file || (read && !read.refused && !this.needsAttribution(read.frontmatter, p, this.sectionOf(p)))) this.unattributed.delete(file);
+    this.showUnattributed();
+  }
+  showUnattributed() {
+    const paths = [...this.unattributed.keys()].map(file => file.path).reverse();
+    if (!paths.length) { this.plugin.setIssue?.("attribution", null); return; }
+    this.quiet("attribution", new Error(paths.length === 1
+      ? t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: paths[0] })
+      : t("Orbit could not add properties to these notes in time: {paths}. Your notes are safe; add the properties by hand.", { paths: paths.join(", ") })));
+  }
 
   async attribute(file) {
     const p = file.path, intent = this.localCreates.get(p);
@@ -751,7 +781,7 @@ class IdentityExtension {
     const defer = () => {
       if (!current()) return;
       intent.waitAttempts = (intent.waitAttempts || 0) + 1;
-      if (intent.waitAttempts > 10) throw new Error(t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: p }));
+      if (intent.waitAttempts > 10) return this.checkAttribution(file);
       retry = true;
       this.schedule(file);
     };
@@ -773,18 +803,19 @@ class IdentityExtension {
       if (!current()) return;
       const text = await this.vault.read(file);
       const ep = this.episodes.get(file);
-      const local = intent.path === p && intent.original !== undefined && (text === intent.original
-        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text)))));
-      if (!local && !await untracked(adapter.getBasePath(), p)) return;
-      if (intent.path && intent.path !== p && intent.original === undefined && !await untrackedSingle(adapter.getBasePath(), intent.path)) return;
+      const same = normLF(text) === normLF(intent.original)
+        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text))));
+      const base = adapter.getBasePath(), seen = intent.original !== undefined, unmoved = (intent.path || p) === p;
+      const local = seen && same && (unmoved || await intent.free);
+      const unclaimed = local || (await untracked(base, p) && (seen || unmoved || await untrackedSingle(base, intent.path)));
       if (!current()) return;
+      if (!unclaimed) return this.checkAttribution(file, text);
       const written = await this.rewrite(file, (fm, data) => {
-        if (!current() || data !== text || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
-        if (managedKind(fm, p) || drawing(p, fm) || this.ws.personalPaths?.has(p)) return null;
-        if (section !== "agent" && hasAttribution(fm)) return null;
+        if (!current() || normLF(data) !== normLF(text) || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
+        if (!this.needsAttribution(fm, p, section)) return null;
         this.assertNoteEdit({ file, path: p, actor }, fm);
         const dates = Object.fromEntries(["added", "updated"].filter(k => !fm[k]).map(k => [k, localDate()]));
-        return section === "agent" ? (Object.keys(dates).length ? dates : null) : { ...newPage(fm, actor), ...dates };
+        return section === "agent" ? dates : { ...newPage(fm, actor), ...dates };
       });
       if (written && section !== "agent") await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
     } finally { if (!retry && this.localCreates.get(p) === intent) this.clearIntent(p); }
@@ -794,18 +825,18 @@ class IdentityExtension {
     try {
       if (typeof data !== "string" || !this.creationTarget(p, intent.actor)) return data;
       const adapter = this.vault.adapter, base = adapter.getBasePath?.();
-      if (!base || await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
+      if (!base) return data;
       if (!await untrackedSingle(base, p)) { intent.tracked = true; return data; }
-      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
       intent.original = data;
+      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
       if (!this.ready || /^(?:\uFEFF)?---\r?\n/.test(data) || (!data.trim() && this.templaterRuns(p))) return data;
       if (accessBlocks(this.plugin.access?.can?.("create", p, { actor: intent.actor }))) return data;
       const date = localDate(), section = this.sectionOf(p);
       if (!section) return data;
-      const props = L.props();
-      if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
+      const props = L.props(), under = fields => `${props.serialize({ added: date, updated: date, ...fields })}${data.replace(/^\uFEFF/, "")}`;
+      if (section === "agent") { intent.injected = { agent: true }; return under({}); }
       intent.injected = props.pageProperties(intent.actor);
-      return `${props.serialize({ added: date, updated: date, ...intent.injected })}${data}`;
+      return under(intent.injected);
     } catch { return data; }
   }
   creationTarget(p, actor) {
@@ -832,7 +863,7 @@ class IdentityExtension {
       if (this.templateWatches.get(file.path) === stop) this.templateWatches.delete(file.path);
     };
     ref = this.vault.on?.("modify", changed => {
-      if (changed === file) { stop(); void this.restoreCreation(file, intent).catch(e => this.quiet("attribution", e)); }
+      if (changed === file) { stop(); void this.restoreCreation(file, intent).catch(e => this.quiet("attribution-check", e)); }
     });
     timer = setTimeout(stop, 5000);
     timer?.unref?.();
@@ -860,7 +891,7 @@ class IdentityExtension {
   async created(file, intent) {
     this.clearIntent(file.path);
     if (!intent.injected.agent) await this.ws.audit({ action: "new-note-attribution", actor: intent.actor, path: file.path, after: intent.injected });
-    this.plugin.setIssue?.("attribution", null);
+    this.plugin.setIssue?.("attribution-check", null);
   }
   sectionOf(p) {
     if (L.vp().agentFolderOf(p) !== null) return "agent";
@@ -987,7 +1018,7 @@ class IdentityExtension {
       if (!next) return null;
       const patch = Object.fromEntries(["Author", "updated", "Owner"].filter(k => has(next, k) && JSON.stringify(next[k]) !== JSON.stringify(fm[k])).map(k => [k, next[k]]));
       const r = canonical(text, patch);
-      return r && { to: r.to, insert: r.insert, next: r.frontmatter, front: text.slice(0, end), before: fm };
+      return r && { to: r.to, insert: r.insert, next: r.frontmatter, front: text.slice(0, r.to), before: fm };
     };
     const record = step => { ep.applied = step.revert ? null : ep.applied ? { ...ep.applied, wrote: step.next } : { actor, front: step.front, before: step.before, wrote: step.next }; };
     if (cm) {
@@ -1189,27 +1220,12 @@ class IdentityExtension {
     if (this.normalizing) throw refused(t("Document properties are already being normalized. Please wait."), "CONFLICT");
     if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw refused(t("Orbit Split View is still loading. Try again in a moment."), "NOT_READY");
     const base = folder.replace(/^\/+|\/+$/g, ""), span = this.plugin.logger?.span?.("properties.normalize-all", { dryRun });
-    let files = this.vault.getMarkdownFiles().filter(f => (!base || f.path.startsWith(`${base}/`)) && this.normalizable(f.path)).sort((a, b) => a.path.localeCompare(b.path));
-    if (limit) files = files.slice(0, limit);
-    const rows = [], totals = { files: files.length, changed: 0, written: 0, refused: 0, missing: 0, kept: 0, skipped: 0 };
-    const sync = dryRun ? null : this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    let paused = false;
-    const bounded = (prom, ms, lbl) => {
-      let tm;
-      return Promise.race([Promise.resolve(prom), new Promise((_, rej) => { tm = setTimeout(() => rej(new Error(`${lbl} timed out after ${ms} ms.`)), ms); })]).finally(() => clearTimeout(tm));
-    };
-    this.normalizing = true;
-    try {
-      if (!dryRun) this.ws.assertWrite();
-      if (typeof sync?.pause === "function" && typeof sync?.resume === "function" && !sync.status?.()?.paused) {
-        await bounded(sync.pause(0), 30000, "Orbit Sync pause");
-        for (let tries = 0; !sync.status?.()?.paused; tries++) {
-          if (tries >= 60) throw new Error(t("Orbit Sync did not pause, so no document was changed."));
-          await new Promise(r => setTimeout(r, 500));
-        }
-        paused = true;
-      }
+    const rows = [], totals = { files: 0, changed: 0, written: 0, refused: 0, missing: 0, kept: 0, skipped: 0 };
+    const pass = async () => {
       const { digest } = L.md();
+      let files = this.vault.getMarkdownFiles().filter(f => (!base || f.path.startsWith(`${base}/`)) && this.normalizable(f.path)).sort((a, b) => a.path.localeCompare(b.path));
+      if (limit) files = files.slice(0, limit);
+      totals.files = files.length;
       for (const [idx, file] of files.entries()) {
         if (idx && idx % 20 === 0) await new Promise(r => setTimeout(r, 0));
         if (this.disposed) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
@@ -1229,7 +1245,7 @@ class IdentityExtension {
             let written = false;
             await this.vault.process(file, data => {
               const ag = this.planText(data, file.path, { final });
-              if (data !== text || ag.refused || !ag.changed) return data;
+              if (normLF(data) !== normLF(text) || ag.refused || !ag.changed) return data;
               written = true;
               return ag.text;
             });
@@ -1239,17 +1255,21 @@ class IdentityExtension {
         if (res.changed || res.refused || res.missing.length || res.kept.length) rows.push(row);
       }
       if (!dryRun && totals.written) await this.ws.audit({ action: "properties-normalized", actor, folder: base, files: totals.files, written: totals.written, final });
+    };
+    this.normalizing = true;
+    try {
+      if (dryRun) await pass();
+      else {
+        this.ws.assertWrite();
+        await L.hold().withSyncHold(this.app, { reason: "normalizing document properties" }, pass);
+      }
       span?.end?.({ files: totals.files, changed: totals.changed, written: totals.written, refused: totals.refused });
       return { dryRun, final, folder: base, totals, rows };
     } catch (e) { this.plugin.logger?.error?.("properties.normalize-all-failed", e, { dryRun, files: totals.files, written: totals.written }); throw e; }
-    finally {
-      this.normalizing = false;
-      if (paused) try { await bounded(sync.resume(), 30000, "Orbit Sync resume"); } catch (e) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: e.message }))); }
-    }
+    finally { this.normalizing = false; }
   }
   unsaved(file, text) {
-    const want = normLF(text);
-    return this.mdLeaves().some(l => l.view?.file === file && typeof l.view.editor?.getValue === "function" && normLF(l.view.editor.getValue()) !== want);
+    return L.openNote().hasUnsavedText(this.mdLeaves(), file, text);
   }
   queueDecorate(p) {
     if (this.disposed) return;
@@ -1503,6 +1523,7 @@ class IdentityExtension {
     for (const stop of [...(this.templateWatches?.values() || [])]) stop();
     if (this.vault.create === this.wrappedCreate) this.vault.create = this.originalCreate;
     this.localCreates.clear();
+    this.unattributed.clear();
     this.observer?.disconnect();
     this.refreshMentions?.();
     this.mentionViews?.clear();

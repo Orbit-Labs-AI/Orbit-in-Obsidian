@@ -8,7 +8,8 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
 const { flashElement } = require("../../orbit-core/collab/flash");
-const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
+const { observedItem, stable, changeIn } = require("../../orbit-collab-core/history-store");
+const { ChangeRuns } = require("../../orbit-collab-core/history-runs");
 const { documentEvents, documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
 const {
   pickTasks, pickDecision, pickNotes, taskItem, statusChip, chipList, tokenField,
@@ -31,7 +32,7 @@ const {
   BoardModal, kitButton, kitField, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 } = require("./modals");
-const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisions, decisionState } = require("./panels");
+const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisionStates, watchVotes } = require("./panels");
 
 const docState = () => require("../../orbit-core/collab/document-state");
 const ACTIVITY_DEADLINE_MS = 15000, MAX_LINKS = 20;
@@ -335,10 +336,9 @@ function observedChange(entry, id) {
   const find = list => Array.isArray(list) ? list.find(i => i?.id === id) : undefined;
   const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
   if (!before && !after) return null;
-  const key = before && after ? stable(changedPair(before, after)) : stable([before, after]);
   if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
-  if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
-  if (!after) return { key, text: "Removed from the source" };
+  if (!before) return { text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
+  if (!after) return { text: "Removed from the source" };
   const item = differing(before, after), src = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
   if (!item.length && !src.length && !changed.size) return null;
   if (item.includes("assignees")) changed.add("assignee");
@@ -346,9 +346,9 @@ function observedChange(entry, id) {
   const moved = src.includes("path");
   if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
   const fields = TASK_FIELDS.filter(f => changed.has(f));
-  if (fields.length) return { key, fields };
-  if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
-  return { key, text: src.includes("text") ? "The source text changed" : "The source document changed" };
+  if (fields.length) return { fields };
+  if (moved) return { text: "Source moved to {name}", name: noteName(after.source.path) };
+  return { text: src.includes("text") ? "The source text changed" : "The source document changed" };
 }
 
 function extraDocRows(app, api, record, since = "") {
@@ -388,10 +388,12 @@ async function activityEntries(plugin, app, id) {
     try { audit = await api.workspace.history(id, 200); }
     catch (cause) { throw require("../../orbit-core/runtime/error-text").memberError(t("History could not be read."), cause); }
   }
-  const intents = new Map(audit.map(e => [e.id, e])), obs = [];
-  for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
+  const intents = new Map(audit.map(e => [e.id, e])), obs = [], runs = new ChangeRuns();
+  for (const e of [...audit].sort((a, b) => a.at.localeCompare(b.at))) {
+    if (!OBSERVATIONS.has(e.action)) { runs.end({ taskId: id }); continue; }
     const ch = observedChange(e, id);
-    if (ch && obs.at(-1)?.key !== ch.key && !(e.action === "initial-index" && obs.length)) obs.push({ ...ch, at: e.at, actor: e.observedBy || "", observed: true });
+    if (!ch || (e.action === "initial-index" && obs.length) || runs.repeats(id, changeIn(e, id), Date.parse(e.at))) continue;
+    obs.push({ ...ch, at: e.at, actor: e.observedBy || "", observed: true });
   }
   let entries = [
     ...audit.filter(e => ACTIVITY[e.action]).map(e => ({
@@ -1134,7 +1136,8 @@ class TaskDetailPane {
     Object.assign(this, {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
-      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null, projectDraft: opts.projectDraft,
+      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
+      pickers: {}, drafts: opts.pickerDrafts || {},
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -1181,8 +1184,21 @@ class TaskDetailPane {
     if (this.focusCommentId) this.focusComment(this.focusCommentId);
   }
 
+  pickerDrafts() {
+    return { ...this.drafts, ...Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()])) };
+  }
+
+  releasePickers() {
+    this.drafts = this.pickerDrafts();
+    for (const el of Object.values(this.pickers)) el.destroy();
+    this.pickers = {};
+  }
+
   dispose() {
     this.disposed = true;
+    this.releasePickers();
+    clearTimeout(this.voteTimer);
+    this.voteTimer = null;
     clearTimeout(this.copyLinkTimer);
     clearTimeout(this.focusCommentTimer);
     this.copyLinkTimer = this.focusCommentTimer = null;
@@ -1243,10 +1259,15 @@ class TaskDetailPane {
     this.host.setStatus(this.banner, msg, this.error ? "error" : "warning");
     const decId = rec?.values.decisionId, cold = decId && !decisionOf(snap, rel, decId) ? coldRecord(this.plugin, "decision", decId) : null;
     const inputs = [snap, rec, cold?.loading, cold?.error, conversionPending(this.plugin, this.id), language()];
-    if (this.inputs && inputs.every((v, i) => v === this.inputs[i])) return;
+    const now = Date.now();
+    if (this.inputs && now < this.voteUntil && inputs.every((v, i) => v === this.inputs[i])) return;
+    const linked = rec ? linkedDecisionStates(this.plugin, snap, rec, now) : [];
+    const wake = watchVotes(this.voteTimer, linked.map(e => e.state), now, () => { this.inputs = null; this.update(); });
+    this.voteTimer = wake.timer;
+    this.voteUntil = wake.until;
     this.inputs = inputs;
     this.discussion?.refresh?.();
-    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold });
+    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold, linked });
   }
 
   sectionOwner(name) {
@@ -1262,6 +1283,7 @@ class TaskDetailPane {
     const rec = ctx.record, doc = this.contentEl.ownerDocument, active = doc?.activeElement;
     const focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     if (!rec) {
+      this.releasePickers();
       this.drawnSections.clear();
       const boxes = [
         this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites,
@@ -1290,7 +1312,7 @@ class TaskDetailPane {
     if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(n => n.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
   }
 
-  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold }) {
+  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold, linked }) {
     const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind);
     const writable = snap.canWrite && !conflicted(rec) && !quarantined && canWriteTask(rec, snap.actor, false, api, this.app);
     const base = JSON.stringify([
@@ -1306,7 +1328,7 @@ class TaskDetailPane {
     const gone = p => Boolean(p && deletedDocument(this.app, p)), states = docState().documentStates(this.app);
     const prog = subtaskProgress(rec, snap.tasks, rel.index), children = rel.children.get(rec.id) || [], blocking = rel.blocking.get(rec.id) || [];
     const related = relatedTasks(snap, rec, rel.index), labels = memberLabelMap(snap);
-    const decisions = linkedDecisions(snap, rec).map(e => [e.id, e.own, e.record?.heads, e.record?.values?.status, e.record?.values?.title, Boolean(e.record?.archived)]);
+    const decisions = linked.map(e => [e.id, e.own, e.record?.heads, e.state?.label, e.record?.values?.title, Boolean(e.record?.archived)]);
     const args = [rec, snap, writable, native, rel];
     return [
       ["hero", sig([prog, v.note !== rec.source?.path && gone(v.note), localDay(), language()]), () => {
@@ -1333,8 +1355,9 @@ class TaskDetailPane {
         stateOf(v.parentId ? rel.byId.get(v.parentId) : null), decisions, cold?.loading || false, cold?.error || "",
         adminState(this.app).admin, [v.owner, ...assigneesOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
       ]), () => {
+        this.releasePickers();
         this.side.replaceChildren();
-        this.renderProperties(...args);
+        this.renderProperties(...args, linked);
       }],
       ["footer", sig([rel.converted.get(rec.id)?.id || "", rel.holders.get(rec.id)?.id || "", conversionPending(this.plugin, rec.id), gone(v.note)]), () => {
         this.footerStart.replaceChildren();
@@ -1408,8 +1431,16 @@ class TaskDetailPane {
       run: this.runAttempt,
       openDoc: target => this.openThenClose(() => this.plugin.openNote(target)),
       onMove: editable && personal ? order => this.saveField("links", order, null, rec, "Change order") : null,
-      onRemove: editable ? p => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(l => l !== p) : "", null, rec); } : null,
-      onAdd: (paths, add) => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? [...links, ...paths].slice(0, MAX_LINKS) : paths[0] || "", add, rec); },
+      onRemove: editable ? p => {
+        this.pendingFocus = "documents-add";
+        if (personal) this.changeItems("links", [p], []);
+        else this.saveField("note", "", null, rec);
+      } : null,
+      onAdd: (paths, add) => {
+        this.pendingFocus = "documents-add";
+        if (personal) this.changeItems("links", [], paths, add);
+        else this.saveField("note", paths[0] || "", add, rec);
+      },
     });
   }
 
@@ -1500,14 +1531,14 @@ class TaskDetailPane {
     if (editable) {
       qBtn(hdr, "Add prerequisites", () => pickRelatedTasks(this.app, this.plugin, {
         kind: "blocks", ends: tk => [tk.id, rec.id], exclude: [rec.id], selected: blockedBy, multiple: true, title: "Blocked by",
-        onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", mergeOrder(blockedBy, ids), null, rec); },
+        onApply: ids => { this.pendingFocus = "blocked-add"; this.changeItems("blockedBy", blockedBy, ids); },
       }), { focus: "blocked-add" });
     }
     this.list(this.prerequisites, {
       rows: blockedBy.map(id => taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? this.openTaskOf(id) : null)),
       focusKey: "blocked", empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite",
       onMove: editable ? order => this.saveField("blockedBy", order, null, rec, "Change order") : null,
-      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(i => i !== id), null, rec); } : null,
+      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.changeItems("blockedBy", [id], []); } : null,
     });
     if (!blocking.length) return;
     element(this.prerequisites, "h4", "orbit-board-subheading", "Blocking");
@@ -1537,13 +1568,13 @@ class TaskDetailPane {
   }
 
   unlinkMention(rec, id) {
-    return this.guardedSave(rec.id, c => same(c.values?.mentions || [], rec.values.mentions || []), async ({ api, current }) => {
+    return this.guardedSave(rec.id, c => c.values?.mentions?.includes(id), async ({ api, current }) => {
       await api.workspace.linkMention(id, rec.id, current.heads, false);
       this.plugin.notify();
     });
   }
 
-  renderProperties(rec, snap, writable, native, rel) {
+  renderProperties(rec, snap, writable, native, rel, linked) {
     const v = rec.values, inline = isInlineTask(rec), editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
     const row = (field, label, fill) => {
@@ -1594,10 +1625,10 @@ class TaskDetailPane {
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
-        if (f === "project") {
-          el.draft = this.projectField?.draft ?? this.projectDraft;
-          this.projectDraft = null;
-          this.projectField = el;
+        if (el.restoreDraft) {
+          this.pickers[f] = el;
+          el.restoreDraft(this.drafts[f]);
+          delete this.drafts[f];
         }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
@@ -1623,11 +1654,8 @@ class TaskDetailPane {
         }), { icon: v.parentId ? "" : "list-tree", mods: ["quiet", "small", ...(v.parentId ? [] : ["flush"])], focus: "prop-parent" });
       });
     }
-    const linked = linkedDecisions(snap, rec);
     row("decisionId", linked.length > 1 ? "Linked decisions" : "Linked decision", cell => {
       const box = linked.length > 1 ? element(cell, "div", "orbit-board-prop-stack") : cell;
-      let team = null;
-      try { team = this.plugin.provider?.()?.team?.() || null; } catch {}
       for (const entry of linked) {
         const line = linked.length > 1 ? element(box, "div", "orbit-board-prop-line") : box;
         const cold = entry.own && !entry.record ? coldRecord(this.plugin, "decision", entry.id) : null;
@@ -1639,10 +1667,7 @@ class TaskDetailPane {
           const link = kit.button(line, { label: fieldValue("decisionId", entry.id, snap), variant: "quiet", onClick: this.act("Open decision", () => this.openDecision(entry.id)) });
           link.classList.add("orbit-board-relation");
           link.dataset.focusKey = `prop-decision-${entry.id}`;
-          if (entry.record) {
-            const st = decisionState(entry.record, snap.ballotsByDecision ? (snap.ballotsByDecision.get(entry.id) || []) : (snap.ballots || []), { team });
-            chip(link, st.label, st.tone);
-          }
+          if (entry.state) chip(link, entry.state.label, entry.state.tone);
         }
         if (entry.own && editable) remBtn(line, t("Linked decision"), () => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", "", null, rec); }, "prop-decision-remove");
       }
@@ -1658,6 +1683,20 @@ class TaskDetailPane {
     if (v.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, v.owner, null); });
   }
 
+  changeItems(field, before, after, ctrl = null) {
+    void this.attempt(SAVE_LABELS[field], () => this.writeItems(field, before, after), ctrl);
+  }
+
+  writeItems(field, before, after) {
+    const removed = before.filter(item => !after.includes(item));
+    const added = after.filter(item => !before.includes(item));
+    return this.guardedSave(this.id, null, ({ api, current }) => {
+      const list = current.values[field] || [];
+      const next = [...list.filter(item => !removed.includes(item)), ...added.filter(item => !list.includes(item))];
+      if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, { expectedHeads: current.heads });
+    });
+  }
+
   saveField(field, next, ctrl, rec, label = "", input = null) {
     const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
     const shown = (tk, k) => k === "archived"
@@ -1665,10 +1704,14 @@ class TaskDetailPane {
       : (Array.isArray(tk?.values?.[k]) || ["labels", "blockedBy", "related", "links", "assignees"].includes(k))
         ? (tk?.values?.[k] || [])
         : (tk?.values?.[k] ?? "");
-    const save = () => this.guardedSave(
-      this.id, c => !Object.keys(patch).some(k => !same(shown(c, k), shown(rec, k))),
-      ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
-    );
+    const save = (_value, previous) => {
+      const before = k => k === field && previous !== undefined ? previous : shown(rec, k);
+      if (field === "labels") return this.writeItems(field, before(field), next);
+      return this.guardedSave(
+        this.id, c => Object.keys(patch).every(k => same(shown(c, k), before(k))),
+        ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
+      );
+    };
     const action = input ? savingControl(input, input.dataset.value ?? shown(rec, name), save) : save;
     void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
   }

@@ -14,7 +14,7 @@ const TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000, ENDING_GRACE_MS = 10000, BL
 const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i;
 const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
 const MUTATING = new Set([
-  "merge", "checkout", "commit", "update-index", "reset", "rm",
+  "merge", "checkout", "checkout-index", "commit", "update-index", "reset", "rm",
   "read-tree", "write-tree", "commit-tree", "update-ref", "hook", "maintenance", "commit-graph",
 ]);
 const ERR_LINE = /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/;
@@ -232,7 +232,7 @@ async function listTree(git, tree, flags, paths, { ok = [0, 128] } = {}) {
 async function lsTreeBlobs(git, tree, paths, options) {
   const out = new Map();
   for (const entry of await listTree(git, tree, [], paths, options)) {
-    const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
   return out;
@@ -375,7 +375,7 @@ function createGit({
       : !mutating(args) ? tRead
         : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
   );
-  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
+  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [], signal = null } = {}) {
     const full = [
       "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
       ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
@@ -399,11 +399,13 @@ function createGit({
         child = execFile(binary, full, opts, (err, stdout, stderr) => {
           settled = true;
           stop();
+          signal?.removeEventListener("abort", end);
           const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
           const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
           const complete = code === 0 && child?.stdout?.readableEnded !== false;
-          if (expired && !complete) {
-            reject(new GitError(`Git timed out: git ${args[0]}`, { code: "TIMEOUT", stderr: out.stderr, args }));
+          if (ending && !complete) {
+            const [what, reason] = expired ? ["timed out", "TIMEOUT"] : ["was stopped", "STOPPED"];
+            reject(new GitError(`Git ${what}: git ${args[0]}`, { code: reason, stderr: out.stderr, args }));
             return;
           }
           if (err && code === null) {
@@ -422,7 +424,10 @@ function createGit({
         reject(new GitError(err.message, { code: err.code || null, args }));
         return;
       }
-      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock);
+      if (!settled) {
+        stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock);
+        signal?.addEventListener("abort", end, { once: true });
+      }
       child?.stdin?.on?.("error", () => {});
       if (input !== null) child?.stdin?.end(input);
       else child?.stdin?.end();
@@ -475,11 +480,8 @@ function createGit({
     try { real = fs.realpathSync(root); } catch {}
     return found.some(x => inside(x) || x === real || x.startsWith(`${real}/`));
   }
-  const configEnv = Object.freeze({
-    GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
-    GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
-  });
-  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
+  const identityStamp = files => require("../../orbit-core/node/git-config-stamp").identityStamp(cwd, { files, env: base }).catch(() => "");
+  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, identityStamp };
 }
 
 module.exports = {

@@ -18,6 +18,9 @@ function pathCheckRegistry() {
 
 const normalizePath = value => String(value ?? "").replace(/\\/g, "/");
 const within = (target, folder) => typeof target === "string" && typeof folder === "string" && (folder === "" || target === folder || target.startsWith(`${folder}/`));
+function renamedPath(path, to, from) {
+  return from && typeof to === "string" && to && within(path, from) ? to + path.slice(from.length) : "";
+}
 function archivedPath(p, app = null) {
   if (typeof p !== "string" || !p) return false;
   if (p.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
@@ -203,6 +206,6 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
-  normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
+  normalizePath, within, renamedPath, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
   forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile, queueFileChange,
 };

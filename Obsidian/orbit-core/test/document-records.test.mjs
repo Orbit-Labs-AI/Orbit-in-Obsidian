@@ -7,7 +7,7 @@ import { createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } fr
 
 const require = createRequire(import.meta.url);
 const { readDocument, taskStoreOf } = require("../collab/document-store.js");
-const { documentIdFor, foldDocuments } = require("../collab/document-records.js");
+const { createDocumentRecords, documentIdFor, foldDocuments } = require("../collab/document-records.js");
 const { canEdit } = require("../collab/permissions.js");
 
 const PLAN = "Notes/Plan.md", MOVED = "Notes/Plan 2027.md", DRAFT = "Notes/Draft.md", BOBS = "Notes/Bob.md";
@@ -104,6 +104,154 @@ describe("a line counts as far as the rights of its author went", () => {
   });
 });
 
+describe("a page that changes hands", () => {
+  const team = async t => {
+    const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } }), devices = {};
+    for (const login of ["alice", "bob", "carol"]) devices[login] = await open(t, vault, login, { admins: ["carol"] });
+    const everywhere = async () => { for (const { store } of Object.values(devices)) await store.reload(); };
+    return {
+      save: async (login, patch) => { await devices[login].store.saveDocument(PLAN, patch); await everywhere(); },
+      handOver: async (login, to) => {
+        await devices[login].store.ownerChanged(PLAN, vault.notes.get(PLAN).Owner, to);
+        vault.notes.set(PLAN, { Owner: to });
+        await everywhere();
+      },
+      rights: () => {
+        const [answer, ...others] = [...Object.values(devices).map(({ page }) => page()), readAs(vault.texts).read(PLAN, vault.notes.get(PLAN).Owner)].map(rightsOf);
+        for (const other of others) assert.deepEqual(other, answer, "every device and the check at commit time agree");
+        return [answer.permission, ...answer.editors];
+      },
+    };
+  };
+
+  it("an editor whom its owner had removed stays out, and one whom only the earlier owner had let in waits for the new owner", async t => {
+    const { save, handOver, rights } = await team(t);
+    await save("carol", { permission: "participants", editors: ["dave", "erin"] });
+    await save("alice", { editors: ["dave", "frank"] });
+    await handOver("alice", "bob");
+    assert.deepEqual(rights(), ["participants", "dave"]);
+    await save("bob", { editors: ["dave", "frank"] });
+    assert.deepEqual(rights(), ["participants", "dave", "frank"]);
+  });
+
+  it("what its owner had opened stays open when a maintainer hands it over, also to the owner's renamed account, and closes when only the owner says so", async t => {
+    for (const [by, to, permission] of [["carol", "bob", "team"], ["carol", "alice-w", "team"], ["alice", "bob", "owner"]]) {
+      const { save, handOver, rights } = await team(t);
+      await save("carol", { permission: "owner" });
+      await save("alice", { permission: "team" });
+      await handOver(by, to);
+      assert.deepEqual(rights(), [permission], `${by} to ${to}`);
+    }
+  });
+
+  const gives = (from, minute, to) => line(from, minute, {}, { op: "owner", from, to }), opens = (login, minute) => line(login, minute, { permission: "team" });
+  const closedByAlice = restricted + gives("alice", 1, "bob");
+
+  it("whoever only claims to have had the page opens nothing that an earlier owner had closed, whatever they write and wherever in its past they put themselves", () => {
+    const claims = {
+      "nothing": { alice: closedByAlice },
+      "that it was open": { alice: closedByAlice, dave: opens("dave", 2) + gives("dave", 3, "bob") },
+      "that they deleted it": { alice: closedByAlice, dave: line("dave", 2, {}, { op: "delete" }) + gives("dave", 3, "bob") },
+      "that they renamed it": { alice: closedByAlice, dave: line("dave", 2, {}, { op: "move", path: BOBS, from: PLAN }) + gives("dave", 3, "bob") },
+      "that somebody else handed it to them": { alice: closedByAlice, erin: gives("erin", 2, "dave"), dave: opens("dave", 3) + gives("dave", 4, "bob") },
+      "that it was theirs before it was hers": { alice: restricted + gives("alice", 3, "bob"), dave: opens("dave", 1) + gives("dave", 2, "alice") },
+      "that it was hers once more": { alice: closedByAlice + opens("alice", 2) + gives("alice", 3, "bob") },
+      "that they had it after a hand-over which never reached the page": { alice: closedByAlice, bob: gives("bob", 2, "erin"), dave: opens("dave", 3) + gives("dave", 4, "bob") },
+      "so in a record of their own": { alice: closedByAlice, dave: line("dave", 2, { permission: "team" }, { doc: IDS[0] }) + line("dave", 3, {}, { doc: IDS[0], op: "owner", from: "dave", to: "bob" }) },
+    };
+    for (const [name, byLogin] of Object.entries(claims)) {
+      const { permission, priority } = readAs(files(byLogin)).read(PLAN, "bob");
+      assert.deepEqual([permission, priority], ["owner", "high"], name);
+      assert.equal(readAs(files({ ...byLogin, bob: (byLogin.bob || "") + gives("bob", 9, "frank") })).read(PLAN, "frank").permission, "owner", `${name}, and bob hands the page on`);
+    }
+  });
+
+  it("another page that once had the name has no say on this one: neither who owned it, nor what its record leaves open", () => {
+    const first = { path: MOVED }, second = { doc: documentIdFor(PLAN, 1) }, toBob = { ...second, op: "owner", from: "alice", to: "bob" };
+    const left = line("bob", 0, { priority: "low" }) + line("bob", 1, {}, { ...first, op: "move", from: PLAN }), readBoth = byLogin => readAs(files(byLogin), { exists: () => true }).read(PLAN, "bob").permission;
+    assert.equal(readBoth({
+      alice: line("alice", 2, { permission: "owner" }, second) + line("alice", 3, {}, toBob), bob: left + line("bob", 4, {}, { ...first, op: "owner", from: "bob", to: "dave" }),
+      dave: line("dave", 5, { permission: "team" }, second) + line("dave", 6, {}, { ...first, op: "owner", from: "dave", to: "bob" }),
+    }), "owner", "dave had the other page for a while");
+    assert.equal(readBoth({ alice: line("alice", 3, { permission: "team" }, second), bob: left, carol: line("carol", 2, { permission: "owner" }, second) + line("carol", 4, {}, toBob) }), "team", "a maintainer handed this one over as it was");
+  });
+
+  it("a page of which two records tell keeps what its owner last chose when it changes hands", () => {
+    const again = { doc: documentIdFor(PLAN, 1) }, handedOver = { op: "owner", from: "alice", to: "bob" };
+    const texts = files({ alice: restricted + line("alice", 1, { permission: "team" }, again) + line("alice", 2, {}, handedOver) + line("alice", 2, {}, { ...again, ...handedOver }) });
+    assert.deepEqual([readAs(texts).read(PLAN, "alice").permission, readAs(texts).read(PLAN, "bob").permission], ["team", "team"]);
+  });
+
+  it("claims without end close a page until somebody in charge chooses again, and then it stays as they chose", () => {
+    const flood = Array.from({ length: 500 }, (_, minute) => (minute % 2 ? gives("dave", minute, "bob") : opens("dave", minute))).join("");
+    const records = createDocumentRecords({ exists: path => path === PLAN }), page = { owner: "bob" }, rights = () => { const { permission, editors } = records.read(PLAN, page); return [permission, ...editors]; };
+    records.setText(fileOf("dave", at(0)), flood);
+    assert.deepEqual(rights(), ["owner"]);
+    records.addLines(fileOf("bob", at(0)), records.linesFor("update", PLAN, { patch: { permission: "team" }, page }, { actor: "bob", now: Date.parse(at(600)) }));
+    assert.deepEqual(rights(), ["team"]);
+  });
+
+  it("a page that goes to and fro keeps what its owner last chose, and one who gets it back finds their own restriction again", () => {
+    const secondTurn = { alice: closedByAlice + opens("alice", 3) + gives("alice", 4, "bob"), bob: gives("bob", 2, "alice") };
+    assert.equal(readAs(files(secondTurn)).read(PLAN, "bob").permission, "team", "alice opened it in her second turn");
+    const back = { alice: gives("alice", 1, "bob") + line("alice", 0, { permission: "owner" }), bob: opens("bob", 2) + gives("bob", 3, "alice") };
+    assert.equal(readAs(files(back)).read(PLAN, "alice").permission, "owner", "alice has it again");
+    assert.equal(readAs(files({ ...back, alice: back.alice + gives("alice", 4, "dave") })).read(PLAN, "dave").permission, "owner", "and hands it on as it was");
+  });
+
+  const people = ["alice", "bob", "carol", "dave", "erin"], may = (answer, owner) => [...people, "frank"].filter(login => canEdit({ ...answer, owner }, login, { admin: false }));
+  const randomPage = random => {
+    const owners = ["alice"], named = new Set(), records = createDocumentRecords({ exists: path => path === PLAN, isAdmin: login => login === "carol" });
+    let now = Date.parse(at(0));
+    const page = {
+      records, owners, named, owner: () => owners.at(-1), answer: () => records.read(PLAN, owners.at(-1)), later: () => new Date(now += 60000).toISOString(),
+      add: (actor, op, details) => records.addLines(fileOf(actor, at(0)), records.linesFor(op, PLAN, { page: { owner: owners.at(-1) }, ...details }, { actor, now: now += 60000 })),
+      choice: () => random.pick([{ permission: random.pick(["team", "participants", "owner"]) }, { editors: people.filter(() => random.bool()) }, { permission: "participants", editors: people.filter(() => random.bool()) }]),
+      handOver: (by, next, saved = true) => { page.add(by, "owner", { from: page.owner(), to: next }); if (saved) owners.push(next); else named.add(next); },
+    };
+    return page;
+  };
+
+  it("a hand-over to somebody new gives nobody a right that they did not have, one by a maintainer changes no right at all, and a save afterwards leaves exactly what its author chose, also when the page has been to and fro", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const random = createRandom(seed), page = randomPage(random), { owners, answer } = page;
+      for (let step = 0; step < 12; step++) {
+        const owner = page.owner(), by = random.pick([owner, "carol"]), next = random.pick(people), before = answer(), could = may(before, owner);
+        if (next === owner || random.bool()) {
+          const patch = page.choice();
+          page.add(by, "update", { patch });
+          assert.deepEqual([answer().permission, may(answer(), owner)], [patch.permission || before.permission, may({ ...before, ...patch }, owner)], `seed ${seed}, ${by} saves ${JSON.stringify(patch)} on ${owner}'s page`);
+          continue;
+        }
+        const isNew = !owners.includes(next);
+        page.handOver(by, next);
+        if (isNew) assert.deepEqual(may(answer(), next).filter(login => login !== next && !could.includes(login)), [], `seed ${seed}, ${by} hands ${owner}'s page to ${next}`);
+        if (isNew && by === "carol") assert.deepEqual(rightsOf(answer()), rightsOf(before), `seed ${seed}, a maintainer hands ${owner}'s page to ${next}`);
+      }
+    }
+  });
+
+  it("no one gains a right on a page by what a stranger writes about it, or by what anybody says of its permission and its owners who never had it or has handed it on", () => {
+    for (let seed = 1; seed <= 600; seed++) {
+      const random = createRandom(seed), page = randomPage(random), { records, owners, named, answer } = page;
+      for (let step = random.int(2, 9); step > 0; step--) {
+        const owner = page.owner(), by = random.pick([owner, owner, "carol"]), next = random.pick(people);
+        if (next === owner || random.bool()) page.add(by, "update", { patch: page.choice() });
+        else page.handOver(by, next, random.bool(0.75));
+      }
+      const owner = page.owner(), could = may(answer(), owner), liars = people.filter(login => login !== owner && login !== "carol" && (!named.has(login) || owners.includes(login)));
+      const lies = Array.from({ length: random.int(1, 7) }, () => {
+        const isStranger = random.bool(), liar = isStranger ? "frank" : random.pick([...liars, "frank"]), op = random.pick(["update", "owner", ...(isStranger ? ["delete", "move", "restore"] : [])]);
+        const patch = op === "update" ? { ...page.choice(), ...(isStranger ? { assignees: people.filter(() => random.bool()) } : {}) } : {};
+        const said = lineOf(liar, op === "move" ? BOBS : PLAN, patch, { op, at: page.later(), doc: random.pick([RECORD, RECORD, IDS[0]]), from: op === "move" ? PLAN : liar, to: random.pick(people) });
+        records.addLines(fileOf(liar, at(0)), [JSON.parse(said)]);
+        return said;
+      });
+      assert.deepEqual(may(answer(), owner).filter(login => !could.includes(login)), [], `seed ${seed}, ${owner}'s page after ${owners.join(" -> ")}\n${lies.join("")}`);
+    }
+  });
+});
+
 describe("what the records say about a page", () => {
   it("an assignment that nobody in charge had seen when they restricted the page gives no right to edit it", async t => {
     const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } });
@@ -112,6 +260,14 @@ describe("what the records say about a page", () => {
     vault.put(fileOf("bob"), lineOf("bob", PLAN, { assignees: ["bob"] }, { at: at(0) }));
     await alice.store.reload();
     assert.equal(canEdit(alice.page(), "bob"), false);
+  });
+
+  it("until Obsidian has read a page's properties, the page waits only when somebody it may belong to restricts it now", async t => {
+    for (const [permissions, state] of [[["owner"], "loading"], [["owner", "team"], "ready"], [["team", "participants"], "loading"]]) {
+      const vault = createVault({ files: { [fileOf("alice", at(0))]: permissions.map((permission, minute) => line("alice", minute, { permission })).join("") } });
+      const { page } = await open(t, vault, "bob");
+      assert.deepEqual([page().state, page().permission], state === "ready" ? ["ready", "team"] : ["loading", "owner"], permissions.join(" then "));
+    }
   });
 
   it("an empty decision or document ID in the records replaces the one in the page's old properties", () => {

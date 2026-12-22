@@ -2,6 +2,7 @@
 
 const { ItemView, TFile, Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
 const { statusLine, runBusy } = require("../../orbit-core/ui/loading");
@@ -122,7 +123,7 @@ class ProjectsView extends ItemView {
     return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null;
   }
   checkDetail() {
-    if (!this.detail) return;
+    if (!this.detail || this.plugin.bindingsProblem) return;
     const project = this.current();
     if (project && project.id === this.detail.project && project.repo === this.detail.repo) return;
     this.detail = null;
@@ -292,8 +293,12 @@ class ProjectsView extends ItemView {
     });
   }
 
+  publishedFor(project, scan = this.published) {
+    return project && scan?.project === project.id && scan.repo === project.repo && scan.folder === project.folder ? scan : null;
+  }
+
   countFor(tab, project) {
-    if (tab === "published") return this.published?.project === project.id ? this.published.rows.length : null;
+    if (tab === "published") return this.publishedFor(project)?.rows.length ?? null;
     const list = this.data().list({ repo: project.repo, kind: tab, state: this.view.state });
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
@@ -469,7 +474,7 @@ class ProjectsView extends ItemView {
         : s.blockedUntil > Date.now() ? { state: "limited", text: t("Request limit reached until {time}", { time: new Date(s.blockedUntil).toLocaleTimeString() }) }
         : shown?.busy ? { state: "loading" }
         : shown?.error ? { state: "error" }
-        : shown?.fetchedAt ? { state: Date.now() - shown.fetchedAt > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt }
+        : shown?.fetchedAt ? { state: cacheAge(shown.fetchedAt) > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt }
         : next;
     }
     const key = `${next.state}|${next.at || ""}|${next.text || ""}`;
@@ -494,8 +499,8 @@ class ProjectsView extends ItemView {
     if (!reason || reason === "published" || reason === "bindings") this.publishedStale = true;
     if (reason === "lists" || reason === "items") this.updatePublishedPulls(p);
     if (reason === "bindings" && this.published) {
-      const pub = this.published;
-      if (p?.id !== pub.project || p.repo !== pub.repo || p.folder !== pub.folder) this.published = null;
+      const pub = this.publishedFor(p);
+      if (!pub) this.published = null;
       else pub.rows = pub.rows.filter(row => this.plugin.projectOf(row.file.path)?.id === p.id);
     }
     if (reason === "links") this.item?.forgetLinks();
@@ -536,7 +541,7 @@ class ProjectsView extends ItemView {
     const shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
     const project = this.current();
     if (project && shown) void this.plugin.repoStates?.revalidate(project.repo);
-    if (shown && (!threshold || !shown.fetchedAt || Date.now() - shown.fetchedAt >= threshold)) void this.revalidate({ quiet: true });
+    if (shown && cacheAge(shown.fetchedAt) >= threshold) void this.revalidate({ quiet: true });
   }
 
   onNoteChange(file, oldPath) {
@@ -618,7 +623,7 @@ class ProjectsView extends ItemView {
     this.focusAfterDraw = Number.isInteger(n) ? String(n) : null;
     this.invalidate();
     const p = this.panels.get(this.view.tab);
-    if (p && (!p.status().fetchedAt || Date.now() - p.status().fetchedAt >= REVALIDATE_AFTER_MS)) void p.loadNow({ quiet: true });
+    if (p && cacheAge(p.status().fetchedAt) >= REVALIDATE_AFTER_MS) void p.loadNow({ quiet: true });
   }
   pick(patch = {}) {
     const next = {
@@ -644,7 +649,7 @@ class ProjectsView extends ItemView {
     if (this.connecting) return this.connecting;
     const hint = this.connectHint;
     const plugin = this.plugin;
-    const fail = e => { hint?.set(e?.message || t("GitHub could not be reached."), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
+    const fail = e => { hint?.set(require("./action-error").projectError(plugin.app, e, "connect-auto"), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
     this.connecting = runBusy(this.connectButton?.isConnected ? this.connectButton : null, async () => {
       hint?.set(t("Checking with GitHub…"));
       try { await plugin.connect({ source: "auto" }); hint?.clear(); } catch (e) { fail(e); }
@@ -687,8 +692,8 @@ class ProjectsView extends ItemView {
   }
 
   updatePublishedPulls(project) {
-    const pub = this.published;
-    if (!project || pub?.project !== project.id) return;
+    const pub = this.publishedFor(project);
+    if (!pub) return;
     const pulls = this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items;
     if (pub.pulls === pulls) return;
     pub.pulls = pulls;
@@ -728,10 +733,11 @@ class ProjectsView extends ItemView {
       } catch {}
       rows.push({ file, info, changed });
     }
-    if (signal?.aborted) return;
+    const scan = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
+    if (signal?.aborted || !this.publishedFor(this.current(), scan)) return;
     for (const p of [...this.publishedMemo.keys()]) if (!seen.has(p) && this.plugin.projectOf(p)?.id === project.id) this.publishedMemo.delete(p);
     rows.sort((a, b) => Number(b.changed) - Number(a.changed) || PATH_COLLATOR.compare(a.file.path, b.file.path));
-    this.published = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
+    this.published = scan;
     this.updatePublishedPulls(project);
   }
 }

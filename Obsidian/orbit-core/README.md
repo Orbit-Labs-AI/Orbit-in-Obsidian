@@ -26,13 +26,15 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 | `stats/` | Pure numeric scoring curves (`sqrt`), daily caps, heat levels, keyword term ranking, and the shared Statistics dashboard (`stats-view.js`, `stats-widgets.js`). |
 | `tasks/` | Parameterized directed acyclic task-dependency graph engine (`task-graph.js`) with an exact-signature cache and `prepare()`. |
 | `split-explorer/` | Shared Split View file explorer core (`explorer-core.js`, prefix-trie `classifier.js`, context-menu pane options, horizontal folder bar, disk moves, hidden path filters, and JSONL history) extended by thin Collab and Personal mode adapters. |
-| `collab/` | Shared collaboration primitives (`changes.js` and `changes-view.js`, `comment-anchor.js`, `comment-render.js`, `edit-refusal.js`, `flash.js`, `mentions.js`, `personal-tasks.js`, `properties.js` and `property-order.js`, `resend.js`, `review-waits.js`, `trajectory.js`, `vault-paths.js`). |
+| `collab/` | Shared collaboration primitives (`changes.js` and `changes-view.js`, `comment-anchor.js`, `comment-render.js`, `edit-refusal.js`, `flash.js`, `mentions.js`, `personal-tasks.js`, `properties.js` and `property-order.js`, `resend.js`, `review-waits.js`, `team-rules.js`: what the team's rules files mean, `trajectory.js`, `vault-paths.js`). |
 | `locales/` | Interface string catalogs split cleanly into `shared/`, `collab/`, and `personal/`. |
 | `styles/` | The kit's CSS layers (`tokens.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `loading.css`, `overlay.css`, `controls.css`, `collab-people.css`, `structures.css`, `charts.css`, `stats.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `diff-view.css`, `timeline.css`, `split-explorer.css`, `flash.css`), which `ui/kit-styles.js` injects as one stylesheet per document; plugin stylesheets hold their own rules only. |
 | `node/` | Verified temp-file SHA-256 CLI bridge transport (`agent.mjs`, requests of at most 1 MiB, `0700` temp directory) avoiding `obsidian eval` inline chunk truncation, the Git reader (`git-history.js`), the Git binary rules (`git-binary.js`: trusted locations, the clean environment, the macOS shim resolved once) and `git-ignores.js`. |
 | `test/` | Node unit tests covering bundler resolution, capability boundaries, diagnostics redaction/sleep-guard, motion and kit-stylesheet rules, the named-import check (`core-named-imports.test.mjs`) and core utilities. |
 
 Account state keeps entries dated more than 24 hours ahead without applying them. The next read or edit after the clock catches up includes them again, except for versions a newer action superseded.
+
+A failed read of a device file retries after 2 seconds, then 10, then every 60 (`storage/store-retry.js`). At quit, pending marks, tab changes, whiteboard moves and diagnostics share one wait of at most 3 seconds (`runtime/quit.js`).
 
 ## Build and Verification
 
