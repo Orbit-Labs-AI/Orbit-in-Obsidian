@@ -22,7 +22,7 @@ async function note(t, { text = TEXT, mode = "source", engine = null } = {}) {
   return {
     host, plugin, view: await host.show(PAGE, mode), file: host.file(PAGE),
     disk: () => fs.readFileSync(path.join(root, PAGE), "utf8"),
-    outside: async change => { fs.writeFileSync(path.join(root, PAGE), change(fs.readFileSync(path.join(root, PAGE), "utf8"))); await host.noticed(); },
+    outside: async change => { await host.vault.adapter.queue(async () => fs.writeFileSync(path.join(root, PAGE), change(fs.readFileSync(path.join(root, PAGE), "utf8")))); await host.noticed(); },
     edit: change => host.vault.process(host.file(PAGE), change),
   };
 }
@@ -42,12 +42,13 @@ test("saving an open note for a plugin keeps the edit another plugin queues at t
 test("a plugin that edits the merged note on its modify event keeps that edit", async t => {
   const at = await note(t);
   at.view.type(TYPED);
+  await at.edit(approve);
   let next, read;
   const ref = at.host.vault.on("modify", () => {
     at.host.vault.offref(ref);
     next = at.edit(text => { read = text; return text.replace("第二段。", "第二段，新内容。"); });
   });
-  await at.plugin.writeThroughEditor(at.view, BOTH, TEXT + TYPED);
+  await at.view.save();
   await next;
   await at.host.loaded();
   assert.equal(read, BOTH);
@@ -113,9 +114,20 @@ test("the commit step brings typed text and a newer file together, and leaves a 
   await at.plugin.saveEditors();
   assert.equal(at.disk(), BOTH);
   assert.equal(at.view.getViewData(), BOTH);
-  untouched.source = "旧内容。\n";
+  assert.equal(untouched.getViewData(), BOTH, "it follows the file");
+});
+
+test("a pane that still shows an old text when Orbit Sync starts takes the file in instead of sending the old text back", async t => {
+  const at = await note(t), typing = await at.host.show(PAGE, "source");
+  at.host.release();
+  Object.assign(at.view, { source: "旧内容。\n", data: "旧内容。\n" });
+  typing.type(TYPED);
+  await wait(20);
+  Object.assign(at.view, { source: "旧内容。\n", data: "旧内容。\n" });
+  at.host.release = at.plugin.guardNotes(at.host.View);
   await at.plugin.saveEditors();
-  assert.equal(at.disk(), BOTH, "an old buffer is no typing");
+  assert.equal(at.disk(), TEXT + TYPED);
+  for (const view of [at.view, typing]) assert.equal(view.getViewData(), TEXT + TYPED);
 });
 
 test("while an input method composes, the file takes both texts and the editor follows once the composition has ended", async t => {
@@ -226,6 +238,217 @@ test("where typing and a change from outside meet in one passage the typing stay
   await engine.cycle("change");
   const team = s.git(s.remote, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "collab").split("\n");
   assert.deepEqual(team.filter(p => /conflict|私有/.test(p)), []);
+});
+
+const crlf = text => `\uFEFF${text.replace(/\n/g, "\r\n")}`, busy = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+const every = (views, text, message) => { for (const view of views) assert.equal(view.getViewData().replace(/\r\n/g, "\n"), text, message); };
+const retype = (view, before, insert) => { const from = view.getViewData().indexOf(before); assert.ok(from >= 0); view.dispatch({ changes: { from, to: from + before.length, insert }, userEvent: "input" }); };
+function records({ fails = 0 } = {}) {
+  const list = [];
+  let left = fails;
+  return {
+    list, heldConflicts: {
+      open: async (p, disputes) => { if (left-- > 0) throw busy(); return disputes.map(({ conflict, other }) => list.push({ path: p, ours: conflict.ours.trim(), theirs: conflict.theirs.trim(), other, state: "open" }) - 1).map(String); },
+      close: async (p, ids, lasting) => { for (const id of ids) list[id].state = lasting.has(id) ? "lasting" : "over"; },
+    },
+  };
+}
+
+test("a note with Windows line ends in several panes keeps what was typed last, at once and when another program writes", async t => {
+  const at = await note(t, { text: crlf(TEXT) }), reading = await at.host.show(PAGE, "preview"), last = await at.host.show(PAGE, "source");
+  last.type(TYPED);
+  await last.save();
+  assert.equal(at.disk(), crlf(TEXT + TYPED));
+  last.type("🌿\n");
+  await at.outside(text => text.replace("初稿。", "定稿。"));
+  assert.equal(at.disk(), crlf(`${BOTH}🌿\n`));
+  every([at.view, reading, last], `${BOTH}🌿\n`);
+});
+
+test("typing that begins while Obsidian reads a changed note is merged with the change, and nothing of it is dropped", async t => {
+  const at = await note(t), above = "外部加入的一段。".repeat(100) + "\n\n", free = at.host.hold();
+  at.host.fuzzyMerge = (base, ours, theirs) => theirs;
+  fs.writeFileSync(path.join(at.host.root, PAGE), above + TEXT);
+  at.host.emit(at.file, above + TEXT);
+  at.view.type(TYPED);
+  await free();
+  await at.host.noticed();
+  assert.equal(at.disk(), above + TEXT + TYPED);
+  every([at.view], above + TEXT + TYPED);
+});
+
+for (const [who, save] of Object.entries({ "another plugin": at => saveOpenNote(at.plugin.app, at.file), "the commit step": at => at.plugin.saveEditors() })) {
+  test(`a draft stays when the write that ${who} asked for fails and the member has already opened another note in the same tab`, async t => {
+    const at = await note(t), other = "notes/other.md", { process } = at.host.vault;
+    fs.writeFileSync(path.join(at.host.root, other), "次稿。\n");
+    let reached, fail;
+    const writing = new Promise(resolve => { reached = resolve; }), failing = new Promise(resolve => { fail = resolve; });
+    at.host.vault.process = (file, change) => at.host.vault.adapter.queue(async () => { at.host.vault.process = process; change(at.disk()); reached(); await failing; throw busy(); });
+    at.view.type(TYPED);
+    const saving = Promise.resolve(save(at)).catch(() => {});
+    await writing;
+    const opening = at.view.open(at.host.file(other));
+    fail();
+    await Promise.all([saving, opening]);
+    assert.equal(at.disk(), TEXT + TYPED);
+    assert.equal(at.view.getViewData(), "次稿。\n");
+  });
+}
+
+test("where typing meets another version, that version is on record before the note changes; while it cannot be recorded, the file and the typing both stay", async t => {
+  for (const [other, theirs] of [["程序改写。\n\n第二段。\n", "程序改写。"], ["第二段。\n", ""]]) {
+    const engine = records({ fails: 1 }), at = await note(t, { engine });
+    retype(at.view, "初稿。", "成员改写。");
+    const mine = at.view.getViewData();
+    await at.outside(() => other);
+    assert.deepEqual([at.disk(), at.view.getViewData(), at.view.dirty, engine.list], [other, mine, true, []], "nothing is replaced");
+    const { process } = at.host.vault;
+    at.host.vault.process = (file, change) => process(file, raw => { const next = change(raw); if (next !== raw) assert.deepEqual(engine.list.map(item => [item.theirs, item.other]), [[theirs, other]], "recorded first"); return next; });
+    await at.view.save();
+    assert.equal(at.disk(), mine);
+    assert.deepEqual(engine.list.map(({ path: p, ours, theirs: text, state }) => [p, ours, text, state]), [[PAGE, "成员改写。", theirs, "lasting"]]);
+    await at.plugin.saveEditors();
+    assert.equal(engine.list.length, 1, "one dispute, one record");
+  }
+});
+
+test("two places with the same words in dispute are two records, and a dispute that ends while it is recorded leaves none", async t => {
+  const text = "# 一\n\n待定。\n\n# 二\n\n待定。\n", engine = records(), at = await note(t, { text, engine });
+  at.view.dispatch({ changes: [{ from: 5, to: 8, insert: "同意。" }, { from: 15, to: 18, insert: "同意。" }], userEvent: "input" });
+  await at.outside(() => text.replaceAll("待定。", "批准。"));
+  assert.equal(at.disk(), text.replaceAll("待定。", "同意。"));
+  assert.deepEqual(engine.list.map(item => [item.ours, item.theirs, item.state]), Array(2).fill(["同意。", "批准。", "lasting"]));
+  const ended = records(), next = await note(t, { engine: ended }), { open } = ended.heldConflicts;
+  ended.heldConflicts.open = async (...args) => { retype(next.view, "成员改写。", "程序改写。"); return open(...args); };
+  retype(next.view, "初稿。", "成员改写。");
+  await next.outside(raw => raw.replace("初稿。", "程序改写。"));
+  assert.deepEqual([next.disk(), ended.list.map(item => item.state)], [TEXT.replace("初稿。", "程序改写。"), ["over"]]);
+});
+
+test("a pane that only shows a copy of what is typed in another one never takes a change from outside back", async t => {
+  const at = await note(t), copy = await at.host.show(PAGE, "source");
+  at.view.type("pin");
+  at.view.editor.cm.composing = true;
+  await at.outside(approve);
+  assert.equal(copy.getViewData(), `${approve(TEXT)}pin`);
+  at.view.type("yin");
+  await wait(20);
+  at.host.views.splice(at.host.views.indexOf(copy), 1);
+  await copy.open(null);
+  await at.host.loaded();
+  assert.equal(at.disk(), `${approve(TEXT)}pinyin`);
+  at.view.editor.cm.composing = false;
+  await at.plugin.saveEditors();
+  assert.equal(at.disk(), `${approve(TEXT)}pinyin`);
+  every([at.view], at.disk());
+});
+
+test("a note edited in a card of a canvas is saved together with what reached the file meanwhile, and an open pane of the note keeps both", async t => {
+  const at = await note(t), card = await at.host.card(PAGE);
+  card.type(TYPED);
+  await at.edit(approve);
+  at.view.type("窗格的输入。\n");
+  await wait(20);
+  await card.save(card.text, true);
+  await at.host.loaded(); await at.plugin.saveEditors(); await at.host.loaded();
+  for (const words of ["定稿。", TYPED, "窗格的输入。"]) assert.equal(at.disk().split(words).length, 2, `${words} once in ${at.disk()}`);
+  assert.equal(card.text, at.disk());
+  every([at.view], at.disk());
+  const { process } = at.host.vault, before = at.disk();
+  at.host.vault.process = async () => { throw busy(); };
+  card.type("卡片又一句。\n");
+  await assert.rejects(card.save(card.text, true), { code: "EBUSY" });
+  assert.equal(at.disk(), before);
+  at.host.vault.process = process;
+  await at.edit(text => text.replace("第二段。", "第二段，新内容。"));
+  await card.save(card.text, true);
+  assert.equal(at.disk(), `${before.replace("第二段。", "第二段，新内容。")}卡片又一句。\n`);
+});
+
+test("a save that waits while the note is renamed goes to its new name, and never into a note that took the old one", async t => {
+  const at = await note(t), moved = "notes/moved.md", free = at.host.hold();
+  at.view.type(TYPED);
+  const renamed = at.host.rename(PAGE, moved), taken = renamed.then(() => fs.writeFileSync(path.join(at.host.root, PAGE), "另一篇新笔记。\n")), saved = at.view.save();
+  await free();
+  await Promise.all([renamed, taken, saved]);
+  await at.host.noticed();
+  assert.equal(fs.readFileSync(path.join(at.host.root, moved), "utf8"), TEXT + TYPED);
+  assert.equal(at.disk(), "另一篇新笔记。\n");
+});
+
+test("a write that was cut short is no deletion: the note comes back whole with the next save, and no pane shows the rest as the note", async t => {
+  const at = await note(t), other = await at.host.show(PAGE, "source"), { process } = at.host.vault;
+  at.view.type(TYPED);
+  at.host.vault.process = (file, change) => at.host.vault.adapter.queue(async () => {
+    at.host.vault.process = process;
+    const next = change(at.disk());
+    fs.writeFileSync(path.join(at.host.root, PAGE), Buffer.from(next).subarray(0, 10));
+    await at.host.reconcile(PAGE);
+    throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+  });
+  await assert.rejects(at.view.save(), { code: "ENOSPC" });
+  await at.host.loaded(); await wait(20);
+  every([at.view, other], TEXT + TYPED);
+  assert.deepEqual([(await at.plugin.saveEditors()).failed, at.disk()], [[], TEXT + TYPED]);
+  let tries = 0;
+  at.host.vault.process = (file, change) => at.host.vault.adapter.queue(async () => {
+    const next = change(at.disk());
+    if (next === at.disk()) return next;
+    fs.writeFileSync(path.join(at.host.root, PAGE), String(tries += 1).slice(0, 0));
+    await at.host.reconcile(PAGE);
+    throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+  });
+  at.view.type("又一句。\n");
+  assert.deepEqual(await at.plugin.saveEditors(), { saved: [], failed: [PAGE] }, "the commit step learns that this note is not whole");
+  await wait(50);
+  assert.ok(tries <= 3, `a full disk is not tried again and again: ${tries} times`);
+  at.host.vault.process = process;
+  await at.plugin.saveEditors();
+  assert.equal(at.disk(), `${TEXT}${TYPED}又一句。\n`);
+});
+
+test("a note that a pull renames while Obsidian saves it takes the typing along, and its tab opens the new page once the save has ended", async t => {
+  const at = await note(t), moved = "notes/moved.md";
+  at.plugin.notes.expect(new Map([[PAGE, moved]]));
+  fs.renameSync(path.join(at.host.root, PAGE), path.join(at.host.root, moved));
+  at.view.type(TYPED);
+  await at.view.save();
+  assert.deepEqual(await at.plugin.notes.settle(), [{ path: PAGE, to: moved }]);
+  await wait(20);
+  assert.deepEqual([at.view.saving, at.view.file.path, at.view.getViewData()], [false, moved, TEXT + TYPED]);
+  assert.deepEqual([fs.readFileSync(path.join(at.host.root, moved), "utf8"), fs.existsSync(path.join(at.host.root, PAGE))], [TEXT + TYPED, false]);
+});
+
+test("typing that is saved at once stays when the pane switches to Reading view before Obsidian has taken it over", async t => {
+  for (const save of [at => at.plugin.saveEditors(), at => saveOpenNote(at.plugin.app, at.file)]) {
+    const at = await note(t);
+    at.view.type(TYPED);
+    await save(at);
+    await at.view.setMode("preview");
+    assert.equal(at.view.getViewData(), TEXT + TYPED);
+    await at.view.save(); await at.plugin.saveEditors();
+    assert.equal(at.disk(), TEXT + TYPED);
+  }
+});
+
+test("an undo right after Obsidian's save stays undone when another program writes", async t => {
+  const at = await note(t);
+  at.view.type(TYPED);
+  await at.view.save();
+  retype(at.view, TYPED, "");
+  await at.outside(approve);
+  assert.equal(at.disk(), approve(TEXT));
+  every([at.view], approve(TEXT));
+});
+
+test("a note that vanished comes back in its folder with its own line ends", async t => {
+  const at = await note(t, { text: crlf(TEXT) });
+  at.view.type(TYPED);
+  await at.view.save();
+  at.view.type("又一句。\n");
+  fs.rmSync(path.join(at.host.root, "notes"), { recursive: true });
+  await at.view.save();
+  assert.equal(at.disk(), crlf(`${TEXT}${TYPED}又一句。\n`));
 });
 
 test("once Orbit Sync is off, Obsidian saves and reloads its notes with its own functions again", async t => {

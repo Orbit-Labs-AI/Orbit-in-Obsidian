@@ -110,7 +110,7 @@ test("a fast-forward pull asks Git for its paths once and reads both tips from t
   const s = scratchRepos();
   try {
     const calls = [];
-    const bob = engineFor(s, s.bob, { calls, hooks: { editors: async list => { await list(); await list(); return null; } } });
+    const bob = engineFor(s, s.bob, { calls, hooks: { notes: { composing: () => ["notes/other.md"], paths: () => ["notes/maint.md"], expect() {}, settle: async () => [] } } });
     await bob.cycle("manual");
     s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n", "notes/a.md": null });
     calls.length = 0;

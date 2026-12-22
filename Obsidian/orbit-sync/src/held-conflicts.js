@@ -1,0 +1,157 @@
+"use strict";
+
+const nodePath = require("node:path");
+const { plain } = require("../../orbit-core/storage/open-editor");
+const { ensureWrite } = require("./git");
+const { joinNote, isDispute } = require("./note-merge");
+const { keptFolder } = require("./protection");
+
+const ITEM = /^([0-9a-f-]{36})\.json$/, OPEN = Infinity;
+const nameOf = err => String(err?.name || "Error");
+const sameDispute = item => JSON.stringify([item.path, item.kind, item.deletedBy, item.pointer, item.base, item.ours, item.theirs]);
+const listed = items => items.map(({ item }) => ({ path: item.path, kind: item.kind }));
+
+class HeldConflicts {
+  constructor(desk) { Object.assign(this, { desk, index: null, loading: null, unsorted: new Set(), steps: new Map(), step: 0 }); }
+
+  beginStep() { this.step++; }
+  count(p) { return this.index?.get(p)?.length || 0; }
+  waits(p) { return !this.index || (this.index.get(p) || []).some(id => this.unsorted.has(id) || this.steps.get(id) === OPEN); }
+
+  async file(id, part) { return nodePath.join(await this.desk.folder(), `${id}.${part}`); }
+
+  async read(id, part) {
+    let text;
+    try { text = await this.desk.fs.readFile(await this.file(id, part), "utf8"); } catch (err) { if (err?.code === "ENOENT") return null; throw err; }
+    try { return JSON.parse(text); } catch { return null; }
+  }
+
+  async write(id, part, value) {
+    const file = await this.file(id, part);
+    await ensureWrite(this.desk.fs, `${file}.tmp`, `${JSON.stringify(value, null, 2)}\n`, { flush: true });
+    await this.desk.fs.rename(`${file}.tmp`, file);
+  }
+
+  load() {
+    if (this.index) return Promise.resolve(this.index);
+    return (this.loading ||= this.list().then(index => (this.index = index)).finally(() => { this.loading = null; }));
+  }
+
+  async list() {
+    const index = new Map(), folder = await this.desk.folder();
+    let names = [];
+    try { names = await this.desk.fs.readdir(folder); } catch (err) { if (err?.code !== "ENOENT") throw err; }
+    for (const id of names.map(name => ITEM.exec(name)?.[1]).filter(Boolean)) {
+      const item = await this.read(id, "json");
+      if (typeof item?.path !== "string") continue;
+      index.set(item.path, [...(index.get(item.path) || []), id]);
+      if (names.includes(`${id}.texts`)) this.unsorted.add(id);
+    }
+    return index;
+  }
+
+  async add(items, step = this.step) {
+    const index = await this.load();
+    for (const { item, copy, texts } of items) {
+      if (copy) await ensureWrite(this.desk.fs, await this.file(item.id, "copy"), copy);
+      if (texts) await this.write(item.id, "texts", texts);
+      await this.write(item.id, "json", item);
+      if (texts) this.unsorted.add(item.id);
+      this.steps.set(item.id, step);
+      index.set(item.path, [...(index.get(item.path) || []), item.id]);
+    }
+    this.desk.changed();
+  }
+
+  async unknown(items) {
+    const index = await this.load(), held = new Map();
+    for (const p of new Set(items.map(({ item }) => item.path))) for (const id of index.get(p) || []) {
+      const item = await this.read(id, "json"), key = item && sameDispute(item);
+      if (key) held.set(key, (held.get(key) || 0) + 1);
+    }
+    return items.filter(({ item }) => { const key = sameDispute(item), left = held.get(key) || 0; held.set(key, left - 1); return left <= 0; });
+  }
+
+  async keep(conflicts, at) {
+    const items = conflicts.length ? await this.unknown(await this.desk.describe(conflicts, at)) : [];
+    if (!items.length) return;
+    await this.add(items);
+    this.desk.log("info", "sync.conflict", { count: items.length, held: "kept", items: listed(items) }, { keep: true });
+  }
+
+  async open(p, disputes) {
+    const at = this.desk.clock.now(), items = disputes.map(({ conflict, ...texts }) => ({ item: this.desk.itemOf(p, conflict, at), texts }));
+    await this.add(items, OPEN);
+    return items.map(({ item }) => item.id);
+  }
+
+  async close(p, ids, lasting) {
+    const over = ids.filter(id => !lasting.has(id));
+    for (const id of ids) this.steps.set(id, this.step);
+    await this.remove(p, over);
+    if (over.length < ids.length) this.desk.sortSoon(() => this.sort());
+  }
+
+  async sort() {
+    try {
+      const index = await this.load(), folders = new Map();
+      for (const [p, ids] of [...index]) for (const id of ids) if (this.unsorted.has(id) && this.steps.get(id) !== OPEN) await this.sortOne(p, id, folders);
+    } catch (err) { this.desk.log("warn", "sync.dispute-unsorted", { error: nameOf(err) }); }
+  }
+
+  async sortOne(p, id, folders) {
+    const item = await this.read(id, "json"), texts = await this.read(id, "texts"), team = await this.desk.teamVersion(p);
+    if (!item || !texts) { await this.remove(p, [id]); return; }
+    if (team !== null && joinNote(p, texts.base, texts.ours, plain(team.toString("utf8"))).conflicts.some(conflict => isDispute(conflict, item))) {
+      if (await this.desk.sign(item, team)) await ensureWrite(this.desk.fs, await this.file(id, "copy"), team);
+      await this.write(id, "json", item);
+      await this.desk.fs.unlink(await this.file(id, "texts"));
+      this.unsorted.delete(id);
+      return;
+    }
+    const version = `${p}\0${texts.other}`, known = folders.has(version), folder = known ? folders.get(version) : keptFolder(this.desk.clock.now() + folders.size);
+    if (!known) await this.desk.keepVersion(folder, p, texts.other);
+    folders.set(version, folder);
+    await this.remove(p, [id]);
+    if (!known) this.desk.keptAside(p, `.git/${folder}`);
+  }
+
+  async remove(p, ids) {
+    if (!ids.length) return;
+    const index = await this.load();
+    for (const id of ids) {
+      for (const part of ["json", "copy", "texts"]) await this.desk.fs.unlink(await this.file(id, part)).catch(() => {});
+      this.unsorted.delete(id); this.steps.delete(id);
+    }
+    const left = (index.get(p) || []).filter(id => !ids.includes(id));
+    if (left.length) index.set(p, left); else index.delete(p);
+    this.desk.changed();
+  }
+
+  async release(staging, skip) {
+    const index = await this.load(), out = [];
+    for (const [p, ids] of [...index]) {
+      if (skip.has(p) || this.waits(p)) continue;
+      if (!staging.has(p)) { await this.remove(p, ids.filter(id => (this.steps.get(id) ?? 0) < this.step)); continue; }
+      try {
+        const items = [];
+        for (const id of ids) {
+          const item = await this.read(id, "json");
+          if (item) items.push({ item, copy: item.copyPath ? await this.desk.fs.readFile(await this.file(id, "copy")).catch(() => null) : null });
+        }
+        out.push(...await this.desk.publish(items));
+        if (items.length) this.desk.log("info", "sync.conflict", { count: items.length, held: "released", items: listed(items) }, { keep: true });
+      } catch (err) { this.desk.log("warn", "sync.access-conflict-release-failed", { path: p, error: nameOf(err) }); continue; }
+      await this.remove(p, ids);
+    }
+    return out;
+  }
+
+  async drop(paths) {
+    await this.sort();
+    const index = await this.load();
+    for (const p of paths) await this.remove(p, (index.get(p) || []).filter(id => !this.unsorted.has(id)));
+  }
+}
+
+module.exports = { HeldConflicts };

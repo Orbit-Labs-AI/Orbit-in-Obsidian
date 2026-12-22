@@ -8,8 +8,6 @@ import { scratch, configSyncFor, syncFile, countingGit, installWindow } from "./
 
 const require = createRequire(import.meta.url);
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
-const OrbitSyncPlugin = require("../src/plugin");
-const { MarkdownView } = require("obsidian");
 
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x0d, 0x0a, 0x41, 0x0a]);
 
@@ -88,41 +86,6 @@ test("SL-P1-2: untracked non-maintainer .gitattributes is reverted before attrib
   } finally { s.cleanup(); }
 });
 
-test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IME composition while the write waits for its turn", async () => {
-  let docText = "hello world\n";
-  let dispatches = 0;
-  let composing = false;
-  let onRead = null;
-  const view = Object.assign(new MarkdownView(), {
-    file: { path: "notes/a.md" },
-    lastSavedData: "hello world\n",
-    getMode: () => "source",
-    getViewData: () => docText,
-    save: async () => {},
-    editor: {
-      getValue: () => docText,
-      cm: {
-        get composing() { return composing; },
-        dispatch: () => { dispatches++; },
-      },
-    },
-  });
-  const plugin = Object.create(OrbitSyncPlugin.prototype);
-  plugin.app = { vault: { process: async (file, change) => { onRead?.(); return change("hello world\n"); } } };
-
-  onRead = () => { docText = "hello LIVE TYPING world\n"; };
-  const r1 = await plugin.writeThroughEditor(view, "hello remote\n", "hello world\n", [view]);
-  assert.equal(r1, "changed");
-  assert.equal(dispatches, 0);
-  assert.equal(docText, "hello LIVE TYPING world\n");
-
-  docText = "hello world\n";
-  onRead = () => { composing = true; };
-  const r2 = await plugin.writeThroughEditor(view, "hello remote\n", "hello world\n", [view]);
-  assert.equal(r2, "changed");
-  assert.equal(dispatches, 0);
-});
-
 test("SL-P1-4: staged multi-segment and unstaged case-only folder/file renames commit new spelling cleanly", async () => {
   const s = scratchRepos();
   try {
@@ -158,36 +121,3 @@ test("SL-P1-4: staged multi-segment and unstaged case-only folder/file renames c
   } finally { s.cleanup(); }
 });
 
-test("SL-P2-1: settleEditors preserves CRLF and UTF-8 BOM on remote rename and remote delete", async () => {
-  const s = scratchRepos();
-  try {
-    const bomCrlf = "\uFEFFline1\r\nline2\r\n";
-    s.commitAs(s.maint, "seed crlf bom", { "a.md": bomCrlf, "b.md": bomCrlf });
-    const bob = engineFor(s, s.bob);
-    await bob.cycle("manual");
-    const before = s.git(s.bob, "rev-parse", "HEAD").trim();
-
-    s.git(s.maint, "mv", "a.md", "renamed.md");
-    fs.writeFileSync(path.join(s.maint, "renamed.md"), "\uFEFFline1\r\nline2\r\nremote\r\n");
-    s.git(s.maint, "rm", "-q", "b.md");
-    s.git(s.maint, "add", "-A");
-    s.git(s.maint, "commit", "-q", "-m", "rename a and delete b");
-    s.git(s.maint, "push", "-q", "origin", "collab");
-    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
-
-    const session = {
-      paths: ["a.md", "b.md"],
-      read: async p => ({ text: p === "a.md" ? "local1\nline2\n" : "local-del\nline2\n", base: "line1\nline2\n", seen: [] }),
-      write: async () => true,
-      redirect: async () => true,
-      close() {},
-    };
-    await bob.settleEditors(session, before);
-    const renamedDisk = fs.readFileSync(path.join(s.bob, "renamed.md"), "utf8");
-    const deletedDisk = fs.readFileSync(path.join(s.bob, "b.md"), "utf8");
-    assert.ok(renamedDisk.startsWith("\uFEFF") && !renamedDisk.startsWith("\uFEFF\uFEFF"));
-    assert.ok(renamedDisk.includes("\r\n") && !renamedDisk.replace(/\r\n/g, "").includes("\n"));
-    assert.ok(deletedDisk.startsWith("\uFEFF") && !deletedDisk.startsWith("\uFEFF\uFEFF"));
-    assert.ok(deletedDisk.includes("\r\n") && !deletedDisk.replace(/\r\n/g, "").includes("\n"));
-  } finally { s.cleanup(); }
-});

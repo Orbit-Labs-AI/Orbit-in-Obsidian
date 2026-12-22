@@ -9,7 +9,6 @@ const { SyncEngine } = require("../src/engine");
 const { createGit, GitError } = require("../src/git");
 const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
-const B = text => Buffer.from(text, "utf8");
 
 test("a stopped engine runs no cycle for a panel or agent action, and neither does one that was never started", async () => {
   const s = scratchRepos();
@@ -52,57 +51,41 @@ test("a failed cycle's slow-cycle record names the state the cycle ended in", as
   } finally { s.cleanup(); }
 });
 
-test("typing that an editor merge wrote into an open note during a pull is committed by the next cycle", async () => {
+test("what an open note takes in after a pull is a change of this device and goes out with the next cycle", async () => {
   const s = scratchRepos();
   try {
     const NOTE = "notes/a.md";
-    let engine = null;
-    const session = {
-      paths: [NOTE],
-      composing: () => [],
-      read: async () => ({ text: "a\nbob types here\n", seen: [], base: "a\n" }),
-      write: async (rel, text) => { fs.writeFileSync(path.join(s.bob, rel), text); engine.touch(rel); return true; },
-      close() {},
-    };
-    engine = engineFor(s, s.bob, { hooks: { editors: async list => ((await list()).includes(NOTE) ? session : null) } });
+    let typed = false, engine = null;
+    engine = engineFor(s, s.bob, { hooks: { saveEditors: () => {
+      if (typed || !s.read(s.bob, NOTE).startsWith("maint")) return { saved: [], failed: [] };
+      typed = true;
+      fs.appendFileSync(path.join(s.bob, NOTE), "bob types here\n");
+      return { saved: [NOTE], failed: [] };
+    } } });
     s.commitAs(s.maint, "maint edits", { [NOTE]: "maint first\na\n" });
     await engine.cycle("timer");
-    assert.equal(s.read(s.bob, NOTE), "maint first\na\nbob types here\n", "the pull and the typing are merged in the note");
-    assert.equal(engine.dirty, true, "the merged typing is a local change");
+    assert.deepEqual([typed, engine.dirty], [true, true], "the merged typing is a local change");
     await engine.cycle("timer");
     assert.equal(s.remoteText(NOTE), "maint first\na\nbob types here\n", "the typing reached the team");
   } finally { s.cleanup(); }
 });
 
-test("an editor merge that could not be written through the editor writes the file itself, and records conflicts only for text it wrote", async () => {
-  const SAID = "## 一\n\n第一段。\n\n## 二\n\n第二段。\n";
-  const SAVED = SAID.replace("第一段。", "第一段。bob 保存的输入。");
-  const THEIRS = SAID.replace("第二段。", "第二段。maint 的补充。");
-  const fake = Object.create(SyncEngine.prototype), files = new Map([["n.md", THEIRS]]), records = [];
-  Object.assign(fake, { clock: { now: () => Date.now() }, stats: { editorMerges: 0 }, log: null, selfWritten: new Map(), workFile: rel => rel,
-    blobAt: async spec => B(spec.startsWith("HEAD:") ? THEIRS : SAID),
-    fs: { readFile: async rel => files.get(rel), writeFile: async (rel, text) => { files.set(rel, String(text)); } },
-    recordEditorConflicts: async list => { records.push(...list); }, deferEditorMerge: async () => { records.push("deferred"); } });
-  const session = { paths: ["n.md"], read: async () => ({ text: null, seen: [SAVED] }), write: async () => false, close() {} };
-  await SyncEngine.prototype.settleEditors.call(fake, session, "BEFORE", null);
-  assert.equal(files.get("n.md"), SAVED.replace("第二段。", "第二段。maint 的补充。"), "the saved typing that the pull replaced is back, with the pulled change");
-  assert.deepEqual(records, [], "no overlap, so no record; nothing deferred");
-  assert.equal(fake.dirty, true);
-});
-
-test("an editor merge written to the file itself keeps the note's byte order mark and line endings", async () => {
-  const SAID = "## 一\n\n第一段。\n\n## 二\n\n第二段。\n";
-  const SAVED = SAID.replace("第一段。", "第一段。bob 保存的输入。");
-  const THEIRS = SAID.replace("第二段。", "第二段。maint 的补充。");
-  const onDisk = text => `\uFEFF${text.replace(/\n/g, "\r\n")}`;
-  const fake = Object.create(SyncEngine.prototype), files = new Map([["n.md", onDisk(THEIRS)]]);
-  Object.assign(fake, { clock: { now: () => Date.now() }, stats: { editorMerges: 0 }, log: null, selfWritten: new Map(), workFile: rel => rel,
-    blobAt: async spec => B(spec.startsWith("HEAD:") ? onDisk(THEIRS) : onDisk(SAID)),
-    fs: { readFile: async rel => files.get(rel), writeFile: async (rel, text) => { files.set(rel, String(text)); } },
-    recordEditorConflicts: async () => {}, deferEditorMerge: async () => {} });
-  const session = { paths: ["n.md"], read: async () => ({ text: null, seen: [SAVED] }), write: async () => false, close() {} };
-  await SyncEngine.prototype.settleEditors.call(fake, session, "BEFORE", null);
-  assert.equal(files.get("n.md"), onDisk(SAVED.replace("第二段。", "第二段。maint 的补充。")));
+test("a note that could not be saved is left out of the commit until it is whole again, and everything else goes out", async () => {
+  const s = scratchRepos();
+  try {
+    const NOTE = "notes/a.md", OTHER = "notes/b.md";
+    let failed = [];
+    const engine = engineFor(s, s.bob, { hooks: { saveEditors: () => ({ saved: [], failed }) } });
+    await engine.cycle("manual");
+    s.write(s.bob, NOTE, ""); s.write(s.bob, OTHER, "b\n");
+    failed = [NOTE];
+    await engine.cycle("manual");
+    assert.deepEqual([s.remoteText(NOTE), s.remoteText(OTHER), engine.dirty, engine.status().heldAccess], ["a\n", "b\n", true, []], "the torn note waits and is tried again");
+    failed = [];
+    s.write(s.bob, NOTE, "a, saved whole\n");
+    await engine.cycle("timer");
+    assert.equal(s.remoteText(NOTE), "a, saved whole\n");
+  } finally { s.cleanup(); }
 });
 
 test("a self-write check costs no walk over the marks while none has expired", () => {
