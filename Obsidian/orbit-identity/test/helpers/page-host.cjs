@@ -36,7 +36,7 @@ function createPageHost({
   const properties = load("orbit-collab-core/properties.js"), state = { actor };
   const disk = new Map(Object.entries({
     "Tools/obsidian/sync.json": JSON.stringify({ maintainers: admins }), ...files,
-    ...(access ? { "Tools/obsidian/access.json": JSON.stringify(access) } : {}), ...(protection ? { "Tools/obsidian/protection.json": JSON.stringify(protection) } : {}),
+    ...(access ? { "Tools/obsidian/access.json": JSON.stringify(access) } : {}), ...(protection ? { "Tools/obsidian/protection.json": JSON.stringify({ schema: 1, ...protection }) } : {}),
   }));
   const objects = new Map(), handlers = new Map(), writes = [], audits = [], issues = {};
   const fileAt = filePath => {
