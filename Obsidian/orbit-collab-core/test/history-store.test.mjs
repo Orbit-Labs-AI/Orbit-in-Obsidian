@@ -51,6 +51,13 @@ describe("HistoryStore", () => {
     assert.deepEqual([result.removed, result.records.duplicateItems, result.records.duplicate], [3, 1, 0]);
   });
 
+  it("compaction drops another observer's copy of a change within an hour and keeps one recorded later", async t => {
+    const store = new HistoryStore(memoryAdapter([observed(0, ["soon", "late"]), observed(60, ["soon"], "todo", "done", "bob"), observed(61, ["late"], "todo", "done", "bob")]));
+    t.after(() => store.dispose());
+    await compactHistory(store, { ignored: async () => false });
+    assert.deepEqual([(await store.query("soon")).length, (await store.query("late")).length], [1, 2]);
+  });
+
   it("neither a packed change nor an explicit action can be skipped when deciding if an observation is a duplicate", async t => {
     const ids = ["packed", "explicit", "twice"];
     const action = { ...recordOf(2), at: observed(2, []).at, action: "task-update-completed", taskId: "explicit" };
