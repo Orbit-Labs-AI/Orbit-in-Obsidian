@@ -4,6 +4,8 @@ module.exports = Object.assign({}, require("./common"), {
   "The pull request changed or could not be verified; nothing was submitted, so refresh and review it again.": "拉取请求有变或无法核实，未提交任何操作，请刷新后重新审阅。",
   "Could not save the draft; the original post is still available.": "草稿未能保存，原回复仍然保留。",
   "Could not save the post on this device; keep your text and try again.": "无法在本机保存这条回复，请保留原文后重试。",
+  "You are offline. Your draft is still here. Refresh before sending.": "当前离线，草稿还在。请刷新后再发送。",
+  "GitHub did not show this post. Your copy is saved. Choose Retry to confirm and check again before resending.": "GitHub 上暂未查到这条回复，原文已保存在本机。再点“重试”并确认后，会先复查再补发。",
   "A matching post is on GitHub; your copy was kept and not sent again.": "GitHub 上已有相同的回复，本机副本已保留，没有重复发送。",
   "GitHub may have received this post; Retry checks without sending it again.": "GitHub 可能已收到这条回复，点击“重试”只会核对，不会重发。",
   "The post was not sent; your text is saved on this device.": "回复未发出，原文已保存在本机。",

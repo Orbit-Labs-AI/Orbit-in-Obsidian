@@ -956,18 +956,22 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return failedPosts.get(key);
   }
 
+  const checkOnly = entry => entry.unknown && entry.code !== "post-missing";
+
   function postMessage(e) {
     if (e.code === "pull-changed") return pullChanged().message;
+    if (e.code === "post-missing") return t("GitHub did not show this post. Your copy is saved. Choose Retry to confirm and check again before resending.");
     if (e.code === "post-matched") return t("A matching post is on GitHub; your copy was kept and not sent again.");
     if (e.unknown) return t("GitHub may have received this post; Retry checks without sending it again.");
-    return t("The post was not sent; your text is saved on this device.");
+    const reason = e.code ? new GitHubError(e.code).message : "";
+    return [reason, t("The post was not sent; your text is saved on this device.")].filter(Boolean).join(" ");
   }
 
   function failedFor(key) {
     if (!db.account) return [];
     const box = outbox(key);
     try {
-      return box.read().filter(e => !box.active.has(e.id)).map(e => ({ ...e, failed: true, message: postMessage(e) }));
+      return box.read().filter(e => !box.active.has(e.id)).map(e => ({ ...e, failed: true, checkOnly: checkOnly(e), message: postMessage(e) }));
     } catch { return []; }
   }
 
@@ -1062,7 +1066,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         setSec(key, "item", "loading");
         const pk = resolved === "pull" ? "pulls" : "issues";
         let url = gh.url(`${rp}/${pk}/${number}`);
-        const old = known && detailOf(repo, number)?.body;
+        const old = known && (pk !== "pulls" || known.base?.sha) && detailOf(repo, number)?.body;
         const tag = db.rp(repo).validators.get(url);
         const cached = old && tag?.number === number && tag.section === "body" ? tag : null;
         let ans = await conditional(gh.conditional, url, cached, { accept: HTML_TYPE, fresh });
@@ -1203,40 +1207,68 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
   }
 
-  async function checkDelivery(repo, number, box, entry) {
-    const gh = await readyClient(null, { group: "posts" });
+  async function postHistory(gh, repo, number, entry) {
     const review = entry.kind === "review";
     const path = review ? `/pulls/${number}/reviews` : `/issues/${number}/comments`;
-    const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE, ...(!review ? { sort: "created", direction: "desc" } : {}) });
-    const { rows } = await readPages(gh.conditional, url, { maxPages: 5, fresh: true, accept: FULL_TYPE });
+    const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE });
     const login = connection.state().login?.toLowerCase();
-    const match = login && rows.some(row => row?.id && row.user?.login?.toLowerCase() === login
-      && (row.body || "").trim() === entry.body.trim() && (!review || (row.state === entry.state && row.commit_id === entry.sha)));
-    const code = match ? "post-matched" : "post-unknown";
-    if (box.read().some(e => e.id === entry.id && e.unknown)) {
-      box.replace(entry.id, { ...entry, code });
-      emit("detail", itemKey(repo, number));
-    }
-    throw Object.assign(new Error(postMessage({ ...entry, code })), { code });
+    if (!login) throw sessionChanged();
+    const text = entry.body.replace(/\r\n/g, "\n");
+    const { rows } = await readPages(gh.conditional, url, {
+      maxPages: 50, fresh: true, accept: FULL_TYPE,
+      slim(row) {
+        if (!Number.isSafeInteger(row?.id) || row.id <= 0) return null;
+        const result = { id: row.id };
+        if (!entry.unknown || row.id <= entry.seenThroughId) return result;
+        if (!row.user?.login) return null;
+        if (row.user.login.toLowerCase() !== login) return result;
+        if (review && (!row.commit_id || !row.state)) return null;
+        if (review && (row.state !== entry.state || row.commit_id !== entry.sha)) return result;
+        if (typeof row.body !== "string" && !(review && row.body == null && !text)) return null;
+        if ((row.body || "").replace(/\r\n/g, "\n") === text) result.post = review ? entities.slimReview(row) : entities.slimComment(row);
+        return result;
+      },
+    });
+    assertCurrent();
+    return { seenThroughId: Math.max(0, ...rows.map(row => row.id)), match: rows.find(row => row.post)?.post };
   }
 
-  function postMutation({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta, retryId }) {
+  async function checkDelivery(repo, number, box, entry, resend) {
+    const gh = await readyClient(null, { group: "posts" });
+    const { seenThroughId, match } = await postHistory(gh, repo, number, entry);
+    if (!sameValue(box.read().find(e => e.id === entry.id), entry)) throw new GitHubError("invalid");
+    if (!match && !checkOnly(entry)) return resend(seenThroughId);
+    const delivered = match && Number.isSafeInteger(entry.seenThroughId);
+    const next = delivered ? null : { ...entry, code: match ? "post-matched" : "post-missing" };
+    box.replace(entry.id, next);
+    emit("detail", itemKey(repo, number));
+    if (delivered) return match;
+    throw Object.assign(new Error(postMessage(next)), { code: next.code });
+  }
+
+  function postMutation(options) {
+    const { repo, number, failMeta, retryId } = options;
     syncAccount();
-    const key = itemKey(repo, number);
-    const box = outbox(key);
+    const box = outbox(itemKey(repo, number));
     const old = box.read().find(e => (!retryId || e.id === retryId) && e.kind === failMeta.kind && e.event === failMeta.event && e.body === failMeta.body);
     if (retryId && !old) throw new GitHubError("invalid");
     if (old && box.active.has(old.id)) {
       if (old.sha !== failMeta.sha) throw pullChanged();
       return box.active.get(old.id);
     }
-    if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old));
-    if (old && retryId && old.sha !== failMeta.sha) throw pullChanged();
+    const send = seenThroughId => writePost(options, box, old, seenThroughId);
+    if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old, send));
+    return send();
+  }
+
+  function writePost({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta }, box, old, seenThroughId) {
+    const key = itemKey(repo, number);
     pending.id = old?.id || `pending-${require("node:crypto").randomUUID()}`;
-    const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: true };
-    box.replace(entry.id, entry);
+    const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: false };
+    if (!old?.unknown) box.replace(entry.id, entry);
     let posted = null, attempted = false;
     const send = async submit => {
+      box.replace(entry.id, { ...entry, seenThroughId, unknown: true });
       attempted = true;
       const result = await submit();
       if (!result?.id) throw new GitHubError("failed");
@@ -1247,6 +1279,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       patch: (rec, lk) => (lk.startsWith("detail:") ? { ...rec, timeline: [...(rec?.timeline || []), pending] } : patchEntity(rec)),
       write: async () => {
         const gh = await readyClient(null, { group: "posts" });
+        seenThroughId ??= (await postHistory(gh, repo, number, entry)).seenThroughId;
         posted = await writeFn(gh, send);
         const f = posted.kind === "review" ? "reviews" : "comments";
         const cur = detailOf(repo, number)?.[f] || [];
@@ -1258,8 +1291,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         ? Boolean(posted && (live?.timeline || []).some(e => e.id === posted.id))
         : Boolean(posted) && settledEntity(live)),
     }).catch(e => {
-      const refused = e?.status >= 400 && e.status < 500 && e.status !== 408;
-      if (valid() && (!attempted || refused)) box.replace(entry.id, { ...entry, unknown: false, code: errCode(e) });
+      const refused = e?.notSent || (e?.status >= 300 && e.status < 500 && e.status !== 408);
+      if (valid() && (attempted ? refused : !old?.unknown)) box.replace(entry.id, { ...entry, code: errCode(e) });
       throw e;
     }).finally(() => {
       box.active.delete(entry.id);
@@ -1423,7 +1456,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const login = viewer.toLowerCase();
       const known = entityOf(repo, number);
       if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) {
-        throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+        throw new GitHubError("review-unavailable");
       }
       const pending = { kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
       const opinion = state !== "COMMENTED";
@@ -1451,7 +1484,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         writeFn: async (gh, send) => {
           const p = await verifyPull(gh, repo, number, revision);
           if (event !== "COMMENT" && (p.state !== "open" || String(p.user?.login || "").toLowerCase() === login)) {
-            throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+            throw new GitHubError("review-unavailable");
           }
           const ans = await send(() => gh.review(repo, number, { event, body: text, sha: p.head.sha }));
           db.dropValidators(repo, u => u.includes(`/pulls/${number}/reviews`));

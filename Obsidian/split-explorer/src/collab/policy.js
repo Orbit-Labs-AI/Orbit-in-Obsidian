@@ -389,10 +389,7 @@ class PolicyController {
     add((s) => {
       s.setName(t.author).setDesc(login ? t.authorIdentity(login) : t.authorDesc(this.plugin.deviceId));
       if (!login) {
-        s.addText((x) => x.setValue(this.plugin.settings.author).onChange((v) => {
-          this.plugin.settings.author = v.trim().slice(0, 100);
-          deferSave();
-        }));
+        s.addText((x) => x.setValue(this.plugin.settings.author).onChange(deferSave((author) => this.plugin.updateSettings({ author }), 500)));
       }
     });
   }
@@ -402,17 +399,20 @@ class PolicyController {
   renderSwitchExtras(add, markShared, deferSave) {
     const t = getT();
     add((s) => markShared(s.setName(t.memberRoot).setDesc(t.memberRootDesc).addText((x) => {
-      x.setValue(this.plugin.settings.memberRoot).onChange((v) => { if (this.setMemberRoot(v)) deferSave(); });
+      x.setValue(this.plugin.settings.memberRoot).onChange(deferSave((v) => this.setMemberRoot(v), 500));
     }), 'memberRoot'));
   }
 
   setMemberRoot(val) {
     const root = cleanRoot(String(val ?? ''));
     if (root === null || root === this.plugin.settings.memberRoot) return false;
-    this.plugin.settings.memberRoot = root;
+    return this.plugin.updateSettings({ memberRoot: root });
+  }
+
+  onSettingsChanged(previous) {
+    if (previous.memberRoot === this.plugin.settings.memberRoot) return;
     this.memberShownLogin = new WeakMap();
     void this.showMemberFolders().catch((e) => this.report('warn', 'member.folders', undefined, { error: errorInfo(e) }));
-    return true;
   }
 
   protects(p) {
@@ -768,6 +768,10 @@ class CollabSuite extends PolicyController {
     this.logger = require('../../../orbit-core/runtime/diagnostics').createLogger(this.app, { plugin: PLUGIN_ID, build: this.plugin.manifest?.version ?? '' });
   }
 
+  readyForRecovery() {
+    return Promise.all([this.teamConfigReady, this.loginPromise]);
+  }
+
   onStart() {
     this.providersCache = this.providers();
     this.loadConfigs();
@@ -866,9 +870,8 @@ class CollabSuite extends PolicyController {
       const store = await this.findStore();
       if (store === this.plugin.historyStore) return;
       this.plugin.historyStore = store;
-      this.plugin.historyCache = null;
+      this.plugin.forgetHistory();
       this.plugin.historyExists = await this.plugin.hasHistory();
-      this.plugin.notifyHistoryViews?.();
     } catch (e) {
       this.report('warn', 'history.store', undefined, { error: errorInfo(e) });
     }
