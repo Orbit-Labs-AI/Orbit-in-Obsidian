@@ -268,7 +268,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
       parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
       headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
-      readHeads: (actor, id) => require("../../orbit-core/collab/activity-parts").readHeads(this.store(actor), id),
+      readHead: (actor, id, head) => require("../../orbit-core/collab/activity-parts").headMark(this.store(actor), id, head) === 1,
       markAliases: (actor, ids) => {
         const store = this.store(actor), keys = ids.map(id => `r:${id}`).filter(key => store.get(key) === undefined);
         if (keys.length) { store.setMany(Object.fromEntries(keys.map(key => [key, 1]))); this.changed(); }

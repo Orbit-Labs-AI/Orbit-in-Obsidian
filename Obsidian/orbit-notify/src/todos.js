@@ -1,6 +1,6 @@
 "use strict";
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
-const { partsOf, readHeads, markHeads } = require("../../orbit-core/collab/activity-parts");
+const { partsOf, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
@@ -57,8 +57,9 @@ class Lists {
     return (legacy ? [row.id] : partsOf(row)).every(id => {
       const mark = store.get(`r:${id}`), head = row.editHeads?.[id];
       if (head && !legacy) {
-        const heads = readHeads(store, id);
-        if (heads.length) return heads.includes(head) || (mark !== 0 && baseline);
+        const seen = headMark(store, id, head);
+        if (seen !== undefined) return seen === 1;
+        if (mark === 1 && hasHeadMarks(store, id)) return baseline;
         if (mark === 1 && !partsOf(row).includes(row.id)) return store.get(`r:${row.id}`) === 1 || baseline;
       }
       return mark === 1 || (mark !== 0 && baseline);
