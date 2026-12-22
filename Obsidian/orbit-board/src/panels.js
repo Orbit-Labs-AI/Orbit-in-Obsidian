@@ -1045,7 +1045,7 @@ function heldBallotsFor(app) {
   let held = null;
   try { const api = pluginApi(app, "orbit-identity"); held = typeof api?.held === "function" ? api.held() : null; } catch {}
   const recs = Array.isArray(held?.records) ? held.records : [];
-  return { of: recs.length ? id => heldBallotsOf(held, id) : null, key: recs.map(e => String(e?.key || "")).sort().join("|") };
+  return { of: recs.length ? heldBallotsOf.bind(null, held) : null, key: recs.map(e => String(e?.key || "")).sort().join("|") };
 }
 
 function decisionState(rec, ballots = [], { team = null, now = Date.now(), name = l => `@${l}`, heldBallots = null } = {}) {
@@ -1065,7 +1065,7 @@ function decisionState(rec, ballots = [], { team = null, now = Date.now(), name 
       ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: shortDateTime(vote.deadline) }), tone: "orange" }
     : null;
   if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
-  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note };
+  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note, heldBallots };
   return { key: "closed", label: "Closed", tone: "green", vote, note };
 }
 
@@ -1088,7 +1088,7 @@ function decisionWaits(rec, actor, state, { team = null, members = [], ballots =
   if (!actor || !state || state.key === "conflict") return false;
   const cands = ballotsByDecision ? (ballotsByDecision.get(rec.id) || []) : ballots;
   return decisionWaitsFor(rec, state.vote, actor, {
-    team, memberIds: members.map(m => m?.id).filter(Boolean),
+    team, heldBallots: state.heldBallots, memberIds: members.map(m => m?.id).filter(Boolean),
     ballot: cands.find(i => ballotBelongs(i, rec.id, actor)) || null,
   });
 }

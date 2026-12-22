@@ -129,6 +129,7 @@ const FIELDS = {
   endLine: stamp, lineKey: hex16, blockKey: hex16, change: validChange,
   parts: v => Array.isArray(v) && v.length > 0 && v.length <= activityParts().MAX_PARTS && v.every(id => FIELDS.id(id)),
   mentionChange: v => FIELDS.id(v),
+  editHeads: v => object(v) && Object.keys(v).length <= activityParts().MAX_PARTS && Object.entries(v).every(([id, head]) => FIELDS.id(id) && shaText(head)),
 };
 const validReceipt = (id, e) => HASH.test(id) && object(e) && exactKeys(e, RECEIPT_KEYS) && STATUSES.includes(e.status) && stamp(e.at) && stamp(e.until);
 const validFold = (g, tm) => FIELDS.group(g) && stamp(tm);
