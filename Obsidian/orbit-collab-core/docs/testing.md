@@ -1,9 +1,43 @@
 # Testing the Team edition of Orbit in Obsidian
 
 The suite has two kinds of checks: the offline Node suites (fast, no Obsidian) and the isolated end-to-end harness in
-`e2e/`, which runs the real plugins in real Obsidian instances that sync through Git. This page covers the harness;
-the offline suites run with `pnpm --dir Obsidian/orbit-collab-core test`
-([development conventions](development.md#testing-rules)).
+`e2e/`, which runs the real plugins in real Obsidian instances that sync through Git.
+
+## Offline suites
+
+Run these commands from the repository root. **For a release, always run the full check**:
+`pnpm --dir Obsidian/orbit-collab-core test` checks the build and runs every offline test. The runner without
+arguments runs every suite folder, with a 60 s timeout per test and a leak guard ([development conventions](development.md#testing-rules)).
+
+```sh
+node Obsidian/orbit-collab-core/test/run-suites.mjs --changed --list
+node Obsidian/orbit-collab-core/test/run-suites.mjs --changed HEAD~1
+node Obsidian/orbit-collab-core/test/run-suites.mjs --module Obsidian/orbit-core/storage
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-board --alone --shuffle 42 --slowest 5
+```
+
+- `--changed [ref]` compares the working tree with a Git commit (default `HEAD`), including staged, unstaged and
+  untracked files. `--module <file or folder>` takes a path relative to the current directory or an absolute path.
+  Combine selectors to run their union. Folder names restrict the search; `--list` prints the selection without running it.
+- The first run may select everything. After a successful run of complete files, the runner saves each file's imports,
+  reads and directory listings, including those of Node children, in the ignored `.orbit-test-impact/` at the repository
+  root. Missing, damaged or stale records select the test again. A failed or name-filtered run never replaces them.
+  Changes to plugin sources also select tests of built bundles; rebuild first. These records describe observed reads,
+  not every possible code path, so use selection during development only.
+- `--alone` gives each file its own empty working and temporary directory in its own Node process. The runner removes
+  the directories afterwards. `--shuffle [seed]` shuffles files and tests within them; rerun with the printed seed on
+  the same Node version. Only this flag needs Node with `--test-random-seed`. `--slowest [n]` prints the longest
+  file times in milliseconds (default 10 files).
+
+## 离线测试
+
+在仓库根目录运行上面的命令。**发布前必须跑全套**：`pnpm --dir Obsidian/orbit-collab-core test` 先检查构建，再跑全部离线测试。直接运行 `run-suites.mjs` 不带参数也会跑全部测试，每项限时 60 秒，并检查资源泄漏。
+
+- `--changed [ref]` 比较工作区与指定提交（默认 `HEAD`），包括已暂存、未暂存和未跟踪的文件。`--module <文件或目录>` 接受相对于当前目录的路径或绝对路径。多个条件取并集，包名限定查找范围；加 `--list` 只列出文件，不执行。
+- 第一次可能会选中所有测试。测试文件完整运行并通过后，运行器把各文件及其 Node 子进程加载的模块、读取的文件和列过的目录记在仓库根目录的 `.orbit-test-impact/`，Git 会忽略它。记录缺失、损坏或过期时，运行器会重跑相应测试。失败或按名称筛选的运行不会覆盖记录。改了插件源码也会选中检查构建产物的测试，请先重新构建。记录只反映实际读过的内容，不能涵盖所有代码路径，因此只在开发时筛选。
+- `--alone` 让每个文件在独立的 Node 进程和空目录里运行，临时文件也放在那里，跑完自动清理。`--shuffle [种子]` 打乱文件顺序和文件内的测试顺序；用同一版本的 Node 和输出的种子可以重放。只有这个选项要求 Node 支持 `--test-random-seed`。`--slowest [数量]` 列出耗时最长的测试文件及毫秒数，默认列出 10 个。
+
+## Isolated end-to-end harness
 
 The harness never touches a real vault. It never opens `obsidian://` URLs and never starts or drives the user's own
 Obsidian. Every run builds its own environment in the system temp folder and removes it afterwards.

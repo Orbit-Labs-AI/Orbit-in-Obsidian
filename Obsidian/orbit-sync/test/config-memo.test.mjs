@@ -119,6 +119,52 @@ test("a pulled plugin update re-verifies that plugin and the manifests, not ever
   } finally { trust.authorship = authorship; restore(); s.cleanup(); }
 });
 
+test("a pull that brings a change of sync.json together with new builds takes the builds, and so does every later start", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", teamFiles({}));
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob");
+    const first = await session(s, bob);
+    const before = s.git(bob, "rev-parse", "HEAD").trim();
+    s.commit(s.maint, "the team settings change", { [SYNC]: syncFile(["maint"], { alpha: { policy: "shared" } }) });
+    s.commit(s.maint, "install v2", { ...teamFiles({ alpha: "v2", beta: "v2", gamma: "v2" }), [SYNC]: syncFile(["maint"], { alpha: { policy: "shared" } }) });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    pull(s, bob);
+    const changed = s.git(bob, "diff", "--name-only", "--no-renames", before, "HEAD").split("\n").filter(Boolean);
+    assert.deepEqual(await first.config.verifyPulledObsidian(changed, before), []);
+    await first.config.saveTrustMemo();
+    first.config.stop();
+    const next = await session(s, bob);
+    next.config.stop();
+    for (const id of PLUGINS) assert.equal(s.read(bob, `.obsidian/plugins/${id}/main.js`), buildOf(id, "v2").main);
+    assert.deepEqual([...next.config.problems.keys()].filter(key => key.startsWith("untrusted-")), []);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("a start does not believe the hashes that an earlier build remembered for the version before the update", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", teamFiles({}));
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob"), file = path.join(bob, ".git", ...memoStore.TRUST_MEMO_FILE.split("/"));
+    (await session(s, bob)).config.stop();
+    const stale = JSON.parse(fs.readFileSync(file, "utf8")).facts;
+    s.commit(s.maint, "install v2", teamFiles({ alpha: "v2", beta: "v2", gamma: "v2" }));
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    pull(s, bob);
+    (await session(s, bob)).config.stop();
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify({ ...saved, facts: stale, rules: 1, scope: "1:.obsidian" }));
+    const next = await session(s, bob);
+    next.config.stop();
+    assert.deepEqual([...next.config.problems.keys()].filter(key => key.startsWith("untrusted-")), []);
+    assert.equal(s.read(bob, ".obsidian/plugins/alpha/main.js"), buildOf("alpha", "v2").main);
+  } finally { restore(); s.cleanup(); }
+});
+
 test("a plugin reload after an update spawns no Git process when its files are already verified", async () => {
   const s = scratch();
   const restore = installWindow();

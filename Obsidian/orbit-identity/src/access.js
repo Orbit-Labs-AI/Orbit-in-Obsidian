@@ -3,7 +3,7 @@
 const { Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
-const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { readDocument } = require("../../orbit-core/collab/document-store");
 const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules, readRuleFile, RuleFile } = require("../../orbit-core/storage/rule-file");
 const { t } = require("../../orbit-core/runtime/i18n");
@@ -181,16 +181,7 @@ class AccessHost {
   }
   docOf(p) {
     const file = this.app.vault.getAbstractFileByPath?.(p);
-    const fm = (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md"
-      ? this.app.metadataCache?.getFileCache?.(file)?.frontmatter : null;
-    const meta = this.plugin.cachedDocumentMeta?.(p) || this.plugin.workspaceService?.getDocumentPolicy?.(p) || null;
-    if (!fm && !meta) return null;
-    return {
-      owner: documentOwner(fm || {}) || "",
-      permission: meta?.permission || fm?.orbit_permission || "team",
-      editors: Array.isArray(meta?.editors) ? meta.editors : documentLogins(fm?.orbit_editors),
-      assignees: documentLogins(fm?.orbit_assignees),
-    };
+    return (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md" ? readDocument(this.app, p) : null;
   }
   context() {
     return {
@@ -204,6 +195,7 @@ class AccessHost {
       const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(p));
       const login = actor === undefined ? this.plugin.getActor() : actor;
       const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to: to || null });
+      if (verdict.reason === "document" && targetDoc?.state === "loading") return { ...verdict, reason: "loading", enforced: true };
       if (verdict.reason !== "folder" || to || this.plugin.settingsTrusted === false || !["edit", "create"].includes(action)) return verdict;
       const { boardPageExempt, memberRootOf } = require("../../orbit-core/collab/board-page");
       const team = { memberRoot: memberRootOf(this.plugin.settings), members: this.plugin.getMembers?.() };
@@ -404,8 +396,8 @@ class AccessHost {
   decorate(view, verdict) {
     const root = view?.containerEl;
     if (!root) return;
-    const show = verdict && !verdict.ok && verdict.reason !== "unknown";
-    const locked = Boolean(show && this.refusalOf(verdict));
+    const show = verdict && !verdict.ok && !["unknown", "loading"].includes(verdict.reason);
+    const locked = Boolean(verdict && verdict.reason !== "unknown" && this.refusalOf(verdict));
     let bar = root.querySelector(":scope .orbit-access-bar");
     if (!show) bar?.remove();
     else {

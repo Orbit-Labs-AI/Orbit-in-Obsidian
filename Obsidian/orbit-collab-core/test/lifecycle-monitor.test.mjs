@@ -64,6 +64,24 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
 const manifestPaths = store => JSON.parse(store.get("Attachments/清单.json")).assets.map(entry => [entry.path, entry.related_notes]);
 
 describe("the lifecycle monitor", () => {
+  it("a registry change comes from the verified team file, even if the disk cache says otherwise", async () => {
+    const { monitor, store } = setup();
+    const path = "Tools/obsidian/registries.json";
+    store.set(path, JSON.stringify({ version: 1, archive: { retentionDays: 1 }, registries: [] }));
+    assert.equal((await monitor.declarations()).retentionDays, 1);
+    monitor.app.plugins.enabledPlugins = new Set(["orbit-sync"]);
+    await assert.rejects(monitor.declarations());
+    const api = { readTeamFile: async name => { assert.equal(name, "registries.json"); return DECLARATION; } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api };
+    const verified = await monitor.declarations();
+    assert.equal(verified.retentionDays, 30);
+    assert.equal(verified.registries[0]?.id, "attachments");
+    store.delete(path);
+    assert.equal((await monitor.declarations()).registries.length, 1);
+    api.readTeamFile = async () => { throw Error("git unavailable"); };
+    await assert.rejects(monitor.declarations());
+  });
+
   it("every device elects the same acting device from the maintainers' device records, and an older build never wins", () => {
     const records = [
       { login: "maint", device: "zeta", build: "0.1.0+2026.12.04-dev.19" },
@@ -210,12 +228,12 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
   it("background repairs wait while Orbit Sync has commits to pull or a merge to finish", async () => {
     const { monitor, store } = setup({ findings: [] });
     const before = store.get("Attachments/清单.json");
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 2, conflicts: 0, waitingMerge: [] }) } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 2, conflicts: 0, waitingMerge: [] }) } };
     const health = await monitor.pass("test");
     assert.equal(health.acting, true);
     assert.deepEqual(health.registries.map(entry => entry.state), ["pending"]);
     assert.equal(store.get("Attachments/清单.json"), before);
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 0, conflicts: 0, waitingMerge: [] }) } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 0, conflicts: 0, waitingMerge: [] }) } };
     assert.deepEqual((await monitor.pass("test")).registries.map(entry => entry.state), ["updated"]);
     monitor.dispose();
   });
@@ -234,7 +252,7 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     const { monitor, store } = setup({ findings: [] });
     monitor.retryMs = 5;
     let behind = 1;
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind, conflicts: 0, waitingMerge: [] }), conflicts: () => [] } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind, conflicts: 0, waitingMerge: [] }), conflicts: () => [] } };
     const first = await monitor.pass("pull");
     assert.deepEqual(first.registries.map(entry => [entry.state, entry.reason]), [["pending", "sync-behind"]]);
     assert.equal(first.counts["registry-pending"], 1);
@@ -253,7 +271,7 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
   it("a conflict on another file does not hold a registry repair; a conflict on the registry file itself does", async () => {
     const { monitor, store } = setup({ findings: [] });
     let conflicts = [{ path: "Attachments/清单.json" }];
-    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 0, conflicts: conflicts.length, waitingMerge: [] }), conflicts: () => conflicts } };
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => DECLARATION, status: () => ({ behind: 0, conflicts: conflicts.length, waitingMerge: [] }), conflicts: () => conflicts } };
     const held = await monitor.pass("test");
     assert.deepEqual(held.registries.map(entry => [entry.state, entry.reason]), [["pending", "sync-conflict"]]);
     conflicts = [{ path: "公司/别的页.md" }];
