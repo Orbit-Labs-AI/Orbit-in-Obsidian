@@ -232,6 +232,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `createNetwork({ clock, latency, addresses })` from `network.mjs` serves `fetch`, Obsidian’s `requestUrl` and Node’s `http` and `https` (`network.builtins`). Use `network.route("GET", url, { json: { ok: true } })`, a function of the request, or `failNext`, `redirect` and `limit(method, url, ms)`. The newest matching route wins. No unmatched URL or name lookup reaches the network. Only the test clock advances latency and deadlines.
 
+## GitHub
+
+`createGitHub({ network, repo: "org/notes", files })` in `github.mjs` adds offline routes for the current user, repository, refs, commits, text files and open pulls. A successful PUT moves only the named branch. Reading by the old commit still returns the old text; a stale file version returns 409. IDs are deterministic placeholders, not Git object hashes. Use `github.dispose()` to remove the routes.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.

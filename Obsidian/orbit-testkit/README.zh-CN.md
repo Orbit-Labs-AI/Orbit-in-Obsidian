@@ -232,6 +232,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `network.mjs` 的 `createNetwork({ clock, latency, addresses })` 为 `fetch`、Obsidian 的 `requestUrl` 和 Node 的 `http`、`https`（`network.builtins`）提供离线响应。用 `network.route("GET", url, { json: { ok: true } })` 指定响应，也可传入处理请求的函数，或用 `failNext`、`redirect`、`limit(method, url, ms)`。后加的匹配规则优先。没有匹配的地址或域名也不会联网。延迟和超时只看测试时钟。
 
+## GitHub
+
+`github.mjs` 的 `createGitHub({ network, repo: "org/notes", files })` 添加当前用户、仓库、分支引用、提交、文本文件和待合并拉取请求的离线路由。PUT 成功只推进指定分支，按旧提交读取仍可得到旧文本；拿旧版本覆盖已更新的文件会返回 409。标识符按固定顺序生成，不是 Git 对象哈希。用 `github.dispose()` 移除路由。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。
