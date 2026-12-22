@@ -130,7 +130,7 @@ class OrbitProjectsPlugin extends Plugin {
     initI18n(this.app);
     this.labelRibbon();
     Object.assign(this, {
-      active: true, lifetime: new AbortController(), managedVault: null, storedData: null, bindingsProblem: null,
+      active: true, lifetime: new AbortController(), managedVault: null, storedData: null, bindingsError: null,
       _projectsList: null, expectedLogin: "", activeSettingsActor: "", localDisconnected: false,
       projectsMap: {}, projectsEpoch: 1, reviewedThisSession: new Set(),
       logger: createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version }),
@@ -351,6 +351,7 @@ class OrbitProjectsPlugin extends Plugin {
     try { const a = this.actor(); return Boolean(a && id.isAdmin?.(a) === true); } catch { return false; }
   }
   canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
+  get bindingsProblem() { return this.bindingsError?.message ?? null; }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
   async readBindingsText() {
     const sync = teamFileReader(this.app);
@@ -361,11 +362,12 @@ class OrbitProjectsPlugin extends Plugin {
   }
   applyBindings(text, { announce = true, unreadable = false, waiting = "" } = {}) {
     this.bindingRead = null;
-    const { projects, problem } = unreadable ? { projects: {}, problem: waiting || bindingsUnreadable() } : bindings.parse(text);
+    const { projects, error } = unreadable ? { projects: {}, error: new Error(waiting || bindingsUnreadable()) } : bindings.parse(text);
+    const problem = error?.message ?? null;
     if (problem && !waiting && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
     const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
     this.projectsMap = projects;
-    this.bindingsProblem = problem;
+    this.bindingsError = error;
     this._projectsList = null;
     this.projectsEpoch++;
     if (same || !announce) return false;
@@ -388,7 +390,7 @@ class OrbitProjectsPlugin extends Plugin {
     catch { throw new Error(bindingsUnreadable()); }
     const parsed = bindings.parse(text);
     const current = bindings.projectOf(parsed.projects, page);
-    if (parsed.problem || !current || current.id !== plan.project || current.repo !== plan.repo
+    if (parsed.error || !current || current.id !== plan.project || current.repo !== plan.repo
       || current.folder !== plan.folder || current.docs !== plan.docs) throw bindingConflict();
   }
   projects() { return (this._projectsList ||= Object.entries(this.projectsMap).map(([id, p]) => ({ id, ...p, broken: !(this.app.vault.getAbstractFileByPath(p.folder) instanceof TFolder) }))); }
@@ -432,14 +434,14 @@ class OrbitProjectsPlugin extends Plugin {
     const write = async () => {
       if (!this.identity()) await this.detectManagedVault();
       check();
-      if (this.bindingsProblem) throw new Error(this.bindingsProblem);
+      if (this.bindingsError) throw this.bindingsError;
       const v = this.app.vault, sync = teamFileReader(this.app);
       const verified = sync ? await sync.readTeamFile(bindings.FILE) : null;
       const transform = raw => {
         check();
         if (sync && raw !== verified) throw bindingConflict();
-        const { projects, problem } = bindings.parse(raw);
-        if (problem) throw new Error(problem);
+        const { projects, error } = bindings.parse(raw);
+        if (error) throw error;
         const next = change(projects);
         return next ? bindings.serialize({ projects: next }) : raw;
       };
@@ -457,7 +459,7 @@ class OrbitProjectsPlugin extends Plugin {
         await v.create(path, text);
       }
       await this.loadBindings();
-      if (this.bindingsProblem) throw new Error(this.bindingsProblem);
+      if (this.bindingsError) throw this.bindingsError;
       return this.projects();
     };
     const job = (this.bindingWrite || Promise.resolve()).then(write, write);

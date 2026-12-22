@@ -1685,14 +1685,13 @@ class SyncEngine {
     const mergeBase = await this.git.trimmed(["merge-base", before, theirs], { ok: [0, 1] });
     if (!mergeBase) throw new SyncStop("blocked", "Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.", `${repo.remote}/${repo.remoteBranch}`);
     const res = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--messages", before, theirs], { ok: [0, 1] });
-    const { tree, stages, renames } = parseMergeTree(res.stdout.toString("utf8"));
+    const { tree, stages, renames, joined } = parseMergeTree(res.stdout.toString("utf8"));
     return this.withPrivateIndex(tree, async env => {
       const touched = new Set();
       lap("tree");
       const pending = new Map(), diffs = {}, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
       await this.resolve({
-        stages, renames, ours: before, theirs, mergeBase, touched, tree, diffs,
-        read: p => this.blobAt(`${tree}:${p}`),
+        stages, renames, joined, ours: before, theirs, mergeBase, touched, tree, diffs,
         put: async (p, c, m) => write(p, `${fileMode(m)} ${await this.hashBlob(p, c)}`),
         putEntry: async (p, m, s) => write(p, `${m} ${s}`),
         drop: async p => write(p, `0 ${zero}`),
@@ -1736,7 +1735,7 @@ class SyncEngine {
   }
   async hashBlob(p, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${p}`], { input: content })).trim(); }
 
-  async resolve({ stages, renames = [], ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
+  async resolve({ stages, renames = [], joined = [], ours, theirs, mergeBase, touched, tree = null, diffs = {}, put, putEntry, drop }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
     const allShas = [], paths = [...stages.keys()], renamed = new Set(renames.flatMap(r => [r.base, r.ours, r.theirs]));
     for (const [p, e] of stages) if (!renamed.has(p)) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
@@ -1758,7 +1757,7 @@ class SyncEngine {
     };
     const [markerOurs, markerTheirs] = await Promise.all([this.storeMarker(ours), this.storeMarker(theirs)]), moved = markerOurs || markerTheirs;
     const derived = (p, b) => { try { return (moved && inLayout(storeCanon(p), 1)) || Boolean(this.settings.derived?.(p, b)); } catch { return false; } };
-    const merge = async (p, base, mine, other, mode) => {
+    const merge = async (p, base, mine, other, mode, names = {}) => {
       if (diagnosticsPath(p)) { if (mine === null && other === null) await drop(p); else await put(p, unionLines(mine, other), mode); return; }
       let res = mergeFile({ path: p, base, ours: mine, theirs: other, now: new Date(at) });
       const settled = !res.conflicts.length && !res.copies.length;
@@ -1770,7 +1769,7 @@ class SyncEngine {
       if (res.content === null) await drop(p); else await put(p, res.content, mode);
       for (const c of res.copies) await put(c.path, c.content, "100644");
       for (const c of res.conflicts) {
-        const item = await record(p, c), hadCopy = Boolean(item.copyPath);
+        const item = await record(p, { ...c, ...names }), hadCopy = Boolean(item.copyPath);
         if (other && this.capConflictItem(item, other, at) && !hadCopy) await put(item.copyPath, other, "100644");
       }
     };
@@ -1826,26 +1825,13 @@ class SyncEngine {
     const changedHere = (diffs.ours = new Set(await this.diffNames(mergeBase, ours)));
     diffs.theirs = await this.diffNames(mergeBase, theirs);
     for (const p of diffs.theirs) {
-      if (!changedHere.has(p) || stages.has(p)) continue;
-      const dev = deviceFile(p);
-      if (dev) {
-        const keep = await this.blobAt(`${(await deviceSide(p, dev)) === "ours" ? ours : theirs}:${p}`);
-        if (keep === null) await drop(p); else await put(p, keep, "100644");
-        continue;
-      }
-      const ext = extension(p);
-      if (ext === "md" && require("../../orbit-core/collab/task-note-format").isPersonalTaskPath(p)) {
-        const { readableTaskNote } = require("../../orbit-core/collab/task-note-merge");
-        const [base, mine, other] = await Promise.all([mergeBase, ours, theirs].map(rev => this.blobAt(`${rev}:${p}`)));
-        if ([mine, other].every(blob => blob && readableTaskNote(lf(blob.toString("utf8"))))) await merge(p, base, mine, other, "100644");
-        continue;
-      }
-      if (!["json", "canvas", "excalidraw.md"].includes(ext)) continue;
-      const merged = await read(p);
-      if (merged === null) continue;
-      if (ext !== "excalidraw.md") { try { JSON.parse(merged.toString("utf8")); continue; } catch {} }
-      await merge(p, await this.blobAt(`${mergeBase}:${p}`), await this.blobAt(`${ours}:${p}`), await this.blobAt(`${theirs}:${p}`), "100644");
+      const dev = changedHere.has(p) && !stages.has(p) && deviceFile(p);
+      if (!dev) continue;
+      const keep = await this.blobAt(`${(await deviceSide(p, dev)) === "ours" ? ours : theirs}:${p}`);
+      if (keep === null) await drop(p); else await put(p, keep, "100644");
     }
+    const byGit = joined.filter(p => !deviceFile(p)), again = byGit.length ? await require("./joined-files").filesToMergeAgain(this.git, { paths: byGit, tree, mergeBase, ours, theirs }) : [];
+    for (const f of again) await merge(f.path, f.base, f.ours, f.theirs, "100644", f.names);
     let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
     if (records.length && tree) folder = await this.spellIn(tree, folder);
     for (const item of records) await put(`${folder}/${item.id}.json`, Buffer.from(`${JSON.stringify(item, null, 2)}\n`, "utf8"), "100644");

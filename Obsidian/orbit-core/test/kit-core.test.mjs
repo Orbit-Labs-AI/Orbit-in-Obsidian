@@ -134,10 +134,13 @@ describe("kit popover on the overlay stack", () => {
     const { kit, element } = setup();
     const overlay = loadOrbitModule("ui/overlay.js", { build: "0.1.0-dev.12+2026.11.22" });
     const plugin = { id: "orbit-board" };
-    const handle = kit.popover(element("button", { text: "Filter" }), () => {}, { owner: plugin });
+    let closed = 0;
+    const handle = kit.popover(element("button", { text: "Filter" }), () => {}, { owner: plugin, onClose: () => { closed++; } });
     assert.equal(handle.el.isConnected, true);
     assert.equal(overlay.closeOverlays(plugin), 1);
     assert.equal(handle.el.isConnected, false);
+    handle.close();
+    assert.equal(closed, 1);
   });
 
   it("Escape closes the popover through Obsidian's keymap scope and gives focus back", () => {

@@ -29,4 +29,6 @@ bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 
 **Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 
+**Shared settings**: Different fields in the same group merge, including entries with dots in their names. Removing a shared entry leaves private settings alone. If a plugin repeatedly changes one value back, Orbit Sync names that key and keeps it local. Startup and full sync also check themes and snippets after a manual or interrupted pull.
+
 Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
