@@ -1,13 +1,8 @@
 import { EventEmitter } from "node:events";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-
-const require = createRequire(import.meta.url);
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+import { createSandbox } from "../../orbit-testkit/loader.cjs";
 
 export const network = { handler: async () => ({ status: 500 }) };
 
-const entry = fileURLToPath(new URL("../src/plugin.js", import.meta.url));
 const MODULES = [
   "strings", "links", "fetch", "render", "providers/x", "registry", "store",
   "settings", "live-preview", "controls",
@@ -71,8 +66,9 @@ export function loadPlugin(names, { locale = "en", overrides: extraOverrides = {
   const { host, overrides } = stubs(locale);
   Object.assign(host, extraHost);
   Object.assign(overrides, extraOverrides);
-  const append = `\nconst __pluginExport = module.exports;\nmodule.exports.__internals = Object.assign({ OrbitCardsPlugin: __pluginExport, xProvider: require("./providers/x").provider }, ${MODULES.map((name) => `require("./${name}")`).join(", ")});`;
-  const internals = loadLocal(entry, host, { overrides, append }).__internals;
+  const { source } = createSandbox(host, { overrides });
+  const read = name => source(`tweet-card/src/${name}.js`);
+  const internals = Object.assign({ OrbitCardsPlugin: read("plugin"), xProvider: read("providers/x").provider }, ...MODULES.map(read));
   const picked = {};
   for (const name of names) {
     if (!(name in internals)) throw new Error(`No module of src/ exports ${name}`);
