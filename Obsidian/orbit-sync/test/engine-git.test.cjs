@@ -41,6 +41,35 @@ test("a shallow clone cannot treat the start of its history as the commit that r
   assert.equal(await engine.changedSince(["README.md"], note), true, "a real root commit has no hidden parent");
 });
 
+test("Sync follows a nested Git login file when it appears or changes, without rereading unchanged settings", async t => {
+  const s = scratchRepos(), calls = [];
+  t.after(s.cleanup);
+  s.env.GIT_CONFIG_NOSYSTEM = "0";
+  s.env.GIT_CONFIG_SYSTEM = path.join(s.root, "system");
+  const user = login => `[user]\n email = ${login}@users.noreply.github.com\n`;
+  s.write(s.root, "system", user("bob"));
+  s.git(s.bob, "config", "--unset", "user.email");
+  s.git(s.bob, "config", "includeIf.gitdir:**/bob/.git.path", "profile");
+  s.write(s.bob, ".git/profile", "[include]\n path = login\n");
+  const engine = engineFor(s, s.bob, { calls });
+  const verify = async login => {
+    assert.equal(s.git(s.bob, "config", "user.email").trim(), login + "@users.noreply.github.com");
+    calls.length = 0;
+    assert.equal(await engine.localLogin(), login);
+    assert.equal(await engine.localLogin(), login);
+    assert.equal(calls.filter(args => args[0] === "config").length, 1);
+  };
+  await verify("bob");
+  s.write(s.bob, ".git/login", user("alice"));
+  await verify("alice");
+  s.write(s.bob, ".git/login", user("alice-work"));
+  await verify("alice-work");
+  s.write(s.bob, ".git/login", "");
+  await verify("bob");
+  s.write(s.root, "system", user("carol"));
+  await verify("carol");
+});
+
 test("repository variables are stripped case-insensitively before setting a private index", async () => {
   const calls = [];
   const git = createGit({
