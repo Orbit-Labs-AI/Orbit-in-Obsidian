@@ -16,6 +16,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
 const { isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
+const { CanvasLinks } = require("./canvas-links");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
@@ -889,7 +890,7 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, lC: new Map(), judged: new Map(), waits: new Map(), refs: [], monitorValue: null,
+      rev: 0, tick: 0, canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), waits: new Map(), refs: [], monitorValue: null,
     });
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
@@ -936,6 +937,7 @@ class LifecycleService {
         const ps = [f?.path, n === "rename" ? o : null].filter(p => typeof p === "string");
         if (ps.some(p => sWithin(p, place("lifecycle")))) return this.sched();
         if (ps.some(p => inStore(p) || hiddenPath(p))) return;
+        if (ps.some(p => /\.canvas$/i.test(p))) this.canvases.changed(f);
         if (n === "modify") { const r = ps.filter(p => /\.(md|json)$/i.test(p)); if (r.length) this.monitorValue?.touched(r); return; }
         this.tick++;
         this.fC = this.tIdx = null;
@@ -1223,16 +1225,17 @@ class LifecycleService {
     const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
     const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
     const priv = safe(() => T(pl.access?.context?.()?.protection?.privateFolder), ""), skip = p => hiddenPath(p) || within(p, priv);
-    let canvases = 0, boards = [];
+    const canvasChange = this.canvases.lastChange, unchecked = [];
+    let boards = [];
     for (const f of app.vault.getFiles?.() || []) {
       if (skip(f.path)) continue;
       const ext = low(T(f.extension)), st0 = inStore(f.path) || base(f.path) === MEMBER_MARKER;
       if (!st0 || ext === "md") files.push({ path: f.path, attachment: ext !== "md" && ext !== "canvas", managed: st0 });
-      if (ext === "canvas" && !st0 && canvases++ < 500 && !(f.stat?.size > 2097152)) try {
-        for (const n of JSON.parse(await app.vault.cachedRead(f))?.nodes || []) {
-          if (n?.type === "file" && typeof n.file === "string" && n.file) links.push({ from: f.path, to: n.file, attachment: isAtt(n.file) });
-        }
-      } catch {}
+      if (ext === "canvas" && !st0 && !archivedPath(f.path, app)) {
+        const targets = await this.canvases.targets(app.vault, f);
+        if (!targets) unchecked.push(f.path);
+        else for (const to of targets) links.push({ from: f.path, to, attachment: isAtt(to) });
+      }
     }
     for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!skip(fr) && !inStore(fr)) {
       for (const to of Object.keys(ts || {})) if (to !== fr && !skip(to)) links.push({ from: fr, to, attachment: isAtt(to) });
@@ -1246,8 +1249,9 @@ class LifecycleService {
     } catch {}
     for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
     try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
+    if (canvasChange !== this.canvases.lastChange) unchecked.push(this.canvases.lastChange.path);
     return graphOf({
-      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
+      canvasChange, unchecked, actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
@@ -1468,7 +1472,7 @@ class LifecycleService {
         return STEP_DO[i.step](plugin.api, i, { own, sure, isWritten: Boolean(plugin.journal?.written?.(i.kind, i.id, own)), workspace: plugin.workspaceService });
       },
       isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
-      isFree: async (op, p) => { const { g } = await after(op); return !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
+      isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async pages => {
         const store = taskStoreOf(this.app);
         for (const { path, doc } of pages) for (const id of doc.split("+")) {

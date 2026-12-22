@@ -171,6 +171,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
     if (!ub) continue;
     const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
     if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
+    else if (g.unchecked?.length) attachments.unchecked = g.unchecked;
     else {
       const v = exp.get("attachment:" + k), no = refused(n.path);
       const choice = no || v === "keep" ? "keep" : v === "archive" || (v === "delete" && action === "delete") ? v : "archive";
@@ -182,7 +183,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
   return {
     action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(({ path, state }) => ({ path, state })),
-    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.some(a => !a.locked),
+    items, shared, attachments, links, counts, affected: items.length > 0 || Boolean(attachments.unchecked) || attachments.collected.some(a => !a.locked),
   };
 }
 
@@ -242,7 +243,7 @@ function scan(g, { facts = {} } = {}) {
       out.push({ type: "leak", key: k, kind: n.kind, id: n.id, reason: r, written: n.written, owner: n.owner || n.incharge });
     }
   }
-  for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
+  if (!g.unchecked?.length) for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
     out.push({ type: "orphan-attachment", path: d.path, users: [...(g.usersOf.get(d.key) || [])].map(u => g.docs.get(u)?.path || u) });
   }
   return out;
@@ -416,7 +417,7 @@ function graphOf(c, reg) {
     note(e.to, { attachment: e.attachment === true });
     (e.attachment ? uses : links).push({ from: e.from, to: e.to });
   }
-  return buildGraph({ documents: [...docs.values()], records, links, uses });
+  return { ...buildGraph({ documents: [...docs.values()], records, links, uses }), unchecked: A(c.unchecked), canvasChange: c.canvasChange };
 }
 
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };

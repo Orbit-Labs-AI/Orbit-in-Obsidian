@@ -229,6 +229,7 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = ""
           [t("Restorable"), "green", "rotate-ccw", "restore", restHint],
         ];
         for (const p of pills) if (p) tag(ln, p[0], p[1], p[2], p[4] ? { title: p[4] } : undefined).dataset.summary = p[3];
+        if (cur.attachments.unchecked?.length) box.createDiv({ cls: "orbit-ui-field-help", text: t("Orbit could not check {files}, so it will keep the attachments that those canvases might use.", { files: cur.attachments.unchecked.slice(0, 3).join(", ") }) });
         const det = box.createEl("details", { cls: "orbit-lifecycle-details" });
         det.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
         const detail = text => det.createDiv({ cls: "orbit-ui-field-help", text });
