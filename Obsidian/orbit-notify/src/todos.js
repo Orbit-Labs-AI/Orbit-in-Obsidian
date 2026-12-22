@@ -36,7 +36,7 @@ class Lists {
       let at = seen[row.id];
       if (!isInt(at)) {
         const rc = this.delivery?.receipt(actor, row.id)?.at;
-        at = isInt(rc) && rc <= now ? rc : now;
+        at = isInt(rc) && rc <= now ? rc : keep ? now : undefined;
         added[row.id] = at;
         hasNew = true;
       }
@@ -101,7 +101,7 @@ class Lists {
       ...this.mentionEntries(actor, api, reminders, rows, { record: keep }),
       ...this.providedEntries(actor, this.providedActivityOf?.get(reminders), store, { record: keep }),
     ];
-    const entries = extra.length ? [...clustered, ...extra].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))) : clustered;
+    const entries = extra.length ? [...clustered, ...extra].sort((a, b) => (b.at || 0) - (a.at || 0) || String(a.id).localeCompare(String(b.id))) : clustered;
     deps[6] = this.markRevision || 0;
     this.activityEntriesMemo = { deps, rows, clustered, recorded: keep || !extra.length, entries };
     return entries;
@@ -110,7 +110,7 @@ class Lists {
     if (!list?.length) return [];
     const untimed = list.filter(r => !r.at), times = untimed.length ? this.arrivals(actor, untimed, { record: keep }) : null;
     return list.map(row => {
-      const item = { ...row, group: `provided:${row.id}`, at: row.at || times?.get(row.id) || Date.now(), count: 1, senders: row.sender ? [row.sender] : [] };
+      const item = { ...row, group: `provided:${row.id}`, at: row.at || times?.get(row.id), count: 1, senders: row.sender ? [row.sender] : [] };
       item.read = this.activityRead(item, store);
       return { ...item, rows: [item] };
     });
