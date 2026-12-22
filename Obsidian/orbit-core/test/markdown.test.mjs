@@ -63,6 +63,17 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(items[0].source.blockId, "ship");
   });
 
+  it("a source line edit uses raw offsets and refuses a missing line", () => {
+    const { editableLines, lineStartsOf } = require("../markdown/source-lines.js");
+    const text = "\uFEFFOne\r\nTwo\nThree";
+    assert.deepEqual([...lineStartsOf(text)], [0, 6, 10]);
+    const edit = editableLines(text, 1);
+    assert.equal(edit.following, "Three");
+    edit.replaceLine(0, ["Two", "More"]);
+    assert.equal(edit.render(), "\uFEFFOne\r\nTwo\nMore\nThree");
+    assert.throws(() => editableLines(text, 3), /paragraph changed/);
+  });
+
   it("editing a wrapped checkbox keeps the original line endings, byte order mark and missing final newline", () => {
     for (const prefix of ["Start\r\n\n", "\uFEFF"]) {
       const raw = prefix + "- [ ] Send\n  by Friday\r\n  - [ ] Child\nTail";

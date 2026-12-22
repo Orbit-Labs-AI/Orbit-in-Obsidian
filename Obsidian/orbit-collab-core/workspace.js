@@ -2,7 +2,6 @@
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { editableLines } = require("../orbit-core/markdown/markdown");
 const { atomicWriteFile, safeNotePath } = require("../orbit-core/storage/vault-paths");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
@@ -1533,11 +1532,14 @@ class WorkspaceService {
   }
   persistenceFailed(e) {
     if (this.disposed) return;
-    const issue = errMsg(e);
+    const issue = errMsg(e), changed = issue !== this.persistenceIssue;
+    if (!changed && this.persistRetryTimer !== null) return;
     this.warn("workspace.persist-failed", { error: issue });
-    this.persistFailures++;
-    this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
-    if (issue !== this.persistenceIssue) { this.persistenceIssue = issue; this.publish(); }
+    if (this.persistRetryTimer === null) {
+      this.persistFailures++;
+      this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
+    }
+    if (changed) { this.persistenceIssue = issue; this.publish(); }
   }
   persistenceRecovered() {
     this.persistFailures = 0;
@@ -2075,6 +2077,7 @@ class WorkspaceService {
     return this.get(id);
   }
   computeTasksApiToggle(rec, raw, tasks, status) {
+    const { editableLines } = require("../orbit-core/markdown/source-lines");
     const members = this.members(), { line, endLine } = rec.source;
     if (digest(raw) !== rec.source.documentHash || editableLines(raw, line, endLine).lines.join("\n") !== rec.source.text) fail("Source changed before Tasks API toggle.");
     assertCanEdit(this.parsedRecords(rec.source.path, raw, undefined, members).find(i => i.id === rec.id), this.actor, { status });

@@ -150,25 +150,8 @@ function blockAnchor(lines, node) {
   return { anchor, markerId, effectiveEnd, anchorLine };
 }
 
-function editableLines(raw, line, endLine = line) {
-  const starts = (_docAst ||= require("./doc-ast")).lineStartsOf(raw);
-  if (!Number.isInteger(line) || !Number.isInteger(endLine) || line < 0 || endLine < line || endLine >= starts.length) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  if (raw.startsWith("\uFEFF")) starts[0] = 1;
-  const ending = i => i < 0 || i + 1 >= starts.length ? "" : raw[starts[i + 1] - 2] === "\r" ? "\r\n" : "\n";
-  const read = i => raw.slice(starts[i], (starts[i + 1] ?? raw.length) - ending(i).length);
-  const lines = Array.from({ length: endLine - line + 1 }, (_, i) => read(line + i));
-  return {
-    lines, following: endLine + 1 < starts.length ? read(endLine + 1) : undefined,
-    replaceLine(i, replacement) { lines[i] = replacement.join(ending(line + i) || ending(line + i - 1) || "\n"); },
-    render() {
-      const text = lines.map((value, i) => value + ending(line + i)).join("");
-      return raw.slice(0, starts[line]) + text + raw.slice(starts[endLine + 1] ?? raw.length);
-    },
-  };
-}
-
 function sourceBlock(raw, source) {
-  const edit = editableLines(raw, source.line, source.endLine), actual = edit.lines.join("\n");
+  const edit = require("./source-lines").editableLines(raw, source.line, source.endLine), actual = edit.lines.join("\n");
   if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
   return edit;
 }
@@ -496,5 +479,5 @@ function patchBlock(raw, record, patch = {}) {
 module.exports = {
   DEFAULT_SCOPE, STATES, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths,
   within, inScope, validateScope, splitFrontmatter, bodyEquivalent, splitTableCells, calloutHeaderOf, structuralBlocks,
-  scanContainerProtection, hasConflictMarkers, blockAnchor, editableLines, sourceBlock, pinBlockAnchor, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
+  scanContainerProtection, hasConflictMarkers, blockAnchor, sourceBlock, pinBlockAnchor, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
 };
