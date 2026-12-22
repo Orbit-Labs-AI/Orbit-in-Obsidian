@@ -2,8 +2,8 @@
 
 const fs = require("node:fs");
 const nodePath = require("node:path");
-const { archivedPath, hiddenPath, stableId } = require("./markdown");
-const { place, recordAt, inStore, temporaryPath, within: sWithin } = require("./store-layout");
+const { archivedPath, hiddenPath, safePath, stableId } = require("./markdown");
+const { LEGACY_ROOT, place, recordAt, inStore, temporaryPath, within: sWithin } = require("./store-layout");
 const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
 const { teamFileReader } = require("./team-file");
@@ -1278,6 +1278,10 @@ class LifecycleService {
     const given = [], miss = [];
     for (const raw of paths) {
       const p = T(raw).replace(/^\/+|\/+$/g, ""), f = this.fileAt(p);
+      const path = f?.path || p;
+      if (!path || inStore(path) || hiddenPath(path) || archivedPath(path, this.app) || (sWithin(LEGACY_ROOT, path) && await this.onDisk(LEGACY_ROOT))) {
+        throw refused(t("{path} is not a live document or folder outside Orbit's store. Nothing was changed.", { path: path || "/" }), "INVALID_INPUT");
+      }
       f ? given.push(f) : miss.push(p);
     }
     chk(!miss.length, t("No file or folder at {paths}.", { paths: miss.slice(0, 3).join(", ") }));
@@ -1360,7 +1364,7 @@ class LifecycleService {
     this.assertIndexed(disk, files);
     const long = [...disk, ...roots.map(r => r.path)].find(p => p.length > MAX_PATH);
     chk(!long, t("{path} is too long a path for Orbit to keep track of. Shorten it first.", { path: long }));
-    const exp = action === "archive" && paths.length === 1 && typeof to === "string" ? to : "", dest = action === "archive" ? this.archDest(roots, exp) : null;
+    const exp = action === "archive" ? to : "", dest = action === "archive" ? this.archDest(roots, exp) : null;
     this.assertMay(action, [...new Set([...roots.map(r => r.path), ...disk])], dest);
     const attB = exp
       ? p => { const rp = roots[0].path, mir = exp.endsWith("/" + rp), b = mir ? exp.slice(0, exp.length - rp.length - 1) : dir(exp); return (b ? b + "/" : "") + (mir ? p : base(p)); }
@@ -1488,6 +1492,8 @@ class LifecycleService {
   }
   async apply({ action, paths, choices = {}, to = "", dryRun = false, agent = null, shown = null } = {}) {
     chk(typeof dryRun === "boolean", t("dryRun is true or false."));
+    if (to !== "") chk(action === "archive" && paths?.length === 1 && safePath(to, "", { excludeSpecialFolders: false }) && !inStore(to) && archivedPath(dir(to), this.app),
+      t("Choose one document or folder and a destination inside the archive. Nothing was changed."));
     const ask = () => this.choose({ action, paths, choices, to }), first = await ask(), tgt = iGraphs.get(shown)?.tgt;
     const confirmed = tgt ? { ...tgt, impact: shown } : first;
     return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(); this.assertShown(confirmed, now); return now; } });

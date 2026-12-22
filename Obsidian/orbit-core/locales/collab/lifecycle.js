@@ -3,6 +3,8 @@
 module.exports = Object.assign({}, require("./common"), require("../shared/notify"), require("../shared/reviews"), {
   "{count} lifecycle operation record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期操作记录无法读取，已忽略：{files}",
   "Choose archive or delete.": "请选择归档或删除。",
+  "{path} is not a live document or folder outside Orbit's store. Nothing was changed.": "{path} 不是 Orbit 存储目录外的未归档文档或文件夹，没有做任何更改。",
+  "Choose one document or folder and a destination inside the archive. Nothing was changed.": "请选择一个文档或文件夹，并将目标位置设在归档目录内。没有做任何更改。",
   "Name the documents or folders as a list of vault paths.": "请以库内路径列表给出文档或文件夹。",
   "No file or folder at {paths}.": "{paths} 处没有文件或文件夹。",
   "Choices are an object of item keys and keep, archive or delete.": "选择须是以条目键为键、值为 keep、archive 或 delete 的对象。",

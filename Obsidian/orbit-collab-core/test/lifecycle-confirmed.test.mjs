@@ -11,6 +11,28 @@ async function deviceWith(t, files, options = {}) {
   await device.start();
   return device;
 }
+test("archive destinations must be inside an archive and belong to just one root", async t => {
+  const device = await deviceWith(t, { "Notes/a.md": "a", "Notes/b.md": "b" });
+  const paths = ["Notes/a.md"];
+  for (const to of ["Notes/renamed.md", "Archive/../live.md", "Archive/.hidden/x", "Collaboration/Archive/x", "Archive", 3]) {
+    await assert.rejects(device.service.apply({ action: "archive", paths, to, dryRun: true }), /inside the archive/);
+  }
+  await assert.rejects(device.service.apply({ action: "archive", paths: [...paths, "Notes/b.md"], to: "Archive/one.md" }), /inside the archive/);
+  assert.deepEqual(device.operations(), []);
+  await device.service.apply({ action: "archive", paths, to: "归档/mine/a.md" });
+  assert.ok(device.has("归档/mine/a.md"));
+});
+
+test("a document operation cannot take the store, its parent, hidden files or an archive", async t => {
+  const device = await deviceWith(t, { "Agent/collaboration/events/a.json": "data", "Archive/page.md": "page", "Notes/mine.md": "keep" });
+  for (const action of ["archive", "delete"]) {
+    for (const path of ["Collaboration/store.json", "Collaboration", "Agent", "Agent/collaboration/events", ".obsidian", "Archive/page.md", "/"]) {
+      await assert.rejects(device.service.apply({ action, paths: ["Notes/mine.md", path], dryRun: true }), /not a live document/, path);
+    }
+  }
+  assert.deepEqual(device.operations(), []);
+});
+
 function whileWaiting(device, change) {
   const { service } = device, original = service.withSync.bind(service);
   service.withSync = (work, options) => original(async () => { await change(); return work(); }, options);
