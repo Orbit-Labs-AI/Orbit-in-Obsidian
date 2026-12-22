@@ -18,8 +18,8 @@ async function device(t, { seen = null, lab = null } = {}) {
   return { app, clock, disk, obsidian, source, changes: source("orbit-core/collab/changes.js"), writes, put, stored: () => app.loadLocalStorage(SEEN_KEY) };
 }
 
-async function repository(t, text = "one\n") {
-  const lab = createGitLab(null, { files: { [NOTE]: text } }), found = await device(t, { lab }), { disk, source } = found;
+async function repository(t) {
+  const lab = createGitLab(null, { files: { [NOTE]: "one\n" } }), found = await device(t, { lab }), { disk, source } = found;
   const git = (...args) => lab.git(disk.base, ...args).trim(), { GitHistory } = source("orbit-core/node/git-history.js");
   return {
     ...found, lab, git,
@@ -113,10 +113,10 @@ describe("the changes of a note", () => {
   });
 
   it("a merged offline edit counts once against the history the member saw, not its author date", async t => {
-    const { app, clock, changes, lab, git, reader } = await repository(t, "base\n"), at = clock.now() + 60000, history = reader();
+    const { app, clock, changes, lab, git, reader } = await repository(t), at = clock.now() + 60000, history = reader();
     changes.markSeen(app, "alice", NOTE, at, git("rev-parse", "HEAD"));
     changes.flushSeen(app);
-    const offline = lab.push("bob", { [NOTE]: "base\nnew\n" }, { at: at - 3600000 });
+    const offline = lab.push("bob", { [NOTE]: "one\nnew\n" }, { at: at - 3600000 });
     git("fetch", "-q", "origin");
     git("merge", "-q", "--no-ff", "-m", "sync", offline);
     const read = () => changes.readHistory(app, NOTE, { git: history, look: changes.lastLook(app, "alice", NOTE) });
