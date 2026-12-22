@@ -24,6 +24,13 @@ function open(disk, ...panes) {
   return at;
 }
 
+test("a note with no loaded editor never enters the vault write queue to save typing", async () => {
+  for (const at of [open("text"), open("text", { shown: "", saved: null, dirty: true })]) {
+    at.app.vault.process = () => assert.fail("no pane can supply text to save");
+    assert.equal(await at.save(), "clean");
+  }
+});
+
 test("text the member has typed is saved, and a note without unsaved text is left alone", async () => {
   const typed = open("old", { shown: "old, typed", dirty: true }), untouched = open("old", {});
   assert.equal(await typed.save(), "saved");

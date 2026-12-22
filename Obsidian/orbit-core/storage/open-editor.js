@@ -9,7 +9,9 @@ const panesOf = (app, file) => app.workspace.getLeavesOfType("markdown").map(lea
   .filter(view => view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function");
 
 async function saveOpenNote(app, file) {
-  for (const view of panesOf(app, file)) if (view.saving) await Promise.resolve(view.savePromise).catch(() => {});
+  const open = panesOf(app, file);
+  if (!open.length) return "clean";
+  for (const view of open) if (view.saving) await Promise.resolve(view.savePromise).catch(() => {});
   let answer = "clean", before = [];
   try {
     await app.vault.process(file, raw => {
