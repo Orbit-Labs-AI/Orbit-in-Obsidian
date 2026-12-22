@@ -256,7 +256,7 @@ The procedures below combine the operations of section 3 for the tasks that agen
 
 1. Write the page with its properties, `agent` in `Author`, and the first body line `> [!danger] Agent 撰写 · 待 <login> 审阅`.
 2. Set the reviewers with `document.reviewers` (`path`, `set`: registered members, never `agent`).
-3. Send `review.request` with `path` under the operator's own rights. A copy needs a separate review, even when its line still shows the original's approval. Changing reviewers does not restart the round.
+3. Send `review.request` with `path` under the operator's own rights. A copy needs a separate review, even when its line still shows the original's approval. So does the next page at the name of an approved one, and a page you write anew: request it again. Changing reviewers does not restart the round.
 4. Send one `notify.review` (`summary`, `paths`, `agent`) for the whole task. Inspect `skipped`: a link in the notice does not mean the review was requested. For `NOT_FOUND`, fix the missing path and retry with the same key.
 5. Read the state with `review.list` or `review.timeline`. After changes are requested and the page is revised, send `review.revised`. A result with `bannerPending: true` is already recorded; do not repeat the step. Agents never approve or request changes.
 
