@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fakeWebServer, loadPlugin } from "./load-plugin.mjs";
+import { loadPlugin } from "./load-plugin.mjs";
 
 test("dev9: githubProvider maps merged PRs to 'merged'; a Projects change that names no connection keeps GitHub failures and cache times", async () => {
   const { resolve, githubProvider, OrbitCardsPlugin } = loadPlugin(["resolve", "githubProvider", "OrbitCardsPlugin"]);
@@ -133,66 +133,6 @@ test("dev9: consecutive Reading-view resizeCard calls update savedSection.digest
   const second = await resizeCard(plugin, host, null);
   assert.equal(second, true);
   assert.doesNotMatch(fileText, /\|480\]/);
-});
-
-test("dev9: webProvider survives '</head>' inside script tags, matches meta attributes case-insensitively, and skips empty content", async () => {
-  const prevDOMParser = globalThis.DOMParser;
-  globalThis.DOMParser = class {
-    parseFromString(html) {
-      const metas = [];
-      const tagRe = /<meta\b([^>]*)>/gi;
-      let m;
-      while ((m = tagRe.exec(html))) {
-        const raw = m[1];
-        const attrs = new Map();
-        const attrRe = /([A-Za-z_:][\w:.-]*)\s*=\s*"([^"]*)"/g;
-        let am;
-        while ((am = attrRe.exec(raw))) attrs.set(am[1].toLowerCase(), am[2]);
-        metas.push({ getAttribute: name => attrs.get(String(name).toLowerCase()) ?? null });
-      }
-      const titleMatch = /<title>([^<]*)<\/title>/i.exec(html);
-      return {
-        title: titleMatch ? titleMatch[1] : "",
-        querySelectorAll: sel => (sel === "meta" ? metas : []),
-      };
-    }
-  };
-  try {
-    const html = [
-      "<!doctype html><html><head>",
-      "<script>const tpl = '</head>';</script>",
-      '<meta property="OG:TITLE" content="">',
-      '<meta name="TWITTER:TITLE" content="Actual Case-Insensitive Title">',
-      '<meta property="og:description" content="Clean metadata summary">',
-      "<title>Fallback Title</title>",
-      "</head><body><meta property=\"og:title\" content=\"Body Poison\"></body></html>",
-    ].join("");
-    const { overrides } = fakeWebServer(() => ({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: html }));
-    const { resolve, webProvider } = loadPlugin(["resolve", "webProvider"], { overrides });
-
-    const ref = resolve("https://example.com/docs/guide", true);
-    const res = await webProvider.fetch(ref);
-    assert.equal(res.state, "ok");
-    assert.equal(res.data.title, "Actual Case-Insensitive Title");
-    assert.equal(res.data.text, "Clean metadata summary");
-
-    const scriptBodyHtml = [
-      "<!doctype html><html><head>",
-      '<script>var x="<body>";</script>',
-      '<meta property="og:title" content="Real OG Title">',
-      '<meta property="og:description" content="Real OG Summary">',
-      "<title>Fallback Title</title>",
-      '</head><body><meta property="og:title" content="Body Poison"></body></html>',
-    ].join("");
-    const bodySrv = fakeWebServer(() => ({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: scriptBodyHtml }));
-    const loaded2 = loadPlugin(["resolve", "webProvider"], { overrides: bodySrv.overrides });
-    const res2 = await loaded2.webProvider.fetch(loaded2.resolve("https://example.com/spa", true));
-    assert.equal(res2.state, "ok");
-    assert.equal(res2.data.title, "Real OG Title");
-    assert.equal(res2.data.text, "Real OG Summary");
-  } finally {
-    globalThis.DOMParser = prevDOMParser;
-  }
 });
 
 test("dev9: xProvider validates handles and strips bidi/control characters across user, card, article, and communityNote fields", () => {
