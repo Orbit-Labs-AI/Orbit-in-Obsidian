@@ -5,7 +5,7 @@ const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const {
   classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
-  chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
+  chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
   isAncestor, revParseHead, loginOf, lf, pathKey, blobOid,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
@@ -1646,7 +1646,11 @@ class SyncEngine {
     if (!stages.has(m[4])) stages.set(m[4], {});
     stages.get(m[4])[m[3]] = { mode: m[1], sha: m[2] };
   }
-  async blobAt(spec) { const r = await this.git.run(["cat-file", "blob", spec], { ok: [0, 128] }); return r.code === 0 ? r.stdout : null; }
+  async blobAt(spec) {
+    if (!/[\r\n]/.test(spec)) return (await catBatch(this.git, [spec])).get(spec) ?? null;
+    const r = await this.git.run(["cat-file", "blob", spec], { ok: [0, 128] });
+    return r.code === 0 ? r.stdout : null;
+  }
   async present(rev, p) { return (await this.git.run(["cat-file", "-e", `${rev}:${p}`], { ok: [0, 1, 128] })).code === 0; }
   async storeMarker(rev) {
     const m = layoutMod.markerPath(), rest = m.slice(m.indexOf("/"));

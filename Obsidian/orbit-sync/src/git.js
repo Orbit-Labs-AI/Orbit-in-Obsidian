@@ -32,6 +32,7 @@ const OFFLINE_RE = new RegExp(
   + "|expected 'acknowledgments'|Operation too slow",
   "i",
 );
+const NO_COMMIT_YET = /^fatal: Not a valid object name HEAD$/m;
 const LOCK_RE = /Unable to create '[^'\n]*\.lock'/i;
 const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i;
 
@@ -191,24 +192,26 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths, ok = [0, 128]) {
-  const out = new Map();
+async function listTree(git, tree, flags, paths) {
+  const out = [];
   for (const batch of chunksOf(paths)) {
-    for (const entry of (await git.text(["ls-tree", "-z", tree, "--", ...batch], { ok })).split("\0")) {
-      const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
-      if (m) out.set(m[3], { mode: m[1], sha: m[2] });
-    }
+    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok: [0, 128] });
+    if (r.code !== 0 && !NO_COMMIT_YET.test(r.stderr)) throw new GitError(r.stderr.trim() || "git ls-tree failed", { code: r.code, stderr: r.stderr, args: ["ls-tree"] });
+    for (const entry of r.stdout.toString("utf8").split("\0")) if (entry) out.push(entry);
   }
   return out;
 }
 
-async function lsTreeNames(git, tree, paths) {
-  const out = new Set();
-  for (const batch of chunksOf(paths)) {
-    for (const p of await git.fields(["ls-tree", "-r", "-z", "--name-only", tree, "--", ...batch], { ok: [0, 128] })) out.add(p);
+async function lsTreeBlobs(git, tree, paths) {
+  const out = new Map();
+  for (const entry of await listTree(git, tree, [], paths)) {
+    const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
   return out;
 }
+
+async function lsTreeNames(git, tree, paths) { return new Set(await listTree(git, tree, ["-r", "--name-only"], paths)); }
 
 function parseStatus(raw) {
   const fields = raw.split("\0"), entries = [];

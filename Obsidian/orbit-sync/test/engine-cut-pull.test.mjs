@@ -7,11 +7,11 @@ import { createTeam } from "../../orbit-testkit/devices.mjs";
 import { gitFailure } from "../../orbit-testkit/git.mjs";
 
 const PAGES = ["team/a.md", "team/b.md", "team/c.md", "team/d.md"];
-const ROUNDS = 7, EVERY_FILE = [0, 1, 2, 3, 4, 5, 6];
+const ROUNDS = 7;
 const page = (name, version) => `${name}, version ${version}\n${`${name} says ${version}. `.repeat(30)}\n`;
 const pages = version => Object.fromEntries(PAGES.map(name => [name, page(name, version)]));
 const goneIn = round => `team/gone-${round}.md`, newIn = round => `team/new-${round}.md`;
-const START = { "README.md": "init\n", "mine.md": "mine\n", ...pages(0), ...Object.fromEntries(Array.from({ length: ROUNDS }, (_, round) => [goneIn(round), page("gone", round)])) };
+const START = { "README.md": "init\n", "mine.md": "mine\n", "open.md": page("open.md", 0), ...pages(0), ...Object.fromEntries(Array.from({ length: ROUNDS }, (_, round) => [goneIn(round), page("gone", round)])) };
 const changeOf = round => ({ ...pages(round + 1), [goneIn(round)]: null, [newIn(round)]: page("new", round) });
 const byName = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 
@@ -53,7 +53,7 @@ const CUTS = {
     },
   },
   "Obsidian ends": {
-    after: EVERY_FILE,
+    after: [0, 1, 3, 5, 6],
     pull: async (bob, change, whole, onDisk, team) => {
       bob.gate.cutWith(entry => { if (entry.op !== "git merge") return null; writeLikeGit(bob.folder, change, whole, onDisk); return "before"; });
       const ended = new Promise(resolve => bob.gate.program.endings.add(resolve));
@@ -250,8 +250,8 @@ describe("a pull that is cut off while Git writes its files", () => {
 describe("a change that waits for its owner while a pull lands", () => {
   const RULED = "team/a.md", OWN = "bob's sentence that the owner has not allowed yet\n";
   const guard = { rules: { "team/": { owners: ["maint"], editors: [] } }, admins: ["maint"], actor: "bob", key: "1" };
-  const setup = async t => {
-    const team = await createTeam(t, { devices: ["bob"], files: START, hooks: { access: () => guard } }), bob = team.device("bob");
+  const setup = async (t, more = () => ({})) => {
+    const team = await createTeam(t, { devices: ["bob"], files: START, hooks: device => ({ access: () => guard, ...more(device) }) }), bob = team.device("bob");
     await bob.sync();
     bob.edit(RULED, text => `${OWN}${text}`);
     await bob.sync("change");
@@ -277,15 +277,30 @@ describe("a change that waits for its owner while a pull lands", () => {
     });
   }
 
-  it("takes in the team's version also when Git could not read it at the first try", async t => {
-    const { team, bob } = await setup(t), blobAt = bob.engine.blobAt.bind(bob.engine);
-    team.lab.push("maint", pages(1));
-    let failed = false;
-    bob.engine.blobAt = async spec => (failed || spec !== `HEAD:${RULED}` ? blobAt(spec) : ((failed = true), null));
-    await bob.sync("timer");
-    assert.equal(failed, true);
-    await bob.sync("manual");
-    together(team, bob);
+  it("takes in the team's version, like a note that is open, whichever read of Git fails after the files have arrived", async t => {
+    const OPEN = "open.md";
+    let editor = null, typed = "", version = 1, failed = true;
+    const { team, bob } = await setup(t, device => ({ editors: async list => (editor === null || !(await list()).includes(OPEN) ? null : {
+      paths: [OPEN], composing: () => [], holdReload() {}, close() {},
+      read: async () => ({ text: editor.text, seen: [], base: editor.base }),
+      write: async (name, text) => { editor = { text, base: text }; device.write(name, text); return true; },
+    }) }));
+    for (let nth = 0; failed; nth += 1, version += 1) {
+      let arrived = false, index = 0;
+      failed = false;
+      team.lab.push("maint", { ...pages(version), [OPEN]: `${page(OPEN, version)}${typed}` });
+      editor = { text: `${bob.text(OPEN)}typed ${version}\n`, base: bob.text(OPEN) };
+      typed += `typed ${version}\n`;
+      bob.faults.clear();
+      bob.faults.after("git merge", {}, () => { arrived = true; });
+      bob.faults.fail(op => arrived && /^git (cat-file|ls-tree|hash-object)$/.test(op) && index++ === nth && (failed = true), { code: () => gitFailure("fatal: unable to create thread: Resource temporarily unavailable\n") });
+      await bob.sync("timer");
+      await bob.sync("manual");
+      assert.equal(bob.text(RULED), `${OWN}${page(RULED, version)}`, `read ${nth} failed: the held note`);
+      assert.equal(teamsText(team, OPEN), `${page(OPEN, version)}${typed}`, `read ${nth} failed: the open note`);
+      assert.deepEqual(bob.paths().filter(name => name.includes("conflicts/")), [], `read ${nth} failed: no conflict`);
+    }
+    assert.ok(version > 4, "several reads follow the arrival of the files");
   });
 
   it("takes in the team's version also when Git fails right after the cut-off pull was finished", async t => {

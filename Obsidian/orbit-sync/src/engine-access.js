@@ -373,7 +373,7 @@ class AccessPart {
   }
 
   catBlobs(specs, opts) { return gitCatBlobs(this.git, specs, opts); }
-  treeEntries(tree, paths) { return lsTreeBlobs(this.git, tree, paths, [0]); }
+  treeEntries(tree, paths) { return lsTreeBlobs(this.git, tree, paths); }
 
   async statusOf(paths) {
     const out = new Map();
@@ -466,7 +466,7 @@ class AccessPart {
 
   async mergeHeld(p, baseSha, session, at, theirsPath = p, { deadline = Infinity, settle = false } = {}) {
     const file = this.workFile(p), theirs = await this.blobAt(`HEAD:${theirsPath}`);
-    if (theirs === null) return { done: !(await this.treeEntries("HEAD", [theirsPath])).has(theirsPath), records: [] };
+    if (theirs === null) return { done: true, records: [] };
     const base = baseSha ? await this.blobAt(baseSha) : null;
     if (session?.paths?.includes?.(p)) {
       const res = await this.mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline });
