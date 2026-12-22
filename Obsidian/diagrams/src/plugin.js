@@ -528,6 +528,7 @@ class DiagramsPlugin extends Plugin {
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
     this.lifetime?.abort();
     this.restyles?.abort();
+    for (const map of this.folderMaps || []) map.onunload?.();
     this.cancelQueuedFrame?.();
     this.cancelThemeFrame?.();
     if (this.peleMode) {
@@ -567,6 +568,10 @@ class DiagramsPlugin extends Plugin {
   sig() { return JSON.stringify([this.paletteFor(document).palette, this.settings.theme, this.settings.fit]); }
   attachPele(pele) { if (!this.unloaded && !this.peleOriginal && installPeleWrapper(this, pele) && this.layoutStarted) this.claim(); }
   foldersChanged() { this.folderRevision += 1; this.redrawFolderMaps(); }
+  folderMapError() {
+    const key = 'The folder map could not be drawn; the note is unchanged.';
+    return this.t() === STRINGS.zh ? require('../../orbit-core/locales/shared/diagrams')[key] : key;
+  }
   folderMapText(src) { return require('./folder-map').folderMapTextFor(this, src); }
   check(path) { return require('./folder-map').runCheck(this, path); }
 
