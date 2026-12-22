@@ -4,11 +4,6 @@
       "element(…, \"button\")"
     ]
   },
-  "installer-safety": {
-    "orbit-decisions/install.sh": [
-      "refuses a symlinked vault"
-    ]
-  },
   "kit-class-scope": {
     "orbit-decisions/styles.css": [
       ".orbit-trajectory-diamond[data-choice=\"ballot\"]",
