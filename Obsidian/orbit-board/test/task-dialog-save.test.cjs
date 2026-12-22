@@ -40,7 +40,7 @@ for (const { field, name, mine, theirs } of [
   { field: "links", name: "Related documents", mine: ["Notes/mine.md"], theirs: () => ({ links: ["Notes/theirs.md"] }) },
   { field: "related", name: "Related tasks", mine: other => [other], theirs: other => ({ related: [other] }) },
 ]) {
-  test(`Edit task refuses "${name}" by name when a colleague changed it too, writes nothing and keeps the typed text`, async t => {
+  test(`Edit task refuses a conflicting "${name}" by name, then saves only the other input after reload`, async t => {
     const f = await dialogFixture(t, { notes: { "Notes/mine.md": "Mine\n", "Notes/theirs.md": "Theirs\n" } });
     const { id } = await f.createTask({ title: "Write the brief", assignees: ["alice"] });
     const [first, second] = [await f.createTask({ title: "First" }), await f.createTask({ title: "Second" })];
@@ -54,7 +54,13 @@ for (const { field, name, mine, theirs } of [
     assert.equal(editor.disposed, false, "the dialog stays open");
     assert.equal(editor.rawField("description"), "Ten minutes of typing.");
     assert.equal(JSON.stringify(f.stored(id).values), before);
-    editor.close();
+    await f.pressLatest(editor);
+    assert.equal(editor.rawField("description"), "Ten minutes of typing.");
+    assert.deepEqual(editor.rawField(field), theirs(second.id)[field]);
+    await f.pressSave(editor);
+    assert.ok(editor.disposed, message(editor));
+    assert.equal(f.stored(id).values.description, "Ten minutes of typing.");
+    assert.deepEqual(f.stored(id).values[field], theirs(second.id)[field]);
   });
 }
 

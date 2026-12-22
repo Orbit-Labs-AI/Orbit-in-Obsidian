@@ -45,7 +45,7 @@ test("Convert to task marks the mention read once the task exists, not when the 
   await f.press("convert-to-task");
   f.dialog().form.emit("submit");
   await f.settle();
-  assert.equal(f.dialog(), null);
+  assert.ok(!f.dialog(), "the conversion dialog closed");
   assert.equal(f.service.list().filter(record => record.values.sourceId === f.mention.id).length, 1);
   assert.deepEqual(f.read, [["row-1", true]]);
 });
@@ -80,8 +80,16 @@ test("Propose decision marks the mention read only when a decision was created",
   assert.deepEqual(f.read, [["row-1", true]]);
 });
 
-test("Opening a mention's source marks it read; when it cannot be opened the mention stays unread and says why", async t => {
+test("After a failed link the mention stays unread until its source opens successfully", async t => {
   const f = await mentionFixture(t);
+  let attempts = 0;
+  f.service.linkMention = async () => { attempts++; throw new Error("Link refused."); };
+  await f.press("link-to-task");
+  await f.lists[0].run(f.task.id);
+  await f.settle();
+  assert.equal(attempts, 1);
+  assert.deepEqual(f.read, [], "a refused link marks nothing");
+  f.lists[0].close();
   f.identityApi.workspace.openSource = async () => { throw new Error("The note could not be opened."); };
   await f.view.openMention(f.mention);
   await f.settle();

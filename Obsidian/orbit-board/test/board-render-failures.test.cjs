@@ -34,11 +34,12 @@ test("A text that cannot be rendered shows a note in its own place, whether rend
       el.appendChild(image);
     },
   };
-  const f = await failingFixture(t, { renderHook: (app, text, el) => failures[text] ? failures[text](app, text, el) : void (el.textContent = text) });
+  const f = await failingFixture(t);
+  f.host.MarkdownRenderer.render = (app, text, el) => failures[text] ? failures[text](app, text, el) : void (el.textContent = text);
   const targets = [...Object.keys(failures), "fine"].map(text => f.uiModule.renderMarkdown(f.app, f.doc.body, text, "", null));
   await settle(f);
   assert.deepEqual(targets.map(target => target.textContent), [PREVIEW_NOTE, PREVIEW_NOTE, PREVIEW_NOTE, "fine"]);
-  assert.equal(targets[2].querySelector("img"), null, "HTML that was not cleaned never stays");
+  assert.ok(!targets[2].querySelector("img"), "HTML that was not cleaned never stays");
   assert.deepEqual(f.logged, [["board.markdown-failed", "a post-processor failed"]], "one record for one cause");
 });
 
