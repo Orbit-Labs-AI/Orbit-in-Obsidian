@@ -154,6 +154,71 @@ test("disconnect invalidates both provider lists before another account can read
   for (const provider of registered) assert.deepEqual(provider.list(), []);
 });
 
+test("Clear notifies every cache reader only after removal and a broken listener cannot hide success", async t => {
+  const h = await projectSession(t, () => answer({ number: 1, title: "cached" }));
+  await h.data.fetchCard(cardUrl);
+  await h.data.flush();
+  const events = [];
+  h.data.subscribe(() => { throw Error("broken listener"); });
+  h.data.subscribe(e => events.push([e.reason, e.keys.length, h.app._configFiles.size]));
+  await h.data.clear();
+  assert.deepEqual(events, ["lists", "items", "cards", "inbox"].map(r => [r, 0, 0]));
+});
+
+test("a failed cache removal does not announce success and a later Clear can retry", async t => {
+  const h = await projectSession(t, () => answer({ number: 1, title: "cached" }));
+  await h.data.fetchCard(cardUrl);
+  await h.data.flush();
+  const events = [], a = h.app.vault.adapter, remove = a.remove;
+  h.data.subscribe(e => events.push(e.reason));
+  a.remove = async () => { throw Error("busy"); };
+  await assert.rejects(h.data.clear());
+  assert.deepEqual(events, []);
+  assert.ok(h.app._configFiles.size > 0);
+  a.remove = remove;
+  await h.data.clear();
+  assert.equal(h.app._configFiles.size, 0);
+  assert.ok(events.includes("cards"));
+});
+
+test("Clear reports an inaccessible legacy cache and invalidates visible cards once on retry", async t => {
+  const h = await projectSession(t);
+  const a = h.app.vault.adapter, remove = a.remove;
+  const path = h.plugin.manifest.dir + "/cache.json";
+  await a.write(path, "{}");
+  const events = [];
+  h.plugin.changed = reason => events.push(reason);
+  a.remove = async () => { throw Error("busy"); };
+  await assert.rejects(h.plugin.clearCache());
+  assert.deepEqual(events, []);
+  assert.ok(await a.exists(path));
+  a.remove = remove;
+  await h.plugin.clearCache();
+  assert.equal(await a.exists(path), false);
+  assert.equal(events.filter(reason => reason === "cards").length, 1);
+});
+
+test("late readers after unload see empty snapshots and promises, and cannot revive a session or post", async t => {
+  const h = await projectSession(t, () => answer([{ number: 1, title: "cached" }]));
+  await h.data.loadList({ repo });
+  await h.data.dispose();
+  const calls = h.calls.length, files = h.app._configFiles.size;
+  assert.equal(h.data.list({ repo }).items, null);
+  assert.equal(h.data.detail(item).entity, null);
+  assert.equal(h.data.status().connected, false);
+  assert.equal(h.data.viewer(), "");
+  assert.equal(h.data.account(), "");
+  assert.equal(h.data.lookup(cardUrl), null);
+  assert.equal(await h.data.loadList({ repo }).then(r => r.items), null);
+  assert.equal(await h.data.loadDetail(item).then(r => r.entity), null);
+  assert.equal(await h.data.fetchCard(cardUrl).then(x => x), null);
+  assert.equal(await h.data.client().then(x => x), null);
+  await assert.rejects(h.data.comment({ ...item, body: "late" }), { code: "session-changed" });
+  await h.data.flush();
+  assert.equal(h.calls.length, calls);
+  assert.equal(h.app._configFiles.size, files);
+});
+
 test("a lookup during Clear cannot hydrate the replacement session from the retiring snapshot", async t => {
   const h = await projectSession(t, () => answer({ number: 1, title: "retired" }));
   await h.data.fetchCard(cardUrl);

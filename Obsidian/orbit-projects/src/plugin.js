@@ -702,14 +702,16 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   async clearCache() {
+    const a = this.app.vault.adapter;
+    const p = `${this.manifest.dir}/cache.json`;
+    try { if (await a.exists(p)) await a.remove(p); } catch (e) {
+      this.logger.warn("projects.cache-failed", { code: errCode(e) });
+      throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+    }
     await this.data.clear();
     this.repoStates?.clear();
     this.links?.clear();
     this.listViews?.clear();
-    const a = this.app.vault.adapter;
-    const p = `${this.manifest.dir}/cache.json`;
-    try { if (await a.exists(p)) await a.remove(p); } catch (e) { this.logger.warn("projects.cache-failed", { code: errCode(e) }); }
-    this.changed("cards");
   }
 
   onunload() {
