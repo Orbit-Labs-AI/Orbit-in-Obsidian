@@ -23,7 +23,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 - Click a card to open what it is about: the line in the page, the task, the vote or the comment. With Cmd or Ctrl, or the middle mouse button, a page opens in a new tab.
 - A dot marks a card that you have not read. The numbers on the two tabs count these cards.
 - More actions are in the menu with the three dots.
-- Click the head of a section to fold it. Drag the line between two sections to give one of them more room.
+- Click the head of a section to fold it. Drag the line between two sections to change their size.
 - On the keyboard, the arrow keys go from card to card, and Enter opens one.
 
 ## What waits for you
@@ -33,7 +33,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | A task that is assigned to you | **Complete**, or **Submit for acceptance** if somebody should look at it first. Without a date it also has **Set due date** in the menu; for a checkbox in a page, write the date in the page |
 | A task of yours that somebody submitted for acceptance | **Complete**. If something is missing, click the card and change the status of the task |
 | A page with the status `review` that is assigned to you | **Open document** |
-| A vote in which you have not voted, or which was changed after you did | **Cast your vote**. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
+| A vote in which you have not voted, or which was changed after you did | **Cast your vote**; the to-do then moves to **Archived**, even if you do not vote. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
 | A vote that you have not started yet | **Start voting** |
 | Your vote without a deadline, when everybody has voted | **End voting** |
 | A tie, or a vote without a result, when the decision is yours | Click the card |
@@ -86,7 +86,7 @@ A banner says what is new and who did it. One banner covers everything that is n
 
 Orbit cannot see whether your system shows its banners. Check it once on each computer:
 
-1. Choose **Send test banner** in the inbox or in the settings.
+1. Choose **Send test banner** in the inbox or the settings.
 2. If you see the banner, choose **I saw it**, otherwise **I did not**. The inbox then says what to change in your system.
 
 You get no banner:
@@ -109,7 +109,7 @@ A notice is a short message to the team. Everybody it is for finds it in the inb
 
 - A notice cannot be changed later. **Withdraw** takes it back for everybody; you find your notices under **Sent**.
 - After 30 days it disappears.
-- It is no secret: it lies in the vault, and every member and agent there can read it.
+- It is no secret: every member and agent can read it in the vault.
 - On the message board, notices that you have read move to **Archived** when you leave the tab. A notice to your agents alone stands only there, not in your inbox.
 - Agents send notices in the name of their member, and the card names both.
 
@@ -125,10 +125,10 @@ If somebody has missed a mention, open the page and run **Send this page's menti
 | A mention in a page that somebody is still writing | It comes after 5 minutes at the latest |
 | Anything else | Your computer or your colleague's has not synced yet. Look under **Read** too: you may have read it on another computer |
 | A banner, although the card is there | See [Banners](#banners). Focus on a Mac and Do not disturb on Windows hide banners as well |
-| **Waiting for Orbit Identity. The list updates when it is ready.** | This is normal for a moment after a start. If it stays, run **Open identity and collaboration status** to see what is wrong |
+| **Waiting for Orbit Identity. The list updates when it is ready.** | Normal for a moment after a start. If it stays, run **Open identity and collaboration status** to see what is wrong |
 | **Git activity is unavailable. Reminders still arrive.** | Orbit cannot read the history of the vault. To-dos and mentions still come, edits and answers do not. Orbit tries again by itself; **Retry** does it at once |
 | **{count} banners could not be sent. The notifications are still here.** | Your system refused them. Allow Obsidian to send notifications in its settings |
-| A message that the notification state could not be loaded | Another program holds a file of Orbit Notify, or the file is damaged. Delete nothing, and restart Obsidian. If the message comes back, ask a maintainer |
+| A message that the notification state could not be loaded | Another program holds a file of Orbit Notify, or it is damaged. Delete nothing and restart Obsidian. If it comes back, ask a maintainer |
 
 ## Commands
 
