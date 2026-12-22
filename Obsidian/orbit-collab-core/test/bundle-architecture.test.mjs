@@ -264,13 +264,14 @@ describe("Team bundles, installers and shared modules", () => {
     assert.deepEqual(commands(en), commands(zh));
   });
 
-  it("comments.js uses literal require() paths so the bundler includes every lazy module", async () => {
-    const src = await readFile(path.join(obsidianRoot, "orbit-collab-core", "comments.js"), "utf8");
+  it("the comment service, thread reader and writer use only literal require() calls so the bundle includes all lazy modules", async () => {
+    const files = ["comments.js", "comment-threads.js", "comment-writes.js"];
+    const src = (await Promise.all(files.map(file => readFile(path.join(obsidianRoot, "orbit-collab-core", file), "utf8")))).join("\n");
     for (const m of src.matchAll(/\brequire\s*\(\s*([^)]+)\s*\)/g)) {
       assert.match(m[1].trim(), /^["'][^"']+["']$/, `dynamic require found: require(${m[1]})`);
     }
     for (const target of [
-      "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
+      "./comment-threads", "./comment-writes", "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
       "../orbit-core/collab/anchor-follow", "./comment-selector", "./comment-read-model",
     ]) {
       assert.ok(src.includes(`require("${target}")`), `missing static require for ${target}`);

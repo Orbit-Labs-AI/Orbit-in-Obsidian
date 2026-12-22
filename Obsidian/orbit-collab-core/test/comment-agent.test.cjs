@@ -226,7 +226,7 @@ test("a reply this device cannot read stays in its thread as a held entry with i
   vault.put(eventPath(event), JSON.stringify(event, null, 2));
   await alice.journal.refresh();
   assert.equal(alice.journal.heldRecord("comment", replyId)?.hold, "newer");
-  alice.comments.heldComments();
+  alice.comments.heldIn("document", thread.id);
   await new Promise(resolve => setTimeout(resolve, 20));
   const seen = await alice.comments.thread(thread.id);
   const held = seen.comments.find(comment => comment.id === replyId);
