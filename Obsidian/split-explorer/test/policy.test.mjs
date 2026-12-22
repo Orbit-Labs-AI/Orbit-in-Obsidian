@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createListenerRegistry, createStubDocument } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 import { collabPlugin, identityFake, syncFake, flush } from "./collab-host.mjs";
+import { team } from "./vault-device.mjs";
 
 const TEAM_FILES = { "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ["maint"] }) };
 const TEAM_TREE = ["Tools/", "Tools/obsidian/", "Tools/obsidian/sync.json"];
@@ -283,16 +284,16 @@ test("member-folder markers are read through Obsidian's index: one read per mark
   assert.equal(adapter.calls.length, before + 2);
 });
 
-test("a member root that is not one folder name is refused; a valid one opens the member's folders again", async () => {
-  const { plugin, policy } = await teamPlugin({ tree: ["团队/", "Team/"] });
-  plugin.settings.memberRoot = "团队";
+test("a member root that is not one folder name is refused; a valid one opens the member's folders again", async t => {
+  const { d, policy } = await team(t, { files: { "团队/n.md": "n", "Team/n.md": "n" }, settings: { memberRoot: "团队" } });
+  const { plugin } = d;
   for (const bad of ["a/b", "..", "x\\y"]) assert.equal(policy.setMemberRoot(bad), false);
   assert.equal(plugin.settings.memberRoot, "团队");
   const shown = policy.memberShownLogin;
-  assert.equal(policy.setMemberRoot(" Team/ "), true);
+  assert.equal(await d.on(policy.setMemberRoot(" Team/ ")), true);
   assert.equal(plugin.settings.memberRoot, "Team");
-  assert.notEqual(policy.memberShownLogin, shown);
-  assert.equal(policy.setMemberRoot(""), true);
+  assert.ok(policy.memberShownLogin !== shown);
+  assert.equal(await d.on(policy.setMemberRoot("")), true);
   assert.equal(plugin.settings.memberRoot, "");
 });
 

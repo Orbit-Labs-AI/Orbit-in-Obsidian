@@ -163,7 +163,7 @@ class ItemPanel {
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
       const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
-      if (!quiet && force) this.inspectNext = revisionKey(res?.entity);
+      if (!quiet) this.inspectNext = revisionKey(res?.entity);
       if (!this.disposed) this.requestExtras(res?.entity, force);
       return res;
     }, { quiet, coalesce: quiet });
@@ -358,10 +358,11 @@ class ItemPanel {
     for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const note = entries === null ? (sec === "error" || (this.failed() && sec !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
+    const failedPage = sec === "error" || detail?.sections?.reviews === "error";
+    const note = failedPage ? "error" : entries === null ? (this.failed() && sec !== "loading" ? "error" : "loading") : specs.length ? "" : "empty";
     parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
       if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
-      else if (note === "error") this.sectionError(this.threadNote);
+      else if (note === "error") this.sectionError(this.threadNote, undefined, Boolean(entries));
       else if (note === "empty") kit.el(this.threadNote, "p", "op-muted", t("No comments yet."));
     });
   }
@@ -394,9 +395,10 @@ class ItemPanel {
       this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section", build: b => this.drawChecks(b) });
       this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: b => this.drawFiles(b) });
     }
+    const error = detail?.sections?.checks === "error";
     const summary = detail?.checks?.summary || e.checks || null;
-    this.checks.setNote(parts.checksNote(summary));
-    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) {
+    this.checks.setNote(error ? t("Could not load.") : parts.checksNote(summary));
+    if (!this.checksOpened && (error || summary?.state === "failure" || summary?.state === "pending")) {
       this.checksOpened = true;
       this.checks.setOpen(true);
     }
@@ -432,7 +434,7 @@ class ItemPanel {
     const detail = this.detail();
     const checks = detail?.checks ?? null;
     const sec = detail?.sections?.checks;
-    const shown = checks || (sec === "error" ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    const shown = sec === "error" ? "error" : checks || (sec === "loading" || this.loader.busy ? "loading" : "none");
     parts.onceKey(this.drawn, "checks", shown, body, () => {
       if (shown === "error") { this.sectionError(body); return; }
       if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
@@ -509,9 +511,9 @@ class ItemPanel {
     );
   }
 
-  sectionError(host, retry = () => this.load({ force: true })) {
+  sectionError(host, retry = () => this.load({ force: true }), kept = false) {
     controls.banner(host, {
-      tone: "warning", text: t("Could not load."),
+      tone: "warning", text: kept ? t("GitHub did not return a consistent list; saved results are unchanged.") : t("Could not load."),
       actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }],
     });
   }
@@ -540,7 +542,11 @@ class ItemPanel {
         confirm: (act, _, anchor) => {
           revision = this.reviewRevision || null;
           check = require("./actions").actionGuard(this.view.plugin);
-          return this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor);
+          if (this.view.data().status().offline) {
+            new (require("obsidian").Notice)(t("You are offline. Your draft is still here. Refresh before sending."));
+            return false;
+          }
+          return this.posting.has(act) ? false : this.confirmPost(act, anchor);
         },
         onSubmit: (act, text) => this.post(act, text, { revision, check }),
       });
@@ -571,7 +577,7 @@ class ItemPanel {
     this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
-      if (!this.disposed && this.session === this.view.plugin.sessionKey?.() && (err?.code === "post-storage" || err?.code === "pull-changed" || !this.detail()?.failed?.length)) {
+      if (!this.disposed && this.session === this.view.plugin.sessionKey?.()) {
         new (require("obsidian").Notice)(err?.message || t("Could not be sent."));
       }
       return false;
@@ -580,7 +586,7 @@ class ItemPanel {
   canRecover(e) {
     if (!e || !this.canPost(actionOfFailed(e))) return false;
     const detail = this.detail();
-    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown);
+    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown && entry.code === e.code);
   }
   async retryPost(e, h) {
     if (!this.canRecover(e)) return;
@@ -588,7 +594,7 @@ class ItemPanel {
     const check = require("./actions").actionGuard(this.view.plugin);
     const composer = this.composer;
     const draft = composer?.value;
-    if (!e.unknown && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    if (!e.checkOnly && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
     if (!this.canRecover(e)) return;
     if (await this.post(act, e.body, { revision, retryId: e.id, check }) && draft === e.body) composer.acknowledge(draft);
   }

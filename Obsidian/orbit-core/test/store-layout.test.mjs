@@ -54,6 +54,17 @@ async function withTimers(run) {
 }
 
 describe("the store's layout on a device", () => {
+  it("is followed without a trace on the plugin's own members, so a start step of the plugin that has the same name still runs", async () => {
+    startFrom(1);
+    const vault = vaultApp(), ran = [];
+    class Plugin { layoutReady() { ran.push("own step"); } }
+    const plugin = Object.assign(new Plugin(), vault.plugin());
+    await layout.followLayout(plugin);
+    plugin.layoutReady();
+    assert.deepEqual(ran, ["own step"]);
+    plugin.unload();
+  });
+
   it("stays the one that Obsidian's index names when the disk does not answer once", () => withTimers(async () => {
     startFrom(1);
     const vault = vaultApp(), plugin = vault.plugin(), switches = [];

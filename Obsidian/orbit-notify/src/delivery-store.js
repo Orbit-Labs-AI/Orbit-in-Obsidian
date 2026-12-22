@@ -25,9 +25,9 @@ const deliveryFolder = ({ basePath, pluginDir, device }) => (
 );
 
 class DeliveryStore {
-  constructor({ folder = "", files = fs.promises, readData, writeData, initial, onStripFailed = () => {} }) {
+  constructor({ folder = "", files = fs.promises, readData, writeData, initial, onStripFailed = () => {}, onEmptyState = () => {} }) {
     Object.assign(this, {
-      folder, files, readData, writeData, initial, onStripFailed,
+      folder, files, readData, writeData, initial, onStripFailed, onEmptyState,
       mode: folder ? "device" : "data", seq: 0, moved: "",
       written: { bodies: null, cursors: null, preferences: null },
       pendingMove: false, pendingStrip: false, folderReady: false, queue: Promise.resolve(), writes: 0, source: "data",
@@ -37,6 +37,7 @@ class DeliveryStore {
     let text;
     try { text = await this.files.readFile(paths.join(this.folder, name), "utf8"); }
     catch (e) { return e?.code === "ENOENT" ? { found: false } : { found: false, unreadable: e }; }
+    if (!text.replace(/\0+/g, "").trim()) return { found: false, empty: true };
     try { return { found: true, value: JSON.parse(text) }; }
     catch (e) { return { found: true, invalid: e }; }
   }
@@ -57,6 +58,8 @@ class DeliveryStore {
     const mark = legacyText ? createHash("sha256").update(legacyText).digest("hex") : "";
     if (legacyText) this.pendingStrip = true;
     if (!stored.found) {
+      if (stored.empty) this.onEmptyState(DELIVERY_STATE_FILE);
+      if (validMeta(curs.value)) this.seq = curs.value.seq;
       if (legacyText) { this.pendingMove = true; this.moved = mark; }
       return data ?? this.initial();
     }
@@ -109,7 +112,7 @@ class DeliveryStore {
     const target = paths.join(this.folder, name), tmp = `${target}.tmp`;
     if (!this.folderReady) { await this.files.mkdir(this.folder, { recursive: true }); this.folderReady = true; }
     this.writes++;
-    await this.files.writeFile(tmp, text, "utf8");
+    await this.files.writeFile(tmp, text, { encoding: "utf8", flush: true });
     try { await this.files.rename(tmp, target); }
     catch (e) { await Promise.resolve(this.files.rm(tmp, { force: true })).catch(() => {}); throw e; }
   }
