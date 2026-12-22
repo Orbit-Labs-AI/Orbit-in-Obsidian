@@ -904,15 +904,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
           return [this.identity()?.deviceId?.(), device].filter(i => typeof i === "string" && i);
         },
         onConflicts: () => this.queueConflicts(0),
-        onEditorKept: ({ path, folder }) => {
-          const note = path.split("/").pop().replace(/\.md$/i, "");
-          new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder: `${folder}/` }), 15000);
-        },
+        onEditorKept: ({ path, folder }) => this.tellKept(path, `${folder}/`),
         commitTrailer: s => trailerBlock(this._tracker ? this._tracker.sessionsFor(s, Date.now()) : []),
         afterCommit: (s, d) => { this._tracker?.committed(s); this.announceCommit(s, d); void this.configSync?.afterCommit?.(s, d)?.catch?.(() => {}); },
         hot: () => (this._presence ? this._presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()) : false),
       },
     }));
+  }
+  tellKept(path, folder = t("File recovery")) {
+    const note = path.split("/").pop().replace(/\.md$/i, "");
+    new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder }), 15000);
   }
   openPaths() {
     const out = new Set(), add = p => { if (typeof p === "string" && p) out.add(p); };
