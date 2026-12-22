@@ -1,6 +1,8 @@
 "use strict";
 
 const { createClock } = require("../../../orbit-testkit/clock.mjs");
+const { difference } = require("../../../orbit-testkit/obsidian/editor.mjs");
+const { createUndoHistory } = require("../../../orbit-testkit/obsidian/undo-history.mjs");
 const { createPageHost } = require("./page-host.cjs");
 
 const SAVE_MS = 2000;
@@ -12,13 +14,6 @@ function docOf(text) {
     toString: () => text, sliceString: (from, to) => text.slice(from, to), length: text.length, lines: lines.length, eq: other => other.toString() === text,
     line: number => ({ text: lines[number - 1], to: lines.slice(0, number).join("\n").length }),
   };
-}
-
-function difference(before, after) {
-  let from = 0, end = 0;
-  while (from < before.length && from < after.length && before[from] === after[from]) from++;
-  while (end < before.length - from && end < after.length - from && before.at(-1 - end) === after.at(-1 - end)) end++;
-  return { from, to: before.length - end, insert: after.slice(from, after.length - end) };
 }
 
 async function openPane(t, { path, disk, actor = "bob" }) {
@@ -43,17 +38,29 @@ async function openPane(t, { path, disk, actor = "bob" }) {
     doc: docOf(shown(disk)), field: () => ({ file }), changes: change => change,
     get selection() { return { ranges: [{ from: state.doc.length }], map() { return this; } }; },
   };
-  const text = () => state.doc.toString();
+  const text = () => state.doc.toString(), history = createUndoHistory(text());
+  function change(list, userEvent) {
+    const before = state.doc, ranges = [];
+    let next = "", at = 0;
+    for (const { from, to = from, insert = "" } of list) {
+      next += before.sliceString(at, from);
+      ranges.push([from, to, next.length, next.length + insert.length]);
+      next += insert;
+      at = to;
+    }
+    state.doc = docOf(next + before.toString().slice(at));
+    listen({ docChanged: true, state, view: cm, transactions: [{
+      docChanged: true, isUserEvent: name => userEvent === name || userEvent.startsWith(`${name}.`), startState: { doc: before }, state,
+      changes: { iterChangedRanges: visit => { for (const range of ranges) visit(...range); } },
+    }] });
+    if (userEvent !== "set" && !view.dirty) { view.dirty = true; clock.globals().setTimeout(save, SAVE_MS); }
+  }
   const cm = {
     state, hasFocus: true,
-    dispatch({ changes, userEvent = "" }) {
-      const before = state.doc, { from, to = from, insert = "" } = changes;
-      state.doc = docOf(before.sliceString(0, from) + insert + before.toString().slice(to));
-      listen({ docChanged: true, state, view: cm, transactions: [{
-        docChanged: true, isUserEvent: name => userEvent === name || userEvent.startsWith(`${name}.`), startState: { doc: before }, state,
-        changes: { iterChangedRanges: visit => visit(from, to, from, from + insert.length) },
-      }] });
-      if (userEvent !== "set" && !view.dirty) { view.dirty = true; clock.globals().setTimeout(save, SAVE_MS); }
+    dispatch({ changes, userEvent = "", annotations = [] }) {
+      const list = [changes].flat();
+      history.record(list.map(({ from, to = from, insert = "" }) => ({ from, to, insert })), !annotations.some(({ name, value }) => name === "history" && value === false));
+      change(list, userEvent);
     },
   };
   const view = { file, getMode: () => "source", getViewData: text, lastSavedData: disk.replace(/^\uFEFF/, ""), dirty: false, editor: { cm, getValue: text } };
@@ -74,7 +81,7 @@ async function openPane(t, { path, disk, actor = "bob" }) {
   return {
     ...host, clock, text,
     type: more => cm.dispatch({ changes: { from: state.doc.length, insert: more }, userEvent: "input.type" }),
-    takeBack: typed => { const from = text().lastIndexOf(typed); cm.dispatch({ changes: { from, to: from + typed.length }, userEvent: "undo" }); },
+    undo: () => { const before = text(), after = history.move("undo"); if (after !== null) change([difference(before, after)], "undo"); },
   };
 }
 

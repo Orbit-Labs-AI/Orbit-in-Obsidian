@@ -1,7 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { TFile, parseYaml, Notice } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
+const { rewriteNote, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
 const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
@@ -451,12 +451,9 @@ class ReviewService {
   }
 
   async rewrite(file, change, expectedRaw = null) {
-    const p = file.path;
-    if (this.app.workspace?.getLeavesOfType && await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED));
-    await this.settleEditors(file, expectedRaw);
-    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
+    const p = file.path, expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
     let written = "", replaced = "";
-    await this.app.vault.process(file, raw => {
+    await rewriteNote(this.app, file, raw => {
       replaced = raw;
       if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
       const read = props.parse(raw);

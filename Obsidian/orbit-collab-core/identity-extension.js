@@ -197,7 +197,7 @@ function contributionExtension(extension) {
     if (!file) return;
     let body = false;
     for (const tr of update.transactions) {
-      if (!tr.docChanged || tr.isUserEvent("orbit.contributors")) continue;
+      if (!tr.docChanged) continue;
       if (tr.isUserEvent("set")) {
         const ep = extension.episodes.get(file);
         if (!ep || ep.ended) continue;
@@ -799,8 +799,6 @@ class IdentityExtension {
       if (cm?.composing || cm?.compositionStarted || this.editingProperties(file)) return defer();
       const adapter = this.vault.adapter;
       if (await adapter.exists(".git/index.lock")) return defer();
-      if (this.mdLeaves().some(l => l.view?.file === file)) await this.settleEditors(file);
-      if (!current()) return;
       const text = await this.vault.read(file);
       const ep = this.episodes.get(file);
       const same = normLF(text) === normLF(intent.original)
@@ -810,8 +808,8 @@ class IdentityExtension {
       const unclaimed = local || (await untracked(base, p) && (seen || unmoved || await untrackedSingle(base, intent.path)));
       if (!current()) return;
       if (!unclaimed) return this.checkAttribution(file, text);
-      const written = await this.rewrite(file, (fm, data) => {
-        if (!current() || normLF(data) !== normLF(text) || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
+      const written = await this.rewrite(file, (fm, saved) => {
+        if (!current() || normLF(saved) !== normLF(text) || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
         if (!this.needsAttribution(fm, p, section)) return null;
         this.assertNoteEdit({ file, path: p, actor }, fm);
         const dates = Object.fromEntries(["added", "updated"].filter(k => !fm[k]).map(k => [k, localDate()]));
@@ -874,7 +872,6 @@ class IdentityExtension {
     const cur = () => !this.disposed && this.actor() === actor && file.path === p && this.vault.getAbstractFileByPath(p) === file && this.allowed(p);
     const lost = fm => !managedKind(fm, p) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
     if (!cur()) return;
-    if (this.mdLeaves().some(l => l.view?.file === file)) await this.settleEditors(file);
     const read = L.props().parse(await this.vault.read(file));
     if (read.refused || !lost(read.frontmatter) || !cur()) return;
     this.ws.assertWrite();
@@ -1028,16 +1025,13 @@ class IdentityExtension {
     try {
       const first = decide(cm ? cm.state.doc.toString() : await this.vault.read(file));
       if (first?.insert !== undefined) {
-        await this.settleEditors(file);
-        let done = null, expected;
-        const written = await this.vault.process(file, data => {
-          done = decide(data);
-          if (done?.insert === undefined) return data;
+        let done = null;
+        await L.openNote().rewriteNote(this.app, file, text => {
+          done = decide(text);
+          if (done?.insert === undefined) return text;
           this.ws.assertWrite();
-          expected = done.insert + data.slice(done.to);
-          return expected;
+          return done.insert + text.slice(done.to);
         });
-        if (done?.insert !== undefined && typeof written === "string" && written !== expected) throw refused(t(L.openNote().OPEN_NOTE_CHANGED), "CONFLICT");
         if (done) record(done);
       } else if (first) record(first);
     } finally { finish(); }
@@ -1055,16 +1049,16 @@ class IdentityExtension {
   async rewrite(file, change, { fill = false } = {}) {
     const p = file.path, section = this.sectionOf(p), location = this.locationOf(p), props = L.props();
     let written = null;
-    await this.vault.process(file, data => {
+    await L.openNote().rewriteNote(this.app, file, (text, saved) => {
       written = null;
-      const read = props.parse(data);
+      const read = props.parse(text);
       if (read.refused) throw refusal(p, read.refused);
-      const patch = change(read.frontmatter, data);
-      if (patch === null) return data;
-      const res = props.plan(data, { section, location, path: p, patch, fill });
+      const patch = change(read.frontmatter, saved);
+      if (patch === null) return text;
+      const res = props.plan(text, { section, location, path: p, patch, fill });
       if (res.refused) throw refusal(p, res.refused);
       written = res;
-      return res.changed ? res.text : data;
+      return res.changed ? res.text : text;
     });
     return written;
   }
@@ -1094,10 +1088,10 @@ class IdentityExtension {
     const edit = { file, path: p, actor };
     if (!read) return edit;
     await this.settleEditors(file);
-    const raw = await this.vault.read(file), parsed = L.props().parse(raw);
+    const parsed = L.props().parse(await this.vault.read(file));
     if (parsed.refused) throw refusal(p, parsed.refused);
     this.assertNoteEdit(edit, parsed.frontmatter);
-    return Object.assign(edit, { raw, fm: parsed.frontmatter });
+    return Object.assign(edit, { fm: parsed.frontmatter });
   }
   async setAuthor(p, login) {
     if (!L.login().validLogin(login) || !this.members().some(m => m.id === login)) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
@@ -1106,7 +1100,7 @@ class IdentityExtension {
   async setAuthors(p, { add = [], remove = [], set } = {}) {
     const list = v => (v == null ? [] : Array.isArray(v) ? v : [v]);
     if (set !== undefined && !Array.isArray(set)) throw refused(t("Contributors must be a list of GitHub logins."), "INVALID_ARGUMENT");
-    const edit = await this.prepareNoteEdit(p, { read: true }), { file, actor, raw, fm: fm0 } = edit;
+    const edit = await this.prepareNoteEdit(p, { read: true }), { file, actor, fm: fm0 } = edit;
     const { canonicalAuthors, documentOwner } = L.meta();
     const before = canonicalAuthors(fm0), rev = authorRevision(fm0), owner = documentOwner(fm0);
     const members = new Set(this.members().map(m => m.id)), dropped = new Set(list(remove).map(loginOf));
@@ -1120,7 +1114,6 @@ class IdentityExtension {
     const check = fm => {
       this.assertNoteEdit(edit, fm);
       if (excludedFolderOf(this.ws.scope?.excludedFolders, p)) throw refused(t("This document is excluded by the shared scope."), "HIDDEN_PATH");
-      if (this.unsaved(file, raw)) throw refused(t("Save the document's unsaved text before changing its author."), "CONFLICT");
     };
     check(fm0);
     const intent = await this.ws.audit({ action: "author-change-intent", actor, path: p, before: { Author: before, Owner: owner }, after: { Author: authors, Owner: owner } });
@@ -1190,7 +1183,7 @@ class IdentityExtension {
     if (result.refused) throw refusal(p, result.refused);
     if (result.changed) {
       this.assertNoteEdit(edit, props.parse(text).frontmatter);
-      await this.vault.process(file, data => {
+      await L.openNote().rewriteNote(this.app, file, data => {
         result = finalCallout(data, props.plan(data, opts), opts.final);
         if (result.refused) throw refusal(p, result.refused);
         this.assertNoteEdit(edit, props.parse(data).frontmatter);
@@ -1243,12 +1236,12 @@ class IdentityExtension {
           if (skip) { row.skipped = skip; totals.skipped++; }
           else {
             let written = false;
-            await this.vault.process(file, data => {
+            await L.openNote().rewriteNote(this.app, file, data => {
               const ag = this.planText(data, file.path, { final });
               if (normLF(data) !== normLF(text) || ag.refused || !ag.changed) return data;
               written = true;
               return ag.text;
-            });
+            }).catch(e => { if (e?.code !== "CONFLICT") throw e; });
             if (written) { row.written = true; totals.written++; } else { row.skipped = "changed"; totals.skipped++; }
           }
         }

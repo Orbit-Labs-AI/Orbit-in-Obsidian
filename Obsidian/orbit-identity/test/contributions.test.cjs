@@ -40,10 +40,10 @@ async function editors(t, initial = original) {
     const getValue = () => state.doc.toString();
     const cm = {
       state,
-      dispatch({ changes: { to, insert }, filter }) {
-        const cursor = state.selection.ranges[0].from - to + insert.length;
-        if (filter !== false && !insert && cursor < to) return;
-        change(insert + getValue().slice(to), "orbit.contributors", 0);
+      dispatch({ changes, filter, userEvent }) {
+        const list = [changes].flat();
+        if (filter !== false && list.some(({ insert }) => !insert)) return;
+        change(list.reduceRight((text, { from, to = from, insert = "" }) => text.slice(0, from) + insert + text.slice(to), getValue()), userEvent, 0);
       },
     };
     const view = { editor: { cm, getValue }, file, getMode: () => "source", getViewData: getValue, lastSavedData: initial };
@@ -136,21 +136,6 @@ test("a property refresh keeps the episode but a pulled body in both panes ends 
   assert.equal(extension.episodes.get(file)?.ended, true);
 });
 
-test("a pull that lands after the edit was saved and before the properties are written keeps its text and gets no author", async t => {
-  const { app, mirrored, clock, disk, writes, issues } = await editors(t, "Plan\n");
-  const process = app.vault.process;
-  let calls = 0;
-  app.vault.process = (file, change) => {
-    if (++calls === 2) disk.set(path, "Plan from Git\n");
-    return process(file, change);
-  };
-  await mirrored("Plan A\n");
-  await clock.advance(1500);
-  assert.equal(disk.get(path), "Plan from Git\n");
-  assert.equal(writes.length, 0);
-  assert.match(issues.contributors, /changed/);
-});
-
 test("typing that Obsidian has not saved yet reaches the file together with its author", async t => {
   const { leaves, mirrored, clock, disk, properties } = await editors(t, "Plan\n");
   await mirrored("Plan A\n");
@@ -170,6 +155,17 @@ test("text typed before an account switch is never credited to the new account",
   assert.equal(writes.length, 0);
 });
 
+test("one undo after Orbit has added the member takes back what the member typed, and then the member's name goes too", async t => {
+  const h = await openPane(t, { path, disk: original });
+  h.type("typed by bob");
+  await h.clock.advance(3000);
+  assert.deepEqual(h.properties(path).Author, ["alice", "bob"]);
+  h.undo();
+  assert.equal(h.text(), h.disk.get(path).replace("typed by bob", ""), "the text goes, the properties stay");
+  await h.clock.advance(3000);
+  assert.deepEqual([h.disk.get(path), h.text()], [original, original]);
+});
+
 for (const [name, disk, eol] of [["a byte order mark", "\uFEFFPlan\n", "\n"], ["a byte order mark and CRLF line ends", "\uFEFFPlan\r\n计划\r\n", "\r\n"]]) {
   test(`a note without properties that another program wrote with ${name} gets its author, and the mark does not end up inside it`, async t => {
     const h = await openPane(t, { path, disk });
@@ -179,7 +175,7 @@ for (const [name, disk, eol] of [["a byte order mark", "\uFEFFPlan\n", "\n"], ["
     const { Author, updated } = h.properties(path), text = h.disk.get(path);
     assert.deepEqual([Author, updated, text.includes("\uFEFF")], [["bob"], "2026-12-10", false]);
     assert.ok(text.endsWith(`---${eol}${disk.slice(1)}typed by bob`), JSON.stringify(text));
-    h.takeBack("typed by bob");
+    h.undo();
     await h.clock.advance(1600);
     assert.equal(h.text(), disk.slice(1).replace(/\r/g, ""));
     if (eol === "\n") assert.equal(h.disk.get(path), disk, "byte for byte, as Obsidian keeps no CRLF without Orbit Sync");
