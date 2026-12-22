@@ -215,6 +215,65 @@ describe("held records are decided from the same load", () => {
 });
 
 describe("a vote this build cannot read", () => {
+  async function timedVote(t) {
+    const vault = memoryVault(), team = () => ({ decisionFormat: 2 }), id = newId();
+    const device = actor => new Journal({ adapter: vault.adapter, actor: () => actor, team });
+    const alice = device("alice"), bob = device("bob"), carol = device("carol");
+    const cast = (journal, actor, choice) => journal.mutate("ballot", id + "--" + actor, { decisionId: id, choices: [choice], otherText: "", withdrawn: false });
+    const hold = () => {
+      const [base] = eventsOf(vault, "ballot", id + "--bob");
+      return plant(vault, base, broken(base, "bob"));
+    };
+    t.mock.timers.enable({ apis: ["Date"], now: SETTLED_AT_MS });
+    const end = SETTLED_AT_MS + 60000;
+    await alice.mutate("decision", id, decision({ closesAt: new Date(end).toISOString() }));
+    return { vault, alice, bob, carol, id, end, cast, hold };
+  }
+
+  it("a held ballot cannot start an extension, even through a late vote or an explicit save of the deadline", async t => {
+    const { vault, alice, bob, id, end, cast, hold } = await timedVote(t);
+    await cast(bob, "bob", "a");
+    hold();
+    t.mock.timers.setTime(end + 180000);
+    const saved = await alice.persistExtension(id);
+    assert.deepEqual([saved.extended, saved.extensions, saved.deadline], [false, 0, new Date(end).toISOString()]);
+    await assert.rejects(cast(alice, "alice", "b"), /cannot be read/);
+    assert.equal([...vault.files.keys()].filter(file => file.startsWith(FLAGS + "/")).length, 0);
+  });
+
+  it("a held ballot keeps a step that people used, but never opens the next one", async t => {
+    const { alice, bob, id, end, cast, hold } = await timedVote(t);
+    t.mock.timers.setTime(end + 180000);
+    await cast(bob, "bob", "a");
+    hold();
+    await cast(alice, "alice", "b");
+    await alice.mutate("ballot", id + "--alice", { choices: [], withdrawn: true });
+    const extension = alice.get("decision", id).extension;
+    assert.equal(extension.extensions, 1);
+    t.mock.timers.setTime(Date.parse(extension.deadline) + 180000);
+    await assert.rejects(cast(alice, "alice", "a"), /cannot be read/);
+    assert.equal(alice.get("decision", id).extension.flag, extension.flag);
+  });
+
+  it("a held ballot prevents breaking an apparent tie and hides a saved tie-break until the ballot is readable", async t => {
+    const { vault, alice, bob, carol, id, end, cast, hold } = await timedVote(t);
+    await cast(alice, "alice", "a");
+    await cast(carol, "carol", "b");
+    t.mock.timers.setTime(end + 180000);
+    await alice.tiebreak(id, "b");
+    assert.equal(alice.get("decision", id).tiebreak.choice, "b");
+    t.mock.timers.setTime(end - 1000);
+    await cast(bob, "bob", "a");
+    const path = hold();
+    t.mock.timers.setTime(end + 240000);
+    await alice.refresh();
+    assert.ok(!alice.get("decision", id).tiebreak);
+    await assert.rejects(alice.tiebreak(id, "a"), /cannot be read/);
+    await vault.adapter.remove(path);
+    await alice.refresh();
+    assert.ok(!alice.get("decision", id).tiebreak, "the full result was not tied");
+  });
+
   it("a first vote written by a newer build makes the decision incomplete on this build, and complete once the build knows the field; a lone vote in a name that is not in its key holds nothing", async () => {
     const vault = memoryVault(), alice = journalOn(vault, "alice");
     await alice.refresh();

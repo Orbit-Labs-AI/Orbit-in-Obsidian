@@ -1,6 +1,7 @@
 "use strict";
 
 const { validLogin } = require("../../orbit-core/runtime/login");
+const { readRuleFile } = require("../../orbit-core/storage/rule-file");
 const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("../../orbit-core/collab/core-constants");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
@@ -110,6 +111,8 @@ async function readDevicesState(plugin) {
   }
   for (const p of [...plugin.devices.keys()]) if (!seen.has(p)) { plugin.devices.delete(p); changed = true; }
   if (plugin.disposed) return;
+  if (plugin.devices.size) await require("./device-activity").readDeviceActivity(plugin);
+  if (plugin.disposed) return;
   plugin.setIssue("devices", problems.length ? new Error(t("{count} device readiness record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).join(" ") })) : null);
   if (changed) plugin.app.workspace.trigger("orbit-team:changed");
 }
@@ -131,13 +134,13 @@ function buildReadinessSummary(plugin) {
 
 function buildReadiness(plugin, reads, now = Date.now(), { lasting = false } = {}) {
   const all = [...plugin.devices.values()].map(e => e.record).filter(Boolean);
-  const recent = all.filter(d => now - Date.parse(d.at) <= 30 * 86400000);
-  const blocking = recent.filter(d => !reads(d.build)), pool = lasting ? all : recent;
+  const recent = require("./device-activity").recentDevices(plugin.devices, now);
+  const blocking = recent.filter(d => !reads(d.build)), pool = lasting ? all.filter(d => reads(d.build) || blocking.includes(d)) : recent;
   const ready = new Set(plugin.getMembers().map(m => m.id).filter(l => pool.some(d => d.login === l && reads(d.build)) && !blocking.some(d => d.login === l)));
   const devices = blocking.map(d => ({ login: d.login, device: d.device.slice(0, 8), build: d.build, at: d.at }))
     .sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
   return partitionReadiness(plugin, ready, devices, login => ({
-    builds: [...new Set(recent.filter(d => d.login === login).map(d => d.build))],
+    builds: [...new Set(pool.filter(d => d.login === login).map(d => d.build))],
     waiting: devices.filter(d => d.login === login),
   }));
 }
@@ -211,18 +214,18 @@ async function saveTeamPatch(plugin, patch) {
 }
 
 async function readSyncFileAdmins(plugin) {
-  const adapter = plugin.app.vault.adapter, file = syncFileOf(plugin.app);
-  let text;
-  try {
-    if (!await adapter.exists(file)) return [];
-    text = await adapter.read(file);
-  } catch { return null; }
-  try { return text.length <= SYNC_BYTES ? adminLogins(JSON.parse(text)?.maintainers) : []; } catch { return []; }
+  const read = await readRuleFile(plugin.app.vault.adapter, syncFileOf(plugin.app), text => {
+    const raw = text.length <= SYNC_BYTES ? JSON.parse(text) : null;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.maintainers !== undefined && !Array.isArray(raw.maintainers)) return null;
+    return adminLogins(raw.maintainers);
+  }, { had: Boolean(plugin.adminList?.length) });
+  return read.state === "missing" ? [] : read.value;
 }
 
 function verifiedAdmins(plugin) {
   const team = teamSettings(plugin.app, "orbit-identity");
-  return team?.managed === true ? adminLogins(team.maintainers) : null;
+  return team?.managed === true || team?.maintainers?.length ? adminLogins(team.maintainers) : null;
 }
 
 const nextAdminTurn = plugin => (plugin.adminTurn = (plugin.adminTurn || 0) + 1);

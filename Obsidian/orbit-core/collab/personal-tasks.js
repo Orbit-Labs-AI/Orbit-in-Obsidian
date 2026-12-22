@@ -3,22 +3,22 @@
 const {
   STATUSES, BEGIN, END, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath,
   staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock,
-  ARRAY_FIELDS, LABEL, META, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
+  ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
   LOGIN, ROLLED_NAME, eolOf, lineEndAfter, commentHash, commentRange, insertBlock,
 } = require("./task-note-format");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const { MANAGED_NOTICE } = require("./board-page");
 const TASKS_PLUGIN_DATE = /(?:\s+[✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2})+$/;
 const RESERVED_DELIM = /(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/;
-const localOffsetMs = ms => -new Date(ms).getTimezoneOffset() * 60000;
+const TEAM_OFFSET_MS = 8 * 3600000;
+const teamClock = ms => new Date(ms + TEAM_OFFSET_MS);
 const rolledTitle = p => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 const checkReserved = content => { if (RESERVED_DELIM.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters."); };
 
-function rolledTaskPath(path, at, offsetMs = null) {
-  const ms = Number(at), off = Number.isFinite(offsetMs) ? offsetMs : localOffsetMs(ms);
-  const time = new Date(ms + off), folder = path.slice(0, path.lastIndexOf("/") + 1);
+function rolledTaskPath(path, at) {
+  const time = teamClock(Number(at)), folder = path.slice(0, path.lastIndexOf("/") + 1);
   return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
 }
 
@@ -99,9 +99,9 @@ const createdAt = r => {
   const at = (h.find(e => Array.isArray(e.parents) && !e.parents.length) || h[0])?.at;
   return typeof at === "string" ? at : "";
 };
-const teamTime = (at, offsetMs = null) => {
+const teamTime = at => {
   const ms = Date.parse(at);
-  return Number.isFinite(ms) ? new Date(ms + (Number.isFinite(offsetMs) ? offsetMs : localOffsetMs(ms))).toISOString().slice(0, 16).replace("T", " ") : "";
+  return Number.isFinite(ms) ? teamClock(ms).toISOString().slice(0, 16).replace("T", " ") : "";
 };
 function commentRows(text) {
   const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
@@ -115,7 +115,7 @@ function commentRows(text) {
   if (fence) rows.push(fence);
   return rows;
 }
-function projectComments(comments, taskId, eol = "\n", offsetMs = null) {
+function projectComments(comments, taskId, eol = "\n") {
   const items = comments.filter(r => r.values.taskId === taskId);
   if (items.some(r => Object.keys(r.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
   const byId = new Map(items.map(r => [r.id, r]));
@@ -148,7 +148,7 @@ function projectComments(comments, taskId, eol = "\n", offsetMs = null) {
       if (!shown(r)) continue;
       if (v.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
       else {
-        const time = teamTime(createdAt(r), offsetMs), head = `${indent}- @${v.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(v.text);
+        const time = teamTime(createdAt(r)), head = `${indent}- @${v.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(v.text);
         if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(l => `${indent}  ${l}`));
         else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(l => `${indent}  ${l}`));
       }
@@ -174,5 +174,5 @@ module.exports = {
   STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath,
   isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks,
   emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, sameTaskBlock, syncComments, projectComments,
-  ARRAY_FIELDS, LABEL, META, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
+  ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
 };

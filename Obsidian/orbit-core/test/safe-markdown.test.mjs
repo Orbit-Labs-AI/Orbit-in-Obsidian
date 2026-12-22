@@ -116,6 +116,43 @@ describe("orbit-core safe Markdown escaping rules", () => {
     assert.equal(splitPlainTextParagraphs("   "), null);
   });
 
+  it("checks indentation before trimming the first paragraph", () => {
+    for (const start of ["    ", "\t", "\n    "]) {
+      assert.equal(splitPlainTextParagraphs(start + "code\n\nParagraph"), null);
+    }
+  });
+
+  it("leaves code inside nested quotes intact and resumes escaping when the quote ends", () => {
+    const sample = "> > ~~~~md\r\n> > ~~~\r\n> > ![chart](https://example.org/chart.png) <i>test</i>";
+    const after = "> ![outside](https://example.org/outside.png) <b>x</b>";
+    const escaped = "> outside &lt;b>x&lt;/b>";
+    for (const end of ["", "\r\n> > ~~~~"]) {
+      assert.equal(escapeHtmlOutsideCode(sample + end + "\r\n" + after), sample + end + "\r\n" + escaped);
+    }
+    const quoted = "> ~~~md\n> ![chart](https://example.org/chart.png)\n> ~~~";
+    assert.equal(escapeHtmlOutsideCode(quoted), quoted);
+    const reference = "> ~~~\n> [chart]: https://example.org/chart.png\n\n![outside][real]\n\n[real]: https://example.org/real.png";
+    assert.equal(escapeHtmlOutsideCode(reference), reference.replace("![outside][real]", "outside"));
+  });
+
+  it("a fence drawn in a formula or in a deeper quote neither opens nor closes a code block", () => {
+    const image = "![outside](https://example.org/outside.png)";
+    for (const prefix of ["", "> "]) {
+      const formula = ["$$", "~~~", "$$"].map(line => prefix + line).join("\n");
+      assert.equal(escapeHtmlOutsideCode(formula + "\n\n" + image), formula + "\n\noutside");
+    }
+    const example = "> ~~~\n> > ~~~\n> " + image + "\n> ~~~\n";
+    assert.equal(escapeHtmlOutsideCode(example + "> " + image), example + "> outside");
+  });
+
+  it("an over-indented marker in an example cannot expose the image after the real closer", () => {
+    for (const prefix of ["", "> ", "> > "]) {
+      const example = ["~~~", "    ~~~", "<i>sample</i>", "~~~"].map(line => prefix + line).join("\n");
+      const after = prefix + "![outside](https://example.org/outside.png)";
+      assert.equal(escapeHtmlOutsideCode(example + "\n" + after), example + "\n" + prefix + "outside");
+    }
+  });
+
   it("keeps < inside an indented code block, and still escapes an indented paragraph of a list item", () => {
     assert.equal(escapeHtmlOutsideCode("Intro\n\n    <div>code</div>\n\nAfter <b>x</b>"), "Intro\n\n    <div>code</div>\n\nAfter &lt;b>x&lt;/b>");
     assert.equal(escapeHtmlOutsideCode("- item\n\n    <b>in the item</b>"), "- item\n\n    &lt;b>in the item&lt;/b>");

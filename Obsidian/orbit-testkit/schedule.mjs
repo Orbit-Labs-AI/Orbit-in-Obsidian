@@ -228,7 +228,7 @@ function failureOf({ error, trace, pairs, where }) {
   return failure;
 }
 
-export async function explore(scenario, { orders = "all", swaps = DEFAULT_SWAPS, runs, replay, seed = defaultSeed(), timers = true, onReplay } = {}) {
+function createExplorer(scenario, seed, timers) {
   const settings = { seed, timers };
   const play = choose => playOnce(scenario, choose, settings);
   const playPairs = async pairs => {
@@ -248,6 +248,50 @@ export async function explore(scenario, { orders = "all", swaps = DEFAULT_SWAPS,
     throw failureOf({ ...shown, pairs, where });
   };
 
+  const first = async () => {
+    const result = await play(usual);
+    if (result.error) await fail(result, "The usual order, one activity after the other,");
+    return result.trace;
+  };
+  const arrival = async () => {
+    const result = await playOnce(scenario, usual, { ...settings, stay: false });
+    if (result.error) await fail(result, "The order first come, first served");
+  };
+  const swap = async ({ path, from }, number) => {
+    const result = await play(following(path));
+    assertSamePast(from, result.trace, path.at(-1).step + 1);
+    if (result.error) await fail(result, `Order ${number}, with ${path.length} ${path.length === 1 ? "operation" : "operations"} overtaking,`);
+    return { path, trace: result.trace };
+  };
+  return { play, playPairs, fail, first, arrival, swap };
+}
+
+function orderedSwaps(level, room, picker) {
+  const branches = level.flatMap(({ path, trace }) => swapsAfter(trace, path.length ? path.at(-1).step + 1 : 0).map(swap => ({ path: [...path, swap], rank: swap.rank, from: trace })));
+  return [0, 1, 2].flatMap(rank => {
+    const list = branches.filter(branch => branch.rank === rank);
+    return branches.length > room ? picker.shuffle(list) : list;
+  });
+}
+
+export function oneSwapCases(scenario, { runs, seed = defaultSeed(), timers = true } = {}) {
+  if (!Number.isSafeInteger(runs) || runs < 2) throw new RangeError("One-swap cases need at least two runs");
+  const { first, arrival, swap } = createExplorer(scenario, seed, timers);
+  let plan;
+  const orders = () => plan ??= first().then(trace => orderedSwaps([{ path: [], trace }], runs - 2, createRandom(seed)).slice(0, runs - 2));
+  const cases = [["one activity after another", async () => { await orders(); }], ["first come, first served", arrival]];
+  for (let i = 0; i < runs - 2; i++) {
+    cases.push([`single swap ${i + 1}`, async () => {
+      const branch = (await orders())[i];
+      if (!branch) throw new Error(`No swap ${i + 1} is available in this scenario`);
+      await swap(branch, i + 3);
+    }]);
+  }
+  return cases;
+}
+
+export async function explore(scenario, { orders = "all", swaps = DEFAULT_SWAPS, runs, replay, seed = defaultSeed(), timers = true, onReplay } = {}) {
+  const { play, playPairs, fail, first, arrival, swap } = createExplorer(scenario, seed, timers);
   if (replay) {
     const result = await playPairs(replay);
     onReplay?.({ followed: result.missed.length === 0, missed: result.missed });
@@ -255,10 +299,8 @@ export async function explore(scenario, { orders = "all", swaps = DEFAULT_SWAPS,
     return { runs: 1, complete: false, followed: result.missed.length === 0, missed: result.missed };
   }
 
-  const first = await play(usual);
-  if (first.error) await fail(first, "The usual order, one activity after the other,");
-  const arrival = await playOnce(scenario, usual, { ...settings, stay: false });
-  if (arrival.error) await fail(arrival, "The order first come, first served");
+  const trace = await first();
+  await arrival();
   let played = 2;
 
   if (orders === "random") {
@@ -275,22 +317,12 @@ export async function explore(scenario, { orders = "all", swaps = DEFAULT_SWAPS,
 
   const limit = runs ?? DEFAULT_RUNS;
   const picker = createRandom(seed);
-  let level = [{ path: [], trace: first.trace }];
+  let level = [{ path: [], trace }];
   for (let depth = 1; depth <= swaps; depth += 1) {
-    const branches = level.flatMap(({ path, trace }) => swapsAfter(trace, path.length ? path.at(-1).step + 1 : 0).map(swap => ({ path: [...path, swap], rank: swap.rank, from: trace })));
     const room = limit - played;
-    const ordered = [0, 1, 2].flatMap(rank => {
-      const list = branches.filter(branch => branch.rank === rank);
-      return branches.length > room ? picker.shuffle(list) : list;
-    });
+    const ordered = orderedSwaps(level, room, picker);
     const next = [];
-    for (const { path, from } of ordered.slice(0, room)) {
-      const result = await play(following(path));
-      played += 1;
-      assertSamePast(from, result.trace, path.at(-1).step + 1);
-      if (result.error) await fail(result, `Order ${played}, with ${path.length} ${path.length === 1 ? "operation" : "operations"} overtaking,`);
-      next.push({ path, trace: result.trace });
-    }
+    for (const branch of ordered.slice(0, room)) next.push(await swap(branch, ++played));
     if (ordered.length > room) return { runs: played, complete: false, swaps: depth - 1 };
     level = next;
     if (!level.length) break;

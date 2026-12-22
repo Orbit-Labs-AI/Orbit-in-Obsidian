@@ -21,6 +21,12 @@ const countCalls = (object, name) => {
   return counter;
 };
 
+test("the Board exposes its ribbon target for the tour", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  assert.ok(f.plugin.api.ribbonElement() === f.plugin.ribbon);
+});
+
 test("A view never waits for Identity's refresh: onOpen paints the header and the list at once", async t => {
   const f = await createBoardFixture({ refresh: never, snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
@@ -630,4 +636,88 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   f.workspace.history = async () => [];
   await renderActivity(f.plugin, f.app, "missing", empty, () => true);
   assert.ok(empty.textContent.includes("No recorded activity yet."));
+});
+
+test("Due today, overdue badges and counts follow local midnight and a sleeping window without a task change", async t => {
+  const midnight = new Date(2026, 2, 8).getTime();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: midnight - 100 });
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const { view } = f;
+  f.state.tasks = tasksOf(f.makeRecord);
+  for (const [i, r] of f.state.tasks.entries()) r.values.due = ["2026-03-07", "2026-03-08", "2026-03-08"][i];
+  f.bumpRevision();
+  view.setFilter("due", ["today"], "tasks");
+  view.renderData(true);
+  const rows = () => view.board.querySelectorAll(".orbit-board-task-row").map(r => r.orbitItem.record.id).sort();
+  assert.deepEqual(rows(), ["t1"]);
+  const counts = countCalls(view, "drawCount");
+  t.mock.timers.tick(100);
+  assert.deepEqual(rows(), ["t2", "t3"]);
+  assert.ok(counts.args.some(([tab]) => tab === "tasks"));
+  view.renderData(true);
+  assert.deepEqual(rows(), ["t2", "t3"]);
+  view.setFilter("due", ["overdue"], "tasks");
+  view.renderData(true);
+  assert.deepEqual(rows(), ["t1"]);
+  t.mock.timers.setTime(new Date(2026, 2, 9, 8).getTime());
+  f.doc.emit("visibilitychange");
+  assert.deepEqual(rows(), ["t1", "t2", "t3"]);
+  assert.ok(view.board.querySelector(".is-overdue"));
+  await f.cleanup();
+  const refresh = countCalls(view, "refreshVisible");
+  t.mock.timers.setTime(new Date(2026, 2, 10, 8).getTime());
+  f.win.emit("focus");
+  t.mock.timers.tick(15 * 60000);
+  assert.equal(refresh.calls, 0);
+});
+
+test("A closed dialog reports its late refusal once, even after the busy deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin);
+  editor.open();
+  let refuse;
+  const attempt = editor.attempt("Save task", () => new Promise((_, reject) => { refuse = reject; }), editor.save);
+  editor.close();
+  t.mock.timers.tick(ACTION_DEADLINE_MS);
+  await attempt;
+  refuse(new Error("Save refused"));
+  await settle();
+  assert.equal(f.host.Notice.messages.length, 1);
+  assert.match(f.host.Notice.messages[0], /Save refused/);
+});
+
+for (const state of ["closed", "hidden"]) {
+  test(`A move refused after the Board is ${state} raises one notice instead of refreshing the old view`, async t => {
+    const f = await createBoardFixture();
+    t.after(() => f.cleanup());
+    let refuse;
+    const move = f.plugin.run("Move task", () => new Promise((_, reject) => { refuse = reject; }), null, f.view);
+    if (state === "closed") await f.view.onClose();
+    else f.view.contentEl.isShown = () => false;
+    const refresh = countCalls(f.view, "refreshSafely");
+    refuse(new Error("Move refused"));
+    assert.equal(await move, false);
+    assert.equal(f.host.Notice.messages.length, 1);
+    assert.match(f.host.Notice.messages[0], /Move refused/);
+    assert.equal(refresh.calls, 0);
+  });
+}
+
+test("Task History offers Retry in the member's language and sends a failed read's local path only to diagnostics", async t => {
+  for (const [language, message] of [["en", "History could not be read."], ["zh-CN", "无法读取任务历史记录。"]]) {
+    const f = await createBoardFixture({ language });
+    t.after(() => f.cleanup());
+    const list = f.doc.createElement("div"), records = [];
+    f.win.app = { orbitDiagnostics: records };
+    const reason = "Read failed at /private/客户/history.json";
+    f.workspace.history = async () => { throw new Error(reason); };
+    await f.activityModule.renderActivity(f.plugin, f.app, "t1", list, () => true);
+    assert.ok(list.textContent.includes(message));
+    assert.ok(!list.textContent.includes("/private/"));
+    assert.equal(list.querySelector('[data-action="retry"]')?.textContent, language === "en" ? "Retry" : "重试");
+    assert.deepEqual(records.map(r => [r.event, r.data.error.message]), [["load.failed", reason]]);
+  }
 });

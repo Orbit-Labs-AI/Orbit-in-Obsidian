@@ -27,6 +27,7 @@ const accountStateMod = () => require("./account-state");
 const relevanceMod = () => require("./relevance");
 const compactMod = () => require("./history-compact");
 const taskGraphMod = () => require("./task-graph");
+const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
 const stable = v => historyMod().stable(v);
 
@@ -439,12 +440,14 @@ class WorkspaceService {
     return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.()
       || [...this.roster, ...this.journal.list("member").map(r => ({ id: r.id, ...r.values }))];
   }
-  enqueue(op) { const res = this.queue.then(op); this.queue = res.catch(() => {}); return res; }
+  get openWork() { return (this._openWork ||= new (require("../orbit-core/runtime/open-work").OpenWork)()); }
+  busy() { return Boolean(this._openWork?.busy); }
+  enqueue(op) { const res = this.queue.then(op); this.queue = res.catch(() => {}); return this.openWork.track(res); }
   queueEdit(path, op) {
     const res = (this.editQueue.get(path) || Promise.resolve()).then(op), tail = res.catch(() => {});
     this.editQueue.set(path, tail);
     tail.finally(() => { if (this.editQueue.get(path) === tail) this.editQueue.delete(path); });
-    return res;
+    return this.openWork.track(res);
   }
   queueEdits(paths, op) {
     const ordered = [...new Set(paths.filter(Boolean))].sort();
@@ -456,6 +459,7 @@ class WorkspaceService {
     if (!source?.values) return undefined;
     const v = source.values;
     return {
+      boardKind: source.source?.boardKind || "",
       owner: v.owner || "", permission: v.permission || "team",
       editors: Array.isArray(v.editors) ? v.editors : [],
       assignees: Array.isArray(source.assignees) ? source.assignees : (Array.isArray(v.assignees) ? v.assignees : []),
@@ -468,6 +472,7 @@ class WorkspaceService {
   }
   accessDenied(v) { return Boolean(v && !v.ok && (v.enforced || ["loading", "protected", "manage", "unknown"].includes(v.reason))); }
   assertAccess(action, path, opts = {}) {
+    if (typeof this.plugin.access?.assert === "function") return this.plugin.access.assert(action, path, opts);
     const v = this.accessVerdict(action, path, opts);
     if (!this.accessDenied(v)) return;
     const host = this.plugin.access, owners = Array.isArray(v.owners) && v.owners.length ? ` (${v.owners.map(id => `@${id}`).join(", ")})` : "";
@@ -577,9 +582,10 @@ class WorkspaceService {
     for (let m; (m = pat.exec(line));) {
       let target = (m[1].startsWith("<") ? m[1].slice(1, -1) : m[1]).split("#")[0];
       try { target = decodeURIComponent(target); } catch {}
+      const named = personalMod().linkedNotePath(target, sourcePath);
       let file = null;
       try { file = target ? this.app.metadataCache.getFirstLinkpathDest(target, sourcePath) : null; } catch { file = null; }
-      paths.push({ target, path: typeof file?.path === "string" ? file.path : "" });
+      paths.push({ target: named, path: typeof file?.path === "string" && (named === target || file.path === named) ? file.path : "" });
     }
     return paths;
   }
@@ -897,13 +903,31 @@ class WorkspaceService {
       fail(this.scopeError);
     }
   }
-  async configure(scope) {
-    const next = validateScope({ ...this.scope, ...scope });
-    await this.ensureStore();
-    const p = place("scope"), adapter = this.adapter;
-    assertPhysicalPath(adapter.getBasePath?.(), p);
-    if (await adapter.exists(p)) JSON.parse(await adapter.read(p));
-    await adapter.write(p, `${JSON.stringify(next, null, 2)}\n`);
+  async configure(scope, { expected } = {}) {
+    const actor = this.actor;
+    await this.enqueue(async () => {
+      await this.ensureStore();
+      const p = place("scope"), adapter = this.adapter, file = this.fileAt(p);
+      assertPhysicalPath(adapter.getBasePath?.(), p);
+      const update = text => {
+        this.assertActor(actor);
+        const raw = text === undefined ? this.scope : JSON.parse(text);
+        const current = validateScope(raw);
+        if (expected && Object.keys(scope).some(key => !sameJson(current[key], expected[key]))) {
+          fail("The scan scope changed elsewhere. Your input is still here; reopen the dialog to review the new settings.");
+        }
+        const next = validateScope({ ...current, ...scope });
+        if (text !== undefined && sameJson(current, next)) return text;
+        const result = text === undefined ? next : { ...raw };
+        for (const key of Object.keys(next)) if (Object.hasOwn(scope, key)) result[key] = next[key];
+        return `${JSON.stringify(result, null, 2)}\n`;
+      };
+      if (file instanceof TFile) await this.vault.process(file, update);
+      else {
+        if (this.scopeConfigured || await adapter.exists(p)) fail("Settings disappeared. Restore the reviewed scope.");
+        await this.vault.create(p, update());
+      }
+    });
     await this.loadScope();
     await this.scan();
     return clone(this.scope);
@@ -1159,26 +1183,6 @@ class WorkspaceService {
       documents.set(p, parse.document);
     }
     for (const [p, prob] of [...failed]) quarantine(p, prob.stage, prob.message, prob.line);
-    const depths = new Map();
-    for (let again = true; again;) {
-      again = false;
-      depths.clear();
-      for (const r of next.values()) {
-        if (!r.source.managed || failed.has(r.source.path)) continue;
-        const seen = new Set([r.id]);
-        let pid = r.values.parentId || "", depth = 0, problem = "";
-        while (pid) {
-          if (seen.has(pid)) { problem = "task parents form a cycle."; break; }
-          seen.add(pid);
-          const parent = next.get(pid) || this.journal.get("task", pid);
-          if (!parent || Object.keys(parent.conflicts || {}).length) { problem = "task parent is missing or conflicted."; break; }
-          depth++;
-          pid = parent.values.parentId || "";
-        }
-        if (problem) { quarantine(r.source.path, "parent", problem); again = true; break; }
-        depths.set(r, depth);
-      }
-    }
     const { unsettled } = this, first = this.restored || this.publishedLayout === null;
     for (const r of [...next.values()]) {
       const before = this.records.get(r.id), p = r.source.path;
@@ -1194,7 +1198,8 @@ class WorkspaceService {
     const key = keyOf(), since = new Date().toISOString();
     const prevRecs = this.records, prevDocs = this.documents, derivedBefore = new Map();
     for (const r of next.values()) if (prevRecs.get(r.id) === r) derivedBefore.set(r, derivedKey(r));
-    for (const [r, depth] of depths) if (next.get(r.id) === r) { r.depth = depth; r.parentId = r.values.parentId || ""; }
+    const { parentsOf, depthIn } = taskTreeMod(), tasks = [...next.values()].filter(r => r.source.managed), parents = parentsOf(tasks, id => next.get(id) || this.journal.get("task", id));
+    for (const r of tasks) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
     linkChildren([...next.values()]);
     const hasQTask = [...failed.keys()].some(p => personalMod().isPersonalTaskPath(p) || within(p, place("tasks")));
     const preserved = !failed.size || !Array.isArray(this.persisted?.items) ? null
@@ -1794,10 +1799,11 @@ class WorkspaceService {
     await this.vault.create(p, `${this.personalDocument(member)}\n${personalMod().emptyRegion()}`);
     return p;
   }
-  boardPageKind(path) {
+  indexedBoardPage(path) {
     const parsed = this.parsed?.get(path), file = this.fileAt(path);
-    if (!parsed?.stamp || this.restored || this.quarantine.has(path) || parsed.document.file !== file || parsed.stamp !== stampOf(file?.stat, true)) return "";
-    return parsed.document.source.boardKind || "";
+    if (!parsed?.stamp || !file || this.restored || this.quarantine.has(path) || parsed.document.file !== file) return null;
+    const kind = parsed.document.source.boardKind;
+    return kind ? { kind, current: parsed.stamp === stampOf(file.stat, true) } : null;
   }
   documentSnapshot(path, raw, pre = null) {
     const fm = pre?.fm ?? splitFrontmatter(raw, parseYaml).properties;
@@ -1864,7 +1870,7 @@ class WorkspaceService {
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
       const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
-      if (tracked) return tracked;
+      if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
       const member = source && assignees.includes(actor) ? actor : assignees[0] || actor;
@@ -1930,7 +1936,6 @@ class WorkspaceService {
       });
       await this.audit({ action: `${kind}-completed`, actor, taskId: id, intent, path: p });
       await this.scan();
-      if (Array.isArray(data.related) && data.related.length) await this.syncSymmetricRelated(id, actor, data.related, []);
       return this.get(id);
     });
   }
@@ -2021,22 +2026,19 @@ class WorkspaceService {
     });
     await this.audit({ action: `${action}-completed`, actor, taskId: rec.id, intent, path: file.path });
   }
-  async syncSymmetricRelated(id, actor, added = [], removed = []) {
-    let updated = 0;
-    for (const [otherId, add] of [...removed.map(o => [o, false]), ...added.map(o => [o, true])]) {
-      if (!otherId || otherId === id) continue;
-      const other = this.get(otherId), list = Array.isArray(other?.values?.related) ? other.values.related : [];
-      if (!(other?.source?.managed || other?.source?.documentTask) || list.includes(id) === add || this.quarantine.has(other.source.path)) continue;
-      const nextList = add ? [...list, id] : list.filter(item => item !== id);
-      if (!canEdit(other, actor, { related: nextList })) continue;
-      if (this.accessDenied(this.accessVerdict("edit", other.source.path, { doc: this.accessDoc(this.documents.get(other.source.path)), actor }))) continue;
+  async dropSecondCopies(id, removed, actor) {
+    let written = false;
+    for (const otherId of removed) {
+      const other = this.get(otherId), list = other?.values.related;
+      if (!Array.isArray(list) || !list.includes(id) || this.quarantine.has(other.source.path)) continue;
+      const related = list.filter(o => o !== id);
+      if (!canEdit(other, actor, { related }) || this.accessDenied(this.accessVerdict("edit", other.source.path, { doc: this.accessDoc(this.documents.get(other.source.path)), actor }))) continue;
       try {
-        this.assertSourceEditor(other);
-        await this._updateTask(otherId, { related: nextList }, { expectedHeads: other.heads, skipSymmetricRelated: true, skipScan: true });
-        updated++;
-      } catch (e) { this.warn("workspace.symmetric-related-failed", { id, otherId, add, error: errMsg(e) }); }
+        await this._updateTask(otherId, { related }, { expectedHeads: other.heads, skipScan: true });
+        written = true;
+      } catch (e) { this.warn("workspace.second-relation-kept", { id, otherId, error: errMsg(e) }); }
     }
-    if (updated) await this.scan();
+    if (written) await this.scan();
   }
   updateTask(id, patch, options = {}) { return this.enqueue(() => this._updateTask(id, patch, options)); }
   async _updateTask(id, patch, options = {}) {
@@ -2057,10 +2059,8 @@ class WorkspaceService {
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
     if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.");
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
-    const prevStored = Array.isArray(rec.values.related) ? rec.values.related : [];
-    const prevUnion = Array.isArray(rec.relatedIds) ? rec.relatedIds : [];
-    const hasRelated = has(patch, "related"), nextRelated = hasRelated && Array.isArray(patch.related) ? patch.related : [];
-    const relatedNoop = hasRelated && !options.beforeWrite && Object.keys(patch).length === 1 && stable(prevStored) === stable(nextRelated);
+    const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
+    const relatedNoop = has(patch, "related") && !options.beforeWrite && Object.keys(patch).length === 1 && stable(stored) === stable(related);
     if (!relatedNoop) {
       if (rec.source.documentTask) {
         if (patch.note !== undefined && patch.note !== rec.source.path) fail("Document task source paths cannot be changed by a task patch.");
@@ -2091,9 +2091,7 @@ class WorkspaceService {
       }
       if (!options.skipScan) await this.scan();
     }
-    if (hasRelated && !options.skipSymmetricRelated) {
-      await this.syncSymmetricRelated(id, actor, nextRelated.filter(o => !prevStored.includes(o)), [...new Set([...prevStored, ...prevUnion])].filter(o => !nextRelated.includes(o)));
-    }
+    await this.dropSecondCopies(id, stored.filter(o => !related.includes(o)), actor);
     return this.get(id);
   }
   computeTasksApiToggle(rec, raw, tasks, status) {
@@ -2212,23 +2210,29 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
-  async promote(id, values, { notes } = {}) {
+  async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
-    const tracked = () => this.findRecord(i => i.source.managed && i.values.sourceId === id);
-    if (tracked()) return tracked();
+    const tracked = () => {
+      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      if (existing) onReuse?.(existing);
+      return existing;
+    };
+    let existing = tracked();
+    if (existing) return existing;
     if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
     if (!rec.source.stable) {
       try { rec = await this.pinTask(id, { expectedHeads: rec.heads }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
-      if (tracked()) return tracked();
+      existing = tracked();
+      if (existing) return existing;
     }
     return this.createTask(
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec },
+      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse },
     );
   }
 
@@ -2692,20 +2696,29 @@ class WorkspaceService {
     this.boardRevision = (this.boardRevision || 0) + 1;
     return true;
   }
-  async foldBoardFiles() {
+  async foldBoardFiles(onUnreadable) {
     const { parse: parseLayout, fold: foldLayout, fileOwner } = boardLayoutMod();
     const adapter = this.adapter, folder = this.boardFolder(), lists = [], cache = this.boardLists ||= new Map();
-    if (!this.boardListing) this.boardListing = await adapter.exists(folder) ? (await adapter.list(folder)).files : [];
-    const listed = new Set(this.boardListing);
-    for (const file of this.boardListing) {
+    const generation = this.boardGeneration;
+    const files = this.boardListing || (await adapter.exists(folder) ? (await adapter.list(folder)).files : []);
+    if (generation === this.boardGeneration) this.boardListing = files;
+    const listed = new Set(files);
+    for (const file of files) {
       const stat = this.fileAt?.(file)?.stat;
       const rel = file.startsWith(`${folder}/`) ? file.slice(folder.length + 1) : file.slice(file.lastIndexOf("/") + 1);
       if (!fileOwner(rel) || (stat?.size || 0) > 4194304) continue;
       const stamp = stampOf(stat, false), cached = cache.get(file);
       if (cached && (cached.written || (stamp && cached.stamp === stamp))) { lists.push(cached.list); continue; }
       assertPhysicalPath(adapter.getBasePath?.(), file);
-      try { const list = parseLayout(await adapter.read(file)); cache.set(file, { stamp, list }); lists.push(list); }
-      catch { cache.delete(file); }
+      try {
+        const list = parseLayout(await adapter.read(file));
+        if (generation === this.boardGeneration) cache.set(file, { stamp, list });
+        lists.push(list);
+      } catch (err) {
+        cache.delete(file);
+        this.boardListing = null;
+        onUnreadable?.(err);
+      }
     }
     for (const f of [...cache.keys()]) if (!listed.has(f)) cache.delete(f);
     return foldLayout(lists, { now: Date.now() });
@@ -2727,20 +2740,27 @@ class WorkspaceService {
       const device = accountStateMod().deviceIdOf(this.app) || fail("This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.");
       const adapter = this.adapter, folder = this.boardFolder(), p = `${folder}/${fileName(actor, device)}`;
       assertPhysicalPath(adapter.getBasePath?.(), p);
-      const before = await adapter.exists(p) ? await adapter.read(p) : "", peers = await this.foldBoardFiles(), preserved = this.quarantinedPersistedIds();
+      if (nodes.length) await this.ensureFolder(folder);
+      this.assertActor(actor);
+      const before = await adapter.exists(p) ? await adapter.read(p) : "";
+      const generation = this.boardGeneration, conflicts = [];
+      const guarded = nodes.some(n => n.base !== undefined);
+      if (guarded) this.boardListing = null;
+      const peers = await this.foldBoardFiles(guarded ? err => { throw err; } : undefined), preserved = this.quarantinedPersistedIds();
+      if (guarded && generation !== this.boardGeneration) fail("The whiteboard changed while Orbit was reading it.");
       const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource() && !this.journalHolds();
       const exists = id => !complete || this.records.has(id) || preserved.has(id) || this.archivedIds?.has(id) || Boolean(this.journal.get("task", id)) || Boolean(this.journal.heldRecord?.("task", id));
-      const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists, { peers }));
+      const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists, {
+        peers, now: Date.now(), onConflict: (id, current) => conflicts.push({ id, current }),
+      }));
       this.assertActor(actor);
       if (text !== before) {
-        await this.ensureFolder(folder);
-        this.assertActor(actor);
         await adapter.write(p, text);
         (this.boardLists ||= new Map()).set(p, { stamp: "", list: parseLayout(text), written: true });
         if (!this.boardListing?.includes(p)) this.boardListing = null;
       }
       await this.boardLayoutChanged();
-      return { path: p, changed: text !== before };
+      return { path: p, changed: text !== before, ...(conflicts.length ? { conflicts } : {}) };
     });
     this.boardQueue = run.catch(() => {});
     return run;
@@ -2748,6 +2768,7 @@ class WorkspaceService {
   async boardLayoutChanged() { if (!this.disposed && this.noteBoardFold(await this.foldBoardFiles())) this.app.workspace.trigger("orbit-board-layout:changed"); }
   boardFileChanged(p) {
     if (this.disposed || typeof p !== "string" || !within(p, place("boards"))) return;
+    this.boardGeneration = (this.boardGeneration || 0) + 1;
     this.boardListing = null;
     this.boardLists?.delete(p);
     this.armTimer("boardTimer", 300, () => { void this.boardLayoutChanged().catch(() => {}); });

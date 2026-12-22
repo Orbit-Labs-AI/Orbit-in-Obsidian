@@ -32,7 +32,7 @@ function humanMemberIds(memberIds, members) {
     .map(m => (typeof m === "string" ? m : m.login));
 }
 
-function decisionTodos(record, vote, actor, { team = null, memberIds = [], members = null, ballot = null } = {}) {
+function decisionTodos(record, vote, actor, { team = null, memberIds = [], members = null, ballot = null, heldBallots = null } = {}) {
   const todos = [], v = record?.values;
   if (!actor || !v || hasConflicts(record) || record.archived) return todos;
   if (v.status === "draft") {
@@ -40,6 +40,8 @@ function decisionTodos(record, vote, actor, { team = null, memberIds = [], membe
     return todos;
   }
   if (v.status !== "open" || !vote) return todos;
+  const incomplete = vote.result?.incomplete;
+  if (incomplete && (vote.phase !== "voting" || vote.counting || heldBallots?.(record.id, actor) !== 0)) return todos;
   const breaker = team?.tieBreaker || v.owner, due = vote.deadline || "", eligible = !v.eligible?.length || v.eligible.includes(actor);
   if (vote.phase === "ended") {
     if (vote.waiting === "owner" && vote.result?.other) {
@@ -52,9 +54,9 @@ function decisionTodos(record, vote, actor, { team = null, memberIds = [], membe
     }
     return todos;
   }
-  if (!vote.counting && vote.extensions && vote.unanswered && breaker === actor) todos.push({ category: "decision-unanswered", key: ["extended", due], variant: "extended", due });
+  if (!incomplete && !vote.counting && vote.extensions && vote.unanswered && breaker === actor) todos.push({ category: "decision-unanswered", key: ["extended", due], variant: "extended", due });
   const ballots = Array.isArray(vote.tally?.ballots) ? vote.tally.ballots : [];
-  if (v.owner === actor && !due && vote.phase === "voting") {
+  if (!incomplete && v.owner === actor && !due && vote.phase === "voting") {
     const voted = new Set(ballots.filter(i => !i.preEdit).map(i => i.actor));
     const everyone = v.eligible?.length ? v.eligible : humanMemberIds(memberIds, members);
     if (everyone.length && everyone.every(l => voted.has(l))) todos.push({ category: "decision-close", key: ["close", vote.tally?.editedAt || ""], variant: "close", due: "" });

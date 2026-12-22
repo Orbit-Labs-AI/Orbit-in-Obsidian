@@ -8,6 +8,7 @@ const relevance = require("../../orbit-collab-core/relevance");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
@@ -160,10 +161,10 @@ function sanitizeBoardMarkdown(root) {
   return root;
 }
 
-function renderMarkdown(app, parent, text, sourcePath, owner) {
+function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   const draw = async () => {
-    await MarkdownRenderer.render(app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
+    await MarkdownRenderer.render(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
     sanitizeBoardMarkdown(target);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
@@ -172,7 +173,7 @@ function renderMarkdown(app, parent, text, sourcePath, owner) {
   };
   draw().catch(error => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
-    app?.plugins?.plugins?.["orbit-board"]?.reportOnce?.("board.markdown-failed", error);
+    plugin.reportOnce?.("board.markdown-failed", error);
   });
   return target;
 }
@@ -213,6 +214,7 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
   let v = null;
   try { v = api.access.can(action, path, { ...(resolved !== undefined ? { actor: resolved } : {}), ...(to ? { to } : {}), ...(doc ? { doc } : {}) }); }
   catch { return { text: t("Access rules are still loading. Wait a moment and try again."), verdict: { ok: false, reason: "loading", enforced: true }, owners: [] }; }
+  if (v?.reason === "folder" && v.pendingBoardPage) return null;
   if (!v || v.ok || (v.enforced === false && !["loading", "protected", "manage", "unknown"].includes(v.reason))) return null;
   let text = "";
   if (typeof api.access.refusalText === "function") try { text = api.access.refusalText(v, action, path); } catch {}
@@ -229,7 +231,6 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
 }
 
 async function assertNoteAccess(app, api, path, opts = {}) {
-  if (typeof api?.access?.can !== "function" || !path) return null;
   let ref = noteAccessRefusal(app, api, path, opts);
   if (ref?.verdict?.reason === "loading" && typeof api.access.ready === "function") {
     try { await api.access.ready(); } catch {}
@@ -244,7 +245,8 @@ function memberTaskNotePath(app, snapshot, login) {
   if (!norm) return "";
   const known = snapshot?.tasks?.find(r => r.source?.personal && String(r.source.path || "").toLowerCase().endsWith(` (@${norm})/任务与待办.md`));
   if (known) return friendly(known.source.path);
-  const label = memberLabelMap(snapshot).get(login) || login, root = app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+  const label = memberLabelMap(snapshot).get(login) || login, identity = app?.plugins?.plugins?.["orbit-identity"];
+  const root = typeof identity?.api?.memberRoot === "function" ? identity.api.memberRoot() : identity?.settings?.memberRoot;
   return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
 }
 
@@ -261,23 +263,15 @@ function canWriteTask(record, actor, resolve = false, api = null, app = null) {
   return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
 }
 
-function hierarchy(records) {
-  const byId = new Map(records.map(r => [r.id, r])), children = new Map(), seen = new Set(), out = [];
-  for (const r of records) {
-    const p = r.values.parentId !== r.id && byId.has(r.values.parentId) ? r.values.parentId : "";
-    (children.get(p) || children.set(p, []).get(p)).push(r);
+function hierarchy(records, parents = parentsOf(records)) {
+  const children = new Map(), out = [];
+  for (const r of records) { const p = parents.get(r.id); (children.get(p) || children.set(p, []).get(p)).push(r); }
+  const stack = (children.get("") || []).map(r => [r, 0]).reverse();
+  while (stack.length) {
+    const [r, d] = stack.pop();
+    out.push({ record: r, depth: d });
+    stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
   }
-  const walk = roots => {
-    const stack = roots.map(r => [r, 0]).reverse();
-    while (stack.length) {
-      const [r, d] = stack.pop();
-      if (seen.has(r.id)) continue;
-      seen.add(r.id); out.push({ record: r, depth: d });
-      stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
-    }
-  };
-  walk(children.get("") || []);
-  for (const r of records) if (!seen.has(r.id)) walk([r]);
   return out;
 }
 
@@ -443,11 +437,15 @@ function compareTasks(sortBy, updatedAt, direction) {
 function between(before, after) {
   const lo = before ? rank(before) : null, hi = after ? rank(after) : null;
   const val = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : lo / 2 + hi / 2;
-  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+  if (!Number.isFinite(val) || (lo !== null && val <= lo) || (hi !== null && val >= hi)) throw new Error("There is no space between these positions. Refresh the list and try again.");
   return val;
 }
 const nextRank = tasks => between({ values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.max(m, rank(r)), 0) } }, null);
-const firstRank = tasks => between(null, { values: { rank: tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0) } });
+function firstRank(tasks, id = "") {
+  const lowest = tasks.reduce((m, r) => conflicted(r) ? m : Math.min(m, rank(r)), 0);
+  const offset = (parseInt(id.slice(0, 6), 16) || 0) / 0x40000;
+  return between(null, { values: { rank: lowest } }) - offset;
+}
 
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
@@ -468,6 +466,13 @@ function renderConflicts(parent, record, snapshot) {
       }
     });
   }
+}
+
+function canShowStatus(view) {
+  const el = view?.contentEl;
+  return Boolean(view?.statusLine?.isConnected && el?.isConnected
+    && require("../../orbit-core/runtime/visibility").leafVisible(view)
+    && (typeof el.isShown === "function" ? el.isShown() : el.offsetParent !== null));
 }
 
 function errorText(error) {
@@ -559,7 +564,7 @@ module.exports = {
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
   documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
-  renderConflicts, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
+  renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
   kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,

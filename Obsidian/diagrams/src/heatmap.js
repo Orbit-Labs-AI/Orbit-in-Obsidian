@@ -337,7 +337,6 @@ function drawHeatmap(model, svg, palette, width) {
 }
 
 function heatmapDefinition() {
-  const parsed = new Map();
   const db = {
     model: null, title: '', accTitle: '', accDescr: '',
     clear: () => Object.assign(db, { model: null, title: '', accTitle: '', accDescr: '' }),
@@ -355,15 +354,22 @@ function heatmapDefinition() {
         const model = parseHeatmap(text);
         for (const k of ['title', 'accTitle', 'accDescr']) if (db[k] && !model[k]) model[k] = db[k];
         db.model = model;
-        C.lruSet(parsed, text, model, 128);
+        const plugin = globalThis[C.LIVE];
+        if (!plugin) return;
+        const parsed = plugin.heatmapParses ||= [];
+        parsed.push({ text, model });
+        if (parsed.length > 128) parsed.shift();
       },
     },
     renderer: {
       draw: (text, id, _ver, diag) => {
         const plugin = globalThis[C.LIVE];
         if (!plugin) throw new Error('No Diagrams');
-        const hit = text && parsed.get(text);
-        if (text) parsed.delete(text);
+        const parsed = plugin.heatmapParses || [];
+        const title = plugin.heatmapTargets.get(id)?.title;
+        let index = parsed.findIndex(item => item.text === text && item.model.title === title);
+        if (index < 0) index = parsed.findIndex(item => item.text === text);
+        const hit = index < 0 ? null : parsed.splice(index, 1)[0].model;
         const model = hit || (text ? parseHeatmap(text) : null) || diag?.db?.model || db.model;
         if (model) plugin.drawHeatmap(model, id);
       },

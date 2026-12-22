@@ -12,7 +12,7 @@ class FeedRetries {
   last(key) { return this.open.get(key)?.tries === TRIES - 1; }
   postpone(key, error, item = null) {
     const tries = (this.open.get(key)?.tries || 0) + 1;
-    if (tries >= TRIES || hopeless(error)) { this.open.delete(key); return false; }
+    if (tries >= TRIES || hopeless(error)) return false;
     this.open.set(key, { item, tries, at: this.clock() + backoff(tries) });
     return true;
   }

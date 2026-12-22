@@ -15,6 +15,23 @@ function fields(plugin) {
 
 const settings = { memberRoot: "Team", author: "Old", switcher: "Work = flask", rules: ["/Work"], hiddenExtensions: ["json"] };
 
+test("peers can distinguish the inherited workspace from a note override and an active list from panes", async t => {
+  const { d } = await team(t, { settings: { layout: "lists" }, files: { "Work/a.md": "---\nworkspace: agent\n---\na" } });
+  const { api } = d.plugin, file = d.item("Work/a.md");
+  assert.equal(api.deviceId(), "aaaaaaaa");
+  d.plugin._loaded = false;
+  assert.equal(api.isLoaded(), false);
+  d.plugin._loaded = true;
+  assert.equal(api.isLoaded(), true);
+  d.plugin.splitActive = true;
+  assert.equal(api.isSplitActive(), true);
+  assert.equal(api.paneFolders(), null);
+  assert.equal(api.sectionOf(file.path), "agent");
+  assert.equal(api.inheritedWorkspace(file), "human");
+  d.plugin.settings.property = "section";
+  assert.equal(api.inheritedWorkspace(file), null);
+});
+
 test("the member root and history name use the last valid input, also when the settings close before the delay", async t => {
   const { d } = await team(t, { identity: null, settings });
   const [root, author] = fields(d.plugin);
@@ -159,6 +176,84 @@ test("startup defaults cannot overwrite unreadable settings, and a good read ena
   await d.on(d.plugin.onExternalSettingsChange());
   assert.equal(await d.on(d.plugin.updateSettings({ labels: false })), true);
   assert.equal(JSON.parse(d.text(DATA_FILE)).memberRoot, "Team");
+});
+
+test("a member whose settings file was damaged can change a setting again without repairing the file by hand", async t => {
+  const { d } = await team(t, { settings: { labels: true } });
+  d.disk.outside.write(DATA_FILE, '{"labels":tr');
+  await d.restart();
+  assert.ok(d.disk.paths().some(path => path.includes("data.unreadable-")));
+  assert.equal(await d.on(d.plugin.updateSettings({ labels: true })), true);
+  assert.equal(JSON.parse(d.text(DATA_FILE)).labels, true);
+});
+
+test("a maintainer leaves a missing file for Sync rather than sending startup defaults to the team", async t => {
+  const damaged = '{"switcher":';
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }), sync: syncWith(), files: { [DATA_FILE]: damaged },
+  });
+  assert.equal(await d.on(d.plugin.updateSettings({ author: "Mine" })), false);
+  assert.equal(d.text(DATA_FILE), null);
+  assert.match(d.notices().join(" "), /team settings/i);
+  const copy = d.disk.paths().find(path => path.includes("data.unreadable-"));
+  assert.equal(d.text(copy), damaged);
+  await d.on(d.plugin.onExternalSettingsChange());
+  assert.equal(await d.on(d.plugin.updateSettings({ labels: true })), false);
+  assert.equal(await d.on(d.plugin.persistSettings()), false);
+  assert.equal(d.text(DATA_FILE), null);
+  await d.restart();
+  assert.equal(await d.on(d.plugin.updateSettings({ author: "Mine" })), false);
+  assert.equal(d.text(DATA_FILE), null);
+  d.disk.outside.write(DATA_FILE, JSON.stringify(settings));
+  await d.on(d.plugin.onExternalSettingsChange());
+  assert.equal(await d.on(d.plugin.updateSettings({ author: "Mine" })), true);
+  const saved = JSON.parse(d.text(DATA_FILE));
+  assert.deepEqual([saved.author, saved.switcher, saved.rules], ["Mine", settings.switcher, settings.rules]);
+});
+
+test("an unknown role never lets an explicit settings change send defaults to the team", async t => {
+  const { d } = await team(t, {
+    identity: identityWith(), sync: syncWith(), files: { [DATA_FILE]: '{"damaged":' },
+  });
+  assert.equal(await d.on(d.plugin.updateSettings({ labels: true })), false);
+  assert.equal(d.text(DATA_FILE), '{"damaged":');
+});
+
+test("a settings file repaired before the first edit wins over the defaults still on screen", async t => {
+  const { d } = await team(t, { files: { [DATA_FILE]: '{"broken":' } });
+  d.disk.outside.write(DATA_FILE, JSON.stringify(settings));
+  assert.equal(await d.on(d.plugin.updateSettings({ labels: true })), false);
+  assert.equal(d.plugin.settings.memberRoot, "Team");
+  assert.equal(d.text(DATA_FILE), JSON.stringify(settings));
+});
+
+test("an explicit edit that cannot be saved does not enable automatic saves of defaults", async t => {
+  const { d } = await team(t, { files: { [DATA_FILE]: '{"broken":' } });
+  d.faults.fail("writeFile", { path: DATA_FILE, code: "ENOSPC" });
+  assert.equal(await d.on(d.plugin.updateSettings({ labels: true })), false);
+  d.faults.assertUsed();
+  assert.equal(await d.on(d.plugin.persistSettings()), false);
+  assert.equal(d.text(DATA_FILE), '{"broken":');
+});
+
+test("an explicit change to the device rule list can also replace a damaged settings file", async t => {
+  const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { [DATA_FILE]: '{"broken":' } });
+  assert.equal(await d.on(d.plugin.saveRulesEdit("device", "/Other", d.plugin.settings.rules)), true);
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).rules, ["/Other"]);
+});
+
+test("a repaired settings file that arrives as the damaged one is set aside is put back", async t => {
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }), sync: syncWith(), files: { [DATA_FILE]: '{"damaged":' },
+  });
+  const hold = d.faults.hold("rename", { path: DATA_FILE });
+  const saving = d.plugin.updateSettings({ labels: true });
+  await d.on(hold.reached);
+  d.disk.outside.write(DATA_FILE, JSON.stringify(settings));
+  hold.release();
+  assert.equal(await d.on(saving), false);
+  assert.equal(d.text(DATA_FILE), JSON.stringify(settings));
+  assert.equal(d.plugin.settings.switcher, settings.switcher);
 });
 
 test("a settings write swallowed by the host reports failure and keeps the old value", async t => {

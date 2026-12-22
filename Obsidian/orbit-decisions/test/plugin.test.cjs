@@ -3,6 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { createSandbox } = require("../../orbit-testkit/loader.cjs");
 
 const { createMockObsidian, createMockDocument, loadDecisionModule, createEditor } = require("./helpers/mock-env.cjs");
 
@@ -93,6 +94,22 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
     editor.replaceRange("New text\n", { line: 0, ch: 0 });
     suggest.selectSuggestion({ id: "vote" });
     assert.equal(editor.getValue(), "New text\n/vote");
+    plugin.onunload();
+  });
+
+  it("a slash suggestion on a protected page is refused with the typed command still in the note", () => {
+    const { app, plugin, obsidian } = createWorld({ access: { can: () => ({ ok: false, reason: "protected", enforced: true }) } });
+    let suggest;
+    plugin.registerEditorSuggest = value => { suggest = value; };
+    plugin.onload();
+    const file = new obsidian.TFile("Guides/Test.md"), editor = createEditor("/vote");
+    app.workspace.getActiveViewOfType = () => ({ editor, file });
+    app.workspace.getLeavesOfType = () => [{ view: { editor, file } }];
+    editor.setCursor({ line: 0, ch: 5 });
+    suggest.context = { file, editor, ...suggest.onTrigger(editor.getCursor(), editor, file) };
+    for (const id of ["vote", "decision"]) suggest.selectSuggestion({ id });
+    assert.equal(editor.getValue(), "/vote");
+    assert.equal(plugin.modals.size, 0);
     plugin.onunload();
   });
 
@@ -213,24 +230,24 @@ describe("background loads and messages of the plugin", () => {
     assert.deepEqual(triggered, ["orbit-collab:changed"]);
   });
 
+  function chineseMessages() {
+    const { source } = createSandbox(createMockObsidian());
+    source("orbit-decisions/src/plugin.js");
+    const i18n = source("orbit-core/runtime/i18n.js");
+    i18n.configureI18n({ language: "zh-CN" });
+    return { i18n, errors: source("orbit-decisions/src/providers.js") };
+  }
+
   it("an error message without a translation shows the generic catalog text in Chinese, and the message itself in English", () => {
-    const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
-    const errors = loadDecisionModule("providers.js", createMockObsidian());
-    try {
-      i18n.configureI18n(() => "zh-CN");
-      assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
-      assert.equal(errors.errorMessage(new Error("Unknown ballot option.")), "未知的投票选项。");
-      assert.equal(errors.errorMessage(new Error(`Record ${ID} is gone.`)).includes(ID), false, "record IDs never reach the screen");
-      i18n.configureI18n(() => "en");
-      assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), "Some low-level refusal.");
-    } finally {
-      i18n.configureI18n(() => "en");
-    }
+    const { i18n, errors } = chineseMessages();
+    assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
+    assert.equal(errors.errorMessage(new Error("Unknown ballot option.")), "未知的投票选项。");
+    assert.equal(errors.errorMessage(new Error(`Record ${ID} is gone.`)).includes(ID), false, "record IDs never reach the screen");
+    i18n.configureI18n({ language: "en" });
+    assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), "Some low-level refusal.");
   });
   it("every refusal that the record rules give a decision or ballot write reads in Chinese", () => {
-    const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
-    createWorld();
-    const errors = loadDecisionModule("providers.js", createMockObsidian());
+    const { i18n, errors } = chineseMessages();
     const refusals = new Set();
     const refusalOf = run => { try { run(); } catch (error) { refusals.add(error.message); } };
     const OTHER_ID = "22222222-2222-4222-8222-222222222222";
@@ -254,19 +271,13 @@ describe("background loads and messages of the plugin", () => {
     refusalOf(() => coreConstants.project("ballot", `${ID}--bob`, [event("b1", "bob", ballot), event("b2", "bob", { decisionId: OTHER_ID }, ["b1"])]));
     refusalOf(() => coreConstants.project("ballot", `${ID}--carol`, [event("b1", "bob", ballot)]));
     assert.ok(refusals.size >= 30, `expected the field, owner and identity refusals, got ${refusals.size}`);
-    try {
-      i18n.configureI18n(() => "zh-CN");
-      const generic = i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.");
-      const untranslated = [...refusals].filter(message => errors.errorMessage(new Error(message)) === generic || i18n.t(message) === message);
-      assert.deepEqual(untranslated, []);
-    } finally {
-      i18n.configureI18n(() => "en");
-    }
+    const generic = i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.");
+    const untranslated = [...refusals].filter(message => errors.errorMessage(new Error(message)) === generic || i18n.t(message) === message);
+    assert.deepEqual(untranslated, []);
   });
   it("every refusal that the journal gives a decision write reads in Chinese", async () => {
-    const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
+    const { i18n } = chineseMessages();
     const { dialogHost, decisionValues, DECISION_ID } = require("./helpers/dialogs-host.cjs");
-    createWorld();
     const host = await dialogHost();
     await host.decision();
     const refusals = new Set();
@@ -286,12 +297,7 @@ describe("background loads and messages of the plugin", () => {
       "This record changed during your action. Refresh and review before saving; your draft is not discarded.",
       "You can edit only your own record.",
     ]);
-    try {
-      i18n.configureI18n(() => "zh-CN");
-      assert.deepEqual([...refusals].filter(message => i18n.t(message) === message), []);
-    } finally {
-      i18n.configureI18n(() => "en");
-    }
+    assert.deepEqual([...refusals].filter(message => i18n.t(message) === message), []);
   });
 });
 
@@ -328,6 +334,16 @@ describe("where a vote's block may go (blocks.js)", () => {
     assert.throws(() => blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }), /still loading/);
     const protectedPage = { can: () => ({ ok: false, reason: "protected", enforced: true }) };
     assert.throws(() => blocks.commandSource(appFor(file, editor, protectedPage), editor, { file, editor }), e => e.code === "access");
+  });
+
+  it("a page whose own permission leaves the member out still takes the member's vote, but not a vote in place of its list", () => {
+    const file = new obsidian.TFile("Team/Own.md"), ownerOnly = { can: () => ({ ok: false, enforced: true, reason: "document", owners: ["carol"] }) };
+    const editor = createEditor("Intro\n");
+    editor.setCursor({ line: 1, ch: 0 });
+    blocks.insertBlock(blocks.commandSource(appFor(file, editor, ownerOnly), editor, { file, editor }), ID);
+    assert.equal(judgedBySync("Intro\n", editor.getValue()).exempt, true, editor.getValue());
+    const list = createEditor(LIST_NOTE);
+    assert.throws(() => blocks.captureSource(appFor(file, list, ownerOnly), list, { file, editor: list }, { range: listRange, replace: true }), error => error.code === "access");
   });
 
   it("turning a list into a vote takes the list out of the note, so a note whose folder rules refuse the member refuses it and names the people in charge", () => {
@@ -438,4 +454,27 @@ describe("the vote's limits (blocks.js)", () => {
       assert.equal(!lists.checkVote("Q", list.map(item => item.label)), journalAccepts({ options: list }), `a label of ${length} characters`);
     }
   });
+});
+
+it("Decision discussion replies and retries survive an update on the same device for the same account only", () => {
+  const { app, api, plugin } = createWorld(), store = new Map(), topic = "decision:" + ID;
+  app.loadLocalStorage = key => store.get(key) ?? null;
+  app.saveLocalStorage = (key, value) => store.set(key, value);
+  plugin.onload();
+  const post = { token: "abc", text: "Offline", state: "pending" };
+  plugin.commentDrafts.set(topic, { text: "Typed", pendingPosts: [post] });
+  assert.equal(plugin.hasUnsavedWork(), true);
+  post.state = "failed";
+  assert.equal(plugin.hasUnsavedWork(), false);
+  plugin.onunload();
+  const next = new plugin.constructor(app);
+  next.onload();
+  api.getActor = () => "bob";
+  assert.ok(!next.commentDrafts.has(topic));
+  api.getActor = () => "alice";
+  const restored = next.commentDrafts.get(topic);
+  assert.equal(restored?.text, "Typed");
+  assert.equal(restored.pendingPosts[0].text, "Offline");
+  assert.ok([...store.keys()].every(k => !k.startsWith("orbit-comments-")));
+  next.onunload();
 });

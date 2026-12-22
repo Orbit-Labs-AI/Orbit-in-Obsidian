@@ -13,6 +13,23 @@ const countBuilds = view => {
   return counts;
 };
 
+test("the inbox replaces its window-bound lists only once when its tab moves", async () => {
+  const env = await viewsEnv();
+  try {
+    const view = openView(env, env.ReminderView, inboxPlugin(env, { inbox: [activityRow(1)] }));
+    let watches = 0, rebuilds = 0, move;
+    view.leaf.view = view;
+    view.leaf.rebuildView = () => { rebuilds++; };
+    view.containerEl.onWindowMigrated = fn => { move = fn; watches++; return () => { watches--; }; };
+    await view.onOpen();
+    await env.settle();
+    move?.();
+    move?.();
+    await view.onClose();
+    assert.deepEqual([rebuilds, watches], [1, 0]);
+  } finally { env.done(); }
+});
+
 test("the inbox's onOpen returns while Identity's reminders are still pending, with its header and a skeleton on screen", async () => {
   const env = await viewsEnv();
   try {
@@ -159,6 +176,36 @@ test("a pane whose last row is archived folds only after that row has left, so t
     await env.advance(1000);
     assert.equal(pane("mentions").classList.contains("is-folded"), true, "and folds once the row has left");
     assert.equal(pane("edits").classList.contains("is-folded"), false);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a vote that becomes incomplete hides the count but still lets other members vote", async () => {
+  const env = await viewsEnv();
+  try {
+    const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
+      values: { status: "open", title: "Launch", mode: "single", owner: "alice", eligible: ["bob"], quorum: 1, closesAt: "",
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] } };
+    const api = identityApi({ records: { decision: [decision] } });
+    let revision = 1;
+    api.journalRevision = () => revision;
+    api.held = () => ({ records: revision === 1 ? [] : [{ kind: "ballot", id: revision === 2 ? "d1--bob" : "d1--alice" }] });
+    const plugin = inboxPlugin(env, { api });
+    plugin.decisionsApi = () => ({ vote: () => {} });
+    const view = openView(env, env.ReminderView, plugin);
+    const row = { id: hex(72), targetId: "d1", kind: "decision", category: "vote", title: "Launch", reason: "Your vote is requested" };
+    const card = () => view.todoRow(row, { api, actor: "bob", roster: [], todo: [row] }).node;
+    assert.ok(card().querySelector('[data-action="vote:yes"]'));
+    revision++;
+    const held = card();
+    assert.match(held.textContent, /选票|cannot be read/);
+    assert.doesNotMatch(held.textContent, /0\/1/);
+    assert.ok(!held.querySelector('[data-action="vote:yes"]'));
+    revision++;
+    const other = card();
+    assert.match(other.textContent, /选票|cannot be read/);
+    assert.doesNotMatch(other.textContent, /0\/1/);
+    assert.ok(other.querySelector('[data-action="vote:yes"]'));
     await view.onClose();
   } finally { env.done(); }
 });

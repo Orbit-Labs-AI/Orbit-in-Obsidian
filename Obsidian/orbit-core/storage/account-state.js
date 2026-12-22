@@ -1,8 +1,11 @@
 "use strict";
 
-const { assertPhysicalPath, within, statMtimeMs } = require("./vault-paths");
+const { assertPhysicalPath, within, statMtimeMs, atomicWriteFile } = require("./vault-paths");
 
 const SCHEMA = 1;
+const READ_FAILED = "Orbit could not read the saved state on this device, so the original file is unchanged.";
+const FILE_CHANGED = "The saved state on this device changed during the save, so Orbit kept the file and will try again.";
+const unreadable = cause => Object.assign(new Error(READ_FAILED, { cause }), { code: cause?.code });
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
@@ -60,6 +63,8 @@ function changedKeys(before, after) {
   return keys;
 }
 const clampAt = (rawAt, nowMs) => Math.max(1, Math.min(Number.isFinite(rawAt) ? Math.trunc(rawAt) : Math.trunc(nowMs), Math.trunc(nowMs) + FUTURE));
+const knownStat = stat => Number.isFinite(stat?.size) && Number.isFinite(statMtimeMs(stat)) ? stat : null;
+const present = (adapter, path, stat) => stat?.size > 0 || adapter.exists(path);
 function sameStat(a, b) {
   if (!a || !b || a.size !== b.size) return false;
   const ma = statMtimeMs(a), mb = statMtimeMs(b);
@@ -94,10 +99,13 @@ class ReplicatedState {
       prefixes: Object.entries(isObj(days.prefixes) ? days.prefixes : {}).filter(([p, v]) => p && Number(v) > 0)
         .map(([p, v]) => [p, Math.max(1, Number(v)) * DAY]).sort((a, b) => b[0].length - a[0].length),
       forever: foreverList, keep: [...(Array.isArray(keep) ? keep.filter(p => typeof p === "string" && p) : []), ...foreverList],
-      lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, ownText: null, ownStat: null,
+      lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, nextFold: Infinity, ownText: null, ownStat: null,
       own: new Map(), others: new Map(), merged: new Map(), generations: new Map(), loading: null, timer: null, readTimer: null,
       queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: Promise.resolve(), dirty: false, disposed: false, refs: [],
     });
+    const other = [...LIVE].find(s => s.app === app && s.login === this.login && s.fileName === this.fileName);
+    this.file = other?.file || { tail: Promise.resolve() };
+    this.ownPath = "";
     LIVE.add(this);
   }
   get folder() { return this.folderResolver(); }
@@ -123,6 +131,7 @@ class ReplicatedState {
     for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
     const before = new Map(this.merged);
     this.others.clear();
+    this.removed(this.path);
     this.loading = null;
     await this.load();
     if (this.disposed) return;
@@ -134,18 +143,26 @@ class ReplicatedState {
   async load() {
     if (this.disposed) return this;
     if (!this.loading) {
-      this.loading = (async () => {
+      const loading = (async () => {
         this.watch();
         const adapter = this.app?.vault?.adapter, folder = this.folder;
-        if (!adapter || !(await adapter.exists(folder))) { this.fold(); return this; }
-        const files = ((await adapter.list(folder)).files || []).filter(f => this.nameOf(f));
+        if (!adapter) { this.fold(); return this; }
+        const path = this.path;
+        await this.read(path, { report: false });
+        if (this.disposed || !await adapter.exists(folder)) { this.fold(); return this; }
+        const files = ((await adapter.list(folder)).files || []).filter(f => f !== path && this.nameOf(f));
         for (let i = 0; i < files.length; i += READ_BATCH) {
           await Promise.all(files.slice(i, i + READ_BATCH).map(f => this.read(f, { report: false })));
           if (this.disposed) return this;
         }
         this.fold();
         return this;
-      })().catch(error => { this.loading = null; throw error; });
+      })().catch(error => {
+        const failed = unreadable(error);
+        if (this.loading === loading) { this.loading = null; this.fail(failed); }
+        throw failed;
+      });
+      this.loading = loading;
     }
     return this.loading;
   }
@@ -171,52 +188,90 @@ class ReplicatedState {
     }, STATE_READ_COALESCE_MS);
     this.readTimer?.unref?.();
   }
+  withFile(work) {
+    const result = this.file.tail.then(work);
+    this.file.tail = result.catch(() => {});
+    return result;
+  }
   async read(p, { report = true } = {}) {
+    const name = this.nameOf(p);
+    if (!name || this.disposed || !this.app?.vault?.adapter) return;
+    const load = () => this.readFile(p, name, report);
+    if (name !== this.fileName) return load().catch(() => {});
+    try {
+      await this.withFile(load);
+      if (!this.retrying && this.lastError?.message === READ_FAILED) this.lastError = null;
+    } catch (error) { if (!report) throw error; this.fail(unreadable(error)); }
+  }
+  async readFile(p, name, report) {
     if (this.disposed) return;
-    const name = this.nameOf(p), adapter = this.app?.vault?.adapter;
-    if (!name || !adapter) return;
+    const adapter = this.app.vault.adapter, isOwn = name === this.fileName;
     const gen = (this.generations.get(name) || 0) + 1;
     this.generations.set(name, gen);
-    const stale = () => this.disposed || this.generations.get(name) !== gen, isOwn = name === this.fileName;
+    const stale = () => {
+      if (this.disposed) return true;
+      const changed = this.generations.get(name) !== gen;
+      if (isOwn && (changed || this.path !== p)) throw new Error(FILE_CHANGED);
+      return changed;
+    };
+    const missing = () => { if (!stale()) this.removed(p); };
+    assertPhysicalPath(adapter.getBasePath?.(), p);
+    let stat, text;
     try {
-      assertPhysicalPath(adapter.getBasePath?.(), p);
-      if (!(await adapter.exists(p))) { if (!stale()) { if (isOwn) this.readOnly = false; this.removed(p); } return; }
-      const stat = typeof adapter.stat === "function" ? await adapter.stat(p) : null;
-      if (stale() || (isOwn && sameStat(stat, this.ownStat))) return;
+      stat = await adapter.stat?.(p);
+      if (stale() || (isOwn && this.ownPath === p && sameStat(stat, this.ownStat))) return;
+      if (!(isOwn ? await present(adapter, p, stat) : await adapter.exists(p))) return missing();
+      if (stale()) return;
       if (stat && stat.size > MAX_BYTES) { if (isOwn) this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only."); return; }
-      const text = await adapter.read(p);
-      if (stale() || (isOwn && text === this.ownText)) return;
-      if (utf8Bytes(text) > MAX_BYTES) { if (isOwn) this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only."); return; }
-      const parsed = validateStateFile(JSON.parse(text), name, { requireLogin: Boolean(this.login) });
-      if (this.login && parsed.login !== this.login) return;
-      const entries = new Map(), nowMs = this.clock(), marks = [];
-      for (const [k, [value, at]] of Object.entries(parsed.entries)) {
-        if (isOwn && at > nowMs + FUTURE) continue;
-        if (/^@orbit:clock:\d+$/.test(k) && Array.isArray(value) && value.length === 3 && typeof value[0] === "string" && typeof value[1] === "string" && DEVICE.test(value[1]) && Number.isSafeInteger(value[2])) {
-          marks.push([value, at]);
-          continue;
+      text = await adapter.read(p);
+    } catch (error) {
+      if (error?.code === "ENOENT") return missing();
+      if (isOwn) this.ownStat = null;
+      throw error;
+    }
+    if (stale()) return;
+    if (typeof text !== "string") throw new Error(READ_FAILED);
+    if (utf8Bytes(text) > MAX_BYTES) { if (isOwn) this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only."); return; }
+    if (isOwn) {
+      this.readOnly = false;
+      this.ownPath = p;
+      this.ownStat = knownStat(stat);
+      if (text === this.ownText) return;
+      this.ownText = text;
+    }
+    let parsed;
+    try { parsed = validateStateFile(JSON.parse(text), name, { requireLogin: Boolean(this.login) }); }
+    catch { return; }
+    if (this.login && parsed.login !== this.login) return;
+    const entries = new Map(), nowMs = this.clock(), marks = [];
+    for (const [k, [value, at]] of Object.entries(parsed.entries)) {
+      if (/^@orbit:clock:\d+$/.test(k) && Array.isArray(value) && value.length === 3 && typeof value[0] === "string" && typeof value[1] === "string" && DEVICE.test(value[1]) && Number.isSafeInteger(value[2])) {
+        marks.push([value, at]);
+        continue;
+      }
+      const item = { value, at };
+      if (this.keepEntry(k, item, nowMs)) entries.set(k, item);
+    }
+    for (const [[key, device, stamp], at] of marks) {
+      const item = entries.get(key);
+      if (item?.at === at && stamp >= at) (item.skew ||= {})[device] = stamp;
+    }
+    if (isOwn) {
+      const fromOwn = [];
+      for (const [k, e] of entries) {
+        const cur = this.own.get(k);
+        if (!cur || e.skew?.[this.device] === cur.at || (e.at > cur.at && cur.skew?.[this.device] !== e.at)) {
+          this.own.set(k, e);
+          fromOwn.push(k);
         }
-        const item = { value, at };
-        if (this.keepEntry(k, item, nowMs)) entries.set(k, item);
       }
-      for (const [[key, device, stamp], at] of marks) {
-        const item = entries.get(key);
-        if (item?.at === at && stamp >= at) (item.skew ||= {})[device] = stamp;
-      }
-      if (isOwn) {
-        this.ownText = text;
-        this.ownStat = stat || null;
-        this.readOnly = false;
-        const fromOwn = [];
-        for (const [k, e] of entries) { const cur = this.own.get(k); if (!cur || e.at > cur.at) { this.own.set(k, e); fromOwn.push(k); } }
-        if (fromOwn.length) { const ch = this.applyFold(fromOwn); if (report && ch.size) this.onChange(ch); }
-        return;
-      }
-      const prev = this.others.get(name);
-      this.others.set(name, entries);
-      const ch = this.applyFold(changedKeys(prev, entries));
-      if (report && ch.size) this.onChange(ch);
-    } catch (error) { if (isOwn && report) this.fail(error); }
+      if (fromOwn.length) { const ch = this.applyFold(fromOwn); if (report && ch.size) this.onChange(ch); }
+      return;
+    }
+    const prev = this.others.get(name);
+    this.others.set(name, entries);
+    const ch = this.applyFold(changedKeys(prev, entries));
+    if (report && ch.size) this.onChange(ch);
   }
   removed(p) {
     const name = this.nameOf(p);
@@ -232,15 +287,23 @@ class ReplicatedState {
   fold(time = this.clock()) {
     this.merged.clear();
     this.foldedAt = time;
+    this.nextFold = time + DAY;
     const keys = new Set(this.own.keys());
     for (const m of this.others.values()) for (const k of m.keys()) keys.add(k);
     this.applyFold(keys, time);
   }
   applyFold(keys, time = this.clock()) {
+    this.foldedAt = Math.max(this.foldedAt, time);
     const changed = new Set();
     for (const k of keys) {
       const own = this.own.get(k);
-      const live = e => e && e.at <= time + FUTURE && this.keepEntry(k, e, time);
+      const live = e => {
+        if (e?.at > time + FUTURE) {
+          this.nextFold = Math.min(this.nextFold, e.at - FUTURE);
+          return false;
+        }
+        return this.keepEntry(k, e, time);
+      };
       let masked = null;
       const mask = e => {
         if (e?.skew && live(e)) for (const [device, stamp] of Object.entries(e.skew)) (masked ||= new Set()).add(`${device}:${stamp}`);
@@ -263,11 +326,8 @@ class ReplicatedState {
     }
     return changed;
   }
-  trimMerged() {
-    const time = this.clock();
-    if (time - this.foldedAt < DAY) return;
-    this.foldedAt = time;
-    for (const [k, e] of this.merged) if (!this.keepEntry(k, e, time)) this.merged.delete(k);
+  trimMerged(time = this.clock()) {
+    if (time < this.foldedAt || time >= this.nextFold) this.fold(time);
   }
   _live(k) { this.trimMerged(); const e = this.merged.get(k); return e && this.keepEntry(k, e, this.clock()) && e.value !== null ? e : null; }
   get(k) { return this._live(k)?.value; }
@@ -292,23 +352,28 @@ class ReplicatedState {
       if (typeof k !== "string" || !KEY.test(k)) throw new Error("Invalid state key.");
       if (!validValue(v)) throw new Error("Invalid state value.");
     }
+    this.trimMerged(nowMs);
     const keys = [];
     for (const [k, v] of items) {
-      if (explicit && this.merged.get(k)?.at > time) continue;
-      const current = this.merged.get(k), cur = this.own.get(k), curM = explicit ? null : current;
-      if (cur && cur.at >= time && (!curM || cur.at >= curM.at) && sameEntry(cur, { value: v, at: cur.at })) continue;
-      const next = { value: v, at: Math.min(Math.max(time, cur ? cur.at + 1 : 0, curM ? curM.at + 1 : 0), nowMs + FUTURE) };
-      if (this.refreshAfter && current && next.at - current.at < this.refreshAfter && sameEntry(current, { value: v, at: current.at })) continue;
-      if (cur?.skew) for (const [device, stamp] of Object.entries(cur.skew)) if (stamp >= next.at) (next.skew ||= {})[device] = stamp;
+      const current = this.merged.get(k), cur = this.own.get(k);
+      if (explicit && (current?.at > time || cur?.at > nowMs + FUTURE)) continue;
+      const prior = cur?.at <= nowMs + FUTURE ? cur.at : 0;
+      const next = { value: v, at: Math.min(Math.max(time, prior + 1, !explicit && current ? current.at + 1 : 0), nowMs + FUTURE) };
+      if (cur?.skew) for (const [device, stamp] of Object.entries(cur.skew)) {
+        if (stamp > next.at || (stamp === next.at && device !== this.device)) (next.skew ||= {})[device] = stamp;
+      }
+      if (cur?.at > next.at) (next.skew ||= {})[this.device] = cur.at;
       if (!explicit) for (const [name, entries] of this.others) {
         const peer = entries.get(k);
         if (peer?.at >= next.at) (next.skew ||= {})[FILE.exec(name)[2]] = peer.at;
       }
+      const unchanged = current && (current.at >= time || next.at - current.at < (this.refreshAfter || 0)) && sameEntry(current, { value: v, at: current.at });
+      if (unchanged && (!next.skew || Object.entries(next.skew).every(([device, stamp]) => cur?.skew?.[device] === stamp))) continue;
       this.own.set(k, next);
       keys.push(k);
     }
     if (!keys.length) return this;
-    this.applyFold(keys);
+    this.applyFold(keys, nowMs);
     this.dirty = true;
     this.failures = 0;
     this.retrying = false;
@@ -333,7 +398,7 @@ class ReplicatedState {
     if (!this.dirty) return this.writing;
     this.dirty = false;
     let failed, hasError = false;
-    const queued = this.writing.then(() => this.write()).catch(error => {
+    const queued = this.withFile(() => this.write()).catch(error => {
       failed = error;
       hasError = true;
       this.fail(error);
@@ -403,32 +468,35 @@ class ReplicatedState {
     return text;
   }
   async write() {
-    if (this.readOnly) throw new Error("State file is read-only because the persisted file exceeds 1 MiB.");
     const adapter = this.app?.vault?.adapter, p = this.path;
     if (!adapter) return;
-    const base = adapter.getBasePath?.();
-    assertPhysicalPath(base, p);
-    await this.ensureFolder(adapter, p);
+    try { await this.readFile(p, this.fileName, false); }
+    catch (error) { throw unreadable(error); }
+    if (this.readOnly) throw new Error("State file is read-only because the persisted file exceeds 1 MiB.");
     const text = this.pruneOwn();
-    if (text === this.ownText && await this.ownFileUnchanged(adapter, p)) return;
+    if (text === this.ownText) return;
+    const gen = this.generations.get(this.fileName);
+    const current = async () => {
+      const same = this.ownText === null ? !await present(adapter, p, await adapter.stat?.(p))
+        : this.ownStat ? sameStat(await adapter.stat(p), this.ownStat) : await adapter.read(p) === this.ownText;
+      return same && p === this.path && gen === this.generations.get(this.fileName);
+    };
+    try {
+      if (adapter.getBasePath?.()) {
+        if (await atomicWriteFile(adapter, p, text, { current }) === false) throw new Error(FILE_CHANGED);
+      } else {
+        await this.ensureFolder(adapter, p);
+        if (!await current()) throw new Error(FILE_CHANGED);
+        await adapter.write(p, text);
+      }
+    } catch (error) { this.ownStat = null; this.readyFolder = ""; throw error; }
+    this.ownPath = p;
     this.ownText = text;
-    this.ownStat = null;
-    let written = false;
-    if (base) {
-      try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...p.split("/"));
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-        await fs.promises.writeFile(tmp, text, "utf8");
-        try { await fs.promises.rename(tmp, target); written = true; }
-        finally { if (!written) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-      } catch { written = false; this.readyFolder = ""; }
-    }
-    if (!written) {
-      try { await adapter.write(p, text); }
-      catch (error) { this.ownText = null; this.readyFolder = ""; throw error; }
-    }
-    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
-    try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(p) || null : null; } catch { this.ownStat = null; }
+    for (const other of LIVE) if (other.file === this.file) other.ownStat = null;
+    try {
+      const stat = await adapter.stat?.(p);
+      if (stat?.size === utf8Bytes(text)) this.ownStat = knownStat(stat);
+    } catch {}
     if (!this.trimmed && !this.readOnly) this.lastError = null;
     this.failures = 0;
     this.retrying = false;
@@ -439,10 +507,6 @@ class ReplicatedState {
     const parts = folder.split("/");
     for (let i = 1; i <= parts.length; i++) { const cur = parts.slice(0, i).join("/"); if (!(await adapter.exists(cur))) await adapter.mkdir(cur); }
     this.readyFolder = folder;
-  }
-  async ownFileUnchanged(adapter, p) {
-    if (!this.ownStat || typeof adapter.stat !== "function") return false;
-    try { return sameStat(await adapter.stat(p), this.ownStat); } catch { return false; }
   }
   async dispose() {
     if (this.disposed) return;

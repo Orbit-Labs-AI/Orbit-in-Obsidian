@@ -22,14 +22,14 @@ const CHANGED = "Source or identity changed. Capture the passage again.";
 const RECAPTURE = "Identity or view changed. Recapture the passage; your text is kept.";
 const PASSAGE_CHANGED = "The passage changed while you were writing. Select it again; your text is kept.";
 const UNSAVED_NOTE = "Save the source before capturing a comment.";
-const NOT_KEPT = "What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.";
 const NOTE_SAVE_MS = 4000, NOTE_LOOK_MS = 250;
 const BUS_KINDS = Object.freeze(["store.records", "vault.content", "vault.metadata", "identity.actor", "settings", "git.head"]);
 const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const API_PASS = ["query", "capture", "add", "edit", "remove", "displayQuote", "resolve", "reattach", "react", "reactions", "threads", "thread", "threadsRevision"];
 const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
-const SHOW_RESOLVED = "orbit-comments-show-resolved";
+const DEVICE_PREFIX = "orbit-comments-";
+const SHOW_RESOLVED = `${DEVICE_PREFIX}show-resolved`;
 const showResolvedKey = (login, key = SHOW_RESOLVED) => (login ? `${key}:${login}` : key);
 
 function settingsFrom(data) {
@@ -48,9 +48,11 @@ function deviceSettings(app, data, login = "", key = SHOW_RESOLVED) {
   const stored = typeof own === "boolean" ? own : storedChoice(app, key);
   return { showResolved: typeof stored === "boolean" ? stored : settingsFrom(data).showResolved };
 }
+const settingsNotSaved = () => new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") }));
 function saveDeviceSettings(app, settings, login = "", key = SHOW_RESOLVED) {
-  const showResolved = Boolean(settings?.showResolved);
-  safe(() => app?.saveLocalStorage?.(showResolvedKey(login, key), showResolved));
+  const showResolved = Boolean(settings?.showResolved), target = showResolvedKey(login, key);
+  safe(() => app?.saveLocalStorage?.(target, Object(showResolved)));
+  if (storedChoice(app, target) !== showResolved) settingsNotSaved();
   return { showResolved };
 }
 
@@ -96,7 +98,7 @@ class CommentsCorePlugin extends Plugin {
       sectionMemo: new WeakMap(), revivedViews: new WeakMap(), thaws: new Map(), railWaiters: new Set(), pendingDirty: new Set(),
     });
     this.draftKeeper = draftKeeper(this.app, {
-      compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(NOT_KEPT), 10000); },
+      prefix: DEVICE_PREFIX, compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(draftsMod().NOT_KEPT), 10000); },
     });
     this.settingsAccount = this.account();
     this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null, this.settingsAccount, this.deviceKey()) };
@@ -134,13 +136,13 @@ class CommentsCorePlugin extends Plugin {
     this.registerEvent(ws.on("layout-change", () => this.endVisits()));
     this.registerEvent(ws.on("orbit-comments:open-thread", req => { if (req && typeof req === "object") void this.run(() => this.openThread(req)); }));
     if (typeof this.app.vault?.on === "function") this.registerEvent(this.app.vault.on("rename", (f, old) => this.renamed(f, old)));
-    this.registerMarkdownPostProcessor((el, ctx) => {
+    this.registerMarkdownPostProcessor(require("../runtime/post-processor").guardedPostProcessor(this.app, this.manifest.id, (el, ctx) => {
       if (el.closest?.(".orbit-discussion, .orbit-live-editor, .orbit-comment-render, .orbit-comment-panel, .orbit-comments-popover, .orbit-comments-margin, .orbit-board-rich")) return;
       const info = ctx.getSectionInfo(el);
       if (info && rangesMod().documentOf(this.provider()?.comments, ctx.sourcePath)) {
         ctx.addChild(new PassageBubble(el, this, ctx.sourcePath, { text: info.text, lineStart: info.lineStart, lineEnd: info.lineEnd }));
       }
-    });
+    }));
     const c = () => this.requireProvider().comments;
     const api = {
       version: 1,
@@ -160,14 +162,10 @@ class CommentsCorePlugin extends Plugin {
     const signal = this.startupAbort.signal, after = Array.isArray(this.adapter?.after) ? [...this.adapter.after] : [];
     void this.startup.schedule(() => this.startViews(), { priority: "visible", after, label: "orbit-comments:views", waitMs: 10000, signal }).catch(() => {});
     void this.startup.schedule(() => this.watchChanges(), { priority: "idle", label: "orbit-comments:changes", signal }).catch(() => {});
-    const [, data] = await Promise.all([
+    await Promise.all([
       Promise.resolve().then(() => this.followStore()).catch(() => null),
-      Promise.resolve().then(() => (typeof this.adapter?.loadSettings === "function" ? this.adapter.loadSettings() : this.loadData?.())).catch(() => undefined),
+      this.onExternalSettingsChange(),
     ]);
-    if (!this.active || data === undefined) return;
-    this.settingsAccount = this.account();
-    const next = { ...settingsFrom(data), ...deviceSettings(this.app, data, this.settingsAccount, this.deviceKey()) };
-    if (JSON.stringify(next) !== JSON.stringify(this.settings)) { this.settings = next; this.applySettings(); }
   }
 
   get popover() { return (this.popoverInstance ||= new (require("./popover").CommentPopover)(this)); }
@@ -234,8 +232,12 @@ class CommentsCorePlugin extends Plugin {
   fileAt(p) { return this.app.vault.getAbstractFileByPath?.(p) || null; }
   mdLeaves() { return this.app.workspace?.getLeavesOfType?.("markdown") || []; }
   activeView() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || null; }
-  loadRawSettings() { return typeof this.adapter?.loadSettings === "function" ? this.adapter.loadSettings() : this.loadData?.(); }
-  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : this.saveData?.(v); }
+  async loadRawSettings() {
+    if (typeof this.adapter?.loadSettings === "function") return this.adapter.loadSettings();
+    const { data, state } = await require("../runtime/plugin-data").readPluginData(this);
+    return state === "unreadable" ? undefined : data;
+  }
+  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : require("../runtime/plugin-data").savePluginData(this, v); }
   showsAny(paths) { return !Array.isArray(paths) || this.mdLeaves().some(l => paths.includes(l.view?.file?.path)); }
 
   startViews() {
@@ -837,28 +839,48 @@ class CommentsCorePlugin extends Plugin {
   syncBubbles() { if (this.active) for (const [v, e] of this.bubbles) this.syncBubble(v, e); }
 
   async updateSettings(patch) {
-    this.settingsAccount = this.account();
-    const merged = { ...this.settings, ...patch };
-    this.settings = { ...settingsFrom(merged), ...saveDeviceSettings(this.app, merged, this.settingsAccount, this.deviceKey()) };
-    this.applySettings();
-    if (Object.keys(patch).every(k => !Object.hasOwn(storedValues(this.settings), k))) return this.saving;
-    this.saving = (this.saving || Promise.resolve())
-      .then(() => (this.active ? this.saveRawSettings(storedValues(this.settings)) : undefined))
-      .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
+    if (!this.active) return;
+    if (Object.hasOwn(patch, "showResolved")) {
+      this.settingsAccount = this.account();
+      this.settings = { ...this.settings, ...saveDeviceSettings(this.app, patch, this.settingsAccount, this.deviceKey()) };
+      this.applySettings();
+    }
+    const shared = storedValues(patch);
+    if (!Object.keys(shared).length) return this.saving;
+    this.saving = (this.saving || Promise.resolve()).then(async () => {
+      if (!this.active) return;
+      if (!this.settingsReadable) await this.readSettings();
+      if (!this.active) return;
+      if (!this.settingsReadable) throw new Error("Comments settings were not saved.");
+      const values = storedValues(settingsFrom({ ...this.settings, ...shared }));
+      if (await this.saveRawSettings(values) === "changed") return this.readSettings();
+      if (!this.active) return;
+      this.settings = { ...this.settings, ...values };
+      this.applySettings();
+    }).catch(() => {
+      if (!this.active) return;
+      settingsNotSaved();
+      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+    });
     return this.saving;
   }
 
-  async onExternalSettingsChange() {
+  onExternalSettingsChange() {
     if (!this.active || (typeof this.loadData !== "function" && typeof this.adapter?.loadSettings !== "function")) return;
-    const acc = this.account();
-    let next;
-    try {
-      const data = await this.loadRawSettings();
-      next = { ...settingsFrom(data), ...deviceSettings(this.app, data, acc, this.deviceKey()) };
-    } catch { return; }
-    if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    this.saving = (this.saving || Promise.resolve()).then(() => this.readSettings());
+    return this.saving;
+  }
+
+  async readSettings() {
+    if (!this.active) return;
+    this.settingsReadable = false;
+    const data = await this.loadRawSettings().catch(() => undefined);
+    if (!this.active || data === undefined) return;
+    this.settingsReadable = true;
+    this.settingsAccount = this.account();
+    const next = { ...settingsFrom(data), ...deviceSettings(this.app, data, this.settingsAccount, this.deviceKey()) };
+    if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
-    this.settingsAccount = acc;
     this.applySettings();
     if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
   }
@@ -992,8 +1014,7 @@ class CommentsCorePlugin extends Plugin {
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
     for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
-    for (const d of this.drafts?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending")) return true;
-    return this.draftKeeper?.flush() === false;
+    return draftsMod().repliesBusy(this.drafts, this.draftKeeper);
   }
 
   onunload() {

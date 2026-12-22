@@ -50,8 +50,15 @@ function atItsPlace(text, at, { kind, quote, prefix, suffix }) {
   return !after && end === text.length && !text.includes(before) && (at === 0 || text[at - 1] === "\n");
 }
 
+function matchesPosition(text, pos) {
+  const { from, to, prefix, quote, suffix } = pos;
+  return Boolean(prefix || suffix) && from >= prefix.length && to - from === quote.length
+    && text.startsWith(prefix + quote + suffix, from - prefix.length) && atItsPlace(text, from, pos);
+}
+
 function locatePassage(raw, rec) {
   const text = normalized(raw);
+  if (matchesPosition(text, rec)) return { from: rec.from, to: rec.to };
   if (rec.quote.trim() && rec.quote.length <= 4000) {
     try {
       const anchor = {
@@ -308,9 +315,8 @@ class ConflictStore {
       for (const other of this.records.values()) {
         if (other === rec || other.path !== rec.path || !["text", "frontmatter"].includes(other.kind)) continue;
         const pos = this.positions.get(other) || other;
-        if (pos.from < to && pos.to > from) continue;
-        if (!pos.quote || pos.to - pos.from !== pos.quote.length || pos.from < pos.prefix.length
-          || !text.startsWith(pos.prefix + pos.quote + pos.suffix, pos.from - pos.prefix.length)) continue;
+        if ((pos.from < to && pos.to > from) || (pos.from === from && pos.to === to)) continue;
+        if (!matchesPosition(text, pos)) continue;
         const shift = pos.from >= to ? insert.length - (to - from) : 0;
         updates.push([other, { ...other, ...passageAt(next, pos.from + shift, pos.to + shift) }]);
       }
@@ -407,7 +413,13 @@ function fileWords(rec, { side, ours, theirs }) {
     return { meta, actions: [["keep", t("Keep the file"), ""], ["theirs", t("Delete the file"), "danger"]] };
   }
   if (rec.kind === "moved") return { meta: t("@{login} made this file's name a folder; your file was saved as a copy.", { login: theirs }), actions: [["keep", t("Got it"), ""]] };
-  if (rec.kind === "special") return { meta: t("The link or submodule changed on both sides; this version stays."), actions: [["keep", t("Got it"), ""]] };
+  if (rec.kind === "special") {
+    const renamed = rec.base && rec.ours === rec.path && rec.theirs && rec.theirs !== rec.ours;
+    const label = fileName(rec.ours) === fileName(rec.theirs) ? path => path.split("/").join(" › ") : fileName;
+    const meta = renamed ? t("The same file was renamed to “{ours}” and “{theirs}”. Compare both saved versions before choosing a name.", { ours: label(rec.ours), theirs: label(rec.theirs) })
+      : t("The link or submodule changed on both sides; this version stays.");
+    return { meta, actions: [["keep", t("Got it"), ""]] };
+  }
   return null;
 }
 
