@@ -10,7 +10,6 @@ const {
   DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
   has, plain, ensure, stable, freeze, stampAfter, validateFields, teamOf, causalOrder, causalAncestors, standingWriters, snapshotOf,
 } = require("./core-constants");
-const { decisionRecords } = require("./journal-listing");
 
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const heldVoteError = () => Object.assign(new Error(HELD_VOTE_TEXT), { code: "NOT_READY", detail: "held" });
@@ -456,7 +455,7 @@ function voteInputs(api) {
 }
 
 function voteOf(api, record, { now = Date.now(), patch = null, ballot = null } = {}) {
-  let ballots = decisionRecords(api, "ballot", record.id);
+  let ballots = require("./journal-listing").decisionRecords(api, "ballot", record.id);
   if (ballot) ballots = [...ballots.filter(b => b.id !== ballot.id), ballot];
   return decisionState(patch ? afterWrite(record, patch, ballots) : record, ballots, { ...voteInputs(api), now });
 }

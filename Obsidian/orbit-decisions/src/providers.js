@@ -3,7 +3,6 @@
 const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
-const { HELD_VOTE_TEXT, heldVoteError } = require("../../orbit-core/collab/decisions-tally");
 
 const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
@@ -31,7 +30,7 @@ const END_REASONS = {
   "below-quorum": "Quorum not reached",
   tie: "Tied: {name} decides",
   counting: "Counting votes",
-  held: HELD_VOTE_TEXT,
+  get held() { return require("../../orbit-core/collab/decisions-tally").HELD_VOTE_TEXT; },
 };
 
 const END_ERRORS = {
@@ -169,7 +168,7 @@ function agentError(error) {
 }
 
 function endRefusal(plan, api) {
-  if (plan.code === "held") return heldVoteError();
+  if (plan.code === "held") return require("../../orbit-core/collab/decisions-tally").heldVoteError();
   const key = plan.pageDeleted ? "page-deleted" : plan.other && (plan.code === "choose" || plan.code === "choice") ? `other-${plan.code}` : plan.code;
   return coded(
     plan.code, END_ERRORS[key] || "The vote cannot end now.",
