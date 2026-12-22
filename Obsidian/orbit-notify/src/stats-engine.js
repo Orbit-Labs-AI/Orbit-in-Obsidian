@@ -8,7 +8,7 @@ const { personColor } = require("../../orbit-core/collab/person-style");
 const { reviewPagePath } = require("../../orbit-collab-core/notifications");
 const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
 const { boardKindOf } = require("../../orbit-core/collab/properties");
-const { decisionState } = require("../../orbit-core/collab/decisions-tally");
+const { notificationVotes, voteInputs } = require("../../orbit-collab-core/notification-votes");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { safely } = require("./common");
 const { LOOKBACK_MS, skipPage, skipFile, frontMatterInfo, copiesOf, dayBuilder, recordFacts, mapGet } = require("./stats-records");
@@ -405,9 +405,7 @@ class StatsEngine {
     return (p, at) => { const list = changes.get(marks.place(p)); if (!(at >= from) || !list) return 0; let r = 1; for (const [t, v] of list) { if (t > at) break; r = v; } return r; };
   }
   decisionStates(api, now) {
-    const team = safely(() => api.team?.() || null, null), byDecision = new Map(), states = new Map();
-    for (const b of safely(() => api.list("ballot") || [], [])) mapGet(byDecision, b?.values?.decisionId || String(b?.id).split("--")[0], () => []).push(b);
-    return { byDecision, of: d => mapGet(states, d.id, () => safely(() => decisionState(d, byDecision.get(d.id) || [], { team, now }), undefined)) };
+    return notificationVotes(safely(() => api.list("ballot") || [], []), { ...voteInputs(api), now });
   }
   facts(api, members, now, roundOf, states) {
     if (typeof api?.list !== "function") throw new Error("Identity's records are unavailable.");
@@ -419,7 +417,7 @@ class StatsEngine {
       return !p || !(hiddenPath(p) || protectedPath(p) || archivedPath(p, this.host.app) || inStore(p));
     };
     const review = p => safely(() => { const page = /\.md$/i.test(p) ? p : `${p}.md`; return api.reviews?.get?.(page) || api.reviews?.get?.(resolveMove(api, page) || page) || null; }, null);
-    const ended = d => { const st = states?.of(d); return st?.phase === "ended" ? Date.parse(st.deadline || "") || 0 : 0; };
+    const ended = d => safely(() => states.ended(d), 0);
     return recordFacts({ comments, decisions, ballots, tasks }, { reviewPath: reviewPagePath, review, roundOf, ended, members, now, topic });
   }
   marks(api) {
@@ -441,7 +439,7 @@ class StatsEngine {
     const done = byStatus.done || 0, canceled = byStatus.canceled || 0;
     const overdue = tasks.filter(tk => tk.values?.status !== "done" && tk.values?.status !== "canceled" && /^\d{4}-\d\d-\d\d/.test(String(tk.values?.due || "")) && String(tk.values.due).slice(0, 10) < today).length;
     const waiting = safely(() => (api?.reviews?.list?.() || []).filter(i => i?.state === "pending" || i?.state === "revised").length, 0);
-    const open = list("decision").filter(d => clean(d) && d.values?.status === "open" && !reviewPagePath(d.values) && (states?.of(d) === undefined || states.of(d)?.phase === "voting")).length;
+    const open = list("decision").filter(d => clean(d) && d.values?.status === "open" && !reviewPagePath(d.values) && safely(() => states?.of(d)?.phase || "voting", "voting") === "voting").length;
     let release = null;
     try {
       for (const r of await this.host.releases()) {

@@ -872,7 +872,7 @@ describe("keyedList motion", () => {
     assert.deepEqual(of("item-4", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
   });
 
-  it("a glide lasts as many frames as its distance needs: at 60 Hz no frame moves a row more than 40 px up to 240 px, it ends within 280 ms, and a short glide keeps the fast token", () => {
+  it("a glide lasts as many frames as its distance needs: at 60 Hz no frame moves a row more than 40 px up to 400 px, it ends within 280 ms, and a short glide keeps the fast token", () => {
     const FRAME = 1000 / 60;
     const bezier = text => {
       const [x1, y1, x2, y2] = /cubic-bezier\(([^)]+)\)/.exec(text)[1].split(",").map(Number);
@@ -885,7 +885,7 @@ describe("keyedList motion", () => {
         return along(y1, y2, (low + high) / 2);
       };
     };
-    for (let distance = 1; distance <= 240; distance++) {
+    for (let distance = 1; distance <= 400; distance++) {
       const { duration, easing } = glideTiming(distance), curve = bezier(easing);
       assert.ok(duration <= KEYED_LIST_GLIDE_LONGEST_MS, `${distance} px lasts ${duration} ms`);
       let worst = 0;
@@ -990,6 +990,20 @@ describe("keyedList motion", () => {
     assert.deepEqual(glides.map(glide => glide.keyframes[0]), [{ transform: "translateY(-100px)" }]);
     assert.deepEqual(of("item-0", "enter").map(animation => [animation.options.delay, animation.options.fill]), [[glides[0].timing.duration, "backwards"]]);
     await finish(env, result);
+  });
+
+  it("empty lists opening together wait for the same glide before their rows slide in", async () => {
+    const env = renderEnv(), first = sectionFixture(env), second = motionFixture(env);
+    first.list.around(() => {
+      first.open();
+      first.list.set(items(1));
+      second.list.set(items(1));
+    }, [second.list]);
+    await Promise.resolve();
+    assert.equal(first.glides.length, 1);
+    for (const part of [first, second]) {
+      assert.deepEqual(part.of("item-0", "enter").map(a => a.options.delay), [first.glides[0].timing.duration]);
+    }
   });
 
   it("a set() inside around() measures nothing of its own: the positions are read once before and once after", async () => {

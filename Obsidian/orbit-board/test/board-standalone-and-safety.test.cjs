@@ -197,16 +197,16 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   assert.ok(escaped.includes("<div onclick='bad()'>verbatim fence</div>"));
   assert.ok(escaped.includes("<node attr='1'/>"));
 
-  const app = { document: doc };
+  const plugin = { app: { document: doc } };
   const owner = new host.Component();
   owner.load();
   const cleanHost = doc.createElement("div");
-  renderMarkdown(app, cleanHost, "Plain **bold** text", "note.md", owner);
+  renderMarkdown(plugin, cleanHost, "Plain **bold** text", "note.md", owner);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(renderedInputs[0], "Plain **bold** text");
 
   const htmlHost = doc.createElement("div");
-  renderMarkdown(app, htmlHost, "Hi <script>boom()</script>", "note.md", owner);
+  renderMarkdown(plugin, htmlHost, "Hi <script>boom()</script>", "note.md", owner);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(renderedInputs[1], "Hi &lt;script>boom()&lt;/script>");
 
@@ -258,6 +258,17 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   assert.equal(links[10].getAttribute("href"), "notes/todo.md");
 
   owner.unload();
+});
+
+test("new task paths take the current member folder from Identity's API or its earlier settings", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const identity = f.app.plugins.plugins["orbit-identity"];
+  const target = () => f.uiModule.memberTaskNotePath(f.app, {}, "bob");
+  identity.settings.memberRoot = "Old";
+  assert.equal(target(), "Old/bob (@bob)/任务与待办.md");
+  identity.api.memberRoot = () => "New";
+  assert.equal(target(), "New/bob (@bob)/任务与待办.md");
 });
 
 test("A task has one home: neither the board menu nor the plugin's API offers to copy tasks into a second store", async t => {
