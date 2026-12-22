@@ -19,7 +19,7 @@ async function desk(t, { files = { [A]: "plan" }, keys = {}, indexed = true } = 
   const scan = async () => { docs = await Promise.all(vault.getMarkdownFiles().map(async file => ({ path: file.path, documentHash: digest(await read(file)), documentKey: keys[file.path] || "" }))); };
   await scan();
   const comments = { documents: () => docs, document: path => docs.find(doc => doc.path === path) || null, healthy: () => state.healthy, refresh: () => { state.scans++; return scan(); } };
-  const pages = new DraftPages({ comments, fileAt, moves: { ready: () => moves.ready, trail: (path, seen) => moves.trail(path, seen), leftFrom: path => moves.leftFrom(path), current: () => moves.current() } });
+  const pages = new DraftPages({ comments, fileAt, moves: { ready: path => moves.isRead(path), trail: (path, seen) => moves.trail(path, seen), leftFrom: path => moves.leftFrom(path), current: () => moves.current() } });
   vault.on("rename", (file, from) => { if (bound) pages.follow(bound, from, file.path); });
   return {
     pages, keys, scan, state, DraftPages,
@@ -27,6 +27,12 @@ async function desk(t, { files = { [A]: "plan" }, keys = {}, indexed = true } = 
     drop: path => vault.delete(vault.getFileByPath(path)),
     move: (from, to) => vault.rename(vault.getFileByPath(from), to),
     async commit(...changes) { history.commit(changes); await moves.refresh(); },
+    async pull(...changes) {
+      const { target, land } = history.fetch(changes);
+      app.workspace.trigger("orbit-sync:pulling", { target });
+      await moves.refresh();
+      return async () => { land(); app.workspace.trigger("orbit-sync:pulled", { after: target }); await moves.refresh(); };
+    },
     bind(path = A) { return (bound = pages.bind({ path, documentKey: keys[path] || "" }, "alice")); },
     find: (page, seen = "plan") => pages.find(page, digest(seen), read),
   };
@@ -109,6 +115,17 @@ describe("where the page is that a comment was begun on", () => {
     assert.equal(d.pages.placeOf(bound), composed);
     const elsewhere = new d.DraftPages({ fileAt: path => (path === decomposed ? { path } : null) });
     assert.equal(elsewhere.placeOf({ path: composed, documentKey: "", file: null }), decomposed);
+  });
+
+  it("is not known while a pull that moves it is landing, so nothing goes to the page that takes its name; a page the pull leaves alone is not held up", async t => {
+    const d = await desk(t, { files: { [A]: "plan", [C]: "other" } }), other = d.bind(C), bound = d.bind(A);
+    const landed = await d.pull(rename(A, B), add(A));
+    await d.put(A, "new plan"); await d.put(B, "plan"); await d.put(C, "other, edited");
+    assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), d.pages.placeOf(other)], ["", null, C]);
+    await assert.rejects(d.find(bound), { message: GONE });
+    assert.equal((await d.find(other, "other")).path, C);
+    await landed();
+    assert.equal((await d.find(bound)).path, B);
   });
 
   it("is not called gone while the comments cannot be read", async t => {

@@ -7,7 +7,7 @@ status: review
 
 # 任务看板、页边批注、决策与通知
 
-[English](../../en-US/orbit-collab/collaboration-workflows.md) | 简体中文 · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md) · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
+[English](../../en-US/orbit-collab/collaboration-workflows.md) | 简体中文 · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md) · [架构](../../../agent/orbit-collab/architecture.zh-CN.md)
 
 > [!CAUTION]
 > 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
@@ -125,7 +125,7 @@ Agent 通过 Agent bridge 以操作者的名义发通知；这样的通知带有
 
 ### 文稿审阅请求与多轮修订跟进
 
-`Reviewer` 属性列出页面的审阅人。审阅提示为红色时表示待审阅，橙色表示需修改，蓝色表示已修改、待复审，绿色表示已通过。**副本需要单独审阅**。即使复制时带上了绿色提示，后来又从原页面删掉了提示，副本也不会自动通过。页面改名后，已通过的结果仍然有效。后来占用旧名字的页面需要重新审阅，删掉已通过的页面后在原处写的新版本也一样。请到看板的**审阅**标签页确认状态。
+`Reviewer` 属性列出页面的审阅人。审阅提示为红色时表示待审阅，橙色表示需修改，蓝色表示已修改、待复审，绿色表示已通过。**副本需要单独审阅**。即使复制时带上了绿色提示，后来又从原页面删掉了提示，副本也不会自动通过。页面改名后，已通过的结果仍然有效。后来占用旧名字的页面需要重新审阅，删掉已通过的页面后在原处写的新版本也一样。如果删除时审阅还没通过，用同一个名字写的新版本会接着原来的审阅。请到看板的**审阅**标签页确认状态。
 
 1. Agent 发起审阅（bridge 请求 `review.request`），或者审阅人给出第一个结论时，审阅开始。页面随即出现在每位审阅人 Orbit Notify 待办的**审阅**中，以及看板的**审阅**标签页上。
 2. 审阅人阅读页面和其中的评论，然后在 Notify 卡片上，或者把指针移到看板上该页面所在的行，选择**通过**或**需修改**。

@@ -74,7 +74,7 @@ Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Ob
 你可以根据手头任务直接进入对应的专题指南：
 
 - **一站式查阅双版本全部功能、入口与设置**：阅读 [功能全景手册（团队协作版与个人版）](features.md)。
-- **了解套件分层结构、离线收敛机制与安全边界**：阅读 [分层架构与安全信任模型](architecture.md)。
+- 想了解各个插件怎样协同工作，请阅读[架构](../../../agent/orbit-collab/architecture.zh-CN.md)。
 - **配置目录负责人、处理同步拦截或恢复历史快照**：阅读 [身份归属与自动同步指南](identity-and-sync.md)。
 - **高效使用三栏目录、绘制跨平台图表或插入链接卡片**：阅读 [三栏导航、图表与智能卡片](navigation-and-content.md)。
 - **在多视图看板管理任务、发起页边审阅、组织投票或查看统计**：阅读 [任务看板、页边批注、决策与通知](collaboration-workflows.md)。

@@ -165,7 +165,7 @@ function fallbackEditor(app, parent, opts, comp) {
   const preview = doc.createElement("div");
   preview.className = `orbit-live-editor-preview markdown-rendered ${opts.previewClass || ""}`.trim();
   el.appendChild(preview);
-  const renderer = liveMarkdown(app, comp, preview, opts.sourcePath ?? ""), dropScope = keyScope(app, el);
+  const renderer = liveMarkdown(app, comp, preview, opts.sourcePath ?? "", { ensureStyles: ensureKitStyles }), dropScope = keyScope(app, el);
   let timer = null, lastInput = 0, composing = false, shown = false, finished = false;
   const grow = () => { try { input.style.height = "auto"; const h = input.scrollHeight; if (Number.isFinite(h) && h > 0) input.style.height = `${h + 2}px`; } catch {} };
   function render() {

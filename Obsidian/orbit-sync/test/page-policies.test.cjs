@@ -85,7 +85,7 @@ test("while the rename index cannot catch up, page edits wait locally and are ch
   const s = await team(t), other = "Pages/Other.txt";
   const app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
   t.after(() => moves.dispose());
-  const index = { ready: () => moves.ready, current: () => moves.current(), trail: (...args) => moves.trail(...args) };
+  const index = { ready: path => moves.isRead(path), leftFrom: path => moves.leftFrom(path), current: () => moves.current(), trail: (...args) => moves.trail(...args) };
   const bob = device(t, s, { hooks: { moves: () => index } });
   await moves.start();
   assert.equal(await index.current(), true);
@@ -108,6 +108,25 @@ test("while the rename index cannot catch up, page edits wait locally and are ch
   await bob.sync();
   assert.ok(!bob.engine.status().accessError);
   assert.deepEqual([bob.held(), isPublished(s, RENAMED), isPublished(s, OPEN)], [[[RENAMED, "edit", ["alice"]]], false, true]);
+});
+
+test("while a pull that did not get through is still announced, only the pages it moves wait, and before the first read no page does", async t => {
+  const s = await team(t), app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  const index = { ready: path => moves.isRead(path), leftFrom: path => moves.leftFrom(path), current: () => moves.current(), trail: (...args) => moves.trail(...args) };
+  const bob = device(t, s, { hooks: { moves: () => index } });
+  edit(s, OPEN);
+  await bob.sync();
+  assert.equal(isPublished(s, OPEN), true, "the index has not been read yet");
+  await moves.start();
+  s.commitAs(s.maint, "rename", { [PLAN]: null, [RENAMED]: page() });
+  s.git(s.bob, "fetch", "-q");
+  moves.pullBegins({ target: s.git(s.bob, "rev-parse", "@{upstream}").trim() });
+  await moves.refresh();
+  assert.deepEqual([index.ready(), index.ready(PLAN), index.ready(SHARED)], [false, false, true]);
+  const policies = bob.engine.policies, read = pages => policies.follow({ tracked: policies.tracked, admins: ["maint"], moves: index, pages });
+  await read([SHARED, OPEN]);
+  await assert.rejects(read([SHARED, PLAN]), error => assert.deepEqual([...error.waitingForMoves], [PLAN]) === undefined);
 });
 
 test("what a member writes into the records opens no page: a line of their own does not count, and a change of somebody else's file stays on the device", async t => {

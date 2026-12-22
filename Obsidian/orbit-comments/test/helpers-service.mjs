@@ -9,12 +9,18 @@ export function createHistory(files = {}) {
   const at = sha => commits.findIndex(commit => commit.sha === sha);
   const changeOf = ([status, path, text = "", oldPath = path]) => ({ status, path, oldPath: status === "A" ? "" : oldPath, oldBlob: blobOf(text), newBlob: blobOf(text) });
   const commit = (changes, time = 0) => commits.push({ sha: shaOf(commits.length + 1), email: "bob@users.noreply.github.com", login: "bob", at: time, changes: changes.map(changeOf) });
+  let landing = "";
   commit(Object.entries(files).map(([path, text]) => ["A", path, text]));
+  const fetch = changes => {
+    landing = commits.at(-1).sha;
+    commit(changes);
+    return { target: commits.at(-1).sha, land() { landing = ""; } };
+  };
   const git = () => ({
-    available: async () => true, head: async () => commits.at(-1).sha, isAncestor: async () => true,
+    available: async () => true, head: async () => landing || commits.at(-1).sha, isAncestor: async () => true,
     changes: async (base, head) => commits.slice(at(base) + 1, at(head) + 1), dispose() {},
   });
-  return { commit, git };
+  return { commit, fetch, git };
 }
 
 export async function serviceScene(t, files, { device = { ...newDevice(t, files), history: createHistory(files) } } = {}) {
@@ -51,7 +57,7 @@ export async function serviceScene(t, files, { device = { ...newDevice(t, files)
     get comments() { return identity.commentsService; },
     moves: {
       ...Object.fromEntries(["resolve", "history", "list", "trail", "leftFrom", "current"].map(name => [name, (...args) => moves[name](...args)])),
-      ready: () => moves.ready === true,
+      ready: path => moves.isRead(path),
     },
   };
   app.plugins.plugins["orbit-identity"] = identity;

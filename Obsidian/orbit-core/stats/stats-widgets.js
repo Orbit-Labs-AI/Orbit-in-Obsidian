@@ -4,7 +4,7 @@ const w = require("../ui/ui-widgets");
 const charts = require("../ui/ui-charts");
 const { cachedDtf } = require("../ui/dates");
 const { addDays } = require("./stats");
-const { levelsOf, levelOf } = require("./levels");
+const { levelsOf, levelOf } = require("../ui/levels");
 const { t, language } = require("../runtime/i18n");
 
 const EMPTY = Object.freeze({}), SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/, FOLDER_ROW_PX = 34, LEGEND_PX = 28;

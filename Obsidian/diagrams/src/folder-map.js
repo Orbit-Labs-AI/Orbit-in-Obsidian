@@ -1,7 +1,7 @@
 'use strict';
 
 const { Component, MarkdownRenderChild, MarkdownRenderer, Notice } = require('obsidian');
-const { C } = require('./plugin');
+const C = require('./constants');
 const { agentFolderOf, isNeverMappedPath } = require('../../orbit-core/collab/vault-paths');
 const { fencedBlocks } = require('../../orbit-core/markdown/fences');
 
