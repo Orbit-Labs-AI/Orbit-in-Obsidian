@@ -121,8 +121,8 @@ const inBatches = async (items, size, work) => {
 const plain = v => v !== null && typeof v === "object" && !Array.isArray(v)
   && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 const exactKeys = (v, expected) => plain(v) && Object.keys(v).sort().join(",") === expected;
-const ensure = (cond, msg) => {
-  if (!cond) throw Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
+const ensure = (cond, msg, code = "INVALID_ARGUMENT") => {
+  if (!cond) throw Object.assign(new Error(msg), { code });
 };
 const text = (v, max, name, nonempty = false) => ensure(
   typeof v === "string" && v.length <= max && !v.includes("\0") && (!nonempty || v.trim().length > 0),

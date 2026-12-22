@@ -84,9 +84,9 @@ class CommentsService {
   log() { return (this.logger ||= createLogger(this.app, { plugin: "orbit-comments" })); }
   isAdmin(actor = this.actor()) { return adminAccess(this.plugin.api, actor).admin; }
   assertLive(api, actor, msg = "Comments provider or actor changed before saving.") {
-    if (this.disposed || this.plugin.commentsService !== this || (api && this.plugin.api !== api) || (api ? api.getActor() : this.actor()) !== actor) throw new Error(msg);
+    if (this.disposed || this.plugin.commentsService !== this || (api && this.plugin.api !== api) || (api ? api.getActor() : this.actor()) !== actor) throw err(msg, "CONFLICT");
   }
-  docRoot(id, msg = "Select a document thread root.", code = "") {
+  docRoot(id, msg = "Select a document thread root.", code = "NOT_FOUND") {
     const r = this.comment(id);
     if (!r || r.values.documentId !== id || r.values.parentId) throw err(msg, code);
     return r;

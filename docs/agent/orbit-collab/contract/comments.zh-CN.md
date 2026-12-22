@@ -187,7 +187,9 @@ added: 2026-12-23
 | **你编辑期间，这条评论有了改动。请对照下面的最新版本，再保存一次。** | 草稿，第 8 条 |
 | **你正在写的评论暂时无法保存在本机。请先发送，或复制一份，再关闭 Obsidian。** | 草稿，第 9 条 |
 
-诊断记录会写明原因：`comments.read-failed`、`comments.place-failed`、`comments.follow-failed`、`comments.hints-write-failed`、`comments.thread-failed`、`changes.read-failed`。Agent 的选择器被拒绝时，`detail` 是 `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` 或 `ORBIT_COMMENT_SELECTOR_NOT_FOUND`。
+诊断记录会写明原因：`comments.read-failed`、`comments.place-failed`、`comments.follow-failed`、`comments.hints-write-failed`、`comments.thread-failed`、`changes.read-failed`。
+
+Agent 的评论请求被拒绝时没有写入任何内容，代码说明原因：评论、讨论、页面或自己的表态在读取之后改过，或者讨论已解决，是 `CONFLICT`；操作者没有这项权限，是 `FORBIDDEN`；评论或引用的文字不存在，是 `NOT_FOUND`（`detail`：`ORBIT_COMMENT_SELECTOR_NOT_FOUND`）；请求本身有误，例如引文出现在多处，是 `INVALID_ARGUMENT`（`detail`：`ORBIT_COMMENT_SELECTOR_AMBIGUOUS`）。
 
 ## 接口
 

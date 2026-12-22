@@ -187,7 +187,9 @@ The same rules hold in comments and in notes.
 | **This comment changed while you were editing it. Compare your text with the latest version, then save again.** | Drafts, rule 8 |
 | **What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.** | Drafts, rule 9 |
 
-The diagnostics name the cause: `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`. When an agent's selector is refused, `detail` is `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` or `ORBIT_COMMENT_SELECTOR_NOT_FOUND`.
+The diagnostics name the cause: `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`.
+
+When a comment request of an agent is refused, nothing was written, and the code says why: `CONFLICT` when the comment, its thread, its page or the own reaction changed after it was read, or the thread is resolved; `FORBIDDEN` when the operator may not do it; `NOT_FOUND` when the comment or the quoted passage does not exist (`detail`: `ORBIT_COMMENT_SELECTOR_NOT_FOUND`); `INVALID_ARGUMENT` when the request itself is wrong, such as a quote that stands at several places (`detail`: `ORBIT_COMMENT_SELECTOR_AMBIGUOUS`).
 
 ## Interface
 
