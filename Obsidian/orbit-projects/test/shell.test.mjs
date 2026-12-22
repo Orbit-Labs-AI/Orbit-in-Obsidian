@@ -379,7 +379,14 @@ test("state-change news: a pull request of the member's that is approved, fails 
   entity = { ...entity, author: "bob", number: 6, state: "merged" };
   again.observe({ reason: "items", keys: ["o/r#6"] });
   assert.equal(again.newsRows().length, 3, "other people's pull requests are not the member's news");
+  now += 14 * 24 * 60 * 60 * 1000;
+  assert.equal(again.newsRows().length, 1, "the merge is exactly fourteen days old");
+  now += 1;
+  assert.equal(again.newsRows().length, 0, "a quiet project still ages out");
   again.dispose();
+  const later = createCollab({ plugin, now: () => now });
+  assert.equal(later.newsRows().length, 0, "restarting cannot bring expired news back");
+  later.dispose();
 });
 
 test("B-x-projects-product-05: Create a task writes a neutral title and a live card link, never the GitHub title, and does not file the same item twice", async () => {
