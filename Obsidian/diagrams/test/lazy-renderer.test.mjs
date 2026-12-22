@@ -13,9 +13,10 @@ function fakePele(log = []) {
   };
 }
 
-function watchRenders(workspace) {
+function watchRenders(t, workspace) {
   const triggers = [];
-  workspace.on("post-processor-change", () => triggers.push("post-processor-change"));
+  const ref = workspace.on("post-processor-change", () => triggers.push("post-processor-change"));
+  t.after(() => workspace.offref(ref));
   return triggers;
 }
 
@@ -48,7 +49,7 @@ test("onload never loads Mermaid or Pele: on Obsidian 1.15 the plugin wraps Pele
 
 test("a plugin that unloads before Pele loads leaves no watch on the global behind", async t => {
   const { win, workspace, load, unload } = await createDiagrams(t, { apiVersion: "1.15.0" });
-  const triggers = watchRenders(workspace);
+  const triggers = watchRenders(t, workspace);
   await load();
   assert.ok(Object.getOwnPropertyDescriptor(win, "pele"));
   await unload();
@@ -58,7 +59,7 @@ test("a plugin that unloads before Pele loads leaves no watch on the global behi
 
 test("drawings made before the plugin ran are purged and drawn again through it, and Obsidian renders again only when something was removed", async t => {
   const { doc, win, workspace, load, layout, unload } = await createDiagrams(t, { pele: fakePele() });
-  const triggers = watchRenders(workspace);
+  const triggers = watchRenders(t, workspace);
   const plugin = await load();
   const view = doc.body.createDiv("workspace-leaf-content").createDiv("markdown-preview-view");
   const known = view.createDiv("mermaid");
@@ -80,7 +81,7 @@ test("a Pele global that cannot be wrapped leaves Obsidian's drawings alone: no 
   const { doc, win, workspace, load, layout, unload } = await createDiagrams(t);
   const pele = fakePele();
   Object.defineProperty(win, "pele", { value: pele, configurable: true, writable: false });
-  const triggers = watchRenders(workspace);
+  const triggers = watchRenders(t, workspace);
   const plugin = await load();
   const view = doc.body.createDiv("workspace-leaf-content").createDiv("markdown-preview-view");
   const drawn = view.createDiv("mermaid");
