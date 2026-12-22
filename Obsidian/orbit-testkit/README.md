@@ -214,6 +214,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. The kit models text and selection, not CodeMirror extensions or undo history.
 
+## Markdown views
+
+`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or await `view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger handles one disjoint edit per side; pass `merge(base, draft, outside)` for overlapping patches. Call `view.unload()` when done.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.

@@ -214,6 +214,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。这里模拟文本和选区，不运行 CodeMirror 扩展，也不保留撤销历史。
 
+## Markdown 视图
+
+`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认只合并双方各一段且互不重叠的改动；如有重叠，请传入 `merge(base, draft, outside)`。用完调用 `view.unload()`。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。

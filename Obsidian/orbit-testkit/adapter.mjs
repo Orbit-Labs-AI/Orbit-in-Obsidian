@@ -177,6 +177,7 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
     errors,
     trashFolder,
     queue,
+    get promise() { return tail; },
     index,
     getName: () => path.basename(base),
     getBasePath: () => base,
