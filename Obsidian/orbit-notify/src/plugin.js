@@ -109,7 +109,7 @@ const NOTICE_REFERENCES = Object.freeze({
     delete: "As archive: the notice stays until it expires or its sender withdraws it.",
   }),
 });
-const IDENTITY_READY = "identity:reminders";
+const IDENTITY_READY = "identity:reminders", ROSTER_READY = "identity:journal";
 const QUIET_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -485,6 +485,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   syncApi() { return pluginApi(this.app, "orbit-sync"); }
   decisionsApi() { return pluginApi(this.app, "orbit-decisions"); }
   commentsPluginApi() { const api = pluginApi(this.app, "orbit-comments"); return typeof api?.thread === "function" ? api : null; }
+  feedReady(api) { return (!this.startup || this.startup.reached(ROSTER_READY)) && api.workspace?.scopeLoaded !== false; }
   current(actor, api) { return this.active && this.provider() === api && api?.getActor() === actor && !api.errors().length && !api.workspace?.scopeError && !(api.workspace?.diagnostics || []).length; }
   snapshot({ fresh = false } = {}) {
     const api = this.provider(), actor = api?.getActor(), memo = this.snapshotMemo;
@@ -900,10 +901,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const { at: _bAt, ...before } = this.feed?.status || {};
     let changed = false;
     try {
-      const forced = this.forceFeed, runFeed = this.feedPending || this.feed?.status?.actor !== actor, runReleases = this.releasesPending;
+      const forced = this.forceFeed, wantsFeed = this.feedPending || this.feed?.status?.actor !== actor, runReleases = this.releasesPending;
       this.forceFeed = this.feedPending = this.releasesPending = false;
       await this.ensureAccount(actor, api);
-      if (runFeed) await this.runFeed(actor, api, forced);
+      if (wantsFeed && this.feedReady(api)) await this.runFeed(actor, api, forced);
+      else if (wantsFeed) { this.feedPending = true; this.forceFeed ||= forced; }
       await this.ingestReleases(actor, api, { force: forced || runReleases });
       await this.ingestNotices(actor, api, { force: forced || runReleases });
       if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch (e) { this.logger?.warn("notify.journal-refresh-failed", { error: e?.name || "Error" }); } }

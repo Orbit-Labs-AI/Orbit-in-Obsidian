@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { createTeam, page, IDENTITY_STEPS, MINUTE, SESSION } from "./helpers/member-devices.mjs";
+import { createTeam, page, HOUR, IDENTITY_STEPS, MINUTE, SESSION } from "./helpers/member-devices.mjs";
 
+const [ACTOR, ...MEMBERS_AND_REMINDERS] = IDENTITY_STEPS;
 const RELEASE = "Agent/collaboration/releases/orbit-collab-v0.2.0.json";
 const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "bob" }) });
 const kinds = device => device.unread().map(row => row.kind + " " + row.sender).sort();
@@ -46,5 +47,40 @@ describe("Notify's start", () => {
       await team.clock.advance(3 * MINUTE);
     }
     assert.deepEqual(opened, ["desk"]);
+  });
+
+  it("a mention by name written while Obsidian was closed is shown however long Identity needs to learn the members", async t => {
+    for (const wait of [2000, 3 * MINUTE]) {
+      const team = createTeam(t, { files: plan() });
+      const bob = await team.ready("bob");
+      team.commit("alice", plan("@小鲍 please decide before noon."));
+      await team.clock.advance(8 * HOUR);
+      bob.pull();
+      const before = bob.cursor();
+      await bob.restart({ identity: [ACTOR] });
+      await team.clock.advance(wait);
+      assert.deepEqual([bob.rows(), bob.cursor()], [[], before]);
+      await bob.identityReaches(...MEMBERS_AND_REMINDERS);
+      assert.deepEqual(kinds(bob), ["edit alice", "mention alice"]);
+      assert.equal(bob.banners.length, 1);
+      assert.equal(bob.cursor(), bob.head());
+    }
+  });
+
+  it("what arrives while Identity cannot read its settings is shown once they are repaired", async t => {
+    const team = createTeam(t, { files: plan() });
+    const bob = await team.ready("bob");
+    const scope = bob.api.workspace;
+    const healthy = { ...scope };
+    const before = bob.cursor();
+    Object.assign(scope, { scopeLoaded: false, allowedSource: () => false });
+    team.commit("alice", plan("@小鲍 please look."));
+    bob.pull();
+    await team.clock.advance(HOUR);
+    assert.deepEqual([bob.rows(), bob.cursor()], [[], before]);
+    Object.assign(scope, healthy);
+    bob.app.workspace.trigger("orbit-identity:changed");
+    await team.clock.advance(1000);
+    assert.deepEqual(kinds(bob), ["edit alice", "mention alice"]);
   });
 });
