@@ -52,7 +52,7 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 
 | After | In |
 | --- | --- |
-| An edit | 3 seconds after the last one, at most 15 after the first |
+| An edit, once it is saved | 3 seconds after the last one, at most 15 after the first |
 | A change in `events`, `purged`, `flags`, `admin`, `documents`, `releases` or `conflicts` of the [store](store.md) | 0.4 seconds, 4 times a minute; then as after an edit |
 | The start, **Sync now**, **Resume**; the network returns or the computer wakes; the window comes to the front more than 5 seconds after a sync, or gets input again after 2 minutes | At once |
 | Nothing | `fetchSeconds` while the device is in use (10, or 5 to 120 by choice), otherwise at least 60 seconds |
