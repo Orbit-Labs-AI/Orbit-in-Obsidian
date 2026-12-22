@@ -949,6 +949,19 @@ const STEP_UNDO = {
   purge: async (api, i, isOwn) => { if (isOwn(i.ref)) await api.restore(i.ref); },
 };
 
+const requireReadable = count => chk(!count, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count }));
+
+async function readForUndo(api, items) {
+  const cold = i => api?.isCold?.(i.kind, i.id);
+  const packed = items.filter(i => i.done && STEP_UNDO[i.step] && cold(i));
+  for (let n = 0; n < packed.length; n += 1000) {
+    const batch = packed.slice(n, n + 1000);
+    try { await api.thaw({ keys: batch.map(i => i.kind + "/" + i.id) }); }
+    catch { requireReadable(batch.length); }
+    requireReadable(batch.filter(cold).length);
+  }
+}
+
 class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
@@ -1197,10 +1210,13 @@ class LifecycleService {
   recordState(k, id) { return this.facts().states.get(k + ":" + id) || null; }
 
   async undoGraph(op) {
-    const jn = this.plugin.journal, gone = op.items.filter(i => i.step === "purge" && i.done && safe(() => jn.hidden(i.kind, i.id), null));
-    const read = () => gone.map(i => safe(() => jn.hiddenRecord(i.kind, i.id), null)).filter(Boolean);
-    if (read().length < gone.length) try { await this.plugin.api?.thaw?.({ hidden: true }); } catch {}
-    return this.graph(read());
+    const jn = this.plugin.journal, revived = this.facts().revived.get(op.id);
+    const open = op.items.filter(i => i.done && STEP_UNDO[i.step] && !revived?.has(ik(i)));
+    await readForUndo(this.plugin.api, open);
+    const gone = open.filter(i => jn?.hidden?.(i.kind, i.id));
+    const records = gone.map(i => jn.hiddenRecord(i.kind, i.id)).filter(Boolean);
+    requireReadable(gone.length - records.length + open.filter(i => this.held(i.kind, i.id)).length);
+    return this.graph(records);
   }
   async graph(extra = []) {
     const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
@@ -1673,7 +1689,8 @@ class LifecycleService {
   }
   async undo(op, { docs = null, keys: ks = null, linked = null, parse = null } = {}) {
     const api = this.plugin.api, jn = this.plugin.journal, actor = this.actor(), errs = [], items = [], atts = [], sel = this.undoPick(op, ks, linked), given = docs || op.documents, { roots, below, folders } = shapeOf(op);
-    chk(!sel.blocked.length, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: sel.blocked.length }));
+    await readForUndo(api, sel.items);
+    requireReadable(sel.blocked.length);
     const named = new Set([...(this.facts().recorded?.get(op.id) || []), ...given.map(d => nfc(d.path))]);
     const isOwn = i => id => { const w = jn?.written?.(i.kind, i.id, id); return Boolean(w) && (id === ownRecord(op, i) || (w.actor === op.actor && iso(w.at, op.at) >= 0)); };
     const whole = [];
@@ -1817,7 +1834,7 @@ class LifecycleService {
       chk(!miss.length, t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: miss.slice(0, 3).map(x => x.to).join(", ") }));
       this.plugin.workspaceService.assertWrite();
       const blk = plans.reduce((n, p) => n + p.sel.blocked.length, 0);
-      chk(!blk, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blk }));
+      requireReadable(blk);
       const out = [], moved = [];
       try {
         for (const x of moves) {
