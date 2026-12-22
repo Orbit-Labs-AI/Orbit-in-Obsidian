@@ -13,6 +13,7 @@ Right-sidebar action inbox, native desktop notification banners, full-screen Tea
 - **Bulletin & 6-dimension Statistics Dashboard**: Deduplicates local Git commits into a filterable Team Activity feed and computes 12 interactive SVG widgets across six calibrated activity dimensions with Git-ignored local daily caching (`stats-cache/days-v1.json`).
 - **Locked device files**: If the local inbox or feed position stays locked after a retry, Notify stops delivery without resetting either one. Restart Obsidian once the file is available.
 - **Full page review titles**: Page reviews show the full note title and wrap it to fit the sidebar.
+- **Voting in the inbox**: If a revised question or option arrives before your vote is saved, the to-do stays open and shows the new wording. Read it and choose again.
 - **Replies in the inbox**: A draft stays in memory with its thread. **Escape** puts it aside; **Cancel** discards it. If you use **Send** and the post fails, the draft remains and the button keeps keyboard focus.
 - **Copying discussion notifications**: Use **Copy comment** on a discussion notification to copy that comment’s complete Markdown, including any text beyond the preview.
 - **One tab with Orbit Board**: Team activity shares its tab with Orbit Board; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab. Moving the **Team activity** tab to another window or reloading Orbit Notify does not mark activity as seen.

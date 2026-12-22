@@ -1454,7 +1454,7 @@ class ReminderView extends ItemView {
         }
       } else openDoc(src);
     } else if (cat === "vote" || cat === "decision-edited") {
-      const decs = p.decisionsApi(), dec = record(api, "decision", row.targetId), v = dec?.values, opts = Array.isArray(v?.options) ? v.options : [];
+      const decs = p.decisionsApi(), dec = record(api, "decision", row.targetId), v = facts.voteShown || dec?.values, opts = Array.isArray(v?.options) ? v.options : [];
       const docPath = v?.document || row.sourcePath || "", own = record(api, "ballot", `${row.targetId}--${actor}`);
       const plain = !Object.keys(own?.conflicts || {}).length && facts.vote?.phase === "voting" && dec && !dec.archived && v.mode === "single"
         && !v.allowOther && opts.length >= 2 && opts.length <= 6
@@ -1463,7 +1463,7 @@ class ReminderView extends ItemView {
       if (plain) {
         const mine = own?.values && !own.values.withdrawn ? own.values.choices || [] : [];
         for (const o of opts) {
-          const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id]), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
+          const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id], v), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
           if (mine.includes(o.id)) { ctrl.classList.add("is-current"); sa(ctrl, "aria-pressed", "true"); }
         }
         openDec("vote", "Cast your vote", { ballot: true, icon: "vote", archive: true });
