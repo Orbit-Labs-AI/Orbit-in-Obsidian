@@ -174,23 +174,27 @@ test("Save publishes the words that stood in the form when it was pressed, and w
   assert.deepEqual(savedEdits(scene).at(-1), ["c1", "Approved wording, and an unfinished private sentence"]);
 });
 
-test("Undo of a discarded edit never replaces words typed since then", async () => {
-  const { scene, device, view, save } = await editing();
-  scene.form(view).type("Abandoned first attempt");
-  scene.form(view).options.onEscape();
-  await nextFrame();
-  const undo = toastAction(scene.doc);
-  press(view, "Edit");
-  await settle();
-  scene.form(view).type("The attempt that matters");
-  undo.emit("click");
-  await settle();
-  assert.equal(toastAction(scene.doc) === undefined, true);
-  assert.equal(scene.form(view).getValue(), "The attempt that matters");
-  device.saveWhenDue();
-  assert.equal(JSON.stringify(scene.stored()).includes("Abandoned"), false);
-  await save();
-  assert.deepEqual(savedEdits(scene), [["c1", "The attempt that matters"]]);
+test("Undo of a discarded edit ends with the first new words and never replaces them, also when the account changed in between", async () => {
+  for (const between of [() => {}, device => { device.keeper.useAccount("bob"); device.keeper.useAccount("alice"); }]) {
+    const { scene, device, view, save } = await editing();
+    scene.form(view).type("Abandoned first attempt");
+    scene.form(view).options.onEscape();
+    await nextFrame();
+    const undo = toastAction(scene.doc);
+    between(device);
+    view.refresh();
+    press(view, "Edit");
+    await settle();
+    scene.form(view).type("The attempt that matters");
+    assert.equal(toastAction(scene.doc) === undefined, between.length === 0);
+    undo.emit("click");
+    await settle();
+    assert.equal(scene.form(view).getValue(), "The attempt that matters");
+    device.keeper.flush();
+    assert.equal(JSON.stringify(scene.stored()).includes("Abandoned"), false);
+    await save();
+    assert.deepEqual(savedEdits(scene), [["c1", "The attempt that matters"]]);
+  }
 });
 
 test("Undo brings a discarded edit back into a form that was opened again and not changed", async () => {
@@ -274,7 +278,8 @@ test("an edit in progress is open again with its words, without taking the focus
 });
 
 test("an edit that reached the journal before Obsidian closed is not offered again", async () => {
-  const { scene, device, view, save } = await editing({ edit: (id, patch, write) => { write(id, patch); return new Promise(() => {}); } });
+  let finish = null;
+  const { scene, device, view, save } = await editing({ edit: (id, patch, write) => { write(id, patch); return new Promise(resolve => { finish = resolve; }); } });
   scene.form(view).type("Saved after all");
   await save();
   device.saveWhenDue();
@@ -288,6 +293,8 @@ test("an edit that reached the journal before Obsidian closed is not offered aga
   assert.equal(later.root.textContent.includes(LATEST), false);
   next.saveWhenDue();
   assert.equal(scene.stored(), null);
+  finish();
+  await settle();
 });
 
 test("an edit stays open when its comment is deleted elsewhere, and saving it brings the comment back", async () => {

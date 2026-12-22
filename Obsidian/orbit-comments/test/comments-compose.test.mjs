@@ -150,7 +150,7 @@ test("a comment is refused, and never moved to another copy, when its own copy o
 test("a comment is refused when its passage was cut and pasted at two places, since neither is the one that was chosen", async () => {
   const words = "The project is ready for review.", scene = await noteScene({ text: `Opening.\n\n${words}\n\nMiddle.\n\nClosing.\n` });
   (await scene.select(words)).type("Which one?");
-  for (const text of [`Opening.\n\nMiddle.\n\n${words}\n\nClosing.\n\n${words}\n`, `Opening.\n\nMiddle.\n\nClosing.\n\n${words}\n${words}\n`]) {
+  for (const text of [`Opening.\n\nMiddle.\n\nLonger preface by the team: ${words}\n\nClosing.\n\n${words}\n`, `Opening.\n\nMiddle.\n\nClosing.\n\n${words}\n${words}\n`]) {
     scene.note.text = text;
     await scene.send();
     assert.deepEqual(scene.posted(), []);
@@ -334,8 +334,8 @@ test("a comment whose write reported a failure although the journal holds it cou
 });
 
 test("a comment that reached the journal before Obsidian closed is not offered again", async () => {
-  let id = "";
-  const scene = await noteScene({ post: options => { id = options.id; return new Promise(() => {}); } });
+  let id = "", finish = null;
+  const scene = await noteScene({ post: options => { id = options.id; return new Promise(resolve => { finish = resolve; }); } });
   (await scene.select(PASSAGE)).type("Saved after all");
   void scene.plugin.popover.current.sender.send();
   await settle();
@@ -344,6 +344,8 @@ test("a comment that reached the journal before Obsidian closed is not offered a
   assert.equal((await later.select(PASSAGE)).getValue(), "");
   later.stop();
   assert.equal(scene.app.loadLocalStorage(STORED_DRAFTS), null);
+  finish();
+  await settle();
 });
 
 test("two unsent comments on one passage are offered one after the other, the newest first", async () => {

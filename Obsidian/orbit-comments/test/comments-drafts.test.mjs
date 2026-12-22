@@ -140,13 +140,15 @@ test("Retry sends nothing when the journal turns out to hold the reply already",
   assert.equal(failedRows(thread).length, 0);
 });
 
-test("a reply that two views offer to send again is sent once", async () => {
-  const scene = threadScene(), device = scene.device();
+test("a reply that two views offer to send again is sent once, however long the first send takes", async () => {
+  let written = null;
+  const scene = threadScene({ add: (options, create) => new Promise(resolve => { written = () => resolve(create(options)); }) }), device = scene.device();
   device.replies.set(THREAD_KEY, { text: "", open: true, parentId: "", pendingPosts: [failedPost("p1", "Once, please")] });
   const left = scene.open(device.replies), right = scene.open(device.replies), shown = [left, right].map(view => buttonsOf(view, "Retry").at(-1));
-  for (const button of shown) button.emit("click");
-  await settle();
+  for (const button of shown) { button.emit("click"); await settle(); }
   assert.deepEqual(sentTexts(scene), ["Once, please"]);
+  written();
+  await settle();
   right.refresh();
   assert.deepEqual([failedRows(left).length, failedRows(right).length], [0, 0]);
 });
@@ -222,7 +224,7 @@ test("a build that does not know unsent replies and edits leaves them on the dev
   assert.deepEqual([after.text, after.pendingPosts.map(post => post.text), after.editDrafts.c1.text], ["", ["The reply that failed"], "Short, half rewritten"]);
 });
 
-test("old drafts that fill the storage give way to the newest reply, and never to an unsent one", async () => {
+test("old drafts that fill the storage give way to the newest reply and the newest comment, and never to an unsent one", async () => {
   const scene = threadScene({ add: offline });
   scene.app.saveLocalStorage(STORED_DRAFTS, { version: 1, compose: Object.fromEntries(Array.from({ length: 63 }, (_, index) => [`old${index}.md::range::1::2`, `Left behind ${index}`])), replies: { "document:t2": { text: "A reply from the older build", open: true, parentId: "" } } });
   const device = scene.device(), thread = scene.open(device.replies);
@@ -230,10 +232,13 @@ test("old drafts that fill the storage give way to the newest reply, and never t
   thread.compose();
   scene.reply(thread).type("Today's reply");
   await settle();
+  const { draft } = device.compose.open({ anchor: { kind: "range", path: "today.md", from: 5, to: 9 } });
+  draft.text = "Today's comment";
+  device.compose.keep(draft);
   assert.equal(device.keeper.flush(), true);
   const kept = JSON.stringify(scene.stored());
-  assert.ok(["Today's reply", "The reply that failed", "A reply from the older build"].every(words => kept.includes(words)));
-  assert.equal(kept.split("Left behind").length - 1, 62);
+  assert.ok(["Today's reply", "Today's comment", "The reply that failed", "A reply from the older build"].every(words => kept.includes(words)));
+  assert.equal(kept.split("Left behind").length - 1, 61);
 });
 
 test("a reply that fails after its thread was closed says so, and leads back to its text", async () => {
