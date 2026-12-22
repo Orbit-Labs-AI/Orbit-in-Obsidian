@@ -209,6 +209,7 @@ class OrbitBoardView extends ItemView {
     if (this.plugin.isLoading?.()) this.startLoad();
     this.unsubscribe?.();
     this.unsubscribe = this.plugin.subscribe(() => this.refreshVisible());
+    this.watchDay();
     this.refreshSafely(true);
   }
 
@@ -323,6 +324,29 @@ class OrbitBoardView extends ItemView {
 
   retryLoad() { this.startLoad(); this.refreshSafely(true); }
 
+  watchDay() {
+    this.stopDayWatch?.();
+    const { localDay } = ui(), { wakeDelay } = require("../../orbit-core/runtime/schedule");
+    const doc = this.contentEl.ownerDocument, win = doc.defaultView;
+    let day = localDay(), timer;
+    const check = () => {
+      clearTimeout(timer);
+      const now = new Date(), today = localDay(now);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(check, wakeDelay(midnight.getTime(), now.getTime()));
+      timer.unref?.();
+      if (today !== day) { day = today; this.refreshVisible(); }
+    };
+    doc.addEventListener?.("visibilitychange", check);
+    win?.addEventListener?.("focus", check);
+    this.stopDayWatch = () => {
+      clearTimeout(timer);
+      doc.removeEventListener?.("visibilitychange", check);
+      win?.removeEventListener?.("focus", check);
+    };
+    check();
+  }
+
   refreshVisible() {
     const { leafVisible, whenVisible } = require("../../orbit-core/runtime/visibility");
     if (leafVisible(this)) { this.refreshSafely(); return; }
@@ -433,6 +457,8 @@ class OrbitBoardView extends ItemView {
   }
 
   onClose() {
+    this.stopDayWatch?.();
+    this.stopDayWatch = null;
     const win = this.contentEl?.ownerDocument?.defaultView;
     clearTimeout(this.statusTimer);
     clearTimeout(this.decisionTimer);
@@ -524,7 +550,7 @@ class OrbitBoardView extends ItemView {
     let cacheKey = "";
     if (idx) {
       cacheKey = JSON.stringify([
-        mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled,
+        mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, ui().localDay(),
         sortBy, dir, sortBy === "title" ? language() : "", filters, query,
         held ? [...held].sort() : null, todo ? [...todo] : null,
       ]);
@@ -638,7 +664,7 @@ class OrbitBoardView extends ItemView {
       : tab === "decisions" ? this.decisionContext(snapshot).epoch
       : tab === "notices" ? this.noticeAudience() : null;
     const sources = revisions ? (TAB_DATA[tab] || []).map(n => revisions[n]) : (this.countSerial = (this.countSerial || 0) + 1);
-    return JSON.stringify([this.tabMember(tab), filters, options, this.state.filters.query, this.state.filters.cycle, snapshot.actor, sources, this.notifyCount(tab, snapshot)]);
+    return JSON.stringify([this.tabMember(tab), filters, options, ui().localDay(), this.state.filters.query, this.state.filters.cycle, snapshot.actor, sources, this.notifyCount(tab, snapshot)]);
   }
 
   drawCount(tab, snapshot, revisions) {
@@ -787,7 +813,7 @@ class OrbitBoardView extends ItemView {
   viewKey(snapshot) {
     const { folded: _f, ...tabOptions } = this.device().tabs[this.mode] || {};
     return [
-      this.mode, this.state, this.selectedViewId, tabOptions, this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
+      this.mode, this.state, this.selectedViewId, ui().localDay(), tabOptions, this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
       this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic],
       snapshot.actor, snapshot.canWrite, snapshot.available, Boolean(snapshot.loading), snapshot.loading ? this.dataLoad?.snapshot.phase || "" : "", language(),
     ];
