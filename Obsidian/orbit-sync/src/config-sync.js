@@ -59,10 +59,6 @@ class ConfigSync {
     Object.assign(this, {
       plugin, app: plugin.app, sync: null, syncError: null, role: "unknown", roleAssumed: false,
       heldFiles: new HeldFiles(this),
-      terms: new MaintainerTerms({
-        git: () => this.git, maintainers: () => this.trustedMaintainers(), changed: () => { if (!this.stopped) this.teamSettingsChanged(); },
-        failed: e => this.warnOnce("trust.terms-unreadable", { error: errTag(e) }),
-      }),
       gitignoreSeen: new Map(), failedPlugins: new Map(), login: null, sharedList: null, appearanceRestored: false, appearanceWrites: null,
       state: emptyState(), problems: new Map(), pending: new Map(), reloads: new Map(), captureTimers: new Map(), timers: new Set(),
       attempts: new SettingAttempts(MAX_ATTEMPTS), told: new Set(), selfWritten: new Map(), fileCache: new Map(), warned: new Set(),
@@ -90,6 +86,12 @@ class ConfigSync {
         this.warnOnce(`config.held-${what}-failed`, { file: `.git/${HELD_FILE}`, error: errTag(e) });
       },
       recovered: () => this.problems.delete("config-record"),
+    }));
+  }
+  get terms() {
+    return (this._terms ||= new MaintainerTerms({
+      git: () => this.git, maintainers: () => this.trustedMaintainers(), changed: () => { if (!this.stopped) this.teamSettingsChanged(); },
+      failed: e => this.warnOnce("trust.terms-unreadable", { error: errTag(e) }),
     }));
   }
   get log() { return this.plugin.log || null; }
