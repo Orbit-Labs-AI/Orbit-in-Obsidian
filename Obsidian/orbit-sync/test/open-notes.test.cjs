@@ -152,3 +152,16 @@ test("when an editor does not take the pulled text, the note waits for its merge
   assert.equal(at.team(), NEW);
   assert.equal(at.view.getViewData(), NEW);
 });
+
+test("text whose save is still being written when a pull lands is kept together with the pulled change", async t => {
+  const at = await scene(t, { afterFastForward: host => {
+    const write = host.modify.bind(host);
+    host.modify = async (note, text) => { host.modify = write; await wait(400); return write(note, text); };
+    host.views[0].type("第三段，正在保存。\n");
+    void host.views[0].save();
+  } });
+  at.publish({ [PAGE]: NEW });
+  await at.pull(); await wait(500); await at.commit(); await at.commit();
+  assert.equal(at.team(), `${NEW}第三段，正在保存。\n`);
+  assert.equal(at.view.getViewData(), at.team());
+});

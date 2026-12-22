@@ -1020,7 +1020,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         const v = liveViews(p)[0], texts = saves.get(p) || [];
         if (!v) return { text: null, seen: [...texts] };
         const e = state.get(v), saved = typeof v.lastSavedData === "string" ? v.lastSavedData : null;
-        if (saved !== null && saved !== e.seen && !texts.includes(saved)) return { text: v.getViewData(), seen: [...texts], base: saved };
+        if (saved !== null && saved !== e.seen && !texts.includes(saved)) return { text: v.getViewData(), seen: v.saving ? [...texts, saved] : [...texts], base: saved };
         return { text: v.getViewData(), seen: texts.slice(0, e.at), base: e.base };
       },
       write: async (p, text, from = null) => {
