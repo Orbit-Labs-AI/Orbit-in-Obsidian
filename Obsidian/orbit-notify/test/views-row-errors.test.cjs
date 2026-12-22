@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { viewsEnv, inboxPlugin, openView, activityRow } = require("./views-env.cjs");
+const { viewsEnv, identityApi, accountStore, inboxPlugin, openView, activityRow, hex } = require("./views-env.cjs");
 
 const REASON = "This page is no longer available.";
 
@@ -56,4 +56,51 @@ test("a row that comes back shows no reason of an action from before it left", t
   await show([activityRow(1), activityRow(2)]);
   assert.ok(first(), "the row is back");
   assert.equal(reason(), "");
+}));
+
+async function handover(t, run) {
+  const env = await viewsEnv(t), { plugins } = env.host.app.plugins;
+  const comment = n => ({ ...activityRow(n, { kind: "comment", path: "Notes/Plan.md" }), commentId: "c1", topicId: "c1" });
+  const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: identityApi({ actor: login }), store: accountStore(env, { "ui:tab": "activity" }, login) }]));
+  const plugin = inboxPlugin(env, { api: people.bob.api, inbox: [comment(1)] });
+  delete plugin.store;
+  await plugin.delivery.ingest("carol", { rows: [comment(2)] }, people.carol.api);
+  plugin.snapshot = async () => { const actor = plugin.actorNow(); return { actor, api: people[actor].api, rows: [], signature: actor }; };
+  const signIn = login => { plugins["orbit-identity"] = { api: people[login].api }; plugin.account = { login, store: people[login].store }; };
+  signIn("bob");
+  const view = openView(env, env.ReminderView, plugin);
+  await view.onOpen();
+  await env.clock.advance(1000);
+  const card = () => view.contentEl.querySelector(".orbit-notify-row:not(.is-leaving)"), archive = () => card().querySelector('[data-action="archive"]');
+  const above = () => view.contentEl.querySelector('[data-banner="view-error"]')?.textContent || "", line = () => card().querySelector(".orbit-notify-row-error").textContent;
+  const next = async () => { signIn("carol"); plugin.changed(); await env.clock.advance(1000); assert.equal(card().dataset.id, hex(2)); };
+  const read = login => people[login].store.entries("r:").size;
+  await run({ plugin, archive, above, line, signIn, next, read }, env);
+  await view.onClose();
+}
+
+test("a refusal on the former member's card stands above the next member's list, not on her card of the same comment", t => handover(t, async ({ archive, above, line, signIn }, env) => {
+  const button = archive();
+  signIn("carol");
+  button.click();
+  await env.clock.advance(1000);
+  assert.match(above(), /身份已改变/);
+  assert.equal(line(), "");
+}));
+
+test("what the former member started neither shows on the next member's card of the same comment nor keeps her from acting on it", t => handover(t, async ({ plugin, archive, above, line, next, read }, env) => {
+  const mark = plugin.markActivity, gate = Promise.withResolvers();
+  plugin.markActivity = () => gate.promise;
+  archive().click();
+  await env.clock.settle();
+  await next();
+  await env.clock.advance(15000);
+  assert.deepEqual([archive().getAttribute("aria-disabled"), above(), line()], [null, "", ""]);
+  plugin.markActivity = mark;
+  archive().click();
+  await env.clock.settle();
+  assert.deepEqual([read("bob"), read("carol")], [0, 1]);
+  gate.reject(new Error(REASON));
+  await env.clock.advance(1000);
+  assert.notEqual(above(), "");
 }));

@@ -879,13 +879,13 @@ class ReminderView extends ItemView {
     if (data.tab === "todo") return `todo:${row.id}`;
     if (row.reminder) {
       const rem = row.reminder;
-      if (rem.commentId) return `comment:${rem.commentId}`;
+      if (rem.commentId) return `comment:${data.actor}:${rem.commentId}`;
       const src = record(data.api, "task", rem.targetId)?.source;
-      return src?.path && Number.isSafeInteger(src.line) ? `mention:${src.path}:${src.line + 1}` : `entry:${row.id}`;
+      return src?.path && Number.isSafeInteger(src.line) ? `mention:${data.actor}:${src.path}:${src.line + 1}` : `entry:${row.id}`;
     }
     const first = activityRows(row).at(-1);
-    if (first.kind === "comment" && first.commentId) return `comment:${first.commentId}`;
-    if (first.kind === "mention" && first.path && first.line > 0) return `mention:${first.path}:${first.line}`;
+    if (first.kind === "comment" && first.commentId) return `comment:${data.actor}:${first.commentId}`;
+    if (first.kind === "mention" && first.path && first.line > 0) return `mention:${data.actor}:${first.path}:${first.line}`;
     return `entry:${first.id}`;
   }
   rowItem(row, data, used = null) {
