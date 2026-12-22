@@ -1,6 +1,7 @@
 "use strict";
 
 const bare = raw => raw.replace(/^\uFEFF/, "");
+const plain = text => String(text ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
 function processNote(vault, file, edit) {
   return vault.process(file, raw => {
@@ -9,4 +10,4 @@ function processNote(vault, file, edit) {
   });
 }
 
-module.exports = { bare, processNote };
+module.exports = { bare, plain, processNote };

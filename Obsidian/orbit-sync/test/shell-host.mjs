@@ -157,7 +157,7 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
 
 export function makeEngine(overrides = {}) {
   const engine = {
-    state: { state: "synced", message: "", detail: "", at: 1, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "collab", upstream: "origin/collab", setAside: [] },
+    state: { state: "synced", message: "", detail: "", at: 1, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [], paused: null, branch: "collab", upstream: "origin/collab", setAside: [] },
     stopped: false, running: null, syncs: [], wakes: [], reconnects: [], hooks: {},
     status() { return { ...this.state, running: Boolean(this.running) }; },
     set(patch) { Object.assign(this.state, patch); this.hooks.onStatus?.(this.status()); },

@@ -177,11 +177,11 @@ test("work that stopped half way shows at once that sync waits for it, and a ret
   team.noLocks();
 });
 
-test("while something holds sync, restoring, discarding and merging files is refused and Git maintenance is put off", async t => {
+test("while something holds sync, restoring and discarding files is refused and Git maintenance is put off", async t => {
   const { bob, clock, engine } = await device(t), hold = await clock.until(engine.hold("archiving"));
   bob.remove(NOTE);
   Object.assign(engine, { heldDeletions: new Set([NOTE]), stopped: false });
-  for (const act of [() => engine.restoreDeletions(), () => engine.discardHeld(NOTE), () => engine.mergeDeferred(NOTE)]) await clock.until(assert.rejects(act(), /Orbit is changing files right now/));
+  for (const act of [() => engine.restoreDeletions(), () => engine.discardHeld(NOTE)]) await clock.until(assert.rejects(act(), /Orbit is changing files right now/));
   assert.equal(await clock.until(engine.maintain({ force: true })), false);
   assert.equal(bob.text(NOTE), null);
   engine.stop();
