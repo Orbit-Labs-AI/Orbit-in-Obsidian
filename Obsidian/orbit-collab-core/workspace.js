@@ -1691,37 +1691,11 @@ class WorkspaceService {
   }
 
   validateRelations(id, values, previous = null) {
-    const before = previous || {}, ids = v => (Array.isArray(v) ? v.filter(x => typeof x === "string" && x) : []);
-    const parent = values.parentId && values.parentId !== (before.parentId || "") ? values.parentId : "";
-    const blockers = ids(values.blockedBy).filter(o => !ids(before.blockedBy).includes(o));
-    const related = ids(values.related).filter(o => !ids(before.related).includes(o));
-    if (parent || blockers.length || related.length) {
-      const draft = {
-        ...(this.records.get(id) || { conflicts: {} }), id,
-        values: {
-          ...values, parentId: parent ? "" : values.parentId || "",
-          blockedBy: ids(values.blockedBy).filter(o => !blockers.includes(o)),
-          related: ids(values.related).filter(o => !related.includes(o)),
-        },
-      };
-      const records = [...this.records.values()].filter(r => r.id !== id);
-      for (const task of this.journal.list("task")) if (task.id !== id && !this.records.has(task.id)) records.push(task);
-      records.push(draft);
-      const { refusal } = taskGraphMod();
-      const refuse = reason => { if (reason) fail(reason); };
-      if (parent) {
-        refuse(refusal(records, "parent", parent, id));
-        const target = records.find(r => r.id === parent);
-        if (["owner", "participants"].includes(target?.values?.permission) && !canEdit(target, this.actor)) {
-          throw Object.assign(new Error("Only the people who may edit “{title}” can give it subtasks."), { values: { title: String(target.values.title || "") } });
-        }
-        draft.values.parentId = parent;
-      }
-      for (const o of blockers) { refuse(refusal(records, "blocks", o, id)); draft.values.blockedBy.push(o); }
-      for (const o of related) refuse(refusal(records, "related", id, o));
-    }
+    require("./task-relations").assertRelations({ ...(this.records.get(id) || { conflicts: {} }), id }, values, previous, {
+      actor: this.actor, tasks: () => [...this.records.values(), ...this.journal.list("task").filter(task => !this.records.has(task.id))],
+    });
     const decId = values.decisionId;
-    if (decId && decId !== (before.decisionId || "") && !this.journal.purged?.has(`decision/${decId}`) && !this.journal.isCold?.("decision", decId)) {
+    if (decId && decId !== (previous?.decisionId || "") && !this.journal.purged?.has(`decision/${decId}`) && !this.journal.isCold?.("decision", decId)) {
       const dec = this.journal.get("decision", decId);
       if (!dec || Object.keys(dec.conflicts).length) fail("The linked decision is missing or conflicted.");
     }

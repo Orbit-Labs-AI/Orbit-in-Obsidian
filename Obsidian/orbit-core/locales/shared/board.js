@@ -1,6 +1,6 @@
 "use strict";
 
-module.exports = Object.assign({}, require("./common"), {
+module.exports = Object.assign({}, require("./common"), require("./task-relations"), {
   "Orbit Board": "Orbit 看板",
   "Board": "看板",
   "Manual order": "手动排序",
@@ -118,10 +118,6 @@ module.exports = Object.assign({}, require("./common"), {
   "Created the task. These subtasks could not be attached: {items}": "任务已创建，但以下子任务未能加入：{items}",
   "These tasks could not become subtasks: {items}": "以下任务未能成为子任务：{items}",
   "“{title}” changed since it was displayed. Review it and try again.": "“{title}”在显示后已被修改，请查看后重试。",
-  "A task cannot be related to itself.": "任务不能与自身建立关系。",
-  "This task has unresolved conflicts. Resolve them first.": "该任务有未解决的冲突，请先解决。",
-  "This would close a cycle of subtasks and prerequisites.": "这会让子任务和前置任务形成循环。",
-  "A task cannot wait for its own parent or subtask.": "任务不能等待自己的父任务或子任务。",
   "Whiteboard": "白板",
   "Zoom out": "缩小",
   "Zoom in": "放大",

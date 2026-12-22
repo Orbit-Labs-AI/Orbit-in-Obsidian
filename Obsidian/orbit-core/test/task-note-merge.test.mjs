@@ -6,7 +6,7 @@ import { createRandom, shrinkSequence } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
 const tasks = require("../collab/personal-tasks.js");
-const { mergeTaskNotes, chooseTaskField, readableTaskNote } = require("../collab/task-note-merge.js");
+const { mergeTaskNotes, recordedTask, readableTaskNote } = require("../collab/task-note-merge.js");
 const { mergeNote, mergeText, matches } = require("../../orbit-sync/src/merge.js");
 
 const PATH = "团队/成员与分工/Bob B (@bob)/任务与待办.md";
@@ -318,7 +318,8 @@ describe("notes the task merge does not take", () => {
 });
 
 describe("choosing the other value of a recorded field", () => {
-  const base = note([task(1), task(2)]);
+  const base = note([task(1), task(2)]), member = (key, value) => JSON.stringify({ [key]: value }).slice(1, -1);
+  const chooseTaskField = (raw, task, key, { from, to }, options) => recordedTask({ kind: "frontmatter", pointer: [{ id: task, title: "Task" }, key], ours: member(key, from), theirs: member(key, to) }).choose(raw, options);
 
   it("changes the field, the box, the section and the readable line together", () => {
     const ours = change(base, 1, { status: "in-progress", due: "2026-12-30" }), stamp = by("alice", 9);
@@ -338,5 +339,33 @@ describe("choosing the other value of a recorded field", () => {
   it("is refused when the field changed since or the task left the note", () => {
     assert.equal(chooseTaskField(base, id(1), "due", { from: "2026-12-30", to: "2026-12-31" }, { path: PATH }), null);
     assert.equal(chooseTaskField(base, id(8), "due", { from: "", to: "2026-12-31" }, { path: PATH }), null);
+  });
+});
+
+describe("choosing the other side's whole task", () => {
+  const retyped = words => raw => raw.replace("Task 1 ^", `${words} ^`), options = { path: PATH, stamp: by("alice", 9) };
+  const conflictOf = (base, onTheirs = raw => raw) => { const { text, conflicts } = merge(base, retyped("原文")(base), onTheirs(retyped("新文")(base))); assert.equal(conflicts.length, 1); return { text, record: recordedTask(conflicts[0]) }; };
+
+  it("takes a task of any length, with its status and its place, while nobody has changed it", () => {
+    for (const size of [10, 5000]) {
+      const { text, record } = conflictOf(note([task(1, { description: "长".repeat(size) }), task(2)]), raw => change(raw, 1, { status: "in-review", due: "2026-12-31" })), next = record.choose(text, options), chosen = read(next).get(id(1));
+      assert.equal(record.id, id(1));
+      assert.deepEqual([chosen.shown, stateOf(chosen), chosen.data.due, chosen.data.updatedBy, chosen.description.length], ["新文", { status: "in-review", box: " ", section: "in-review" }, "2026-12-31", "alice", size]);
+      assert.deepEqual(titles(next).sort(), ["Task 1", "Task 2"]);
+      assert.ok(record.choose(next, options), "the same choice on a second device is no change since the conflict");
+    }
+  });
+
+  it("does not mind what Orbit writes into the block by itself, and refuses once a person has changed the task or taken it away", () => {
+    const { text, record } = conflictOf(note([task(1, { due: "2026-12-30" }), task(2)]));
+    assert.ok(record.choose(text.replace("截止：2026-12-30 <!--", "截止：2026-12-30 · 负责：@bob <!--"), options));
+    assert.equal(record.choose(change(text, 1, { priority: "high" }), options), null);
+    assert.equal(record.choose(text.replace("原文 ^", "原文，周五前 ^"), options), null);
+    assert.equal(record.choose(tasks.removeBlocks(text, [id(1)]).raw, options), null);
+  });
+
+  it("other records are no record of a task", () => {
+    assert.equal(recordedTask({ kind: "frontmatter", ours: "status: draft", theirs: "status: done" }), null);
+    assert.equal(recordedTask({ kind: "text", ours: "one", theirs: "two" }), null);
   });
 });
