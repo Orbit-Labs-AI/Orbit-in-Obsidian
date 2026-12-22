@@ -27,6 +27,7 @@ const {
 
 const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "priority", "due", "labels", "project", "cycle"]);
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
+const RICH_FIELDS = ["labels", "project", "cycle"];
 
 const conversionsByPlugin = new WeakMap();
 
@@ -235,7 +236,7 @@ class TaskEditorModal extends BoardModal {
     const hasMore = ["labels", "project", "cycle", "decisionId"].some(f => this.supports(f)) || showPerm;
     more.hidden = !hasMore;
     const moreValues = { labels: [...(initial.labels || [])], project: initial.project || "", cycle: initial.cycle || "" };
-    for (const f of ["labels", "project", "cycle"]) this.field(f, () => moreValues[f], v => { moreValues[f] = f === "labels" ? [...(v || [])] : (v ?? ""); });
+    for (const f of RICH_FIELDS) this.field(f, () => moreValues[f], v => { moreValues[f] = f === "labels" ? [...(v || [])] : (v ?? ""); });
     this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", v => { this.decisionValue = v || ""; this.renderDecision(); });
     let permWrap = null;
     if (showPerm) {
@@ -307,9 +308,7 @@ class TaskEditorModal extends BoardModal {
     });
     form.addEventListener("submit", e => {
       e.preventDefault();
-      if (this.saving) return;
-      const project = this.fields.project?.el;
-      if (project && !project.acceptKnown()) { more.open = true; project.focus(); return; }
+      if (this.saving || !this.acceptTyped()) return;
       void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
     });
     this.updateLive();
@@ -320,6 +319,14 @@ class TaskEditorModal extends BoardModal {
   rawField(f) { return this.fields[f]?.get(); }
   setField(f, v) { this.fields[f]?.set(v); }
   touch(f) { if (!this.resolving && this.resolutions?.[f]?.value) this.resolutions[f].value = "edited"; }
+  acceptTyped() {
+    this.addTypedChild();
+    const open = RICH_FIELDS.map(f => this.fields[f]?.el).find(el => el && !el.acceptDraft());
+    if (!open) return true;
+    this.showMoreFields();
+    open.focus();
+    return false;
+  }
   lock() {
     for (const { el } of Object.values(this.fields)) if (el && "disabled" in el) el.disabled = true;
     this.locked = true;
@@ -371,6 +378,7 @@ class TaskEditorModal extends BoardModal {
 
   renderChildren() {
     if (!this.childrenBox) return;
+    const typed = this.childInput?.value || "";
     this.clearBox(this.childrenBox);
     const byId = taskRelations(this.plugin.snapshot()).byId;
     sortableList(this.plugin, this.childrenBox, {
@@ -379,20 +387,14 @@ class TaskEditorModal extends BoardModal {
       onRemove: this.locked ? null : id => { this.children = this.children.filter((c, i) => (c.id || `new:${i}`) !== id); this.renderChildren(); },
     });
     if (this.locked) return;
-    const line = element(this.childrenBox, "div", "orbit-board-new-child"), title = input(line, "text", "");
+    const line = element(this.childrenBox, "div", "orbit-board-new-child"), title = this.childInput = input(line, "text", typed);
     title.placeholder = t("New subtask title");
+    title.maxLength = 300;
     title.setAttribute("aria-label", title.placeholder);
-    const add = () => {
-      const text = title.value.trim();
-      if (!text) return;
-      this.children = [...this.children, { title: text.slice(0, 300) }];
-      this.renderChildren();
-      this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
-    };
+    const add = () => { if (this.addTypedChild()) this.childInput.focus(); };
     title.addEventListener("keydown", e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); add(); } });
     const adder = qBtn(line, "Add", add);
     const ready = () => { adder.disabled = !title.value.trim(); };
-    this.setChildTitle = text => { title.value = text; ready(); };
     title.addEventListener("input", ready);
     ready();
     qBtn(this.childrenBox, "Choose subtasks", () => {
@@ -402,6 +404,15 @@ class TaskEditorModal extends BoardModal {
         onApply: ids => { this.children = [...this.children.filter(c => !c.id || ids.includes(c.id)), ...ids.filter(id => !chosen.includes(id)).map(id => ({ id }))]; this.renderChildren(); },
       });
     }, { focus: "editor-children-add" });
+  }
+
+  addTypedChild() {
+    const title = this.childInput?.value.trim();
+    if (!title) return false;
+    this.children = [...this.children, { title }];
+    this.childInput.value = "";
+    this.renderChildren();
+    return true;
   }
 
   renderRelated() {
@@ -550,36 +561,35 @@ class TaskEditorModal extends BoardModal {
     this.primary.focus();
   }
 
-  reopenDraft() {
+  unsaved() {
     if (!this.initialControls) return null;
-    const { plugin, record, defaults, candidate } = this;
     const values = changedFields(this.initialControls, Object.fromEntries(Object.keys(this.fields).map(f => [f, this.rawField(f) ?? null])));
-    const children = copy(this.children), pending = this.childrenBox?.querySelector(".orbit-board-new-child input")?.value;
-    const unfinished = {};
-    for (const field of ["project", "labels"]) {
-      const input = this.fields[field]?.el?.querySelector("input");
-      if (input && input.value !== (field === "project" ? this.rawField(field) : "")) unfinished[field] = input.value;
+    const typed = Object.fromEntries(RICH_FIELDS.map(f => [f, this.fields[f]?.el?.draft]).filter(([, text]) => text));
+    const children = copy(this.children), childTitle = this.childInput?.value || "";
+    return Object.keys({ ...values, ...typed }).length || children.length || childTitle ? { values, typed, children, childTitle } : null;
+  }
+
+  restore({ values, typed, children, childTitle }) {
+    for (const [field, value] of Object.entries(values)) if (this.fields[field]?.set) this.setField(field, value);
+    if (this.childInput) {
+      this.children = children;
+      this.childInput.value = childTitle;
+      this.renderChildren();
     }
-    if (!Object.keys(values).length && !children.length && !pending && !Object.keys(unfinished).length) return null;
-    const restore = editor => {
-      for (const [field, value] of Object.entries(values)) if (editor.fields[field]?.set) editor.setField(field, value);
-      if (children.length) { editor.children = children; editor.renderChildren(); }
-      if (pending) editor.setChildTitle?.(pending);
-      if (Object.keys(unfinished).length) {
-        editor.showMoreFields();
-        for (const [field, text] of Object.entries(unfinished)) {
-          const input = editor.fields[field]?.el?.querySelector("input");
-          if (input) input.value = text;
-        }
-      }
-      editor.updateDestination();
-      editor.updateLive();
-    };
+    if (Object.keys(typed).length) this.showMoreFields();
+    for (const [field, text] of Object.entries(typed)) if (this.fields[field]?.el) this.fields[field].el.draft = text;
+    this.updateDestination();
+    this.updateLive();
+  }
+
+  reopenDraft() {
+    const { plugin, record, defaults, candidate } = this, draft = this.unsaved();
+    if (!draft) return null;
     return () => {
-      if (candidate) { void openConvertTask(plugin, candidate, restore); return; }
+      if (candidate) { void openConvertTask(plugin, candidate, editor => editor.restore(draft)); return; }
       const editor = new TaskEditorModal(plugin, record, defaults);
       editor.open();
-      restore(editor);
+      editor.restore(draft);
     };
   }
 
