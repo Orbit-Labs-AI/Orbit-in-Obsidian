@@ -142,6 +142,19 @@ test("a property is updated only while it still holds the recorded link", async 
   assert.ok(h.at("b.md").endsWith(`---\ntext ${PLAN}\n`));
 });
 
+test("links in the properties of a page are updated in its own line ends, also after a byte order mark", async t => {
+  const page = up => `---\nup: "${up}"\nmood: calm\n---\ntext ${PLAN}\n`, windows = text => text.replace(/\n/g, "\r\n"), moved = page("[[Start/Home]]").replace(PLAN, MOVED);
+  const pages = { "lf.md": page, "crlf.md": up => windows(page(up)), "bom.md": up => `\uFEFF${page(up)}`, "both.md": up => `\uFEFF${windows(page(up))}` };
+  const h = await vaultWith(t, Object.fromEntries(Object.entries(pages).map(([name, text]) => [name, text("[[Home]]")])));
+  h.install();
+  await h.app.metadataCache.updateInternalLinks(updatesOf(Object.fromEntries(Object.entries(pages).map(([name, text]) => [name, [
+    { reference: { key: "up", original: "[[Home]]", link: "Home" }, change: "[[Start/Home]]" },
+    recorded(text("[[Home]]").replace(/^\uFEFF/, ""), PLAN, MOVED),
+  ]]))));
+  assert.deepEqual(Object.keys(pages).map(h.at), [moved, windows(moved), `\uFEFF${moved}`, `\uFEFF${windows(moved)}`]);
+  assert.deepEqual([h.logged, h.messages()], [[], []]);
+});
+
 const card = (id, text) => ({ id, type: "text", x: 0, y: 0, width: 300, height: 150, text });
 const canvas = (...nodes) => `{\n\t"nodes":[\n${nodes.map(node => `\t\t${JSON.stringify(node)}`).join(",\n")}\n\t],\n\t"edges":[]\n}`;
 const cardTexts = raw => JSON.parse(raw).nodes.map(node => node.text);
