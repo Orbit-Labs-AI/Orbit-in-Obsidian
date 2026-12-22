@@ -77,14 +77,24 @@ function parseSync(text) {
 
 const policyOf = (sync, id) => sync?.plugins?.[id] || { policy: "local", local: [], defaults: {} };
 const getPath = (o, p) => p.split(".").reduce((v, k) => (v && typeof v === "object" && Object.hasOwn(v, k) ? v[k] : undefined), o);
-function mutatePath(o, p, create, apply) {
+function setPath(o, p, v) {
   const parts = p.split(".");
   if (parts.some(s => UNSAFE.has(s))) return;
-  const tgt = parts.slice(0, -1).reduce((n, k) => (create ? (isObj(n[k]) ? n[k] : (n[k] = {})) : (n && typeof n === "object" ? n[k] : undefined)), o);
-  if (tgt && typeof tgt === "object") apply(tgt, parts.at(-1));
+  const tgt = parts.slice(0, -1).reduce((n, k) => (isObj(n[k]) ? n[k] : (n[k] = {})), o);
+  tgt[parts.at(-1)] = v;
 }
-const setPath = (o, p, v) => mutatePath(o, p, true, (t, k) => { t[k] = v; });
-const deletePath = (o, p) => mutatePath(o, p, false, (t, k) => { delete t[k]; });
+function deletePath(o, p) {
+  const parts = p.split("."), parents = [];
+  for (const k of parts) {
+    if (!o || typeof o !== "object" || !Object.hasOwn(o, k)) return;
+    parents.push([o, k]);
+    o = o[k];
+  }
+  for (const [parent, k] of parents.reverse()) {
+    delete parent[k];
+    if (!isObj(parent) || Object.keys(parent).length) break;
+  }
+}
 
 function stripBlocked(v) {
   if (!isObj(v)) return v;
@@ -92,38 +102,50 @@ function stripBlocked(v) {
 }
 
 function project(data, entry) {
-  const out = {};
-  if (!isObj(data) || entry.policy === "local") return out;
-  const roots = (entry.policy === "keys" ? entry.keys : Object.keys(data).filter(k => !UNSAFE.has(k))).filter(p => !isBlockedKey(p));
-  for (const p of roots) { const v = getPath(data, p); if (v !== undefined) setPath(out, p, stripBlocked(clone(v))); }
-  for (const p of entry.local) deletePath(out, p);
+  if (!isObj(data) || entry.policy === "local") return {};
+  const out = entry.policy === "shared" ? stripBlocked(clone(data)) : {};
+  if (entry.policy === "keys") for (const p of entry.keys) {
+    const v = getPath(data, p);
+    if (v !== undefined && !isBlockedKey(p)) setPath(out, p, stripBlocked(clone(v)));
+  }
+  for (const p of entry.local) { delete out[p]; deletePath(out, p); }
   return out;
 }
 
-function merge(local, shared, entry) {
-  const base = isObj(local) ? clone(local) : {};
-  if (entry.policy !== "local") {
-    const vals = project(shared, entry);
-    const roots = entry.policy === "keys" ? entry.keys.filter(p => getPath(vals, p) !== undefined) : Object.keys(vals);
-    for (const root of roots) {
-      const next = clone(getPath(vals, root));
-      for (const p of entry.local.filter(x => x.startsWith(`${root}.`))) {
-        const inner = p.slice(root.length + 1), kept = getPath(local, p);
-        if (isObj(next)) { if (kept === undefined) deletePath(next, inner); else setPath(next, inner, clone(kept)); }
-      }
-      setPath(base, root, next);
-    }
+const own = (o, k) => (isObj(o) && Object.hasOwn(o, k) ? o[k] : undefined);
+const fields = (a, b) => new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+
+function applyShared(target, previous, next) {
+  for (const k of fields(previous, next)) {
+    const old = own(previous, k), value = own(next, k), current = own(target, k);
+    if (isObj(value) || (value === undefined && isObj(old) && isObj(current))) {
+      const child = isObj(current) ? current : {};
+      applyShared(child, isObj(old) ? old : {}, value);
+      if (value !== undefined || Object.keys(child).length) { target[k] = child; continue; }
+    } else if (value !== undefined) { target[k] = value; continue; }
+    else if (!same(current, old) && scrub({ [k]: current }).removed.length) continue;
+    delete target[k];
   }
+}
+
+function merge(local, shared, entry, previous) {
+  const base = isObj(local) ? clone(local) : {};
+  applyShared(base, project(previous, entry), project(shared, entry));
   for (const [k, v] of Object.entries(entry.defaults || {})) if (!isBlockedKey(k) && !Object.hasOwn(base, k)) base[k] = stripBlocked(clone(v));
   return base;
 }
 
-function threeWay(base, local, remote, preferLocal) {
-  if (!preferLocal || !base) return clone(remote);
+function threeWay(base, local, remote) {
+  if (!base) return clone(remote);
   const out = {};
-  for (const k of new Set([...Object.keys(remote), ...Object.keys(local)])) {
-    const v = same(local[k], base?.[k]) ? remote[k] : local[k];
-    if (v !== undefined) out[k] = clone(v);
+  for (const k of fields(local, remote)) {
+    const before = own(base, k), here = own(local, k), there = own(remote, k);
+    if (isObj(here) && isObj(there) && (before === undefined || isObj(before))) out[k] = threeWay(before || {}, here, there);
+    else {
+      const unchanged = here === before || (here !== undefined && before !== undefined && same(here, before));
+      const v = unchanged ? there : here;
+      if (v !== undefined) out[k] = clone(v);
+    }
   }
   return out;
 }

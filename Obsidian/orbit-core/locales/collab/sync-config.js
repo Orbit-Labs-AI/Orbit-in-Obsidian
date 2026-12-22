@@ -32,6 +32,7 @@ module.exports = {
   "Waiting for the files of {plugins}; they turn on when they arrive.": "正在等待 {plugins} 的文件；同步到后会自动开启。",
   "Could not turn on {plugins}.": "无法开启 {plugins}。",
   "Restart Obsidian to apply the shared app and appearance settings.": "请重启 Obsidian 以应用共享的应用和外观设置。",
+  "{path} must contain a settings object; Orbit Sync left both files unchanged.": "{path} 中的设置必须是 JSON 对象，Orbit 同步未更改本机和团队的设置文件。",
   "{path} is not valid JSON; the shared settings of {plugin} are not applied.": "{path} 不是有效的 JSON；未应用 {plugin} 的共享设置。",
   "This device's settings file of {plugin} is not valid JSON; it was left as it is.": "本设备上 {plugin} 的设置文件不是有效的 JSON；已保持原样。",
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",

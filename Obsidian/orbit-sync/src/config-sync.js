@@ -1430,6 +1430,8 @@ class ConfigSync {
     const local = await readJson(this.adapter, localPath);
     if (shared === undefined) return { error: t("{path} is not valid JSON; the shared settings of {plugin} are not applied.", { path: sharedPath, plugin: id }) };
     if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
+    if (shared !== null && !isObj(shared)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: sharedPath }) };
+    if (local !== null && !isObj(local)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: localPath }) };
     if (local === null) delete this.state.base[id];
     const plan = value => this.mergeSettings(id, entry, value, shared);
     return { sharedPath, localPath, plan, ...plan(local) };
@@ -1438,12 +1440,12 @@ class ConfigSync {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
     let agreed = remoteView, sharedNext = null, removed = [];
     if (this.role === "maintainer" && entry.policy !== "local") {
-      ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && this.state.base[id], localView, remoteView, true) : localView));
-      if (Object.keys(agreed).length && !policy.same(agreed, remoteView)) {
-        sharedNext = { ...Object.fromEntries(Object.entries(shared || {}).filter(([k]) => !(k in (remoteView || {})))), ...agreed };
+      ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(isObj(local) && this.state.base[id], localView, remoteView) : localView));
+      if ((Object.keys(agreed).length || (remoteView && !removed.length)) && !policy.same(agreed, remoteView)) {
+        sharedNext = policy.merge(shared, agreed, { ...entry, defaults: {} }, remoteView);
       }
     } else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
-    const merged = this.guardObsidianGit(id, agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry) : local);
+    const merged = this.guardObsidianGit(id, agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry, agreed && this.state.base[id]) : local);
     return { local, localView, agreed, sharedNext, merged, removed, changed: !!merged && !policy.same(merged, local || {}) };
   }
   guardObsidianGit(id, merged) {
@@ -1614,6 +1616,7 @@ class ConfigSync {
         let local;
         try { local = !text && res.local === null ? null : JSON.parse(text); }
         catch { throw new Error(t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id })); }
+        if (local !== null && !isObj(local)) throw new Error(t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: localPath }));
         if (!policy.same(local, res.local)) Object.assign(res, res.plan(local));
         return res.changed ? policy.formatJson(res.merged, false) : text;
       };
