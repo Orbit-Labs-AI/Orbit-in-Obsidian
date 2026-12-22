@@ -642,8 +642,10 @@ test("an item whose load fails before any section starts shows the failure with 
     await h.plugin.connect({ source: "token", token: "ghp_token_of_alice" });
     await h.settle();
     assert.ok(h.fake.log.some(entry => entry.path === "/repos/o/r/issues/12" || entry.path === "/repos/o/r/pulls/12"), "connecting loads the item");
-    assert.equal(item.dataset.loadPhase, "ready");
-    assert.match(item.querySelector(".orbit-projects-detail-header .orbit-projects-html").textContent, /Pull 12/);
+    const reconnected = itemOf(h);
+    assert.equal(item.isConnected, false, "the previous session's panel is retired");
+    assert.equal(reconnected.dataset.loadPhase, "ready");
+    assert.match(reconnected.querySelector(".orbit-projects-detail-header .orbit-projects-html").textContent, /Pull 12/);
   } finally {
     await h.close();
   }

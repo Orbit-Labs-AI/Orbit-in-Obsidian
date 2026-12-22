@@ -223,7 +223,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     };
     let ans;
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
-    catch { throw new GitHubError("offline"); }
+    catch (e) { if (e?.code === "session-changed" || signal?.aborted) throw e; throw new GitHubError("offline"); }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;
     const rh = lowerHeaders(ans?.headers);

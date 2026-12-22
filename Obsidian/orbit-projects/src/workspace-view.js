@@ -458,6 +458,19 @@ class ProjectsView extends ItemView {
     }
     if (!reason || reason === "lists" || reason === "published" || reason === "bindings") this.publishedStale = true;
     if (reason === "links") this.item?.forgetLinks();
+    if (reason === "connection" || reason === "identity") {
+      const session = this.plugin.sessionKey?.();
+      if (session !== this.drawnSession) {
+        this.drawnSession = session;
+        this.loadedKeys.clear();
+        this.countMemo.clear();
+        this.drawnKeys.repoRequested = "";
+        this.item?.dispose();
+        this.item = null;
+        for (const panel of this.panels.values()) panel.dispose();
+        this.panels.clear();
+      }
+    }
     if (reason === "connection" && this.data().connected()) {
       for (const panel of this.panels.values()) if (panel.load.snapshot.phase === "error") panel.requestedKey = "";
       if (this.item?.loader.snapshot.phase === "error") this.itemWaiting = true;

@@ -1,6 +1,8 @@
 "use strict";
 
 module.exports = Object.assign({}, require("./common"), {
+  "The GitHub connection changed. Check the account and try again.": "GitHub 连接已变更，请核对账号后重试。",
+  "Some GitHub cache files could not be cleared. Try again.": "部分 GitHub 缓存文件未能清除，请重试。",
   "Projects": "项目",
   "Open projects": "打开项目",
   "Pull requests": "拉取请求",

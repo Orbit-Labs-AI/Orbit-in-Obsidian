@@ -55,7 +55,7 @@ class OrbitProjectsPlugin extends Plugin {
         cwd: () => this.app.vault.adapter?.getBasePath?.(),
         allowLoopbackHttp: () => g.loopbackHttpAllowed(),
         http: (...a) => this.http(...a),
-        onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
+        onInvalidate: () => { this.sessionChanged(); this.changed("connection"); this.redrawSettings(); },
       });
     }
     return this._connection;
@@ -88,9 +88,11 @@ class OrbitProjectsPlugin extends Plugin {
     const next = this.actor();
     const key = next.toLowerCase();
     if (key === this.activeSettingsActor) return false;
-    const switched = Boolean(this.activeSettingsActor && key && this.activeSettingsActor !== key);
-    if (switched) this.connection.resetSession();
-    this.applyStoredSettings(next, switched);
+    const previous = this.activeSettingsActor || this.lastSettingsActor;
+    if (this.activeSettingsActor) this.lastSettingsActor = this.activeSettingsActor;
+    if (previous || this._connection) this._connection?.resetSession();
+    this.applyStoredSettings(next, Boolean(previous && previous !== key));
+    this.sessionChanged();
     return true;
   }
 
@@ -398,6 +400,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.localDisconnected = false;
       this.saveLocalApiBase(this.settings.apiBase);
       this.connection.disconnect(this.actor());
+      this.sessionChanged();
       this.changed("connection");
     }
     if (Object.hasOwn(meta, "expectedLogin")) this.expectedLogin = String(meta.expectedLogin || "").trim().toLowerCase();
@@ -439,16 +442,37 @@ class OrbitProjectsPlugin extends Plugin {
     return Boolean(this.active && !this.identityPending() && this.identity() && this.actor() && !this.settings.source
       && !this.localDisconnected && github().isGitHubCom(this.settings.apiBase) && this.app?.vault?.adapter?.getBasePath?.());
   }
+  sessionKey() {
+    return JSON.stringify([this.active, this.actor().toLowerCase(), this.settings.apiBase, this.settings.source, this.expectedLogin || "", this._connection?.generation?.() || 0]);
+  }
+  sessionChanged() {
+    this.dataLayer?.account?.();
+    this.reviewedThisSession?.clear();
+    this.listViews?.clear();
+    this.repoStateStore?.dispose();
+    this.repoStateStore = null;
+    this.linkIndex?.clear();
+    this.collab?.reset?.();
+  }
   openConnect() {
-    return auth().openConnectDialog(this.app, { apiBase: this.settings.apiBase, actor: this.actor(), onConnect: c => this.connect(c), probeLocal: () => this.probeLocalSources() });
+    const key = this.sessionKey();
+    return auth().openConnectDialog(this.app, {
+      apiBase: this.settings.apiBase, actor: this.actor(), probeLocal: () => this.probeLocalSources(),
+      onConnect: c => {
+        if (!this.active || key !== this.sessionKey()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
+        return this.connect(c);
+      },
+    });
   }
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
-    const actor = this.actor();
+    const actor = this.actor(), apiBase = this.settings.apiBase;
+    const current = () => this.active && this.actor() === actor && this.settings.apiBase === apiBase && !this.identityPending();
     const res = await this.connection.connect({
       source, token, apiBase: this.settings.apiBase, actor, expectedActor, allowAccountMismatch,
-      request: this.http, requireActor: this.identityExpected(),
+      request: this.http, requireActor: this.identityExpected(), current,
     });
+    if (!current()) throw new Error(t("The GitHub connection changed. Check the account and try again."));
     const exp = allowAccountMismatch && actor && res.login && res.login.toLowerCase() !== actor.toLowerCase() ? res.login.toLowerCase() : "";
     await this.updateSettings({ source }, { expectedLogin: exp, disconnected: false });
     this.connectionChanged();
@@ -459,7 +483,7 @@ class OrbitProjectsPlugin extends Plugin {
     await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
     this.connectionChanged();
   }
-  connectionChanged() { this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
+  connectionChanged() { this.sessionChanged(); this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
   client(o = {}) { return this.active ? this.data.client(o) : Promise.resolve(null); }
   lookup(u) { return this.active ? this.data.lookup(u) : null; }
   fetchCard(u, o = {}) { return this.active ? this.data.fetchCard(u, o) : Promise.resolve(null); }
@@ -606,6 +630,7 @@ class OrbitProjectsPlugin extends Plugin {
 
   onunload() {
     this.active = false;
+    this._connection?.resetSession?.();
     this.api = undefined;
     this.lifetime?.abort();
     clearTimeout(this.bindingsTimer);
