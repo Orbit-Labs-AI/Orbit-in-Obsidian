@@ -2414,7 +2414,16 @@ class SplitExplorerCorePlugin extends Plugin {
     const own = { from, to, file: item, check };
     (this.ownMoves ??= new Set()).add(own);
     try {
-      await moveVaultItem(this.app, item, to, { preserveLinks });
+      try {
+        await moveVaultItem(this.app, item, to, { preserveLinks });
+      } catch (err) {
+        if (item.path !== to || this.vaultItem(to) !== item) throw err;
+        this.fail('move.links', 'could not update links after moving', err, { from, to }, 'warn');
+        const paths = err?.code === 'LINKS_NOT_UPDATED' && Array.isArray(err.paths) ? err.paths : [];
+        const message = translate('Moved {path}, but some links could not be updated.', { path: to });
+        new Notice(paths.length ? `${message}\n${formatList(paths, 5)}` : message, 10e3);
+        return;
+      }
       if (item.path !== to) {
         await new Promise((resolve, reject) => {
           let done = false;
@@ -2690,7 +2699,11 @@ class SplitExplorerCorePlugin extends Plugin {
     const change = this.beginChange();
     change.pathsFirst = true;
     const { kept, ok } = await this.applyOps(plan.ops, change, { archive: Boolean(archive), sources });
-    if (!ok && !change.paths.length) return null;
+    if (!ok) {
+      const left = candidates.filter((i) => i.to !== i.path && this.vaultItem(i.to) !== i.file);
+      if (left.length > 1) new Notice(t.notMoved(formatList(left.map((i) => i.path), 5)), 8e3);
+      if (!change.paths.length) return null;
+    }
     await this.relinkMoves(change.paths);
     const locked = !this.mayWriteRules();
     const rules = locked ? { vault: false, device: false } : this._followMoves(change.paths);
