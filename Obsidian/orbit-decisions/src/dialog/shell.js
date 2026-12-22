@@ -800,7 +800,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     P.must(reviews?.version === 1, "Update and enable Orbit Identity first.");
     await this.runMutation({ checkOwner: false, checkRevision: false }, async () => {
       await reviews.transition(review.path, to, { expected: review.state });
-      this.say("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
+      this.say("Now {state}.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
     });
   }
 
