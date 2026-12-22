@@ -265,7 +265,7 @@ test("on the trust start, the team list is applied once Obsidian has loaded ever
   } finally { restore(); }
 });
 
-test("a plugin whose load truly failed on the trust start gets its one retry once Obsidian is done, and a load that never settles is not started twice", async () => {
+test("a plugin whose load truly failed on the trust start gets its one retry once Obsidian is done, and a load that never settles is not started twice", async t => {
   const restore = installWindow();
   try {
     const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card", "orbit-projects"];
@@ -280,23 +280,24 @@ test("a plugin whose load truly failed on the trust start gets its one retry onc
     const stuck = startingObsidian(["orbit-sync", "slow"]);
     stuck.plugins["orbit-sync"] = { id: "orbit-sync", _loaded: true };
     stuck.loadingPluginId = "slow";
-    const started = Date.now();
-    const late = await applyCommunityPlugins(appOf(stuck), ["orbit-sync", "slow"], { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 300 });
-    assert.ok(Date.now() - started >= 250, "the wait is bounded, not skipped");
+    const clock = createClock();
+    clock.install(t);
+    const late = await clock.until(applyCommunityPlugins(appOf(stuck), ["orbit-sync", "slow"], { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 300 }), { maxMs: 300 });
+    assert.equal(clock.monotonic(), 300, "the wait is bounded, not skipped");
     assert.deepEqual(stuck.loads, [], "a plugin Obsidian is still loading is not loaded a second time");
     assert.deepEqual(late.enabled, []);
   } finally { restore(); }
 });
 
-test("an ordinary start, where Obsidian has loaded every plugin, applies the team list at once", async () => {
+test("an ordinary start, where Obsidian has loaded every plugin, applies the team list at once", async t => {
   const restore = installWindow();
   try {
     const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card"];
     const plugins = startingObsidian(ids);
     await plugins.setEnable(true);
-    const started = Date.now();
-    const result = await applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync" });
-    assert.ok(Date.now() - started < 50, "nothing waits");
+    const clock = createClock();
+    clock.install(t);
+    const result = await clock.until(applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync" }), { maxMs: 0 });
     assert.deepEqual(result.enabled, []);
     assert.deepEqual(countsOf(plugins.loads), Object.fromEntries(ids.map(id => [id, 1])));
   } finally { restore(); }
