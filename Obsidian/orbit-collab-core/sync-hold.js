@@ -13,7 +13,7 @@ function syncRuns(app) {
 async function takeHold(app, { reason, operationId = "", keep = false, required = false } = {}) {
   if (typeof reason !== "string" || !reason) throw new TypeError("withSyncHold needs a reason.");
   const installed = app?.plugins?.plugins?.["orbit-sync"] || null, sync = installed?.api;
-  if (installed && !sync) throw requestRefusal(t("Orbit Sync is still starting. Try again in a moment."), "NOT_READY");
+  if (installed && !sync) throw requestRefusal(t("Orbit Sync has not started yet. Try again in a moment; if this message stays, restart Obsidian."), "NOT_READY");
   if (required && !syncRuns(app)) {
     throw requestRefusal(t("Orbit Sync has to sync this device for this, so that the team receives the change as a whole. Turn it on, then try again."), "PLUGIN_DISABLED");
   }

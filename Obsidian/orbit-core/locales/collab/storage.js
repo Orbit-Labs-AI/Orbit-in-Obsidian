@@ -15,7 +15,7 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "Moving Orbit's shared records to {path}…": "正在把 Orbit 的共享记录迁移到 {path}…",
   "Pausing Orbit Sync before the move…": "迁移前正在暂停 Orbit Sync…",
   "Orbit Sync has to sync this device for this, so that the team receives the change as a whole. Turn it on, then try again.": "这项操作需要由 Orbit Sync 同步本设备，团队才能完整地收到改动。请先开启它，再试一次。",
-  "Orbit Sync is still starting. Try again in a moment.": "Orbit 同步还在启动，请稍后再试。",
+  "Orbit Sync has not started yet. Try again in a moment; if this message stays, restart Obsidian.": "Orbit 同步还没有启动好。请稍后再试；如果一直这样，请重启 Obsidian。",
   "Nothing was changed: this needs the new Orbit Sync, and its update has not finished. Restart Obsidian to finish it, then try again.": "没有做任何改动：这项操作需要新版 Orbit Sync，但它还没有更新完。请重启 Obsidian 完成更新，然后再试一次。",
   "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
   "Orbit Identity was reloaded while it moved the store, so the move stopped. Orbit Sync stays paused; move the store again to finish it.": "迁移存储时 Orbit Identity 被重新加载，迁移已停下。Orbit Sync 保持暂停；请再次迁移存储来完成它。",

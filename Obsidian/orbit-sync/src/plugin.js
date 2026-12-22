@@ -1289,7 +1289,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       try { await Promise.race([this.engineMade, late]); } finally { window.clearTimeout(timer); }
     }
     const engine = this.engine;
-    if (engine === undefined) refuse(t("Orbit Sync is still starting. Try again in a moment."), "NOT_READY");
+    if (engine === undefined) refuse(t("Orbit Sync has not started yet. Try again in a moment; if this message stays, restart Obsidian."), "NOT_READY");
     try { await engine?.locate(); }
     catch (e) { if (e?.code === "ENOENT" || Number.isInteger(e?.code)) return null; throw e; }
     return engine;

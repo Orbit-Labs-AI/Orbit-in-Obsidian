@@ -76,7 +76,7 @@ test("an Orbit Sync of an earlier build or one that has not started refuses the 
   let started = false;
   const work = async () => { started = true; }, starting = { plugins: { plugins: { "orbit-sync": {} } } };
   await assert.rejects(withSyncHold(vault({ old: true }).app, { reason: "clean-up" }, work), { code: "PLUGIN_DISABLED", message: /^Nothing was changed: .* Restart Obsidian to finish it, then try again\.$/ });
-  for (const required of [false, true]) await assert.rejects(withSyncHold(starting, { reason: "clean-up", required }, work), { code: "NOT_READY", message: /still starting/ });
+  for (const required of [false, true]) await assert.rejects(withSyncHold(starting, { reason: "clean-up", required }, work), { code: "NOT_READY", message: /not started yet\..* restart Obsidian\.$/ });
   assert.equal(started, false);
 });
 

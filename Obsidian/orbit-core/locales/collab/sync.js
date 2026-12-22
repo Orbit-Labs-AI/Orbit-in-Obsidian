@@ -85,7 +85,7 @@ module.exports = Object.assign({}, require("./common"), {
   "moving finished tasks": "整理已完成的任务",
   "compacting the task history": "压缩任务历史",
   "Orbit is changing files right now. Try again in a moment.": "Orbit 正在改动文件，请稍后再试。",
-  "Orbit Sync is still starting. Try again in a moment.": "Orbit 同步还在启动，请稍后再试。",
+  "Orbit Sync has not started yet. Try again in a moment; if this message stays, restart Obsidian.": "Orbit 同步还没有启动好。请稍后再试；如果一直这样，请重启 Obsidian。",
   "Nothing was changed, because Orbit Sync could not stop first: {error} Try again in a moment.": "没有做任何改动，因为 Orbit 同步没能先停下来：{error}请稍后再试。",
   "Orbit Sync has not finished its current step.": "Orbit 同步还没有做完当前这一步。",
   "Another Obsidian is syncing this vault; this one waits for it.": "另一个 Obsidian 正在同步这个库，这里先等它完成。",
