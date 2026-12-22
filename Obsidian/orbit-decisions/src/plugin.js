@@ -33,6 +33,7 @@ const dialogs = () => require("./dialog/shell");
 const notes = () => require("./blocks");
 const views = () => require("./vote-view");
 const ui = () => require("./ui");
+const gates = () => require("./owner-gate");
 const blockedAtLine = (...a) => require("../../orbit-core/collab/placement").blockedAtLine(...a);
 const reviewsOf = app => require("../../orbit-core/collab/trajectory").reviewsByDecision(app);
 
@@ -239,10 +240,11 @@ class OrbitDecisionsPlugin extends Plugin {
       const actor = provider(this.app)?.getActor?.() || "", api = requireIdentity(this.app, actor);
       must(this.active, P.CLOSED_BALLOT);
       if (typeof id === "string" && id) await this.thawDecision(api, id);
-      const { hasConflicts, pageDeleted, voteState, isReviewDecision } = views();
+      const { hasConflicts, voteState, isReviewDecision } = views();
       const d = typeof id === "string" && id ? api.get("decision", id) : null;
       must(d && !hasConflicts(d), P.MISSING_CONFLICT);
-      must(!d.archived && !pageDeleted(this.app, d), "This decision is archived. Unarchive it to vote again.");
+      const live = () => gates().needLive(this.app, api.get("decision", id), P.ARCHIVED_VOTE);
+      live();
       must(!isReviewDecision(this.app, d), "Answer a review on its page: approve it or request changes.");
       const v = d.values, vote = voteState(api, d);
       must(vote?.phase === "voting", vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
@@ -254,7 +256,7 @@ class OrbitDecisionsPlugin extends Plugin {
       must(v.mode === "multiple" || list.length === 1, "Choose the required number of options.");
       const own = api.get("ballot", `${id}--${actor}`);
       must(!hasConflicts(own), "Your ballot has conflicts. Review More before saving.");
-      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [] });
+      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [], beforeWrite: live });
       this.refreshViews();
       return { decisionId: id, choices: list };
     } catch (e) { throw new Error(errorMessage(e)); }
@@ -268,7 +270,7 @@ class OrbitDecisionsPlugin extends Plugin {
     const d = api.get("decision", id), me = api.getActor();
     need(d, "not-found", "Decision unavailable.");
     need(manages(api, d, me), "not-owner", ownerErr);
-    need(views().sameHeads(expectedHeads, d.heads), "stale", "The decision changed during this action. Review the refreshed record and try again.");
+    need(views().sameHeads(expectedHeads, d.heads), "stale", P.STALE_DECISION);
     return { api, d, me };
   }
 
@@ -423,9 +425,10 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   async deleteDecision(id, expectedHeads, { notice = true } = {}) {
-    const api = requireIdentity(this.app);
+    const api = requireIdentity(this.app), gate = gates().ownerGate(this, api, id, api.getActor(), { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
     must(typeof api.purge === "function", "Update Orbit Identity to delete decisions.");
-    const keys = await api.purge("decision", id, { expectedHeads });
+    gate();
+    const keys = await api.purge("decision", id, { expectedHeads, beforeWrite: gate });
     const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
       try { if (notes().generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }

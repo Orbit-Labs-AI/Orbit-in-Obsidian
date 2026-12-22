@@ -18,6 +18,7 @@ const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
+const { needLive, ownerGate } = require("../owner-gate");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
 
@@ -34,6 +35,7 @@ const FACT_ROWS = [
   ["deadline", "Deadline"], ["priority", "Priority"], ["taskId", "Linked task"], ["permission", "Permission"],
 ];
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
+const REVIEW_FIELDS = new Set(["priority", "permission", "taskId"]);
 const BALLOT_PAUSE_MS = 1500;
 const STALE_EDIT = "This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.";
 const TIE_OWNER_HELP = "These options have the most votes. You break the tie: the option you choose becomes the result.";
@@ -59,7 +61,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   mutate(api, d, patch, move = true) {
-    return queued(this.plugin, () => api.mutate("decision", this.id, move ? withMovedLinks(api, d.values, patch) : patch, { expectedHeads: d.heads }));
+    const gate = ownerGate(this.plugin, api, this.id, this.actor, { reviewed: Object.keys(patch).every(f => REVIEW_FIELDS.has(f)), notOwner: P.OWNER_ONLY });
+    return queued(this.plugin, () => { gate(); return api.mutate("decision", this.id, move ? withMovedLinks(api, d.values, patch) : patch, { expectedHeads: d.heads, beforeWrite: gate }); });
   }
 
   async withBusy(fn, fin) {
@@ -272,7 +275,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       P.must((this.alive || allowClosing) && this.plugin.active, closedError);
       const d = api.get("decision", this.id);
       P.must(!checkOwner || (d && P.manages(api, d, actor) && (!checkConflicts || !hasConflicts(d))), ownerError);
-      P.must(!checkRevision || V.revision(d) === expected, "The decision changed during this action. Review the refreshed record and try again.");
+      P.must(!checkRevision || V.revision(d) === expected, P.STALE_DECISION);
       P.must(!checkFormat2 || V.teamOf(api).decisionFormat >= 2, V.EDITING_OFF);
       return await fn(api, d, actor);
     }, onFinally);
@@ -786,7 +789,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.ballotHelp.textContent = t(
       st.stale ? "Provider unavailable. Any local draft is kept in this view."
         : st.conflict || st.diagnostics.length ? "Voting is read-only until the journal is repaired."
-        : this.archived ? "This decision is archived. Unarchive it to vote again."
+        : this.archived ? (this.archivedDerived ? P.PAGE_DELETED : P.ARCHIVED_VOTE)
         : review ? (review.state === "approved" ? "The page passed review. Reopen the review to change it."
           : !review.canReview ? "Only the page's reviewers give a verdict here."
           : "Choose Approve or Request changes; the page's review state and banner update too.")
@@ -909,7 +912,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
         };
         this.refresh();
       }
-      await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [] }));
+      const beforeWrite = () => needLive(this.app, api.get("decision", this.id), P.ARCHIVED_VOTE);
+      await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [], beforeWrite }));
       if (!recast) {
         const latest = api.get("ballot", key), rev = V.revision(latest);
         this.ownBallot = latest;
@@ -1035,7 +1039,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.editValues();
     let saved = null;
     await this.runMutation({ checkRevision: false, checkFormat2: true, onFinally: () => { if (saved && this.editing === ed) this.endEdit(); else this.refresh(); } }, async (api, d) => {
-      P.must(!d.archived && !V.pageDeleted(this.app, d), "This decision is archived. Restore it before changing it, voting or commenting.");
+      needLive(this.app, d, "This decision is archived. Restore it before changing it, voting or commenting.");
       P.must(d.values.status === "draft" || d.values.status === "open", "Only a draft or an open vote can change. Reopen voting first.");
       P.must(V.sameHeads(d.heads, ed.heads), STALE_EDIT);
       const patch = V.definitionChanges(d.values, this.editValues(d));

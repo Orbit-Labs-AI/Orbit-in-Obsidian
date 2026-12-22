@@ -113,7 +113,7 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
     world.plugin.onload();
     world.records.set(`decision/${ID}`, decisionRecord());
     await world.plugin.vote(ID, ["a"]);
-    assert.deepEqual(world.calls.mutate.map(call => [call.kind, call.options]), [["ballot", { expectedHeads: [] }]]);
+    assert.deepEqual(world.calls.mutate.map(call => [call.kind, call.options.expectedHeads]), [["ballot", []]]);
   });
 
   it("a write relies on the journal's own load instead of reloading Identity first, while an agent request reloads it", async () => {

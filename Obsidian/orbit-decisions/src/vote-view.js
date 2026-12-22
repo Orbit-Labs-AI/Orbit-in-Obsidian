@@ -255,7 +255,7 @@ function nextDeadlineDelay(vote, now = Date.now()) {
 function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
   const v = d?.values || {}, no = (code, extra = {}) => ({ ok: false, code, ...extra });
   if (!d || !state || state.conflicted || hasConflicts(d)) return no("conflict");
-  if (d.archived) return no("archived");
+  if (d.archived) return no("archived", { pageDeleted: d.archived.derived === "document-deleted" });
   if (review || reviewShape(v)) return no("review");
   if (!actor || (v.owner !== actor && admin !== true)) return no("not-owner");
   const result = state.result, tied = result?.tied || [], decider = tieBreaker || v.owner;
