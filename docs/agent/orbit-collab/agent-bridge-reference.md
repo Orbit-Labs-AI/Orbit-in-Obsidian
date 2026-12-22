@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 ---
 
 # Orbit in Obsidian Team Agent Bridge Reference
@@ -88,7 +88,7 @@ Notes that hold for many operations:
 | `access.remove` | `path` | 0.1.0-dev.5. `path`; maintainers only; returns the rules |
 | `access.set` | `path`, `rule` | 0.1.0-dev.5. `path`, `rule` (`{ owners, editors?, duty? }`); maintainers only; returns the rules |
 | `board.layout.get` | none | 0.1.0-dev.5. The whiteboard's positions, `{ nodes: [{ id, x, y, at }] }` (Workspace's `boardLayout()`, [whiteboard positions](../../../Obsidian/orbit-collab-core/CONTRACT.md#whiteboard-positions)); refused with "Update Orbit Identity to save the whiteboard layout." when the workspace module lacks it |
-| `board.layout.set` | `nodes` | 0.1.0-dev.5. `nodes`; Workspace's `setBoardLayout({ nodes })`, which fires `orbit-board-layout:changed`; refused the same way |
+| `board.layout.set` | `nodes` | 0.1.0-dev.5. Workspace's `setBoardLayout({ nodes })` fires `orbit-board-layout:changed`; refused the same way. From 0.1.0-dev.23 send each `{ id, x, y, at }` with `base` set to the previous `{ x, y, at }` or `null` if absent. Keep that base on retry. Check the optional `conflicts: [{ id, current }]` in the response: these cards kept their team positions. Omitting `base` uses the older unguarded behavior. |
 | `comment.add` | checked by Orbit Comments; see the answer | `topicKind` (`task`, `decision` or `document`), `topicId` (omit it for a new document thread), `text`, optional `parentId`, the `anchor` from `comment.capture` for a new document thread, the revisions `expectedSourceHash`, `expectedTopicHeads`, `expectedParentHeads`, and optional `agent` (`{harness, model}`, contract C1). Returns the new comment |
 | `comment.capture` | checked by Orbit Comments; see the answer | `path`, `expectedHash` (the page's current SHA-256), `from` and `to` (character offsets; `0` and `0` for the whole page) and optional `mode` (`text` or `structure`): turns a selection into an anchor for `comment.add` and returns it |
 | `comment.edit` | checked by Orbit Comments; see the answer | `id`, `patch` (`text`, or `deleted` for its owner or an admin), `expectedHeads` and the topic and source revisions, optional `agent` |

@@ -7,9 +7,9 @@ Multi-view team task workspace, embedded task/decision detail pane, review queue
 ## Key capabilities
 
 - **Six Board tabs with 1:1 Notify parity (`OC-37 B`, `OC-38 B`)**: **Related to me**, **Tasks**, **Decisions**, **Reviews**, **Mentions**, and **Message board**—with **Related to me** counts kept in strict 1:1 equality with Orbit Notify.
-- **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export).
+- **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export). When saving a drag or **Tidy layout**, even on retry, Board keeps any cards a teammate has since moved in their new positions.
 - **Tasks in members' notes & embedded detail views (`OC-39`)**: A new task is a block in the task note of its first assignee (`任务与待办.md`), a whole-note task and a checkbox stay in their own note, and no second copy exists. Clicking any task or decision from Board or Orbit Notify opens the embedded Master-Detail pane directly inside Board rather than jumping to raw Markdown lines.
-- **Assigning tasks**: Folder rules alone do not block assigning tasks or asking for edit access through another member's existing Orbit task note. Task permissions still apply.
+- **Assigning tasks**: Folder rules alone do not block assigning tasks or asking for edit access through another member's existing Orbit task note. Board rechecks a recently synced note when you act. Task permissions still apply.
 - **Document tasks, relations & Message Board**: Supports opted-in whole-note tasks (`orbit_kind: document-task`), parent/subtask/prerequisite/related graphs with real-time cycle rejection, in-place expanding team notices with multi-sender/agent addressing, and device-local view choices (`orbit-board-view:<login>`) alongside maintainer team defaults.
 - **One tab with Team activity**: Board and Orbit Notify's Team activity share one tab; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
 
