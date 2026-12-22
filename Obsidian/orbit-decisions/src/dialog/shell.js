@@ -8,11 +8,11 @@ const { dateField } = require("../../../orbit-core/ui/date-picker");
 const { deleteButton } = require("../../../orbit-collab-core/delete-button");
 const {
   openTrajectory, openDecisionHistory, reviewsByDecision, reviewSteps,
-  stateChip, roundChip, VERDICT_STEPS, journalListing, decisionRecords,
+  stateChip, roundChip, VERDICT_STEPS,
 } = require("../../../orbit-core/collab/trajectory");
+const { journalListing, decisionRecords } = require("../../../orbit-core/collab/journal-listing");
 const { documentStateChip, documentStateKey, documentStates, DOCUMENT_STATE_LOOKS } = require("../../../orbit-core/collab/document-state");
 const { isReviewDecision } = require("../../../orbit-core/collab/core-constants");
-const { decisionState, HELD_VOTE_TEXT } = require("../../../orbit-core/collab/decisions-tally");
 const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("../../../orbit-core/collab/pickers");
 const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
@@ -424,7 +424,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const shown = V.shownValues(v, vote), st = V.stateLabel(vote, { stale });
     setChip(this.statusEl, t(st.label), st.tone);
     this.statusEl.dataset.state = this.root.dataset.state = st.state;
-    const note = vote?.result?.incomplete ? null : V.stateNote(vote, api, d);
+    const note = V.stateNote(vote, api, d);
     setChip(this.noteChip, note?.text || "", note?.tone || "orange", !note);
     const prio = V.priorityOf(v);
     this.root.dataset.priority = prio;
@@ -631,17 +631,15 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   shownVote(api, d, now) {
     const p = this.pendingBallot;
-    if (!p || p.decisionId !== d?.id) return voteState(api, d, now);
-    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], V.voteInputs(api, now)); }
-    catch { return voteState(api, d, now); }
+    return (p && p.decisionId === d?.id && voteState(api, d, now, { ballot: p.record })) || voteState(api, d, now);
   }
 
   renderTally(v, tally, unavailable, api) {
     const counts = b => tally.ballots.some(e => e.actor === b.values.owner);
-    const withdrawn = unavailable ? 0 : decisionRecords(api, "ballot", this.id).filter(b => b.values.withdrawn && !hasConflicts(b) && !counts(b)).length;
+    const unread = unavailable ? null : V.heldNote(this.vote), withdrawn = unavailable ? 0 : decisionRecords(api, "ballot", this.id).filter(b => b.values.withdrawn && !hasConflicts(b) && !counts(b)).length;
     const deps = unavailable ? "unavailable" : [
       v.status, v.eligible?.length || 0, v.quorum || 0, tally.voters, tally.quorumMet, tally.excluded,
-      withdrawn, tally.void?.length || 0, v.status === "open" && !!V.voteResult(v, tally).tied?.length, tally.held || 0,
+      withdrawn, tally.void?.length || 0, v.status === "open" && !!V.voteResult(v, tally).tied?.length, unread,
     ];
     memo(this, "tally", this.tallyEl, v.status !== "draft", deps, box => {
       if (unavailable) { el(box, "span", "orbit-decisions-tally-text od-sub", t("Tally unavailable")); return; }
@@ -654,7 +652,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const excluded = Math.max(0, tally.excluded - withdrawn - (tally.void?.length || 0));
       if (excluded) el(line, "span", "orbit-decisions-tally-text is-warning", t("{count} not counted; review More", { count: excluded }));
       if (v.status === "open" && V.voteResult(v, tally).tied?.length) chip(line, t("Tied"), "orange");
-      if (tally.held > 0) el(line, "span", "orbit-decisions-tally-text is-warning", t(HELD_VOTE_TEXT));
+      if (unread) el(line, "span", "orbit-decisions-tally-text is-warning", unread.text);
       const bar = el(box, "div", "od-prog", undefined, { "aria-hidden": "true" });
       el(bar, "span", "od-fill").style.transform = `scaleX(${Math.min(1, tally.voters / Math.max(v.quorum || 0, total, 1)).toFixed(4)})`;
     });
@@ -1576,7 +1574,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const recorded = V.revision(d);
     if (this.mine.repair?.revision !== recorded) this.mine.repair = { revision: recorded, picks: {}, chosen: {} };
     const draft = this.mine.repair, plan = draft.plan = repairOf(api, d, draft), { versions, picks, quorum, values: v, kept, proposal, after } = plan, multiple = v.mode === "multiple";
-    const waits = kept.status === "open" && after?.phase === "ended" ? V.stateNote(after, api, d)?.text || (after.outcome ? optionLabel(v, after.outcome) : t("final counts")) : "";
+    const waits = kept.status === "open" && after?.phase === "ended" ? (V.stateNote(after, api, d) || V.heldNote(after))?.text || (after.outcome ? optionLabel(v, after.outcome) : t("final counts")) : "";
     memo(this, "repair", this.repairEl, true, [this.actor, recorded, plan.patch, kept, proposal, quorum, plan.outcomes, plan.lost, plan.missingTasks, plan.ready, waits, writable], box => {
       heading(box, "Resolve conflicts");
       el(box, "p", "orbit-ui-field-help", t("Two devices saved different versions of: {fields}. Choose what stays.", {

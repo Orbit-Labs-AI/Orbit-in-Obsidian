@@ -10,6 +10,7 @@ const {
   DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
   has, plain, ensure, stable, freeze, stampAfter, validateFields, teamOf, causalOrder, causalAncestors, standingWriters, snapshotOf,
 } = require("./core-constants");
+const { decisionRecords } = require("./journal-listing");
 
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const heldVoteError = () => Object.assign(new Error(HELD_VOTE_TEXT), { code: "NOT_READY", detail: "held" });
@@ -448,6 +449,18 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
   return store(state);
 }
 
+function voteInputs(api) {
+  let team = {};
+  try { team = api?.team?.() || team; } catch {}
+  return { team, heldBallots: heldBallotsFor(api) };
+}
+
+function voteOf(api, record, { now = Date.now(), patch = null, ballot = null } = {}) {
+  let ballots = decisionRecords(api, "ballot", record.id);
+  if (ballot) ballots = [...ballots.filter(b => b.id !== ballot.id), ballot];
+  return decisionState(patch ? afterWrite(record, patch, ballots) : record, ballots, { ...voteInputs(api), now });
+}
+
 function voteWakeAt(state) {
   if (state?.phase !== "voting" && state?.phase !== "ended") return Infinity;
   const deadline = Date.parse(state.deadline);
@@ -497,6 +510,6 @@ function decisionBlocks(text) {
 
 module.exports = {
   HELD_VOTE_TEXT, heldVoteError, heldBallotsOf, heldBallotsFor, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
-  extensionOf, latestWith, timesBeforeEnd, afterWrite, sameBallotAnswer, voteTally, decisionState, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  extensionOf, latestWith, timesBeforeEnd, afterWrite, sameBallotAnswer, voteTally, decisionState, voteInputs, voteOf, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
   isDecisionFence, decisionBlocks,
 };
