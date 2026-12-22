@@ -785,7 +785,7 @@ class TaskDetailPane {
     const notePath = rec.source?.managed ? "" : (rec.source?.path || rec.values.note || "");
     let link = `obsidian://orbit-board?task=${encodeURIComponent(rec.id)}`;
     if (notePath) {
-      const file = this.app.vault?.getAbstractFileByPath?.(notePath), sub = rec.source?.blockId ? `#^${rec.source.blockId}` : "";
+      const file = this.app.vault?.getAbstractFileByPath?.(notePath), sub = rec.source?.linkId ? `#^${rec.source.linkId}` : "";
       const alias = taskTitle(rec).replace(/[[\]|#^]/g, " ").replace(/\s+/g, " ").trim();
       link = file && typeof this.app.fileManager?.generateMarkdownLink === "function" ? this.app.fileManager.generateMarkdownLink(file, "", sub, alias) : `[[${notePath.replace(/\.md$/i, "")}${sub}|${alias}]]`;
     }
