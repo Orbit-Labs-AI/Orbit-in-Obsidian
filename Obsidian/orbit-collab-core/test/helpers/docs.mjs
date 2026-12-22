@@ -68,6 +68,14 @@ export function tables(lines) {
   return result;
 }
 
+export function rowSites(file, topic, expected, rows) {
+  const { fresh, gone } = compareSites(expected.map(key => ({ file, key })), rows.map(({ line, key }) => ({ file, line, key })));
+  return [
+    ...fresh.map(site => ({ ...site, key: `unexpected ${topic}: ${site.key}` })),
+    ...gone.map(site => ({ ...site, line: 1, key: `missing ${topic}: ${site.key}` })),
+  ];
+}
+
 const allowlist = fileURLToPath(new URL("../docs-allowlist.json", import.meta.url));
 export function checkDocs(t, check, sites) {
   const before = existsSync(allowlist) ? JSON.parse(readFileSync(allowlist, "utf8"))[check] : null;
