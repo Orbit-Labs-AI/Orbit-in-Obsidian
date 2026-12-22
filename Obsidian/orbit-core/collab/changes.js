@@ -180,7 +180,8 @@ async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
   return withGit(app, async git => {
     let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
-    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
+    const headSpec = `${change.head}:${change.path}`;
+    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", headSpec].filter(Boolean);
     let blobs = await git.blobs(specs);
     if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
       let resolved = "";
@@ -200,8 +201,8 @@ async function readChange(app, change, { git: given = null } = {}) {
       if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
     }
     const baseSpec = change.base && oldPath ? `${change.base}:${oldPath}` : "";
-    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-    if (before === null && blobs.get(baseSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    if (blobs.get(baseSpec)?.tooLarge || blobs.get(headSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, headSpec);
     return { before: before ?? "", after, oldPath };
   }, given);
 }
