@@ -619,7 +619,7 @@ class ConfigSync {
   async trustedText(p) {
     if (!this.git) return null;
     const who = await this.authorship(p);
-    if (who.unsettled) throw new Error(t("this device does not know yet which maintainer key to trust"));
+    if (who.unsettled) throw new Error(t("this device cannot confirm yet who wrote it"));
     if (this.deviceTrusted()) {
       if (!who.trusted) { this.reportUntrusted(p, who.login); return who.sha ? this.textAt(who.sha, p) : null; }
       return fileText(this.adapter, p);

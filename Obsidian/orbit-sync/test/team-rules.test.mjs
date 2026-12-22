@@ -74,6 +74,16 @@ function twoSigners(s) {
   s.git(desktop, "commit", "-q", "-a", "--amend", "--no-edit");
   s.git(desktop, "push", "-q", "origin", "collab");
 }
+function secondBeginning(s, author, files) {
+  const folder = s.clone(`beginning-${author}`);
+  for (const [option, value] of [["user.name", author], ["user.email", `${author}@users.noreply.github.com`]]) s.git(folder, "config", option, value);
+  s.git(folder, "checkout", "-q", "--orphan", "beginning");
+  s.git(folder, "rm", "-rfq", ".");
+  for (const [file, text] of Object.entries(files)) s.write(folder, file, text);
+  s.git(folder, "add", "-A");
+  s.git(folder, "commit", "-q", "-m", "another beginning");
+  return folder;
+}
 const until = async ok => { for (let turn = 0; turn < 200 && !ok(); turn += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(ok(), `never came true: ${ok}`); };
 
 describe("The team's rules are those of the version that is checked out, whoever brought it", () => {
@@ -335,6 +345,33 @@ describe("A rules file that cannot be used is not an empty file", () => {
     await bob.sync();
     await bob.sync();
     assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), bob.held(), bob.problem("signers")], ["guide\n", "bob changed the numbers\n", [], ""]);
+  });
+
+  for (const [what, arrive] of [
+    ["has two first maintainer lists", async (s, bob) => {
+      const folder = secondBeginning(s, "maint", { [SYNC]: syncFile(["maint"]) });
+      s.git(folder, "checkout", "-q", "collab");
+      s.git(folder, "merge", "-q", "-s", "ours", "--allow-unrelated-histories", "-m", "both", "beginning");
+      s.git(folder, "push", "-q", "origin", "collab");
+      await bob.sync();
+    }],
+    ["was replaced by a stranger's, without any rules file,", async s => {
+      const folder = secondBeginning(s, "mallory", { [SYNC]: syncFile(["mallory"]), [GUIDE]: "guide\n", [MONEY]: "numbers\n", [NOTE]: "a\n" });
+      s.git(folder, "push", "-qf", "origin", "beginning:collab");
+      s.git(s.bob, "fetch", "-q", "origin");
+      s.git(s.bob, "reset", "-q", "--hard", "origin/collab");
+    }],
+  ]) it(`a device that cannot verify the maintainers because the history ${what} keeps the rules it knew, also after a restart`, async t => {
+    const s = team(t), bob = await joined(s);
+    await arrive(s, bob);
+    for (const when of ["in the session", "after a restart"]) {
+      if (when === "after a restart") bob.restart();
+      for (const [file, text] of [[GUIDE, "bob rewrote the guide"], [MONEY, "bob changed the numbers"], [DIARY, "private"], [NOTE, "shared"]]) bob.write(file, `${text} ${when}\n`);
+      await bob.sync();
+      assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), s.remoteText(DIARY), s.remoteText(NOTE), bob.held()], ["guide\n", "numbers\n", null, `shared ${when}\n`, [MONEY]], when);
+      assert.match(bob.problem("maintainer-history"), /first maintainer list|首份维护者名单/, when);
+      assert.deepEqual(["protection", "access"].map(name => typeof JSON.parse(fs.readFileSync(path.join(s.bob, `.git/orbit-sync/${name}-last.json`), "utf8")).text), ["string", "string"], "the copies of the rules stay");
+    }
   });
 
   it("one failed look at the list of keys is no answer that counts as no rules once the list can be read", async t => {

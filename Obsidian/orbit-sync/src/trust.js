@@ -413,6 +413,7 @@ async function buildMaintainerChain(git, hs, opts) {
   const listOfBlob = id => lists.get(oidOfTag(id)) || null;
   const accepted = [...decisive].filter(sha => { const l = loginAt(touching.get(sha)), m = listOfBlob(blobAt(sha)); return Boolean(l) && Array.isArray(m) && m.includes(l); });
   const genesis = accepted.length === 1 ? accepted[0] : null;
+  const ambiguous = !genesis && (geneses.length > 1 || (geneses.length === 1 && !decisive.size)), unsettled = ambiguous && Boolean(anchor?.length || known);
   const adopted = genesis ? ancestorsOf(graph, genesis) : new Set(), adoptedList = genesis ? listOfBlob(blobAt(genesis)) || [] : null;
   const versions = [], seenOf = new Map(), beforeOf = new Map(), blobOf = new Map(), allowed = new Set(), empty = new Set(), maxCache = new WeakMap();
   const maximal = seen => {
@@ -444,11 +445,11 @@ async function buildMaintainerChain(git, hs, opts) {
   const headList = tipForce.length ? intersectLists(tipForce.map(i => versions[i].maintainers)) : [];
   const headBlob = graph.tip ? blobOf.get(graph.tip) : MISSING;
   return Object.freeze({
-    kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify([genesis, versions.map(v => [v.sha, v.maintainers])]), "utf8"))}`, error: null,
+    kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify([genesis, versions.map(v => [v.sha, v.maintainers]), unsettled]), "utf8"))}`, error: null,
     maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers }))),
     headTrusted: tipForce.length > 0 && tipForce.every(i => versions[i].blob === headBlob),
     roster: rosterUsed([...touching.values()].map(r => commitOf(r.sha, r.parents.join(" "), r.email, r.name, members))),
-    ambiguous: !genesis && (geneses.length > 1 || (geneses.length === 1 && !decisive.size)),
+    ambiguous, unsettled,
     allows: c => {
       const s = typeof c?.sha === "string" ? c.sha.toLowerCase() : "";
       if (allowed.has(s)) return true;
@@ -706,9 +707,10 @@ async function authorship(git, p, maintainers, members = [], list = null, opts =
   const ck = !list && hs ? `${authKey(maintainers, members)}\0${signers.active ? 1 : 0}:${signers.compromised ? 1 : 0}:${signersHash(signers)}\0${p}` : "";
   if (ck && hs.authorshipCache.has(ck)) return hs.authorshipCache.get(ck);
   const [headTree, commits] = await Promise.all([!list && hs ? loadHeadTree(git, hs) : null, list || historyForPath(git, p, members, hs, opts)]);
-  const res = !commits.length
+  const found = !commits.length
     ? { trusted: true, login: "", sha: null, untracked: true }
     : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts), headName(hs));
+  const res = maintainers?.unsettled ? { ...found, unsettled: true } : found;
   if (ck) hs.authorshipCache.set(ck, res);
   return res;
 }
@@ -728,7 +730,7 @@ async function newestUsable(git, p, maintainers, members, opts, use) {
   let left = await historyForPath(git, p, members, await resolveHeadState(git, ctx), opts);
   while (left.length) {
     const { sha, unsettled } = await authorship(git, p, maintainers, members, left, { ...opts, context: ctx }), at = left.findIndex(c => c.sha === sha);
-    if (unsettled) throw new Error("No maintainer key is in force on this device.");
+    if (unsettled) throw new Error("This device cannot tell yet whose versions count.");
     if (at < 0) return undefined;
     const read = await readRules(() => textAtCommit(git, sha, p), use);
     if (read.state !== "unusable") return read.value;

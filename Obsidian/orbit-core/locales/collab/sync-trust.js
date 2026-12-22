@@ -14,6 +14,6 @@ module.exports = {
   "its folder is a link to a place outside the vault": "它所在的文件夹是一个指向仓库之外的链接",
   "{path} has no version from the maintainers; Orbit Sync checks plugin files without it.": "{path} 没有维护者的版本；Orbit Sync 校验插件文件时不使用它。",
   "{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.": "{path} 没有维护者的版本；在维护者提交它之前，团队设置不会应用。",
-  "this device does not know yet which maintainer key to trust": "这台设备还不知道该信任哪个维护者密钥",
+  "this device cannot confirm yet who wrote it": "这台设备暂时无法确认它由谁写入",
   "{plugins} could not be verified and stay off on this device until they can.": "{plugins} 无法验证，在能验证之前在本设备上保持关闭。",
 };
