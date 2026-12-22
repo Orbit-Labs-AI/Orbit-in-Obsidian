@@ -112,6 +112,62 @@ describe("devices that change one task note at the same time", () => {
     });
   }
 
+  const PAGE = PATH.replace("任务与待办", "已完成任务 2026 Q4"), own = raw => tasks.parsePersonalTasks(raw).tasks;
+  const apart = async (t, { files = {}, onAlice, onBob, order, records = 0 }) => {
+    const team = await createTeam(t, { devices: ["alice", "bob"], files: { "README.md": "init\n", [PATH]: note([task(1), task(2), task(3), task(4)]), ...files } }), [alice, bob] = team.devices;
+    await team.run(["alice", "bob"]);
+    onAlice(alice);
+    onBob(bob);
+    await team.run(order);
+    await team.converged();
+    const names = team.lab.remotePaths(), notes = names.filter(name => /\.md$/.test(name) && alice.text(name)?.includes("<!-- orbit-tasks:")), all = notes.flatMap(name => own(alice.text(name)).map(({ data }) => data.id));
+    assert.deepEqual(all.sort(), [...new Set(all)].sort(), "no task stands in two notes");
+    assert.equal(names.filter(name => name.includes("/conflicts/")).length, records);
+    return { team, notes, read: name => own(alice.text(name)).map(({ data, checkbox, section }) => [data.title, data.status, data.due || "", checkbox, section]).sort() };
+  };
+  const moveAndStartAgain = bob => { bob.rename(PATH, ELSEWHERE); bob.write(PATH, note([task(9)])); }, finished = title => [title, "done", "", "x", "done"], open = (title, due = "") => [title, "todo", due, " ", "todo"];
+  const rewritten = raw => [1, 2, 3, 4].reduce((text, index) => change(index, { due: `2026-12-3${index % 2}`, title: `Release step number ${index} of the plan` }, "bob", 2)(text), raw).replace("# Tasks", "# The list of the release, rewritten from the ground up for the last week of the year");
+  const moveRewritten = bob => { bob.edit(PATH, rewritten); bob.rename(PATH, ELSEWHERE); };
+  for (const order of [["bob", "alice", "bob"], ["alice", "bob", "alice"]]) {
+    it(`a list that one member moves away and starts anew: what the other finished in the old list is finished where the tasks are now, ${order[1]} merging`, async t => {
+      const { notes, read } = await apart(t, { order, onAlice: alice => alice.edit(PATH, change(3, { status: "done" }, "alice", 1)), onBob: moveAndStartAgain });
+      assert.deepEqual([notes.length, read(PATH), read(ELSEWHERE)], [2, [open("Task 9")], [open("Task 1"), open("Task 2"), finished("Task 3"), open("Task 4")]]);
+    });
+
+    it(`a list that is moved after every task in it changed, so that Git sees no rename: the tasks live on in the new place only, with both members' changes, ${order[1]} merging`, async t => {
+      const { notes, read } = await apart(t, { order, onAlice: alice => alice.edit(PATH, change(3, { status: "done" }, "alice", 1)), onBob: moveRewritten });
+      assert.deepEqual(notes, [ELSEWHERE]);
+      assert.deepEqual(read(ELSEWHERE), [1, 2, 3, 4].map(index => { const title = `Release step number ${index} of the plan`, due = `2026-12-3${index % 2}`; return index === 3 ? [title, "done", due, "x", "done"] : open(title, due); }));
+    });
+
+    it(`finished work that moves to its period page while a colleague opens it again stands on that page alone, and what clashes is asked there, ${order[1]} merging`, async t => {
+      const done = index => change(index, { status: "done" }, "bob", 1), base = done(1)(done(2)(note([task(1), task(2), task(3), task(4)]))), page = note([task(8, { status: "done" })]);
+      const roll = bob => { const { raw, blocks } = tasks.removeBlocks(bob.text(PATH), [id(1), id(2)]); bob.write(PATH, raw); bob.write(PAGE, change(1, { due: "2026-12-30" }, "bob", 3)(tasks.insertBlocks(bob.text(PAGE), blocks))); };
+      const { team, read } = await apart(t, { order, records: 1, files: { [PATH]: base, [PAGE]: page }, onAlice: alice => alice.edit(PATH, raw => change(1, { status: "in-progress", due: "2026-12-31" }, "alice", 4)(raw)), onBob: roll });
+      assert.deepEqual(read(PATH), [open("Task 3"), open("Task 4")]);
+      assert.deepEqual(read(PAGE).map(([title, status]) => [title, status]), [["Task 1", "in-progress"], ["Task 2", "done"], ["Task 8", "done"]]);
+      const record = JSON.parse(team.lab.remoteText(team.lab.remotePaths().find(name => name.includes("/conflicts/"))));
+      assert.deepEqual([record.path, record.pointer, record.quote], [PAGE, [{ id: id(1), title: "Task 1" }, "due"], order[1] === "alice" ? '"due":"2026-12-31"' : '"due":"2026-12-30"']);
+      assert.equal(team.lab.remoteText(PAGE).slice(record.from, record.to), record.quote);
+    });
+  }
+
+  it("a list that two members move to different names keeps its tasks under one of them, with both members' changes; the other note keeps its text, and the card names both", async t => {
+    const OTHER = "Notes/十二月.md", move = (to, change) => device => { device.edit(PATH, change); device.rename(PATH, to); };
+    const { team, notes, read } = await apart(t, { records: 1, order: ["bob", "alice", "bob"], onAlice: move(OTHER, change(3, { status: "done" }, "alice", 1)), onBob: move(ELSEWHERE, raw => change(1, { due: "2026-12-30" }, "bob", 2)(raw).replace("# Tasks\n", "# Tasks of the release\n")) });
+    assert.deepEqual([notes.sort(), read(OTHER), read(ELSEWHERE)], [[OTHER, ELSEWHERE].sort(), [open("Task 1", "2026-12-30"), open("Task 2"), finished("Task 3"), open("Task 4")], []]);
+    assert.match(team.lab.remoteText(ELSEWHERE), /^# Tasks of the release$/m);
+    const { kind, ours, theirs } = JSON.parse(team.lab.remoteText(team.lab.remotePaths().find(name => name.includes("/conflicts/"))));
+    assert.deepEqual([kind, ours, theirs], ["special", OTHER, ELSEWHERE]);
+  });
+
+  it("words that a member wrote around the tasks of a list that has moved stay in the old note, and its deletion is asked about", async t => {
+    const { team, read } = await apart(t, { records: 1, order: ["bob", "alice", "bob"], onAlice: alice => alice.edit(PATH, raw => `${change(3, { status: "done" }, "alice", 1)(raw)}\nCall Lin first.\n`), onBob: moveRewritten });
+    assert.deepEqual(read(PATH), []);
+    assert.match(team.lab.remoteText(PATH), /\nCall Lin first\.\n$/);
+    assert.deepEqual(read(ELSEWHERE).map(([title, status]) => [title, status]), [1, 2, 3, 4].map(index => [`Release step number ${index} of the plan`, index === 3 ? "done" : "todo"]));
+  });
+
   it("two tasks that become each other's parent at the same time never lock the note", async t => {
     const { text, records } = await race(t, change(1, { parentId: id(4) }, "alice", 1), change(4, { parentId: id(1) }, "bob", 2));
     const parents = new Map(tasks.parsePersonalTasks(text).tasks.map(({ data }) => [data.title, data.parentId]));

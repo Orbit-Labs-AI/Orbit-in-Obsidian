@@ -1757,6 +1757,13 @@ class SyncEngine {
     };
     const [markerOurs, markerTheirs] = await Promise.all([this.storeMarker(ours), this.storeMarker(theirs)]), moved = markerOurs || markerTheirs;
     const derived = (p, b) => { try { return (moved && inLayout(storeCanon(p), 1)) || Boolean(this.settings.derived?.(p, b)); } catch { return false; } };
+    const isNote = p => /\.md$/i.test(p), lists = [], written = new Map(), write = async (p, content, mode) => { written.set(p, content); await put(p, content, mode); };
+    const settle = async (p, conflicts, other, names) => {
+      for (const c of conflicts) {
+        const item = await record(p, { ...c, ...names }), hadCopy = Boolean(item.copyPath);
+        if (other && this.capConflictItem(item, other, at) && !hadCopy) await put(item.copyPath, other, "100644");
+      }
+    };
     const merge = async (p, base, mine, other, mode, names = {}) => {
       if (diagnosticsPath(p)) { if (mine === null && other === null) await drop(p); else await put(p, unionLines(mine, other), mode); return; }
       let res = mergeFile({ path: p, base, ours: mine, theirs: other, now: new Date(at) });
@@ -1766,12 +1773,10 @@ class SyncEngine {
         if (res.copies.length) res = mergeFile({ path: p, base, ours: mine, theirs: other, theirsLogin: tl, now: new Date(at) });
       }
       if (!settled && derived(p, base)) { const k = (await newerSide(p)) === "theirs" ? other : mine; if (k === null) await drop(p); else await put(p, k, mode); return; }
-      if (res.content === null) await drop(p); else await put(p, res.content, mode);
+      if (res.content === null) await drop(p); else await write(p, res.content, mode);
       for (const c of res.copies) await put(c.path, c.content, "100644");
-      for (const c of res.conflicts) {
-        const item = await record(p, { ...c, ...names }), hadCopy = Boolean(item.copyPath);
-        if (other && this.capConflictItem(item, other, at) && !hadCopy) await put(item.copyPath, other, "100644");
-      }
+      await settle(p, res.conflicts, other, names);
+      lists.push({ path: p, base, ours: mine, theirs: other });
     };
     let ids = null;
     const deviceSide = async (p, dev) => {
@@ -1789,6 +1794,11 @@ class SyncEngine {
         await putEntry(r.theirs, b.mode, b.sha);
         if (![r.base, r.ours, r.theirs].some(p => derived(p) || diagnosticsPath(p) || deviceFile(p))) {
           await record(r.ours, { kind: "special", ...r, theirsPath: r.theirs });
+          if (isNote(r.ours) && isNote(r.theirs)) {
+            const mine = await blob(a), other = await blob(b);
+            written.set(r.ours, mine).set(r.theirs, other);
+            lists.push({ path: r.theirs, base: await this.blobAt(`${mergeBase}:${r.base}`), ours: null, theirs: other, twin: true });
+          }
         }
       }
     }
@@ -1818,6 +1828,7 @@ class SyncEngine {
         const keep = mine || other;
         await putEntry(p, fileMode(keep.mode), keep.sha);
         if (!derived(p)) await record(p, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
+        if (isNote(p)) { written.set(p, await blob(keep)); lists.push({ path: p, base: await blob(base), ours: await blob(mine), theirs: await blob(other) }); }
         continue;
       }
       await merge(p, await blob(base), await blob(mine), await blob(other), (mine || other || base).mode);
@@ -1832,6 +1843,14 @@ class SyncEngine {
     }
     const byGit = joined.filter(p => !deviceFile(p)), again = byGit.length ? await require("./joined-files").filesToMergeAgain(this.git, { paths: byGit, tree, mergeBase, ours, theirs }) : [];
     for (const f of again) await merge(f.path, f.base, f.ours, f.theirs, "100644", f.names);
+    if (tree && lists.some(({ base }) => base?.includes("<!-- orbit-tasks:"))) {
+      const revs = { ours, theirs }, changed = side => [...diffs[side]], maxBytes = MAX_BYTES;
+      await require("./moved-tasks").rejoinMovedTasks(lists, {
+        records, settle, changed, put: (p, content) => write(p, content, "100644"), read: async p => (written.has(p) ? written.get(p) : this.blobAt(`${tree}:${p}`)),
+        blobs: async (side, names) => new Map([...await this.catBlobs(names.map(name => `${revs[side]}:${name}`), { maxBytes })].map(([spec, content]) => [spec.slice(revs[side].length + 1), content])),
+        drop: async p => { await drop(p); written.set(p, null); records.splice(0, records.length, ...records.filter(item => item.path !== p)); },
+      });
+    }
     let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
     if (records.length && tree) folder = await this.spellIn(tree, folder);
     for (const item of records) await put(`${folder}/${item.id}.json`, Buffer.from(`${JSON.stringify(item, null, 2)}\n`, "utf8"), "100644");
