@@ -1,9 +1,9 @@
 "use strict";
-const { decisionState, heldBallotsOf, HELD_VOTE_TEXT } = require("../orbit-core/collab/decisions-tally");
+const { decisionTodos } = require("./relevance");
+const { decisionState, heldBallotsFor, HELD_VOTE_TEXT } = require("../orbit-core/collab/decisions-tally");
 
 function voteInputs(api) {
-  const held = api?.held?.();
-  return { team: api?.team?.() || {}, heldBallots: held?.records?.length ? id => heldBallotsOf(held, id) : null };
+  return { team: api?.team?.() || {}, heldBallots: heldBallotsFor(api) };
 }
 
 function notificationVotes(ballots, { team, heldBallots, now }) {
@@ -20,7 +20,10 @@ function notificationVotes(ballots, { team, heldBallots, now }) {
     const vote = of(record);
     return vote.phase === "ended" && !vote.result?.incomplete ? Date.parse(vote.deadline || "") || 0 : 0;
   };
-  return { byDecision, byId, of, ended };
+  const todos = (record, vote, actor, memberIds) => decisionTodos(record, vote, actor, {
+    team, memberIds, heldBallots, ballot: byId.get(`${record.id}--${actor}`) || null,
+  });
+  return { byDecision, byId, of, ended, todos };
 }
 
 module.exports = { voteInputs, notificationVotes, HELD_VOTE_TEXT };

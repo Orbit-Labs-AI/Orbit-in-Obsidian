@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createAdapter } from "../../orbit-testkit/adapter.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
-import { configSyncFor, installWindow, pluginManager, policy, syncFile } from "./config-fixtures.mjs";
+import { configSyncFor, installWindow, pluginManager, policy, require, syncFile } from "./config-fixtures.mjs";
+
+const { SettingAttempts } = require("../src/setting-attempts");
 
 const DATA = ".obsidian/plugins/alpha/data.json", SHARED = "Tools/obsidian/plugins/alpha.json";
 function settings(t, local, shared, entry = { policy: "shared" }) {
@@ -18,6 +20,152 @@ function settings(t, local, shared, entry = { policy: "shared" }) {
   config.idle = () => true;
   return { config, disk, plugin: plugins.plugins.alpha };
 }
+
+for (const role of ["maintainer", "member"]) {
+  test(`a ${role} drops removed shared entries without losing local or unknown settings`, async t => {
+    const old = { "folder/two": "icon", settings: { shared: 1 }, kept: 2 };
+    const local = { ...old, settings: { ...old.settings, mine: 3 }, recent: 9 };
+    const { config, disk, plugin } = settings(t, local, { kept: 2 }, { policy: "shared", local: ["settings.mine", "recent"] });
+    config.state.base.alpha = old;
+    config.role = role;
+    plugin.onExternalSettingsChange = async () => {};
+    await config.applySettings("alpha");
+    await config.applySettings("alpha");
+    assert.deepEqual(JSON.parse(disk.text(DATA)), { kept: 2, settings: { mine: 3 }, recent: 9 });
+    assert.deepEqual(JSON.parse(disk.text(SHARED)), { kept: 2 });
+  });
+}
+
+test("a maintainer can remove the last shared key without removing unrelated settings", async t => {
+  const { config, disk } = settings(t, { recent: 9 }, { settings: { color: "red", extra: true } }, { policy: "keys", keys: ["settings.color"] });
+  config.state.base.alpha = { settings: { color: "red" } };
+  await config.applySettings("alpha");
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), { settings: { extra: true } });
+  assert.deepEqual(JSON.parse(disk.text(DATA)), { recent: 9 });
+});
+
+test("two maintainers' edits to different nested values combine, including additions and deletions", async t => {
+  const base = { settings: { a: 0, b: 0, gone: true, nullable: null } };
+  const local = { settings: { a: 1, b: 0, gone: true, list: [2], added: { x: 1 } } };
+  const remote = { settings: { a: 0, b: 1, nullable: null, list: [3], added: { y: 2 } } };
+  const { config, disk, plugin } = settings(t, local, remote);
+  plugin.onExternalSettingsChange = async () => {};
+  config.state.base.alpha = base;
+  await config.applySettings("alpha");
+  const expected = { settings: { a: 1, b: 1, list: [2], added: { x: 1, y: 2 } } };
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), expected);
+  assert.deepEqual(JSON.parse(disk.text(DATA)), expected);
+});
+
+test("shared dictionary keys are literal while named settings and local exclusions are paths", () => {
+  const data = { "notes/plan.md": "star", notes: { plan: { md: "nested" }, last: "here" }, scriptPath: "/local" };
+  const entry = { policy: "shared", local: ["notes.last"], defaults: {} };
+  const shared = { "notes/plan.md": "star", notes: { plan: { md: "nested" } } };
+  assert.deepEqual(policy.project(data, entry), shared);
+  assert.deepEqual(policy.merge({ notes: { last: "here" } }, shared, entry), { ...shared, notes: data.notes });
+  assert.deepEqual(policy.project(data, { ...entry, policy: "keys", keys: ["notes.plan.md"] }), { notes: shared.notes });
+});
+
+test("a local path excluded from sharing is not erased as a team deletion", async t => {
+  const old = { folder: "shared", enabled: true };
+  const local = { folder: "/Users/test/private", enabled: true, "notes/plan.md": "personal" };
+  const { config, disk, plugin } = settings(t, local, old, { policy: "shared", local: ["notes/plan.md"] });
+  config.state.base.alpha = old;
+  plugin.onExternalSettingsChange = async () => {};
+  await config.applySettings("alpha");
+  assert.deepEqual(JSON.parse(disk.text(DATA)), local);
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), { enabled: true });
+});
+
+test("a non-object settings file is not a request to remove the entire shared dictionary", async t => {
+  const old = { color: "red" };
+  const { config, disk, plugin } = settings(t, old, []);
+  config.state.base.alpha = old;
+  config.role = "member";
+  plugin.onExternalSettingsChange = async () => {};
+  await config.applySettings("alpha");
+  assert.ok(config.problems.has("settings-alpha"));
+  assert.deepEqual(JSON.parse(disk.text(DATA)), old);
+});
+
+test("only a completed write starts an hour of watching the same value", () => {
+  const attempts = new SettingAttempts(3);
+  const check = at => attempts.plan("alpha", { local: { width: 1 }, merged: { width: 2 } }, at);
+  for (let i = 0; i < 5; i++) assert.deepEqual(check(0).held, []);
+  for (let i = 0; i < 3; i++) check(100).applied();
+  assert.deepEqual(check(3600000).held, ["width"]);
+  assert.deepEqual(check(3600100).held, []);
+});
+
+test("saves while a reload waits do not count as attempts to apply the same setting", async t => {
+  const { config, disk } = settings(t, { color: "red" }, { color: "blue" }, { policy: "keys", keys: ["color"] });
+  config.role = "member";
+  config.idle = () => false;
+  for (let recent = 1; recent <= 5; recent++) {
+    disk.outside.write(DATA, JSON.stringify({ color: "red", recent }));
+    await config.applySettings("alpha");
+  }
+  config.idle = () => true;
+  await config.runReloads();
+  assert.deepEqual(JSON.parse(disk.text(DATA)), { color: "blue", recent: 5 });
+  assert.equal(config.problems.has("converge-alpha"), false);
+});
+
+test("two maintainers stop publishing a device value back and forth but can still share other settings", async t => {
+  const cleanup = [], original = { view: { width: 0, color: "red" } };
+  const device = () => settings({ after: fn => cleanup.unshift(fn) }, original, original);
+  t.after(() => { for (const close of cleanup) close(); });
+  const first = device(), second = device();
+  for (const [device, width] of [[first, 100], [second, 200]]) {
+    device.plugin.onExternalSettingsChange = async () => {
+      const data = JSON.parse(device.disk.text(DATA));
+      data.view.width = width;
+      device.disk.outside.write(DATA, JSON.stringify(data));
+    };
+    await device.config.applySettings("alpha");
+  }
+  first.disk.outside.write(DATA, JSON.stringify({ view: { width: 100, color: "red" } }));
+  await first.config.applySettings("alpha");
+  let shared = first.disk.text(SHARED), writes = 0;
+  for (let round = 0; round < 6; round++) {
+    for (const { config, disk } of [second, first]) {
+      if (disk.text(SHARED) === shared) continue;
+      disk.outside.write(SHARED, shared);
+      await config.applyPaths([SHARED], { reverted: false });
+      await config.applySettings("alpha");
+      if (disk.text(SHARED) !== shared) writes++;
+      shared = disk.text(SHARED);
+    }
+  }
+  assert.ok(writes < 7, `the devices shared the same key back ${writes} times`);
+  const held = [first, second].find(d => d.config.problems.has("converge-alpha"));
+  assert.match(held?.config.problems.get("converge-alpha") || "", /view\.width/);
+  const local = JSON.parse(held.disk.text(DATA));
+  local.view.color = "blue";
+  held.disk.outside.write(DATA, JSON.stringify(local));
+  await held.config.applySettings("alpha");
+  assert.deepEqual(JSON.parse(held.disk.text(SHARED)), { view: { width: JSON.parse(shared).view.width, color: "blue" } });
+  assert.deepEqual(JSON.parse(held.disk.text(DATA)), local);
+});
+
+test("a member only pauses the setting a plugin changes back after three completed writes", async t => {
+  const { config, disk, plugin } = settings(t, { width: 1, color: "red" }, { width: 2, color: "red" });
+  config.role = "member";
+  plugin.onExternalSettingsChange = async () => {};
+  for (let round = 0; round < 3; round++) {
+    await config.applySettings("alpha");
+    assert.equal(JSON.parse(disk.text(DATA)).width, 2);
+    disk.outside.write(DATA, JSON.stringify({ width: 1, color: "red" }));
+  }
+  disk.outside.write(SHARED, JSON.stringify({ width: 2, color: "blue" }));
+  await config.applySettings("alpha");
+  assert.deepEqual(JSON.parse(disk.text(DATA)), { width: 1, color: "blue" });
+  assert.match(config.problems.get("converge-alpha") || "", /width/);
+  disk.outside.write(SHARED, JSON.stringify({ width: 3, color: "blue" }));
+  await config.applySettings("alpha");
+  assert.equal(JSON.parse(disk.text(DATA)).width, 3);
+  assert.equal(config.problems.has("converge-alpha"), false);
+});
 
 test("a maintainer waiting for a reload keeps the last applied base and never shares the old setting back", async t => {
   const old = { color: "red", size: 1 }, next = { ...old, color: "blue" };

@@ -87,6 +87,35 @@ test("assignments and completions name their task, a page assignment does not, a
   for (const id of ["assigned", "done", "todo"]) assert.equal((await host.getRequest({ id })).taskInfo.title, "Plan");
 });
 
+test("without banners a board read in steps skips no to-do and invents no arrival time", async t => {
+  const { createTeam, page, MINUTE } = await import("./helpers/member-devices.mjs");
+  const team = createTeam(t, { files: { "Notes/plan.md": page(["# Plan"], { Owner: "carol" }) } });
+  const todo = i => ({ id: i.toString(16).padStart(64, "0"), kind: "task", targetId: "t-" + i, category: "assignment", title: "Task " + i, reason: "Assigned to you" });
+  const rows = Array.from({ length: 6 }, (_, i) => todo(i));
+  const bob = await team.ready("bob", "bob", { reminders: () => rows.map(row => ({ ...row })) });
+  await team.clock.until(bob.plugin.delivery.settings({ enabled: false }));
+  const extra = Array.from({ length: 4 }, (_, i) => todo(10 + i));
+  rows.push(...extra);
+  await team.clock.advance(MINUTE);
+  await bob.cycle();
+  await team.clock.until(bob.plugin.snapshot({ fresh: true }));
+  for (const order of ["newest", "oldest"]) {
+    const seen = new Map();
+    let cursor;
+    for (let i = 0; i < 6; i++) {
+      const result = await team.clock.until(bob.plugin.request({ operation: "notify.board", order, limit: 3, cursor }));
+      for (const item of result.items) {
+        assert.ok(!seen.has(item.id));
+        seen.set(item.id, item.at);
+      }
+      if (!(cursor = result.next)) break;
+      await team.clock.advance(3000);
+    }
+    assert.deepEqual([...seen.keys()].sort(), rows.map(r => r.id).sort());
+    for (const { id } of extra) assert.ok(!seen.get(id) && !bob.plugin.device.seen[id]);
+  }
+});
+
 test("a board query is refused when a field has a wrong value, and a cursor of the other order is refused", () => {
   assert.deepEqual({ ...pages.boardQuery({}, refuse), kinds: null }, { scope: "all", order: "newest", limit: 20, cursor: null, unread: false, kinds: null, path: "", thread: "" });
   for (const input of [{ scope: "mine-all" }, { order: "up" }, { limit: 0 }, { limit: 101 }, { cursor: "x" }, { unread: "yes" }, { kind: [] }, { kind: ["Bad Kind"] }, { path: "" }, { order: "oldest", cursor: "n:1:abc" }]) {
