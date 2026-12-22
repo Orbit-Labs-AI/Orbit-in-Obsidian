@@ -17,6 +17,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `clock.mjs` | 定时器、动画帧、空闲回调、墙上时间与单调时间、电脑睡眠、窗口隐藏 |
 | `disk.mjs` | 内存或临时文件夹上的同一套 `fs`，可以注入故障，也可以从外部改文件 |
 | `adapter.mjs` | 任意磁盘上的 `app.vault.adapter` |
+| `vault.mjs` | 任意磁盘上的 Obsidian 仓库：文件、文件夹、事件、缓存和设置 |
 | `program.mjs` | 把时钟、磁盘和加载器合成一个可以结束、再启动的程序 |
 | `schedule.mjs` | `explore()`：未完成的操作可能以哪些顺序结束 |
 | `crash.mjs` | `everyCrash()`：让程序在每一次写入处结束 |
@@ -70,6 +71,8 @@ test("a full disk leaves the last saved state readable", async () => {
 ```
 
 `faults` 有 `fail`、`tear`、`delay`、`hold`、`before` 和 `after`。筛选条件可以写 `path`（文字或正则）、`nth` 和 `times`；操作可以写名字，例如 `"rename"`，也可以写 `"writes"`。`disk.outside` 像另一个程序那样改文件，也可以带 `{ eol: "\r\n", bom: true }`。
+
+`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。
 
 ## 操作的先后顺序
 

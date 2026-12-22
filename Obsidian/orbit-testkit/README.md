@@ -17,6 +17,7 @@ A test imports what it needs by path. The examples below are complete files for 
 | `clock.mjs` | Timers, frames, idle callbacks, wall and monotonic time, a sleeping computer, a hidden window |
 | `disk.mjs` | One `fs` over memory or a temporary folder, with faults and changes from outside |
 | `adapter.mjs` | `app.vault.adapter` over any disk |
+| `vault.mjs` | Obsidian's vault over any disk: files, folders, events, cache and settings |
 | `program.mjs` | Clock, disk and loader as one program that can end and start again |
 | `schedule.mjs` | `explore()`: the orders in which pending operations can finish |
 | `crash.mjs` | `everyCrash()`: the end of a program at every write |
@@ -70,6 +71,8 @@ test("a full disk leaves the last saved state readable", async () => {
 ```
 
 `faults` has `fail`, `tear`, `delay`, `hold`, `before` and `after`. A filter takes `path` (text or pattern), `nth` and `times`; the operation is a name such as `"rename"`, or `"writes"`. `disk.outside` changes files as another program does, also with `{ eol: "\r\n", bom: true }`.
+
+`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps.
 
 ## Orders of operations
 
