@@ -9,7 +9,8 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { createSandbox } = require("./load.cjs");
 const md = require("../markdown");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal.js");
+const { newId } = require("../../orbit-core/runtime/ids.js");
 const personal = require("../personal-tasks");
 
 const CHANGES_KEY = Symbol.for("orbit.changes.v1");
@@ -169,7 +170,7 @@ function workspaceFixture(entries = {}, options = {}) {
     },
   };
   const service = new loaded.WorkspaceService(plugin);
-  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)), checkIgnore: async () => false });
+  plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)), checkIgnore: async () => false });
   const listComments = plugin.journal.list.bind(plugin.journal);
   plugin.journal.list = kind => { if (kind === "comment") counts.comments++; return listComments(kind); };
   service.scope = md.validateScope({ version: 1, watchedFolders: options.watched ?? ["Notes"], excludedFolders: options.excluded ?? [] });
@@ -758,7 +759,7 @@ test("a Board edit of a member task parses its note once", async () => {
 });
 
 test("narrowing the shared scope never deletes a stored task relation", async () => {
-  const docId = core.newId();
+  const docId = newId();
   const f = workspaceFixture({ "Notes/Project/doc.md": frontmatterNote({ orbit_kind: "document-task", orbit_document_id: docId, orbit_author: "alice", orbit_assignees: ["alice"] }, "# Doc\n") });
   const task = await f.service.createTask({ title: "Mine" });
   await f.service.updateTask(task.id, { related: [docId] }, { expectedHeads: f.service.get(task.id).heads });
@@ -1057,7 +1058,7 @@ test("a loop of subtasks within one note does not lock the note", async t => {
 });
 
 test("a page that is a task hangs below its parent again when the note with the parent returns, and its own to-dos below it", async t => {
-  const f = await parentAndChild(t), whole = f.files.get(f.A), page = core.newId(), path = "Notes/Launch text.md";
+  const f = await parentAndChild(t), whole = f.files.get(f.A), page = newId(), path = "Notes/Launch text.md";
   const front = { orbit_kind: "document-task", orbit_document_id: page, orbit_author: "alice", orbit_assignees: ["alice"], orbit_parent_id: f.parent };
   await f.look(() => f.put(path, frontmatterNote(front, "# The text\n\n- [ ] Read it aloud\n")));
   const todo = f.service.list().find(r => r.source.path === path && r.nativeKind === "todo").id, places = () => [f.parent, page, todo].map(id => f.place(id).slice(0, 3));
@@ -1172,7 +1173,7 @@ test("a note renamed to a name that is not Markdown leaves the index", async () 
 test("a whiteboard save cannot change accounts in the queue or while creating the layout folder", async t => {
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
-  const nodes = [{ id: core.newId(), x: 32, y: 96, at: new Date().toISOString() }];
+  const nodes = [{ id: newId(), x: 32, y: 96, at: new Date().toISOString() }];
   const gate = deferred();
   f.service.boards.boardQueue = gate.promise;
   const write = f.service.setBoardLayout({ nodes });
@@ -1191,7 +1192,7 @@ test("a whiteboard move waits for an unreadable device instead of treating it as
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
   const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
-  const id = core.newId(), at = new Date().toISOString();
+  const id = newId(), at = new Date().toISOString();
   f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
   f.failures.read.set(peer, new Error("Busy layout"));
   const nodes = [{ id, x: 200, y: 96, at, base: null }];
@@ -1207,7 +1208,7 @@ test("a whiteboard save checks the team's positions after preparing the layout f
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
   const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
-  const id = core.newId(), at = new Date().toISOString();
+  const id = newId(), at = new Date().toISOString();
   const ensure = f.service.ensureFolder.bind(f.service);
   f.service.ensureFolder = async p => {
     await ensure(p);
@@ -1224,7 +1225,7 @@ test("the whiteboard layout reads each device file once until it changes, and a 
   const f = workspaceFixture();
   f.service.listen();
   const folder = `${f.place("boards")}/default`, bob = `${folder}/${boardLayout.fileName("bob", "22222222-2222-4222-8222-222222222222")}`;
-  const taskA = core.newId(), taskB = core.newId();
+  const taskA = newId(), taskB = newId();
   f.put(bob, boardLayout.serialize([{ id: taskA, x: 1, y: 2, at: "2026-11-20T10:00:00.000Z" }]));
   f.put(`${folder}/carol--33333333-3333-4333-8333-333333333333.jsonl`, boardLayout.serialize([{ id: taskB, x: 5, y: 6, at: "2026-11-20T10:00:00.000Z" }]));
   const boardReads = () => f.reads.filter(p => p.startsWith(folder)).length;
@@ -1354,7 +1355,7 @@ test("views re-read a record after a move only when the move changed where one o
 
 test("archived items that the history names after the first scan are announced once", async () => {
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
-  const gone = core.newId();
+  const gone = newId();
   const removed = deferred();
   f.service.historyStore.removedItems = () => removed.promise;
   await f.service.start();
@@ -1443,7 +1444,7 @@ test("qa-18: a task field that fails validation is refused as INVALID_ARGUMENT, 
 
 test("the whiteboard drops a position only for a task known to be gone on this device: never while the journal holds anything, never for a held or an archived task", async () => {
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
-  const deleted = core.newId(), archived = core.newId(), held = core.newId(), at = "2026-11-21T10:00:00.000Z";
+  const deleted = newId(), archived = newId(), held = newId(), at = "2026-11-21T10:00:00.000Z";
   await f.service.setBoardLayout({ nodes: [deleted, archived, held].map((id, index) => ({ id, x: index, y: index, at })) });
   await f.service.scan();
   f.service.archivedIds.add(archived);

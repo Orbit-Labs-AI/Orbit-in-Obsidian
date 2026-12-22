@@ -18,10 +18,11 @@ const access = require(path.join(coreCollabDir, "access.js"));
 const reviewState = require(path.join(coreCollabDir, "review-state.js"));
 const props = require(path.join(coreCollabDir, "properties.js"));
 const { splitFrontmatter } = require(path.join(coreCollabDir, "markdown.js"));
-const core = require(path.join(coreCollabDir, "core.js"));
+const { Journal } = require(path.join(coreCollabDir, "journal.js"));
+const { newId } = require("../../orbit-core/runtime/ids.js");
 const coreStoreLayout = require(path.join(coreCollabDir, "store-layout.js"));
 const i18n = require(path.join(collabDir, "i18n.js"));
-const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, validLogin, safeNotePath, newId } = core;
+const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, validLogin, safeNotePath } = require(path.join(coreCollabDir, "core-constants.js"));
 globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
 
 class TFile {
@@ -393,7 +394,7 @@ function loadIdentityPlugin(app, obsidian, opts = {}) {
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
   factory((name) => {
     if (name === "obsidian") return obsidian;
-    if (name === "./core" || name === "../../orbit-core/collab/journal") return fakeCore;
+    if (name === "../../orbit-core/collab/journal") return fakeCore;
     if (overrides[name]) return overrides[name];
     if (name.startsWith("node:")) return require(name);
     if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {
@@ -1258,7 +1259,7 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   coreStoreLayout.setLayout(2);
 
   let currentActor = "alice";
-  const journal = new core.Journal({
+  const journal = new Journal({
     adapter: app.vault.adapter,
     actor: () => currentActor,
     isAdmin: () => false,
@@ -1409,11 +1410,9 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     "../../orbit-core/ui/live-editor": liveEditorMod,
   };
   const { liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
-    core,
     overrides: extOverrides,
   });
   const { AccessHost } = loadLocal(path.join(identitySrcDir, "access.js"), obsidian, {
-    core,
     overrides: extOverrides,
   });
 
@@ -1755,7 +1754,7 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   assert.equal(untouched, "正文\n");
 });
 
-test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor orbit-collab-core/i18n, and only plugin.js evaluates the journal", () => {
+test("PERF-03: orbit-identity owned modules never evaluate orbit-collab-core/i18n, and only plugin.js evaluates the journal", () => {
   const ownedFiles = [
     ...fs.readdirSync(identitySrcDir).filter(f => f.endsWith(".js")).map(f => path.join(identitySrcDir, f)),
     path.join(collabDir, "identity-extension.js"),
@@ -1764,17 +1763,16 @@ test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor
   class HostClass {}
   const host = new Proxy({}, { get: (_, name) => (name === "setIcon" || name === "parseYaml" ? () => ({}) : HostClass) });
   const pluginFile = path.join(identitySrcDir, "plugin.js");
-  const barrel = path.join(collabDir, "core.js"), legacyI18n = path.join(collabDir, "i18n.js"), journal = path.join(coreCollabDir, "journal.js");
+  const legacyI18n = path.join(collabDir, "i18n.js"), journal = path.join(coreCollabDir, "journal.js");
   for (const file of ownedFiles) {
     const loaded = new Set();
     loadLocal(file, host, { onModule: name => loaded.add(name) });
     assert.ok(loaded.size > 0, file);
     assert.equal(loaded.has(legacyI18n), false, `${file} evaluates orbit-collab-core/i18n.js`);
     if (file === pluginFile) {
-      assert.ok(loaded.has(journal) && loaded.has(barrel), "the check sees the modules that plugin.js evaluates");
+      assert.ok(loaded.has(journal), "the check sees the modules that plugin.js evaluates");
       continue;
     }
-    assert.equal(loaded.has(barrel), false, `${file} evaluates the barrel orbit-collab-core/core.js`);
     assert.equal(loaded.has(journal), false, `${file} evaluates the journal outside plugin.js`);
   }
   const pluginSrc = fs.readFileSync(pluginFile, "utf8");

@@ -13,7 +13,7 @@ Product guides explain concepts, workflows, interface controls and everyday coll
 | **Library Index / 文档总目录** | [English Product Docs](human/en-US/README.md) | [中文产品文档](human/zh-CN/README.md) |
 | **Complete Feature Catalog (Team & Personal) / 功能全景手册（双版本）** | [Complete Feature Catalog](human/en-US/orbit-collab/features.md) | [功能全景手册](human/zh-CN/orbit-collab/features.md) |
 | **Team Edition Overview & Quickstart / 团队协作版总览与快速上手** | [Overview](human/en-US/orbit-collab/index.md) | [总览](human/zh-CN/orbit-collab/index.md) |
-| **Architecture & Security / 架构设计与安全模型** | [Architecture & Trust Model](human/en-US/orbit-collab/architecture.md) | [分层架构与安全信任模型](human/zh-CN/orbit-collab/architecture.md) |
+| Architecture / 架构 | [Architecture](agent/orbit-collab/architecture.md) | [架构](agent/orbit-collab/architecture.zh-CN.md) |
 | **Identity & Git Sync / 身份识别与同步引擎** | [Identity & Sync Guide](human/en-US/orbit-collab/identity-and-sync.md) | [身份归属与自动同步指南](human/zh-CN/orbit-collab/identity-and-sync.md) |
 | **Navigation, Diagrams & Cards / 分栏导航、图表与卡片** | [Navigation & Rich Content](human/en-US/orbit-collab/navigation-and-content.md) | [三栏导航、图表与智能卡片](human/zh-CN/orbit-collab/navigation-and-content.md) |
 | **Tasks, Comments, Votes & Activity / 看板、批注、投票与动态** | [Collaboration Workflows](human/en-US/orbit-collab/collaboration-workflows.md) | [任务看板、页边批注、决策与通知](human/zh-CN/orbit-collab/collaboration-workflows.md) |
@@ -27,9 +27,10 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 
 - **[Agent Specifications Index](agent/README.md)**: the entry point for the engineering specifications.
 - **[Team Edition Agent Index](agent/orbit-collab/README.md)**: architecture, bridge operations and maintenance rules of the Team edition:
-	- [Architecture and Contracts](agent/orbit-collab/architecture-and-contracts.md): module boundaries (`orbit-core` and `orbit-collab-core`), the `app.orbit` capability registry, the kit stylesheet, startup, change propagation, storage tiers, security invariants and performance guarantees.
+	- [Architecture](agent/orbit-collab/architecture.md) ([中文](agent/orbit-collab/architecture.zh-CN.md)): packages, how the plugins reach each other, start, change bus, frames, bundles and stylesheets, and why.
+	- [UI kit](agent/orbit-collab/ui-kit.md) ([中文](agent/orbit-collab/ui-kit.zh-CN.md)) and the contract pages in `agent/orbit-collab/contract/`.
 	- [Agent Bridge Reference](agent/orbit-collab/agent-bridge-reference.md): the CLI transport and the JSON operations of `agent.mjs`.
-	- [Platform Notes](agent/orbit-collab/platform-notes.md): facts about Obsidian, Electron, Chromium, Git and GitHub that the code depends on.
+	- [Platform Notes](agent/orbit-collab/platform-notes.md) ([中文](agent/orbit-collab/platform-notes.zh-CN.md)): facts about Obsidian, Electron, Chromium, Git and GitHub that the code depends on.
 	- [Documentation Maintenance](agent/orbit-collab/documentation-maintenance.md): the same-round documentation rule and its checklist.
 - **[Protocol](../Obsidian/orbit-collab-core/CONTRACT.md)**: records, formats, retention and the agent interface of the Team edition.
 
