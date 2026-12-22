@@ -254,15 +254,17 @@ class OrbitDecisionsPlugin extends Plugin {
     return run;
   }
 
-  async vote(id, choices) {
+  async vote(id, choices, { shown } = {}) {
     try {
       const actor = provider(this.app)?.getActor?.() || "", api = requireIdentity(this.app, actor);
       must(this.active, P.CLOSED_BALLOT);
-      if (typeof id === "string" && id) await this.thawDecision(api, id);
-      const { hasConflicts, voteState, isReviewDecision } = views();
-      const d = typeof id === "string" && id ? api.get("decision", id) : null;
+      must(typeof id === "string" && id, P.MISSING_CONFLICT);
+      const { hasConflicts, voteState, isReviewDecision, ballotWording } = views();
+      const seen = shown || api.get("decision", id)?.values, wording = seen && ballotWording(seen);
+      await this.thawDecision(api, id);
+      const d = api.get("decision", id);
       must(d && !hasConflicts(d), P.MISSING_CONFLICT);
-      const live = () => gates().needLive(this.app, api.get("decision", id), P.ARCHIVED_VOTE);
+      const live = gates().ballotGate(this, api, id, actor, wording || ballotWording(d.values));
       live();
       must(!isReviewDecision(this.app, d), "Answer a review on its page: approve it or request changes.");
       const v = d.values, vote = voteState(api, d);

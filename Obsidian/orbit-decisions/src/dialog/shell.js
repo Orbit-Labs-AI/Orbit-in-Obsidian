@@ -18,7 +18,7 @@ const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
-const { needLive, ownerGate, writeTiebreak, writeOwner } = require("../owner-gate");
+const { needLive, ballotGate, ownerGate, writeTiebreak, writeOwner } = require("../owner-gate");
 const { repairOf } = require("../conflict-repair");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
@@ -88,7 +88,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.register(() => {
       const unloadingPlugin = !this.plugin.active;
       if (!unloadingPlugin && (this.ballotTimer || this.ballotQueued)) { this.closing = true; this.flushBallot(); }
-      else if (!unloadingPlugin && this.unsavedVote()) { this.closing = true; void this.saveDraft(); }
+      else if (!unloadingPlugin && this.unsavedVote() && !this.wordingChanged) { this.closing = true; void this.saveDraft(); }
       else this.clearBallot(true);
       this.alive = false;
       this.plugin.renderers.delete(this);
@@ -631,7 +631,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   shownVote(api, d, now) {
     const p = this.pendingBallot;
-    return (p && p.decisionId === d?.id && voteState(api, d, now, { ballot: p.record })) || voteState(api, d, now);
+    return (p && p.decisionId === d?.id && p.wording === V.ballotWording(d.values) && voteState(api, d, now, { ballot: p.record })) || voteState(api, d, now);
   }
 
   renderTally(v, tally, unavailable, api) {
@@ -680,6 +680,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       draft.choices = new Set((counted || (own?.values.withdrawn ? [] : own?.values.choices || [])).filter(id => allowed.has(id)));
     }
     this.draft = draft;
+    this.wordingChanged = !!draft.dirty && !!draft.wording && draft.wording !== V.ballotWording(v);
+    if (this.wordingChanged) this.clearBallot(true);
   }
 
   ensureBallot(v) {
@@ -734,7 +736,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.dirtyLabel = el(this.ballotActions, "span", "od-sub", "", { role: "status" });
     const yours = el(this.ballotEl, "div", "od-flex od-note od-mt");
     this.ballotSaved = el(yours, "span", "");
-    this.saveAgainButton = kb(yours, "Save again", () => this.saveDraft(), "ps", "", "save-again", { hidden: true });
+    this.saveAgainButton = kb(yours, "Save again", () => this.saveAgain(), "ps", "", "save-again", { hidden: true });
     this.confirmButton = kb(yours, "Keep my choice", () => this.submitBallot(this.confirmButton, { recast: true }), "ps", "check", "keep-choice", { hidden: true });
     this.withdrawButton = kb(yours, "Withdraw", () => this.submitBallot(this.withdrawButton, { withdrawn: true }), "qs", "", "withdraw");
     this.ballotStatus = feedbackLine(this.ballotEl);
@@ -745,6 +747,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       on: { change: () => {
         if (!this.draft) return;
         this.draft.resolve = this.resolveCheck.checked;
+        if (this.draft.resolve) this.ballotAtPress();
         this.refresh();
         if (this.draft.resolve) void this.saveDraft();
       } },
@@ -752,13 +755,21 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   ballotAtPress() {
-    if (this.draft && !this.busy) this.draft.revision = this.ownRevision;
+    if (this.draft) {
+      if (!this.busy) this.draft.revision = this.ownRevision;
+      this.draft.wording = V.ballotWording(this.lastDecision.values);
+    }
     return this.draft;
   }
 
+  saveAgain() {
+    this.ballotAtPress();
+    return this.saveDraft();
+  }
+
   submitBallot(button, { withdrawn = false, recast = false } = {}) {
-    const draft = this.ballotAtPress();
-    return this.act(button, () => this.saveBallot(withdrawn, { draft, recast }), this.ballotStatus);
+    const draft = this.ballotAtPress(), wording = draft?.wording;
+    return this.act(button, () => this.saveBallot(withdrawn, { draft, recast, wording }), this.ballotStatus);
   }
 
   choose(id, v) {
@@ -772,7 +783,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       choices.clear();
       choices.add(id);
     } else if (!choices.delete(id)) choices.add(id);
-    Object.assign(this.ballotAtPress(), { choices, dirty: true, version: (this.draft.version || 0) + 1 });
+    const needsReview = v.mode === "multiple" && this.wordingChanged;
+    Object.assign(needsReview ? this.draft : this.ballotAtPress(), { choices, dirty: true, version: (this.draft.version || 0) + 1 });
     if (choices.has("other") && !this.draft.otherText.trim()) {
       this.clearBallot(true);
       this.refresh();
@@ -781,7 +793,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }
     if (v.mode === "multiple") {
       this.clearBallot();
-      this.ballotTimer = setTimeout(() => { this.ballotTimer = null; void this.saveDraft(); }, BALLOT_PAUSE_MS);
+      if (!needsReview) this.ballotTimer = setTimeout(() => { this.ballotTimer = null; void this.saveDraft(); }, BALLOT_PAUSE_MS);
       this.refresh();
       return;
     }
@@ -795,8 +807,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (!draft?.dirty || (draft.choices.has("other") && !draft.otherText.trim())) return;
     if (answered(draft, own) && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
     if (hasConflicts(own) && !draft.resolve) { this.refresh(); this.say(P.CONFIRM_CONFLICTS, null, this.ballotStatus, "error"); return; }
-    const version = draft.saving = draft.version || 0, withdrawn = !draft.choices.size, retry = this.returnsToSaved(draft) ? "Your vote was not saved: {message} Choose the option again to retry." : "Your vote was not saved: {message}";
-    return this.act(null, () => this.saveBallot(withdrawn, { draft }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
+    const wording = draft.wording, version = draft.saving = draft.version || 0, withdrawn = !draft.choices.size;
+    const retry = this.returnsToSaved(draft) ? "Your vote was not saved: {message} Choose the option again to retry." : "Your vote was not saved: {message}";
+    return this.act(null, () => this.saveBallot(withdrawn, { draft, wording }).catch(e => {
+      if (e.code === "wording") throw e;
+      throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e });
+    }), this.ballotStatus)
       .finally(() => { if (draft.saving === version) { draft.saving = null; if (this.alive) this.refresh(); } });
   }
 
@@ -840,6 +856,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         : v.status === "closed" ? "Voting has ended."
         : !this.actor ? "Refresh your Git identity in Orbit Identity to cast your own ballot."
         : !st.allowed ? "You are not in this decision's eligible logins. Results remain visible."
+        : this.wordingChanged ? P.BALLOT_CHANGED
         : hasConflicts(own) ? "Your ballot has conflicts. Review More before saving."
         : v.mode === "multiple" ? "Multiple choice · saves a moment after your last click" : "Single choice · a click saves your vote",
     );
@@ -916,7 +933,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  async saveBallot(withdrawn, { recast = false, draft = this.ballotAtPress() } = {}) {
+  async saveBallot(withdrawn, { recast = false, draft = this.ballotAtPress(), wording = draft?.wording } = {}) {
     if (!(this.canEdit || this.canVote) || !this.actor || !draft || this.busy) return;
     P.must(!draft.actor || draft.actor === this.actor, BALLOT_STALE);
     clearTimeout(this.ballotTimer);
@@ -941,13 +958,15 @@ class DecisionRenderChild extends MarkdownRenderChild {
       },
     }, async (api, d, actor) => {
       P.must(d && !hasConflicts(d), P.MISSING_CONFLICT);
+      const beforeWrite = ballotGate(this.plugin, api, this.id, actor, wording);
+      beforeWrite();
       const key = `${this.id}--${actor}`, own = api.get("ballot", key), conflicted = hasConflicts(own);
       P.must(V.revision(own) === expected && (!recast || (own && !conflicted && !own.values.withdrawn)), BALLOT_STALE);
       P.must(!conflicted || (resolve && !Object.keys(own.conflicts).some(k => !BALLOT_FIELDS.has(k))), P.CONFIRM_CONFLICTS);
       const body = recast ? { decisionId: this.id, choices: [...own.values.choices], otherText: own.values.otherText, withdrawn: false } : patch;
       if (!recast) {
         this.pendingBallot = {
-          decisionId: this.id,
+          decisionId: this.id, wording,
           record: {
             kind: "ballot", id: key, heads: [], conflicts: {},
             history: [...(own?.history || []), { id: "pending", at: new Date().toISOString(), actor, parents: own?.heads || [], patch: body }],
@@ -956,7 +975,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
         };
         this.refresh();
       }
-      const beforeWrite = () => needLive(this.app, api.get("decision", this.id), P.ARCHIVED_VOTE);
       let written;
       const onPending = record => { written = record; };
       const result = await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [], beforeWrite, onPending }));

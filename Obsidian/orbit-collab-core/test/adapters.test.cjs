@@ -94,7 +94,7 @@ test("decision insertion remains bound to the original editor and refuses change
 function renderer(f, id) {
   const plugin = { app: f.app, active: true };
   const child = new decisionModules.DecisionRenderChild({}, plugin, id);
-  Object.assign(child, { alive: true, canEdit: true, actor: "alice", ownRevision: "missing", refresh() {},
+  Object.assign(child, { alive: true, canEdit: true, actor: "alice", ownRevision: "missing", lastDecision: f.api.get("decision", id), refresh() {},
     draft: { choices: new Set(["other"]), otherText: "My alternative", resolve: false } });
   return child;
 }

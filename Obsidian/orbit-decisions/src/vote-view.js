@@ -64,6 +64,7 @@ const safeList = (api, k) => safely(() => api?.list(k) || [], []);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const pad = n => String(n).padStart(2, "0");
 const dateOf = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? d : null; };
+const ballotWording = v => stable(RECHECK.map(field => v[field]));
 const optionIds = v => [...(v?.options || []).map(o => o.id), ...(v?.allowOther ? ["other"] : [])];
 const voteResult = (v, tally) => tally?.result || { kind: v?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false };
 const cleanLogin = l => String(l).trim().replace(/^@/, "").toLowerCase();
@@ -484,7 +485,7 @@ module.exports = {
   GRACE_MS, PRIORITIES, PRIORITY_ORDER, PRIORITY_RANK, PRIORITY_LABELS, PRIORITY_TONES,
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
-  revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
+  revision, safeList, sameHeads, ballotWording, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
   availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, voteState, voteAfter, stateLabel,
   stateNote, heldNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,

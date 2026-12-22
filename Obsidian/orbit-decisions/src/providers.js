@@ -16,6 +16,7 @@ const MISSING_CONFLICT = "The decision is missing or conflicted. Refresh before 
 const CONFIRM_CONFLICTS = "Review and explicitly confirm resolution of every conflicting ballot field first.";
 const PAGE_DELETED = "The page with this decision was deleted, so the decision is read-only. Restore the page first.";
 const ARCHIVED_VOTE = "This decision is archived. Unarchive it to vote again.";
+const BALLOT_CHANGED = "The vote changed, so nothing was submitted; review the question and options before voting again.";
 const VOTES_CHANGED = "The votes changed while you chose. Review them and end the vote again.";
 const STALE_DECISION = "The decision changed during this action. Review the refreshed record and try again.";
 const IDENTITY_CHANGED = "Your identity changed. Review the form under the current identity before saving.";
@@ -190,7 +191,7 @@ const notifyError = error => new Notice(t("Orbit Decisions: {message}", { messag
 
 module.exports = {
   COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
-  MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, VOTES_CHANGED, STALE_DECISION, IDENTITY_CHANGED, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
+  MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, BALLOT_CHANGED, VOTES_CHANGED, STALE_DECISION, IDENTITY_CHANGED, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
   manages, isAdmin, personName, followPage, followedLinks, linksForWrite, withMovedLinks, boardProvider, canOpenTask,
   openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
   errorMessage, agentError, endRefusal, notifyError,

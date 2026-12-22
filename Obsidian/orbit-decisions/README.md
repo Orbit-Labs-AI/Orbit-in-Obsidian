@@ -10,6 +10,7 @@ Decentralized single-choice and multiple-choice team voting inside Markdown note
 - **Deterministic Format 2 tallying**: Evaluates ballots from append-only journal events with configurable quorum, deadlines, counting grace periods, automatic extensions, in-place option revision with re-review prompts, and explicit tie-breaking by the designated team tie-breaker (`team.json`).
 - **Embedded detail pane (`OC-39`)**: Exposes `api.mountDecisionDetail` so decisions clicked in Orbit Board or Orbit Notify open inside Board's Master-Detail panel alongside full option rationales, revision/ballot history, linked decisions/tasks, and embedded discussion threads.
 - **Proposals from Board**: `api.proposeFromTask(id)` resolves with the saved decision or `null` on cancellation. If you close the dialog while saving, the result waits for the write.
+- **Voting after an edit**: If a change reaches this device before your ballot is saved, review the updated question and options and vote again. Your pending multiple choices wait for **Save again**.
 - **Page links**: Editing a decision updates a moved page's path only when the move history is up to date and shows one destination.
 - **Auditability & archiving**: Supports linking superseded/related decisions, read-only archiving of settled votes, and 12 `decision.*` Agent Bridge operations.
 
