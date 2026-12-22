@@ -118,6 +118,13 @@ const legacyPatch = (state, round, decisionId) => ({
   status: state === "approved" ? undefined : "review",
 });
 
+function reviewAttachment(fm, state, id, restart = false) {
+  const legacy = legacyReview(fm);
+  if (legacy && !restart) return { patch: { orbit_review_decision: id } };
+  const banner = bannerLine(state, reviewersOf(fm), "", id, { legacy });
+  return legacy ? { banner, patch: legacyPatch("pending", 0, id) } : { banner };
+}
+
 function withBanner(raw, line) {
   const found = findCallout(raw);
   if (found) return raw.slice(0, found.at) + line.replace(/^(> \[![^\]]*\])/, `$1${found.fold}`) + raw.slice(found.at + found.line.length);
@@ -133,6 +140,6 @@ function recolor(raw, state, decisionId) {
 
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
-  reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+  reviewRequester, waitsFor, canStepReview, reviewAttachment, bannerLine, withBanner, legacyPatch, recolor,
   STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };

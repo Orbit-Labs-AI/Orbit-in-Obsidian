@@ -863,6 +863,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
+            home: String(r.values?.title || "").startsWith("审阅：") ? api.reviews?.pageOf?.(id) || "" : "",
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],
           };
         }

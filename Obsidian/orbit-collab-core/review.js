@@ -12,7 +12,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, replay,
-  PENDING_CALLOUT, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+  PENDING_CALLOUT, reviewAttachment, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
@@ -20,8 +20,7 @@ const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const normText = s => String(s ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
 const digest = s => createHash("sha256").update(normText(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
-const linkedPath = r => { const m = /\[\[([^\]|#]+)/.exec(String(r || ""))?.[1]?.trim(); return m ? (/\.md$/i.test(m) ? m : `${m}.md`) : ""; };
-const startedAt = rec => String(rec?.history?.[0]?.at || "");
+const { startedAt, homePage, namedPage } = require("./review-pages");
 const propsRefusal = (path, refused) => new Error(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
     path, reason: t(props.REFUSALS[refused] || props.REFUSALS.syntax),
@@ -36,13 +35,14 @@ class ReviewService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
-      watching: false, indexComplete: false, callouts: new Map(), unread: new Map(), warming: null, disposed: false,
+      watching: false, indexComplete: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
   dispose() {
     this.disposed = true;
     this.queues.clear();
     this.callouts.clear();
+    this.hooks.clear();
     this.unread.clear();
     this.pages = null;
     this.warming = null;
@@ -54,8 +54,8 @@ class ReviewService {
     if (typeof this.plugin.registerEvent !== "function" || typeof cache?.on !== "function" || typeof vault?.on !== "function") return false;
     this.plugin.registerEvent(cache.on("changed", (file, data) => this.indexed(file, data)));
     this.plugin.registerEvent(cache.on("resolved", () => { if (!this.indexComplete) { this.indexComplete = true; this.pages = null; } }));
-    this.plugin.registerEvent(vault.on("delete", file => { this.written.delete(file); this.pages?.delete(file); this.callouts.delete(file?.path); }));
-    this.plugin.registerEvent(vault.on("rename", (file, oldPath) => { this.callouts.delete(oldPath); this.callouts.delete(file?.path); }));
+    this.plugin.registerEvent(vault.on("delete", file => { this.written.delete(file); this.pages?.delete(file); this.dropCallout(file?.path); }));
+    this.plugin.registerEvent(vault.on("rename", (file, oldPath) => { this.dropCallout(oldPath); this.dropCallout(file?.path); }));
     this.watching = true;
     return true;
   }
@@ -66,14 +66,27 @@ class ReviewService {
     const cand = isReviewCandidate(this.frontmatterOf(file));
     if (file?.path && typeof data === "string") {
       if (cand) this.rememberCallout(file.path, data);
-      else this.callouts.delete(file.path);
+      else this.dropCallout(file.path);
     }
     if (this.pages && file) { if (cand) this.pages.add(file); else this.pages.delete(file); }
   }
+  dropCallout(p) {
+    const id = this.callouts.get(p)?.decisionId, pages = this.hooks.get(id);
+    this.callouts.delete(p);
+    if (pages?.delete(p) && !pages.size) this.hooks.delete(id);
+  }
   rememberCallout(p, text, { quiet = false } = {}) {
     if (this.disposed) return;
-    const known = this.callouts.has(p), before = JSON.stringify(this.callouts.get(p) ?? null), callout = readCallout(text);
+    const known = this.callouts.has(p), before = JSON.stringify(this.callouts.get(p) ?? null);
+    let callout = readCallout(text);
+    if (!callout?.decisionId && text.includes("orbit_review_decision")) {
+      const fm = props.parse(text).frontmatter;
+      if (legacyReview(fm) && fm.orbit_review_decision) callout = { ...callout, decisionId: fm.orbit_review_decision };
+    }
+    this.dropCallout(p);
     this.callouts.set(p, callout);
+    const id = callout?.decisionId;
+    if (id) this.hooks.set(id, (this.hooks.get(id) || new Set()).add(p));
     if (!quiet && known && JSON.stringify(callout) !== before) this.app.workspace?.trigger?.("orbit-reviews:changed", p);
   }
   rememberWrite(file, replaced, text) {
@@ -127,10 +140,19 @@ class ReviewService {
     return base;
   }
   async readFresh(file) {
-    const raw = await this.app.vault.read(file), parsed = props.parse(raw);
-    if (parsed.refused) throw propsRefusal(file.path, parsed.refused);
-    this.rememberCallout(file.path, raw, { quiet: true });
-    return { raw, parsed };
+    if (!this.watching && typeof this.app.vault.cachedRead === "function" && typeof this.app.vault.getMarkdownFiles === "function") this.pageFiles();
+    if (this.warming) await this.warming;
+    const p = file.path;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const raw = await this.app.vault.read(file), parsed = props.parse(raw);
+      if (this.disposed || file.path !== p || this.file(p) !== file) break;
+      if (parsed.refused) throw propsRefusal(p, parsed.refused);
+      this.rememberCallout(p, raw, { quiet: true });
+      const id = this.callouts.get(p)?.decisionId;
+      if (!id || !this.plugin.api?.isCold?.("decision", id)) return { raw, parsed };
+      if (!attempt) await this.thawDecision(id);
+    }
+    throw new Error(t("The review could not be verified. Try again when Orbit Identity is ready."));
   }
   allowed(p) {
     try { this.plugin.validateNotePath(p); } catch { return false; }
@@ -141,15 +163,22 @@ class ReviewService {
     if (!(f instanceof TFile) || f.extension !== "md" || !this.allowed(f.path)) throw new Error(t("This page is not available for review."));
     return f;
   }
+  routes() { return { moves: this.plugin.api?.moves, lifecycle: this.plugin.api?.documentLifecycle }; }
+  home(decision, candidate = "") {
+    const routes = this.routes(), paths = new Set(this.hooks.get(decision.id));
+    if (candidate) paths.add(candidate);
+    const named = namedPage(decision, routes);
+    if (named && !this.callouts.has(named) && this.app.vault.getAbstractFileByPath(named) instanceof TFile) paths.add(named);
+    return homePage(decision, [...paths], routes);
+  }
   decisionsByPage() {
     const api = this.plugin.api, pages = new Map();
     let list = [];
     try { list = typeof api?.list === "function" ? api.list("decision") : []; } catch {}
     for (const d of list) {
       if (d.archived || !isReviewDecision(d.values)) continue;
-      let p = linkedPath(d.values.rationale);
+      const p = this.hooks.has(d.id) ? this.home(d) : namedPage(d, this.routes());
       if (!p) continue;
-      try { p = api.moves?.resolve?.(p) || p; } catch {}
       const known = pages.get(p);
       if (!known || cmpTime(startedAt(d), startedAt(known)) > 0) pages.set(p, d);
     }
@@ -160,9 +189,10 @@ class ReviewService {
     const legacy = typeof fm?.orbit_review_decision === "string" ? fm.orbit_review_decision : "";
     for (const id of [hook, legacy]) {
       if (!id) continue;
-      try { const d = api?.get?.("decision", id); if (d && !d.archived) return d; } catch {}
+      const d = api?.get?.("decision", id);
+      if (d && !d.archived) return this.home(d, p) === p ? { decision: d } : { copied: true };
     }
-    return (byPage || this.decisionsByPage()).get(p) || null;
+    return { decision: (byPage || this.decisionsByPage()).get(p) || null };
   }
   ballotsOf(d) {
     try {
@@ -174,11 +204,12 @@ class ReviewService {
   describe(file, fm = this.frontmatterOf(file), byPage = null, calloutOverride = undefined) {
     const callout = calloutOverride !== undefined ? calloutOverride : this.callouts.get(file.path);
     if (callout === null && !legacyReview(fm)) return null;
-    const decision = this.decisionOf(file.path, fm, byPage, callout);
+    const { decision, copied } = this.decisionOf(file.path, fm, byPage, callout);
     let held = 0;
     try { held = decision ? heldBallotsOf(this.plugin.api?.held?.(), decision.id) : 0; } catch {}
     const info = reviewState(fm, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
     if (!info) return null;
+    if (copied) Object.assign(info, { state: "pending", decisionId: "", round: 1 });
     const actor = this.plugin.getActor();
     let requester = "";
     try {
@@ -221,13 +252,7 @@ class ReviewService {
       await this.plugin.access?.ready?.();
       await this.plugin.currentRefresh();
       const file = this.file(p);
-      let { parsed } = await this.readFresh(file);
-      const id = this.callouts.get(p)?.decisionId || parsed.frontmatter?.orbit_review_decision;
-      if (id && this.plugin.api.isCold?.("decision", id)) {
-        await this.thawDecision(id);
-        if (this.plugin.api.isCold("decision", id)) throw new Error();
-        ({ parsed } = await this.readFresh(file));
-      }
+      const { parsed } = await this.readFresh(file);
       if (this.disposed || this.plugin.journalError || this.plugin.lastChecked === null || this.file(p) !== file) throw new Error();
       return this.checked(file, parsed.frontmatter);
     } catch {
@@ -248,10 +273,9 @@ class ReviewService {
   pageOf(id) {
     if (typeof id !== "string" || !id || this.disposed) return "";
     if (!this.callouts.size && !this.warming) this.pageFiles();
-    for (const [p, callout] of this.callouts) {
-      if (callout?.decisionId === id && this.app.vault.getAbstractFileByPath(p) instanceof TFile && this.allowed(p)) return p;
-    }
-    return "";
+    const decision = this.plugin.api?.get?.("decision", id);
+    const p = decision && this.hooks.has(id) ? this.home(decision) : "";
+    return p && this.app.vault.getAbstractFileByPath(p) instanceof TFile && this.allowed(p) ? p : "";
   }
   transition(p, to, { expected, request = false } = {}) { return this.enqueue(p, () => this.step(p, to, expected, request)); }
   enqueue(p, work) {
@@ -342,9 +366,8 @@ class ReviewService {
       const decision = await this.decisionFor(info, { propose });
       const callout = this.callouts.get(file.path), writeLegacy = legacyReview(parsed.frontmatter);
       if (!existingInfo || decision.id !== info.decisionId || (!writeLegacy && callout?.decisionId !== decision.id)) {
-        const nextText = await this.rewrite(file, fm => (legacyReview(fm)
-          ? { patch: { orbit_review_decision: decision.id } }
-          : { banner: bannerLine(info.state, reviewersOf(fm), "", decision.id) }), raw);
+        const restart = Boolean(!info.decisionId && callout?.decisionId);
+        const nextText = await this.rewrite(file, fm => reviewAttachment(fm, info.state, decision.id, restart), raw);
         if (!this.disposed) this.app.workspace.trigger("orbit-reviews:changed", file.path);
         return this.describe(file, props.parse(nextText).frontmatter) || { ...info, decisionId: decision.id };
       }

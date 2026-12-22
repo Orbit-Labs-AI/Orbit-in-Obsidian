@@ -46,3 +46,20 @@ for (const actor of ["alice", "bob"]) test(`an initial request by ${actor} may a
   assert.equal(testChange("carol", one.text()), false, "another member is not the author or the reviewer");
   assert.equal(testChange(actor, one.text().replace("待 bob 审阅", "任意文字")), false);
 });
+
+test("a reviewer may replace a copy's hook with the copy's own decision, not with an unrelated decision", async t => {
+  const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+  const copy = "Docs/another.md";
+  await bob.run(reviews => reviews.request(PAGE));
+  await bob.step("approved");
+  const before = bob.text(), original = bob.row().decisionId;
+  bob.write(copy, before);
+  await bob.run(reviews => reviews.request(copy));
+  const next = bob.row(copy).decisionId;
+  assert.notEqual(next, original);
+  const testChange = await judge(bob, before, copy);
+  assert.equal(testChange("bob", bob.text(copy).replace(next, original)), false);
+  assert.equal(testChange("alice", bob.text(copy).replace(next, "22222222-3333-4444-8555-666666666666")), false);
+  await bob.step("approved", { file: copy });
+  await judge(bob, before, copy);
+});
