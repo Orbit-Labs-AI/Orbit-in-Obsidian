@@ -791,3 +791,43 @@ test("an unpinned device in the ambiguous state never trusts a maintainer change
     assert.equal(after.sha, null);
   } finally { restore(); s.cleanup(); }
 });
+
+test("a known maintainer list refuses an unrelated first sync.json, even when there is only one", async t => {
+  const s = scratch(), restore = installWindow();
+  const app = ".obsidian/app.json";
+  s.commit(s.maint, "another history", { [SYNC]: syncFile(["other"]), [app]: "{}" }, "other");
+  const { git } = countingGit(s.maint, s.env);
+  const { config } = configSyncFor(s.maint, { git, login: "bob" });
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  s.write(s.maint, config.stateFile, JSON.stringify({ schema: 1, maintainers: ["maint"] }));
+  await config.readSync();
+  assert.deepEqual(config.state.maintainers, ["maint"]);
+  assert.deepEqual(config.trustedMaintainers(), ["maint"]);
+  assert.equal((await config.authorship(app)).trusted, false);
+  assert.ok(config.problems.has("maintainer-history"));
+  assert.equal((await authority(s, s.maint, { anchor: ["maint"] })).ambiguous, true);
+  assert.deepEqual((await authority(s, s.maint)).maintainers, ["other"], "first use without a local list still works");
+});
+
+test("a verified hand-over survives a restart even when the first maintainer has retired", async t => {
+  const s = scratch(), restore = installWindow();
+  const app = ".obsidian/app.json";
+  s.commit(s.maint, "first", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
+  s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+  const { git } = countingGit(s.maint, s.env);
+  const open = () => configSyncFor(s.maint, { git, login: "bob" }).config;
+  const first = open();
+  const save = first.saveState.bind(first);
+  let saved;
+  first.saveState = () => (saved = save());
+  await first.readSync();
+  await saved;
+  first.stop();
+  trust.clearTrustCaches();
+  const second = open();
+  t.after(() => { second.stop(); restore(); s.cleanup(); });
+  await second.readSync();
+  assert.deepEqual(second.trustedMaintainers(), ["newmaint"]);
+  assert.equal((await second.authorship(app)).trusted, true);
+  assert.equal(second.problems.has("maintainer-history"), false);
+});

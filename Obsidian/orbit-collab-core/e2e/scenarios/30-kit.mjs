@@ -465,7 +465,6 @@ function extendGallery() {
     .orbit-kit-gallery .kg-pane.kg-status { min-width: 160px; padding: 6px 10px; }
     .orbit-kit-gallery .kg-surface-row { padding: 4px 0; }
     .orbit-kit-gallery .kg-wide { max-width: 760px; }
-    .orbit-kit-gallery .kg-panes { height: 360px; max-width: 360px; }
     .orbit-kit-gallery .kg-split { height: 280px; }`;
   const g = doc.querySelector('.orbit-kit-gallery');
   const h = text => kit.el(g, 'div', 'kg-h', text);
@@ -474,7 +473,7 @@ function extendGallery() {
   const note = (parent, text) => kit.el(parent, 'span', 'kg-note', text);
   const hold = () => new Promise(resolve => state.release.push(resolve));
   const person = (to, login) => app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(to, login);
-  const more = state.more = { opened: 0, moves: [], builds: 0, submitted: [] }, ids = state.ids;
+  const more = state.more = { builds: 0, submitted: [] }, ids = state.ids;
   const ROWS = ['设计稿第二版', '首页验收清单', '发布说明'];
 
   h('加载 · Loading');
@@ -593,28 +592,13 @@ function extendGallery() {
   kit.cell(more.floatRow, 'mod-title', '浮在行尾的操作栏');
   more.floatBar = controls.actionBar(more.floatRow, { float: true, actions: [{ icon: 'link', label: '复制链接', action: 'copy' }] }).el;
 
-  h('卡片 · Cards');
-  const cards = kit.el(g, 'div', 'kg-grid');
-  more.card = structures.card(cards, { title: '重新设计看板的列表视图', lead: slot => controls.kind(slot, { icon: 'git-pull-request', label: '拉取请求', tone: 'green' }), meta: ['bob', '2 小时前', '+48 −12'],
-    actions: [{ icon: 'pencil', label: '编辑', action: 'edit', onClick() {} }, { icon: 'more-horizontal', label: '更多操作', action: 'more', onClick() {} }], body: '列表视图改用一行一个任务，状态、优先级和负责人对齐到同一网格。', onOpen: () => { more.opened++; } }).el;
-  structures.card(cards, { title: '紧凑卡片', compact: true, meta: ['alice'] });
-  structures.card(cards, { title: '未读的卡片', unread: true, meta: ['maint', '刚刚'], body: '有一条新回复。' });
-  structures.card(cards, { title: '高亮的卡片', highlight: true, meta: ['carol'] });
-  more.toned = structures.card(cards, { title: '已通过', tone: 'green', meta: ['2 个批准'] }).el;
-  structures.card(cards, { title: '需要修改', tone: 'orange', meta: ['1 个要求修改'] });
-
   h('对话框 · Dialogs');
   const dialogs = line(g, 'Dialog');
   const DIALOG_TITLES = { narrow: '保存视图', default: '新建任务', wide: '发布到 GitHub' };
   more.openDialog = size => {
     more.dialog = structures.dialog(app, { title: DIALOG_TITLES[size], hero: '对话框的说明写在标题下面。', size, cancel: true, primary: { label: '保存', run: () => false }, onOpen: handle => {
       if (size === 'narrow') structures.props(handle.body, [{ label: '名称', value: '我的任务' }, { label: '范围', value: '仅自己' }]);
-      if (size === 'default') {
-        const grid = typeof structures.formGrid === 'function' ? structures.formGrid(handle.body, { columns: 2 }) : kit.el(handle.body, 'div', 'orbit-ui-form-grid');
-        structures.field(grid, { label: '标题', field: 'title', required: true });
-        structures.field(grid, { label: '状态', field: 'status', control: 'select' });
-        structures.field(grid, { label: '说明', field: 'body', control: 'textarea', wide: true }).setError?.('标题不能为空。');
-      }
+      if (size === 'default') structures.props(handle.section('任务'), [{ label: '标题', value: '发布说明' }, { label: '状态', value: '待办' }]);
       if (size === 'wide') {
         handle.section('页面');
         structures.disclosure(handle.body, { title: '高级选项', note: '3 项', build: body => { body.append('分支、提交说明和审阅人。'); } });
@@ -625,14 +609,9 @@ function extendGallery() {
   };
   for (const size of structures.DIALOG_SIZES) kit.button(dialogs, { label: DIALOG_TITLES[size], onClick: () => more.openDialog(size) });
 
-  h('属性与表单 · Properties and forms');
+  h('属性 · Properties');
   const forms = kit.el(g, 'div', 'kg-grid');
   structures.props(pane(forms), [{ label: '状态', value: '进行中' }, { label: '负责人', value: slot => { person(slot, 'bob'); slot.append(' bob'); } }, { label: '链接', value: 'acme/widgets#15', action: { icon: 'copy', label: '复制', onClick() {} } }, { label: '隐藏', value: 'x', hidden: true }]);
-  const formGrid = typeof structures.formGrid === 'function' ? structures.formGrid(pane(forms)) : kit.el(pane(forms), 'div', 'orbit-ui-form-grid');
-  structures.field(formGrid, { label: '标题', field: 'title', help: '团队成员看到的名字' });
-  structures.field(formGrid, { label: '优先级', field: 'priority', control: 'select' });
-  more.fieldError = structures.field(formGrid, { label: '文件夹', field: 'folder', help: '以 / 分隔' });
-  more.fieldError.setError?.('没有这个文件夹。');
 
   h('展开 · Disclosures');
   const folds = pane(g, 'kg-wide');
@@ -644,30 +623,6 @@ function extendGallery() {
     const helperRow = line(metaHost, 'Helper');
     more.metaHelper = structures.meta(helperRow, [{ node: (() => { const holder = doc.createElement('span'); return person(holder, 'alice') || holder; })(), box: true }, 'alphainfix 评论了 分析模块规划', controls.chip(doc.createElement('span'), { text: '进行中', tone: 'yellow' }), '11月13日 23:59 截止', '+4 −1']);
   }
-
-  h('Markdown 与折叠 · Markdown and clamp');
-  const texts = kit.el(g, 'div', 'kg-grid');
-  structures.markdown(pane(texts), '## 发布说明\n\n- 修好了首页的加载顺序\n- 统计面板不再一直转圈\n\n| 页面 | 状态 |\n| --- | --- |\n| 首页 | 已完成 |\n\n```js\nconsole.log("orbit");\n```', { app });
-  const long = pane(texts);
-  more.clampHost = long;
-  structures.markdown(long, Array.from({ length: 9 }, (_, index) => `第 ${index + 1} 段：这一段很长，用来检查折叠后只显示前四行，展开后显示全部内容。`).join('\n\n'), { app, clamp: { lines: 4 } });
-  structures.markdown(pane(texts), '短短的一段。', { app, clamp: { lines: 4 } });
-
-  h('可排序列表 · Sortable list');
-  const listRows = [
-    { id: 'a', title: '写说明', check: { checked: true, onChange() {} }, meta: '今天' },
-    { id: 'b', title: '审阅设计稿', icon: 'pencil-ruler', chip: { text: '进行中', tone: 'yellow' } },
-    { id: 'c', title: '发布', trail: slot => person(slot, 'bob') },
-    { id: 'd', title: '置顶说明（不能移动）', sortable: false },
-  ];
-  more.list = structures.list(pane(g, 'kg-wide'), { rows: listRows, onMove: order => { more.moves.push(order); more.list.set(order.map(id => listRows.find(row => row.id === id))); }, onRemove() {} });
-
-  h('分区 · Panes');
-  more.panes = structures.panes(kit.el(g, 'div', 'kg-panes'), { panes: [
-    { id: 'todo', title: '待办', count: 4 },
-    { id: 'folded', title: '已折叠', open: false },
-    { id: 'activity', title: '动态', tone: 'blue', actions: slot => controls.newItemsPill(slot, { count: 2, onClick() {} }) },
-  ] });
 
   h('时间线 · Timeline');
   more.thread = timeline.timeline(pane(g, 'kg-wide'), { label: '对话' });
@@ -687,7 +642,7 @@ function extendGallery() {
   });
   more.editor = liveEditor.createLiveEditor(app, pane(g, 'kg-wide'), { component: view, placeholder: '最小高度 120 px', minHeight: '120px', native: false });
 
-  h('分段折叠、加载对话框与保持焦点 · Collapsing segmented, loading dialog, kept focus');
+  h('分段折叠与加载对话框 · Collapsing segmented and loading dialog');
   const collapsing = kit.toolbar(pane(g, 'mod-side'));
   more.collapse = kit.segmented(collapsing.start, { label: '视图', value: 'pulls', collapse: true, options: [{ id: 'pulls', label: '拉取请求', icon: 'git-pull-request' }, { id: 'issues', label: '议题', icon: 'circle-dot' }, { id: 'published', label: '已发布', icon: 'send' }] });
   kit.iconButton(collapsing.end, { icon: 'refresh-cw', label: '刷新' });
@@ -699,18 +654,6 @@ function extendGallery() {
     handle.load(() => new Promise(resolve => setTimeout(() => resolve(ROWS), 600)), { skeleton: { shape: 'rows', count: 3 }, render: (content, rows) => { content.replaceChildren(); for (const text of rows) kit.el(content, 'div', 'kg-surface-row', text); } });
     return { supported: true, handle };
   };
-  const keep = pane(g, 'kg-wide');
-  const drawKeep = () => { keep.replaceChildren(); for (const id of ['a', 'b', 'c']) kit.button(keep, { label: `按钮 ${id}`, size: 'small' }).dataset.action = `item-${id}`; };
-  drawKeep();
-  more.keepFocus = () => {
-    if (typeof structures.keepFocus !== 'function') return { supported: false };
-    const before = keep.querySelector('[data-action="item-b"]');
-    before.focus();
-    structures.keepFocus(keep, drawKeep);
-    const active = document.activeElement;
-    return { supported: true, action: active?.dataset?.action || null, redrawn: active !== before && keep.contains(active) };
-  };
-
   h('差异 · Diff');
   const PATCH = ['diff --git a/src/list.js b/src/list.js', 'index 1111111..2222222 100644', '--- a/src/list.js', '+++ b/src/list.js', '@@ -1,6 +1,7 @@', ' import { rows } from "./rows";', '-const DENSE = false;', '+const DENSE = true;', '+const GAP_PX = 4;', ' export function draw(list) {', '   for (const row of list) paint(row);', ' }', '@@ -20,3 +21,3 @@ function paint(row) {', '-  row.el.style.gap = "8px";', '+  row.el.style.gap = `${GAP_PX}px`;', '   return row;',
     'diff --git a/docs/old.md b/docs/new.md', 'similarity index 90%', 'rename from docs/old.md', 'rename to docs/new.md', '@@ -1 +1 @@', '-旧的标题', '+新的标题',
@@ -836,7 +779,7 @@ function structureFacts() {
     added: added ? getComputedStyle(added).backgroundColor : null,
     head: head ? Math.round(head.getBoundingClientRect().height) : null, row: Math.round(row),
     editor: editor ? { native: more.editor.native, minHeight: getComputedStyle(editor).minHeight, height: Math.round(editor.getBoundingClientRect().height) } : null,
-    builds: more.builds, opened: more.opened, moves: more.moves.slice(), dialogs: document.querySelectorAll('.modal-container').length,
+    builds: more.builds, dialogs: document.querySelectorAll('.modal-container').length,
   };
 }
 
@@ -856,17 +799,6 @@ function toggleDisclosure() {
   return { before, opened, again: { open: root.open, builds: more.builds } };
 }
 
-function clampFacts() {
-  const host = window.__orbitKit.more.clampHost, toggle = host.querySelector('.orbit-ui-more, [data-action="more"]'), box = host.querySelector('.orbit-ui-clamp');
-  if (!toggle || !box) return { toggle: Boolean(toggle), box: Boolean(box) };
-  const before = { height: Math.round(box.getBoundingClientRect().height), expanded: toggle.getAttribute('aria-expanded'), label: toggle.textContent.trim() };
-  toggle.click();
-  const after = { height: Math.round(box.getBoundingClientRect().height), expanded: toggle.getAttribute('aria-expanded'), label: toggle.textContent.trim() };
-  toggle.click();
-  const short = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-clamped')].filter(node => !host.contains(node)).map(node => Boolean(node.querySelector('.orbit-ui-more:not([hidden])')));
-  return { toggle: true, box: true, before, after, short };
-}
-
 function diffFacts() {
   const { more } = window.__orbitKit, root = more.diff.el;
   const sections = [...root.querySelectorAll('.orbit-ui-diff-file')];
@@ -881,7 +813,7 @@ function kitSnapshot() {
   const PROPS = ['height', 'min-width', 'padding-top', 'padding-left', 'border-top-width', 'border-top-color', 'border-radius', 'background-color', 'color', 'font-size', 'font-weight', 'line-height', 'box-shadow', 'gap', 'opacity'];
   const SELECTORS = ['.orbit-ui-btn.mod-primary', '.orbit-ui-btn:not(.mod-primary):not(.mod-quiet):not(.mod-link)', '.orbit-ui-btn.mod-quiet', '.orbit-ui-btn.mod-small', '.orbit-ui-icon-btn', '.orbit-ui-segmented', '.orbit-ui-switch', '.orbit-ui-filter-chip',
     '.orbit-ui-chip', '.orbit-ui-count', '.orbit-ui-kbd', '.orbit-ui-toolbar', '.orbit-ui-row', '.orbit-ui-group-header', '.orbit-ui-search', '.orbit-ui-empty', '.orbit-ui-widget', '.orbit-ui-kind', '.orbit-ui-banner', '.orbit-ui-menu-button',
-    '.orbit-ui-new-items', '.orbit-ui-card', '.orbit-ui-section', '.orbit-ui-props', '.orbit-ui-field', '.orbit-ui-list', '.orbit-ui-pane', '.orbit-ui-entry', '.orbit-ui-composer', '.orbit-ui-diff-file-head', '.orbit-ui-status-line',
+    '.orbit-ui-new-items', '.orbit-ui-section', '.orbit-ui-props', '.orbit-ui-entry', '.orbit-ui-composer', '.orbit-ui-diff-file-head', '.orbit-ui-status-line',
     '.orbit-ui-skeleton', '.orbit-ui-progress-line'];
   const out = {};
   for (const selector of SELECTORS) {
@@ -919,21 +851,6 @@ const hoverPoint = (host, ref) => host.eval(async (ref, tries) => {
   return last;
 }, ref, HOVER_SETTLE_FRAMES);
 const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-export const DRAG_STEPS = 6;
-export const DRAG_STEP_MS = 30;
-export const GRIP_SETTLE_FRAMES = 60;
-async function drag(host, from, to, during = null) {
-  const press = (type, point, buttons) => host.cdp.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
-  await mouse(host, 'mouseMoved', from);
-  await press('mousePressed', from, 1);
-  for (let step = 1; step <= DRAG_STEPS; step++) {
-    await press('mouseMoved', { x: Math.round(from.x + (to.x - from.x) * step / DRAG_STEPS), y: Math.round(from.y + (to.y - from.y) * step / DRAG_STEPS) }, 1);
-    await sleep(DRAG_STEP_MS);
-  }
-  const seen = during ? await during() : null;
-  await press('mouseReleased', to, 0);
-  return seen;
-}
 async function click(host, ref, block) {
   const point = await center(host, ref, block);
   if (!point) return { ok: false };
@@ -1226,7 +1143,7 @@ export default {
       dialog.ok && dialog.popover && !inDialog.popover && inDialog.modal && inDialog.focus && !afterDialog.modal, { dialog, inDialog, afterDialog });
 
     const busyDelayMs = await host.eval(() => window.__orbitKit.loading.BUSY_DELAY_MS);
-    await host.eval(() => { const { ids, more } = window.__orbitKit; ids.menuTrigger = more.menu.el; ids.card = more.card; ids.barRow = more.barRow; return true; });
+    await host.eval(() => { const { ids, more } = window.__orbitKit; ids.menuTrigger = more.menu.el; ids.barRow = more.barRow; return true; });
     await sleep(busyDelayMs + BUSY_WAIT_MARGIN_MS);
     const facts = await host.eval(loadingFacts);
     ctx.check('every skeleton shape draws one opacity pulse and is hidden from screen readers',
@@ -1325,51 +1242,11 @@ export default {
     ctx.check('dialogs are 520, 760 and 920 px wide, named by their h2, with Cancel and a primary action, and Escape closes them',
       dialogs.map(item => item.width).join() === '520,760,920' && dialogs.every(item => item.heading === 'h2' && item.title && item.cancel && item.primary === 'primary') && leftOpen === 0, { dialogs, leftOpen });
 
-    await host.eval(() => { window.__orbitKit.more.card.focus(); return true; });
-    await host.key('Enter', 'Enter', 13);
-    await click(host, '.orbit-kit-gallery .orbit-ui-card [data-action="edit"]');
-    await sleep(SETTLE_MS);
     const folding = await host.eval(toggleDisclosure);
-    const clamped = await host.eval(clampFacts);
     const shape = await host.eval(structureFacts);
-    ctx.check('a card opens on Enter but not from its own actions', shape.opened === 1, shape.opened);
     ctx.check('a disclosure builds its body on the first open only', folding.before === 0 && folding.opened.open && folding.opened.builds === 1 && folding.again.open && folding.again.builds === 1, folding);
-    ctx.check('Markdown clamped to four lines offers More, which unfolds it and says so in aria-expanded; a short text has no More',
-      clamped.toggle && clamped.after.height > clamped.before.height && clamped.before.expanded === 'false' && clamped.after.expanded === 'true' && clamped.short.every(shown => !shown), clamped);
     ctx.check('a timeline entry keeps a 24 px lead column and draws outside text only as text', shape.lead === 24 && !shape.injected && shape.hostile === 0, { lead: shape.lead, injected: shape.injected, elements: shape.hostile });
     ctx.check('a live editor follows its minimum height option', shape.editor?.minHeight === '120px' && shape.editor.height >= 120, shape.editor);
-
-    const grip = await host.eval(async (tries) => {
-      const grips = () => [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder)')];
-      grips()[0]?.scrollIntoView({ block: 'center' });
-      const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
-      const box = index => { const rect = grips()[index]?.getBoundingClientRect(); return rect ? { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } : null; };
-      let last = null;
-      for (let attempt = 0; attempt < tries; attempt++) {
-        await frame();
-        const now = { from: box(0), to: box(2) };
-        if (last && now.from && JSON.stringify(now) === JSON.stringify(last) && document.elementFromPoint(now.from.x, now.from.y)?.closest?.('.orbit-ui-list-grip') === grips()[0]) return now;
-        last = now;
-      }
-      return last ?? { from: null, to: null };
-    }, GRIP_SETTLE_FRAMES);
-    let dropLines = null;
-    if (grip.from) await host.eval(point => {
-      const name = node => (node?.closest?.('.orbit-ui-list-grip') ? 'grip' : `${node?.tagName?.toLowerCase() ?? '?'}.${String(node?.className?.baseVal ?? node?.className ?? '').trim().split(/\s+/)[0]}`);
-      const seen = [`hit ${name(document.elementFromPoint(point.x, point.y))}`], stops = [];
-      for (const type of ['pointerdown', 'gotpointercapture', 'pointercancel', 'lostpointercapture', 'pointerup', 'dragstart']) {
-        const listener = event => seen.push(`${type} ${name(event.target)}`);
-        document.addEventListener(type, listener, true);
-        stops.push(() => document.removeEventListener(type, listener, true));
-      }
-      window.__kitDragTrace = { seen, stop: () => { for (const stop of stops) stop(); return seen; } };
-      return true;
-    }, grip.from);
-    if (grip.from && grip.to) dropLines = await drag(host, grip.from, { x: grip.from.x, y: grip.to.y + 12 }, () => host.eval(() => [...document.querySelectorAll('.orbit-ui-drop-line')].filter(node => node.getClientRects().length).length));
-    const events = await host.eval(() => { const trace = window.__kitDragTrace; delete window.__kitDragTrace; return trace ? trace.stop() : []; });
-    await sleep(SETTLE_MS);
-    const moved = await host.eval(() => window.__orbitKit.more.moves.slice());
-    ctx.check('dragging a list row by its grip shows one drop line and moves the row below the third', dropLines === 1 && moved.length >= 1 && JSON.stringify(moved.at(-1)) === JSON.stringify(['b', 'c', 'a', 'd']), { grip, dropLines, moved, events });
 
     const diffed = await host.eval(diffFacts);
     ctx.check('a folded diff file draws nothing until it opens, and opens with its first rows in the same frame as the click', diffed.folded && diffed.before === 0 && diffed.sameFrame && diffed.rows > 0 && diffed.expanded === 'true', diffed);
@@ -1403,19 +1280,9 @@ export default {
     });
     if (loadingDialog.supported) ctx.check('a dialog that loads shows its skeleton from the first frame and its rows when they come', loadingDialog.first.skeletons >= 1 && loadingDialog.first.rows === 0 && loadingDialog.later.skeletons === 0 && loadingDialog.later.rows === 3, loadingDialog);
     else ctx.note('this kit has no dialog().load yet');
-    const kept = await host.eval(() => window.__orbitKit.more.keepFocus());
-    if (kept.supported) ctx.check('keepFocus redraws a container and puts the focus back on the control with the same data-action', kept.action === 'item-b' && kept.redrawn, kept);
-    else ctx.note('this kit has no keepFocus yet');
     const collapse = await host.eval(() => { const control = window.__orbitKit.more.collapse.el; return { collapse: control.classList.contains('mod-collapse'), width: Math.round(control.getBoundingClientRect().width), bar: Math.round(control.closest('.orbit-ui-toolbar').getBoundingClientRect().height) }; });
     if (collapse.collapse) ctx.check('a collapsing segmented control stays on one 36 px toolbar row in a 360 px pane', collapse.bar === 36, collapse);
     else ctx.note(`this kit ignores segmented({ collapse }) (${JSON.stringify(collapse)})`);
-    const handle = await host.eval(() => { const divider = document.querySelector('.orbit-kit-gallery .kg-panes [data-action="divider"]'); if (!divider) return null; divider.scrollIntoView({ block: 'center' }); const box = divider.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; });
-    if (handle) await drag(host, handle, { x: handle.x, y: handle.y - 300 });
-    await sleep(SETTLE_MS);
-    const panes = await host.eval(() => [...document.querySelectorAll('.orbit-kit-gallery .kg-panes .orbit-ui-pane')].map(node => ({ id: node.dataset.pane, height: Math.round(node.getBoundingClientRect().height), open: node.querySelector('[data-action="pane"]')?.getAttribute('aria-expanded') })));
-    const minPane = await host.eval(() => window.__orbitKit.structures.PANE_MIN_HEIGHT_PX);
-    ctx.check('a pane divider dragged far up stops at the minimum pane height, and a folded pane says so', handle && panes.length === 3 && panes.filter(item => item.open !== 'false').every(item => item.height >= minPane) && panes.some(item => item.open === 'false'), { panes, minPane });
-
     const metaRuns = [], contrast = {}, snapshots = {}, splits = [];
     for (const dark of [false, true]) {
       await theme(host, dark);

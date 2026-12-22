@@ -39,7 +39,18 @@ export const RULE_CHECKS = Object.freeze([
   "layout-ready-call",
   "view-writes-data-json",
   "core-requires-suite",
+  "core-layer-order",
+  "import-cycle",
   "plugin-requires-plugin",
+  "plugin-private-read",
+  "core-names-plugin",
+  "foreign-method",
+  "registry-key-owner",
+  "event-without-sender",
+  "module-unreached",
+  "module-only-reexports",
+  "module-size",
+  "unbound-name",
   "installer-safety",
   "settings-sync-hook",
   "catalog-placeholders",
@@ -191,7 +202,7 @@ function arrowHeader(tokens, partner, arrowIndex) {
   return { kind: "arrow", name, nameIndex: name ? paramsStart - (isAsync ? 3 : 2) : -1, isAsync, paramsStart };
 }
 
-function expressionEnd(tokens, partner, from) {
+export function expressionEnd(tokens, partner, from) {
   let index = from;
   while (index < tokens.length) {
     const token = tokens[index];
@@ -840,7 +851,7 @@ function ruleReport(rule, check, { fresh, gone }) {
   const lines = [rule];
   if (fresh.length) {
     lines.push(`New sites of check "${check}" (${fresh.length}); fix them, the allow-list only shrinks:`);
-    for (const site of fresh) lines.push(`  Obsidian/${site.file}:${site.line}  ${site.key}`);
+    for (const site of fresh) lines.push(`  Obsidian/${site.file}:${site.line}  ${site.key}${site.note ? `  (${site.note})` : ""}`);
   }
   if (gone.length) {
     lines.push(`Allow-list entries of check "${check}" whose site is gone (${gone.length}); remove each from the "${check}" section of ${ALLOWLIST_FOLDER_REL}/<root>.json, or let ${LOWER_RATCHETS_COMMAND} remove them:`);

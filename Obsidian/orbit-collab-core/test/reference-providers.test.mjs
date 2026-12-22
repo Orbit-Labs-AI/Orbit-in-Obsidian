@@ -43,6 +43,15 @@ describe("reference providers", () => {
     assert.equal(result.shared[0].after, 1);
   });
 
+  it("never let an old Board copy replace a journal task or add a stale link to an archive plan", () => {
+    const old = "Notes/Old.md", current = "Notes/Current.md", id = UUID(1);
+    const ctx = context({ files: [old, current], journal: { task: [{ id, values: { title: "Current", links: [current] } }] } });
+    ctx.tasksDb = [{ id, title: "Copy", links: [old] }, { id: UUID(2), title: "Gone", links: [old] }];
+    const graph = graphOf(ctx, createRegistry(builtInProviders()));
+    assert.deepEqual(graph.nodes.get("task:" + id).refs, [current]);
+    assert.equal(graph.nodes.has("task:" + UUID(2)), false);
+  });
+
   it("chain a parent to its subtasks and a task to its decision", () => {
     const parent = nativeTask(UUID(1)), child = { ...nativeTask(UUID(2), { links: ["Notes/A.md"], decisionId: UUID(9) }), parentId: UUID(1) };
     const ctx = context({ files: [TASKS, "Notes/A.md"], native: [parent, child], journal: { decision: [{ id: UUID(9), values: { title: "D", options: [], owner: "bob", taskId: UUID(2), links: [] }, heads: [] }] } });

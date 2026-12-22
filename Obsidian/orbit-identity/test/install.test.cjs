@@ -6,11 +6,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
+const copyInstaller = require("../../orbit-collab-core/test/helpers/installer-fixture.cjs");
 
 function fixture(t, built = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-install-test-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const source = path.join(root, "source");
+  copyInstaller(root);
+  const source = path.join(root, "orbit-identity");
   const vault = path.join(root, "test vault");
   const config = path.join(vault, ".obsidian");
   const target = path.join(config, "plugins/orbit-identity");

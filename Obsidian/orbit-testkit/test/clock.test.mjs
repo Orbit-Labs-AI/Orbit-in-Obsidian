@@ -252,6 +252,19 @@ describe("handing the clock to code", () => {
     assert.deepEqual([globalThis.setTimeout, globalThis.Date, Object.hasOwn(globalThis, "requestAnimationFrame")], before);
   });
 
+  it("an installed clock runs queued microtasks in promise order without advancing time", async t => {
+    const clock = createClock();
+    clock.install(t);
+    const seen = [];
+    Promise.resolve().then(() => seen.push("first"));
+    queueMicrotask(() => seen.push("microtask"));
+    Promise.resolve().then(() => seen.push("last"));
+    assert.deepEqual(seen, []);
+    await Promise.resolve();
+    assert.deepEqual(seen, ["first", "microtask", "last"]);
+    clock.assertIdle();
+  });
+
   it("its Date behaves as Date does apart from the present time", () => {
     const { Date: Virtual } = createClock().globals();
     assert.equal(new Virtual().toISOString(), DEFAULT_NOW);
