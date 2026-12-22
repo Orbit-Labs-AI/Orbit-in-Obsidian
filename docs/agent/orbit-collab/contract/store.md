@@ -88,14 +88,14 @@ The team's store has layout 2, shown above. Early builds used layout 1, and a va
 
 `store.migrate` moves a vault from layout 1 to layout 2.
 
-1. Only the tie-breaker can start it, and only while Orbit Sync runs. Orbit Sync is paused meanwhile, so the team receives the whole move in one commit.
+1. Only the tie-breaker can start it, and only while Orbit Sync syncs this device. Orbit Sync waits meanwhile, so the team receives the whole move in one commit.
 2. It is refused while the team has no tie-breaker, while Orbit knows no members, while the journal has diagnostics, and while a member is not ready. `force: true` passes over members who are not ready.
 3. A member is ready when a device of theirs runs a build that reads layout 2, and no device of theirs that was used in the last 30 days runs an older one. The day of use is the later of two times: when the device recorded its build, and its newest account state.
 4. First every file is checked. If one has no safe new path, or a record that goes to a month folder has no valid `at`, nothing moves.
 5. A file that is there already is never overwritten. If both are the same, the old copy goes; if they differ, both stay and are listed. Only a page that Orbit generated gives way to one that somebody wrote.
 6. If a file cannot be moved, the files that have moved go back.
 7. Relative links in moved notes are corrected. `store.json` is written last.
-8. If Obsidian quits in the middle, Orbit Sync stays paused on this device, so the team never receives half a move. `store.migrate` then finishes it; of the checks in rule 2 only the one for the tie-breaker remains.
+8. If the move stops in the middle, also because Obsidian quits, Orbit Sync waits on this device until the move is finished or taken back, so the team never receives half of it. `store.migrate` finishes it; of the checks in rule 2 only the one for the tie-breaker remains. Only **Resume** in Orbit Sync ends the waiting earlier; the files are then shared as they are.
 9. Files that older devices still put into the old folder are filed by Identity at its start and 10 seconds after they arrive. Of `accounts`, `devices` and `anchors` the newer file wins; with equal or unknown times both stay. Of `index`, `members` and `memberFolders` the one in the new place wins. For every other file rule 5 holds. Identity's status names each file that stays, also one that cannot be compared with its copy.
 
 ## Files of this device
@@ -178,7 +178,7 @@ Errors, warnings and slow operations of every plugin, one JSON object in each li
 
 1. Nothing is removed while the store moves, while Orbit Sync is synchronizing or while the journal has diagnostics.
 2. For this device it removes what an installer left more than 7 days ago, `*.tmp` files in the store older than 1 day, the history baselines of other accounts, and reminder receipts that have moved to the account state. Then it builds the caches again. It only counts what lies in `.trash`.
-3. The shared step is for maintainers. It removes the files in `index`, the README pages that Orbit generated below the store's own unless they are open, records of deleted pages that early builds left in `documents`, and the files of silent devices in `devices` and `accounts`. When a folder of the store cannot be listed, it removes nothing. Orbit Sync is paused meanwhile, so the team receives one commit.
+3. The shared step is for maintainers. It removes the files in `index`, the README pages that Orbit generated below the store's own unless they are open, records of deleted pages that early builds left in `documents`, and the files of silent devices in `devices` and `accounts`. When a folder of the store cannot be listed, it removes nothing. Orbit Sync waits meanwhile, so the team receives one commit.
 4. A device is silent when its record, its newest account state and the times of these files all lie more than 180 days back. A device whose account state cannot be read is not silent.
 5. The files in `index` and the README pages wait while a device used in the last 30 days runs a build that still needs them.
 
@@ -202,6 +202,7 @@ Orbit finds these folders at the top of the vault by any of their names, in any 
 | --- | --- |
 | **Orbit is moving its shared records to the new store layout. Try again in a moment.** | A write during a move |
 | **Only the tie-breaker @{login} can move the store.** | Moving, rule 1 |
+| **Orbit Sync has to sync this device for this, so that the team receives the change as a whole. Turn it on, then try again.** | Moving, rule 1; Clean-up, rule 3 |
 | **A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.** | Moving, rule 8 |
 | **{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}** | Moving, rule 9 |
 | **Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.** | Account state, rule 5 |
