@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const nodeRequire = createRequire(import.meta.url);
 const NATIVE_FOCUS_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
@@ -702,6 +703,8 @@ class FakeElement extends FakeEventTarget {
     this.env.scrollElement(this, Number(value) || 0);
   }
 }
+printsAs(FakeElement, describeElement);
+printsAs(FakeText, describeElement);
 
 class FakeDocument extends FakeEventTarget {
   constructor(env) {
@@ -753,12 +756,14 @@ class FakeDocument extends FakeEventTarget {
     return this.defaultView;
   }
 }
+printsAs(FakeDocument, describeDocument);
 
 class FakeWindowTarget extends FakeEventTarget {
   propagationParent() {
     return null;
   }
 }
+printsAs(FakeWindowTarget, describeWindow);
 
 export function renderEnv(options = {}) {
   const settings = {

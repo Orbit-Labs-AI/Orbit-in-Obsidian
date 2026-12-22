@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 export const ORBIT_CORE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -277,6 +278,7 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     }
     click() { this.dispatchEvent(new FakeEvent("click")); }
   }
+  printsAs(FakeNode, describeElement);
 
   class FakeDocument extends FakeNode {
     constructor() {
@@ -290,6 +292,7 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     getElementById(id) { return this.querySelector(`#${id}`); }
     get defaultView() { return win; }
   }
+  printsAs(FakeDocument, describeDocument);
 
   const win = {
     innerWidth: width,
@@ -328,6 +331,7 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     },
   };
 
+  printsAs(win, describeWindow);
   doc = new FakeDocument();
   doc.documentElement = new FakeNode("html");
   doc.head = new FakeNode("head");

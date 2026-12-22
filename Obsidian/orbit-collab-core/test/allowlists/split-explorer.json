@@ -9,5 +9,38 @@
       "orbit-ui-btn",
       "orbit-ui-chip"
     ]
+  },
+  "stand-in-printing": {
+    "split-explorer/test/explorer-core.test.mjs": [
+      "app app",
+      "element el"
+    ],
+    "split-explorer/test/reviews.test.mjs": [
+      "element el"
+    ],
+    "split-explorer/test/wave2-audit.test.mjs": [
+      "app app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app plugin.app",
+      "app without a name",
+      "app without a name",
+      "app without a name",
+      "app without a name",
+      "element el",
+      "element el"
+    ],
+    "split-explorer/test/wrap.test.mjs": [
+      "view View"
+    ]
   }
 }

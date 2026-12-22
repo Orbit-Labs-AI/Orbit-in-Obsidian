@@ -39,6 +39,9 @@ export function describeElement(element) {
   return `<${tag}${id ? `#${id}` : ""}${classes.map(name => `.${name}`).join("")}${text ? ` ${JSON.stringify(text.length > TEXT_LENGTH ? `${text.slice(0, TEXT_LENGTH)}...` : text)}` : ""}>`;
 }
 
+export const describeDocument = () => "document";
+export const describeWindow = () => "window";
+
 export function describeApp(app) {
   const names = Object.keys(app?.plugins?.plugins ?? {});
   return `app${names.length ? ` with ${names.join(", ")}` : ""}`;
@@ -49,9 +52,15 @@ export function describeView(view) {
   return `view ${type || "without a type"}`;
 }
 
+export function describeHost(host) {
+  const plugin = host?.plugin?.manifest?.id ?? host?.manifest?.id;
+  return `test host${plugin ? ` of ${plugin}` : ""}`;
+}
+
 export function printsAs(target, describe) {
   const print = typeof describe === "function" ? describe : () => describe;
-  Object.defineProperty(target, util.inspect.custom, {
+  const holder = typeof target === "function" && target.prototype ? target.prototype : target;
+  Object.defineProperty(holder, util.inspect.custom, {
     configurable: true,
     enumerable: false,
     writable: true,

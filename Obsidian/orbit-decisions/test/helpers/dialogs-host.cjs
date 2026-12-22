@@ -7,6 +7,7 @@ const { pathToFileURL } = require("node:url");
 const OBSIDIAN_ROOT = path.resolve(__dirname, "../../..");
 const KIT_DOM = path.join(OBSIDIAN_ROOT, "orbit-core/test/helpers/kit-dom.mjs");
 const { Journal } = require(path.join(OBSIDIAN_ROOT, "orbit-core/collab/core.js"));
+const { describeApp, describeHost, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const DECISION_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_DECISION_ID = "22222222-2222-4222-8222-222222222222";
@@ -263,6 +264,7 @@ async function dialogHost({ overrides = {}, actor = "alice", format = 2, members
     metadataCache: { on: () => null, getFileCache: () => null },
     plugins: { plugins: { "orbit-identity": { api: device.api, settings: { language: "en" } } } },
   };
+  printsAs(app, describeApp);
   env.win.app = app;
   const Plugin = load("orbit-decisions/src/plugin.js");
   const plugin = Object.create(Plugin.prototype);
@@ -296,6 +298,7 @@ async function dialogHost({ overrides = {}, actor = "alice", format = 2, members
       try { return run(); } finally { if (previous === undefined) delete globalThis.activeDocument; else globalThis.activeDocument = previous; }
     },
   };
+  printsAs(host, describeHost);
   return host;
 }
 
