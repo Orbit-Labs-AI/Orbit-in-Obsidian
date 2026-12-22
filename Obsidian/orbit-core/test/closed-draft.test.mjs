@@ -88,6 +88,17 @@ describe("a dialog that closed with unsaved words in it", () => {
     }
   });
 
+  it("says whether it still holds them: until they are back, given up or withdrawn, also while a refused one is offered again", async () => {
+    const ways = { "toast-action": s => s.press("toast-action"), "dismiss": s => s.press("dismiss"), "timeout": s => s.env.tick(MINUTE), "withdrawn": (_s, offer) => offer.close() };
+    for (const [way, end] of Object.entries(ways)) {
+      const s = scene(), offer = s.offer();
+      assert.equal(offer.open, true);
+      if (way !== "timeout") { s.as("bob"); await s.press("toast-action"); s.as("alice"); assert.equal(offer.open, true); }
+      await end(s, offer);
+      assert.equal(offer.open, false, way);
+    }
+  });
+
   it("lets go of them when the person dismisses the notice, and offers nothing while its plugin is not running", async () => {
     const s = scene();
     s.offer();
