@@ -1,48 +1,33 @@
 "use strict";
 
-const { validateFields } = require("../orbit-core/collab/core-constants");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { digest } = require("../orbit-core/markdown/markdown");
-const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, chosenHint, hintsCacheKey, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
+const { canEdit } = require("./permissions");
+const { resolveAnchor, chosenHint, hintsCacheKey, commentTopic, normalized, lineAt, anchorHash, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
-const { CommentThreads, TOPIC_LINK_FIELDS, err, safe, sameArr } = require("./comment-threads");
+const { CommentThreads, err, safe, sameArr } = require("./comment-threads");
+const { CommentWrites, HOUR, conflict, equal } = require("./comment-writes");
 const { place } = require("./store-layout");
 const { deviceIdOf } = require("./account-state");
 const { createLogger } = require("./diagnostics");
-const { discussionTopics, recentDeletion, adminAccess, UNDO_MS } = require("../orbit-core/comments/comment-topics");
+const { discussionTopics, adminAccess, UNDO_MS } = require("../orbit-core/comments/comment-topics");
 
 const agentIdentity = () => require("./agent-identity");
-const decisionLinks = () => require("../orbit-core/collab/notification-links");
 const origins = () => require("./comment-origin");
-const selectors = () => require("./comment-selector");
 const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
 
 const DAY = 864e5;
-const HOUR = 3600000;
 const CONFIRM_MS = 5000;
 const OFFSET_MAX = 1048576;
-const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
 const CACHED_STATUSES = new Set(["attached", "detached", "ambiguous"]);
 const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 const LOC_FIELDS = ["status", "path", "documentHash", "from", "to", "line", "lastLine", "exact", "strong", "deleted", "quote", "at", "by", "via", "mode"];
 const SERVICE_MAPS = [
   "bindings", "locations", "removedHints", "hintQueue", "hintWritten",
-  "confirmations", "lastLines", "chosen", "lifecycleWrites", "pathTopics", "shownTexts", "capturedRanges", "fileTextCache", "misplaced",
+  "confirmations", "lastLines", "chosen", "lifecycleWrites", "pathTopics", "shownTexts", "fileTextCache", "misplaced",
 ];
 
-const clone = v => JSON.parse(JSON.stringify(v));
-const conflict = r => Object.keys(r?.conflicts || {}).length > 0;
-const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-const heads = (a, b) => Array.isArray(b) && equal([...(a || [])].sort(), [...b].sort());
-const reviewed = opts => {
-  const out = { ...opts };
-  for (const k of ["expectedHeads", "expectedTopicHeads", "expectedParentHeads"]) {
-    if (Array.isArray(opts[k])) out[k] = [...opts[k]];
-  }
-  return out;
-};
 const sameRecs = (a, b) => a.length === b.length && a.every((r, i) => r === b[i] || (r.id === b[i].id && sameArr(r.heads, b[i].heads)));
 const lastChangeOf = (root, field) => Date.parse([...(root?.history || [])].reverse().find(e => Object.hasOwn(e?.patch || {}, field))?.at || "");
 const cachedLocation = e => Boolean(
@@ -82,6 +67,7 @@ class CommentsService {
     });
     for (const k of SERVICE_MAPS) this[k] = new Map();
     this.threadReader = new CommentThreads({ service: this, plugin });
+    this.writes = new CommentWrites({ service: this, plugin, threadReader: this.threadReader });
     this.hints = new AnchorHints(this.app, {
       onChange: () => this.schedule(),
       onRemoved: h => this.hintRemovedElsewhere(h),
@@ -360,6 +346,11 @@ class CommentsService {
     return !policy || (policy.state !== "loading" && canEdit(policy, actor));
   }
 
+  beginLifecycleWrite(id, owner) {
+    this.lifecycleWrites.set(id, owner);
+    return () => this.lifecycleWrites.delete(id);
+  }
+
   journalSource(values, id) {
     const d = this.sourceFor(values, id);
     if (d) {
@@ -584,7 +575,7 @@ class CommentsService {
 
   rangeFor(a, opts = {}) {
     if (!a || a.kind !== "range") return null;
-    const cand = opts.range || this.capturedRange(a);
+    const cand = opts.range || this.writes.capturedRange(a);
     if (!cand) return null;
     origins().validateRange(cand);
     return cand.anchor === anchorHash(a) && cand.start.offset === a.from ? cand : null;
@@ -596,6 +587,19 @@ class CommentsService {
     const r = patch.anchor ? this.rangeFor(patch.anchor, opts) : null;
     if (r && values.documentId && !values.parentId) patch.range = r;
     for (const f of ["origin", "range"]) if (Object.hasOwn(patch, f)) values[f] = patch[f];
+  }
+
+  forgetLocations(keys) {
+    let moved = false;
+    for (const k of Array.isArray(keys) ? keys : []) {
+      if (!String(k).startsWith("comment/")) continue;
+      const rem = String(k).slice(8);
+      moved ||= this.locations.delete(rem);
+      this.bindings.delete(rem);
+      this.clearConfirmation(rem);
+    }
+    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+    this.schedule();
   }
 
   publishLocations(pass, partial) {
@@ -746,6 +750,15 @@ class CommentsService {
     this.queueHint(id, { path, documentHash, from, to, source: "mapped" }, 2000);
   }
 
+  beginRangeChange(id) {
+    clearTimeout(this.hintQueue.get(id)?.timer);
+    this.hintQueue.delete(id);
+    this.clearConfirmation(id);
+    const choice = { pending: true };
+    this.chosen.set(id, choice);
+    return () => { choice.pending = false; };
+  }
+
   hintIntent(id) {
     return { actor: this.actor(), anchor: anchorIdentity(this.comment(id)?.values.anchor), choice: this.chosen.get(id), hints: this.hints.revision(id) };
   }
@@ -801,10 +814,16 @@ class CommentsService {
       if (own.from === hint.from && own.to === hint.to && own.textHash === hint.textHash) return false;
       hint = { ...hint, at: own.at };
     }
-    if (!await this.hints.write(hint, { current })) return false;
+    if (!await this.writeHint(hint, current)) return false;
+    this.hintSaved(id);
+    return true;
+  }
+
+  writeHint(hint, current) { return this.hints.write(hint, { current }); }
+
+  hintSaved(id) {
     this.hintWritten.set(id, Date.now());
     this.schedule();
-    return true;
   }
 
   displayQuote(id) { return this.threadReader.displayQuote(id); }
@@ -818,340 +837,23 @@ class CommentsService {
   thread(id) { return this.threadReader.thread(id); }
   select(input) { return this.threadReader.select(input); }
 
-  ownerConflictOk(kind, r) {
-    return kind === "document" && r.values.owner === this.actor() && Object.keys(r.conflicts).every(f => f === "text" || f === "deleted");
-  }
-
-  targetRec(kind, id) { return kind === "document" ? this.comment(id) : this.plugin.api.get(kind, id); }
-
-  revision(kind, id) {
-    const r = this.targetRec(kind, id);
-    if (!r || (conflict(r) && !this.ownerConflictOk(kind, r))) throw new Error("The comment topic is unavailable or conflicted.");
-    const src = kind === "document" ? this.sourceFor(r.values, r.id)?.source : r.source;
-    return { expectedTopicHeads: [...r.heads], ...(src ? { expectedSourceHash: src.documentHash } : {}) };
-  }
-
-  canWrite(kind, id) {
-    if (!this.healthy()) return false;
-    const r = this.targetRec(kind, id), actor = this.actor();
-    if (kind === "decision" && decisionLinks().decisionFrozen(this.app, r)) return false;
-    return kind === "document" ? Boolean(r && (!conflict(r) || this.ownerConflictOk(kind, r)) && this.canDiscuss(this.sourceFor(r.values, id), actor)) : canEdit(r, actor);
-  }
-
-  async capture({ path, expectedHash, from = 0, to = 0, mode = "text" }) {
-    const doc = this.workspace.documents.get(path);
-    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
-    const raw = await this.verify(doc, this.actor(), expectedHash);
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) throw new Error("Selection is outside the saved document.");
-    if (from === to) return captureAnchor(path, raw, { from: 0, to: 0, documentKey: doc.documentKey });
-    const text = normalized(raw);
-    if (to > text.length) throw new Error("Selection is outside the saved document.");
-    const { legacyEnd, captureRange } = origins();
-    const anchor = captureAnchor(path, raw, { from, to: legacyEnd(text, from, to), documentKey: doc.documentKey });
-    this.rememberRange(anchor, captureRange(raw, anchor, { from, to, mode: mode === "structure" ? "structure" : "text" }));
-    return anchor;
-  }
-
-  rememberRange(a, range) {
-    const now = Date.now();
-    for (const [k, e] of this.capturedRanges) {
-      if (now - e.at > HOUR || this.capturedRanges.size >= 64) this.capturedRanges.delete(k);
-      else break;
-    }
-    this.capturedRanges.set(anchorHash(a), { range, at: now });
-  }
-
-  capturedRange(a) {
-    if (!a || a.kind !== "range") return null;
-    const e = this.capturedRanges.get(anchorHash(a));
-    return e && Date.now() - e.at <= HOUR ? e.range : null;
-  }
-
-  async verify(doc, actor, expectedHash) {
-    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) {
-      throw new Error("Source revision changed. Refresh and review before commenting.");
-    }
-    const check = () => {
-      this.workspace.assertSourceEditor(doc, doc.file, actor);
-      if (!this.canDiscuss(doc, actor)) throw err("Orbit could not confirm your team membership, so the discussion is unchanged.", "FORBIDDEN");
-    };
-    check();
-    const raw = await this.app.vault.read(doc.file);
-    check();
-    if (digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
-    return raw;
-  }
-
-  async verifyTopic(cur, actor, expectedHash, checkHash, msg = "Source revision changed. Refresh before commenting.") {
-    if (cur.kind === "decision") decisionLinks().assertDecisionDiscussion(this.app, cur);
-    assertCanEdit(cur, actor);
-    if (!cur.source) return;
-    if (checkHash && cur.source.documentHash !== expectedHash) throw new Error(msg);
-    await this.workspace.verifyCandidate(cur, actor);
-  }
-
-  async mutate(id, patch, options = {}) {
-    validateFields("comment", patch);
-    patch = clone(patch);
-    options = reviewed(options);
-    const actor = this.actor(), prev = this.comment(id);
-    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
-    if (!heads(prev?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
-    if (prev && prev.values.owner !== actor && !(!Object.hasOwn(patch, "text") && this.isAdmin(actor))) throw new Error("Only the comment owner can edit it.");
-    if (prev && TOPIC_LINK_FIELDS.some(f => Object.hasOwn(patch, f) && patch[f] !== (prev.values[f] || ""))) throw new Error("Comment topic and parent are immutable.");
-    const values = { ...prev?.values, ...clone(patch) }, doc = this.sourceFor(values, id);
-    if (!doc) {
-      if (prev && Object.keys(patch).length && Object.keys(patch).every(f => LIFECYCLE_FIELDS.includes(f))) {
-        return this.mutateDetached(id, patch, options, prev, actor);
-      }
-      throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
-    }
-    const verifySource = async () => {
-      const raw = await this.verify(doc, actor, options.expectedSourceHash);
-      if (prev && (Object.hasOwn(patch, "anchor") || Object.hasOwn(patch, "range"))) {
-        assertCanEdit(doc, actor);
-        assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
-      }
-      return raw;
-    };
-    const raw = await verifySource();
-    if (patch.anchor) {
-      validateAnchor(patch.anchor);
-      if (!equal(captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey }), patch.anchor)) {
-        throw new Error("The captured document anchor changed. Capture it again.");
-      }
-    }
-    this.placementOf(values, prev, patch, raw, doc, options);
-    const check = async () => {
-      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
-      if (values.parentId) {
-        const root = this.comment(values.documentId);
-        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
-        if (!prev && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
-        if (!prev && !heads(this.comment(values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
-      }
-      await verifySource();
-      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
-      await options.beforeWrite?.();
-    };
-    const res = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
-    this.schedule();
-    return res;
-  }
-
-  async mutateDetached(id, patch, options, prev, actor) {
-    const rootOf = v => this.comment(v.parentId ? v.documentId : id), root = rootOf(prev.values);
-    if (!root || conflict(root) || !this.healthy()) throw new Error("The comment topic is unavailable or conflicted.");
-    if (root.values.owner !== actor && !this.isAdmin(actor)) throw new Error("Only the thread owner or an admin can change a comment whose document is gone.");
-    const check = async () => {
-      this.assertLive(null, actor, "Comments provider changed. Review before saving.");
-      const cur = rootOf(prev.values);
-      if (!cur || conflict(cur) || (cur.values.owner !== actor && !this.isAdmin(actor))) throw new Error("The comment topic is unavailable or conflicted.");
-      await options.beforeWrite?.();
-    };
-    await check();
-    this.placementOf(prev.values, prev, patch, null, null, options);
-    this.lifecycleWrites.set(id, root.values.owner);
-    try {
-      const res = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
-      this.schedule();
-      return res;
-    } finally { this.lifecycleWrites.delete(id); }
-  }
-
-  async add({ id = newId(), topicKind, topicId, text, parentId = "", anchor, ...options }) {
-    validateFields("comment", { text, parentId });
-    options = reviewed(options);
-    if (topicKind === "document") {
-      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
-      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
-      const root = topicId ? this.comment(topicId) : null;
-      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
-      return this.mutate(id, {
-        taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "",
-        anchor: topicId ? null : anchor, text, deleted: false, resolved: false,
-      }, { ...options, expectedHeads: [] });
-    }
-    if (topicKind !== "task" && topicKind !== "decision") throw new Error("Unknown comment topic.");
-    const api = this.plugin.api, actor = api.getActor();
-    let topic = api.get(topicKind, topicId);
-    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
-    if (parentId && !heads(this.comment(parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
-    if (topic.source) {
-      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
-      await this.workspace.verifyCandidate(topic, actor);
-      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
-    }
-    const beforeWrite = async () => {
-      this.assertLive(api, actor);
-      const cur = api.get(topicKind, topicId);
-      if (!cur || !heads(cur.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
-      if (parentId && !heads(this.comment(parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
-      await this.verifyTopic(cur, actor, options.expectedSourceHash, false);
-    };
-    await beforeWrite();
-    const patch = { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false };
-    this.placementOf({}, null, patch, null, null, options);
-    return this.plugin.mutate("comment", id, patch, { expectedHeads: [], beforeWrite, ...(options.agent ? { agent: options.agent } : {}) });
-  }
-
-  async edit(id, patch, options) {
-    if (!patch || Object.keys(patch).some(k => k !== "text" && k !== "deleted")) throw new Error("Comment edits support text and deleted only.");
-    const rec = this.comment(id);
-    if (!rec || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    if (rec.values.owner !== this.plugin.api?.getActor?.() && (Object.hasOwn(patch, "text") || !this.isAdmin())) throw new Error("Only the comment owner can edit it.");
-    return this.update(id, patch, options);
-  }
-
-  async update(id, patch, options) {
-    validateFields("comment", patch);
-    patch = clone(patch);
-    options = reviewed(options);
-    const rec = this.comment(id), api = this.plugin.api, actor = api.getActor();
-    if (rec.values.documentId) return this.plugin.mutate("comment", id, patch, options);
-    const topic = commentTopic(rec.values);
-    const beforeWrite = async () => {
-      this.assertLive(api, actor);
-      const cur = api.get(topic.kind, topic.id);
-      if (!cur || !heads(cur.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
-      await this.verifyTopic(cur, actor, options.expectedSourceHash, true);
-      await options.beforeWrite?.();
-    };
-    await beforeWrite();
-    this.placementOf(rec.values, rec, patch, null, null, options);
-    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
-  }
-
-  async resolve(id, resolved, options) {
-    const rec = this.comment(id), actor = this.plugin.api?.getActor?.();
-    if (!rec || rec.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) {
-      throw new Error("Resolve a root comment with explicit expectedHeads.");
-    }
-    if (rec.values.owner !== actor && !this.isAdmin(actor)) throw new Error("Only the comment owner can resolve it.");
-    return this.update(id, { resolved }, options);
-  }
-
-  async remove(id, options = {}) {
-    const rec = this.comment(id);
-    if (!rec) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    if (rec.values.owner !== this.actor() && !this.isAdmin()) throw new Error("Only the comment owner can delete it.");
-    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
-    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
-    let moved = false;
-    for (const k of Array.isArray(keys) ? keys : []) {
-      if (!String(k).startsWith("comment/")) continue;
-      const rem = String(k).slice(8);
-      moved ||= this.locations.delete(rem);
-      this.bindings.delete(rem);
-      this.clearConfirmation(rem);
-    }
-    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
-    this.schedule();
-    return keys;
-  }
-
-  pendingUndo(ids, now = Date.now()) {
-    if (this.disposed) return null;
-    const actor = this.actor();
-    let best = null;
-    for (const id of ids || []) {
-      const rec = this.comment(id);
-      const hidden = rec ? null : safe(() => this.journal.hidden?.("comment", id) || null);
-      const f = recentDeletion(rec, hidden, actor, now);
-      if (f && (!best || f.until > best.until)) best = { id, ...f };
-    }
-    return best;
-  }
-
-  async undo(id) {
-    const rec = this.comment(id), actor = this.actor(), admin = this.isAdmin(actor);
-    if (!rec) {
-      const h = this.journal.hidden?.("comment", id);
-      if (!h) throw new Error("This item no longer exists. Refresh to see the current list.");
-      if (h.actor !== actor && !admin) throw new Error("Only the member who deleted these items can restore them.");
-      if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
-      const keys = await this.plugin.restore(h.receipt);
-      this.schedule();
-      return keys;
-    }
-    if (rec.values.owner !== actor && !admin) throw new Error("Only the comment owner can edit it.");
-    if (!rec.values.deleted) return rec;
-    const tp = commentTopic(rec.values);
-    return this.edit(id, { deleted: false }, { ...this.revision(tp.kind, tp.id), expectedHeads: rec.heads });
-  }
-
-  async reattach(id, anchor, options) {
-    this.docRoot(id);
-    return this.mutate(id, { anchor }, options);
-  }
-
-  async changeRange(id, anchor, options = {}) {
-    const root = this.docRoot(id), actor = this.actor();
-    validateAnchor(anchor);
-    if (anchor.kind !== "range") throw new Error("Select the new passage first.");
-    if (root.values.anchor?.kind !== "range") throw new Error("A comment on the whole document has no range to change.");
-    if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
-    const doc = this.locate(id, root.values.anchor).doc;
-    if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
-    if (!this.canDiscuss(doc, actor) || !this.canPosition(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
-    clearTimeout(this.hintQueue.get(id)?.timer);
-    this.hintQueue.delete(id);
-    this.clearConfirmation(id);
-    const choice = { pending: true };
-    this.chosen.set(id, choice);
-    try {
-      if (root.values.owner === actor || this.isAdmin(actor)) {
-        const record = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewed(options) });
-        return { id, mode: "anchor", record };
-      }
-      const intent = this.hintIntent(id), current = () => this.hintCurrent(id, intent, doc);
-      const raw = await this.app.vault.read(doc.file);
-      const changed = "Source revision changed. Refresh and review before commenting.";
-      if (!current() || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error(changed);
-      const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
-      const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
-      if (!hint) throw new Error("This passage is too long to keep as a comment range.");
-      if (!await this.hints.write(hint, { current })) throw new Error(changed);
-      this.hintWritten.set(id, Date.now());
-      this.schedule();
-      return { id, mode: "hint" };
-    } finally { choice.pending = false; }
-  }
-
-  canChangeRange(id) {
-    const r = this.comment(id);
-    return Boolean(r && !conflict(r) && r.values.documentId === id && !r.values.parentId && r.values.anchor?.kind === "range" && this.canHint(id));
-  }
-
-  async react(id, value, options = {}) {
-    validateFields("reaction", { commentId: id, value });
-    options = reviewed(options);
-    const api = this.plugin.api, actor = this.actor(), rec = this.comment(id);
-    if (!rec || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) {
-      throw new Error("Review comment and own reaction revisions before reacting.");
-    }
-    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(rec.values);
-    const check = async () => {
-      if (!this.healthy()) throw new Error("Comments provider or actor changed before saving.");
-      this.assertLive(api, actor);
-      const cur = this.comment(id);
-      if (!cur || conflict(cur) || cur.values.deleted || !heads(cur.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
-      const target = this.targetRec(topic.kind, topic.id);
-      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
-      if (topic.kind === "document") {
-        const doc = this.sourceFor(cur.values, id);
-        if (!doc) throw new Error("Document identity is unavailable.");
-        await this.verify(doc, actor, options.expectedSourceHash);
-      } else {
-        await this.verifyTopic(target, actor, options.expectedSourceHash, true, "Source revision changed. Refresh before reacting.");
-      }
-    };
-    await check();
-    return this.plugin.withJournal(() => this.journal.mutate("reaction", `${id}--${actor}`, { commentId: id, value }, {
-      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
-    }));
-  }
+  revision(kind, id) { return this.writes.revision(kind, id); }
+  canWrite(kind, id) { return this.writes.canWrite(kind, id); }
+  capture(input) { return this.writes.capture(input); }
+  mutate(id, patch, options) { return this.writes.mutate(id, patch, options); }
+  add(input) { return this.writes.add(input); }
+  edit(id, patch, options) { return this.writes.edit(id, patch, options); }
+  resolve(id, resolved, options) { return this.writes.resolve(id, resolved, options); }
+  remove(id, options) { return this.writes.remove(id, options); }
+  pendingUndo(ids, now) { return this.writes.pendingUndo(ids, now); }
+  undo(id) { return this.writes.undo(id); }
+  reattach(id, anchor, options) { return this.writes.reattach(id, anchor, options); }
+  changeRange(id, anchor, options) { return this.writes.changeRange(id, anchor, options); }
+  canChangeRange(id) { return this.writes.canChangeRange(id); }
+  react(id, value, options) { return this.writes.react(id, value, options); }
+  post(input) { return this.writes.post(input); }
+  reply(input) { return this.writes.reply(input); }
+  setState(input) { return this.writes.setState(input); }
 
   async open(id, { source = false, anchor = null } = {}) {
     const rec = this.comment(id);
@@ -1179,57 +881,7 @@ class CommentsService {
     return leaf.openFile(doc.file, { eState: { line: loc.status === "attached" ? loc.line : loc.lastLine || 0 } });
   }
 
-  refuseChosenAuthors(input) {
-    const chosen = ["authors", "author", "actor", "owner"].filter(k => Object.hasOwn(input || {}, k));
-    if (chosen.length) throw err(`The operator is the member of this device; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
-  }
-
   attribution(r) { const v = r?.values; return Array.isArray(v?.authors) && v.authors.length && v.agent ? { authors: v.authors, agent: v.agent } : null; }
-
-  async post(input = {}) {
-    this.refuseChosenAuthors(input);
-    const { path, selector, text, agent } = input, known = agentIdentity().validateAgent(agent);
-    if (typeof text !== "string" || !text.trim()) throw err("Write the comment's text.", "INVALID_ARGUMENT");
-    const { doc, raw, hash } = await this.threadReader.sourceOf(path), target = selectors().resolveSelector(raw, selector), whole = target.mode === "document";
-    const anchor = await this.capture({ path: doc.source.path, expectedHash: hash, from: whole ? 0 : target.from, to: whole ? 0 : target.to, mode: target.mode === "structure" ? "structure" : "text" });
-    return this.threadReader.thread((await this.add({ topicKind: "document", text, anchor, expectedSourceHash: hash, agent: known })).id);
-  }
-
-  async reply(input = {}) {
-    this.refuseChosenAuthors(input);
-    const { threadId, parentId = "", text, agent, expectedHeads } = input, known = agentIdentity().validateAgent(agent);
-    if (typeof text !== "string" || !text.trim()) throw err("Write the reply's text.", "INVALID_ARGUMENT");
-    if (!Array.isArray(expectedHeads)) throw err("Read the thread, then give expectedHeads of the comment you answer.", "INVALID_ARGUMENT");
-    const root = this.docRoot(threadId, "No document thread has this ID.", "NOT_FOUND");
-    const parent = parentId ? this.comment(parentId) : root;
-    if (!parent || parent.values.documentId !== threadId) throw err("The comment you answer is not in this thread.", "NOT_FOUND");
-    const located = this.sourceFor(root.values, threadId);
-    if (!located) throw err("The thread's document is gone or ambiguous; a reply needs the document.", "CONFLICT");
-    const { hash } = await this.threadReader.sourceOf(located.source.path);
-    await this.add({
-      topicKind: "document", topicId: threadId, parentId: parent.id, text,
-      expectedTopicHeads: parent === root ? [...expectedHeads] : [...root.heads],
-      expectedParentHeads: [...expectedHeads], expectedSourceHash: hash, agent: known,
-    });
-    return this.threadReader.thread(threadId);
-  }
-
-  async setState(input = {}) {
-    this.refuseChosenAuthors(input);
-    const { id, agent, expectedHeads } = input, known = agentIdentity().validateAgent(agent);
-    const fields = LIFECYCLE_FIELDS.filter(k => input[k] !== undefined);
-    if (fields.length !== 1 || typeof input[fields[0]] !== "boolean") throw err("Give exactly one of resolved or deleted, as true or false.", "INVALID_ARGUMENT");
-    if (!Array.isArray(expectedHeads)) throw err("Read the thread, then give expectedHeads of the comment you change.", "INVALID_ARGUMENT");
-    const rec = this.comment(id);
-    if (!rec || !rec.values.documentId) throw err("No document comment has this ID.", "NOT_FOUND");
-    const rootId = rec.values.documentId, root = this.comment(rootId);
-    if (!root) throw err("No document thread has this ID.", "NOT_FOUND");
-    const located = this.sourceFor(root.values, rootId), src = located ? await this.threadReader.sourceOf(located.source.path) : null;
-    const rev = { expectedHeads: [...expectedHeads], expectedTopicHeads: [...root.heads], ...(src ? { expectedSourceHash: src.hash } : {}), agent: known };
-    if (fields[0] === "resolved") await this.resolve(id, input.resolved, rev);
-    else await this.edit(id, { deleted: input.deleted }, rev);
-    return this.threadReader.thread(rootId);
-  }
 
   dispose() {
     if (this.disposed) return;
@@ -1242,6 +894,7 @@ class CommentsService {
     for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
     for (const { timer } of [...this.hintQueue.values(), ...this.confirmations.values()]) if (timer) clearTimeout(timer);
     for (const k of SERVICE_MAPS) this[k].clear();
+    this.writes.dispose();
     this.hints.dispose();
     const logger = this.logger;
     this.logger = null;

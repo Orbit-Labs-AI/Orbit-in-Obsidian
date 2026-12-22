@@ -193,9 +193,6 @@
     ]
   },
   "module-size": {
-    "orbit-collab-core/comments.js": [
-      "more than 1000 lines"
-    ],
     "orbit-collab-core/identity-extension.js": [
       "more than 1000 lines"
     ],

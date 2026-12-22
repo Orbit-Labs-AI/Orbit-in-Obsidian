@@ -224,7 +224,7 @@ test("discussion is open on an owner-only page but changing an existing range st
   await assert.rejects(f.comments.changeRange(first.id, anchor), /may edit/);
   await assert.rejects(f.comments.reattach(first.id, anchor, opts()), /permission|may edit/);
   await assert.rejects(f.journal.mutate("comment", first.id, { anchor }, opts()), /permission|may edit/);
-  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.capturedRange(anchor) }, opts()), /permission|may edit/);
+  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.writes.capturedRange(anchor) }, opts()), /permission|may edit/);
   assert.equal(f.journal.get("comment", first.id).values.anchor.quote, "Owned source");
   f.as("carol");
   const reply = await f.comments.add({ topicKind: "document", topicId: first.id, text: "Please check", ...opts(), expectedParentHeads: first.heads });
