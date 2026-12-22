@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const nodePath = require("node:path");
+const { createHash } = require("node:crypto");
 
 const PROMPT_ENV = {
   GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "",
@@ -13,7 +14,7 @@ const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.
 const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
 const MUTATING = new Set([
   "merge", "checkout", "commit", "update-index", "reset", "rm",
-  "read-tree", "write-tree", "commit-tree", "maintenance", "commit-graph",
+  "read-tree", "write-tree", "commit-tree", "update-ref", "hook", "maintenance", "commit-graph",
 ]);
 const ERR_LINE = /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/;
 const AUTH_RE = new RegExp(
@@ -31,9 +32,12 @@ const OFFLINE_RE = new RegExp(
   + "|expected 'acknowledgments'|Operation too slow",
   "i",
 );
+const NO_COMMIT_YET = /^fatal: Not a valid object name HEAD$/m;
 const LOCK_RE = /Unable to create '[^'\n]*\.lock'/i;
 const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i;
 
+const pathKey = v => String(v).normalize("NFC").toLowerCase();
+const blobOid = (data, length) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
@@ -188,24 +192,26 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths) {
-  const out = new Map();
+async function listTree(git, tree, flags, paths) {
+  const out = [];
   for (const batch of chunksOf(paths)) {
-    for (const entry of (await git.text(["ls-tree", "-z", tree, "--", ...batch], { ok: [0, 128] })).split("\0")) {
-      const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
-      if (m) out.set(m[3], { mode: m[1], sha: m[2] });
-    }
+    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok: [0, 128] });
+    if (r.code !== 0 && !NO_COMMIT_YET.test(r.stderr)) throw new GitError(r.stderr.trim() || "git ls-tree failed", { code: r.code, stderr: r.stderr, args: ["ls-tree"] });
+    for (const entry of r.stdout.toString("utf8").split("\0")) if (entry) out.push(entry);
   }
   return out;
 }
 
-async function lsTreeNames(git, tree, paths) {
-  const out = new Set();
-  for (const batch of chunksOf(paths)) {
-    for (const p of await git.fields(["ls-tree", "-r", "-z", "--name-only", tree, "--", ...batch], { ok: [0, 128] })) out.add(p);
+async function lsTreeBlobs(git, tree, paths) {
+  const out = new Map();
+  for (const entry of await listTree(git, tree, [], paths)) {
+    const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
   return out;
 }
+
+async function lsTreeNames(git, tree, paths) { return new Set(await listTree(git, tree, ["-r", "--name-only"], paths)); }
 
 function parseStatus(raw) {
   const fields = raw.split("\0"), entries = [];
@@ -217,6 +223,38 @@ function parseStatus(raw) {
     entries.push(e);
   }
   return entries;
+}
+
+function nameStatus(fields) {
+  const added = [], modified = [], deleted = [], paths = [], named = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const st = fields[i][0], p = fields[i + 1];
+    if (st === "R" || st === "C") {
+      const to = fields[i + 2] ?? p;
+      i++;
+      if (st === "R") { deleted.push(p); paths.push(p); }
+      added.push(to); paths.push(to); named.push(to);
+      continue;
+    }
+    (st === "A" ? added : st === "D" ? deleted : modified).push(p);
+    paths.push(p); named.push(p);
+  }
+  return { added, modified, deleted, paths, named };
+}
+
+function rawChanges(fields) {
+  const names = [], entries = [], side = (mode, sha) => (/^0+$/.test(mode) ? null : { mode, sha });
+  for (let i = 0; i < fields.length;) {
+    const [oldMode, newMode, oldSha, newSha, st] = fields[i++].slice(1).split(" "), p = fields[i++], was = side(oldMode, oldSha), now = side(newMode, newSha);
+    names.push(st, p);
+    if (/^[RC]/.test(st)) {
+      const to = fields[i++];
+      names.push(to);
+      if (st[0] === "R") entries.push({ path: p, was, now: null });
+      entries.push({ path: to, was: null, now });
+    } else entries.push({ path: p, was, now });
+  }
+  return { ...nameStatus(names), entries };
 }
 
 async function ensureWrite(fsp, file, data, opts) {
@@ -389,8 +427,8 @@ function createGit({
 }
 
 module.exports = {
-  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf,
+  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
-  parseStatus, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
+  parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };
