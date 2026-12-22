@@ -29,6 +29,27 @@ describe("collab properties linear parsing performance (PERF-04)", () => {
   });
 });
 
+describe("collab properties: comments and literal hashes", () => {
+  it("a comment in place of a property or list item blocks the write without turning into data", () => {
+    for (const field of ["aliases: # none yet", "tags:\t#idea for later", "author: # pending", "tags: # labels\n  - keep", "aliases:\n  - # pending"]) {
+      const raw = "---\nadded: 2026-01-01\n" + field + "\n---\nBody\n";
+      const plan = props.plan(raw, { patch: { updated: "2026-01-02" } });
+      assert.equal(plan.refused, "comment", field);
+      assert.equal(plan.changed, false);
+      assert.equal(plan.text, raw);
+    }
+  });
+
+  it("quoted or embedded hashes remain values and a custom property keeps its comment", () => {
+    const raw = "---\naliases: ['#idea', \"#2\", C#]\ncustom: # note\n---\nBody\n";
+    const plan = props.plan(raw, { patch: { updated: "2026-01-02" } });
+    assert.equal(plan.refused, "");
+    assert.equal(plan.changed, true);
+    assert.deepEqual(props.parse(plan.text).frontmatter.aliases, ["#idea", "#2", "C#"]);
+    assert.ok(plan.text.includes("\ncustom: # note\n"));
+  });
+});
+
 describe("collab properties: the front matter line limit", () => {
   it("front matter longer than the line limit is refused as too long and never gets a second block", () => {
     const keys = Array.from({ length: 2001 }, (_, index) => `key${index}: v`).join("\n");
