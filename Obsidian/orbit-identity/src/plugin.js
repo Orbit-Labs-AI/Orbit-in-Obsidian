@@ -1664,7 +1664,7 @@ for (const [name, mod, fn] of [
   OrbitIdentityPlugin.prototype[name] = function (...args) { return mod()[fn](this, ...args); };
 }
 
-for (const name of ["mutate", "request", "withWritableJournal", "compact", "savePreferences", "createAttributedNote"]) {
+for (const name of ["mutate", "request", "withWritableJournal", "withJournal", "compact", "savePreferences", "createAttributedNote"]) {
   const run = OrbitIdentityPlugin.prototype[name];
   OrbitIdentityPlugin.prototype[name] = async function (...args) {
     const item = { since: Date.now() }, work = (this.work ||= new Set());

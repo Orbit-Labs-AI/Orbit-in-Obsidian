@@ -56,7 +56,7 @@ const stampOf = (s, withCtime) => {
   return withCtime ? `${s.size}:${ms}:${s.ctime ?? 0}` : `${s.size}:${ms}`;
 };
 
-const DAY_MS = 86400000;
+const DAY_MS = 86400000, WRITE_LIMIT_MS = 600000;
 const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
 const VOLATILE_KEYS = ["documentHash", "editorHash", "line", "endLine", "primaryLine"];
 const EMPTY_RECORDS = Object.freeze({ changed: Object.freeze([]), removed: Object.freeze([]), headsOnly: Object.freeze([]) });
@@ -365,7 +365,7 @@ class WorkspaceService {
     Object.assign(this, {
       version: 1, scope: clone(DEFAULT_SCOPE), records: new Map(), files: new Map(), documents: new Map(), roster: [],
       scopeError: "", scopeLoaded: false, diagnostics: [], running: null, pending: false, disposed: false,
-      persisted: null, queue: Promise.resolve(), editQueue: new Map(), personalPaths: new Set(),
+      persisted: null, queue: Promise.resolve(), editQueue: new Map(), writes: new Set(), personalPaths: new Set(),
       queryCache: null, lastCleanScan: null, rosterMemo: null,
       archivedIds: new Set(), archivedMoves: new Set(), movedPaths: null, deletedIds: new Set(),
       _historyStore: null,
@@ -433,12 +433,19 @@ class WorkspaceService {
     return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.()
       || [...this.roster, ...this.journal.list("member").map(r => ({ id: r.id, ...r.values }))];
   }
-  enqueue(op) { const res = this.queue.then(op); this.queue = res.catch(() => {}); return res; }
+  tracked(write) {
+    const item = { since: Date.now() }, end = () => { this.writes.delete(item); };
+    this.writes.add(item);
+    write.then(end, end);
+    return write;
+  }
+  busy() { const now = Date.now(); return [...this.writes].some(item => now - item.since < WRITE_LIMIT_MS); }
+  enqueue(op) { const res = this.queue.then(op); this.queue = res.catch(() => {}); return this.tracked(res); }
   queueEdit(path, op) {
     const res = (this.editQueue.get(path) || Promise.resolve()).then(op), tail = res.catch(() => {});
     this.editQueue.set(path, tail);
     tail.finally(() => { if (this.editQueue.get(path) === tail) this.editQueue.delete(path); });
-    return res;
+    return this.tracked(res);
   }
   queueEdits(paths, op) {
     const ordered = [...new Set(paths.filter(Boolean))].sort();
