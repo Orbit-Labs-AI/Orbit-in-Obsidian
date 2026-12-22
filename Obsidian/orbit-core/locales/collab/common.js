@@ -45,6 +45,7 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "Owner": "所有者",
   "Editors": "编辑者",
   "Linked task": "关联任务",
+  "Linked decision": "关联决策",
   "Permissions": "编辑权限",
   "Team": "团队可编辑",
   "Participants": "仅参与者",

@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fixtures from "./fixtures.mjs";
-import { loadPlugin, network, response } from "./load-plugin.mjs";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
+import { createSandbox } from "../../orbit-testkit/loader.cjs";
+import { cards } from "./cards.mjs";
 
-const { prunePost, visibleSegments, fetchPost, formatDuration, formatTime, formatCount, langAttr } = loadPlugin([
-  "prunePost", "visibleSegments", "fetchPost", "formatDuration", "formatTime", "formatCount", "langAttr",
-]);
-
+const posts = () => createSandbox({}).source("tweet-card/src/providers/x.js");
 const plain = (segments) => segments.map((s) => (s.href ? `[${s.text}](${s.href})` : s.text)).join("");
 
 test("text keeps emoji, decodes entities and links mentions, hashtags, cashtags and URLs", () => {
+  const { prunePost } = posts();
   const post = prunePost(fixtures.entities);
   assert.equal(
     plain(post.segments),
@@ -29,12 +30,14 @@ test("text keeps emoji, decodes entities and links mentions, hashtags, cashtags 
 });
 
 test("replies list who they answer and drop the leading mentions", () => {
+  const { prunePost } = posts();
   const post = prunePost(fixtures.reply);
   assert.deepEqual([...post.replyTo], ["alice", "bob"]);
   assert.equal(plain(post.segments), "Thanks, both!");
 });
 
 test("a link shown as a preview card leaves the text only while the preview is shown", () => {
+  const { prunePost, visibleSegments } = posts();
   const post = prunePost(fixtures.linkCard);
   assert.equal(plain(visibleSegments(post.segments, { card: true })), "Release notes are out");
   assert.equal(plain(visibleSegments(post.segments, { card: false })),
@@ -45,6 +48,7 @@ test("a link shown as a preview card leaves the text only while the preview is s
 });
 
 test("polls keep every choice and whether the counts are final", () => {
+  const { prunePost } = posts();
   const { card } = prunePost(fixtures.poll);
   assert.equal(card.kind, "poll");
   assert.deepEqual(card.choices.map((c) => [c.label, c.votes]), [["Red", 41476], ["Blue", 57063], ["Green", 0]]);
@@ -52,6 +56,7 @@ test("polls keep every choice and whether the counts are final", () => {
 });
 
 test("quoted posts carry their own author, decoded text and media", () => {
+  const { prunePost } = posts();
   const { quote } = prunePost(fixtures.quote);
   assert.equal(quote.user.badge, "gold");
   assert.equal(quote.user.square, true);
@@ -61,6 +66,7 @@ test("quoted posts carry their own author, decoded text and media", () => {
 });
 
 test("videos pick an MP4 at or below 2.5 Mbps; foreign media hosts are dropped", () => {
+  const { prunePost } = posts();
   const { media } = prunePost(fixtures.media);
   assert.equal(media.length, 2);
   assert.equal(media[0].video, "https://video.twimg.com/vid/720x1280/v.mp4");
@@ -70,29 +76,36 @@ test("videos pick an MP4 at or below 2.5 Mbps; foreign media hosts are dropped",
 });
 
 test("long posts are flagged for Show more", () => {
+  const { prunePost } = posts();
   assert.equal(prunePost(fixtures.note).note, true);
 });
 
-test("fetchPost maps X's answers to ok, gone or error", async () => {
-  const route = (map) => async ({ url }) => {
-    for (const [needle, value] of map) if (url.includes(needle)) return value;
-    return response(500, "down");
-  };
-  network.handler = route([["id=1001", response(200, fixtures.entities)], ["publish.x.com", response(404, "")]]);
+test("fetchPost maps X's answers to ok, gone or error", async (t) => {
+  const { source, network } = cards(t);
+  const { fetchPost } = source("providers/x");
+  const syndication = reply => network.route("GET", url => url.hostname.includes("syndication"), reply, { times: 1 });
+  const fallback = url => url.hostname === "publish.x.com";
+  network.route("GET", () => true, { status: 500, text: "down" });
+  network.route("GET", fallback, { status: 404 });
+  network.route("GET", url => url.searchParams.get("id") === "1001", { json: fixtures.entities });
   assert.equal((await fetchPost("1001")).state, "ok");
-  network.handler = route([["syndication", response(404, "<html>")]]);
+  syndication({ status: 404, text: "<html>" });
   assert.equal((await fetchPost("1")).state, "gone");
-  network.handler = route([["syndication", response(200, fixtures.tombstone)]]);
+  syndication({ json: fixtures.tombstone });
   assert.equal((await fetchPost("2")).state, "gone");
-  network.handler = route([["syndication", response(200, fixtures.wrapped)]]);
+  syndication({ json: fixtures.wrapped });
   assert.equal((await fetchPost("1009")).post.id, "1009");
-  network.handler = route([["syndication", response(429, "slow down")], ["publish.x.com", response(404, "")]]);
+  syndication({ status: 429, text: "slow down" });
   assert.equal((await fetchPost("3")).state, "gone", "rate limits fall back to oEmbed");
-  network.handler = route([["syndication", response(200, {})]]);
+  syndication({ json: {} });
+  network.route("GET", fallback, { status: 500, text: "down" });
   await assert.rejects(fetchPost("4"), /HTTP 200/, "an empty answer with no oEmbed is an error");
 });
 
-test("formatting helpers", () => {
+test("post durations, counts, dates and language tags use the expected formats", () => {
+  const { source } = createSandbox({});
+  const { formatDuration, langAttr } = source("tweet-card/src/providers/x.js");
+  const { formatTime, formatCount } = source("tweet-card/src/render.js");
   assert.equal(formatDuration(25710), "0:26");
   assert.equal(formatDuration(3725000), "1:02:05");
   assert.equal(formatCount(29873), "29.9K");
@@ -103,6 +116,7 @@ test("formatting helpers", () => {
 });
 
 test("X Articles become an article card and their link leaves the text", () => {
+  const { prunePost, visibleSegments } = posts();
   const post = prunePost(fixtures.article);
   assert.equal(plain(visibleSegments(post.segments, { article: true })), "Our long read");
   assert.equal(plain(visibleSegments(post.segments, { article: false })),
@@ -114,6 +128,7 @@ test("X Articles become an article card and their link leaves the text", () => {
 });
 
 test("Community Notes keep their text and link the marked range, counted either way", () => {
+  const { prunePost } = posts();
   for (const pointIndices of [false, true]) {
     const note = prunePost(fixtures.communityNote(pointIndices)).communityNote;
     assert.equal(note.title, "Readers added context");
@@ -123,10 +138,12 @@ test("Community Notes keep their text and link the marked range, counted either 
 });
 
 test("an unavailable quoted post is shown as such", () => {
+  const { prunePost } = posts();
   assert.deepEqual({ ...prunePost(fixtures.quoteGone).quote }, { unavailable: true });
 });
 
 test("an outdated edit points to the newest version", () => {
+  const { prunePost } = posts();
   const post = prunePost(fixtures.staleEdit);
   assert.equal(post.edited, true);
   assert.equal(post.latest, "1015");
@@ -134,12 +151,14 @@ test("an outdated edit points to the newest version", () => {
 });
 
 test("player cards keep their image proportions and say they play video", () => {
+  const { prunePost } = posts();
   const { card } = prunePost(fixtures.player);
   assert.deepEqual([card.kind, card.player, card.w, card.h], ["large", true, 1280, 720]);
   assert.equal(card.href, "https://www.youtube.com/watch?v=abc");
 });
 
 test("a quoted post's trailing permalink returns when quotes are hidden", () => {
+  const { prunePost, visibleSegments } = posts();
   const post = prunePost(fixtures.quoteLink);
   assert.equal(plain(visibleSegments(post.segments, { quote: true })), "Worth a read");
   assert.equal(plain(visibleSegments(post.segments, { quote: false })),
@@ -147,6 +166,7 @@ test("a quoted post's trailing permalink returns when quotes are hidden", () => 
 });
 
 test("Community Note links keep exact boundaries next to emoji and punctuation", () => {
+  const { prunePost } = posts();
   for (const [text, link] of [
     ["这张图是合成的🤖。来源：https://example.com/report", "https://example.com/report"],
     ["Fake 🤖 (source:https://example.com/a/b)", "https://example.com/a/b"],
@@ -164,20 +184,47 @@ test("Community Note links keep exact boundaries next to emoji and punctuation",
 });
 
 test("quoted posts wrapped like top-level posts are unwrapped", () => {
+  const { prunePost } = posts();
   const wrapped = { ...fixtures.quote, quoted_tweet: { __typename: "TweetWithVisibilityResults", tweet: fixtures.quote.quoted_tweet } };
   const { quote } = prunePost(wrapped);
   assert.equal(quote.unavailable, undefined);
   assert.equal(quote.user.handle, "quoted");
 });
 
-test("posts are normalised without Array.prototype.at, which iOS 15.0 to 15.3 lack", () => {
-  const at = Object.getOwnPropertyDescriptor(Array.prototype, "at");
-  delete Array.prototype.at;
-  try {
-    const posts = [fixtures.entities, fixtures.reply, fixtures.linkCard, fixtures.poll, fixtures.quote, fixtures.media, fixtures.article, fixtures.player, fixtures.quoteLink, fixtures.wrapped];
-    for (const post of posts) assert.ok(prunePost(post));
-    assert.deepEqual(visibleSegments([], {}), []);
-  } finally {
-    Object.defineProperty(Array.prototype, "at", at);
-  }
+test("posts are normalised without Array.prototype.at, which iOS 15.0 to 15.3 lack", async (t) => {
+  const worker = new Worker(new URL("./posts-before-array-at.mjs", import.meta.url), { execArgv: [] });
+  t.after(() => worker.terminate());
+  const [code] = await once(worker, "exit");
+  assert.equal(code, 0);
+});
+
+test("X rejects invalid handles and removes direction and control characters from names, articles and Community Notes", () => {
+  const { provider: xProvider, prunePost } = posts();
+
+  assert.equal(xProvider.shortText("123", "https://x.com/alice_dev/status/123"), "X @alice_dev");
+  assert.equal(xProvider.shortText("123", "https://x.com/bad..handle!/status/123"), "");
+
+  const post = prunePost({
+    id_str: "1850000000000000001",
+    text: "Hello world",
+    user: {
+      name: "Alice\u202E\u0007Admin",
+      screen_name: "invalid/handle",
+      profile_image_url_https: "https://pbs.twimg.com/profile_images/1/a_normal.jpg",
+    },
+    article: {
+      title: "Deep\u202ADive",
+      preview_text: "Preview\u2066Body",
+    },
+    birdwatch_pivot: {
+      title: "Readers\u202E context",
+      subtitle: { text: "Verified note", entities: [] },
+    },
+  });
+
+  assert.equal(post.user.handle, "");
+  assert.equal(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(post.user.name), false);
+  assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(post.article.title), false);
+  assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(post.article.text), false);
+  assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(post.communityNote.title), false);
 });

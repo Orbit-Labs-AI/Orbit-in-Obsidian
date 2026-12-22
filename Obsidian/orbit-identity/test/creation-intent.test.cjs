@@ -125,6 +125,41 @@ test("the creation wait ends with the path in a status issue and the note untouc
   assert.match(h.issues.attribution || "", /Notes\/New\.md/);
 });
 
+test("the status follows every note left without properties until it gets them or is deleted", async t => {
+  const h = await setup(t), paths = () => (h.issues.attribution || "").match(/Notes\/\w+\.md/g)?.sort() || [];
+  h.extension.ready = false;
+  const one = await h.vault.create("Notes/One.md", "One"), two = await h.vault.create("Notes/Two.md", "Two");
+  await h.clock.advance(20000);
+  assert.deepEqual(paths(), [one.path, two.path]);
+  h.extension.ready = true;
+  await h.vault.create("Notes/Three.md", "Three");
+  await h.clock.advance(3000);
+  assert.deepEqual(paths(), [one.path, two.path]);
+  await h.vault.rename(one, "Notes/First.md");
+  await h.vault.process(two, text => text + " updated");
+  await h.clock.advance(100);
+  assert.deepEqual(paths(), [one.path, two.path]);
+  await h.vault.process(one, text => "---\nAuthor: [alice]\nOwner: alice\n---\n" + text);
+  await h.clock.advance(100);
+  assert.deepEqual(paths(), [two.path]);
+  await h.vault.delete(two);
+  assert.equal(h.issues.attribution, undefined);
+  assert.equal(h.disk.get(one.path), "---\nAuthor: [alice]\nOwner: alice\n---\nOne");
+});
+
+test("a delayed note already bearing its author needs no reminder, and an agent note needs just its dates", async t => {
+  const h = await setup(t, { split: { api: { sectionOf: p => p.endsWith("Agent.md") ? "agent" : "human" } } });
+  h.extension.ready = false;
+  await h.vault.create(path, "---\nAuthor: [alice]\n---\nBody");
+  const agent = await h.vault.create("Notes/Agent.md", "Body");
+  await h.clock.advance(20000);
+  assert.doesNotMatch(h.issues.attribution || "", /New\.md/);
+  assert.match(h.issues.attribution || "", /Agent\.md/);
+  await h.vault.process(agent, text => "---\nadded: 2026-12-01\nupdated: 2026-12-01\n---\n" + text);
+  await h.clock.advance(100);
+  assert.equal(h.issues.attribution, undefined);
+});
+
 test("a creation that loses permission while queued does not write or audit", async t => {
   const h = await setup(t);
   h.extension.ready = false;

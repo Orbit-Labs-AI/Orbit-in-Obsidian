@@ -153,6 +153,7 @@ class CommitPart {
       if (!staged.named.length) return null;
       made = await this.commitTree(staged, parent, { hooks, sign: false });
     }
+    this.checkRetired();
     await this.moveBranch(repo, made.commit, parent, `commit: ${made.title}`);
     if (hooks.includes("post-commit")) await this.runHook("post-commit").catch(() => {});
     return { ...staged, commit: made.commit, signed };

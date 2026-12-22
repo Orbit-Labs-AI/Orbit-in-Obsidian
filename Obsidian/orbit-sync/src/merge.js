@@ -392,6 +392,7 @@ function locate(text, from, to) {
   to = Math.min(Math.max(from, to), text.length);
   return { line: text.slice(0, from).split("\n").length - 1, ...passageAt(text, from, to) };
 }
+const conflictsIn = (text, conflicts) => conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x }));
 const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", ...extra });
 
 function mergeNote(base, ours, theirs, { words = true } = {}) {
@@ -429,7 +430,7 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   const words = !CODE.has(ext), tasks = words && [co, ct].every(s => s.includes(TASK_REGION));
   const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches })) || mergeNote(cb, co, ct, { words });
   const text = trim(m.text);
-  return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
+  return finish(text, conflictsIn(text, m.conflicts));
 }
 
-module.exports = { mergeFile, mergeNote, mergeText, passageAt, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, conflictsIn, locate, passageAt, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

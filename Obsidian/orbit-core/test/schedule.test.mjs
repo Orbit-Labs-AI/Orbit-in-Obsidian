@@ -1,51 +1,32 @@
-import { describe, it, mock } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+import { createClock as windowClock, createWindow } from "./helpers/runtime-host.mjs";
 
-const require = createRequire(import.meta.url);
-const { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, WAKE_RECHECK_MS, frameBatched, wakeDelay } = require("../runtime/schedule.js");
+const schedule = sandbox => sandbox.source("orbit-core/runtime/schedule.js");
+const { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, WAKE_RECHECK_MS, wakeDelay } = schedule(loader.createSandbox({}));
 
-function fakeWindow({ hidden = false, frames = true } = {}) {
-  const callbacks = new Map();
-  const listeners = new Set();
-  let nextId = 1;
-  const doc = {
-    hidden,
-    addEventListener(type, fn) { if (type === "visibilitychange") listeners.add(fn); },
-    removeEventListener(type, fn) { if (type === "visibilitychange") listeners.delete(fn); },
-  };
-  const win = {
-    document: doc,
-    closed: false,
-    listeners,
-    pendingFrames: () => callbacks.size,
-    frame() {
-      const due = [...callbacks.values()];
-      callbacks.clear();
-      for (const fn of due) fn();
-      return due.length;
-    },
-    show() {
-      doc.hidden = false;
-      for (const fn of [...listeners]) fn({ type: "visibilitychange" });
-    },
-  };
-  if (frames) {
-    win.requestAnimationFrame = fn => { const id = nextId++; callbacks.set(id, fn); return id; };
-    win.cancelAnimationFrame = id => { callbacks.delete(id); };
-  }
+function testWindow(options) {
+  const clock = windowClock();
+  const win = createWindow(clock, options);
+  win.frame = clock.time.frameSync;
+  win.pendingFrames = () => clock.pending().frames;
+  win.show = () => win.document.setHidden(false);
   return win;
 }
 
-function withTimers(t) {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => mock.timers.reset());
+function scheduler(t) {
+  const timers = createClock();
+  const sandbox = loader.createSandbox({}, { globals: timers.globals() });
+  t.after(() => timers.assertIdle());
+  return { frameBatched: schedule(sandbox).frameBatched, tick: timers.advanceSync, realm: sandbox.globalThis };
 }
 
 describe("orbit-core runtime/schedule frameBatched", () => {
   it("bursts run at most once per frame, with the arguments of the latest call", t => {
-    withTimers(t);
-    const win = fakeWindow();
+    const { frameBatched, tick } = scheduler(t);
+    const win = testWindow();
     const runs = [];
     const batched = frameBatched(value => runs.push(value), () => win);
     batched(1);
@@ -54,7 +35,7 @@ describe("orbit-core runtime/schedule frameBatched", () => {
     assert.equal(win.pendingFrames(), 1);
     win.frame();
     assert.deepEqual(runs, [3]);
-    mock.timers.tick(FRAME_BATCH_FALLBACK_MS);
+    tick(FRAME_BATCH_FALLBACK_MS);
     assert.deepEqual(runs, [3]);
     batched();
     win.frame();
@@ -62,24 +43,24 @@ describe("orbit-core runtime/schedule frameBatched", () => {
   });
 
   it("a window that stops delivering frames still runs the batch, and later calls are never swallowed", t => {
-    withTimers(t);
-    const win = fakeWindow();
+    const { frameBatched, tick } = scheduler(t);
+    const win = testWindow();
     let runs = 0;
     const batched = frameBatched(() => { runs += 1; }, () => win);
     batched();
     batched();
-    mock.timers.tick(FRAME_BATCH_FALLBACK_MS);
+    tick(FRAME_BATCH_FALLBACK_MS);
     assert.equal(runs, 1);
     assert.equal(batched.pending(), false);
     batched();
-    mock.timers.tick(FRAME_BATCH_FALLBACK_MS);
+    tick(FRAME_BATCH_FALLBACK_MS);
     assert.equal(runs, 2);
   });
 
   it("a call after the view moved to another window, or after its window closed, schedules the batch there", t => {
-    withTimers(t);
-    const first = fakeWindow();
-    const second = fakeWindow();
+    const { frameBatched, tick } = scheduler(t);
+    const first = testWindow();
+    const second = testWindow();
     let current = first;
     let runs = 0;
     const batched = frameBatched(() => { runs += 1; }, () => current);
@@ -97,44 +78,39 @@ describe("orbit-core runtime/schedule frameBatched", () => {
     batched();
     second.frame();
     assert.equal(runs, 2);
-    mock.timers.tick(FRAME_BATCH_FALLBACK_MS);
+    tick(FRAME_BATCH_FALLBACK_MS);
     assert.equal(runs, 2);
   });
 
   it("a hidden window gathers calls for HIDDEN_DELAY_MS but runs them as soon as it shows", t => {
-    withTimers(t);
-    const win = fakeWindow({ hidden: true });
+    const { frameBatched, tick } = scheduler(t);
+    const win = testWindow({ hidden: true });
     let runs = 0;
     const batched = frameBatched(() => { runs += 1; }, () => win);
     batched();
     batched();
     assert.equal(win.pendingFrames(), 0);
-    assert.equal(win.listeners.size, 1);
+    assert.equal(win.document.listenerCount("visibilitychange"), 1);
     win.show();
     assert.equal(runs, 1);
-    assert.equal(win.listeners.size, 0);
-    mock.timers.tick(HIDDEN_DELAY_MS);
+    assert.equal(win.document.listenerCount("visibilitychange"), 0);
+    tick(HIDDEN_DELAY_MS);
     assert.equal(runs, 1);
 
-    const hidden = fakeWindow({ hidden: true });
+    const hidden = testWindow({ hidden: true });
     const slow = frameBatched(() => { runs += 1; }, () => hidden);
     slow();
-    mock.timers.tick(HIDDEN_DELAY_MS - 1);
+    tick(HIDDEN_DELAY_MS - 1);
     assert.equal(runs, 1);
-    mock.timers.tick(1);
+    tick(1);
     assert.equal(runs, 2);
-    assert.equal(hidden.listeners.size, 0);
+    assert.equal(hidden.document.listenerCount("visibilitychange"), 0);
   });
 
   it("without a window of its own a batch follows Obsidian's active window", t => {
-    withTimers(t);
-    const popout = fakeWindow();
-    const previous = globalThis.activeWindow;
-    globalThis.activeWindow = popout;
-    t.after(() => {
-      if (previous === undefined) delete globalThis.activeWindow;
-      else globalThis.activeWindow = previous;
-    });
+    const { frameBatched, realm } = scheduler(t);
+    const popout = testWindow();
+    realm.activeWindow = popout;
     let runs = 0;
     const batched = frameBatched(() => { runs += 1; });
     batched();
@@ -144,15 +120,15 @@ describe("orbit-core runtime/schedule frameBatched", () => {
   });
 
   it("cancel drops a waiting batch with its arguments, and flush runs it at once", t => {
-    withTimers(t);
-    const win = fakeWindow();
+    const { frameBatched, tick } = scheduler(t);
+    const win = testWindow();
     const runs = [];
     const batched = frameBatched(value => runs.push(value), () => win);
     batched("dropped");
     batched.cancel();
     assert.equal(batched.pending(), false);
     win.frame();
-    mock.timers.tick(FRAME_BATCH_FALLBACK_MS);
+    tick(FRAME_BATCH_FALLBACK_MS);
     assert.deepEqual(runs, []);
     batched("now");
     batched.flush();

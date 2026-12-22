@@ -656,7 +656,7 @@ class ProjectsView extends ItemView {
     if (this.connecting) return this.connecting;
     const hint = this.connectHint;
     const plugin = this.plugin;
-    const fail = e => { hint?.set(e?.message || t("GitHub could not be reached."), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
+    const fail = e => { hint?.set(require("./action-error").projectError(plugin.app, e, "connect-auto"), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
     this.connecting = runBusy(this.connectButton?.isConnected ? this.connectButton : null, async () => {
       hint?.set(t("Checking with GitHub…"));
       try { await plugin.connect({ source: "auto" }); hint?.clear(); } catch (e) { fail(e); }

@@ -180,20 +180,20 @@ test("A card whose member may choose, or whose rules cannot be read yet, keeps i
   }
 });
 
-test("A disputed field of a task is named and shown in plain words, and a list or a whole task only as different", () => {
-  const field = (key, quote, theirs) => passage({ kind: "frontmatter", pointer: [{ id: "00000001-0000-4000-8000-000000000000", title: "Ship it" }, key], quote, ours: quote, theirs, prefix: '<!-- orbit-task:{"assignees":["bob"],', suffix: ',"id":"1"} -->' });
-  const shown = rec => {
-    const card = renderConflictCard(page().host, rec, { viewer: "bob" });
-    return [card.querySelector(".orbit-sync-card-field")?.textContent ?? "", [...card.querySelectorAll(".orbit-sync-pane-text")].map(pane => pane.textContent), card.querySelector(".orbit-sync-card-note")?.textContent ?? "", card.textContent];
+test("A conflict inside a task is drawn from its description alone: the task, the part, both versions, what the choice decides, and only the choices that it offers", () => {
+  const owner = { id: "00000001-0000-4000-8000-000000000000", title: "Ship it" }, field = (key, quote, theirs) => passage({ kind: "frontmatter", pointer: [owner, key], quote, ours: quote, theirs, prefix: '<!-- orbit-task:{"assignees":["bob"],', suffix: ',"id":"1"} -->' });
+  const shown = (rec, options = {}) => {
+    const card = renderConflictCard(page().host, rec, { viewer: "bob", titleOf: () => "", ...options });
+    assert.doesNotMatch(card.textContent, /[{}"]|orbit-task|[0-9a-f]{8}-/);
+    return [card.querySelector(".orbit-sync-card-field")?.textContent, [...card.querySelectorAll(".orbit-sync-pane-text")].map(pane => pane.textContent), actions(card).map(([action]) => action), [...card.querySelectorAll(".orbit-sync-card-note, .orbit-sync-card-effect")].map(line => line.textContent)];
   };
-  const task = label => [t("Task"), "Ship it", t(label)].join(" · ");
-  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', '"due":"2026-12-31"')).slice(0, 3), [task("Due date"), ["2026-12-30", "2026-12-31"], ""]);
-  assert.deepEqual(shown(field("status", '"status":"in-progress"', '"status":"done"')).slice(0, 3), [task("Status"), [t("in-progress"), t("done")], ""]);
-  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', "")).slice(1, 2), [["2026-12-30", t("(removed in this version)")]]);
-  const differs = t("A structured value differs; open the file to compare.");
-  for (const rec of [field("labels", '"labels":["a"]', '"labels":["b"]'), field("parentId", '"parentId":"00000002-0000-4000-8000-000000000000"', '"parentId":""'), passage({ kind: "frontmatter", quote: '<!-- orbit-task:{"id":"1"} -->\n', theirs: '<!-- orbit-task:{"id":"2"} -->\n' })]) {
-    const [, panes, note, all] = shown(rec);
-    assert.deepEqual([panes, note], [[], differs]);
-    assert.doesNotMatch(all, /[{}"]|orbit-task/);
-  }
+  const about = part => [t("Task"), "Ship it", t(part)].join(" · "), rest = t("Only this part is left to choose; every other change to the task is already merged.");
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', '"due":"2026-12-31"')), [about("Due date"), ["2026-12-30", "2026-12-31"], ["keep", "theirs"], [rest]]);
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', "")), [about("Due date"), ["2026-12-30", t("(removed in this version)")], ["keep", "theirs"], [rest]]);
+  assert.deepEqual(shown(passage({ kind: "frontmatter", pointer: [owner, { text: "line" }], quote: "Ship it today", ours: "Ship it today", theirs: "Ship it on Friday" })), [about("Line in the note"), ["Ship it today", "Ship it on Friday"], ["keep", "theirs"], [rest]]);
+  assert.deepEqual(shown(passage({ pointer: [owner, { text: "description" }], prefix: "<!-- orbit-content:begin -->\n", suffix: "<!-- orbit-content:end -->\n" })), [about("Description"), ["The meeting is on Tuesday.\n", "The meeting is on Friday.\n"], ["keep", "theirs", "both"], [rest]]);
+  assert.deepEqual(shown(field("parentId", '"parentId":""', '"parentId":"00000002-0000-4000-8000-000000000000"')), [about("Parent task"), [], ["keep"], [t("The other version cannot be shown here, so it cannot be taken. The note stays as it is.")]]);
+  assert.deepEqual(shown(field("parentId", '"parentId":""', '"parentId":"00000002-0000-4000-8000-000000000000"'), { titleOf: () => "Release" }).slice(1, 3), [[t("(removed in this version)"), "Release"], ["keep", "theirs"]]);
+  assert.deepEqual(shown(passage({ kind: "frontmatter", pointer: [owner], quote: "", ours: "", theirs: "", copyPath: "产品/计划/Release plan (conflict maint 2026-11-20 0900).md" })), [about("Whole task"), [], ["keep", "open-copy"], [t("The other version is long; it was saved as a copy next to the note.")]]);
+  assert.deepEqual(shown(passage({ kind: "frontmatter", pointer: [owner, { text: "line" }], quote: "Ship it today", ours: "Ship it today", theirs: "Ship it on Friday" }), { viewer: "maint" })[2], ["theirs", "keep"]);
 });

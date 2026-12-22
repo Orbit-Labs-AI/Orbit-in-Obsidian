@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = {
+  "Split View could not verify the rename, so it left the rules unchanged.": "分区视图无法确认这次改名，原有规则未改动。",
   "{path} was moved, removed or replaced in the meantime, so nothing was done to it.": "{path} 刚刚被移动、删除或替换，这次没有动它。",
   "Could not finish pasting. Your original files are safe.": "粘贴未完成，原文件仍在。",
   "The path is invalid, so no file was created.": "路径无效，未创建文件。",

@@ -195,6 +195,23 @@ test("packing keeps a chosen range without loading the thread; automatic hints c
   assert.deepEqual(hintNames(vault, id), [selected]);
 });
 
+test("a device that cannot read a thread's records keeps the range a member chose for it, however old the choice is", async () => {
+  const { vault, bob, id, anchor } = await rangeChange();
+  await bob.comments.changeRange(id, anchor);
+  const own = bob.comments.deviceId(), selected = hintPath(id, "bob", own), hint = JSON.parse(vault.files.get(selected));
+  vault.files.set(selected, JSON.stringify({ ...hint, at: new Date(Date.now() - 31 * 864e5).toISOString() }));
+  const event = [...vault.files.keys()].find(file => file.includes("/events/") && vault.files.get(file).includes(id));
+  vault.files.set(event, JSON.stringify({ ...JSON.parse(vault.files.get(event)), patch: { ...JSON.parse(vault.files.get(event)).patch, mood: "from a newer build" } }));
+  const older = device(vault, { actor: "alice" });
+  await older.journal.load();
+  await older.workspace.scan();
+  await older.comments.hints.load();
+  assert.ok(older.journal.heldRecord("comment", id), "the thread is set aside on this device");
+  assert.deepEqual(older.journal.errors(), []);
+  await older.comments.cleanHints();
+  assert.deepEqual(hintNames(vault, id), [selected]);
+});
+
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {
   const vault = sharedVault(), alice = device(vault);
   const root = await documentThread(alice, vault);

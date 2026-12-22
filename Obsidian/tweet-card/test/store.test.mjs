@@ -135,3 +135,41 @@ test("cached posts older than the refresh interval are reported stale for a refr
   store.fail(post("1"), "error");
   assert.equal(store.peek(post("1")).stale, false, "not while a recent refresh failed");
 });
+
+test("a failed load allows an immediate forced retry and never delays the next attempt more than five minutes", async (t) => {
+  const { CardStore, CACHE_VERSION, RETRY_MAX, retryAfter } = cards(t).source("store");
+  assert.equal(RETRY_MAX, 5 * 60e3, "transient error backoff capped at 5 minutes, not 60 minutes");
+  assert.equal(retryAfter({ state: "error", count: 10 }), 5 * 60e3);
+
+  let attempts = 0;
+  const fakeProvider = {
+    id: "fake",
+    key: (url) => `fake:${url}`,
+    valid: () => true,
+    fetch: async (_ref, ctx) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("transient network error");
+      assert.equal(ctx.force, true);
+      return { state: "ok", data: { id: "1" } };
+    },
+  };
+  const providers = new Map([["fake", fakeProvider]]);
+  const store = new CardStore(
+    { v: CACHE_VERSION, entries: {} },
+    () => {},
+    providers,
+  );
+  store.limit = 10;
+  store.staleAfter = 24 * 3600e3;
+
+  const ref = { provider: fakeProvider, id: "fake:1", key: "fake:1", url: "https://example.com/1" };
+  const first = await store.load(ref);
+  assert.equal(first.state, "error");
+  assert.equal(store.peek(ref)?.state, "error", "peek returns recent failure");
+  assert.equal(attempts, 1);
+
+  const retried = await store.load(ref, { force: true });
+  assert.equal(retried.state, "ok");
+  assert.equal(store.peek(ref)?.state, "ok");
+  assert.equal(attempts, 2);
+});
