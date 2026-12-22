@@ -9,6 +9,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { refuse, fail, teamSettings, messageOf } = require("./ui");
 
 const TEAM_KEY = "orbit-identity-team", TEAM_BYTES = 16384, DEVICE_BYTES = 4096, SYNC_BYTES = 262144, STORE_BUILD = [0, 0, 6];
+const ADMIN_RETRY_MS = 5000;
 const mtimeOf = s => (typeof s?.mtimeMs === "number" ? s.mtimeMs : s?.mtime instanceof Date ? s.mtime.getTime() : s?.mtime ?? "");
 const statSig = s => (s ? `${s.size}:${mtimeOf(s)}` : null);
 const parentFolders = p => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
@@ -203,24 +204,39 @@ async function saveTeamPatch(plugin, patch) {
 }
 
 async function readSyncFileAdmins(plugin) {
+  const adapter = plugin.app.vault.adapter, file = syncFileOf(plugin.app);
+  let text;
   try {
-    const adapter = plugin.app.vault.adapter, file = syncFileOf(plugin.app);
     if (!await adapter.exists(file)) return [];
-    const text = await adapter.read(file);
-    return text.length <= SYNC_BYTES ? adminLogins(JSON.parse(text)?.maintainers) : [];
-  } catch { return []; }
+    text = await adapter.read(file);
+  } catch { return null; }
+  try { return text.length <= SYNC_BYTES ? adminLogins(JSON.parse(text)?.maintainers) : []; } catch { return []; }
+}
+
+function verifiedAdmins(plugin) {
+  const team = teamSettings(plugin.app, "orbit-identity");
+  return team?.managed === true ? adminLogins(team.maintainers) : null;
+}
+
+const nextAdminTurn = plugin => (plugin.adminTurn = (plugin.adminTurn || 0) + 1);
+
+function syncFileChanged(plugin) {
+  plugin.syncFileAdmins = null;
+  nextAdminTurn(plugin);
 }
 
 async function refreshAdminList(plugin) {
   if (plugin.disposed) return;
-  const team = teamSettings(plugin.app, "orbit-identity");
-  let next;
-  if (team?.managed === true) next = adminLogins(team.maintainers);
-  else {
-    if (plugin.syncFileAdmins === null) plugin.syncFileAdmins = await readSyncFileAdmins(plugin);
-    next = plugin.syncFileAdmins;
+  const turn = nextAdminTurn(plugin);
+  let next = verifiedAdmins(plugin);
+  if (!next) {
+    const listed = plugin.syncFileAdmins || await readSyncFileAdmins(plugin);
+    if (plugin.disposed || turn !== plugin.adminTurn) return;
+    plugin.syncFileAdmins = listed;
+    next = verifiedAdmins(plugin) || listed;
   }
-  if (plugin.disposed || JSON.stringify(next) === JSON.stringify(plugin.adminList)) return;
+  if (!next) { plugin.debounce("admin", ADMIN_RETRY_MS, () => void plugin.refreshAdmins()); return; }
+  if (JSON.stringify(next) === JSON.stringify(plugin.adminList)) return;
   plugin.adminList = next;
   plugin.changed();
   plugin.settingTab?.settingsChanged?.();
@@ -233,5 +249,5 @@ async function refreshAdminList(plugin) {
 module.exports = {
   parentFolders, readsLayout2, syncFileOf, isSyncFile, adminLogins,
   readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary,
-  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins,
+  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins, syncFileChanged,
 };

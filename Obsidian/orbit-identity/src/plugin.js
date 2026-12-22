@@ -213,7 +213,7 @@ class OrbitIdentityPlugin extends Plugin {
       layoutStarted: false, layoutConfirmed: false, actor: null, identityError: "", journalError: "", settingsError: "",
       lastChecked: null, refreshPromise: null, identityRequested: false, journalRequested: false, journalPaths: null,
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
-      pendingStorePaths: null, membersSettled: false, adminList: [], syncFileAdmins: null, device: null,
+      pendingStorePaths: null, membersSettled: false, adminList: null, syncFileAdmins: null, device: null,
       settingsTrusted: false, storeMoving: false, storeClaimed: false, work: new Set(), storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
       commentsService: null, _docStore: null, _docStoreReady: null, _sharedRegistered: false,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
@@ -706,7 +706,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
   routeStorePath(kind, p) {
     if (teamAdminMod().isSyncFile(p)) {
-      this.syncFileAdmins = null;
+      teamAdminMod().syncFileChanged(this);
       this.debounce("admin", 300, () => void this.refreshAdmins());
       return;
     }
@@ -1035,6 +1035,7 @@ class OrbitIdentityPlugin extends Plugin {
   storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now); }
   buildReadiness(reads, now = Date.now(), opts = {}) { return teamAdminMod().buildReadiness(this, reads, now, opts); }
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
+  adminsKnown() { return !this.disposed && Array.isArray(this.adminList); }
   isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }
   adminReadiness() { return { ready: true, waiting: [], devices: [] }; }
   storeChanged() { this.emit("orbit-store:changed"); if (!this.disposed) this.changed(); }
