@@ -188,7 +188,7 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const ans = await req({ operation: "workspace.query", text: ref });
     const rows = Array.isArray(ans) ? ans : Array.isArray(ans?.records) ? ans.records : [];
     const tasks = rows
-      .filter(r => pat.test(String(r?.values?.title ?? r?.title ?? "")))
+      .filter(r => r?.nativeKind !== "mention" && r?.nativeKind !== "request" && pat.test(String(r?.values?.title ?? r?.title ?? "")))
       .slice(0, 20)
       .map(r => ({
         id: String(r.id || ""),

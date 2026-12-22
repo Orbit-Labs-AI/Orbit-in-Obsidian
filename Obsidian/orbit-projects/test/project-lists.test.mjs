@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createViewEnv, shownRows } from "./helpers/view-env.mjs";
 import { issue, pullRequest } from "./helpers/fake-github.mjs";
-import { answer, projectSession, repo } from "./helpers/project-session.mjs";
+import { answer, projectModules, projectSession, repo } from "./helpers/project-session.mjs";
 
 test("an explicit unlock restores replies while a partial refresh keeps the conversation locked", async t => {
   const row = { ...issue(repo, 1), locked: true, active_lock_reason: "resolved" };
@@ -75,4 +75,32 @@ test("Request review sends every distinct login or makes no change, including on
   assert.equal(await request(["@Bob", "bob", "carol"]), true);
   assert.equal(h.calls.length, 3);
   assert.deepEqual(h.calls.at(-1).body.variables.users, ["bob", "carol"]);
+});
+
+function boardLinks() {
+  const h = { actor: "alice", rows: [], writes: [], reads: 0 };
+  const request = async q => {
+    if (q.operation === "workspace.query") {
+      h.reads++;
+      await h.wait;
+      return h.rows;
+    }
+    assert.equal(q.operation, "task.create");
+    const id = "task" + h.writes.push(q);
+    return { id, nativeKind: "task", values: q.values };
+  };
+  const plugin = { actor: () => h.actor, identity: () => ({ request }), canCreateTask: () => true };
+  h.links = projectModules()("orbit-core/projects/smart-bind").createLinks({ plugin });
+  h.create = (number = 1) => h.links.createTask({ repo, name: "Demo" }, { number, kind: "issue" });
+  return h;
+}
+
+test("mentions and requests naming an issue are not linked tasks and cannot block Create a task", async () => {
+  const h = boardLinks();
+  h.rows = ["mention", "request"].map(nativeKind => ({ nativeKind, id: nativeKind, values: { title: "@bob o/r#1" } }));
+  assert.equal((await h.links.tasksFor(repo, 1)).length, 0);
+  assert.equal((await h.create()).created, true);
+  assert.equal(h.writes.length, 1);
+  h.rows.push({ nativeKind: "todo", id: "todo", values: { title: "Check o/r#2" } });
+  assert.equal((await h.create(2)).task.id, "todo");
 });
