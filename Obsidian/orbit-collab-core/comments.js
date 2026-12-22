@@ -310,6 +310,15 @@ class CommentsService {
     return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
   }
 
+  stayedAt(path) {
+    return safe(() => {
+      const moves = this.plugin.api?.moves || this.plugin.moves;
+      if (!(typeof moves?.ready === "function" ? moves.ready() : moves?.ready)) return false;
+      const places = moves.trail(path);
+      return places.length === 1 && places[0] === path;
+    }, false);
+  }
+
   locate(id, anchor, docLookup = null) {
     if (!this.healthy() || !anchor) return { status: "detached" };
     const sig = anchorIdentity(anchor), prior = this.bindings.get(id);
@@ -328,16 +337,10 @@ class CommentsService {
     }
     if (binding && doc?.file !== binding.file) {
       if (this.app.vault.getAbstractFileByPath(binding.file.path) === binding.file) return { status: "detached" };
-      const moved = this.movedPath(binding.path);
-      if (moved && moved !== binding.path) {
-        if (archivedNote(moved, this.app)) binding.archived = true;
-        if (!anchor.documentKey) doc = docs.get(moved);
-        if (doc?.source.path !== moved) return { status: "detached" };
-      } else {
-        if (this.workspace.movedToArchive?.(binding.path)) binding.archived = true;
-        if (!anchor.documentKey) doc = docs.get(binding.path);
-        if (!binding.archived || doc?.source.path !== binding.path || doc.source.documentHash !== binding.hash) return { status: "detached" };
-      }
+      const path = this.movedPath(binding.path) || binding.path;
+      if (!anchor.documentKey) doc = docs.get(path);
+      if (doc?.source.path !== path) return { status: "detached" };
+      if (path === binding.path && !anchor.documentKey && doc.source.documentHash !== binding.hash && !this.stayedAt(path)) return { status: "detached" };
     }
     if (doc && this.validDocument(doc)) {
       this.bindings.set(id, { signature: sig, file: doc.file, path: doc.source.path, hash: doc.source.documentHash });
