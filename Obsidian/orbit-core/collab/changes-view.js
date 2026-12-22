@@ -152,13 +152,17 @@ class ChangesView extends ItemView {
   getState() { return { path: this.path, since: this.since, ...(this.look && { look: this.look }) }; }
   getEphemeralState() {
     return { ...super.getEphemeralState?.(), orbitChanges: this.restoreHistory ?? {
-      path: this.path, range: this.range, filter: [...this.filter], selected: [...this.selected], anchor: this.anchor,
+      ...this.getState(), range: this.range, filter: [...this.filter], selected: [...this.selected], anchor: this.anchor,
     } };
+  }
+  sameHistory(saved) {
+    return saved?.path === this.path && saved.since === this.since && saved.look?.actor === this.look?.actor
+      && saved.look?.path === this.look?.path && saved.look?.head === this.look?.head;
   }
   setEphemeralState(state) {
     super.setEphemeralState?.(state);
     const saved = state?.orbitChanges;
-    if (!saved || saved.path !== this.path || !["since", "week", "all"].includes(saved.range)
+    if (!this.sameHistory(saved) || !["since", "week", "all"].includes(saved.range)
       || !Array.isArray(saved.filter) || !Array.isArray(saved.selected)) return;
     this.restoreHistory = saved;
     if (this.all) {
@@ -170,7 +174,7 @@ class ChangesView extends ItemView {
   }
   restoreSelection() {
     const saved = this.restoreHistory;
-    if (!saved || saved.path !== this.path) return;
+    if (!this.sameHistory(saved)) { this.restoreHistory = null; return; }
     this.range = saved.range;
     this.filter = new Set(saved.filter);
     const keys = new Set(this.nodesOf().map(keyOf));

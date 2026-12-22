@@ -110,7 +110,7 @@ While the sidebar is open, the margin beside the note steps aside, and the page'
 
 **See the version a comment was written on.** **Edit history** opens the note's changes in a tab beside the note: one node per change with its author and time, the diff of the selected changes, and a button that highlights the change in the note. Every comment and reply remembers the version and the passage it was written on, so the history marks that version and lists the comments written on it, also for text that was not committed yet.
 
-**Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. **Last 7 days** uses the date of the edit.
+**Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. **Last 7 days** uses the date of the edit. Moving the tab to another window keeps the same comparison, selected changes and member filters.
 
 If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion.
 

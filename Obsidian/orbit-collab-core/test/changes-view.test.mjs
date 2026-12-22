@@ -216,15 +216,19 @@ describe("the changes view", () => {
     assert.deepEqual(restored.setCalls.at(-1).state, { path: "Docs/Plan.md", since: 7 });
   });
 
-  it("a moved Changes tab reapplies selection and member filters when the note's history arrives", async () => {
+  it("a moved Changes tab reapplies selection and member filters only to the same history, including the member's last look", async t => {
     const history = linearHistory({ editors: ["alice", "carol"] });
-    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
-    const first = await h.open({ path: "Plan.md", since: 0 });
+    const reader = () => ({ ...fakeGit(history), reachable: async base => new Set(base === sha(1) ? [sha(2), sha(3)] : [sha(3)]) });
+    const h = harness({ files: ["Plan.md"], git: reader() });
+    const look = { actor: "bob", path: "Plan.md", at: Date.UTC(2026, 10, 2), head: sha(1) };
+    const first = await h.open({ path: look.path, since: look.at, look });
+    t.after(() => h.changes.flushSeen(h.app));
     first.setRange("all");
     const key = `${sha(1)}:${sha(2)}:Plan.md`;
     first.pick(key, false);
     first.filter.add("alice");
-    const state = first.getState(), transient = first.getEphemeralState?.();
+    const state = first.getState(), transient = first.getEphemeralState();
+    assert.deepEqual(state, { path: look.path, since: look.at, look });
     await first.onClose();
     const leaf = h.makeLeaf({ type: "orbit-changes", state });
     const next = leaf.view = new h.viewModule.ChangesView(leaf);
@@ -232,12 +236,18 @@ describe("the changes view", () => {
     next.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
     await next.onOpen();
     assert.equal(typeof move, "function");
-    next.git = fakeGit(history);
+    t.after(() => next.onClose());
+    next.git = reader();
     await next.setState(state, {});
     next.setEphemeralState(transient);
     await settle();
+    assert.equal(next.sinceChange?.base, sha(1));
     assert.deepEqual([next.range, next.selected, [...next.filter]], ["all", [key], ["alice"]]);
-    await next.onClose();
+    await next.setState({ ...state, look: { ...look, head: sha(2) } }, {});
+    await settle();
+    next.setEphemeralState(transient);
+    assert.equal(next.sinceChange?.base, sha(2));
+    assert.deepEqual([next.range, next.selected], ["since", ["since"]]);
   });
 
   it("follows its note when the folder that holds it is renamed, and saves the layout", async () => {
