@@ -330,7 +330,7 @@ function structuralBlocks(lines) {
     if (step.done) stack.pop();
     else stack.push(step.value);
   }
-  for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || hidden(node.end))) node.end--;
+  for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || (node.type !== "blockquote" && hidden(node.end)))) node.end--;
   return nodes;
 }
 
