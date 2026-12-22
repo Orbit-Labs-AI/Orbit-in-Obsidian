@@ -64,9 +64,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     return this.g(() => U.busy(control, () => this.afterWrites(action), { onSlow: () => this.say("Still saving…", null, st, "info") }), st);
   }
 
-  mutate(api, d, patch, move = true) {
+  mutate(api, d, patch) {
     const gate = ownerGate(this.plugin, api, this.id, this.actor, { reviewed: Object.keys(patch).every(f => REVIEW_FIELDS.has(f)), notOwner: P.OWNER_ONLY });
-    return queued(this.plugin, () => writeOwner(api, d, move ? withMovedLinks(api, d.values, patch) : patch, gate));
+    return queued(this.plugin, async () => writeOwner(api, d, await withMovedLinks(api, d.values, patch), gate));
   }
 
   async withBusy(fn, fin) {
@@ -1204,7 +1204,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       Object.assign(row, { title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
       if (task && P.canOpenTask(this.app, api, link.target)) row.open = () => this.openTask(link.target);
     } else if (link.kind === "page") {
-      const target = row.target = P.followPage(api, link.target), file = this.app.vault?.getAbstractFileByPath?.(target);
+      const target = P.followPage(api, link.target), file = this.app.vault?.getAbstractFileByPath?.(target);
       const slash = target.lastIndexOf("/"), known = states?.stateOf(target);
       Object.assign(row, {
         title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
@@ -1288,9 +1288,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
   async changeLinks(change) {
     P.must(this.canManage && !this.busy, P.OWNER_ONLY);
     await this.editMutation(async (api, d) => {
-      const patch = V.linkPatch(d.values, V.computeLinks(api, P.followedLinks(api, d.values), change));
+      const patch = await V.linkPatch(api, d.values, change);
       if (patch.taskId) V.checkTask(api, patch.taskId);
-      if (Object.keys(patch).length) await this.mutate(api, d, patch, false);
+      if (Object.keys(patch).length) await this.mutate(api, d, patch);
       this.say(change.remove?.length ? "Link removed." : "Linked.", null, this.linksStatus);
     });
   }

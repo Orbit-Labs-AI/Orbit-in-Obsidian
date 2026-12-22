@@ -16,7 +16,7 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { PRIORITY_TONES } = require("../../orbit-core/collab/ui-kit");
 const { el } = require("./ui");
 const { checkVote } = require("./blocks");
-const { provider, coded, personName, need, must, MAX_LINKS_MSG } = require("./providers");
+const { provider, coded, personName, need, must, MAX_LINKS_MSG, linksForWrite } = require("./providers");
 
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
@@ -449,7 +449,9 @@ function computeLinks(api, v, { add = [], remove = [] } = {}) {
   return { taskId, links };
 }
 
-function linkPatch(v, next) {
+async function linkPatch(api, v, change) {
+  const { values, remove } = await linksForWrite(api, v, change.remove);
+  const next = computeLinks(api, values, { add: change.add, remove });
   const patch = {};
   if ((v?.taskId || "") !== next.taskId) patch.taskId = next.taskId;
   if (stable(Array.isArray(v?.links) ? v.links : []) !== stable(next.links)) patch.links = next.links;

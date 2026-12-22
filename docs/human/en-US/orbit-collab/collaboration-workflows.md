@@ -139,6 +139,7 @@ Important architectural and product choices deserve a durable record rather than
 
 - **Single-choice and multiple-choice ballots**: Configure 2 to 20 distinct options in single-choice mode (saved on click) or multiple-choice mode (batched smoothly 1.5 seconds after your last tick), with an optional **Other** free-text answer when nuances don't fit preset choices. After you vote, the counts, bars and voter avatars update at once; a refused save puts them back and says why. Votes inside list items, callouts and quotes are found too.
 - **Format 1 vs. Format 2 governance**: Under **Decision Format 1**, a vote's question and options stay immutable once created. Once every member device runs a compatible build and the team enables **Decision Format 2** (`Collaboration/team/team.json`), owners can revise open decision definitions in place (clearly marking earlier ballots as cast before the edit), link related tasks/pages/decisions, and rely on a designated team tie-breaker.
+- **Links to moved pages**: If the move history is still loading or two members moved the same page to different places, editing the vote keeps the original link.
 
 ### Quorums, Deadlines, Tie-Breaks, and Trajectories
 

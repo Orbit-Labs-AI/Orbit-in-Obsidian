@@ -79,29 +79,38 @@ function personName(api, login) {
   catch { return login; }
 }
 
-function followPage(api, path) {
+function followPage(api, path, options) {
   let next = null;
-  try { next = api?.moves?.resolve?.(path) ?? null; } catch {}
+  try { next = api?.moves?.resolve?.(path, options) ?? null; } catch {}
   return typeof next === "string" && next && safeNotePath(next) ? next : path;
 }
 
-function followedLinks(api, values) {
-  if (!Array.isArray(values?.links) || !values.links.some(l => l?.kind === "page")) return values;
+const hasPages = values => Array.isArray(values?.links) && values.links.some(l => l?.kind === "page");
+const followLink = (api, link, options) => link?.kind === "page" ? { ...link, target: followPage(api, link.target, options) } : link;
+
+function followedLinks(api, values, options) {
+  if (!hasPages(values)) return values;
   const seen = new Set(), links = [];
   for (const l of values.links) {
-    const next = l?.kind === "page" ? { ...l, target: followPage(api, l.target) } : l;
+    const next = followLink(api, l, options);
     const k = `${next?.kind}\0${next?.target}`;
     if (!seen.has(k)) { seen.add(k); links.push(next); }
   }
   return { ...values, links };
 }
 
-function withMovedLinks(api, values, patch) {
-  if (patch.links) return patch;
-  let fmt = 1;
-  try { fmt = api?.team?.()?.decisionFormat === 2 ? 2 : 1; } catch {}
-  if (fmt < 2) return patch;
-  const f = followedLinks(api, values);
+async function linksForWrite(api, values, remove = []) {
+  if (!hasPages(values)) return { values, remove };
+  try {
+    if (api.team().decisionFormat !== 2 || !await api.moves?.current?.()) return { values, remove };
+  } catch { return { values, remove }; }
+  const options = { sure: true };
+  return { values: followedLinks(api, values, options), remove: remove.map(link => followLink(api, link, options)) };
+}
+
+async function withMovedLinks(api, values, patch) {
+  if (patch.links || Object.hasOwn(patch, "taskId")) return patch;
+  const { values: f } = await linksForWrite(api, values);
   return f === values || JSON.stringify(f.links) === JSON.stringify(values.links) ? patch : { ...patch, links: f.links };
 }
 
@@ -182,7 +191,7 @@ const notifyError = error => new Notice(t("Orbit Decisions: {message}", { messag
 module.exports = {
   COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
   MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, VOTES_CHANGED, STALE_DECISION, IDENTITY_CHANGED, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
-  manages, isAdmin, personName, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask,
+  manages, isAdmin, personName, followPage, followedLinks, linksForWrite, withMovedLinks, boardProvider, canOpenTask,
   openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
   errorMessage, agentError, endRefusal, notifyError,
 };
