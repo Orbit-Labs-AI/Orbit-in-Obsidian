@@ -394,6 +394,71 @@ test("a withdrawal rechecks its sender after looking up the notice", async () =>
   assert.equal(vault.files.size, 1);
 });
 
+test("simultaneous retries with the same key write one notice; the queue survives a failed write and checks the author again", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const request = { operation: "notify.notice", agent: { harness: "Codex", model: "GPT-6" }, body: "Ready.", to: ["alice"], key: "agent:ready" };
+  const write = vault.adapter.write;
+  vault.adapter.write = async () => { throw new Error("locked"); };
+  await assert.rejects(plugin.request(request), /locked/);
+  vault.adapter.write = write;
+  const both = await Promise.all([plugin.request(request), plugin.request(request)]);
+  assert.deepEqual(both.map(r => r.status).sort(), ["duplicate", "posted"]);
+  assert.equal(both[0].notice, both[1].notice);
+  assert.equal(vault.files.size, 1);
+  const list = vault.adapter.list;
+  vault.adapter.list = async path => { plugin.current = () => false; return list(path); };
+  await assert.rejects(plugin.request({ ...request, key: "another" }), error => error.code === "CONFLICT");
+  assert.equal(vault.files.size, 1);
+});
+
+test("a retry never creates another notice when the key lookup failed", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const options = { to: ["alice"], key: "noon", body: "Lunch." };
+  await plugin.postNotice(options);
+  const list = vault.adapter.list;
+  vault.adapter.list = async () => { throw new Error("busy"); };
+  await assert.rejects(plugin.postNotice(options), error => error.code === "NOT_READY");
+  vault.adapter.list = list;
+  assert.equal((await plugin.postNotice(options)).duplicate, true);
+  assert.equal(vault.files.size, 1);
+});
+
+test("a key posted on two offline devices gives recipients the earliest notice, without hiding the same key from another sender", async () => {
+  const vault = memoryVault(), alice = device("alice", vault), bob = device("bob", vault);
+  const post = { to: ["alice"], key: "noon", body: "Lunch." };
+  const one = await bob.plugin.postNotice(post);
+  const duplicate = { ...one.notice, id: "9b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at: new Date(Date.parse(one.notice.at) + 1000).toISOString() };
+  await vault.adapter.write(one.path.replace(one.notice.id, duplicate.id), JSON.stringify(duplicate));
+  const two = await device("carol", vault).plugin.postNotice(post);
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  assert.deepEqual(alice.plugin.activity("alice").map(r => r.path).sort(), [one.path, two.path].sort());
+});
+
+test("a review's automatic key includes its recipients, title and body; identical addresses in another order do not repost", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const review = extra => plugin.request({ operation: "notify.review", summary: "Ready.", to: ["alice"], ...extra });
+  const results = await Promise.all([review({}), review({ to: ["carol"] }), review({ title: "Plan" }), review({ body: "Read the plan." })]);
+  assert.equal(new Set(results.map(r => r.notice)).size, 4);
+  const both = await review({ to: ["alice", "carol"] });
+  assert.equal((await review({ to: ["carol", "alice"] })).notice, both.notice);
+  assert.equal(vault.files.size, 5);
+});
+
+test("after a notice is written, a temporary failure of local delivery answers pending and the next refresh delivers it once", async () => {
+  for (const failure of [async () => ({ status: "unavailable", transient: true }), async () => { throw new Error("busy"); }]) {
+    const vault = memoryVault(), { plugin, api } = device("bob", vault);
+    const ingest = plugin.delivery.ingest;
+    plugin.delivery.ingest = failure;
+    const sent = await plugin.request({ operation: "notify.notice", agent: { harness: "Codex", model: "GPT-6" }, body: "Ready." });
+    assert.equal(sent.status, "pending");
+    assert.ok(sent.id && sent.notice);
+    plugin.delivery.ingest = ingest;
+    await plugin.ingestNotices("bob", api, { force: true });
+    assert.deepEqual(plugin.activity("bob").map(r => r.id), [sent.id]);
+    assert.equal(vault.files.size, 1);
+  }
+});
+
 test("an address record is an orphan only when its notice file is gone, not when the notice does not read on this device", async () => {
   const vault = memoryVault(), bob = device("bob", vault);
   const posted = await bob.plugin.postNotice({ to: ["alice", "alice@Codex@GPT-6"], body: "For alice and her Codex." });

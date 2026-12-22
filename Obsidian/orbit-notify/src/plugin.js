@@ -1520,16 +1520,19 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (input.with !== undefined) throw refuse("notify.review names no co-senders; use notify.notice.");
       for (const p of paths) try { const pg = this.review(api, p); if (pg && pg.state !== "approved") await api.reviews?.ensureDecision?.(p); } catch {}
     }
-    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
+    if (!this.current(actor, api)) throw refuse(ERR.changed, "CONFLICT");
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
+    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary, recipients.map(I.identityId).sort(), input.title || "", body])).slice(0, 32)}` : undefined);
     const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients
       ? { recipients: posted.recipients.map(i => I.identityKey(i)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(i => I.identityKey(i)) } : {}) }
       : {};
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
-    const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
-    if (ingested.status === "unavailable") throw refuse("Identity changed while recording the notice.", "CONFLICT");
+    let ingested;
+    try { ingested = await this.delivery.ingest(actor, { rows: [local] }, api); }
+    catch (error) { this.logger?.warn?.("notify.notice-delivery-failed", { error: error?.name || "Error" }); }
+    if (!ingested || ingested.status === "unavailable") return { id: local.id, notice: posted.notice.id, status: "pending", ...addressed };
     if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate", ...addressed };
     try { await this.refresh(); } catch {}
     const st = this.delivery.receipt(actor, local.id)?.status;

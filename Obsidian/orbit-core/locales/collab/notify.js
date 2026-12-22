@@ -142,6 +142,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "Git activity": "Git 动态",
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
+  "The notice list could not be checked, so nothing was sent. Please try again.": "暂时无法核对留言列表，未发送留言，请稍后重试。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
   "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
