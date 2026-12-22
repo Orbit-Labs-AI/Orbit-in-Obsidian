@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { team, identityWith } from "./vault-device.mjs";
+import { team, identityWith, DATA_FILE } from "./vault-device.mjs";
 
 function folders(t, options = {}) {
   return team(t, {
@@ -36,4 +36,37 @@ test("a failed rename before the file moves says which other items did not move"
   assert.equal(d.text("Work/a.md"), "a");
   assert.equal(entry.changes.filter(c => c.kind === "path").length, 1);
   assert.match(d.notices().join(" "), /Work\/last\.md/);
+});
+
+test("Undo preserves rules that arrived from a pull between the first and last rename", async t => {
+  const { d } = await folders(t, { settings: { rules: ["/Work/Specs"] } });
+  const incoming = "/Work/Specs\n/Lab\n/Tools\n";
+  const fm = d.app.fileManager;
+  const rename = fm.renameFile;
+  fm.renameFile = async (file, to) => {
+    await rename(file, to);
+    if (to !== "Other/Specs") return;
+    await d.pull({ ".split-explorer": incoming }, { settle: false });
+    await d.plugin.loadVaultRules();
+    d.disk.outside.write(DATA_FILE, JSON.stringify({ rules: ["/Work/Specs", "/Lab"] }));
+    await d.plugin.onExternalSettingsChange();
+  };
+  const entry = await d.on(drop(d));
+  assert.equal(entry.changes.find(c => c.kind === "vault").before, incoming);
+  assert.deepEqual(entry.changes.find(c => c.kind === "device").before, ["/Work/Specs", "/Lab"]);
+  await d.on(d.plugin.undo(entry));
+  await d.settle();
+  assert.equal(d.text(".split-explorer"), incoming);
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).rules, ["/Work/Specs", "/Lab"]);
+});
+
+test("sharing device rules cannot claim another maintainer's line from a concurrent merge", async t => {
+  const { d } = await folders(t, { settings: { rules: ["/Other"] } });
+  const latest = "/Lab\n/Work/Specs\n/Tools\n";
+  d.disk.outside.write(".split-explorer", latest);
+  assert.equal(await d.on(d.plugin.shareDeviceRules()), true);
+  const [share] = await d.history();
+  assert.equal(share.changes.find(c => c.kind === "vault").before, latest);
+  await d.on(d.plugin.undo(share));
+  assert.equal(d.text(".split-explorer"), latest);
 });

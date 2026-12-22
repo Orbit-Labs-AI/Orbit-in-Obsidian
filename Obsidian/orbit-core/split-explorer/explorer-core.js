@@ -2705,6 +2705,8 @@ class SplitExplorerCorePlugin extends Plugin {
       if (!change.paths.length) return null;
     }
     await this.relinkMoves(change.paths);
+    change.vault = this.vaultText;
+    change.device = [...this.settings.rules];
     const locked = !this.mayWriteRules();
     const rules = locked ? { vault: false, device: false } : this._followMoves(change.paths);
     const placed = candidates.filter((i) => i.file && i.file === this.vaultItem(i.to)
@@ -3015,7 +3017,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.redrawSettings();
   }
 
-  writeVaultRules(text, expected, { allowMerge = false } = {}) {
+  writeVaultRules(text, expected, { allowMerge = false, change = null } = {}) {
     this.watchWindow();
     this._setVaultRules(text);
     return (this.vaultWrite = (this.vaultWrite ?? Promise.resolve(true)).then(async () => {
@@ -3031,6 +3033,7 @@ class SplitExplorerCorePlugin extends Plugin {
         }
         requireChange(!this.mayWriteRules() && 'protected');
         await this.app.vault.adapter.write(VAULT_RULES_FILE, out);
+        if (change) Object.assign(change, { before: disk, after: out });
         this.persistedVaultText = out;
         this.notifyGit();
         return true;
@@ -3063,8 +3066,9 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const ch = this.beginChange();
     const items = this.app.vault.getAllLoadedFiles().filter((i) => !isRoot(i)).map(describe);
-    if (!(await this.writeVaultRules(shareLines(this.vaultText, this.settings.rules, items), ch.vault, { allowMerge: true }))) return false;
-    ch.rules.push({ change: { kind: 'vault', before: ch.vault, after: this.vaultText }, saved: Promise.resolve(true) });
+    const change = { kind: 'vault' };
+    if (!(await this.writeVaultRules(shareLines(this.vaultText, this.settings.rules, items), ch.vault, { allowMerge: true, change }))) return false;
+    ch.rules.push({ change, saved: Promise.resolve(true) });
     if (sameLines(this.settings.rules, ch.device)) {
       this.settings.rules = [];
       ch.rules.push({ change: { kind: 'device', before: ch.device, after: [] }, saved: this.persistSettings() });
@@ -3086,8 +3090,9 @@ class SplitExplorerCorePlugin extends Plugin {
     let dest = Promise.resolve(true);
     let changed = false;
     if (vault && (ch.vault ?? '') !== (this.vaultText ?? '')) {
-      dest = this.writeVaultRules(this.vaultText, ch.vault, { allowMerge });
-      ch.rules.push({ change: { kind: 'vault', before: ch.vault, after: this.vaultText }, saved: dest });
+      const change = { kind: 'vault' };
+      dest = this.writeVaultRules(this.vaultText, ch.vault, { allowMerge, change });
+      ch.rules.push({ change, saved: dest });
       changed = true;
     }
     if (device && !sameLines(ch.device, this.settings.rules)) {
@@ -3182,8 +3187,8 @@ class SplitExplorerCorePlugin extends Plugin {
   async endChange(ch, entry) {
     const changes = [];
     for (const r of ch.rules) {
-      if (await r.saved) changes.push(r.change);
-      else ch.failed = true;
+      if (!(await r.saved)) ch.failed = true;
+      else if (!sameValue(r.change.before, r.change.after)) changes.push(r.change);
     }
     changes.push(...ch.properties);
     const moves = ch.paths ?? [];
