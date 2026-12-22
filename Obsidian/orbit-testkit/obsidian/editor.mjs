@@ -1,7 +1,7 @@
 import { printsAs } from "../print.mjs";
 import { parseYaml } from "./yaml.mjs";
 
-const lf = text => text.toString().replace(/\r\n?/g, "\n");
+export const lf = text => text.toString().replace(/\r\n?/g, "\n");
 const setting = value => typeof value === "function" ? value() : value;
 const range = (anchor, head = anchor) => ({ anchor, head, from: Math.min(anchor, head), to: Math.max(anchor, head), empty: anchor === head });
 const selectionOf = (ranges, mainIndex = 0) => ({ ranges, mainIndex, main: ranges[mainIndex] });
