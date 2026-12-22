@@ -85,11 +85,12 @@ test("decorating a pane again adds no hooks, and a pane that closes releases its
   const view = d.view("middle");
   const { tree, containerEl } = view;
   const { setSearchFilter } = Object.getPrototypeOf(tree);
-  const before = d.dom.listeners().length;
+  const hooks = () => [d.dom.listeners().length, d.plugin._events.length];
+  const before = hooks();
   const { requestSort } = view;
   assert.ok(tree.setSearchFilter !== setSearchFilter);
   for (let index = 0; index < 100; index += 1) d.plugin.decorate(view);
-  assert.equal(d.dom.listeners().length, before);
+  assert.deepEqual(hooks(), before);
   assert.ok(view.requestSort === requestSort);
   const own = () => d.dom.listeners().filter(({ element }) => element === containerEl).length;
   const hooked = own();
@@ -101,11 +102,20 @@ test("decorating a pane again adds no hooks, and a pane that closes releases its
 });
 
 test("a reveal that reaches a pane scoped to another of its top-level folders switches the pane to the item's folder and reveals the item there", async t => {
-  const { d } = await rows(t, { layout: sidebarWith(PANES.upper, PANES.agent), settings: { switcher: "" } });
+  const native = [];
+  const { d } = await rows(t, {
+    layout: sidebarWith(PANES.upper, PANES.agent), settings: { switcher: "" },
+    onProgram({ host }) {
+      const { prototype } = host.explorer.View;
+      const { revealInFolder } = prototype;
+      prototype.revealInFolder = function (file) { native.push([this.getViewType(), file.path]); return revealInFolder.call(this, file); };
+    },
+  });
   const view = d.view("upper");
   const reveal = async path => {
     view.revealInFolder(d.item(path));
     await d.clock.advance(200);
+    assert.deepEqual(native.splice(0), [[PANES.upper, path]], "Obsidian's reveal ran once, in that pane");
     return [d.plugin.scopeFolder(view)?.path, view.tree.focusedItem?.file.path, Boolean(d.row(path))];
   };
   d.plugin.setScope(view, "Alpha");
@@ -116,13 +126,19 @@ test("a reveal that reaches a pane scoped to another of its top-level folders sw
 
 test("a pane has no filter of its own, and the filter of Obsidian's search never brings back hidden logs and agent documents", async t => {
   const files = { "Alpha/Guide.md": "", "Alpha/Log.md": note("orbit/log"), "Alpha/Audit.md": note("orbit/agent") };
-  const { d, row } = await rows(t, { files });
+  const passed = [];
+  const { d, row } = await rows(t, { files, onProgram({ host }) {
+    const { prototype } = host.explorer.Tree;
+    const { setSearchFilter } = prototype;
+    prototype.setSearchFilter = function (...args) { passed.push(args); setSearchFilter.apply(this, args); return "answer"; };
+  } });
   const view = d.view("upper");
   assert.equal(row("upper").querySelector('[data-action="filter"], .split-explorer-filter-button'), null);
   assert.equal(view.containerEl.querySelector(".split-explorer-filter"), null);
   const listed = async filter => {
-    view.tree.setSearchFilter(filter);
+    assert.equal(view.tree.setSearchFilter(filter, passed), "answer");
     assert.ok(view.tree.filter === filter);
+    assert.ok(passed.at(-1)[0] === filter && passed.at(-1)[1] === passed);
     await d.clock.advance(200);
     return [...view.navFileContainerEl.querySelectorAll(".tree-item:not(.is-filtered-out) > [data-path]")].map(el => el.dataset.path);
   };
@@ -144,13 +160,14 @@ test("a switcher with more folders than fit scrolls by wheel, buttons and keys, 
   assert.ok(prev.hasClass("is-hidden") && next.hasClass("is-hidden"), "no buttons while everything fits");
   assert.equal(row("agent").querySelector(".split-explorer-switcher-nav"), null);
   assert.ok(row("agent").querySelector(".split-explorer-pane-mark"));
-  assert.equal(upper.querySelector('[data-action="more"]'), null);
+  assert.equal(upper.querySelector('[data-action="more"], .lucide-more-horizontal'), null);
   assert.ok(upper.querySelector('.split-explorer-actions [data-action="new"]'));
 
   d.dom.css(".split-explorer-switcher", { display: "flex", width: "60px", overflow: "auto" });
   d.dom.css(".split-explorer-switch", { width: "28px", "margin-right": "4px" });
   const state = async () => {
     await d.clock.advance(100);
+    for (const button of [prev, next]) assert.equal(button.getAttribute("aria-hidden"), String(button.hasClass("is-hidden")));
     return { left: switcher.scrollLeft, edges: ["left", "right"].filter(edge => switcher.hasClass("has-overflow-" + edge)), prev: prev.hasClass("is-hidden") ? null : prev.getAttribute("aria-label"), next: next.hasClass("is-hidden") ? null : next.dataset.count + " " + next.getAttribute("aria-label") };
   };
   assert.deepEqual(await state(), { left: 0, edges: ["right"], prev: null, next: "+3 More folders: Gamma, Delta, Epsilon" });
@@ -165,11 +182,15 @@ test("a switcher with more folders than fit scrolls by wheel, buttons and keys, 
   assert.equal((await state()).left, 16);
 
   const shown = [];
-  for (const el of upper.querySelectorAll(".split-explorer-switch")) el.scrollIntoView = options => shown.push([el.dataset.scope, options]);
+  d.dom.window.HTMLElement.prototype.scrollIntoView = function (options) { shown.push([this.dataset.scope, options]); };
+  const nearest = { block: "nearest", inline: "nearest" };
+  d.plugin.removeRow(d.view("upper"));
+  d.plugin.paintRow(d.view("upper"));
+  assert.deepEqual(shown.splice(0), [["Alpha", nearest]], "a new row shows the folder of the pane");
   d.plugin.paintRow(d.view("upper"));
   assert.deepEqual(shown, [], "an unchanged folder does not scroll again");
-  d.dom.click(upper.querySelector('[data-scope="Epsilon"]'));
-  assert.deepEqual(shown, [["Epsilon", { block: "nearest", inline: "nearest" }]]);
+  d.dom.click(row("upper").querySelector('[data-scope="Epsilon"]'));
+  assert.deepEqual(shown, [["Epsilon", nearest]]);
 });
 
 test("the size of each row is watched once, again after a redraw, and no longer once its pane closes or Split View unloads", async t => {
@@ -177,6 +198,10 @@ test("the size of each row is watched once, again after a redraw, and no longer 
   const panes = Object.keys(PANES);
   assert.deepEqual(panes.map(watched), [1, 1, 1]);
   const upper = d.view("upper");
+  d.plugin.unwatchRowResize(upper);
+  assert.equal(watched("upper"), 0);
+  d.plugin.paintRow(upper);
+  assert.equal(watched("upper"), 1, "also when the row itself did not change");
   d.plugin.removeRow(upper);
   assert.equal(row("upper"), null);
   d.plugin.paintRow(upper);

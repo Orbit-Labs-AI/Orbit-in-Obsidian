@@ -19,9 +19,14 @@ async function sidebar(t, { panes = ["upper", "middle", "agent"], settings = {},
       const { app } = device;
       const { workspace } = app;
       const { WorkspaceLeaf, WorkspaceSplit } = workspace.classes;
+      let splitting = false;
       const count = (target, name, key) => {
         const original = target[name];
-        target[name] = function (...args) { counts[key] += 1; return original.apply(this, args); };
+        target[name] = function (...args) {
+          if (key !== "sized" || !splitting) counts[key] += 1;
+          splitting ||= key === "created";
+          try { return original.apply(this, args); } finally { if (key === "created") splitting = false; }
+        };
       };
       count(workspace, "createLeafBySplit", "created");
       count(workspace, "requestSaveLayout", "saved");
@@ -119,10 +124,16 @@ test("onload registers its views and commands, then reads settings, rules and th
     tabs: app.setting.pluginTabs.length,
   });
   let before = null;
-  const { d, scheduled } = await sidebar(t, {
+  let callbacks = 0;
+  const { d } = await sidebar(t, {
     coreOnly: false,
     onProgram(device, scheduled) {
-      const { adapter } = device.app.vault;
+      const { vault, workspace } = device.app;
+      const { adapter } = vault;
+      const onLayoutReady = workspace.onLayoutReady.bind(workspace);
+      const load = vault.load.bind(vault);
+      workspace.onLayoutReady = work => { callbacks += 1; onLayoutReady(work); };
+      vault.load = () => { before.push(state(device).tabs, callbacks, scheduled[0]); seen.resolve(); return load(); };
       for (const name of ["read", "exists"]) {
         const original = adapter[name];
         adapter[name] = async (path, ...rest) => { asked.push(path); await gate.promise; return original(path, ...rest); };
@@ -131,17 +142,16 @@ test("onload registers its views and commands, then reads settings, rules and th
         const probed = device.disk.log.some(({ op, path }) => op === "readdir" && path === "/");
         before = [state(device), [...asked, ...(probed ? ["the store"] : [])], [...scheduled]];
         gate.resolve();
-        seen.resolve();
       }, 50);
     },
   });
   await seen.promise;
-  const [registered, batch, tasks] = before;
+  const [registered, batch, tasks, tabs, own, first] = before;
   assert.deepEqual(registered, { views: 2, commands: true, tabs: 0 }, "before the first read settles");
   assert.deepEqual(batch, [DATA_FILE, ".split-explorer", "the store"], "all three are asked for before the first answer");
   assert.deepEqual(tasks, []);
-  assert.equal(state(d).tabs, 1);
-  assert.deepEqual(scheduled[0], ["visible", "split-explorer:start"]);
+  assert.deepEqual([tabs, own, first], [1, 0, ["visible", "split-explorer:start"]], "no layout-ready callback of its own");
+  assert.ok(d.plugin.splitActive);
 });
 
 test("start creates no pane and sizes nothing; with the Agent pane missing the split stays off, so no Agent item is hidden", async t => {
@@ -159,8 +169,7 @@ test("a new device opens the panes once, at idle, without sizing them", async t 
   assert.ok(scheduled.some(([priority, label]) => priority === "idle" && label === "split-explorer:set-up"));
   await d.clock.advance(5000);
   assert.deepEqual(open(), ["upper", "middle", "agent"]);
-  const { created, saved } = taken();
-  assert.deepEqual({ created, saved }, { created: 2, saved: 0 });
+  assert.deepEqual(taken(), { ...untouched, created: 2 });
   assert.equal(d.app.loadLocalStorage("split-explorer-set-up"), "1");
   assert.equal(d.plugin.splitActive, true);
   await d.restart();
@@ -175,10 +184,10 @@ test("on a new device, the team's settings that arrive after its set-up, in its 
   assert.deepEqual(open(), ["upper", "middle", "agent"], "the team's switcher gives the middle pane its folders");
   assert.equal(taken().created, 2);
   await close("middle");
+  taken();
   await teamSettings({ switcher: TWO_GROUPS + "\n\nGamma" });
   assert.deepEqual(open(), ["upper", "agent"], "a later team change creates nothing");
-  const { created, saved } = taken();
-  assert.deepEqual({ created, saved }, { created: 0, saved: 0 });
+  assert.deepEqual(taken(), untouched);
   assert.equal(d.plugin.settings.switcher, TWO_GROUPS + "\n\nGamma");
 });
 

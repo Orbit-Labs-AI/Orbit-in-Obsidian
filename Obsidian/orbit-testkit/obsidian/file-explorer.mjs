@@ -612,7 +612,7 @@ export function createFileExplorer({ app, clock, dom, vault, workspace, obsidian
   };
   app.internalPlugins.plugins[FILE_EXPLORER] = { enabled: true, instance };
   void app.viewRegistry.registerView(FILE_EXPLORER, leaf => new FileExplorerView(leaf));
-  return { View: FileExplorerView, dragManager, dispose: () => dragManager.dispose() };
+  return { View: FileExplorerView, Tree, dragManager, dispose: () => dragManager.dispose() };
 }
 
 export function sidebarWith(...panes) {
