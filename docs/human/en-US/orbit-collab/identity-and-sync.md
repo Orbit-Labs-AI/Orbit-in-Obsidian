@@ -64,7 +64,7 @@ If you commit with Git yourself, a protected folder name also covers a file with
 
 When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
 
-**When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**.
+**When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**. If somebody renames a page while a colleague deletes it under its old name, the page stays under its new name and keeps its permission and priority.
 
 ### Commit-Time Access Holds Instead of Data Loss
 
