@@ -91,7 +91,7 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
       if (Number.isInteger(index) && index >= 0 && index < parent.children.length - 1) {
         parent.children.pop();
         parent.children.splice(index, 0, leaf);
-        parent.containerEl.insertBefore(leaf.containerEl, parent.containerEl.children[index]);
+        parent.containerEl.insertBefore(leaf.containerEl, parent.children[index + 1].containerEl);
       }
       return leaf;
     }

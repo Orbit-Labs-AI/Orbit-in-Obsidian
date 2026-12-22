@@ -615,7 +615,10 @@ export function createFileExplorer({ app, clock, dom, vault, workspace, obsidian
   return { View: FileExplorerView, dragManager, dispose: () => dragManager.dispose() };
 }
 
-export function sidebarWith(...types) {
-  const pane = type => ({ type: "tabs", children: [{ type: "leaf", state: { type } }] });
-  return { left: { type: "split", direction: "horizontal", children: types.map(pane) } };
+export function sidebarWith(...panes) {
+  const group = pane => {
+    const [type, dimension] = [pane].flat();
+    return { type: "tabs", ...(dimension ? { dimension } : {}), children: [{ type: "leaf", state: { type } }] };
+  };
+  return { left: { type: "split", direction: "horizontal", children: panes.map(group) } };
 }

@@ -126,6 +126,7 @@ test("splitting a pane halves its share on the chosen side; the other direction 
   const above = ws.createLeafBySplit(first, "horizontal", true);
   assert.deepEqual(ws.leftSplit.children.map(item => item.children[0]).map(leaf => [above, first, below].indexOf(leaf)), [0, 1, 2]);
   assert.deepEqual(ws.leftSplit.children.map(item => item.dimension), [15, 15, 30]);
+  assert.ok(ws.leftSplit.children.every(item => item.resizeHandleEl.parentElement === item.containerEl && item.tabHeaderContainerEl.contains(item.tabsInnerEl)));
   assert.ok(ws.activeLeaf === above);
   const beside = ws.createLeafBySplit(below, "vertical");
   const nested = ws.leftSplit.children[2];

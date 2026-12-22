@@ -170,7 +170,7 @@ export function createDom({ clock = createClock(), width = WINDOW_SIZE.width, he
       const names = {};
       for (const name of [...Object.keys(clock.globals()), ...Object.keys(realm.constructors), "window", "self", "document", "navigator", "location", "history", "localStorage", "sessionStorage", "CSS", "getComputedStyle", "matchMedia", "getSelection", "visualViewport", "devicePixelRatio", "reportError"]) names[name] = window[name];
       names.globalThis = window;
-      return Object.defineProperties(names, { activeWindow: { get: () => dom.activeWindow, enumerable: true, configurable: true }, activeDocument: { get: () => dom.activeWindow.document, enumerable: true, configurable: true } });
+      return Object.defineProperties(names, { activeWindow: { get: () => dom.activeWindow, set: value => { dom.activeWindow = value; }, enumerable: true, configurable: true }, activeDocument: { get: () => dom.activeWindow.document, enumerable: true, configurable: true } });
     },
     assertNoErrors() { assert.deepEqual(dom.errors.map(error => String(error?.stack ?? error).split("\n").slice(0, 3).join("\n")), [], "Errors in listeners and observers, which a browser only writes to the console"); },
     dispose() {

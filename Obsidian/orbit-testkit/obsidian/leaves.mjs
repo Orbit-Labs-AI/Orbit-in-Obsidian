@@ -30,6 +30,11 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
       this.type = state.type ?? "split";
       this.direction = state.direction ?? "vertical";
       if (dimension) this.setDimension(dimension);
+      if (this.type === "tabs") {
+        this.resizeHandleEl = el.createEl("hr", "workspace-leaf-resize-handle");
+        this.tabHeaderContainerEl = el.createDiv("workspace-tab-header-container");
+        this.tabsInnerEl = this.tabHeaderContainerEl.createDiv("workspace-tab-header-container-inner");
+      }
       this.currentTab = state.currentTab ?? 0;
       this.collapsed = Boolean(state.collapsed);
       this.win = el.ownerDocument.defaultView;

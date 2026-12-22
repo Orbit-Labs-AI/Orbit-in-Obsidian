@@ -83,7 +83,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` 有 `fail`、`tear`、`delay`、`hold`、`before` 和 `after`。筛选条件可以写 `path`（文字或正则）、`nth` 和 `times`；操作可以写名字，例如 `"rename"`，也可以写 `"writes"`。`disk.outside` 像另一个程序那样改文件，也可以带 `{ eol: "\r\n", bom: true }`。
 
-`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。`adapter.read()` 异步读取失败时不会触发 `raw` 事件，插件需要自行安排重试。`adapter.readBinary()` 异步读取失败时会排队重新检查文件，届时触发 `raw`。
+`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。`adapter.read()` 异步读取失败时不会触发 `raw` 事件，插件需要自行安排重试。`adapter.readBinary()` 异步读取失败时会排队重新检查文件，届时触发 `raw`。插件可以包装 `adapter.reconcileDeletion`，让隐藏的文件留在列表里。
 
 ## 操作的先后顺序
 
