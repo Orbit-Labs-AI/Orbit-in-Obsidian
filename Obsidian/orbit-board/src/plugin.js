@@ -32,6 +32,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
+  () => require("../../orbit-core/locales/shared/drafts"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
   () => require("./catalog").LOCAL_CATALOG,
