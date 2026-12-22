@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { configSyncFor, installWindow, pluginManager, require, syncFile, trust } from "./config-fixtures.mjs";
+import { configSyncFor, dropUnsavedMemos, installWindow, pluginManager, require, syncFile, trust } from "./config-fixtures.mjs";
 
 const { scratchRepos, engineFor, gitCalls } = require("./engine-helpers.cjs");
 installWindow();
@@ -19,7 +19,7 @@ const HOOK = ".git/hooks/pre-commit", SIGNERS = `${TEAM}/allowed_signers`, PIN =
 
 function team(t, files = {}) {
   const s = scratchRepos("orbit-team-rules-");
-  t.after(() => { trust.clearTrustCaches(); s.cleanup(); });
+  t.after(() => { dropUnsavedMemos(); trust.clearTrustCaches(); s.cleanup(); });
   s.commitAs(s.maint, "the team's files", { [SYNC]: syncFile(["maint"]), [PROTECTION]: protection(), [ACCESS]: access(), [GUIDE]: "guide\n", [MONEY]: "numbers\n", ...files });
   return s;
 }
