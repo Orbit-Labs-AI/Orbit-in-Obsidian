@@ -1,7 +1,7 @@
 "use strict";
 
 const { stable } = require("../../orbit-core/collab/core-constants");
-const { hasConflicts, localDate, localTime, revision, wording } = require("./vote-view");
+const { hasConflicts, localDate, localTime, optionIds, revision, wording } = require("./vote-view");
 
 const words = value => String(value ?? "").trim();
 const writtenIn = ({ choices, otherText }) => (choices.includes("other") ? words(otherText) : "");
@@ -42,6 +42,7 @@ class Section {
   }
 
   get dirty() { return this.changed().length > 0; }
+  get saving() { this.settle(); return this.sent.length > 0; }
   get unsaved() { return this.dirty; }
 
   press() {
@@ -110,7 +111,17 @@ class Ballot extends Section {
   get stranded() { const text = words(this.otherText); return this.noOther && !!text && text !== writtenIn(this.base.answer); }
 
   answer(change) { this.typed.answer = { choices: this.choices, otherText: this.otherText, ...change }; }
-  restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) ? answer : { ...answer, otherText: this.otherText }; }
+  restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) && !this.stranded ? answer : { ...answer, otherText: this.otherText }; }
+
+  fit(vote) {
+    const offered = optionIds(vote), reopened = this.stranded && offered.includes("other");
+    this.noOther = !offered.includes("other");
+    if (reopened) this.answer({ choices: [...(vote.mode === "multiple" ? this.choices.filter(id => id !== "other") : []), "other"] });
+    const left = this.choices.filter(id => offered.includes(id) || (id === "other" && this.written));
+    if (left.length === this.choices.length || !this.dirty || this.saving) return false;
+    if (left.length) this.answer({ choices: left }); else this.restore();
+    return true;
+  }
 
   press(answer = this.typed.answer) {
     const sent = { values: { answer: { choices: [...answer.choices], otherText: answer.choices.includes("other") ? answer.otherText : "" } }, wording: this.wording, resolve: this.resolve, over: "" };

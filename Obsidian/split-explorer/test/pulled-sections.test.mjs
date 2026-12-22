@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDevice, identityWith, syncWith, TEAM_FILES } from "./vault-device.mjs";
+import { createDevice, identityWith, syncWith, TEAM_FILES, watchConfirm } from "./vault-device.mjs";
 
 const rules = ".split-explorer";
 const base = "/Tools\n/Other/log.md\n";
@@ -43,6 +43,27 @@ for (const [what, from, suffix] of [["page", "Work/spec.md", ""], ["folder", "Wo
     }
   });
 }
+
+for (const action of ["Undo", "Restore"]) test(action + " takes a section back after the rule has followed a member's rename", async t => {
+  const maint = await open(t, "maint");
+  const bob = await open(t, "bob");
+  await maint.on(maint.plugin.moveItems(maint.items("Work/spec.md"), "agent"));
+  await maint.settle();
+  await bob.pullFrom(maint);
+  await bob.on(bob.app.fileManager.renameFile(bob.item("Work/spec.md"), "Work/Renamed.md"));
+  await bob.settle();
+  await maint.pullFrom(bob);
+  assert.equal(maint.text(rules), base + "/Work/Renamed.md\n");
+  if (action === "Undo") await maint.on(maint.plugin.undoLast());
+  else {
+    const confirm = watchConfirm(maint);
+    await maint.on(maint.plugin.restore((await maint.history()).find(entry => entry.type === "move")));
+    await maint.on(confirm()());
+  }
+  await maint.settle();
+  assert.equal(maint.text(rules), base);
+  assert.equal(maint.plugin.api.sectionOf("Work/Renamed.md"), "human");
+});
 
 test("two maintainers follow the same external renames once, in rule order, without a vault rename event", async t => {
   const files = {

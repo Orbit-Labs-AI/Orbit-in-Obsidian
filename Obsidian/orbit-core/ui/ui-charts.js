@@ -4,7 +4,7 @@ const { el, docOf, winOf, clampNum, SVG_NS } = require("./ui-kit");
 const { parseDay: parseIsoDay, dayKey, addDays, mondayIndex, cachedDtf } = require("./dates");
 const { chartTip, tipRow, tipTitle, formatNumber, legend } = require("./ui-widgets");
 const { uiState } = require("./state");
-const { levelsOf, levelOf } = require("../stats/levels");
+const { levelsOf, levelOf } = require("./levels");
 let chartStyles = false;
 function ensureKitStyles(target, layer) {
   const rt = require("./kit-styles-runtime");

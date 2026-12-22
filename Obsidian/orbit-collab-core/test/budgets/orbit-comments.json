@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1747646,
+      "main": 1720823,
       "styles": 37781
     },
     "evaluation": {
-      "ratio": 1.85,
+      "ratio": 2.04,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,13 +17,14 @@
       "synchronousFileCalls": 1,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 29
+      "modulesEvaluated": 30
     },
     "bootModules": [
       "orbit-comments/src/plugin.js",
       "orbit-comments/src/team-adapter.js",
       "orbit-core/comments/edition.js",
       "orbit-core/comments/plugin-core.js",
+      "orbit-core/runtime/comment-edition.js",
       "orbit-core/runtime/i18n.js"
     ]
   },
