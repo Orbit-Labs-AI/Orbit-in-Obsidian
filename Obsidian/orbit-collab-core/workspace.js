@@ -93,7 +93,7 @@ const steadyForm = r => {
 };
 const volatileForm = r => stable([r.heads, VOLATILE_KEYS.map(k => r.source?.[k] ?? null)]);
 const recordChange = (a, b) => (steadyForm(a) !== steadyForm(b) ? "changed" : volatileForm(a) === volatileForm(b) ? "" : "heads");
-const sameDocument = (a, b) => a.file === b.file && a.documentKey === b.documentKey && stable([a.values, a.assignees, a.source]) === stable([b.values, b.assignees, b.source]);
+const sameDocument = (a, b) => a.file === b.file && a.documentKey === b.documentKey && a.policyRevision === b.policyRevision && stable([a.values, a.assignees, a.source]) === stable([b.values, b.assignees, b.source]);
 const primaryText = r => r.source.text.split("\n")[(r.source.primaryLine ?? r.source.line) - r.source.line] || "";
 const stripMarkers = s => String(s).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "").replace(/[ \t]+\^orbit-[\w-]+(?=\s|$)/g, "");
 const historyPath = p => typeof p === "string" && (within(p, place("history")) || within(p, place("historyPacks")));
@@ -426,10 +426,13 @@ class WorkspaceService {
     const doc = readDocument(this.app, path, fm);
     return doc.state === "loading" ? earlier : doc.revision ? doc : null;
   }
+  documentPolicyCurrent(path) {
+    const indexed = this.documents.get(path), doc = readDocument(this.app, path);
+    return Boolean(indexed) && doc.state !== "loading" && doc.revision === indexed.policyRevision;
+  }
   documentsChanged(paths = null) {
     if (this.disposed || taskStoreOf(this.app)?.state === "loading") return;
-    const asParsed = p => { const doc = readDocument(this.app, p); return doc.state !== "loading" && doc.revision === (this.parsed.get(p).recorded?.revision || ""); };
-    for (const p of paths || [...this.parsed?.keys() || []].filter(p => !asParsed(p))) {
+    for (const p of paths || [...this.parsed?.keys() || []].filter(p => !this.documentPolicyCurrent(p))) {
       const namesake = this.records.get(readDocument(this.app, p).documentId)?.source.path;
       for (const page of [p, namesake]) if (page) this.outdated.add(page);
     }
@@ -1297,7 +1300,7 @@ class WorkspaceService {
     const records = written || this.scanPage(path, raw, members, { yaml: onceYaml, recorded, documentHash: rawHash, editorHash: lfHash });
     return {
       stamp, recorded, records,
-      document: { ...this.documentSnapshot(path, raw, { fm, recorded, documentHash: rawHash, editorHash: lfHash }), documentKey, file },
+      document: { ...this.documentSnapshot(path, raw, { fm, recorded, documentHash: rawHash, editorHash: lfHash }), documentKey, file, policyRevision: recorded?.revision || "" },
       signature: rawHash, context: namesPeople(raw, aliases) ? context : layout,
     };
   }
@@ -1581,7 +1584,7 @@ class WorkspaceService {
       if (typeof fp !== "string" || typeof stamp !== "string" || typeof signature !== "string" || !Array.isArray(records) || !document || typeof document !== "object" || parsed.has(fp)) continue;
       const file = this.fileAt(fp);
       if (!(file instanceof TFile) || !this.allowedSource(fp) || records.some(r => !okRec(r, fp) || next.has(r.id))) continue;
-      const { recorded = null, ...known } = document, parse = { stamp, recorded, records, document: { ...known, file }, signature, context: namesMembers ? stored.context : layout };
+      const { recorded = null, ...known } = document, parse = { stamp, recorded, records, document: { ...known, file, policyRevision: recorded?.revision || "" }, signature, context: namesMembers ? stored.context : layout };
       parsed.set(fp, parse);
       for (const r of records) next.set(r.id, r);
       files.set(fp, signature);
@@ -1843,7 +1846,7 @@ class WorkspaceService {
       if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
-      const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
+      const tracked = source && this.promotedTask(source.id);
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
@@ -2194,13 +2197,14 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
+  promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
     const tracked = () => {
-      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      const existing = this.promotedTask(id);
       if (existing) onReuse?.(existing);
       return existing;
     };

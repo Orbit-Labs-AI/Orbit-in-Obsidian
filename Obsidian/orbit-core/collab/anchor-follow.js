@@ -2,7 +2,7 @@
 
 const { historySource } = require("./history-source");
 const { digest } = require("../markdown/markdown");
-const { createTracker, trackAnchor, passageKey } = require("./anchor-track");
+const { createTracker, passageKey } = require("./anchor-track");
 const { normalized, anchorHash, weightedLength, EVIDENCE_MIN, commonPrefix, ANCHOR_CONTEXT } = require("./comment-anchor");
 const { extendedEnds } = require("./comment-origin");
 
@@ -166,6 +166,16 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
     return typeof found?.start?.text === "string" ? { id: found.start.id, text: normalized(found.start.text) } : null;
   };
 
+  async function advance(tracker, version, slice) {
+    for (const _ of tracker.advance(version)) {
+      if (Date.now() - slice.start < SLICE_MS) continue;
+      await yieldSlice();
+      if (disposed) return false;
+      slice.start = Date.now();
+    }
+    return true;
+  }
+
   async function walk(id, { path, basis, key }) {
     const source = historySource(app);
     if (!source) return false;
@@ -173,7 +183,8 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
     const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, binding, locate: standsIn(basis.anchor, basis.range) };
     let point = points.get(id);
     if (point && (point.key !== key || point.unreadable)) point = null;
-    let sliceStart = Date.now(), tracker = null;
+    const slice = { start: Date.now() };
+    let tracker = null;
     const kept = version => { point = { ...point, version, state: lean(tracker.result().checkpoint) }; keep(id, point); };
     for (;;) {
       if (disposed) return false;
@@ -205,15 +216,17 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       }
       let longest = 0;
       for (const next of history.versions) {
-        const begun = Date.now();
-        tracker.take({ id: next.id, text: next.text === null ? null : normalized(next.text) });
+        const begun = Date.now(), previous = slice.start;
+        if (!await advance(tracker, { id: next.id, text: next.text === null ? null : normalized(next.text) }, slice)) return false;
         longest = Math.max(longest, Date.now() - begun); version = next.id;
-        if (Date.now() - sliceStart >= SLICE_MS) { kept(version); saveSoon(); await yieldSlice(); sliceStart = Date.now(); if (disposed) return false; }
+        const due = Date.now() - slice.start >= SLICE_MS;
+        if (due || previous !== slice.start) { kept(version); saveSoon(); }
+        if (due) { await yieldSlice(); slice.start = Date.now(); if (disposed) return false; }
       }
       kept(version);
       try { perf?.("comments.follow-chunk", Date.now() - started, { versions: history.versions.length, total: history.total ?? null, step: longest }); } catch {}
       if (!history.more || !history.versions.length) break;
-      if (Date.now() - sliceStart >= SLICE_MS) { await yieldSlice(); sliceStart = Date.now(); }
+      if (Date.now() - slice.start >= SLICE_MS) { await yieldSlice(); slice.start = Date.now(); }
     }
     saveSoon();
     return true;
@@ -277,7 +290,9 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       if (point.state.ended && !certain) return retry();
       tries.delete(root.id);
       const startText = history.start.text === null ? null : normalized(history.start.text);
-      const tracked = trackAnchor({ base: { id: history.start.id, text: startText }, certain, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
+      const tracker = createTracker({ base: { id: history.start.id, text: startText }, certain, resume: point.state });
+      if (startText !== current && !await advance(tracker, { id: "", text: current }, { start: Date.now() })) return null;
+      const tracked = tracker.result();
       const info = summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) });
       return remember(results, resultKey, Object.freeze({ ...info, from: tracked.from, to: tracked.to }));
     },

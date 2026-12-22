@@ -24,7 +24,7 @@ const gitHist = () => (_git ||= require("../node/git-history"));
 const stagedFiles = () => (_staged ||= require("../storage/staged-files"));
 
 const OPTS = new Set([
-  "adapter", "actor", "onChange", "externalTask", "externalDocument", "fileStat", "limits",
+  "adapter", "actor", "onChange", "onRemoved", "externalTask", "externalDocument", "fileStat", "limits",
   "checkIgnore", "team", "isAdmin", "logger", "configDir", "storeEvents", "nextFrame",
 ]);
 const J_FILE = /^[0-9a-f-]{36}\.json$/;
@@ -175,7 +175,7 @@ class Journal {
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
     Object.assign(this, {
       logger: o.logger ?? null, adapter: o.adapter, actor: o.actor,
-      onChange: o.onChange ?? (() => {}), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
+      onChange: o.onChange ?? (() => {}), onRemoved: fn(o.onRemoved, null), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
       _adminOf: fn(o.isAdmin, () => false), storeEvents: o.storeEvents === true, _nextFrame: fn(o.nextFrame, null),
       team: fn(o.team, () => null), _fileStat: fn(o.fileStat, null),
       _checkIgnore: fn(o.checkIgnore, undefined),
@@ -1573,13 +1573,13 @@ class Journal {
         ? Object.keys(patch).filter(f => ["permission", "editors"].includes(f)) : [];
       if (policy.length && policy.length < Object.keys(patch).length) {
         const p1 = this._plan(kind, id, Object.fromEntries(Object.entries(patch).filter(([f]) => !policy.includes(f))), options);
-        const p2 = this._plan(kind, id, Object.fromEntries(policy.map(f => [f, patch[f]])), { ...options, expectedHeads: undefined }, p1);
+        const p2 = this._plan(kind, id, Object.fromEntries(policy.map(f => [f, patch[f]])), { ...options, expectedHeads: undefined, event: undefined }, p1);
         return this._commit([p1, p2], options);
       }
       return this._commit([this._plan(kind, id, patch, options)], options);
     });
   }
-  _plan(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null } = {}, after = null) {
+  _plan(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null, event: eventId = newId() } = {}, after = null) {
     const actor = this.requireActor();
     ensure(has(C.FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
     this._notHeld(`${kind}/${id}`);
@@ -1699,7 +1699,7 @@ class Journal {
     };
     checkLinked();
     const event = {
-      schema: C.VERSION, id: newId(), entity: kind, entityId: id,
+      schema: C.VERSION, id: eventId, entity: kind, entityId: id,
       actor: onBehalf ? prev.values.owner : actor, at,
       parents: prev?.heads || [], patch: prev ? { ...clone(patch), ...(auth || {}) } : values,
     };
@@ -1733,10 +1733,16 @@ class Journal {
     for (const folder of new Set(named.map(C.parentOf))) await this.ensureFolder(folder);
     for (const p of [...named, ...gone]) assertPhysicalPath(base, p);
     for (const f of files) ensure(f.torn || !await this.adapter.exists(f.path), UUID_COL);
+    const removals = new Map();
+    if (this.onRemoved) for (const p of gone) removals.set(p, await this.adapter.read(p));
     await guard?.();
-    return stagedFiles().publishFiles(this.adapter, {
+    const published = await stagedFiles().publishFiles(this.adapter, {
       files, gone, allowed, left: (path, err) => this.logger?.warn?.("journal.file-left", { path, error: err?.code || err?.name || "Error" }),
     });
+    for (const [p, source] of removals) {
+      try { this.onRemoved(p, source); } catch (err) { this.logger?.warn?.("journal.removal-notice", { path: p, error: err?.name }); }
+    }
+    return published;
   }
   async _commit(plans, { beforeWrite, onPending } = {}) {
     const last = plans.at(-1), right = () => { for (const p of plans) p.recheck(); };

@@ -127,7 +127,7 @@ test("A failed load of a packed record is kept until Retry: drawing again does n
   let thaws = 0;
   f.identityApi.isCold = (kind, id) => kind === "decision" && id === "d-cold";
   f.identityApi.thaw = async () => { thaws += 1; throw new Error("The pack could not be read."); };
-  const { coldRecord } = f.decisionsModule;
+  const { coldRecord } = f.rowsModule;
   for (let i = 0; i < 4; i += 1) { coldRecord(f.plugin, "decision", "d-cold"); await ticks(1); }
   assert.equal(thaws, 1);
   assert.match(coldRecord(f.plugin, "decision", "d-cold").error, /could not be read/i);
@@ -139,7 +139,7 @@ test("Opening a linked decision explicitly tries a failed load again", async t =
   let thaws = 0;
   f.identityApi.isCold = (kind, id) => kind === "decision" && id === "d-cold";
   f.identityApi.thaw = async () => { thaws += 1; if (thaws === 1) throw new Error("The pack could not be read."); };
-  const { coldRecord, warmRecord } = f.decisionsModule;
+  const { coldRecord, warmRecord } = f.rowsModule;
   await coldRecord(f.plugin, "decision", "d-cold").promise.catch(() => {});
   await warmRecord(f.plugin, "decision", "d-cold");
   assert.equal(thaws, 2);
@@ -148,7 +148,7 @@ test("Opening a linked decision explicitly tries a failed load again", async t =
 test("Cold-record state belongs to one Identity: a reloaded Identity starts its own loads", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
-  const { coldRecord } = f.decisionsModule;
+  const { coldRecord } = f.rowsModule;
   const first = f.identityApi;
   first.isCold = () => true;
   first.thaw = async () => { throw new Error("The pack could not be read."); };

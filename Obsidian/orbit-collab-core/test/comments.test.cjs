@@ -29,7 +29,7 @@ function fixture(entries = { "Notes/a.md": "Before\nA selected passage\nAfter\n"
     validateNotePath(p) { if (!md.safePath(p) || p.startsWith("Notes/Blocked/")) throw new Error("Excluded source"); } };
   const workspace = plugin.workspaceService = new WorkspaceService(plugin);
   const comments = plugin.commentsService = new CommentsService(plugin);
-  const journal = plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => workspace.get(id), externalDocument: (values, id) => plugin.commentsService.sourceFor(values, id) });
+  const journal = plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => workspace.get(id), externalDocument: (values, id) => plugin.commentsService.journalSource(values, id) });
   plugin.mutate = (kind, id, patch, options) => kind === "comment" && (patch.documentId || journal.get(kind, id)?.values.documentId) ? plugin.commentsService.mutate(id, patch, options) : journal.mutate(kind, id, patch, options);
   plugin.api = { version: 1, comments, workspace, getActor: plugin.getActor, getMembers: () => [],
     get: (kind, id) => kind === "task" ? workspace.get(id) || journal.get(kind, id) : journal.get(kind, id),
@@ -262,13 +262,45 @@ test("source navigation opens duplicates at the last known line and never opens 
   await assert.rejects(f.comments.open(first.id, { source: true }), /unavailable/); assert.equal(opened.length, 2); f.comments.dispose();
 });
 
-test("document source permissions remain separate from contributors and comment ownership", async () => {
-  const raw = `---\n${JSON.stringify({ Author: ["alice"], orbit_owner: "bob", orbit_permission: "owner" })}\n---\nOwned source`;
-  const f = fixture({ "Notes/a.md": raw }); await f.workspace.scan();
-  await assert.rejects(f.comments.capture({ path: "Notes/a.md", expectedHash: md.digest(raw) }), /permission/);
-  f.as("bob"); const first = await root(f, "Notes/a.md", 0, 0); f.as("alice");
-  await assert.rejects(f.comments.add({ topicKind: "document", topicId: first.id, text: "Not allowed", ...f.comments.revision("document", first.id), expectedParentHeads: first.heads }), /permission/);
-  assert.equal(f.journal.list("comment").length, 1); assert.equal(f.files.get("Notes/a.md"), raw); f.comments.dispose();
+test("discussion is open on an owner-only page but changing an existing range still needs permission to edit the page", async t => {
+  const path = "Notes/a.md", raw = `---\n${JSON.stringify({ Author: ["alice"], orbit_owner: "bob", orbit_permission: "owner" })}\n---\nOwned source`;
+  const f = fixture({ [path]: raw });
+  t.after(() => f.comments.dispose());
+  f.plugin.getMembers = () => ["alice", "bob", "carol"].map(id => ({ id }));
+  const first = await root(f, path, raw.indexOf("Owned"), raw.length);
+  const anchor = await f.comments.capture({ path, expectedHash: md.digest(raw), from: raw.indexOf("source"), to: raw.length });
+  const opts = () => options(f, f.journal.get("comment", first.id));
+  assert.equal(f.comments.canWrite("document", first.id), true);
+  assert.equal(f.comments.canChangeRange(first.id), false);
+  assert.equal(f.comments.canHint(first.id), false);
+  await assert.rejects(f.comments.changeRange(first.id, anchor), /may edit/);
+  await assert.rejects(f.comments.reattach(first.id, anchor, opts()), /permission|may edit/);
+  await assert.rejects(f.journal.mutate("comment", first.id, { anchor }, opts()), /permission|may edit/);
+  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.capturedRange(anchor) }, opts()), /permission|may edit/);
+  assert.equal(f.journal.get("comment", first.id).values.anchor.quote, "Owned source");
+  f.as("carol");
+  const reply = await f.comments.add({ topicKind: "document", topicId: first.id, text: "Please check", ...opts(), expectedParentHeads: first.heads });
+  assert.equal(reply.values.owner, "carol");
+  await f.comments.react(first.id, "like", { ...opts(), expectedCommentHeads: first.heads, expectedHeads: [] });
+  assert.equal(f.comments.reactions(first.id).like, 1);
+  await assert.rejects(f.comments.edit(first.id, { text: "Not mine" }, opts()), /owner/);
+  await assert.rejects(f.comments.resolve(first.id, true, opts()), /owner/);
+  f.as("alice");
+  const edited = await f.comments.edit(first.id, { text: "My correction" }, opts());
+  assert.equal(edited.values.text, "My correction");
+  assert.equal((await f.comments.resolve(first.id, true, opts())).values.resolved, true);
+  assert.equal((await f.comments.resolve(first.id, false, opts())).values.resolved, false);
+  await assert.rejects(f.comments.edit(first.id, { text: "Too late" }, {
+    ...opts(), beforeWrite: () => { f.plugin.getMembers = () => [{ id: "bob" }]; },
+  }), /permission|membership/);
+  assert.equal(f.journal.get("comment", first.id).values.text, "My correction");
+  for (const login of ["", "outsider"]) {
+    f.as(login);
+    assert.equal(f.comments.canWrite("document", first.id), false);
+    await assert.rejects(f.comments.capture({ path, expectedHash: md.digest(raw) }), /identity|member/);
+  }
+  assert.equal(f.files.get(path), raw);
+  assert.equal(f.writes.includes(path), false);
 });
 
 test("own document text conflicts remain explicitly resolvable without allowing replies or foreign edits", async () => {

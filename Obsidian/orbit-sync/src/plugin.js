@@ -596,6 +596,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (typeof f?.path === "string" && inConflicts(f.path)) this.queueConflicts();
       this.engine?.touch(typeof f?.path === "string" ? f.path : "");
     };
+    this.registerEvent(this.app.workspace.on("orbit-store:removed", ({ path, source }) => this.engine?.recordRemoved(path, source)));
     for (const n of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(n, touch));
     this.registerEvent(this.app.vault.on("rename", (f, old) => { if (inConflicts(old)) this.queueConflicts(); touch(f); }));
     this.registerEvent(this.app.vault.on("raw", p => {
@@ -897,18 +898,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let memberRoot = "", members = [], rev = "";
     try { memberRoot = (await this.configSync?.memberRoot?.()) || ""; } catch {}
     try { members = this.membersList().map(m => ({ id: m.id, label: m.label })); rev = String(api?.journalRevision?.() || ""); } catch {}
-    const decisionOf = id => {
+    const decisionOf = (id, page = "") => {
       if (!api || typeof id !== "string") return null;
       try {
         if (api.isCold?.("decision", id)) return null;
         const r = api.get("decision", id);
         if (r) {
-          const home = api.reviews?.pageOf?.(id) || "";
-          const row = home ? api.reviews.get?.(home) : null;
+          const isOwn = page ? api.reviews?.owns?.(page, id) ?? null : null, row = isOwn ? api.reviews.get?.(page) : null;
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
-            home, review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
+            isOwn,
+            review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
             eligible: r.values?.eligible,
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],
           };
@@ -923,7 +924,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         return d ? require("../../orbit-collab-core/review-state").reviewRequester(info, d, api.get("ballot", `${d.id}--${d.values?.owner}`)) : "";
       } catch { return ""; }
     };
-    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${rev}\0${members.map(m => `${m.id}:${m.label}`).join(",")}` };
+    const isRead = api?.moves?.ready?.() === true;
+    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${rev}\0${isRead}\0${members.map(m => `${m.id}:${m.label}`).join(",")}` };
   }
   onAccessHeld(r) {
     if (Date.now() - (this.accessNoticeAt || 0) >= 60000) {

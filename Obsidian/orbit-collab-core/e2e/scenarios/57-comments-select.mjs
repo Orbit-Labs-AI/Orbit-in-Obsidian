@@ -110,7 +110,7 @@ async function sidebarLayout(width) {
 
 export default {
   name: 'comments-select', fixture: 'teamhub', devices: ['maint'], timeout: 600000,
-  title: 'Structure selection as stable as a text selection: the frame stands in the scroller, holds still at rest, under 1 px moves and while scrolling; clicks never close it; drag, Shift-click and the keyboard combine blocks; the comment button appears every time; the composer quote renders tables and callouts; openThread opens the sidebar on the thread; twenty select-comment-reopen rounds; the sidebar header is one control row',
+  title: 'Keep the selection steady while scrolling, combine blocks and reopen a comment from the selection',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     await waitSynced(maint);

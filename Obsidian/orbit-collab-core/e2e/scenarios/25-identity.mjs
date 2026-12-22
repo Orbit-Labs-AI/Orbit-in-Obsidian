@@ -21,7 +21,7 @@ const editorState = (host, path) => host.eval(async path => {
 }, path);
 
 export default {
-  name: 'identity', fixture: 'teamhub', title: 'Identity 0.1.0-dev.5: guide, normalize all properties, clean up, owners and permissions', devices: ['maint', 'bob1'], timeout: 900000,
+  name: 'identity', fixture: 'teamhub', title: 'Identity shows the first-run guide, normalizes properties and enforces folder permissions', devices: ['maint', 'bob1'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts;
     await waitSynced(maint); await waitSynced(bob1);

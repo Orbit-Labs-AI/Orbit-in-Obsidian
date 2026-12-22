@@ -5,12 +5,13 @@ const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
 const { LINE_PREFIX, protectedLines, insideBlock, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = require('./links');
-const { setCardWidth } = require('./render');
+const { setCardWidth, tryGet } = require('./render');
 const { editorTarget, refusalOf } = require('./controls');
 
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
 const PREFIX_ONLY = new RegExp(`^${LINE_PREFIX}$`);
+const TEXT_OF_PAGE = '.markdown-embed-content, .cm-embed-block';
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
 let lastNote = { text: null, lines: [], digest: '' };
 
@@ -200,7 +201,8 @@ function renderLinks(plugin, el, ctx) {
     section = { lineStart: start, lineEnd: end, digest };
   }
   const { resolve } = require('./registry');
-  const where = { sourcePath: ctx?.sourcePath || '', ...(section ? { section } : {}) };
+  const inPage = (host) => el.parentElement?.matches?.(TEXT_OF_PAGE) === true || Boolean(tryGet(() => ctx.getSectionInfo(host)));
+  const where = { sourcePath: ctx?.sourcePath || '', inPage, ...(section ? { section } : {}) };
   const hosts = [];
   for (const anchor of anchors) {
     const href = anchor.getAttribute('href') || '';
