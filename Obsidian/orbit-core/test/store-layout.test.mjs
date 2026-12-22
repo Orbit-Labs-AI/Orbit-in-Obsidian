@@ -16,22 +16,22 @@ const turns = async (count = 20) => { for (let turn = 0; turn < count; turn++) a
 const ioError = code => Object.assign(new Error(`${code}: the disk did not answer`), { code });
 
 function vaultApp({ marker = true, indexed = marker, folder = true } = {}) {
-  const state = { marker, indexed, folder, failing: false, looks: 0 };
-  const handlers = new Map(), warnings = [];
+  const state = { root: ROOT, marker, indexed, folder, failing: false, looks: 0 };
+  const handlers = new Map(), warnings = [], markerNow = () => `${state.root}/store.json`;
   const adapter = {
-    exists: async target => !state.failing && target === MARKER && state.marker,
+    exists: async target => !state.failing && target === markerNow() && state.marker,
     list: async target => {
       state.looks++;
       if (state.failing) throw ioError("EMFILE");
-      if (target === "") return { files: [], folders: state.folder ? [ROOT] : [] };
-      return { files: state.marker ? [MARKER] : [], folders: [] };
+      if (target === "") return { files: [], folders: state.folder ? [state.root] : [] };
+      return { files: state.marker ? [markerNow()] : [], folders: [] };
     },
   };
   const app = {
     vault: {
       adapter,
-      getRoot: () => ({ children: state.indexed ? [{ name: ROOT, children: [] }] : [] }),
-      getAbstractFileByPath: target => (state.indexed && target === MARKER ? { path: MARKER, extension: "json" } : null),
+      getRoot: () => ({ children: state.indexed ? [{ name: state.root, children: [] }] : [] }),
+      getAbstractFileByPath: target => (state.indexed && target === markerNow() ? { path: target, extension: "json" } : null),
       on: (name, handler) => { handlers.set(name, [...(handlers.get(name) || []), handler]); return { name, handler }; },
       offref: ref => { handlers.set(ref.name, (handlers.get(ref.name) || []).filter(handler => handler !== ref.handler)); },
     },
@@ -40,7 +40,9 @@ function vaultApp({ marker = true, indexed = marker, folder = true } = {}) {
     const cleanups = [];
     return { app, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, registerEvent() {}, register: cleanup => cleanups.push(cleanup), unload: () => { for (const cleanup of cleanups.splice(0)) cleanup(); } };
   };
-  return { app, state, warnings, plugin, emit: (name, target) => { for (const handler of handlers.get(name) || []) handler({ path: target }); } };
+  const emit = (name, target) => { for (const handler of handlers.get(name) || []) handler({ path: target }); };
+  const emitInTurn = async (name, target, old) => { for (const handler of handlers.get(name) || []) { handler({ path: target }, old); await turns(); } };
+  return { app, state, warnings, plugin, emit, emitInTurn };
 }
 
 function startFrom(active) {
@@ -166,6 +168,22 @@ describe("the store's layout on a device", () => {
     assert.deepEqual(heard.sort(), ["orbit-board 2", "orbit-comments 2", "orbit-identity 2", "orbit-notify 2", "orbit-sync 2"]);
     for (const plugin of plugins) plugin.unload();
   });
+
+  it("reaches every plugin when the store's root changes only its letter case, also one that looks after another has followed it", async () => {
+    startFrom(2);
+    const vault = vaultApp(), heard = [], plugins = [];
+    for (const name of ["orbit-identity", "orbit-board", "orbit-sync"]) {
+      const plugin = vault.plugin(), copy = bundledCopy();
+      plugins.push(plugin);
+      await copy.followLayout(plugin, to => heard.push(`${name} ${to} ${copy.storeRootName()}`));
+    }
+    await turns();
+    assert.deepEqual(heard, []);
+    vault.state.root = "collaboration";
+    await vault.emitInTurn("rename", "collaboration", ROOT);
+    assert.deepEqual(heard.sort(), ["orbit-board 2 collaboration", "orbit-identity 2 collaboration", "orbit-sync 2 collaboration"]);
+    for (const plugin of plugins) plugin.unload();
+  });
 });
 
 describe("the store's layout on a real disk", () => {
@@ -197,6 +215,27 @@ describe("the store's layout on a real disk", () => {
     assert.equal(await layout.layoutAt(obsidianAdapter(base)), 1);
     fs.writeFileSync(path.join(root, "store.json"), "{}");
     assert.equal(await layout.layoutAt(obsidianAdapter(base)), 2);
+  }));
+
+  it("is layout 2 under either spelling of the root, although Obsidian's exists() answers false for everything", () => onDisk(async base => {
+    for (const name of [ROOT, "collaboration"]) {
+      startFrom(1);
+      fs.mkdirSync(path.join(base, name));
+      fs.writeFileSync(path.join(base, name, "store.json"), "{}");
+      assert.deepEqual([await layout.layoutAt({ ...obsidianAdapter(base), exists: async () => false }), layout.storeRootName()], [2, name]);
+      fs.rmSync(path.join(base, name), { recursive: true });
+    }
+  }));
+
+  it("follows a link to the store's folder, and a link to a file is no store", { skip: process.platform === "win32" }, () => onDisk(async (base, root) => {
+    startFrom(1);
+    fs.mkdirSync(path.join(base, "elsewhere"));
+    fs.writeFileSync(path.join(base, "elsewhere", "store.json"), "{}");
+    fs.symlinkSync(path.join(base, "elsewhere"), root);
+    assert.equal(await layout.layoutAt(obsidianAdapter(base)), 2);
+    fs.unlinkSync(root);
+    fs.symlinkSync(path.join(base, "elsewhere", "store.json"), root);
+    assert.equal(await layout.layoutAt(obsidianAdapter(base)), 1);
   }));
 
   it("is layout 2 while a store folder is there that cannot be opened, so the journal reports it instead of starting an empty old store", { skip: !mayBeUnreadable }, () => onDisk(async (base, root) => {
