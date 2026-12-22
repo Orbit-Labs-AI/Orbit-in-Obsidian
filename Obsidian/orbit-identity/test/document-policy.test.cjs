@@ -49,6 +49,22 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   }
 });
 
+test("a repeated property leaves the page's owner in charge in both the editor and the permission dialog", async t => {
+  const host = await device(t, "alice", VAULT);
+  const { taskStoreOf } = host.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(host.app).saveDocument(PLAN, { permission: "owner" });
+  assert.equal(verdict(host, "bob"), "document");
+  host.app.metadataCache.getFileCache = () => ({ sections: [{ type: "yaml" }] });
+  const damaged = TEXT.replace("Owner:", "tags: one\ntags: two\nOwner:");
+  host.vault.files.set(PLAN, damaged);
+  host.resolveModule("../../orbit-collab-core/markdown").splitFrontmatter = () => { throw new Error("Duplicate key"); };
+  assert.deepEqual([verdict(host, "alice"), verdict(host, "bob")], ["may edit", "document"]);
+  const dialog = await save(host, { permission: "participants", editors: ["bob"] });
+  assert.equal(dialog.closed, true);
+  assert.deepEqual([verdict(host, "bob"), verdict(host, "dave")], ["may edit", "document"]);
+  assert.equal(host.vault.files.get(PLAN), damaged);
+});
+
 test("a restricted page stays restricted after a Mac moves it into a folder whose name ends in a dot", async t => {
   const alice = await device(t, "alice", VAULT), moved = "Acme Inc./Plan.md";
   await save(alice, { permission: "owner" });
