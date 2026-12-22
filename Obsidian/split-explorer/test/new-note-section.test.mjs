@@ -2,7 +2,99 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin, vault } from "./load-plugin.mjs";
 
+import { createDevice, identityWith, team } from "./vault-device.mjs";
+
 const { watchFileManagerCreation } = loadPlugin(["watchFileManagerCreation"]);
+
+const human = "---\nadded: 2026-12-01\nupdated: 2026-12-01\nAuthor: bob\nOwner: bob\nAgent: []\nReviewer: []\nTypes: []\n---\nKeep my words.";
+
+test("team section changes use rules and leave the page's seven properties alone, including Undo and creation", async t => {
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }),
+    files: { ".split-explorer": "/Tools\n", "Work/a.md": human },
+  });
+  const p = d.plugin;
+  const entry = await d.on(p.moveItems(d.items("Work/a.md"), "agent"));
+  assert.equal(d.text("Work/a.md"), human);
+  assert.equal(p.api.sectionOf("Work/a.md"), "agent");
+  assert.deepEqual(entry.changes.map(c => c.kind), ["vault"]);
+  assert.match(d.text(".split-explorer"), /\/Work\/a\.md/);
+  await d.on(p.undo(entry));
+  assert.equal(d.text("Work/a.md"), human);
+  assert.equal(p.api.sectionOf("Work/a.md"), "human");
+  p.assignCreated(d.item("Other/b.md"), "agent");
+  await d.settle();
+  assert.equal(d.text("Other/b.md"), "b");
+  assert.equal(p.api.sectionOf("Other/b.md"), "agent");
+});
+
+test("a team note keeps its old workspace value under explicit rules, across drops and when moved back", async t => {
+  const file = "---\nworkspace: agent\n---\nKeep";
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }),
+    files: { ".split-explorer": "/Other\n", "Work/a.md": file },
+  });
+  const p = d.plugin;
+  assert.equal(p.api.sectionOf("Work/a.md"), "agent");
+  await d.on(p.dropItems(d.items("Work/a.md"), "Work", { section: "human" }));
+  assert.equal(d.text("Work/a.md"), file);
+  assert.equal(p.api.sectionOf("Work/a.md"), "human");
+  assert.equal(p.classifier.explain(d.item("Work/a.md")).by, "rule");
+  await d.on(p.moveItems(d.items("Work/a.md"), "agent"));
+  await d.on(p.moveToFolder(d.items("Work/a.md"), d.item("Other")));
+  assert.equal(d.text("Other/a.md"), file);
+  assert.equal(p.api.sectionOf("Other/a.md"), "agent");
+});
+
+test("members cannot bypass locked section rules with a note, but can move into a matching folder and mark a log", async t => {
+  const { d } = await team(t, { files: { ".split-explorer": "/Other\n", "Work/a.md": human } });
+  const p = d.plugin;
+  await d.on(p.moveItems(d.items("Work/a.md"), "agent"));
+  await d.on(p.dropItems(d.items("Work/a.md"), "Work", { section: "agent" }));
+  assert.equal(d.text("Work/a.md"), human);
+  assert.equal(d.text(".split-explorer"), "/Other\n");
+  assert.equal(p.createRefusal("md", d.item("Work"), "agent"), "protected");
+  assert.match(d.notices().join(" "), /maint/);
+  await d.on(p.dropItems(d.items("Work/a.md"), "Other", { section: "agent" }));
+  assert.equal(d.text("Other/a.md"), human);
+  await d.on(p.markItems(d.items("Other/a.md"), "record", true));
+  assert.match(d.text("Other/a.md"), /- Log/);
+});
+
+test("a section rule waits for the page edit check at save time, not only when the command starts", async t => {
+  for (const moves of ["vault", "device"]) {
+    const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }), settings: { moves } });
+    const key = moves === "vault" ? "vaultWrite" : "settingsWrite";
+    const wait = Promise.withResolvers();
+    d.plugin[key] = wait.promise;
+    const save = d.plugin.moveItems(d.items("Work/a.md"), "agent");
+    const api = identity.plugin.api.access;
+    const can = api.can;
+    api.can = (action, path, opts) => action === "edit" && path === "Work/a.md"
+      ? { ok: false, enforced: true, reason: "document", owners: ["ann"] }
+      : can(action, path, opts);
+    wait.resolve(true);
+    await d.on(save);
+    assert.equal(d.plugin.api.sectionOf("Work/a.md"), "human");
+    assert.match(d.notices().join(" "), /ann/);
+  }
+});
+
+test("restoring a legacy team snapshot cannot add an eighth property", async t => {
+  const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { "Work/a.md": human } });
+  const changes = [{ kind: "property", path: "Work/a.md", before: null, after: { key: "workspace", value: "agent" } }];
+  assert.equal(await d.on(d.plugin.applyPlan({ changes }, { type: "restore" })), false);
+  assert.equal(d.text("Work/a.md"), human);
+  assert.match(d.notices().join(" "), /rule|规则/);
+});
+
+test("standalone notes still use a section property and do not need a rules file", async t => {
+  const d = await createDevice({ files: { "Work/a.md": "a" } });
+  t.after(() => d.dispose());
+  await d.on(d.plugin.moveItems(d.items("Work/a.md"), "agent"));
+  assert.equal(d.properties("Work/a.md").workspace, "agent");
+  assert.equal(d.text(".split-explorer"), null);
+});
 
 function setup() {
   const claims = [];

@@ -69,15 +69,16 @@ function createDayIndex({ restored = null, now = () => Date.now() } = {}) {
   });
   const extend = (git, target, first) => {
     const startHead = head, startFrom = from;
-    const walkTo = head === target && from ? addDays(from, -1) : dayKey(now());
+    const firstWalk = head !== target || !from, walkTo = firstWalk ? dayKey(now()) : addDays(from, -1);
     return once(`e\0${startHead}\0${startFrom}\0${target}\0${first}\0${walkTo}`, async () => {
       if (walkTo < first) return;
       const entries = await git.dayIndex(dayWindow(first, walkTo, target));
       const oldest = entries.length ? dayKey(entries.reduce((m, i) => Math.min(m, i.at), Infinity)) : walkTo;
       const startsInside = oldest > first && !(await git.commitBefore(target, dayStart(first)).catch(() => "unknown"));
       if (head !== startHead || from !== startFrom) return;
-      if (!startHead || head !== target) days = new Map();
-      setKeys(dayRange(first, walkTo), dayKeys(entries));
+      const keys = dayKeys(entries);
+      if (firstWalk) days = new Map([...keys].filter(([day]) => day >= first));
+      else setKeys(dayRange(first, walkTo), keys);
       head = target;
       if (startsInside) { history = oldest; from = FROM_START; } else from = first;
       revision++;
@@ -95,19 +96,29 @@ function createDayIndex({ restored = null, now = () => Date.now() } = {}) {
     if (!covers(target, first)) { reset(); await extend(git, target, first); checkAbort(signal); }
   }
   async function shasFor(git, target, wanted, { signal = null } = {}) {
+    const list = [...new Set(wanted)].sort();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      checkAbort(signal);
+      if (list.length && !entry(list[0])) await cover(git, head || target, list[0], { signal });
+      const missing = list.filter(day => entry(day)?.shas === null);
+      if (!missing.length) break;
+      const low = missing[0], high = missing.at(-1), startRev = revision, base = head;
+      await once(`f\0${base}\0${low}\0${high}\0${startRev}`, async () => {
+        const entries = await git.dayIndex(dayWindow(low, high, base));
+        if (head !== base || revision !== startRev) return;
+        setKeys(missing, dayKeys(entries));
+        revision++;
+        source.fills++;
+      });
+    }
     checkAbort(signal);
-    if (head !== target) return;
-    const missing = [...new Set(wanted)].filter(day => entry(day)?.shas === null).sort();
-    if (!missing.length) return;
-    const low = missing[0], high = missing.at(-1), startRev = revision;
-    await once(`f\0${target}\0${low}\0${high}\0${startRev}`, async () => {
-      const entries = await git.dayIndex(dayWindow(low, high, target));
-      if (head !== target || revision !== startRev) return;
-      setKeys(missing, dayKeys(entries));
-      revision++;
-      source.fills++;
-    });
-    checkAbort(signal);
+    const entries = new Map();
+    for (const day of list) {
+      const item = entry(day);
+      if (!Array.isArray(item?.shas)) return null;
+      entries.set(day, item);
+    }
+    return { head, history, entries };
   }
   const snapshot = () => {
     if (!head || !from) return null;

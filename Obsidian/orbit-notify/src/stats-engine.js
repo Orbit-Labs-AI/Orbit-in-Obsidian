@@ -308,15 +308,18 @@ class StatsEngine {
         onChunk: (done, total, chunk) => report({ phase: "backfill", done, total, day: chunk.at(-1) }),
       });
       if (outcome.computed) await this.cache.save();
+      if (this.cache.current !== gen || wanted.some(day => !this.fresh(gen, day))) throw new Error(READ_FAILED);
       outcome.ok = true;
-      return { days: wanted.filter(d => gen.days.has(d)).length, computed: outcome.computed };
+      return { days: wanted.length, computed: outcome.computed };
     }, { phasePrefix: "backfill-", wrapError: true });
   }
   async days(list, { ready, generation: gen, priority = "foreground", force = false, signal = null, onChunk = null }) {
     if (!list.length) return 0;
-    const { git, head } = ready, index = gen.index;
-    await raceAbort(index.shasFor(git, head, list, { signal }), signal);
-    const real = list.filter(d => d >= (index.history || "")).sort(), addedByDay = new Map();
+    const { git } = ready;
+    const batch = await raceAbort(gen.index.shasFor(git, ready.head, list, { signal }), signal);
+    if (!batch) throw new Error(READ_FAILED);
+    const { head, history } = batch;
+    const real = list.filter(d => d >= (history || "")).sort(), addedByDay = new Map();
     let moved = null;
     if (real.length) {
       const oldest = dayStart(real[0]), newestEnd = dayStart(addDays(real.at(-1), 1));
@@ -332,7 +335,7 @@ class StatsEngine {
     try {
       for (let at = 0; at < chunks.length; at++) {
         for (;;) {
-          try { computed += await this.lock.run(s => this.chunk(chunks[at], { ready, generation: gen, force, moved, addedByDay, ends: this.frontMatters, signal: s }), { priority, signal }); break; }
+          try { computed += await this.lock.run(s => this.chunk(chunks[at], { git, batch, generation: gen, force, moved, addedByDay, ends: this.frontMatters, signal: s }), { priority, signal }); break; }
           catch (err) { if (isPreempted(err) && !this.stopped(signal)) continue; throw err; }
         }
         done += chunks[at].length;
@@ -341,11 +344,10 @@ class StatsEngine {
     } finally { release(); }
     return computed;
   }
-  async chunk(days, { ready, generation: gen, force = false, moved = null, addedByDay = new Map(), ends = new Map(), signal = null }) {
-    const { git, head } = ready, index = gen.index, entries = new Map();
-    for (const day of days) if (force || !this.fresh(gen, day)) { const e = index.entry(day); if (e && Array.isArray(e.shas)) entries.set(day, e); }
-    if (!entries.size) return 0;
-    const wanted = [...entries.keys()], inHistory = wanted.filter(d => d >= (index.history || ""));
+  async chunk(days, { git, batch, generation: gen, force = false, moved = null, addedByDay = new Map(), ends = new Map(), signal = null }) {
+    const { head, entries, history } = batch, wanted = days.filter(day => force || !this.fresh(gen, day));
+    if (!wanted.length) return 0;
+    const inHistory = wanted.filter(d => d >= (history || ""));
     let slice = this.now();
     const pace = async () => { this.checkAborted(signal); if (this.now() - slice >= SLICE_MS) { await this.yieldTo(); slice = this.now(); this.checkAborted(signal); } };
     const frontMatter = async blobs => {
@@ -367,10 +369,16 @@ class StatsEngine {
     await builder.settle();
     builder.addFiles(inHistory.flatMap(d => addedByDay.get(d) || []));
     this.checkAborted(signal);
-    for (const day of wanted) { const e = entries.get(day); gen.days.set(day, { ...builder.record(day), key: e.key, commits: e.commits }); }
+    let computed = 0;
+    for (const day of wanted) {
+      const e = entries.get(day);
+      if (gen.index.entry(day)?.key !== e.key) continue;
+      gen.days.set(day, { ...builder.record(day), key: e.key, commits: e.commits });
+      computed++;
+    }
     this.counters.chunks++;
     this.cache.changed(gen);
-    return wanted.length;
+    return computed;
   }
   async assemble({ ready, generation: gen, context, days, today, notes, signal, partial = false, report = null }) {
     const { api, identity, head } = ready, now = this.now(), marks = this.marks(api), own = [...notes];

@@ -37,6 +37,8 @@ After a restart the Board shows the last task list at once, with placeholder row
 - **Reminders & personal task rollover**: Due-soon and overdue work surfaces in your inbox until completed, while new tasks live as managed blocks in each member's shared task note (automatically rolling closed subtrees untouched for 30 days into sibling quarterly archive pages once the live file exceeds 256 KiB or holds closed items older than 90 days).
 - **Personal board projection**: Each member's personal overview projects their assigned tasks, upcoming deadlines, and linked notes automatically without manual duplication.
 - **Links that every tool can follow**: Links in a member's task note and personal board are relative to that note (`../`, or `./` beside it) and sit in angle brackets when a path holds spaces, so Obsidian and other Markdown tools resolve each one to exactly one note.
+- **Ticking in the task note itself**: Tick or clear a task in a member's task note, and its status, its section and Board follow. The device on which you ticked it does this once, in your name; devices that receive the note through sync no longer rewrite it. You can go on typing: the task is finished once the note is saved. Words you add to a task's line stay there.
+- **Changing one task list at the same time**: When two people change the same member's task note at once, Orbit Sync merges it task by task and field by field. A conflict card appears only when both set the same field of one task differently; it names the task and the field, and choosing a version changes the whole task.
 
 ### Related to Me and the Message Board
 
@@ -98,9 +100,15 @@ A click never ends the selection: it ends only with Escape, the ×, a new select
 
 While the sidebar is open, the margin beside the note steps aside, and the page's **Comments** button brings the sidebar to this note; the margin comes back as soon as the right sidebar shows something else, such as Orbit Notify. A thread whose note no longer exists still opens, with the passage it was written on and a line that says the note is gone. A comment follows its passage through the note's history: when the passage is rewritten, the comment stays with what replaced it, its card says **Changed since the comment** (and no longer **Passage moved**), and **Show changes** shows the passage then and now with a link to the Edit history since then. When you comment on just a few words, Orbit looks for those words first. If a rewrite removes them but leaves a clear replacement for the enclosing paragraph, list item, heading or table, the comment expands to that block and says so. If two passages fit equally well, Orbit keeps the last text it could identify and tells you the location is uncertain. You can use **Change range** to select the right one. Removing the passage, breaking its structure or deleting the note also stops tracking. The card shows **Following ended**, the version and the reason. A section needs its own heading back; the title of the note does not take its place. Tracking resumes when Orbit can identify the passage again. If history is unavailable, Orbit checks the text and context instead.
 
+**Change range** also works on resolved discussions. If you choose another passage, the discussion stays there when someone reopens it. After a rename, the discussion waits for Orbit to identify the new location rather than attaching to a new note with the old name.
+
 **Copy a comment.** Select text in a comment and press Cmd+C on macOS or Ctrl+C on Windows or Linux to copy a passage. To copy a whole comment or reply, choose **Copy comment** on the margin card, in the thread, or in the notification. It copies the original Markdown, including links, line breaks and text beyond the preview.
 
 **See the version a comment was written on.** **Edit history** opens the note's changes in a tab beside the note: one node per change with its author and time, the diff of the selected changes, and a button that highlights the change in the note. Every comment and reply remembers the version and the passage it was written on, so the history marks that version and lists the comments written on it, also for text that was not committed yet.
+
+**Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. **Last 7 days** uses the date of the edit.
+
+If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion.
 
 **Agents.** Agents read and write comments through the agent bridge with their operator's rights. Their comments carry three tags: @Harness/Model, @Agent and @operator.
 

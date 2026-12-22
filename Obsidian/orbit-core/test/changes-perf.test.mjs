@@ -140,6 +140,28 @@ describe("collab changes shared utilities (V3-33b, V2-COMP-04, S6-03, PERF-06)",
     }
   });
 
+  it("a merged offline edit counts once against the history the member saw, not its author date", async t => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-changes-look-"));
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Bob", "-c", "user.email=1+bob@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+    const { app } = storageApp(), reader = new GitHistory({ root: tmp }), file = "Plan.md";
+    t.after(async () => { reader.dispose(); changes.flushSeen(app); await rm(tmp, { recursive: true, force: true }); });
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(tmp, file), "base\n"); git("add", file); git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "offline");
+    await writeFile(path.join(tmp, file), "base\nnew\n"); git("commit", "-qam", "offline");
+    const offline = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    const at = Date.now() + 60000;
+    changes.markSeen(app, "alice", file, at, git("rev-parse", "HEAD")); changes.flushSeen(app);
+    git("merge", "-q", "--no-ff", "-m", "sync", "offline");
+    const read = () => changes.readHistory(app, file, { git: reader, look: changes.lastLook(app, "alice", file) });
+    const first = await read(), fresh = first.changes.filter(c => changes.afterLook(c, at));
+    assert.deepEqual(fresh.map(c => [c.head, c.editor]), [[offline, "bob"]]);
+    assert.equal(changes.lastLook(app, "bob", file).head, undefined);
+    changes.markSeen(app, "alice", file, at + 1, first.head);
+    assert.ok((await read()).changes.every(c => !changes.afterLook(c, at)));
+  });
+
   it("a pooled Git reader stays open while a read waits for a startup slot, however long the wait", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-changes-pool-"));
