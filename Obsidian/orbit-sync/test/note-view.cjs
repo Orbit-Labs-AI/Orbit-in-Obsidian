@@ -78,6 +78,8 @@ class NoteView {
     this.timer ||= (this.host.clock || globalThis).setTimeout(() => { this.timer = null; this.onInternalDataChange(); }, INTERNAL_CHANGE_MS);
   }
   type(text, at = this.source.length) { this.dispatch({ changes: { from: at, insert: text }, userEvent: "input.type" }); }
+  typeOn(text) { const at = this.cursor; this.type(text, at); this.cursor = at + text.length; }
+  loadFrontmatter(text) { this.properties = frontOf(text); }
   onInternalDataChange() {
     const now = this.getViewData();
     if (this.data === now) return;
@@ -126,9 +128,10 @@ class NoteView {
   }
   async open(file) {
     if (file === this.file) return;
-    if (this.file) await this.save(true);
+    if (this.file) { this.properties = ""; await this.save(true); }
     this.file = file;
-    if (file) await this.loadFileInternal(file, true).catch(() => { this.file = null; });
+    this.unread = false;
+    if (file) await this.loadFileInternal(file, true).catch(() => { this.file = null; this.unread = true; });
   }
   onModify(file) { return this.saving || file !== this.file ? null : this.loadFileInternal(file, false); }
   async onDelete(file) { if (file === this.file) await this.open(null); }

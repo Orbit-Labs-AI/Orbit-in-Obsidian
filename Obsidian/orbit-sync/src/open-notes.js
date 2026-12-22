@@ -13,7 +13,7 @@ class OpenNotes {
   constructor(plugin) {
     Object.assign(this, {
       plugin, talk: new PaneTalk(), embeds: new Set(), saving: new Set(), opening: new Map(), guarded: new Map(), styles: new WeakMap(),
-      turns: new Map(), onRecord: new Map(), writing: new Set(), stuck: new Map(), leaving: new Map(), left: new Map(), gone: [],
+      turns: new Map(), onRecord: new Map(), writing: new Set(), stuck: new Map(), leaving: new Map(), left: new Map(), following: new Map(), gone: [],
     });
   }
   get app() { return this.plugin.app; }
@@ -24,7 +24,7 @@ class OpenNotes {
   othersOf(view) { return [...this.hearing(view.file), ...this.closing(view.file)].filter(other => other !== view); }
   statesOf(file) {
     const left = this.left.get(file) || [], live = [...this.hearing(file).map(view => this.talk.stateOf(view)), ...this.closing(file).map(view => ({ ...this.talk.stateOf(view), short: true }))];
-    return [...live.filter(({ view }) => !left.some(state => state.view === view)), ...left];
+    return [...live, ...left.filter(({ view }) => !live.some(state => state.view === view))];
   }
   composing() { return [...new Set(this.open().filter(isComposing).map(view => view.file.path))]; }
   files() { return new Set([...[...this.open(), ...this.saving, ...this.embeds].map(view => view.file), ...this.opening.values()].filter(Boolean)); }
@@ -32,7 +32,7 @@ class OpenNotes {
   isHalfWritten(path) { return [...this.writing, ...this.stuck.keys()].some(file => file.path === path); }
 
   guard(View) {
-    this.wrap(View?.prototype, ["loadFileInternal", "writeData", "setData"], ["onInternalDataChange"]);
+    this.wrap(View?.prototype, ["loadFileInternal", "writeData", "setData"], ["onInternalDataChange", "onDelete"]);
     const { vault, workspace, embedRegistry } = this.app, creators = embedRegistry?.embedByExtension, native = creators?.md, notes = this;
     const create = function (...args) { const embed = native.apply(this, args); notes.welcome(embed); return embed; };
     if (typeof native === "function") creators.md = create;
@@ -116,6 +116,11 @@ class OpenNotes {
 
   async loadFileInternal(view, native, [file, clear]) {
     if (!clear) { if (view.file === file && !this.stuck.has(file)) await quietly(this.meet(file)); return; }
+    if (this.following.get(view) === file && showing(view, file)) {
+      view.loadFrontmatter?.(view.getViewData());
+      await quietly(this.meet(file));
+      return;
+    }
     view.lastSavedData = null;
     this.opening.set(view, file);
     try {
@@ -238,30 +243,44 @@ class OpenNotes {
     return this.gone.splice(0);
   }
 
+  async onDelete(view, native, [file]) {
+    if (view.file === file && this.leaving.get(file)) {
+      try { await this.meet(file); } catch { return; }
+      if (this.following.has(view)) return;
+    }
+    await native.call(view, file);
+  }
+
   async rescue(file) {
-    const to = this.leaving.get(file), states = () => this.statesOf(file);
-    if (!states().some(isTyped) || (file.deleted && to === undefined)) return { answer: "clean" };
-    const target = to ? await this.fileAt(to) : null;
-    if (!target) return this.bringBack(file);
+    const to = this.leaving.get(file), states = () => this.statesOf(file), target = to ? await this.fileAt(to) : null;
+    if (!target) return states().some(isTyped) && !(file.deleted && to === undefined) ? this.bringBack(file) : { answer: "clean" };
+    const isMoved = states().some(isTyped);
     for (let used = []; states().some(isTyped); used = []) {
       await this.meet(target, () => (used = states()));
       if (!used.length) return this.bringBack(file);
       used.forEach(state => this.released(file, state));
     }
-    this.gone.push({ path: file.path, to });
-    for (const { leaf } of panesOf(this.app, file)) this.follow(leaf, file, target);
-    return { answer: "saved" };
+    if (isMoved) this.gone.push({ path: file.path, to });
+    for (const view of panesOf(this.app, file)) void this.follow(view, file, target);
+    return { answer: isMoved ? "saved" : "clean" };
   }
 
   released(file, { view, text }) {
     if (isCard(view)) view.lastSavedData = text;
     else if (showing(view, file)) { takenIn(view, text); view.data = text; }
     if (view.file === file) this.talk.settle(view, text);
-    for (const state of this.left.get(file) || []) if (state.view === view) Object.assign(state, { base: text, told: text, heard: text, from: [] });
+    for (const state of this.left.get(file) || []) if (state.view === view) Object.assign(state, { text, base: text, told: text, heard: text, from: [] });
   }
 
-  follow(leaf, file, target) {
-    void Promise.resolve().then(() => (leaf?.view?.file === file ? leaf.openFile(target, { active: false }) : null)).catch(error => this.plugin.log?.warn?.("sync.tab-left-behind", { path: target.path, error: String(error?.name || "Error") }));
+  async follow(view, file, target) {
+    if (this.following.has(view)) return;
+    this.following.set(view, target);
+    try {
+      await null;
+      while (showing(view, file) && (view.saving || isUnsaved(view))) await (view.saving ? quietly(view.savePromise) : this.meet(file));
+      if (showing(view, file)) await view.leaf.openFile(target, { active: false });
+    } catch (error) { this.plugin.log?.warn?.("sync.tab-left-behind", { path: target.path, error: String(error?.name || "Error") }); }
+    finally { this.following.delete(view); }
   }
 
   async fileAt(path) {
