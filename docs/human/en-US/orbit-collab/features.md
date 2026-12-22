@@ -84,7 +84,7 @@ To deliver full suite maturity for solo users without sacrificing offline privac
 ### Folder Owners, Edit Permissions & Guardrails
 
 - **Folder responsibility matrix**: Maintainers assign folder owners, editable scopes (all members, owners only, or chosen members), and duties via `Orbit Identity: Owners and permissions of this note` (`<Tools>/obsidian/access.json`). Teams can embed a live ` ```orbit-access ` block on their responsibility page.
-- **Per-note priority and restrictions**: Via `Orbit Identity: Set document priority and permission`, file/editor context menus, or the status-bar dot badge, editors set priority and note owners can tighten per-note edit access.
+- **Per-note priority and restrictions**: Via `Orbit Identity: Set document priority and permission`, file/editor context menus, or the status-bar dot badge, editors set priority and note owners can tighten per-note edit access. The setting is shared, not written into the note: it holds on every member's device, on Board and for agents, and stays with the note through a restart, a rename and a hand-over; a new note under the old name starts without it. If someone changed it while the dialog was open, saving asks to review the new values first. While Orbit is still reading these settings, a note that others might not be allowed to edit stays read-only for them.
 - **Advisory vs. enforced modes**: In default advisory mode, restricted notes display an inline banner ("Owned by … · You do not have edit permission") with an **Ask to edit** button that creates a Board task for the first owner. When a maintainer enables **Enforce the rules**, restricted notes open read-only, Orbit Split View blocks edits/moves/deletes inside them, Orbit Sync holds unauthorized changes locally, and Orbit Projects blocks publishing them.
 - **Folder edit history**: The **Edit history** tab inside **Owners and permissions** groups Git commits under a folder into per-member editing sessions with line counts and direct diff views.
 
@@ -143,7 +143,7 @@ When two members edit the same file concurrently, Orbit Sync applies format-awar
 - **Automatic `私有/` isolation**: Orbit Sync maintains managed `.gitignore` rules so `私有/` (and matching private folder names) plus plugin caches never enter Git history or reach teammates, and sorts marked private files out of shared paths.
 - **Mass-deletion guardrail**: Automatically pauses commits when a single sync cycle detects deletions above the safety threshold, prompting confirmation or restoration before anything pushes. If the collaboration folder or a part of it vanishes from one device, the team's comments, decisions and tasks stay, and one click restores the files.
 - **Case and Unicode path collision halt**: On case-insensitive macOS/Windows filesystems, if a pull discovers two paths differing only in letter case or Unicode normalization, Orbit Sync halts the pull immediately and names the colliding paths until a maintainer removes one (`OC-33 A`), preventing silent overwrites.
-- **Local hold for unauthorized edits**: Under enforced edit rules, a member's local changes inside a restricted folder are held safely under `.git/orbit-sync/` rather than discarded, letting the member discard or request permission without losing work.
+- **Local hold for unauthorized edits**: Under enforced edit rules, a member's local changes inside a restricted folder, or in a note that its owner restricted, are held safely under `.git/orbit-sync/` rather than discarded, letting the member discard or request permission without losing work.
 
 ---
 
