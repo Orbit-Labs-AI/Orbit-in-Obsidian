@@ -170,6 +170,33 @@ test("work that stopped half way keeps sync waiting until it is done again or th
   bob.stop();
 });
 
+test("while something holds sync, restoring, discarding and merging files is refused and Git maintenance is put off", async t => {
+  const { bob, clock, engine } = await device(t), hold = await clock.until(engine.hold("archiving"));
+  bob.remove(NOTE);
+  Object.assign(engine, { heldDeletions: new Set([NOTE]), stopped: false });
+  for (const act of [() => engine.restoreDeletions(), () => engine.discardHeld(NOTE), () => engine.mergeDeferred(NOTE)]) await clock.until(assert.rejects(act(), /Orbit is changing files right now/));
+  assert.equal(await clock.until(engine.maintain({ force: true })), false);
+  assert.equal(bob.text(NOTE), null);
+  engine.stop();
+  await clock.until(hold.release());
+  await clock.until(engine.restoreDeletions());
+  assert.equal(bob.text(NOTE), "one\ntwo\n");
+});
+
+test("an Orbit Sync that was reloaded during a hold waits for its end and then goes on by itself within seconds", async t => {
+  const { bob, clock, engine, remote } = await device(t), hold = await clock.until(engine.hold("archiving"));
+  bob.write("notes/b.md", "mine\n");
+  engine.stop();
+  const reloaded = new engine.constructor({ git: engine.git, fs: engine.fs, root: engine.root, clock: engine.clock, settings: ENGINE_SETTINGS });
+  t.after(() => reloaded.stop());
+  void reloaded.start();
+  await clock.advance(5 * MINUTE);
+  assert.deepEqual([reloaded.status().state, remote("notes/b.md")], ["paused", null]);
+  await clock.until(hold.release());
+  await clock.advance(3000);
+  assert.deepEqual([reloaded.status().state, remote("notes/b.md")], ["synced", "mine\n"]);
+});
+
 test("while the pause file cannot be read, sync waits instead of taking it for missing", async t => {
   const { bob, clock, engine, remote } = await device(t);
   await clock.until(engine.pause(0, "bob"));

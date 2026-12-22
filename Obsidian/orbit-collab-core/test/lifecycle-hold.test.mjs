@@ -5,8 +5,9 @@ import { createAdapter } from "../../orbit-testkit/adapter.mjs";
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
-const NOTE = "notes/a.md", MINUTE = 60_000, ID = "11111111-1111-4111-8111-111111111111";
+const NOTE = "notes/a.md", MINUTE = 60_000;
 const isRecord = path => path.startsWith("Collaboration/log/lifecycle/") && path.endsWith(".json");
 const files = { "README.md": "init\n", [NOTE]: "one\n", "notes/b.md": "other\n" };
 
@@ -20,13 +21,13 @@ function lifecycleOf(device, { deletes = path => device.disk.outside.remove(path
   const fileAt = path => (device.disk.exists(path) ? { path, name: path.split("/").at(-1), extension: path.split(".").at(-1) } : null);
   const { engine } = device;
   const sync = { hold: (...args) => engine.hold(...args), releaseHold: id => engine.releaseHold(id), status: () => engine.status() };
-  const app = {
+  const app = printsAs({
     vault: { adapter, configDir: ".obsidian", getAbstractFileByPath: fileAt, getFiles: () => device.paths().map(fileAt), cachedRead: file => adapter.read(file.path), on: listener, offref() {} },
     metadataCache: { resolvedLinks: {}, getFileCache: () => ({ frontmatter: {} }) },
     workspace: { on: listener, offref() {}, trigger() {} },
     fileManager: { trashFile: async file => { await deletes(file.path); engine.touch(file.path); } },
     plugins: { plugins: { "orbit-sync": { api: sync } } },
-  };
+  }, describeApp);
   const service = new LifecycleService({
     app, api: {}, getActor: () => "bob", isAdmin: () => false, deviceId: () => "bob-device", setIssue() {},
     workspaceService: { assertWrite() {}, ensureFolder: folder => adapter.mkdir(folder) }, access: { can: () => ({ ok: true }) },
@@ -106,17 +107,38 @@ test("a deletion that is cut off after any write is finished or was never begun 
 });
 
 test("an interrupted deletion that finds sync busy is tried again a minute later", async t => {
-  const { lab, clock, bob, service, records } = await vault(t);
-  const { createOperation } = loader.createSandbox({}, { globals: bob.time.globals() }).source("orbit-collab-core/lifecycle-service.js");
-  await clock.until(service.writeOp(createOperation({ id: ID, action: "delete", actor: "bob", device: "bob-device", at: new Date(clock.now()).toISOString(), documents: [{ path: NOTE }] })));
+  const { lab, clock, bob, service, records, remove } = await vault(t, { deletes: () => new Promise(() => {}) });
+  void remove();
+  while (!records().length) await clock.advance(10);
+  service.dispose();
+  bob.restart();
+  await clock.until(bob.engine.releaseHold(JSON.parse(bob.text(records()[0])).id));
   lab.push("carol", { "notes/b.md": "changed\n" });
-  const merge = bob.faults.hold("git merge"), cycle = bob.sync();
+  const merge = bob.faults.hold("git merge"), cycle = bob.sync(), again = lifecycleOf(bob);
+  t.after(() => again.dispose());
   await clock.until(merge.reached);
-  await clock.until(service.start());
+  await clock.until(again.start());
   assert.equal(bob.text(NOTE), "one\n");
   merge.release();
   await cycle;
   await clock.advance(1.5 * MINUTE);
   assert.equal(bob.text(NOTE), null);
   assert.equal(JSON.parse(bob.text(records()[0])).state, "applied");
+});
+
+test("a hold that a crash left without an operation to resume, as a restore leaves it, ends as soon as Orbit has started", async t => {
+  const { lab, clock, bob } = await vault(t);
+  await clock.until(bob.engine.hold("archiving, deleting or restoring documents", { operationId: "11111111-1111-4111-8111-111111111111" }));
+  bob.write("notes/c.md", "mine\n");
+  bob.restart();
+  bob.start();
+  await clock.advance(1000);
+  assert.equal(bob.status().state, "paused");
+  const again = lifecycleOf(bob);
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  await clock.advance(1000);
+  assert.equal(bob.status().state, "synced");
+  assert.equal(lab.remoteText("notes/c.md"), "mine\n");
+  bob.stop();
 });

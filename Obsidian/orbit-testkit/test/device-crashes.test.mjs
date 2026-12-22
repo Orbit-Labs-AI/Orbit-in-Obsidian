@@ -20,7 +20,7 @@ describe("a device that ends in the middle of a sync", () => {
     start,
     run: ({ bob }) => bob.engine.cycle("manual"),
     check: async ({ team, bob }) => {
-      await bob.clearStaleLock();
+      if (!await bob.clearStaleLock()) assert.equal((await bob.sync()).state, "synced", "the sync waits for the program that has ended");
       await team.converged();
       team.nothingLost();
       team.noLocks();
