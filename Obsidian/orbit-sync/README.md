@@ -27,6 +27,6 @@ node Obsidian/orbit-collab-core/build.mjs
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
 
-**Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
+**Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. A notice that lets you reopen or copy an unsent comment holds back Orbit Comments, not unrelated plugins. Orbit Sync reloads last. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 
 Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).

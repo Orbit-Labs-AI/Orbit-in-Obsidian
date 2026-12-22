@@ -1500,7 +1500,7 @@ class ConfigSync {
     if (Date.now() - this.lastInput < IDLE_MS) return false;
     const docs = this.inputDocuments();
     for (const doc of docs) {
-      if (doc.querySelector?.(".modal-container, .menu, .suggestion-container, .orbit-ui-overlay, .orbit-ui-toast")) return false;
+      if (doc.querySelector?.(".modal-container, .menu, .suggestion-container, .orbit-ui-overlay, .orbit-ui-toast:not([data-lasting])")) return false;
       const act = doc.activeElement;
       if (!act || act === doc.body) continue;
       if (act.matches?.("input, textarea, select")) return false;

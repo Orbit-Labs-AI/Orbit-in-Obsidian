@@ -1015,7 +1015,7 @@ class CommentsCorePlugin extends Plugin {
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
     for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
     for (const d of this.drafts?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending")) return true;
-    return this.draftKeeper?.flush() === false;
+    return this.draftKeeper?.flush() === false || require("../ui/floating").hasLastingToast(this);
   }
 
   onunload() {
