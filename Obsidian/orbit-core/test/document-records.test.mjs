@@ -7,7 +7,7 @@ import { createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } fr
 
 const require = createRequire(import.meta.url);
 const { readDocument, taskStoreOf } = require("../collab/document-store.js");
-const { createDocumentRecords, documentIdFor, foldDocuments } = require("../collab/document-records.js");
+const { createDocumentRecords, documentIdFor, foldDocuments, signsIn } = require("../collab/document-records.js");
 const { canEdit } = require("../collab/permissions.js");
 
 const PLAN = "Notes/Plan.md", MOVED = "Notes/Plan 2027.md", DRAFT = "Notes/Draft.md", BOBS = "Notes/Bob.md";
@@ -200,8 +200,8 @@ describe("a page that changes hands", () => {
   });
 
   const people = ["alice", "bob", "carol", "dave", "erin"], may = (answer, owner) => [...people, "frank"].filter(login => canEdit({ ...answer, owner }, login, { admin: false }));
-  const randomPage = random => {
-    const owners = ["alice"], named = new Set(), records = createDocumentRecords({ exists: path => path === PLAN, isAdmin: login => login === "carol" });
+  const randomPage = (random, franksRole = false) => {
+    const owners = ["alice"], named = new Set(), records = createDocumentRecords({ exists: path => path === PLAN, wroteAsAdmin: ({ actor }) => (actor === "frank" ? franksRole : actor === "carol") });
     let now = Date.parse(at(0));
     const page = {
       records, owners, named, owner: () => owners.at(-1), answer: () => records.read(PLAN, owners.at(-1)), later: () => new Date(now += 60000).toISOString(),
@@ -231,9 +231,9 @@ describe("a page that changes hands", () => {
     }
   });
 
-  it("no one gains a right on a page by what a stranger writes about it, or by what anybody says of its permission and its owners who never had it or has handed it on", () => {
+  for (const [who, role] of [["a stranger", false], ["somebody who may have been a maintainer", null]]) it(`no one gains a right on a page by what ${who} writes about it, or by what anybody says of its permission and its owners who never had it or has handed it on`, () => {
     for (let seed = 1; seed <= 600; seed++) {
-      const random = createRandom(seed), page = randomPage(random), { records, owners, named, answer } = page;
+      const random = createRandom(seed), page = randomPage(random, role), { records, owners, named, answer } = page;
       for (let step = random.int(2, 9); step > 0; step--) {
         const owner = page.owner(), by = random.pick([owner, owner, "carol"]), next = random.pick(people);
         if (next === owner || random.bool()) page.add(by, "update", { patch: page.choice() });
@@ -248,6 +248,58 @@ describe("a page that changes hands", () => {
         return said;
       });
       assert.deepEqual(may(answer(), owner).filter(login => !could.includes(login)), [], `seed ${seed}, ${owner}'s page after ${owners.join(" -> ")}\n${lies.join("")}`);
+    }
+  });
+});
+
+describe("a line counts by the role that its author had when they wrote it", () => {
+  const BY_CAROL = { op: "owner", from: "alice", to: "bob" }, owners = (login, minute, permission) => line(login, minute, { permission });
+  const readLater = (byLogin, { wrote, admins = ["dave"] }) => {
+    const roles = new Map(Object.entries(wrote).flatMap(([role, text]) => signsIn(text).map(sign => [sign, JSON.parse(role)])));
+    return (path, page) => readAs(files(byLogin), { isAdmin: null, wroteAsAdmin: ({ actor, sign }) => (roles.has(sign) ? roles.get(sign) : admins.includes(actor)) }).read(path, page);
+  };
+
+  it("what a maintainer restricted, opened, or handed over for its owner stays as it was when they hand the role on", () => {
+    const cases = {
+      "restricted": [{ carol: owners("carol", 1, "owner") }, "alice", ["owner"]],
+      "opened": [{ alice: restricted, carol: owners("carol", 1, "team") }, "alice", ["team"]],
+      "let somebody in": [{ alice: line("alice", 0, { permission: "participants", editors: ["erin"] }), carol: line("carol", 1, { editors: ["erin", "bob"] }) }, "alice", ["participants", "erin", "bob"]],
+      "handed over": [{ alice: restricted, carol: line("carol", 1, {}, BY_CAROL) }, "bob", ["owner"]],
+      "handed over after opening it": [{ alice: restricted, carol: owners("carol", 1, "team") + line("carol", 2, {}, BY_CAROL) }, "bob", ["team"]],
+    };
+    for (const [name, [byLogin, owner, rights]] of Object.entries(cases)) {
+      const { permission, editors } = readLater(byLogin, { wrote: { true: byLogin.carol } })(PLAN, owner);
+      assert.deepEqual([permission, ...editors], rights, name);
+    }
+  });
+
+  it("what they write after that, or what nobody can date, narrows a page and never opens it, however old it claims to be", () => {
+    const answer = (alices, carols, wrote) => readLater({ alice: alices, carol: carols }, { wrote: { [wrote]: carols } })(PLAN, "alice").permission;
+    const open = owners("alice", 0, "team"), closing = owners("carol", 1, "owner"), opening = owners("carol", 1, "team");
+    assert.deepEqual([answer(open, closing, "null"), answer(open, closing, "false")], ["owner", "team"], "a restriction");
+    assert.deepEqual([answer(restricted, opening, "null"), answer(restricted, opening, "false")], ["owner", "owner"], "an opening");
+    assert.equal(answer(open + owners("alice", 2, "team"), closing, "null"), "team", "the owner chose again");
+    const handedOver = line("carol", 1, {}, BY_CAROL), byBob = wrote => readLater({ alice: restricted, carol: handedOver }, { wrote: { [wrote]: handedOver } })(PLAN, "bob").permission;
+    assert.deepEqual([byBob("null"), byBob("false")], ["owner", "team"], "a hand-over");
+    const page = { owner: "alice", permission: "owner" }, moved = line("carol", 2, {}, { op: "move", from: "Notes/Old.md", doc: IDS[0] });
+    const carried = owners("carol", 1, "team").replace(PLAN, "Notes/Old.md").replace(RECORD, IDS[0]);
+    assert.equal(readLater({ carol: carried + moved }, { wrote: { null: carried + moved } })(PLAN, page).permission, "owner", "the page's own properties restrict it");
+  });
+
+  it("becoming a maintainer brings nothing into force that somebody had written as a member", () => {
+    const early = { "a restriction": [owners("alice", 0, "team"), owners("dave", 1, "owner"), "team"], "an opening": [restricted, owners("dave", 1, "team"), "owner"] };
+    for (const [name, [alices, daves, permission]] of Object.entries(early)) {
+      assert.equal(readLater({ alice: alices, dave: daves }, { wrote: { false: daves } })(PLAN, "alice").permission, permission, name);
+      assert.equal(readLater({ alice: alices, dave: daves + owners("dave", 2, "participants") }, { wrote: { false: daves } })(PLAN, "alice").permission, "participants", `${name}, and one as a maintainer`);
+    }
+  });
+
+  it("the deletion of a page by a former maintainer needs no second line, one by somebody whose role is unknown does", () => {
+    for (const [role, count] of [[true, 0], [null, 1], [false, 1]]) {
+      const records = createDocumentRecords({ wroteAsAdmin: ({ actor }) => (actor === "carol" ? role : false) });
+      records.setText(fileOf("alice", at(0)), restricted);
+      records.setText(fileOf("carol", at(0)), line("carol", 1, {}, { op: "delete" }));
+      assert.equal(records.linesFor("delete", PLAN, { page: { owner: "alice" }, doc: RECORD }, { actor: "bob" }).length, count, String(role));
     }
   });
 });

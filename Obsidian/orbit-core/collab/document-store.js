@@ -123,7 +123,7 @@ class DocumentStore {
     this.gatherTimer = setTimeout(() => { this.gatherTimer = null; void this.refresh(); }, GATHER_MS);
     this.gatherTimer?.unref?.();
   }
-  rightsNow() { return this.state === "ready" ? this.records.writers().filter(login => this.isAdmin(login)).join() : null; }
+  rightsNow() { return this.state === "ready" ? this.records.adminLines() : null; }
   placesChanged() {
     this.records.replace();
     this.laterThisTurn();

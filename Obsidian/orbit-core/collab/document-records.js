@@ -28,7 +28,7 @@ const loginsOf = value => [...new Set((Array.isArray(value) ? value : []).map(lo
 const writerOf = file => WRITER.exec(file)?.[1] || "";
 const latest = docs => docs.reduce((last, doc) => (!last || doc.time >= last.time ? doc : last), null);
 const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null });
-const signOf = line => digest(JSON.stringify(line)).slice(0, 32);
+const signOf = line => digest(JSON.stringify(line)).slice(0, 32), signsIn = text => parseLines(text).lines.filter(line => line.kind === KIND).map(signOf);
 const put = (map, key, value) => { const held = map.get(key); if (held) held.push(value); else map.set(key, [value]); };
 
 function documentIdFor(path, generation = 0) {
@@ -97,7 +97,7 @@ function fold(entries) {
   const place = (doc, line) => {
     release(doc);
     Object.assign(doc, { path: line.path, line, removed: 0 });
-    doc.removers.clear();
+    doc.removers = [];
     doc.paths.set(keyOf(line.path), line.path);
     holders.set(keyOf(line.path), doc);
   };
@@ -106,7 +106,7 @@ function fold(entries) {
     if (held) return held;
     let id = entry.doc;
     for (let generation = 0; !id; generation++) { const next = documentIdFor(entry.path, generation); if (!docs.has(next)) id = next; }
-    const doc = { id, path: entry.path, line: entry, origin: "", paths: new Map(), lines: [], raw: {}, removed: 0, removers: new Set(), time: 0, last: "", sign: "" };
+    const doc = { id, path: entry.path, line: entry, origin: "", paths: new Map(), lines: [], raw: {}, removed: 0, removers: [], time: 0, last: "", sign: "" };
     docs.set(id, doc);
     place(doc, entry);
     return doc;
@@ -118,7 +118,7 @@ function fold(entries) {
     Object.assign(doc, { time: entry.time, last: entry.id, sign: entry.sign });
     if (entry.op === "delete") {
       doc.removed ||= Math.max(1, entry.time);
-      doc.removers.add(entry.actor);
+      doc.removers.push(entry);
       release(doc);
     } else if (entry.op === "move" || entry.op === "restore") place(doc, entry);
     else if (entry.op === "update") {
@@ -192,7 +192,7 @@ function startOf(page) {
   };
 }
 
-function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin = () => false } = {}) {
+function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin = () => false, wroteAsAdmin = ({ actor }) => isAdmin(actor) } = {}) {
   const files = new Map();
   let docs = null, pinned = null, ends = null, pages = null, claims = null;
   const replaced = () => { ends = pages = claims = null; }, changed = () => { docs = pinned = null; replaced(); };
@@ -239,12 +239,14 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     return { found, rights: found.length === 1 ? alone.get(found[0]).rights : replay(found, start, trusted).rights };
   }
   function answerFor(path, page, isHere = standsAt(path)) {
-    const owner = loginOf(page.owner), claimed = claiming(path), isInCharge = line => (owner !== "" && line.actor === owner) || isAdmin(line.actor);
-    const hear = had => judge(path, page, line => isInCharge(line) || line.order <= (had.get(line.actor) ?? -1), isHere), tellers = new Map();
-    for (const doc of claimed) for (const had of pastsOf(doc.lines, owner, isAdmin) || [null]) put(tellers, had, doc);
-    if (tellers.has(null) || tellers.size > PASTS_MAX) return unclear(hear(NOBODY), claimed, isInCharge);
-    const told = [...tellers].map(([had, docs]) => ({ docs, ...hear(had) })).filter(({ docs, found }) => found.some(doc => docs.includes(doc))), [first] = told;
-    if (!first) return { found: [], rights: startOf(page), disputed: false };
+    const owner = loginOf(page.owner), claimed = claiming(path), isOwners = line => owner !== "" && line.actor === owner, tellers = new Map();
+    const isInCharge = line => isOwners(line) || wroteAsAdmin(line) === true, mayHaveBeen = line => isOwners(line) || wroteAsAdmin(line) !== false;
+    const hear = (had, trusted) => judge(path, page, line => trusted(line) || line.order <= (had.get(line.actor) ?? -1), isHere);
+    for (const doc of claimed) for (const had of pastsOf(doc.lines, owner, wroteAsAdmin) || [null]) put(tellers, had, doc);
+    if (tellers.has(null) || tellers.size > PASTS_MAX) return unclear(hear(NOBODY, isInCharge), claimed, isInCharge);
+    const tell = trusted => [...tellers].map(([had, docs]) => ({ docs, ...hear(had, trusted) })).filter(({ docs, found }) => found.some(doc => docs.includes(doc)));
+    const sure = tell(isInCharge), unsure = claimed.some(doc => [...doc.lines, ...doc.near].some(line => isInCharge(line) !== mayHaveBeen(line))) ? tell(mayHaveBeen) : [];
+    const none = { found: [], rights: startOf(page) }, told = sure.length ? [...sure, ...unsure] : [...unsure, none], [first] = told;
     return { ...told.reduce(narrower), disputed: told.some(({ rights }) => POLICY_FIELDS.some(field => JSON.stringify(rights[field]) !== JSON.stringify(first.rights[field]))) };
   }
   function inherited(path, page) {
@@ -284,7 +286,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     if (op === "restore") return doc.removed > 0;
     if (op === "move") return !doc.lines.some(line => line.id === eventId);
     if (op !== "delete" || !doc.removed) return true;
-    return doc.lines.some(setsPolicy) && !doc.removers.has(actor) && ![...doc.removers].some(isAdmin);
+    return doc.lines.some(setsPolicy) && !doc.removers.some(line => line.actor === actor || wroteAsAdmin(line) === true);
   }
   function linesFor(op, path, { patch = {}, from = "", to = "", doc = "", page = null } = {}, { actor = "", device = "", eventId = "", seq = 0, now = Date.now() } = {}) {
     let records = doc ? [folded().get(doc)].filter(Boolean) : op === "restore" ? [removedAt(from || path)].filter(Boolean) : op === "move" ? recordsMoved(from, path, page) : recordsAt(path, page);
@@ -331,7 +333,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     drop(file) { if (files.delete(file)) changed(); },
     replace: replaced,
     knows: path => claiming(path).length > 0,
-    writers: () => [...new Set([...folded().values()].flatMap(doc => doc.lines.map(line => line.actor)))].sort(),
+    adminLines: () => digest([...folded().values()].flatMap(doc => doc.lines).map(line => (wroteAsAdmin(line) === false ? "" : `${line.sign}${wroteAsAdmin(line)}`)).join()),
     removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.raw.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
     taskLines: () => [...files.values()].flatMap(file => file.tasks),
     read, restricts, idTaken, linesFor, picture,
@@ -345,4 +347,4 @@ function foldDocuments(files, host = {}) {
   return { damaged, read: records.read };
 }
 
-module.exports = { KIND, POLICY_FIELDS, FIELD_CHECKS, documentIdFor, writerOf, createDocumentRecords, foldDocuments };
+module.exports = { KIND, POLICY_FIELDS, FIELD_CHECKS, documentIdFor, signsIn, writerOf, createDocumentRecords, foldDocuments };
