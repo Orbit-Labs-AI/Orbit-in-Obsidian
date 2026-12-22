@@ -423,6 +423,42 @@ describe("an option that the owner removes while it is ticked", () => {
     assert.deepEqual([host.api.get("ballot", KEY).values.choices, host.api.get("ballot", KEY).values.withdrawn], [["a"], false]);
   });
 
+  it("leaves while a save with it still runs: that save writes nothing, the voter is told once, and what is left can be saved again", async t => {
+    for (const [mode, others, left] of [["multiple", ["c"], ["c"]], ["single", [], ["a"]]]) for (const fails of [false, true]) {
+      const { host, id, child } = await openVote(t, { values: { ...values, mode } });
+      if (mode === "single") { await host.ballot(id, ["a"]); await redraw(host); }
+      const gate = host.device.holdNextWrite(), before = host.api.get("ballot", KEY)?.heads;
+      tick(host, child, "b", ...others);
+      child.flushBallot();
+      await host.settle();
+      await removeSecond(host);
+      if (fails) gate.reject(new Error("EBUSY: resource busy or locked, rename")); else gate.resolve();
+      await host.settle(20);
+      assert.deepEqual([host.api.get("ballot", KEY)?.heads, ticked(child), told(child), child.saveAgainButton.hidden], [before, left, 1, mode === "single"]);
+      if (mode === "single") continue;
+      host.click(child.saveAgainButton);
+      await host.settle(20);
+      assert.deepEqual(host.api.get("ballot", KEY)?.values.choices, left);
+    }
+  });
+
+  it("is gone too when Undo opens the vote again after the option was removed, and the written answer beside it can be saved", async t => {
+    const { host, modal, child } = await openVote(t, { values });
+    tick(host, child, "b", "other");
+    host.type(child.otherInput.editor.input, "My view");
+    modal.close();
+    await host.settle(12);
+    await removeSecond(host);
+    host.click(host.doc.querySelector('.orbit-ui-toast [data-action="toast-action"]'));
+    await host.settle(12);
+    const again = [...host.plugin.modals].at(-1);
+    t.after(() => again.close());
+    assert.deepEqual([ticked(again.child), FIELDS.answer.read(again.child), told(again.child)], [["other"], "My view", 1]);
+    host.click(again.child.saveButton);
+    await host.settle(20);
+    assert.deepEqual([host.api.get("ballot", KEY)?.values.choices, FIELDS.answer.saved(host)], [["other"], "My view"]);
+  });
+
   it("leaves a ballot that was saved with it as it is: it is void, nothing counts as unsaved, and closing the vote writes nothing", async t => {
     const { host, id, modal, child } = await openVote(t, { values });
     await host.ballot(id, ["b"]);
