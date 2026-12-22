@@ -96,12 +96,28 @@ test("a page that goes into the private folder or into Obsidian's trash leaves t
   assert.deepEqual(pages(), ["notes/copy.md"]);
 });
 
+test("copies that already lie in a folder that is not synced hold no deletion back; a page that comes there as it leaves its place does", async t => {
+  const { bob, pages, move, listed } = await teamOf(t, { files: { [PLAN]: TEXT, "notes/index.md": TEXT.replaceAll("plan", "index"), "notes/old.md": TEXT.replaceAll("plan", "old") } });
+  for (const name of ["plan.md", "index.md", "old.md"]) bob.write(`.backup/${name}`, bob.text(`notes/${name}`));
+  bob.remove("notes/old.md");
+  bob.restart();
+  await bob.sync("startup");
+  assert.deepEqual(pages(), ["notes/index.md", PLAN]);
+  bob.remove(PLAN);
+  await bob.sync("change");
+  assert.deepEqual(pages(), ["notes/index.md"]);
+  move("notes/index.md", ".drafts/index.md", { seen: false });
+  for (let i = 0; i < 3; i++) await bob.sync("change");
+  assert.deepEqual([pages(), listed().at(-1)], [["notes/index.md"], ["notes/index.md", HALF]]);
+});
+
 test("a page that was moved and written in while Obsidian was closed is known by its name and text; another page of that name holds no deletion back", async t => {
   const { bob, pages, move } = await teamOf(t, { files: { [PLAN]: TEXT, "notes/index.md": TEXT.replaceAll("plan", "index") } });
-  move(PLAN, ".drafts/plan.md", { seen: false });
-  bob.edit(".drafts/plan.md", text => `${text}Written in another program.\n`);
+  move(PLAN, "Drafts./plan.md", { seen: false });
+  bob.edit("Drafts./plan.md", text => `${text}Written in another program.\n`);
   bob.remove("notes/index.md");
-  bob.write(".drafts/index.md", "Something quite different.\n");
+  bob.write("Drafts./index.md", "Something quite different.\n");
+  bob.restart();
   await bob.sync("startup");
   assert.deepEqual(pages(), [PLAN]);
 });

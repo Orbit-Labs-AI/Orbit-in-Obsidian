@@ -13,7 +13,7 @@ const { isGitattributes } = require("./config-policy");
 const { doubtful, lostFiles, removalOf } = require("./deletions");
 const { mergeFile, copyPath, extension } = require("./merge");
 const { knownMoves, movesToMerge } = require("./known-moves");
-const { halfMoves } = require("./half-moves");
+const { HalfMoves } = require("./half-moves");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
@@ -21,7 +21,7 @@ const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require(".
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
 const { BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE } = require("./commit-index");
-const { EmptiedFiles } = require("./emptied-files");
+const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
@@ -51,6 +51,7 @@ const SIGNING_HELD = "signing is unavailable on this device, so this maintainer 
 const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed";
 const REWRITTEN = "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.";
 const missingUpstream = repo => new SyncStop("blocked", "The upstream branch is missing, so your changes stay here until a maintainer checks the remote.", `${repo.remote}/${repo.remoteBranch}`);
+const UNREAD_EMPTIED = "Orbit Sync cannot read yet which files wait for your decision, so it commits nothing until it can. Your files stay as they are.";
 const DECIDE_LATER = "Sync is paused; resume it, then decide about these files.";
 const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. "
   + "A maintainer removes one of the two names with Git; this device then syncs again by itself.";
@@ -322,7 +323,7 @@ class SyncEngine {
       cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetch: null, fetchFallbackMs: 0,
       countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
       lastTips: { head: "", remote: "" }, lastActivity: c.now(), deleteCheck: null, selfWriteExpiry: Infinity, composeSince: 0,
-      heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(),
+      heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(), halfMoves: new HalfMoves(),
     });
     this.resetStats();
   }
@@ -1191,6 +1192,7 @@ class SyncEngine {
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
       this.clearLazy();
       await this.holdEmptied([]);
+      this.halfMoves.end([]);
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
       return 0;
@@ -1339,11 +1341,9 @@ class SyncEngine {
     const unread = await this.holdEmptied(changed.filter(p => going.has(p)), changed.filter(p => !going.has(p)));
     if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
     stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
-    const told = new Map([...this.toldMoves(), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, e.from])]);
-    const halves = (gone, taken) => halfMoves(this, {
-      gone, told, waiting: [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/")),
-      sent: new Set([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([, entry]) => entry.sha)),
-    });
+    const told = new Map([...(this.renames || []), ...entries.filter(e => e.from && e.x === "R").map(e => [e.path, { from: e.from }])]);
+    const waiting = taken => [...skipped.map(i => i.path), ...candidates.keys()].filter(p => !tracked.has(p) && !taken.get(p) && !p.endsWith("/"));
+    const halves = (gone, taken) => this.halfMoves.find(this, { gone, told, waiting: waiting(taken), sent: new Set([...taken].filter(([p, entry]) => entry && !tracked.has(p)).map(([, entry]) => entry.sha)) });
     stage = await this.holdDeletions(stage, candidates, tracked, index, halves);
     stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
@@ -1357,6 +1357,7 @@ class SyncEngine {
     const now = await index.take(stage), barred = [...index.left].filter(([, reason]) => reason).map(([path, reason]) => ({ path, reason }));
     if (barred.length) { skipped.push(...barred); this.setSkipped(skipped); }
     const half = await halves(stage.filter(p => now.get(p) === null), now);
+    this.halfMoves.end(waiting(now));
     if (half.size) {
       stage = stage.filter(p => !half.has(p));
       if (barred.some(i => i.reason === UNREADABLE)) this.dirty = true;
@@ -1373,6 +1374,7 @@ class SyncEngine {
     if (!made) return 0;
     await this.tips(repo);
     this.noteCommitted(made.paths);
+    for (const p of made.added) { const seen = this.renames?.get(p); if (seen) seen.commit ||= made.commit; }
     try {
       this.hooks.afterCommit?.(made.named, {
         before: parent, after: made.commit, added: made.added, modified: made.modified, deleted: made.deleted, at: this.clock.now(), signed: made.signed,
@@ -1445,7 +1447,6 @@ class SyncEngine {
       return stage.filter(p => !skip.has(p));
     }
   }
-  toldMoves() { return new Map([...(this.renames || [])].map(([to, { from }]) => [to, from])); }
   async holdDeletions(stage, candidates, tracked, index, halves) {
     const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p)));
     if (this.removedRecords.size) {
@@ -1509,6 +1510,7 @@ class SyncEngine {
   }
 
   async holdEmptied(paths, later) {
+    await this.emptied.load(this).catch(err => { throw new SyncWait(UNREAD_EMPTIED, `${this._gitRel(EMPTIED)} (${err?.code || "Error"})`); });
     const { fresh, unread } = await this.emptied.hold(this, paths, later), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
     if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
     if (fresh.length) {
@@ -1796,7 +1798,7 @@ class SyncEngine {
     const res = await this.git.run(["-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--messages", before, theirs], { ok: [0, 1] });
     const { tree, stages, joined } = parseMergeTree(res.stdout.toString("utf8")), [mine, other] = await Promise.all([before, theirs].map(side => this.pulledFiles(mergeBase, side)));
     const moves = await movesToMerge(this.git, {
-      base: mergeBase, ours: { side: before, changes: mine }, theirs: { side: theirs, changes: other }, told: this.toldMoves(),
+      base: mergeBase, ours: { side: before, changes: mine }, theirs: { side: theirs, changes: other }, told: this.renames,
     });
     return this.withPrivateIndex(tree, async env => {
       const touched = new Set();

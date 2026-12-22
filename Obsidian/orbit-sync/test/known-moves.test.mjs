@@ -110,6 +110,20 @@ test("a rename that was over before the page came is no news about it", async t 
   assert.deepEqual(records().map(({ path, kind }) => [path, kind]), [[PLAN, "deleted"]]);
 });
 
+test("a rename that Obsidian reported counts for the commit that carried it out, and for no later page of those names", async t => {
+  const { team, alice, bob, text, records, rename, meet } = await teamOf(t, { [PLAN]: TEXT }), second = `${lines(12, "the second page").join("\n")}\n`;
+  rename(alice, PLAN, MOVED);
+  await team.run(["alice"]);
+  alice.remove(MOVED);
+  alice.write(PLAN, second);
+  await team.run(["alice", "bob"]);
+  alice.edit(PLAN, page => page.replace("Line 9 ", "Line nine "));
+  alice.write(MOVED, "A new page.\n");
+  bob.edit(PLAN, page => page.replace("Line 3 ", "Line three "));
+  await meet("bob", "alice");
+  assert.deepEqual([text(PLAN), text(MOVED), records()], [second.replace("Line 9 ", "Line nine ").replace("Line 3 ", "Line three "), "A new page.\n", []]);
+});
+
 test("two pages that two members moved to one place keep both texts and the edits of both", async t => {
   const ONE = "notes/one.md", TWO = "notes/two.md", PLACE = "archive/both.md", other = `${lines(12, "the second page").join("\n")}\n`;
   const { team, lab = team.lab, alice, bob, rename, meet } = await teamOf(t, { [ONE]: TEXT, [TWO]: other });

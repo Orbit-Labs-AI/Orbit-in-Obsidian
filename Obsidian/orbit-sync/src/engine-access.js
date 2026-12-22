@@ -135,7 +135,7 @@ class AccessPart {
       }
     }
     await this.rememberMoves(held);
-    const skip = new Set();
+    const skip = new Set(this.emptied.paths());
     for (const e of held.values()) { skip.add(e.path); if (e.from) skip.add(e.from); }
     const out = stage.filter(p => !skip.has(p));
     await this.settleAccess(held);

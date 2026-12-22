@@ -144,6 +144,31 @@ test("a page that is held back for another reason at the first look is judged as
   assert.deepEqual([waiting(), alice.text(PLAN)], [[PLAN], TEXT]);
 });
 
+test("while the list of waiting files cannot be read nothing goes out, and a damaged one is set aside and judged anew", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+  const { team, alice, bob, comesBack, waiting } = await teamOf(t), list = path.join(bob.folder, ".git/orbit-sync/emptied.json");
+  comesBack("");
+  await bob.sync("startup");
+  bob.restart();
+  bob.write("notes/other.md", "Something else.\n");
+  fs.chmodSync(list, 0);
+  assert.deepEqual([(await bob.sync("startup")).state, bob.status().message], ["waiting", "Orbit Sync cannot read yet which files wait for your decision, so it commits nothing until it can. Your files stay as they are."]);
+  fs.chmodSync(list, 0o644);
+  fs.writeFileSync(list, JSON.stringify({ schema: 1, paths: { [PLAN]: null } }));
+  await bob.sync("manual");
+  await team.run(["alice"]);
+  assert.deepEqual([bob.status().state, waiting(), alice.text(PLAN), alice.text("notes/other.md")], ["synced", [PLAN], TEXT, "Something else.\n"]);
+  assert.equal(fs.readdirSync(path.dirname(list)).filter(name => name.startsWith("emptied.json.unreadable-")).length, 1);
+});
+
+test("a dispute about a page stays on record while the page waits", async t => {
+  const { bob, comesBack, waiting } = await teamOf(t), conflict = { kind: "text", line: 1, from: 0, to: 4, quote: "", prefix: "", suffix: "", base: "a", ours: "Bob's words", theirs: "b" };
+  comesBack("");
+  await bob.sync("startup");
+  await bob.engine.heldConflicts.keep([{ path: PLAN, conflict, theirs: Buffer.from(TEXT), theirsPath: PLAN }], bob.time.now());
+  for (let i = 0; i < 3; i++) { bob.write("notes/other.md", `${i}\n`); await bob.sync("change"); }
+  assert.deepEqual([waiting(), bob.engine.heldConflicts.count(PLAN)], [[PLAN], 1]);
+});
+
 test("a picture that comes back empty waits, and one that replaces it goes out", async t => {
   const picture = "notes/map.png", png = `\u0001PNG\0\0first\0picture`, other = `\u0001PNG\0\0another\0one`, { team, alice, comesBack, bob, waiting } = await teamOf(t, { [picture]: png });
   comesBack("", picture);

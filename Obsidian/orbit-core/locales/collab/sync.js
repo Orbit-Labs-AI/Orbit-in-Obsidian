@@ -245,6 +245,7 @@ module.exports = Object.assign({}, require("./common"), {
   "{here} here · {team} in the team's version": "这里 {here} · 团队版本 {team}",
   "deleted here · {team} in the team's version": "这里已删除 · 团队版本 {team}",
   "Publish as it is": "按现状同步给团队",
+  "Orbit Sync cannot read yet which files wait for your decision, so it commits nothing until it can. Your files stay as they are.": "Orbit 同步暂时读不出哪些文件在等你决定，所以在能读取之前不提交任何内容。你的文件保持原样。",
   "Sync is paused; resume it, then decide about these files.": "同步已暂停；请先恢复同步，再决定这些文件怎么处理。",
   "Some of these files changed just now or are open in another program, so they still wait. Try again in a moment.": "有些文件刚刚又有变化，或正被别的程序打开，所以仍在等你决定。请稍后再试。",
   "Deletions waiting for you": "等待确认的删除",
