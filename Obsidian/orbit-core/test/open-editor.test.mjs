@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
-const { saveOpenNote } = createRequire(import.meta.url)("../storage/open-editor.js");
+const { saveOpenNote, unsavedTexts } = createRequire(import.meta.url)("../storage/open-editor.js");
 
 function open(disk, ...panes) {
   const file = { path: "a.md" }, writes = [];
@@ -108,6 +108,13 @@ test("a pane that is still loading, or that shows another note by now, writes no
   moved.view.file = { path: "b.md" };
   assert.equal(await saved, "clean");
   assert.deepEqual([loading.writes, moved.writes], [[], []]);
+});
+
+test("whoever is about to take a file learns which open notes hold words that may not be on the disk", () => {
+  const at = open("old", { shown: "typed", dirty: true }, { shown: "old" }, { shown: "being saved", saving: true }, { shown: "a view without the flag", dirty: null });
+  at.app.workspace.iterateAllLeaves = visit => [...at.views.map(view => ({ view })), { view: null }, { view: { dirty: true, getViewData: () => "no file" } }, { view: { file: { path: "a.png" } } }].forEach(visit);
+  assert.deepEqual(unsavedTexts(at.app), ["typed", "being saved", "a view without the flag"].map(text => ({ path: "a.md", text })));
+  assert.deepEqual(unsavedTexts({}), []);
 });
 
 test("saving a note covers every pane that shows it, and one pane in doubt stops it", async () => {

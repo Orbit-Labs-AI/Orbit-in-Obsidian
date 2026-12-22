@@ -8,6 +8,16 @@ const agree = (view, raw) => Object.assign(view, { lastSavedData: raw.replace(/^
 const panesOf = (app, file) => app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view)
   .filter(view => view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function");
 
+function unsavedTexts(app) {
+  const texts = [];
+  app.workspace?.iterateAllLeaves?.(({ view }) => {
+    if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
+    const text = view.getViewData?.() ?? view.editor?.getValue?.();
+    if (typeof text === "string") texts.push({ path: view.file.path, text });
+  });
+  return texts;
+}
+
 async function saveOpenNote(app, file) {
   const open = panesOf(app, file);
   if (!open.length) return "clean";
@@ -32,4 +42,4 @@ async function saveOpenNote(app, file) {
   return answer;
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, plain, likeFile, agree };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, unsavedTexts, plain, likeFile, agree };

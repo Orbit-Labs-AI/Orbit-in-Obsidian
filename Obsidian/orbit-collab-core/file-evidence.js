@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const { join } = require("node:path");
 const { hiddenPath } = require("./markdown");
 const { isUuid } = require("../orbit-core/runtime/ids");
+const { unsavedTexts } = require("../orbit-core/storage/open-editor");
 const { hashOf, isAt, nfc } = require("./lifecycle-steps");
 
 const READ_BATCH = 32, PART_BYTES = 1048576, TURNS = 3;
@@ -111,13 +112,10 @@ async function isUnchanged(app, { stamps }) {
 }
 
 function isTypedIn(app, { files }) {
-  let isTyped = false;
-  app.workspace?.iterateAllLeaves?.(({ view }) => {
-    const known = MARKDOWN.test(view?.file?.path || "") && files.get(nfc(view.file.path)), isOpen = known && (view.dirty === undefined || view.dirty || view.saving);
-    const text = isOpen ? view.getViewData?.() ?? view.editor?.getValue?.() : undefined;
-    if (typeof text === "string" && hashOf(plainText(text)) !== known.text) isTyped = true;
+  return unsavedTexts(app).some(({ path, text }) => {
+    const known = MARKDOWN.test(path) && files.get(nfc(path));
+    return Boolean(known) && hashOf(plainText(text)) !== known.text;
   });
-  return isTyped;
 }
 
 function lateWrites(app, path) {

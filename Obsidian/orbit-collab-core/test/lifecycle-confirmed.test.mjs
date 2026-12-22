@@ -86,15 +86,15 @@ test("settling what lost its page archives only the items the maintainer was sho
 });
 
 test("a service that is stopped leaves no listener on the vault or the workspace, however often the plugin is reloaded", async t => {
-  const device = await deviceWith(t, { "Notes/a.md": "a\n" }), { LifecycleService } = device.load("orbit-collab-core/lifecycle-service.js"), listeners = [];
-  const heard = source => {
-    const own = new Set();
-    listeners.push(own);
-    return { on: (name, callback) => { const reference = source.on(name, callback); own.add(reference); return reference; }, offref: reference => { source.offref(reference); own.delete(reference); } };
-  };
-  const { vault, workspace } = device.app, app = { ...device.app, vault: Object.assign(Object.create(vault), heard(vault)), workspace: Object.assign(Object.create(workspace), heard(workspace)) };
+  const device = await deviceWith(t, { "Notes/a.md": "a\n" }), { LifecycleService } = device.load("orbit-collab-core/lifecycle-service.js");
+  const listeners = [device.app.vault, device.app.workspace].map(source => {
+    const own = new Set(), { on, offref } = source;
+    t.mock.method(source, "on", (name, callback) => { const reference = on(name, callback); own.add(reference); return reference; });
+    t.mock.method(source, "offref", reference => { offref(reference); own.delete(reference); });
+    return own;
+  });
   for (let round = 0; round < 2; round += 1) {
-    const service = new LifecycleService(Object.assign(Object.create(device.plugin), { app }));
+    const service = new LifecycleService(device.plugin);
     await service.start();
     assert.ok(listeners.every(own => own.size > 0));
     service.dispose();
