@@ -1,6 +1,6 @@
 "use strict";
 
-const { placeOf, inStore, canonicalPath } = require("../../orbit-collab-core/store-layout");
+const { placeOf, inStore, canonicalPath, migratedPath } = require("../../orbit-collab-core/store-layout");
 const { packedIds } = require("../../orbit-core/collab/packed-ids");
 
 const MASS_DELETE = 100, STORE_DELETE = 20, STORE_BLOB_BYTES = 16 * 1048576;
@@ -62,15 +62,33 @@ async function afterRestores(engine, lost, staying, fresh) {
   return lost.filter(p => !explained.has(canonicalPath(p)));
 }
 
+function sameRecord(from, to) {
+  if (canonicalPath(from) === canonicalPath(to)) return true;
+  const target = placeOf(to);
+  if (target?.layout !== 2 || placeOf(from)?.layout !== 1) return false;
+  const month = target.rest.split("/")[0];
+  try { return canonicalPath(migratedPath(from, month)) === canonicalPath(to); } catch { return false; }
+}
+
+function missingRecords(was, ...replacements) {
+  const paths = new Map();
+  for (const files of replacements) for (const [p, sha] of files) {
+    if (!inStore(p)) continue;
+    if (!paths.has(sha)) paths.set(sha, []);
+    paths.get(sha).push(p);
+  }
+  return p => !paths.get(was.get(p))?.some(to => sameRecord(p, to));
+}
+
 async function lostFiles(engine, { deleted, written, tracked }) {
   const doubted = doubtful(deleted), gone = new Set(deleted), fresh = new Set(written);
   const [was, now] = await Promise.all([engine.headBlobs(doubted), engine.hashFiles(written.filter(p => !tracked.has(p)))]);
-  const without = shas => { const live = new Set(shas); return p => !live.has(was.get(p)); };
-  let lost = doubted.filter(without(now.values()));
-  if (!lost.some(inStore)) return lost;
-  const names = new Set(lost.filter(inStore).map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
+  const added = new Set(now.values()), records = doubted.filter(inStore);
+  let lost = doubted.filter(p => !inStore(p) && !added.has(was.get(p)));
+  if (!records.length) return lost;
+  const names = new Set(records.map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
   const twins = staying.filter(p => names.has(nameOf(p)) && inStore(p) && !fresh.has(p));
-  lost = lost.filter(without((await engine.headBlobs(twins)).values()));
+  lost = lost.concat(records.filter(missingRecords(was, now, await engine.headBlobs(twins))));
   lost = await afterRestores(engine, lost, staying, fresh);
   const packs = packBodies([...staying, ...written]), isFresh = p => fresh.has(p) || fresh.has(indexOf(p));
   const compacting = new Set(packs.filter(p => fresh.has(p) && !tracked.has(p)).map(place));

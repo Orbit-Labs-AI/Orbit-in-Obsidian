@@ -139,7 +139,23 @@ test("a pack that is cut or lost explains nothing: it stays for the team, and so
   assert.equal(store.left(packs), 2);
 });
 
-test("a store that moves to another folder is no loss, whether its files move in this commit or lie there already", async t => {
+for (const [from, to] of [[STORE, "notes/Collaboration"], [`${STORE}/log`, "notes/log"], [`${STORE}/log`, `${STORE}/old-log`]]) {
+  test(`moving ${from} to ${to} leaves the records in the team's store until somebody decides`, async t => {
+    const store = await openStore(t), { s } = store, moved = store.shared().filter(p => p.startsWith(from + "/"));
+    fs.renameSync(path.join(s.bob, from), path.join(s.bob, to));
+    s.write(s.bob, "notes/a.md", "unrelated work\n");
+    const held = await store.sync();
+    assert.equal(store.left(moved), moved.length);
+    assert.equal(held?.records, moved.length);
+    assert.equal(s.remoteText("notes/a.md"), "unrelated work\n");
+    assert.equal((await store.sync())?.records, moved.length);
+    assert.equal(store.notices.length, 1);
+    assert.equal(await store.act(() => store.engine.restoreDeletions()), moved.length);
+    assert.equal(store.here(moved), moved.length);
+  });
+}
+
+test("a store that moves to its new layout is no loss, whether its files move in this commit or lie there already", async t => {
   const store = await openStore(t), legacy = Object.fromEntries(Object.entries(EVENTS).map(([p, content]) => [`Agent/collaboration/events/${path.basename(p)}`, content]));
   const moving = Object.keys(EVENTS).slice(0, 20);
   store.s.commitAs(store.s.maint, "the older layout", { ...legacy, ...Object.fromEntries(moving.map(p => [p, null])) });
