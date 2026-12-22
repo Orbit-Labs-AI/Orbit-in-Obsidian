@@ -30,6 +30,7 @@ const END_REASONS = {
   "below-quorum": "Quorum not reached",
   tie: "Tied: {name} decides",
   counting: "Counting votes",
+  get held() { return require("../../orbit-core/collab/decisions-tally").HELD_VOTE_TEXT; },
 };
 
 const END_ERRORS = {

@@ -11,7 +11,8 @@ const {
 } = require("../../orbit-collab-core/trajectory");
 const { MOVES, VERDICTS, waitsFor, HELD_VERDICT_TEXT } = require("../../orbit-collab-core/review-state");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
-const { tallyDecision, decisionState: computedState, voteWakeAt, voteWakeDelay, heldBallotsOf, HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
+const { tallyDecision, decisionState: computedState, voteWakeAt, voteWakeDelay, heldBallotsOf } = require("../../orbit-core/collab/decisions-tally");
+const { voteStatus, voteNote, heldNote } = require("../../orbit-core/collab/vote-status");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const { decisionWaitsFor } = require("../../orbit-collab-core/relevance");
 const { flashElement } = require("../../orbit-core/collab/flash");
@@ -1062,24 +1063,12 @@ function heldBallotsFor(app) {
 }
 
 function decisionState(rec, ballots = [], { team = null, now = Date.now(), name = l => `@${l}`, heldBallots = null } = {}) {
-  if (conflicted(rec)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
+  if (conflicted(rec)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null, held: null };
   let vote = null;
   try { vote = Array.isArray(rec.values.options) ? computedState(rec, ballots, { team, now, heldBallots }) : null; } catch {}
-  const phase = vote?.phase || (rec.values.status === "open" ? "voting" : rec.values.status);
-  const readyAt = vote?.counting && vote?.deadline ? shortTime(new Date(voteWakeAt(vote)).toISOString()) : "";
-  const held = Boolean(vote && (vote.tally?.held > 0 || vote.result?.incomplete === true || vote.tally?.result?.incomplete === true));
-  const note = !vote ? null
-    : held ? { text: t(HELD_VOTE_TEXT), tone: "orange" }
-    : phase === "voting" && vote.counting ? { text: readyAt ? t("Result at {time}", { time: readyAt }) : t("Counting votes"), tone: "orange" }
-    : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || rec.values.owner) }), tone: "orange" }
-    : phase === "ended" && vote.waiting === "owner"
-      ? { text: t(vote.result?.other ? "Other leads, waiting for the owner" : vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" }
-    : phase === "voting" && vote.extensions > 0
-      ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: shortDateTime(vote.deadline) }), tone: "orange" }
-    : null;
-  if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
-  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note, heldBallots };
-  return { key: "closed", label: "Closed", tone: "green", vote, note };
+  const { state, label, tone } = voteStatus(vote || { phase: rec.values.status === "open" ? "voting" : rec.values.status });
+  const note = voteNote(vote, { name: () => name(team?.tieBreaker || rec.values.owner), time: shortTime, date: shortDateTime });
+  return { key: state === "counting" ? "open" : state, label, tone, vote, note, held: heldNote(vote), heldBallots };
 }
 
 const outcomeLabel = (rec, out = rec.values.outcome) => !out
@@ -1195,7 +1184,7 @@ const decisionsPanel = {
       const { rationale: _r, ...shown } = r.values || {};
       const people = shown.eligible?.length ? shown.eligible : shown.owner ? [shown.owner] : [];
       return JSON.stringify([
-        r.heads, shown, r.archived, r.conflicts, st?.key, st?.label, st?.note?.text,
+        r.heads, shown, r.archived, r.conflicts, st?.key, st?.label, st?.note?.text, st?.held,
         st?.vote?.counting, st?.vote?.deadline, st?.vote?.outcome, st?.vote?.waiting, st?.vote?.tally?.voters, st?.vote?.tally?.counts,
         rv?.path, rv?.state, rv?.title, snap.actor, snap.members?.length, canManage, canArchive, isAdmin,
         [...people, r.archived?.actor].filter(Boolean).map(l => labels.get(l) || ""), lang,
@@ -1251,7 +1240,7 @@ const decisionsPanel = {
       focusKey: `${rec.id}-card`, className: "orbit-board-decision", onOpen: () => openDetail(), kind,
       title: friendly(v.title) || t("Untitled decision"), titleTip: friendly(v.title),
       meta: { cls: "is-state", text: this.decisionText(rec, state, result, { archived, pageGone }) },
-      metaTip: state.note?.text || "",
+      metaTip: [state.note, state.held].filter(Boolean).map(note => note.text).join("\n"),
       num: { cls: "is-votes", text: result ? (total ? `${result.voters}/${total}` : String(result.voters)) : "" },
       numLabel: result ? (total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters })) : "",
       people: archived ? [] : (v.eligible?.length ? v.eligible : v.owner ? [v.owner] : []), snapshot: snap,
@@ -1308,8 +1297,8 @@ const decisionsPanel = {
     if (state.key === "closed") {
       const label = outcomeLabel(rec, state.vote ? state.vote.outcome : v.outcome);
       return label ? t("Outcome: {label}", { label })
-        : v.mode === "multiple" && result ? t("Result: {counts}", { counts: countsLine(v, result) })
-          : state.note?.text || t("No recorded outcome");
+        : v.mode === "multiple" && result && !state.held ? t("Result: {counts}", { counts: countsLine(v, result) })
+          : (state.note || state.held)?.text || t("No recorded outcome");
     }
     if (state.note) return state.note.text;
     if (state.key === "draft") return t("Draft");
@@ -1370,7 +1359,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
   const cold = rec ? null : coldRecord(plugin, "decision", id);
   const sig = JSON.stringify([
     rec?.heads, rec?.values, rec?.conflicts, rec?.archived, review?.state, ownBallots, team?.decisionFormat, team?.tieBreaker,
-    state?.key, state?.label, state?.note?.text, state?.vote?.deadline, state?.vote?.counting, decReady, snap.available,
+    state?.key, state?.label, state?.note?.text, state?.held, state?.vote?.deadline, state?.vote?.counting, decReady, snap.available,
     host.error, cold && [cold.loading, cold.error],
   ]);
   host.voteTimer = watchVotes(host.voteTimer, [state], now, () => { if (!host.disposed) host.update(); }).timer;
@@ -1399,7 +1388,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
   const out = outcomeLabel(rec, state.vote ? state.vote.outcome : v.outcome);
   host.heading.textContent = friendly(v.title) || t("Decision needs resolution");
   chip(host.chips, state.label, state.tone);
-  if (state.note && !rec.archived) chip(host.chips, state.note.text, state.note.tone, true);
+  for (const note of [state.note, state.held]) if (note && !rec.archived) chip(host.chips, note.text, note.tone, true);
   if (rec.archived) chip(host.chips, rec.archived.derived === "document-deleted" ? "Document deleted" : "Archived", "gray");
   if (review) { chip(host.chips, "Page review", "cyan"); stateChip(host.chips, review.state); }
   if (PRIORITY_TONES[v.priority] && state.key !== "closed") chip(host.chips, titleCase(v.priority), PRIORITY_TONES[v.priority]);

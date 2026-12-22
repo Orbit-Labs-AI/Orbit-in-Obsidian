@@ -5,7 +5,8 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { dateField } = require("../../orbit-core/ui/date-picker");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = require("../../orbit-core/collab/trajectory");
+const { openTrajectory, openDecisionHistory, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { journalListing } = require("../../orbit-core/collab/journal-listing");
 const { documentStateChip, documentStateKey } = require("../../orbit-core/collab/document-state");
 const { STATUS_LABELS } = require("../../orbit-core/collab/pickers");
 const kit = require("../../orbit-core/collab/ui-kit");
@@ -174,7 +175,7 @@ class OpenDecisionModal extends Modal {
   fillRow(row, r) {
     const api = this.api, v = r.values || {}, vote = this.votes.get(r.id) ?? V.voteState(api, r);
     const st = r.archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
-    const note = r.archived ? null : V.stateNote(vote, api, r), review = this.reviews?.get(r.id) || null;
+    const notes = r.archived ? [] : [V.stateNote(vote, api, r), V.heldNote(vote)].filter(Boolean), review = this.reviews?.get(r.id) || null;
     clearMarkdown(this.markdownOwner, row);
     row.replaceChildren();
     row.dataset.state = st.state;
@@ -183,7 +184,7 @@ class OpenDecisionModal extends Modal {
     title.setAttribute("inert", "");
     renderMarkdown(this.markdownOwner, title, v.title || t("Conflicted decision"), this.app);
     const marks = kit.cell(row, "mod-chips");
-    if (note) chip(marks, note.text, note.tone);
+    for (const note of notes) chip(marks, note.text, note.tone);
     if (review) chip(marks, t("Page review"), "cyan", "orbit-decisions-review-chip");
     documentStateChip(marks, this.documents?.get(r.id), { size: "m" });
     const prio = V.priorityOf(v);

@@ -14,7 +14,9 @@ function ensureKitStyles(target, layer) {
   }
   return rt.ensureKitStyles(target, layer);
 }
-const { decisionState, voteDeadline, voteWakeDelay, heldBallotsFor, HELD_VOTE_TEXT, voteTally, sameBallotAnswer } = require("./decisions-tally");
+const { voteOf, voteInputs, voteDeadline, voteWakeDelay, heldBallotsFor, HELD_VOTE_TEXT, voteTally, sameBallotAnswer } = require("./decisions-tally");
+const { voteStatus, voteNote, heldNote } = require("./vote-status");
+const { journalRevision, journalListing, decisionRecords } = require("./journal-listing");
 const { documentLifecycle, documentEvents, boundDecision, reviewPage } = require("./notification-links");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -55,7 +57,7 @@ const FIELD_GROUPS = Object.freeze([
 ]);
 const FIELD_DEFAULTS = Object.freeze({ priority: "none", permission: "team", editors: [], taskId: "", links: [], rationale: "", outcome: "" });
 const SVG = "http://www.w3.org/2000/svg", ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
-const listings = new WeakMap(), formatters = new Map();
+const formatters = new Map();
 
 function svg(parent, tag, attrs = {}, cls = "") {
   const n = parent.ownerDocument.createElementNS(SVG, tag);
@@ -65,30 +67,6 @@ function svg(parent, tag, attrs = {}, cls = "") {
   return n;
 }
 const identity = app => { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; };
-const journalRevision = api => { try { return typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { return null; } };
-function cachedListing(api, kind) {
-  const rev = journalRevision(api), cache = api && typeof api === "object" ? listings.get(api) : null;
-  if (rev !== null && cache?.[kind]?.revision === rev) return cache[kind];
-  let records = [];
-  try { records = api?.list?.(kind) || []; } catch {}
-  const entry = { revision: rev, records, byDecision: null };
-  if (rev !== null) listings.set(api, { ...cache, [kind]: entry });
-  return entry;
-}
-const journalListing = (api, kind) => cachedListing(api, kind).records;
-function recordsByDecision(api, kind) {
-  const entry = cachedListing(api, kind);
-  if (entry.byDecision) return entry.byDecision;
-  const map = new Map();
-  for (const r of entry.records) {
-    for (const id of new Set([r?.values?.decisionId, kind === "ballot" ? String(r?.id || "").split("--")[0] : ""].filter(Boolean))) {
-      if (!map.has(id)) map.set(id, []);
-      map.get(id).push(r);
-    }
-  }
-  return (entry.byDecision = map);
-}
-const decisionRecords = (api, kind, id) => recordsByDecision(api, kind).get(id) || [];
 function journalWatch(app, key, reload) {
   let rev, last = key();
   return () => {
@@ -728,14 +706,10 @@ function inOrder(history) {
 function decisionStatus(decision, state = null, team = null, name = l => `@${l}`) {
   const v = decision?.values || {};
   if (decision?.archived) return { label: t("Archived"), tone: "gray" };
-  if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
-  const phase = state?.phase || (v.status === "open" ? "voting" : v.status);
-  if (phase === "draft") return { label: t("Draft"), tone: "gray" };
-  if (state?.result?.incomplete) return { label: t(HELD_VOTE_TEXT), tone: "orange" };
-  if (phase === "voting") return state?.counting ? { label: t("Counting"), tone: "orange" } : { label: t("Voting"), tone: "accent" };
-  if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
-  if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || v.owner) }), tone: "orange" };
-  return { label: t("Closed"), tone: "green" };
+  const conflicted = Object.keys(decision?.conflicts || {}).length > 0;
+  const vote = state || { phase: v.status === "open" ? "voting" : v.status, conflicted }, { label, tone } = voteStatus({ ...vote, conflicted: vote.conflicted || conflicted });
+  const waits = vote.phase === "ended" && !(vote.waiting === "owner" && !vote.result?.other) ? voteNote(vote, { name: () => name(team?.tieBreaker || v.owner) }) || heldNote(vote) : null;
+  return waits ? { label: waits.text, tone: waits.tone } : { label: t(label), tone };
 }
 
 async function decisionTimeline(api, id, now = Date.now()) {
@@ -745,11 +719,10 @@ async function decisionTimeline(api, id, now = Date.now()) {
   catch (err) { notes.push(err instanceof Error ? err.message : String(err || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
-  const heldBallots = heldBallotsFor(api), held = heldBallots(id);
+  const { team, heldBallots } = voteInputs(api), held = heldBallots(id);
   const ballots = decisionRecords(api, "ballot", id), decisionEvents = inOrder(decision.history);
-  let team = null, state = null;
-  try { team = typeof api.team === "function" ? api.team() || null : null; } catch {}
-  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team, now, heldBallots }) : null; } catch {}
+  let state = null;
+  try { state = Array.isArray(decision.values?.options) ? voteOf(api, decision, { now }) : null; } catch {}
   const choiceIds = def => [...(def.options || []).map(i => i.id), ...(def.allowOther ? ["other"] : [])];
   const sortCounts = (def, get) => choiceIds(def).map(c => ({ label: optionLabel(def, c), count: get(c) })).sort((a, b) => b.count - a.count);
   const resultOf = (def, closing) => {
@@ -961,5 +934,5 @@ async function openDecisionHistory(app, id, options = {}) {
 module.exports = {
   openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows,
   reviewsByDecision, reviewSteps, performStep, stateChip, roundChip, doneText, relativeTime, exactTime,
-  REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS, journalRevision, journalListing, decisionRecords,
+  REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS,
 };
