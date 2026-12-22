@@ -1,7 +1,8 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { rowId, MAX_PARTS } = require("./activity-parts");
+const activityParts = () => require("./activity-parts");
+const rowId = (...args) => activityParts().rowId(...args);
 const { t, language } = require("../runtime/i18n");
 const links = require("./notification-links");
 
@@ -126,7 +127,7 @@ const FIELDS = {
   agent: bool, request: bool, at: stamp, count: int(1, 1e6), head: optSha, base: optSha, paths: strings(1024),
   decisions: strings(256), tasks: strings(256), summary: text(200), read: bool, added: int(0, 1e6), removed: int(0, 1e6),
   endLine: stamp, lineKey: hex16, blockKey: hex16, change: validChange,
-  parts: v => Array.isArray(v) && v.length > 0 && v.length <= MAX_PARTS && v.every(id => FIELDS.id(id)),
+  parts: v => Array.isArray(v) && v.length > 0 && v.length <= activityParts().MAX_PARTS && v.every(id => FIELDS.id(id)),
   mentionChange: v => FIELDS.id(v),
 };
 const validReceipt = (id, e) => HASH.test(id) && object(e) && exactKeys(e, RECEIPT_KEYS) && STATUSES.includes(e.status) && stamp(e.at) && stamp(e.until);
