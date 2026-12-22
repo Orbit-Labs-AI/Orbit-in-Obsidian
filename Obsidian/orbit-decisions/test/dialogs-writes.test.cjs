@@ -2,7 +2,9 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { decisionHost, voteTeam, DECISION_ID, LOCKED } = require("./helpers/decision-host.cjs");
+const { decisionHost, DECISION_ID, LOCKED, MINUTE } = require("./helpers/decision-host.cjs");
+
+const TASK_ID = "44444444-4444-4444-8444-444444444444";
 
 describe("decision dialog writes", () => {
   it("a vote from the dialog writes once and lists the journal no extra time before the write", async t => {
@@ -347,5 +349,51 @@ describe("decision dialog writes", () => {
     await host.device.journal.refresh();
     assert.equal(host.api.get("decision", DECISION_ID).values.priority, "high");
     assert.equal(child.ownerStatus.dataset.kind, "error");
+  });
+
+  it("in a multiple-choice vote a tick is saved a moment later, but not while a written answer waits for Save answer", async t => {
+    const host = await decisionHost(t);
+    await host.decision({ mode: "multiple" });
+    const modal = host.openDialog(), { child } = modal, tick = id => host.click(child.optionElements.get(id).control);
+    const waits = () => [Boolean(child.ballotTimer), Boolean(child.ballotQueued)];
+
+    tick("a");
+    assert.deepEqual(waits(), [true, false]);
+    tick("other");
+    assert.deepEqual(waits(), [false, false], "Other without words");
+    host.fill(child.otherInput.editor.input, "Initial written answer");
+    tick("b");
+    assert.deepEqual(waits(), [false, false], "words nobody has pressed Save for");
+    host.click(child.saveButton);
+    await host.settle();
+    assert.deepEqual(host.api.get("ballot", `${DECISION_ID}--alice`).values.choices, ["a", "other", "b"]);
+    tick("b");
+    assert.deepEqual(waits(), [true, false], "the words are saved already");
+    host.fill(child.otherInput.editor.input, "Updated written answer");
+    assert.deepEqual(waits(), [false, false], "typing takes the pending save back");
+    modal.close();
+    await host.advance(MINUTE);
+    assert.equal(host.api.get("ballot", `${DECISION_ID}--alice`).values.otherText, "Initial written answer");
+  });
+
+  it("a linked task opens beside a vote in the Board's pane, and unloading the plugin closes that pane without sending a tick that was still waiting", async t => {
+    const host = await decisionHost(t), opened = [];
+    let closed = 0;
+    await host.device.journal.mutate("task", TASK_ID, {
+      title: "Linked task", description: "", status: "todo", assignee: "alice", priority: "none",
+      labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1000, archived: false,
+    });
+    await host.decision({ mode: "multiple", taskId: TASK_ID });
+    host.app.plugins.plugins["orbit-board"] = { api: { version: 1, openTask: async id => { opened.push(id); return true; } } };
+    const { child } = host.mount(DECISION_ID, { embedded: true, close: () => { closed += 1; } });
+    await child.openTask(TASK_ID);
+    assert.deepEqual([opened, closed], [[TASK_ID], 0], "the pane stays");
+    host.click(child.optionElements.get("a").control);
+    assert.ok(child.ballotTimer, "the tick waits a moment before it is saved");
+    const { mutate } = host.counts;
+    await host.kit.unload("orbit-decisions");
+    await host.advance(MINUTE);
+    delete host.app.plugins.plugins["orbit-board"];
+    assert.deepEqual([host.counts.mutate, host.notices(), closed], [mutate, [], 1]);
   });
 });

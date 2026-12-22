@@ -35,6 +35,17 @@ describe("decision dialog rendering", () => {
     assert.equal(host.editKeys(), 0);
   });
 
+  it("a language change closes an edit form in which nothing was changed and gives its keys back", async t => {
+    const host = await decisionHost(t);
+    await host.decision();
+    const { child } = host.openDialog();
+    host.click(child.editButton);
+    assert.ok(child.editing);
+    assert.equal(host.editKeys(), 1);
+    await host.speak("zh");
+    assert.deepEqual([child.editing, host.editKeys()], [null, 0]);
+  });
+
   for (const refused of [false, true]) it(`a language change while an edit is being saved ${refused ? "keeps an edit that is then refused" : "does not bring back an edit that is then saved"}`, async t => {
     const host = await decisionHost(t), id = await host.decision(), modal = host.openDialog(id), child = modal.child;
     const day = "2026-12-24";

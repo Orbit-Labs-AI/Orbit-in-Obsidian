@@ -30,7 +30,7 @@ const blockOf = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\`\n
 function createMember(clock, login, { format, tieBreaker, admins, members }, vault = null, files = {}) {
   const own = vault ?? createVault(createMemoryDisk(files, { clock }), { clock });
   const { source } = createSandbox({}, { builtins: own.disk.builtins(), globals: clock.globals() });
-  const { Journal } = source("orbit-core/collab/core.js"), { newId } = source("orbit-core/runtime/ids.js");
+  const { Journal } = source("orbit-core/collab/journal.js"), { newId } = source("orbit-core/runtime/ids.js");
   const { decisionState, heldBallotsOf } = source("orbit-core/collab/decisions-tally.js");
   const settings = Object.freeze({ decisionFormat: format, tieBreaker }), counts = { refresh: 0, mutate: 0, persons: 0 }, gates = [];
   let account = login;
@@ -38,7 +38,15 @@ function createMember(clock, login, { format, tieBreaker, admins, members }, vau
   const journal = new Journal({ adapter: own.adapter, actor: () => account, team: () => settings, isAdmin, checkIgnore: async () => false });
   const api = {
     version: 1,
-    workspace: { version: 1 },
+    workspace: {
+      version: 1,
+      async ensureStore() {},
+      async createDocument(path, text) {
+        const folder = path.slice(0, path.lastIndexOf("/"));
+        if (!own.getAbstractFileByPath(folder)) await own.createFolder(folder);
+        return own.create(path, text);
+      },
+    },
     getActor: () => account,
     isAdmin,
     team: () => ({ ...settings }),
@@ -69,12 +77,13 @@ function createMember(clock, login, { format, tieBreaker, admins, members }, vau
   };
 }
 
-async function openScreen(clock, member, teardown, { language = "en", renderer, prepare, another }) {
-  const dom = createDom({ clock }), before = dom.snapshot(), renders = [], places = [];
+async function openScreen(clock, member, teardown, { language = "en", identity = true, renderer, prepare, another }) {
+  const dom = createDom({ clock }), before = dom.snapshot(), renders = [], places = [], suggests = [];
   const MarkdownRenderer = { render: renderer ?? (async (_app, markdown, element) => { renders.push(markdown); element.createEl("p", { text: markdown }); }) };
   const host = createObsidian({ clock, dom, vault: member.vault, obsidian: { MarkdownRenderer } });
   const { app, obsidian } = host, { source, loaded } = host.sandbox(), { document: doc } = dom;
-  const settings = { language };
+  const settings = { language }, { registerEditorSuggest } = obsidian.Plugin.prototype;
+  obsidian.Plugin.prototype.registerEditorSuggest = function register(suggest) { suggests.push(suggest); return registerEditorSuggest.call(this, suggest); };
   class Identity extends obsidian.Plugin {
     onload() {
       Object.assign(this, { api: member.api, settings });
@@ -82,7 +91,7 @@ async function openScreen(clock, member, teardown, { language = "en", renderer, 
     }
   }
   const screen = printsAs({
-    kit: host, app, dom, doc, clock, source, loaded, obsidian, renders, settings, device: member, api: member.api, counts: member.counts, disk: member.disk, vault: member.vault,
+    kit: host, app, dom, doc, clock, source, loaded, obsidian, renders, suggests, settings, device: member, api: member.api, counts: member.counts, disk: member.disk, vault: member.vault,
     another, settle: () => clock.advance(0), frame: () => clock.frame(), advance: ms => clock.advance(ms),
     request: message => screen.plugin.api.request(message),
     notices: () => host.notices.map(notice => notice.messageEl.textContent),
@@ -152,7 +161,7 @@ async function openScreen(clock, member, teardown, { language = "en", renderer, 
     assert.deepEqual(left, [], "what the plugin left behind");
   });
   await prepare?.(screen);
-  await clock.until(host.start([{ id: "orbit-identity", Plugin: Identity }, { ...source("orbit-decisions/manifest.json"), Plugin: source("orbit-decisions/src/plugin.js") }]));
+  await clock.until(host.start([...(identity ? [{ id: "orbit-identity", Plugin: Identity }] : []), { ...source("orbit-decisions/manifest.json"), Plugin: source("orbit-decisions/src/plugin.js") }]));
   screen.plugin = app.plugins.plugins["orbit-decisions"];
   await clock.advance(START_WORK_MS);
   return screen;
