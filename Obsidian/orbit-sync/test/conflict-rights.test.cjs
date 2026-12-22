@@ -72,3 +72,19 @@ test("a page whose own properties make the member its owner stays theirs in a re
   await c.choose("notes/passage.md", "theirs");
   assert.match(c.text("notes/passage.md"), /on Friday/);
 });
+
+test("a record written by hand cannot pass off another file as the other version, to have it read or deleted", async t => {
+  const mark = "(conflict maint 2026-12-22 1000)", victims = ["notes/property.md", "notes/deleted.md", `notes/property ${mark}.md`, `img/passage ${mark}.md`, `notes/passage ${mark}.txt`];
+  const c = await createConflicts(t);
+  for (const victim of victims) if (c.text(victim) === null) c.put(victim, "somebody's page\n");
+  const before = victims.map(c.text);
+  for (const victim of victims) {
+    await c.forge("notes/passage.md", { copyPath: victim });
+    await c.choose("notes/passage.md", "keep");
+    await c.forge("img/plan.png", { copyPath: victim });
+    await assert.rejects(c.choose("img/plan.png", "theirs"), refused("The other version's copy is gone."), victim);
+  }
+  assert.deepEqual(victims.map(c.text), before);
+  assert.deepEqual(c.trashed, []);
+  assert.equal(c.text("img/plan.png"), VERSIONS["img/plan.png"].ours);
+});

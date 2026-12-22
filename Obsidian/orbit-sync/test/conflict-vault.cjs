@@ -97,6 +97,7 @@ async function createConflicts(t, { hooks = {}, identity = null } = {}) {
     ...vault, plugin, engine, store,
     record: p => records.get(p),
     choose: (p, choice) => store.resolve(records.get(p).id, choice),
+    forge: async (p, fields) => { vault.put(`${FOLDER}/${records.get(p).id}.json`, JSON.stringify({ ...records.get(p), ...fields })); await store.load(); },
     closed: p => s.read(s.bob, `${FOLDER}/${records.get(p).id}.json`) === null,
     sync: async () => { engine.dirty = true; await engine.cycle("manual"); return engine.status().state; },
     shared: s.remoteText,

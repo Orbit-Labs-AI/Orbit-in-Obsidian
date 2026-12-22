@@ -7,7 +7,7 @@ const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
-const { formatJson, matches, tokens } = require("./merge");
+const { formatJson, isCopyOf, matches, tokens } = require("./merge");
 const { UNSAFE } = require("./git");
 
 registerCatalogs([
@@ -29,11 +29,11 @@ const failureText = f => (f?.code === require("../../orbit-core/ui/load-state").
 
 function validRecord(v) {
   if (!v || typeof v !== "object" || v.schema !== 1 || !ID.test(v.id) || typeof v.path !== "string" || !v.path || !KINDS.has(v.kind)) return null;
-  const num = k => (Number.isInteger(v[k]) && v[k] >= 0 ? v[k] : 0);
+  const num = k => (Number.isInteger(v[k]) && v[k] >= 0 ? v[k] : 0), copy = str(v.copyPath);
   return {
     schema: 1, id: v.id, path: v.path, kind: v.kind, at: Number(v.at) || 0, line: num("line"), from: num("from"), to: Math.max(num("from"), num("to")),
     quote: str(v.quote), prefix: str(v.prefix), suffix: str(v.suffix), base: str(v.base), ours: str(v.ours), theirs: str(v.theirs),
-    oursLogin: str(v.oursLogin), theirsLogin: str(v.theirsLogin), copyPath: str(v.copyPath), pointer: Array.isArray(v.pointer) ? v.pointer : null,
+    oursLogin: str(v.oursLogin), theirsLogin: str(v.theirsLogin), copyPath: isCopyOf(copy, v.path) ? copy : "", pointer: Array.isArray(v.pointer) ? v.pointer : null,
     deletedBy: v.deletedBy === "ours" ? "ours" : "theirs",
   };
 }
