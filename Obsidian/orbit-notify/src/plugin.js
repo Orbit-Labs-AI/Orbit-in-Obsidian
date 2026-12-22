@@ -9,7 +9,6 @@ const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { useSidebarTabs, revealSideView } = require("../../orbit-core/runtime/sidebar-tabs");
 const { inStore, place, placeOf, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
-const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
@@ -31,7 +30,7 @@ const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
 const POLL_INTERVAL_MS = 60000, POLL_MAX_INTERVAL_MS = 600000, MORE_DELAY_MS = 1500, COUNT_DELAY_MS = 250;
 const FOCUS_REFRESH_AFTER_MS = 30000, HELD_RECHECK_MS = 15000, SNOOZE_TIMER_MAX_MS = 86400000;
-const MAINTAINERS_MAX_AGE_MS = 600000, BALLOTS_MAX_AGE_MS = 1000;
+const BALLOTS_MAX_AGE_MS = 1000;
 
 const mdMod = () => require("../../orbit-core/collab/markdown");
 const ptMod = () => require("../../orbit-core/collab/personal-tasks");
@@ -402,7 +401,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     on("orbit-sync:changed", i => this.onSyncChanged(i));
     on("orbit-sync:pulled", i => { void this.onSyncPulled(i); });
     this.register(changeBus(this.app).subscribe(["git.head"], d => { void this.noteHeadMove(headMoveOf(d)); }));
-    on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.());
+    on("orbit-sync:team-settings", () => { this.settingsTab?.refreshTeam?.(); this.schedule({ releases: true }); });
     on("orbit-references:changed", () => this.registerNoticeReferences());
     this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _d, cache) => {
@@ -449,7 +448,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.registerEvent(this.app.vault.on(name, (file, oldPath) => {
         const paths = [file?.path, oldPath].filter(p => typeof p === "string");
         if (name !== "modify" && (file?.extension === "md" || paths.some(p => p.endsWith(".md")))) this.statsVersion = (this.statsVersion || 0) + 1;
-        if (paths.some(p => p === this.syncConfigPath())) this.maintainersMemo = null;
         if (this.invalidateStorePaths(paths)) this.schedule({ releases: true });
       }));
     }
@@ -1020,17 +1018,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!path || inStore(path) || ptMod().isPersonalTaskPath(path)) return false;
     return safely(() => { const f = fileOf(this.app, path); return !require("../../orbit-core/collab/properties").boardKindOf(path, f && this.app.metadataCache.getFileCache(f)?.frontmatter); }, false);
   }
-  syncConfigPath() { return safely(() => teamConfigPath(rootNames(this.app), "sync.json"), ""); }
-  maintainerLogins() {
-    const memo = this.maintainersMemo;
-    if (memo && Date.now() - memo.at < MAINTAINERS_MAX_AGE_MS) return memo.promise;
-    const entry = { at: Date.now(), promise: null };
-    entry.promise = (async () => {
-      try { const cfg = JSON.parse(await this.app.vault.adapter.read(this.syncConfigPath())); return isArr(cfg?.maintainers) ? cfg.maintainers.filter(validLogin) : []; }
-      catch { if (this.maintainersMemo === entry) this.maintainersMemo = null; return []; }
-    })();
-    return (this.maintainersMemo = entry).promise;
-  }
+  verifiedMaintainers() { const list = this.teamSettings()?.maintainers; return isArr(list) ? list.filter(validLogin) : null; }
+  async maintainerLogins() { return this.verifiedMaintainers() || (safely(() => this.provider()?.admins?.(), null) || []).filter(validLogin); }
   async resendMentions(path, { notice = true } = {}) {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error(ERR.identity);
