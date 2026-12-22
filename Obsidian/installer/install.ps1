@@ -93,6 +93,9 @@ class InstallStop : System.Exception {
 
 function Stop-Install([string]$m, [int]$c = 1) { throw [InstallStop]::new($m, $c) }
 function Stop-U([string]$m, [int]$c = 1) { if ($script:Installing) { Stop-Install $m $c }; Stop-Install "$m Nothing was changed." $c }
+function Stop-FileError([string]$Path, [System.Exception]$Cause) {
+  Stop-U "Cannot access $Path ($($Cause.GetBaseException().Message)). Close Obsidian and run the installer again."
+}
 function Say([string]$t) { Write-Host $t }
 function P { [System.IO.Path]::Combine([string[]]$args) }
 function Has([string]$p, [string]$t = 'Any') { Test-Path -LiteralPath $p -PathType $t }
@@ -128,7 +131,8 @@ function Cmp-Ver($a, $b) {
 
 function Read-Plugins([string]$p) {
   if (-not (Has $p)) { return ,@() }
-  $txt = [System.IO.File]::ReadAllText($p, $Utf8).Trim()
+  try { $txt = [System.IO.File]::ReadAllText($p, $Utf8).Trim() }
+  catch { Stop-FileError $p $_.Exception }
   if (-not $txt.StartsWith('[')) { Stop-U "$p is not a list of plugin IDs; fix or remove it." }
   $it = (ConvertFrom-Json -InputObject ('{"items":' + $txt + '}')).items
   foreach ($x in $it) { if ($x -isnot [string]) { Stop-U "$p is not a list of plugin IDs; fix or remove it." } }
@@ -206,13 +210,21 @@ function Save-Original([string]$Source, [string]$Old) {
     try {
       [System.IO.File]::Copy($Source, $Old, $false)
       Assert-SameFile $Old $Source
-    } catch { Stop-U "Cannot back up $Source ($($_.Exception.Message))." }
+    } catch [InstallStop] { throw }
+    catch { Stop-FileError $Source $_.Exception }
   }
+}
+
+function Set-ReadOnly([string]$Path, [bool]$Value) {
+  $item = Get-Item -LiteralPath $Path -Force
+  if ($item.IsReadOnly -ne $Value) { $item.IsReadOnly = $Value }
 }
 
 function Put-File([string]$Source, [string]$Target) {
   $dir = Split-Path -Parent $Target
   Assert-Path $dir $true; Assert-Path $Target $false
+  if (Has $Target Leaf) { Set-ReadOnly $Target $false }
+  if (-not $Source) { [System.IO.File]::Delete($Target); return }
   $staged = Staged-Name $dir
   try {
     [System.IO.File]::Copy($Source, $staged, $false)
@@ -224,16 +236,19 @@ function Put-File([string]$Source, [string]$Target) {
 }
 
 function Ensure-Folder([string]$Path) {
-  if (-not (Has $Path)) { Mkdir $Path; $script:Created += $Path }
+  if (-not (Has $Path)) { $script:Created += $Path; Mkdir $Path }
 }
 
 function Change-File([string]$Dest, [string]$Old, [string]$Next) {
   if (-not (Has $Old Leaf)) { $Old = '' }
-  Assert-SameFile $Dest $Old
-  if (-not $Old -and -not $Next) { return }
-  $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next }
-  if ($Next) { Put-File $Next $Dest }
-  else { [System.IO.File]::Delete($Dest) }
+  try {
+    Assert-SameFile $Dest $Old
+    if (-not $Old -and -not $Next) { return }
+    $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
+    $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
+    Put-File $Next $Dest
+  } catch [InstallStop] { throw }
+  catch { Stop-FileError $Dest $_.Exception }
 }
 
 function Restore-Changes {
@@ -242,14 +257,15 @@ function Restore-Changes {
     $change = $script:Touched[$i]
     try {
       Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path (Split-Path -Parent $change.Dest) $true
-      if (Same-File $change.Dest $change.Old) { continue }
-      if ($change.Old) { Put-File $change.Old $change.Dest }
-      else { [System.IO.File]::Delete($change.Dest) }
-      Assert-SameFile $change.Dest $change.Old
+      if (-not (Same-File $change.Dest $change.Old)) {
+        Put-File $change.Old $change.Dest
+        Assert-SameFile $change.Dest $change.Old
+      }
+      if ($change.Old) { Set-ReadOnly $change.Dest $change.ReadOnly }
     } catch { $restored = $false; [Console]::Error.WriteLine("Cannot restore $($change.Dest): $($_.Exception.Message)") }
   }
   for ($i = $script:Created.Count - 1; $i -ge 0; $i--) {
-    try { [System.IO.Directory]::Delete($script:Created[$i]) }
+    try { if (Has $script:Created[$i]) { [System.IO.Directory]::Delete($script:Created[$i]) } }
     catch { $restored = $false; [Console]::Error.WriteLine($_.Exception.Message) }
   }
   return $restored

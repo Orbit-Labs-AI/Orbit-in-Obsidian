@@ -527,7 +527,13 @@ describe("one-step installer for Windows", () => {
     assert.deepEqual(tree(target), before);
   });
 
-  it("a locked build or enabled list rolls back a Windows uninstall and leaves no temporary files", { skip: supported && "Windows only" }, async () => {
+  it("a Windows file error identifies the blocked file and tells the member how to retry", () => {
+    assert.ok(text.includes("Close Obsidian and run the installer again."));
+    assert.ok(text.includes("GetBaseException().Message"));
+  });
+
+  it("a locked build or enabled list rolls back a Windows uninstall, including read-only files, and says how to retry", { skip: supported && "Windows only" }, async () => {
+    const { chmodSync, statSync } = await import("node:fs");
     const target = vault("Locked on Windows", { plugins: ["orbit-identity", "orbit-board", "other"], files: {
       "plugins/orbit-identity/main.js": "old",
       "plugins/orbit-identity/data.json": "{}",
@@ -539,11 +545,19 @@ describe("one-step installer for Windows", () => {
       '$lock = [IO.File]::Open($env:LOCKED, "Open", "Read", "Read")',
       'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
     ].join("\n");
-    for (const name of ["plugins/orbit-board/styles.css", "community-plugins.json"]) {
+    const program = path.join(target, ".obsidian", "plugins", "orbit-identity", "main.js");
+    chmodSync(program, 0o444);
+    for (const name of ["plugins/orbit-identity/main.js", "plugins/orbit-board/styles.css", "community-plugins.json"]) {
       const locked = path.join(target, ".obsidian", name);
       const env = { ...process.env, APPDATA: root, TEMP: root, TMP: root, LOCKED: locked, SHELL_EXE: shell, INSTALLER: PS1, TARGET: target };
-      await assert.rejects(run(shell, ["-NoProfile", "-Command", command], { env }), e => /restored/i.test(e.stdout + e.stderr));
+      await assert.rejects(run(shell, ["-NoProfile", "-Command", command], { env }), e => {
+        const out = e.stdout + e.stderr;
+        assert.ok(out.includes(locked), out);
+        assert.match(out, /Close Obsidian and run the installer again\./);
+        return /restored/i.test(out);
+      });
       assert.deepEqual(tree(target), before);
+      assert.equal(statSync(program).mode & 0o200, 0, "the original is still read-only");
     }
   });
 
