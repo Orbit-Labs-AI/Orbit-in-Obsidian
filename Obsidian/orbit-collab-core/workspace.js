@@ -450,6 +450,7 @@ class WorkspaceService {
     if (!source?.values) return undefined;
     const v = source.values;
     return {
+      boardKind: source.source?.boardKind || "",
       owner: v.owner || "", permission: v.permission || "team",
       editors: Array.isArray(v.editors) ? v.editors : [],
       assignees: Array.isArray(source.assignees) ? source.assignees : (Array.isArray(v.assignees) ? v.assignees : []),
@@ -1771,10 +1772,11 @@ class WorkspaceService {
     await this.vault.create(p, `${this.personalDocument(member)}\n${personalMod().emptyRegion()}`);
     return p;
   }
-  boardPageKind(path) {
+  indexedBoardPage(path) {
     const parsed = this.parsed?.get(path), file = this.fileAt(path);
-    if (!parsed?.stamp || this.restored || this.quarantine.has(path) || parsed.document.file !== file || parsed.stamp !== stampOf(file?.stat, true)) return "";
-    return parsed.document.source.boardKind || "";
+    if (!parsed?.stamp || !file || this.restored || this.quarantine.has(path) || parsed.document.file !== file) return null;
+    const kind = parsed.document.source.boardKind;
+    return kind ? { kind, current: parsed.stamp === stampOf(file.stat, true) } : null;
   }
   documentSnapshot(path, raw, pre = null) {
     const fm = pre?.fm ?? splitFrontmatter(raw, parseYaml).properties;

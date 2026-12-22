@@ -45,4 +45,4 @@ function boardPageExempt(path, action, actor, { memberRoot, members }, kindOf) {
   return action === "edit" && kindOf(board.page) === boardKind(board.page);
 }
 
-module.exports = { boardPageExempt, boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT };
+module.exports = { boardPageExempt, boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT, MANAGED_NOTICE };

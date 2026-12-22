@@ -207,7 +207,7 @@ function fieldValue(field, value, snapshot = {}, record) {
 
 const docPolicyOf = r => r?.values ? { permission: r.values.permission, owner: r.values.owner, editors: r.values.editors, assignees: r.assignees || (r.values.assignee ? [r.values.assignee] : []) } : null;
 
-function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } = {}) {
+function noteAccessCheck(app, api, path, { action = "edit", actor, to, doc } = {}) {
   if (typeof api?.access?.can !== "function" || !path) return null;
   const resolved = actor !== undefined ? actor : api.getActor?.();
   let v = null;
@@ -228,12 +228,20 @@ function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } =
   return { text, verdict: v, owners: v.owners || [] };
 }
 
+function noteAccessRefusal(app, api, path, opts) {
+  const ref = noteAccessCheck(app, api, path, opts);
+  return ref?.verdict?.pendingBoardPage ? null : ref;
+}
+
 async function assertNoteAccess(app, api, path, opts = {}) {
-  if (typeof api?.access?.can !== "function" || !path) return null;
-  let ref = noteAccessRefusal(app, api, path, opts);
+  let ref = noteAccessCheck(app, api, path, opts);
   if (ref?.verdict?.reason === "loading" && typeof api.access.ready === "function") {
     try { await api.access.ready(); } catch {}
-    ref = noteAccessRefusal(app, api, path, opts);
+    ref = noteAccessCheck(app, api, path, opts);
+  }
+  if (ref?.verdict?.pendingBoardPage) {
+    await api.workspace?.recheck?.([path]);
+    ref = noteAccessCheck(app, api, path, opts);
   }
   if (ref) throw new Error(ref.text);
   return null;
