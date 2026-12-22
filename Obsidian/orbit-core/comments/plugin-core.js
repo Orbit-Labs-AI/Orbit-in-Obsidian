@@ -567,7 +567,8 @@ class CommentsCorePlugin extends Plugin {
 
   openDraft(cap) {
     const { api, anchor } = cap, landed = id => Boolean(api.get?.("comment", id) || safe(() => api.hidden?.("comment", id)));
-    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor }, { paths: this.pathsOf(anchor.path), landed }));
+    const paths = this.pathsOf(anchor.path).filter(p => p === anchor.path || !this.fileAt(p));
+    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor }, { paths, landed }));
     this.closeComposers(cap.draft);
     return cap;
   }

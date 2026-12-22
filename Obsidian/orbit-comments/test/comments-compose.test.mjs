@@ -13,6 +13,7 @@ const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { captureAnchor } = require("../../orbit-core/collab/comment-anchor");
 const { legacyEnd } = require("../../orbit-core/collab/comment-origin");
 const { digest } = require("../../orbit-core/markdown/markdown");
+const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const { device, disposeDevices, sharedVault } = require("../../orbit-collab-core/test/comment-service-fixture.cjs");
 const { CommentsCorePlugin } = loadLocal(path.join(coreDir, "plugin-core.js"), host);
 
@@ -242,6 +243,43 @@ test("a comment written while its note is renamed is saved on the renamed note a
   assert.deepEqual(scene.posted(), [{ text: "Send me once, please", path: "b.md", words: PASSAGE }]);
   assert.deepEqual(scene.drafts(), []);
   scene.stop();
+});
+
+test("a draft follows the open note's new name when typing continues or a send fails after the rename", async () => {
+  for (const send of [false, true]) {
+    const scene = await noteScene({ post: async () => { throw new Error("offline"); } });
+    (await scene.select(PASSAGE)).type("About the budget");
+    scene.rename("b.md");
+    if (send) await scene.send();
+    else scene.composer().type("About the budget, continued");
+    scene.close();
+    const words = send ? "About the budget" : "About the budget, continued";
+    assert.equal((await scene.select(PASSAGE)).getValue(), words);
+    scene.stop();
+    const at = NOTE.indexOf(PASSAGE);
+    assert.deepEqual([...olderBuild(scene.app).compose], [[`b.md::range::${at}::${at + PASSAGE.length}`, words]]);
+  }
+});
+
+test("a new note's draft is not offered in a note that used to have its name", async t => {
+  t.after(disposeDevices);
+  const ideas = "Ask Lin about the draft.", vault = sharedVault({ "Plan.md": NOTE, "Untitled.md": ideas });
+  const alice = device(vault), { api } = alice.plugin, moves = new PathMoves({ app: alice.app });
+  moves.noteRename("Untitled.md", "Plan.md");
+  api.moves = { history: name => moves.history(name) };
+  const plugin = Object.assign(Object.create(CommentsCorePlugin.prototype), { app: alice.app, provider: () => api, composeDrafts: new ComposeDrafts(), rails: new Set() });
+  await alice.workspace.scan();
+  const open = async (name, words) => {
+    const text = vault.files.get(name), from = text.indexOf(words), to = from + words.length;
+    const anchor = await api.comments.capture({ path: name, expectedHash: digest(text), from, to });
+    return plugin.openDraft({ anchor, api, actor: "alice", file: vault.objects.get(name), passage: { text, from, to, mode: "text" } });
+  };
+  const { draft, spot } = await open("Untitled.md", ideas);
+  draft.text = "Meant for the ideas";
+  plugin.composeDrafts.keep(draft, spot);
+  const other = await open("Plan.md", PASSAGE);
+  assert.deepEqual([other.draft.text, other.lost], ["", false]);
+  assert.equal((await open("Untitled.md", ideas)).draft.text, "Meant for the ideas");
 });
 
 test("an unsent comment follows its note when the note or a folder above it is renamed", async () => {
