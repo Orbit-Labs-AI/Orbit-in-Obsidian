@@ -97,6 +97,9 @@
     "orbit-collab-core/test/reminders.test.mjs": [
       "app app"
     ],
+    "orbit-collab-core/test/rendered-mentions.test.mjs": [
+      "app app"
+    ],
     "orbit-collab-core/test/restarts.test.mjs": [
       "app app"
     ],
