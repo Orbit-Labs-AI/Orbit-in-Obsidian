@@ -209,8 +209,7 @@ function contentRange(block, masked = null) {
   return begin ? { start: begin.end, end: end.start } : null;
 }
 
-function commentRange(block, id, masked = null) {
-  const source = masked ?? maskCodeFences(block);
+function commentMarks(block, id, source) {
   const openings = [...source.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
   const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
   if (!openings.length && !end) return null;
@@ -218,10 +217,12 @@ function commentRange(block, id, masked = null) {
   const m = openings[0], start = m.index;
   const from = start + m[0].length + (block[start + m[0].length] === "\n" ? 1 : 0);
   const slice = block.slice(from, end.start);
-  if (from > end.start || (commentHash(slice) !== m[2] && hash(slice) !== m[2])) {
-    throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
-  }
-  return { start, end: end.end, from, to: end.start };
+  return { start, end: end.end, from, to: end.start, typed: from > end.start || (commentHash(slice) !== m[2] && hash(slice) !== m[2]) };
+}
+function commentRange(block, id, masked = null) {
+  const marks = commentMarks(block, id, masked ?? maskCodeFences(block));
+  if (marks?.typed) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  return marks;
 }
 
 function rememberParsed(raw, value) {
@@ -511,4 +512,5 @@ module.exports = {
   STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath,
   isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks,
   emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, sameTaskBlock, syncComments, projectComments,
+  ARRAY_FIELDS, LABEL, META, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
 };
