@@ -14,7 +14,8 @@ const CURSOR = /^(n|o):(\d{1,16}):([A-Za-z0-9._:-]{1,160})$/, ITEM_ID = /^[A-Za-
 const READ_PREFIX = "ia:", SEEN_PREFIX = "ix:", SYSTEM_SENDER = Object.freeze({ key: "orbit", system: true });
 const refuse = (msg, code = "INVALID_ARGUMENT") => reqErr().requestRefusal(msg, code);
 const iso = t => (Number.isFinite(t) && t > 0 ? new Date(t).toISOString() : "");
-const oneLine = (s, max) => String(s || "").replace(/\s+/g, " ").trim().slice(0, max);
+const oneLine = (s, max) => Array.from(String(s || "").replace(/\s+/g, " ").trim()).slice(0, max).join("");
+const jsonBytes = item => Buffer.byteLength(JSON.stringify(item.out ?? item));
 
 const encodeCursor = (order, item) => `${order === "oldest" ? "o" : "n"}:${Math.max(0, Math.trunc(item.time))}:${item.id}`;
 function decodeCursor(text) {
@@ -28,14 +29,14 @@ const compare = (order, a, b) => (
     : b.time - a.time || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
 );
 
-function pageOf(items, { order = "newest", limit = 20, cursor = null, maxBytes = BOARD_BYTES_MAX, sizeOf = i => JSON.stringify(i.out ?? i).length } = {}) {
+function pageOf(items, { order = "newest", limit = 20, cursor = null, maxBytes = BOARD_BYTES_MAX, sizeOf = jsonBytes } = {}) {
   const sorted = [...items].sort((a, b) => compare(order, a, b));
   const start = cursor ? sorted.findIndex(i => compare(order, i, cursor) > 0) : 0;
   const rest = start < 0 ? [] : sorted.slice(start), page = [];
-  let bytes = 0;
+  let bytes = 2;
   for (const item of rest) {
     if (page.length >= limit) break;
-    const size = sizeOf(item);
+    const size = sizeOf(item) + (page.length ? 1 : 0);
     if (page.length && bytes + size > maxBytes) break;
     page.push(item);
     bytes += size;
@@ -136,7 +137,8 @@ class AgentBoard {
         },
       });
     }
-    const all = [...this.activityMap(actor, api, rows).values()].map(r => [r, false]).concat(this.todos(rows).map(r => [r, true]));
+    const todos = this.todos(rows), times = todos.length ? this.arrivals(actor, todos, { record: false }) : null;
+    const all = [...this.activityMap(actor, api, rows).values()].map(r => [r, false]).concat(todos.map(r => [r, true]));
     for (const [row, todo] of all) {
       if (!todo && /^(?:message|agent:notice):/.test(String(row.group || ""))) continue;
       const link = commentRef(row), model = link ? this.threadCache?.models.get(link.topicId)?.model : null;
@@ -145,14 +147,16 @@ class AgentBoard {
       const from = row.kind === "notice" ? SYSTEM_SENDER
         : sender && row.agent === true && sender.agent === null ? identityOut(I.parseIdentity({ login: sender.login, agent: "*" })) : identityOut(sender);
       const path = row.path || row.sourcePath || (row.kind === "page" ? row.targetId : "") || "";
+      const time = Number(row.at) || (todo ? times.get(row.id) : 0);
+      const task = row.kind === "task" || row.kind === "assignment" ? row.targetId || (row.topicKind === "task" ? row.topicId : "") : "";
       entries.push({
-        id: row.id, time: Number(row.at) || 0, scopes: new Set(["member"]), paths: path ? [path] : [],
+        id: row.id, time, scopes: new Set(["member"]), paths: path ? [path] : [],
         thread: link?.topicId || "", row: row.id, notice: null, recipients: [me],
         out: {
           id: row.id, source: todo ? "todo" : "activity", kind: rowKind(row, todo), section: todo ? todoSection(row) || "tasks" : activitySection(row),
-          at: iso(Number(row.at)), from, to: [identityOut(me)], ...(path ? { path } : {}),
+          at: iso(time), from, to: [identityOut(me)], ...(path ? { path } : {}),
           ...(link ? { thread: link.topicId, ...(link.commentId ? { comment: link.commentId } : {}), ...(model?.state ? { threadState: model.state } : {}) } : {}),
-          ...(row.kind === "task" || row.kind === "assignment" ? { task: row.targetId || "" } : {}),
+          ...(task ? { task } : {}),
           ...(row.kind === "decision" ? { decision: row.targetId || row.decisionId || "" } : {}),
           ...(row.kind === "page" ? { review: path } : {}),
           read: readFor(row.id, () => (todo ? this.todoRead(row.id, actor) : row.read === true)),
@@ -188,25 +192,41 @@ class AgentBoard {
       });
       out.decisions = (entry.notice.decisions || []).map(id => ({ id, ...info("decision", id) }));
     }
-    if (entry.thread) out.thread = await this.threadOut(entry.thread);
+    if (entry.thread) out.thread = await this.threadOut(entry.thread, out.comment || entry.thread);
     if (typeof out.task === "string" && out.task) out.taskInfo = info("task", out.task);
     if (typeof out.decision === "string" && out.decision) out.decisionInfo = info("decision", out.decision);
     if (out.review) { const rev = this.review(api, out.review); out.reviewInfo = rev ? { state: rev.state || "", round: rev.round ?? null } : { missing: true }; }
     return out;
   }
-  async threadOut(id) {
+  async threadOut(id, selected) {
     const comments = this.commentsPluginApi?.();
     const model = comments ? await Promise.resolve().then(() => comments.thread(id)).catch(() => null) : null;
     if (!model) return { id, available: false };
-    const I = ids();
+    const I = ids(), visible = (model.comments || []).filter(i => !i.deleted);
+    const target = visible.find(i => i.id === selected);
+    let remaining = Math.max(0, BOARD_BYTES_MAX - Buffer.byteLength(String(target?.body || "")));
+    const textOf = comment => {
+      const body = String(comment.body || "");
+      if (comment === target) return { body };
+      const size = Buffer.byteLength(body);
+      if (size <= remaining) { remaining -= size; return { body }; }
+      let end = 0;
+      for (const char of body) {
+        const bytes = Buffer.byteLength(char);
+        if (bytes > remaining) break;
+        end += char.length;
+        remaining -= bytes;
+      }
+      return { body: body.slice(0, end), truncated: true, length: body.length };
+    };
     return {
       id, available: true, path: model.path || "", state: model.state || "", deleted: Boolean(model.deleted),
       quote: model.anchor?.quote || model.anchor?.original || "",
       headings: (model.anchor?.headings || []).map(i => (typeof i === "string" ? i : i?.text || "")).filter(Boolean),
       line: model.anchor?.startLine ?? null,
-      comments: (model.comments || []).filter(i => !i.deleted).map(i => ({
+      comments: visible.map(i => ({
         id: i.id, parent: i.parentId || "", from: identityOut(I.identityOfAuthors(i.authors, i.agent || null, i.author)),
-        at: i.createdAt || "", body: String(i.body || "").slice(0, 2000),
+        at: i.createdAt || "", ...textOf(i),
       })),
     };
   }

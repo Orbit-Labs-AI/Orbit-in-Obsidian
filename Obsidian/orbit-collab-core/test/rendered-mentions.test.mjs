@@ -63,16 +63,16 @@ function setup(t) {
     processors[0](section, { sourcePath: "Notes/a.md" });
     return section;
   };
-  const open = notePath => {
-    const root = env.element("div", { parent: env.doc.body });
-    env.element("div", { className: "view-header-title-container", parent: root });
+  const open = (notePath, window = env) => {
+    const root = window.element("div", { parent: window.doc.body });
+    window.element("div", { className: "view-header-title-container", parent: root });
     const view = Object.assign(new MarkdownView(), { file: { path: notePath, extension: "md" }, containerEl: root, getViewData: () => "---\nAuthor:\n  - alice\n---\nText\n" });
     leaves.push({ view });
     return root;
   };
   const app = plugin.app, reported = [];
   app.orbitDiagnostics = { push: record => reported.push(record) };
-  return { extension, plugin, members, reported, render, open, pass: () => t.mock.timers.tick(100) };
+  return { extension, plugin, members, reported, render, open, pass: () => t.mock.timers.tick(100), IdentityExtension };
 }
 
 const pills = root => root.querySelectorAll(".orbit-mention").map(node => node.textContent);
@@ -90,6 +90,30 @@ test("a rendered mention on one open page keeps no other open page from getting 
   first.appendChild(render("Please look, @bob"));
   extension.decorate();
   assert.equal(second.querySelectorAll(".orbit-author-control").length, 1);
+});
+
+test("disabling Identity removes the people controls in every window and a reload binds them to the new instance", t => {
+  const { extension, plugin, open, pass, IdentityExtension } = setup(t);
+  const other = renderEnv(), main = open("Notes/Here.md"), popout = open("Notes/There.md", other);
+  plugin.app.workspace.containerEl = main.ownerDocument.body;
+  const container = other.element("div", { className: "metadata-container", parent: popout });
+  const row = other.element("div", { className: "metadata-property", parent: container, attributes: { "data-property-key": "author" } });
+  other.element("div", { className: "metadata-property-value", parent: row });
+  const calls = [];
+  extension.setAuthors = async () => { calls.push("old"); };
+  pass();
+  assert.ok(row.querySelector(".orbit-author-remove"));
+  extension.dispose();
+  assert.equal(main.querySelectorAll(".orbit-author-control").length, 0);
+  assert.equal(popout.querySelectorAll(".orbit-author-control").length, 0);
+  assert.ok(!row.classList.contains("orbit-property-person"));
+  const live = new IdentityExtension(plugin);
+  t.after(() => live.dispose());
+  live.setAuthors = async p => { calls.push(p); };
+  live.registerEditor();
+  pass();
+  row.querySelector(".orbit-author-remove").dispatchEvent(other.event("click", { bubbles: true }));
+  assert.deepEqual(calls, ["Notes/There.md"]);
 });
 
 test("open editors draw their mentions again when the member list changes, and only then", t => {

@@ -29,6 +29,54 @@ async function signedIn(t, options = {}) {
 }
 const locked = host => host.plugin.access.editRefusal("Notes/Plan.md") !== null;
 
+test("changes in conditional, nested, missing, system and worktree configs invalidate the login even on a plain focus", async t => {
+  const { execFileSync } = require("node:child_process");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-git-account-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { identityStamp } = loadLocal(path.resolve(__dirname, "../src/git-identity.js"), {});
+  const vault = path.join(root, "work", "vault"), system = path.join(root, "system");
+  const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_SYSTEM: system, GIT_CONFIG_GLOBAL: path.join(root, "global") };
+  const git = (...args) => execFileSync("git", ["-C", vault, ...args], { env, encoding: "utf8" }).trim();
+  const mail = login => `1+${login}@users.noreply.github.com`;
+  const write = (file, login) => fs.writeFileSync(file, "[user]\n email = " + mail(login) + "\n");
+  fs.mkdirSync(vault, { recursive: true });
+  git("init", "-q");
+  git("config", "extensions.worktreeConfig", "true");
+  write(system, "alice");
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, '[includeIf "gitdir:~/work/"]\n path = "~/work/nested file" # home\n');
+  fs.writeFileSync(path.join(root, "work/nested file"), "[include]\n path = target\n");
+  const target = path.join(root, "work/target");
+  let previous = await identityStamp(vault, { env });
+  const statOnly = { stat: fs.promises.stat, readFile() { throw new Error("an unchanged config was read again"); } };
+  assert.equal(await identityStamp(vault, { env, files: statOnly }), previous);
+  const h = await signedIn(t, { stamp: previous });
+  const verify = async login => {
+    assert.equal(git("config", "--get", "user.email"), mail(login));
+    const stamp = await identityStamp(vault, { env });
+    assert.notEqual(stamp, previous);
+    assert.equal(stamp.includes(mail(login)), false);
+    previous = stamp;
+    Object.assign(h.state, { stamp, login });
+    const before = h.state.identityReads;
+    for (let i = 0; i < 2; i++) {
+      h.windowHandlers.get("focus")();
+      await h.plugin.identityCheck;
+      assert.equal(h.plugin.getActor(), login);
+    }
+    assert.equal(h.state.identityReads - before, 1);
+  };
+  write(target, "bob");
+  await verify("bob");
+  write(target, "bob-at-work");
+  await verify("bob-at-work");
+  fs.unlinkSync(target);
+  await verify("alice");
+  write(system, "alice-second");
+  await verify("alice-second");
+  write(path.join(vault, ".git/config.worktree"), "carol");
+  await verify("carol");
+});
+
 test("Identity carries the decision's final page check through to the tie-break write", async t => {
   const { plugin } = await signedIn(t);
   plugin.journal.tiebreak = (id, choice, options) => options?.beforeWrite?.();
