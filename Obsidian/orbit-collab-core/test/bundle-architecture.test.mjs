@@ -67,6 +67,8 @@ const COLLAB_DYNAMIC_KEYS = {
   ],
   "orbit-identity": [
     "Retired deleted-document log record",
+    "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.",
+    "Git could not say whether it ignores the history packs, so nothing was removed.",
   ],
   "orbit-sync": [
     "untrusted configuration rolled back locally",

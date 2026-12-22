@@ -499,6 +499,12 @@ class HistoryStore {
     this.indexDirty = true;
     return { pack, records: stored, indexBytes: Buffer.byteLength(index) };
   }
+  async assertShared(packs, ignored = list => gitIgnores(this.adapter.getBasePath?.(), list)) {
+    if (!packs.length || await ignored(packs.flatMap(p => [p.file, p.body])) === false) return;
+    throw new Error(
+      t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }),
+    );
+  }
   async removeTemporary(now, check) {
     if (typeof this.adapter.stat !== "function") return 0;
     const listed = await historyFiles(this.adapter), root = HISTORY_ROOT_OF();
@@ -511,18 +517,8 @@ class HistoryStore {
     }
     return removed;
   }
-  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored = list => gitIgnores(this.adapter.getBasePath?.(), list) } = {}) {
+  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored } = {}) {
     return this.locked(async () => {
-      let guarded = false;
-      const guard = async pack => {
-        if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) {
-          throw new Error(
-            t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }),
-          );
-        }
-        guarded = true;
-      };
       ensure(validLogin(observer), "Packing needs a valid observer login.");
       const summary = { candidates: 0, packs: [], packed: 0, removed: 0, skipped: [], temporary: await this.removeTemporary(now, check) };
       await this.refresh();
@@ -533,10 +529,11 @@ class HistoryStore {
       const fileById = new Map(own.map(e => [e.id, e.file])), known = new Map();
       for (const p of this.packs.values()) if (p) p.entries.forEach((e, i) => { if (!known.has(e.id)) known.set(e.id, { pack: p, index: i }); });
       await prepare(); await check();
+      await this.assertShared([...new Set(own.filter(e => known.has(e.id)).map(e => known.get(e.id).pack))], ignored);
       const records = [];
       for (const e of own) {
         const packed = known.has(e.id) ? await this.copy(known.get(e.id)) : null;
-        if (packed) { await check(); await guard(known.get(e.id).pack); if (await this.removeLoose(e.file, packed)) summary.removed++; continue; }
+        if (packed) { await check(); if (await this.removeLoose(e.file, packed)) summary.removed++; continue; }
         const rec = await this.readLoose(e.file); if (rec) records.push(rec);
       }
       records.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
@@ -544,7 +541,7 @@ class HistoryStore {
         await check();
         const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
         summary.packs.push(pack.id); summary.packed += stored.length;
-        await guard(pack);
+        await this.assertShared([pack], ignored);
         for (const rec of stored) {
           await check();
           if (await this.removeLoose(fileById.get(rec.id) || recordAt("history", rec.id, rec.at), rec)) summary.removed++;

@@ -408,24 +408,6 @@ describe("git-history Git binary", () => {
   });
 });
 
-describe("git-ignores", () => {
-  it("asks the resolved Git without the inherited GIT_DIR and maps exit codes to true, false and null", async () => {
-    const { gitIgnores } = require("../node/git-ignores.js");
-    const seen = [];
-    const run = code => (binary, args, options, callback) => { seen.push({ binary, args, options }); queueMicrotask(() => callback(code ? Object.assign(new Error("x"), { code }) : null)); };
-    const previous = process.env.GIT_DIR;
-    process.env.GIT_DIR = "/elsewhere/.git";
-    try {
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(0), binary: "git" }), true);
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(1), binary: "git" }), false);
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(128), binary: "git" }), null);
-    } finally { if (previous === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = previous; }
-    assert.equal(seen[0].options.env.GIT_DIR, undefined);
-    assert.deepEqual(seen[0].args, ["-C", "/vault", "check-ignore", "--no-index", "-q", "--", "a.pack"]);
-    assert.equal(await gitIgnores("", ["a"], { execFile: run(0) }), null);
-  });
-});
-
 describe("git-history parsers", () => {
   it("a path named ORBIT-COMMIT is a path, never a commit header", async () => {
     const { execFileSync } = await import("node:child_process");

@@ -1698,8 +1698,8 @@ class WorkspaceService {
     catch (e) {
       this.warn("history.compact-failed", { error: errName(e) });
       fail(state === "paused"
-        ? t("History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.", { error: errMsg(e) })
-        : errMsg(e));
+        ? t("History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.", { error: t(errMsg(e)) })
+        : t(errMsg(e)));
     }
     if (res.removed || res.packs.length) {
       try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }
