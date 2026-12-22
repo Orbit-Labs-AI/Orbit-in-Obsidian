@@ -366,8 +366,10 @@ class LifecycleService {
     } finally { if (this.applying === p) this.applying = null; }
   }
   async isOver(id) { return await stateOnDisk(this.app.vault.adapter, id) !== "planned"; }
+  isHeld(id) { return A(this.syncStatus().holds).some(h => h.operationId === id); }
   async withSync(work, { operationId, isOver = () => this.isOver(operationId) }) {
-    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operation: { id: operationId, isOver } }, work); }
+    const isShared = this.records.get(operationId)?.state === "planned" && !this.isHeld(operationId);
+    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operation: isShared ? null : { id: operationId, isOver } }, work); }
     catch (e) {
       if (e?.syncWaits && !(e instanceof Halted)) e.message = t("Orbit could not finish this yet and tries again by itself: {error}", { error: e.message });
       throw e;
@@ -788,6 +790,7 @@ class LifecycleService {
     for (const op of pendingOn(this.operations(), dev)) {
       if (this.disposed || this.applying) return;
       if (Math.abs(Date.now() - (this.triedAt.get(op.id) || 0)) < RESUME_RETRY_MS) continue;
+      if (this.syncStatus().state === "syncing") { this.lookSoon(RESUME_RETRY_MS / 4); continue; }
       this.triedAt.set(op.id, Date.now());
       try {
         const d = await this.withLock(() => this.resume(op));

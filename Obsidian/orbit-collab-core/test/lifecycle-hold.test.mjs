@@ -171,6 +171,143 @@ test("a plan that cannot be finished yet is tried again every minute, not withou
   assert.equal(records().length, 1);
 });
 
+const RECORD = /log\/lifecycle\/.*\.json\.tmp$/;
+
+async function unfinishedDeletion(t) {
+  const found = await vault(t), { clock, bob, service } = found;
+  bob.start();
+  await clock.until(service.start());
+  await clock.advance(1.5 * MINUTE);
+  bob.faults.fail("rename", { path: RECORD, code: "EPERM", nth: 2, times: Infinity });
+  await clock.until(assert.rejects(service.apply({ action: "delete", paths: TWO }), /EPERM.* Sync stays paused/));
+  return found;
+}
+
+function countTries(service) {
+  const { current } = service, seen = { tries: 0, stuck: false };
+  service.current = async () => { seen.tries += 1; if (seen.stuck) await new Promise(() => {}); return current.call(service); };
+  return seen;
+}
+
+for (const [cannot, minutes] of [["cannot be written any more", Infinity], ["is locked for two more minutes", 2]]) test(`once the member has resumed, a deletion whose record ${cannot} never stops sync again: Orbit goes on trying, and a try holds sync only while it runs`, async t => {
+  const { lab, clock, bob, service, records } = await unfinishedDeletion(t), seen = countTries(service);
+  await clock.advance(2.2 * MINUTE);
+  assert.deepEqual([seen.tries >= 2, bob.status().state, teamSees(lab)], [true, "paused", ["one\n", "other\n"]], "until then every try leaves sync waiting");
+  await clock.until(bob.engine.resume());
+  seen.tries = 0;
+  let paused = 0;
+  for (let second = 1; second <= 240; second += 1) {
+    await clock.advance(1000);
+    if (bob.status().state === "paused") paused += 1;
+    if (second === 90) bob.write("notes/later.md", "typed after Resume\n");
+    if (second === minutes * 60) bob.faults.clear();
+  }
+  const [record] = records();
+  assert.deepEqual([lab.remoteText("notes/later.md"), teamSees(lab)], ["typed after Resume\n", [null, null]], "what the member types reaches the team");
+  assert.ok(paused <= 4, `sync was paused for ${paused} of 240 seconds after the member had resumed`);
+  assert.ok(seen.tries >= (minutes === Infinity ? 3 : 2), `only ${seen.tries} tries`);
+  assert.deepEqual([stateOf(bob.text(record)), stateOf(lab.remoteText(record))], minutes === Infinity ? ["planned", "planned"] : ["applied", "applied"]);
+  bob.stop();
+});
+
+test("once the member has resumed, sync goes first: a push that takes longer than a minute gets through, and the next try waits for its end", async t => {
+  const { lab, clock, bob, service, records } = await unfinishedDeletion(t), { engine, time } = bob, { run } = engine.git, pushes = [];
+  engine.git.run = (args, options = {}) => (args[0] !== "push" ? run(args, options) : new Promise((resolve, reject) => {
+    const push = { end: "" }, timer = time.setTimeout(() => { push.end = "done"; resolve(run(args, options)); }, 90_000);
+    pushes.push(push);
+    options.signal.addEventListener("abort", () => { time.clearTimeout(timer); push.end ||= "stopped"; reject(new Error("killed")); });
+  }));
+  void engine.resume();
+  await clock.advance(1000);
+  const seen = countTries(service);
+  bob.write("notes/later.md", "typed after Resume\n");
+  await clock.advance(3.5 * MINUTE);
+  assert.deepEqual([lab.remoteText("notes/later.md"), teamSees(lab)], ["typed after Resume\n", [null, null]]);
+  assert.deepEqual(pushes.filter(({ end }) => end === "stopped"), [], "no try stopped a push");
+  assert.ok(seen.tries >= 1, "Orbit goes on trying between the pushes");
+  bob.faults.clear();
+  await clock.advance(1.5 * MINUTE);
+  assert.equal(stateOf(bob.text(records()[0])), "applied");
+  bob.stop();
+});
+
+test("a second deletion that stops half way holds sync only until it is finished itself, not for the first one, which the member has resumed", async t => {
+  const { lab, clock, bob, service, records } = await unfinishedDeletion(t), [first] = records();
+  await clock.until(bob.engine.resume());
+  bob.write("notes/c.md", "third\n");
+  await clock.advance(15_000);
+  assert.equal(lab.remoteText("notes/c.md"), "third\n");
+  bob.faults.clear();
+  bob.faults.fail("rename", { path: `${first}.tmp`, code: "EPERM", times: Infinity });
+  bob.faults.fail("rename", { path: new RegExp(`log/lifecycle/(?!.*${first.split("/").at(-1)}).*\\.json\\.tmp$`), code: "EPERM", nth: 2, times: 2 });
+  await clock.until(assert.rejects(service.apply({ action: "delete", paths: ["notes/c.md"] }), /Sync stays paused/));
+  await clock.advance(1000);
+  assert.deepEqual([bob.status().state, lab.remoteText("notes/c.md")], ["paused", "third\n"]);
+  await clock.advance(2.5 * MINUTE);
+  const [second] = records().filter(path => path !== first);
+  assert.deepEqual([bob.status().state, lab.remoteText("notes/c.md"), stateOf(lab.remoteText(second)), stateOf(bob.text(first))], ["synced", null, "applied", "planned"]);
+  bob.stop();
+});
+
+test("when Obsidian quits in the middle of a try after the member has resumed, sync goes on by itself at the next start", async t => {
+  const { lab, clock, bob, service } = await unfinishedDeletion(t), seen = countTries(service);
+  await clock.until(bob.engine.resume());
+  Object.assign(seen, { tries: 0, stuck: true });
+  while (!seen.tries) await clock.advance(1000);
+  assert.deepEqual(bob.status().holds.map(({ dead }) => dead), [false]);
+  service.dispose();
+  bob.write("notes/later.md", "typed after Resume\n");
+  bob.restart();
+  bob.start();
+  await clock.advance(5000);
+  assert.deepEqual([bob.status().state, bob.status().holds, lab.remoteText("notes/later.md")], ["synced", [], "typed after Resume\n"]);
+  bob.stop();
+});
+
+for (const fails of [true, false]) test(`a try that ${fails ? "fails" : "finishes the deletion"} before Orbit Sync has looked at its pause file ${fails ? "leaves the hold of the earlier session alone" : "ends the hold of the earlier session at once"}`, async t => {
+  const { lab, clock, bob, service, records } = await unfinishedDeletion(t), [record] = records();
+  service.dispose();
+  bob.restart();
+  bob.faults.clear();
+  bob.remove(`${record}.tmp`);
+  if (fails) bob.faults.fail("rename", { path: RECORD, code: "EPERM", times: 1 });
+  const again = lifecycleOf(bob, syncOf(bob)), seen = countTries(again);
+  t.after(() => again.dispose());
+  assert.deepEqual(bob.status().holds, [], "Orbit Sync has not looked yet");
+  await clock.until(again.start());
+  assert.equal(seen.tries, 1);
+  bob.start();
+  await clock.advance(5000);
+  if (fails) {
+    assert.deepEqual([bob.status().state, teamSees(lab), stateOf(bob.text(record))], ["paused", ["one\n", "other\n"], "planned"]);
+    await clock.advance(1.2 * MINUTE);
+  }
+  assert.equal(bob.status().state, "synced");
+  receivedInOneCommit(lab, record);
+  bob.stop();
+});
+
+test("the member can resume within minutes also when another program has got the process number of the session that was interrupted", async t => {
+  const { lab, clock, bob, service } = await unfinishedDeletion(t), PAUSE = ".git/orbit-sync.pause";
+  service.dispose();
+  bob.restart();
+  bob.write(PAUSE, bob.text(PAUSE).replaceAll(`"pid":${process.pid}`, `"pid":${process.ppid}`));
+  bob.faults.clear();
+  bob.faults.fail("rename", { path: RECORD, code: "EPERM", times: Infinity });
+  const again = lifecycleOf(bob, syncOf(bob));
+  t.after(() => again.dispose());
+  bob.start();
+  await clock.until(again.start());
+  await clock.advance(1000);
+  assert.deepEqual(bob.status().holds.map(({ dead }) => dead), [false]);
+  await clock.advance(3.5 * MINUTE);
+  assert.deepEqual([bob.status().holds.map(({ dead }) => dead), teamSees(lab)], [[true], ["one\n", "other\n"]]);
+  await clock.until(bob.engine.resume());
+  await clock.advance(1.5 * MINUTE);
+  assert.deepEqual([bob.status().state, teamSees(lab)], ["synced", [null, null]]);
+  bob.stop();
+});
+
 test("a record that cannot be read when Orbit starts is no proof that its deletion is over: sync waits until the record can be read, then the deletion goes on", async t => {
   const { lab, clock, bob, service, records } = await vault(t, { deletes: async path => { bob.disk.outside.remove(path); service.dispose(); } });
   bob.start();
@@ -334,7 +471,7 @@ for (const action of ["delete", "archive"]) test(`when Obsidian ends before, ins
   assert.deepEqual([unproven[0], unproven.at(-1)?.split(" ", 2).join(" ")], action === "delete" ? ["after unlink " + NOTE, "before rename"] : [undefined, undefined], "from the trash until the receipt is written");
 });
 
-test("an interrupted deletion that finds sync busy is tried again a minute later", async t => {
+for (const [shown, waits, seconds] of [["syncing", "waits for its end", 20], ["offline", "is refused and tried again a minute later", 90]]) test(`an interrupted deletion that meets a running step of sync ${waits} when the status says ${shown}`, async t => {
   const { lab, clock, bob, service, records, remove } = await vault(t, { deletes: () => new Promise(() => {}) });
   void remove();
   while (!records().length) await clock.advance(10);
@@ -342,14 +479,16 @@ test("an interrupted deletion that finds sync busy is tried again a minute later
   bob.restart();
   await clock.until(bob.engine.releaseHold(JSON.parse(bob.text(records()[0])).id));
   lab.push("carol", { "notes/b.md": "changed\n" });
-  const landing = bob.faults.hold("rename", { path: "notes/b.md" }), cycle = bob.sync(), again = lifecycleOf(bob, syncOf(bob));
+  const landing = bob.faults.hold("rename", { path: "notes/b.md" }), cycle = bob.sync(), told = shown === "syncing" ? {} : { state: shown };
+  const again = lifecycleOf(bob, { ...syncOf(bob), status: () => ({ ...bob.engine.status(), ...told }) }), seen = countTries(again);
   t.after(() => again.dispose());
   await clock.until(landing.reached);
+  assert.equal(bob.status().state, "syncing");
   await clock.until(again.start());
-  assert.equal(bob.text(NOTE), "one\n");
+  assert.deepEqual([bob.text(NOTE), seen.tries], ["one\n", 0]);
   landing.release();
-  await cycle;
-  await clock.advance(1.5 * MINUTE);
+  assert.equal((await cycle).state, "synced");
+  await clock.advance(seconds * 1000);
   assert.equal(bob.text(NOTE), null);
   assert.equal(JSON.parse(bob.text(records()[0])).state, "applied");
 });
