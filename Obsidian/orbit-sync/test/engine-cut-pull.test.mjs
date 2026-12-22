@@ -31,7 +31,7 @@ const MOMENTS = {
 const LANDING = Object.keys(MOMENTS).slice(3, 8);
 
 async function cutOff(team, device, moment, reason = "timer") {
-  const [fits, stage] = MOMENTS[moment];
+  const [fits, stage] = MOMENTS[moment] ?? moment;
   let reached = false;
   device.gate.cutWith(entry => { if (reached || !fits(entry)) return null; reached = true; return stage; });
   const ended = new Promise(resolve => device.gate.program.endings.add(resolve));
@@ -334,6 +334,22 @@ describe("a change that waits for its owner while a pull lands", () => {
       const { team, bob } = await setup(t);
       team.lab.push("maint", pages(1));
       await cutOff(team, bob, moment);
+      await bob.sync("startup");
+      await bob.sync("manual");
+      withBoth(team, bob);
+    });
+  }
+
+  const written = entry => entry.op === "writeFile" && entry.path.endsWith(RULED);
+  for (const [when, stop] of Object.entries({
+    "the disk is full": async (team, bob) => { bob.faults.tear("writeFile", { path: new RegExp(`${RULED}$`), keep: 0, code: "ENOSPC" }); await bob.sync("timer"); bob.faults.assertUsed(); bob.restart(); },
+    "Obsidian ends": (team, bob) => cutOff(team, bob, [written, "inside"]),
+  })) {
+    it(`keeps the member's sentence and the whole of the team's version when ${when} while the merged note is written`, async t => {
+      const { team, bob } = await setup(t);
+      team.lab.push("maint", pages(1));
+      await stop(team, bob);
+      assert.ok([`${OWN}${page(RULED, 0)}`, `${OWN}${page(RULED, 1)}`].includes(bob.text(RULED)), "the note is whole at any time");
       await bob.sync("startup");
       await bob.sync("manual");
       withBoth(team, bob);

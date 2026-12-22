@@ -492,8 +492,8 @@ class AccessPart {
       const res = await this.mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline });
       if (res) return res;
     }
-    let disk = null, stat = null;
-    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); }
+    let disk = null;
+    try { disk = await this.fs.readFile(file); }
     catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) return { done: false, records: [] }; }
     if (disk === null) return { done: true, records: [] };
     let res = mergeFile({ path: p, base, ours: disk, theirs, now: new Date(at) });
@@ -502,10 +502,8 @@ class AccessPart {
     const records = res.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
     const changes = !res.content.equals(disk);
     const written = await this.inFileQueue(async () => {
-      const now = await this.fs.stat(file).catch(() => null);
-      if (!now || now.mtimeMs !== stat.mtimeMs || now.size !== stat.size) return false;
+      if (changes && !await this.replaceText(p, disk, res.content)) return false;
       for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
-      if (changes) await this.fs.writeFile(file, res.content);
       return true;
     });
     return written && !(settle && changes) ? { done: true, records } : { done: false, records: [] };
