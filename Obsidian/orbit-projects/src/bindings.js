@@ -1,6 +1,6 @@
 "use strict";
 
-const { agentFolderOf } = require("../../orbit-core/collab/vault-paths");
+const { agentFolderOf, isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const SCHEMA = 1;
@@ -16,7 +16,7 @@ const byteLen = s => new TextEncoder().encode(s).length;
 
 const safeSegs = (s, max) => typeof s === "string" && Boolean(s) && s.length <= max && !UNSAFE.test(s)
   && s.split("/").every(p => p && p === p.trim() && !p.startsWith("."));
-const safeFolder = f => safeSegs(f, 512) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
+const safeFolder = f => safeSegs(f, 512) && !isNeverMappedPath(f) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
 
 function validate(value) {
   if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) {
