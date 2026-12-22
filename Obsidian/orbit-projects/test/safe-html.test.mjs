@@ -1,30 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { projectModules } from "./helpers/project-session.mjs";
-import { depthOf, elementsOf, miniDocument, replayParser, textsOf } from "./helpers/mini-dom.mjs";
+import { createDom } from "../../orbit-testkit/dom.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
 
-const load = projectModules();
-const safe = load("orbit-core/projects/safe-gfm");
 const fixtures = JSON.parse(fs.readFileSync(new URL("./fixtures/html-trees.json", import.meta.url), "utf8"));
-const parse = replayParser(fixtures);
-
-const OUTPUT_TAGS = new Set([...safe.KEEP, "a", "input"]);
+const answers = new Map(Object.values(fixtures).map(({ html, body }) => [html, body]));
 const OUTPUT_ATTRIBUTES = Object.freeze({ a: ["href", "class", "rel", "target"], details: ["open"], input: ["type", "class", "disabled"] });
+const elementsOf = node => [...node.querySelectorAll("*")];
+const depthOf = node => Math.max(0, ...Array.from(node.children, child => 1 + depthOf(child)));
 
-function render(html) {
-  const doc = miniDocument({ parse });
-  const host = doc.createElement("div");
-  safe.renderBody(host, { body_html: html });
-  return host;
+function fromTree(doc, item) {
+  if (typeof item === "string") return doc.createTextNode(item);
+  if (typeof item.comment === "string") return doc.createComment(item.comment);
+  const element = doc.createElement(item.tag);
+  for (const [name, value] of Object.entries(item.attrs)) element.setAttribute(name, value);
+  for (const child of item.children) element.appendChild(fromTree(doc, child));
+  return element;
 }
 
-test("every attack the audit recorded leaves only allow-listed elements, attributes and https links without credentials", () => {
+function renderer(t) {
+  const dom = createDom();
+  t.after(() => dom.dispose());
+  const doc = dom.document;
+  const { source } = loader.createSandbox({}, { globals: dom.globals() });
+  const safe = source("orbit-core/projects/safe-gfm.js");
+  const parser = new dom.window.DOMParser();
+  const empty = parser.parseFromString.bind(parser, "", "text/html");
+  t.mock.method(dom.window.DOMParser.prototype, "parseFromString", (html, type) => {
+    assert.equal(type, "text/html");
+    assert.ok(answers.has(html), "the parser must have a recorded answer");
+    const inert = empty();
+    for (const item of answers.get(html)) inert.body.appendChild(fromTree(inert, item));
+    return inert;
+  });
+  function render(html) {
+    const host = doc.createElement("div");
+    safe.renderBody(host, { body_html: html });
+    return host;
+  }
+  return { doc, safe, render, source };
+}
+
+test("every saved attack leaves only allow-listed elements, attributes and https links without credentials", t => {
+  const { render, safe } = renderer(t);
+  const OUTPUT_TAGS = new Set([...safe.KEEP, "a", "input"]);
   for (const [name, { html }] of Object.entries(fixtures)) {
     const host = render(html);
     for (const element of elementsOf(host)) {
       assert.ok(OUTPUT_TAGS.has(element.localName), `${name}: <${element.localName}> is not allowed`);
-      for (const attribute of element.attributes.keys()) {
+      for (const attribute of element.getAttributeNames()) {
         assert.ok((OUTPUT_ATTRIBUTES[element.localName] || []).includes(attribute), `${name}: ${element.localName}[${attribute}] is not allowed`);
       }
       if (element.localName === "a") {
@@ -39,11 +64,12 @@ test("every attack the audit recorded leaves only allow-listed elements, attribu
         assert.equal(element.disabled, true);
       }
     }
-    assert.ok(!textsOf(host).some(text => /alert\(/.test(text)), `${name}: text of a dropped element or attribute survived`);
+    assert.doesNotMatch(host.textContent, /alert\(/, `${name}: text of a dropped element or attribute survived`);
   }
 });
 
-test("links keep only https targets: script, data, relative, protocol-relative, credential, obsidian and file links become their text", () => {
+test("links keep only https targets: script, data, relative, protocol-relative, credential, obsidian and file links become their text", t => {
+  const { render } = renderer(t);
   for (const name of ["jsLink", "jsLinkEntity", "dataLink", "relLink", "protocolRelative", "credsLink", "obsidianLink", "base"]) {
     const host = render(fixtures[name].html);
     assert.equal(elementsOf(host).filter(element => element.localName === "a").length, 0, name);
@@ -53,7 +79,8 @@ test("links keep only https targets: script, data, relative, protocol-relative, 
   assert.deepEqual(mention.map(element => element.href), ["https://github.com/alice", "https://github.com/o/r/issues/1"]);
 });
 
-test("images become a link with their alt text, so nothing is fetched; inside a link the image is its label only", () => {
+test("images become a link with their alt text, so nothing is fetched; inside a link the image is its label only", t => {
+  const { render } = renderer(t);
   const plain = render(`<p>${fixtures.imgOnerror.html}</p>`.replace(/^<p>|<\/p>$/g, ""));
   assert.equal(plain.textContent, "[pic]");
   const linked = render(fixtures.imgHttps.html);
@@ -65,7 +92,8 @@ test("images become a link with their alt text, so nothing is fetched; inside a 
   assert.equal(elementsOf(picture).length, 0);
 });
 
-test("task list checkboxes are shown and never editable; other inputs and form controls are dropped", () => {
+test("task list checkboxes are shown and never editable; other inputs and form controls are dropped", t => {
+  const { render } = renderer(t);
   const boxes = elementsOf(render(fixtures.checkbox.html)).filter(element => element.localName === "input");
   assert.equal(boxes.length, 1);
   assert.equal(boxes[0].checked, true);
@@ -74,7 +102,8 @@ test("task list checkboxes are shown and never editable; other inputs and form c
   assert.equal(render(fixtures.form.html).textContent, "");
 });
 
-test("details keep their open state; deep markup is cut to text past 64 levels; comments and wrappers leave their text", () => {
+test("details keep their open state; deep markup is cut to text past 64 levels; comments and wrappers leave their text", t => {
+  const { safe, render } = renderer(t);
   const details = elementsOf(render(fixtures.detailsOpen.html)).find(element => element.localName === "details");
   assert.equal(details.open, true);
   const deepTree = render(fixtures.deep.html);
@@ -86,8 +115,8 @@ test("details keep their open state; deep markup is cut to text past 64 levels; 
   assert.equal(render(fixtures.vaultEmbedText.html).textContent.includes("![[Secret Note]]"), true, "vault embeds stay inert text");
 });
 
-test("B-projects-15: the text fallback for an oversized body strips tags in one pass", () => {
-  const doc = miniDocument();
+test("the text fallback for an oversized body strips tags in one pass", t => {
+  const { doc, safe } = renderer(t);
   const unmatched = 80000;
   const body = `${"x".repeat(safe.MAX_HTML + 1)}<b>bold</b>${"<".repeat(unmatched)}`;
   let inspected = 0;
@@ -111,8 +140,8 @@ test("B-projects-15: the text fallback for an oversized body strips tags in one 
   }
 });
 
-test("a pending GitHub reply closes code only on a matching fence at least as long as its opener", () => {
-  const doc = miniDocument();
+test("a pending GitHub reply closes code only on a matching fence at least as long as its opener", t => {
+  const { doc, safe } = renderer(t);
   const host = doc.createElement("div");
   for (const mark of ["~", "`"]) {
     const inner = [mark.repeat(3), "inside", mark.repeat(4) + "not a closer", mark.repeat(3)].join("\n");
@@ -124,8 +153,9 @@ test("a pending GitHub reply closes code only on a matching fence at least as lo
   }
 });
 
-test("the shared Markdown destination parser keeps the raw path, decoded link and title separately", () => {
-  const { parseParenTarget } = load("orbit-core/markdown/link-target");
+test("the shared Markdown destination parser keeps the raw path, decoded link and title separately", t => {
+  const { source: load } = renderer(t);
+  const { parseParenTarget } = load("orbit-core/markdown/link-target.js");
   const rawDest = "https://example.org/(one\\(two\\))";
   const source = '[label](' + rawDest + ' "card")';
   const link = parseParenTarget(source + " afterwards", 7);
@@ -136,8 +166,8 @@ test("the shared Markdown destination parser keeps the raw path, decoded link an
   assert.equal(parseParenTarget(source.slice(0, -1), 7), null);
 });
 
-test("a pending GitHub reply keeps balanced link targets and leaves an unclosed link as text", () => {
-  const doc = miniDocument();
+test("a pending GitHub reply keeps balanced link targets and leaves an unclosed link as text", t => {
+  const { doc, safe } = renderer(t);
   const host = doc.createElement("div");
   const target = "https://example.org/wiki/Plant_(biology_(botany))";
   const broken = "[broken](https://example.org/wiki/Plant_(biology)";
@@ -146,10 +176,35 @@ test("a pending GitHub reply keeps balanced link targets and leaves an unclosed 
   assert.equal(host.textContent, "wiki next " + broken);
 });
 
-test("a body without body_html is shown as plain text paragraphs, never interpreted", () => {
-  const doc = miniDocument();
+test("a body without body_html is shown as plain text paragraphs, never interpreted", t => {
+  const { doc, safe } = renderer(t);
   const host = doc.createElement("div");
   safe.renderBody(host, { body: "First ![[Secret]]\n\n<script>alert(1)</script>" });
   assert.deepEqual(elementsOf(host).map(element => element.localName), ["p", "p"]);
   assert.equal(elementsOf(host)[1].textContent, "<script>alert(1)</script>");
+});
+
+test("safe-gfm terminates on empty headings, adds orbit-projects-html, and renders safe Markdown fallback", t => {
+  const { doc, safe } = renderer(t);
+  const host = doc.createElement("div");
+  safe.renderBody(host, {
+    body: "## \n#   \n######\n## Heading\n\n> Quoted *em* ~~del~~ [ok](https://example.com) [bad](javascript:alert(1))\n\n1. First\n2. Second\n\n- [x] Done\n- [ ] Todo",
+  });
+  assert.equal(host.classList.contains("orbit-projects-html"), true);
+  assert.equal(host.classList.contains("orbit-ui-markdown"), true);
+  assert.equal(host.querySelector("h2")?.textContent, "Heading");
+  assert.ok(host.querySelector("blockquote"));
+  assert.equal(host.querySelector("em")?.textContent, "em");
+  assert.equal(host.querySelector("del")?.textContent, "del");
+  const links = host.querySelectorAll("a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].getAttribute("href"), "https://example.com/");
+  assert.equal(links[0].textContent, "ok");
+  assert.ok(host.textContent.includes("bad"));
+  assert.ok(host.querySelector("ol"));
+  const checks = host.querySelectorAll("input");
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0].checked, true);
+  assert.equal(checks[0].disabled, true);
+  assert.equal(checks[1].checked, false);
 });

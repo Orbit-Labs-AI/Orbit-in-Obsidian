@@ -20,7 +20,7 @@ function rarityOf(rows) {
   return unit => Math.min(1, 2 / spread.get(unit));
 }
 
-function weighRows({ a, b, bond, lone, theirs, slotted }, old, now, edge) {
+function* weighRows({ a, b, bond, lone, theirs, slotted }, old, now, edge) {
   const n = old.length, m = now.length, width = m + 1, size = (n + 1) * width, table = value => new Float64Array(size).fill(value);
   const known = countKeys(b, now), mine = countKeys(a, old), small = n * m <= SMALL, rarity = small ? rarityOf([...old.map(x => a[x]), ...now.map(y => b[y])]) : null, sources = new Set(old.map(lone).filter(y => y >= 0));
   const homes = new Set(now.map(y => b[y].owner + "\0" + b[y].key));
@@ -30,18 +30,19 @@ function weighRows({ a, b, bond, lone, theirs, slotted }, old, now, edge) {
   };
   const worth = table(NEVER), link = table(0), swap = table(NEVER), gap = table(NEVER), pair = table(NEVER), rest = table(NEVER), next = table(NEVER);
   link[0] = edge.top; link[size - 1] = edge.end;
-  old.forEach((x, p) => {
-    const r = a[x], home = homes.has(r.owner + "\0" + r.key), elsewhere = lone(x), value = isValue(a, x);
-    now.forEach((y, q) => {
-      const at = p * width + q, s = b[y];
+  for (let p = 0; p < n; p++) {
+    const x = old[p], r = a[x], home = homes.has(r.owner + "\0" + r.key), elsewhere = lone(x), value = isValue(a, x);
+    for (let q = 0; q < m; q++) {
+      const y = now[q], at = p * width + q, s = b[y];
+      if ((at & 255) === 0) yield;
       if (p > 0 && q > 0 && old[p - 1] === x - 1 && now[q - 1] === y - 1) link[at] = bond(x, y);
-      if (r.key === s.key) { worth[at] = equalWorth(r, s, elsewhere === y); return; }
-      if (home || !(small || !(known.has(r.key) || mine.has(s.key)))) return;
+      if (r.key === s.key) { worth[at] = equalWorth(r, s, elsewhere === y); continue; }
+      if (home || !(small || !(known.has(r.key) || mine.has(s.key)))) continue;
       const slot = r.named && slotted(x, y), like = slot || (elsewhere < 0 && !sources.has(y)) || link[at] >= BOND.joined ? likeOf(r, s, rarity) : 0;
       if (slot || like >= LIKE_MIN) worth[at] = Math.max(slot ? SAME_SLOT : 0, SIMILAR * like);
       else if (link[at] >= BOND.joined && value && isValue(b, y)) swap[at] = link[at];
-    });
-  });
+    }
+  }
   pair[0] = 0; rest[size - 1] = 0; next[size - 1] = edge.end;
   for (let p = 0; p <= n; p++) for (let q = 0; q <= m; q++) {
     const at = p * width + q, before = at - width - 1;

@@ -524,6 +524,21 @@ test("a change to access rules is worked out again in its write turn: what a pul
   }
 });
 
+test("a first file of access rules that was begun is finished, also when the account changes at that moment, because an empty one would count as damaged", async t => {
+  const { createMemoryDisk } = await import("../../orbit-testkit/disk.mjs");
+  const { createAdapter } = await import("../../orbit-testkit/adapter.mjs");
+  const { app, resolveModule } = await createIdentityHost();
+  const { AccessHost } = resolveModule("./access"), disk = createMemoryDisk(), adapter = createAdapter(disk), { process: run } = adapter;
+  app.vault.adapter = adapter;
+  let actor = "maint";
+  const host = new AccessHost({ app, getActor: () => actor, isAdmin: () => true, admins: () => ["maint"], notifyError() {} });
+  t.after(() => { host.dispose(); disk.end(); });
+  await host.ready();
+  adapter.process = (p, ...args) => { if (p === host.file) actor = "carol"; return run(p, ...args); };
+  await host.set("First/", { owners: ["maint"] });
+  assert.deepEqual(Object.keys(JSON.parse(disk.text(host.file)).rules), ["First/"]);
+});
+
 test("a rename of a ruled folder is followed after a sync cycle that pulled nothing, and held back only for the paths a pull names", async () => {
   const host = await createIdentityHost();
   const { AccessHost } = host.resolveModule("./access");
