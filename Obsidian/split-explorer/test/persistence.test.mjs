@@ -346,8 +346,8 @@ test("a new history entry starts a fresh line after an interrupted append", asyn
   plugin.historyChanged();
   assert.equal(await plugin.saveSnapshot("Second"), true);
   assert.deepEqual((await plugin.loadHistory()).map((entry) => entry.name), ["Second", "First"]);
-  assert.equal(plugin.historyReadFailed, true, "readable entries are shown, but actions wait for repair of the corrupt line");
-  assert.equal(plugin.historyCache, null);
+  assert.equal(plugin.historyReadFailed, false);
+  assert.equal(plugin.historyCache?.length, 2);
 });
 
 test("unreadable history is not cached as complete or used for an undo", async () => {

@@ -13,7 +13,8 @@ const {
   CORE_DEFAULTS, addMenuItem, cleanLines, errorInfo, isHiddenPath, localDate, nowMs,
   safeVaultPath, sameLines, sameValue, sanitizeCoreSettings, setDomFlag, setDomTip,
 } = require('./settings-core');
-const { getT, setLanguage } = require('./strings-core');
+const { getT, setLanguage, prepareKitText } = require('./strings-core');
+const { t: translate } = require('../runtime/i18n');
 const {
   hasConflict, isLiteralLineFor, joinText, kindRulesFor, linesForMove, mergeRuleText,
   newestFirst, parseRules, parseSwitcher, renameInRuleText, renameInRules, ruleKind,
@@ -209,7 +210,7 @@ class SplitExplorerCorePlugin extends Plugin {
           .sort((a, b) => a.localeCompare(b)),
       }),
     });
-    this.historyChanged = debounce(() => this.forgetHistory(), 200, true);
+    this.historyChanged = debounce(() => this.notifyHistoryViews(), 200, true);
     this.notifyGit = debounce(() => this.nudgeGit(), 1000, true);
     this.reloadVaultRules = debounce(() => this.loadVaultRules(), 100, true);
     this.applyLanguage();
@@ -1324,6 +1325,7 @@ class SplitExplorerCorePlugin extends Plugin {
   applyLanguage() {
     const bef = getT();
     setLanguage(this.suite?.suiteLanguage?.() ?? (this.settings.language === 'auto' ? moment?.locale() : this.settings.language));
+    prepareKitText();
     const ch = getT() !== bef;
     if (ch) for (const { command, prefix, name } of this.localizedCommands) command.name = `${prefix}${name()}`;
     return ch;
@@ -3223,6 +3225,7 @@ class SplitExplorerCorePlugin extends Plugin {
       await this.appendHistory(historyFile(full, this.historyStore, this.historyPlace()), [JSON.stringify(full)]);
       this.historyExists = true;
       this.historyHeads = [full.id];
+      if (this.historyLoading) this.historyGeneration++;
       if (!this.historyReadFailed && Array.isArray(this.historyCache)) this.historyCache = insertSortedEntry(this.historyCache, full);
       if (this.historyNames) namedPaths([full], this.historyNames);
       this.notifyGit();
@@ -3230,8 +3233,8 @@ class SplitExplorerCorePlugin extends Plugin {
     }).catch((err) => {
       console.error('Orbit Split View: could not write the history', err);
       new Notice(getT().historyWriteFailed);
-      this.historyFolder = this.historyCache = null;
-      this.historyGeneration++;
+      this.historyFolder = null;
+      this.forgetHistory();
       return false;
     });
     const ok = await this.historyWrite;
@@ -3249,7 +3252,7 @@ class SplitExplorerCorePlugin extends Plugin {
         if (!st || (Number.isFinite(st.size) && Number.isFinite(exp) && st.size <= exp)) return;
       } catch {}
     }
-    this.historyChanged?.();
+    this.forgetHistory();
   }
 
   async appendHistory(p, lines) {
@@ -3296,41 +3299,50 @@ class SplitExplorerCorePlugin extends Plugin {
   async hasHistory() { try { return (await this.historyFiles()).length > 0; } catch { return false; } }
   forgetHistory() {
     this.historyCache = null;
+    this.historyBasisFresh = false;
     this.historyGeneration++;
-    this.notifyHistoryViews();
+    this.historyChanged?.();
   }
 
   loadHistory() {
     if (this.historyCache) return Promise.resolve(this.historyCache);
-    return (this.historyLoading ??= (async () => {
-      const gen = this.historyGeneration;
-      const { adapter } = this.app.vault;
-      const entries = [];
-      let failed = false;
-      let files = null;
-      try { files = await this.historyFiles(); }
-      catch (e) { console.error('Orbit Split View: could not read the history', e); failed = true; }
-      for (const fp of files ?? []) {
-        try {
-          const clean = String(await adapter.read(fp)).replace(/^\uFEFF/, '');
-          const parsed = parseHistory(clean);
-          entries.push(...parsed);
-          if (parsed.length !== splitText(clean).filter((l) => l.trim()).length) {
-            console.warn('Orbit Split View: skipped corrupt history line(s) in', fp);
-            failed = true;
-          }
-        } catch (e) {
-          console.error('Orbit Split View: could not read the history', fp, e);
-          failed = true;
+    return (this.historyLoading ??= this._readHistory().finally(() => { this.historyLoading = null; }));
+  }
+
+  async _readHistory() {
+    const gen = this.historyGeneration;
+    const { adapter } = this.app.vault;
+    const entries = [];
+    let failed = false;
+    let files = null;
+    try { files = await this.historyFiles(); }
+    catch (e) { console.error('Orbit Split View: could not read the history', e); failed = true; }
+    for (const fp of files ?? []) {
+      try {
+        const raw = await adapter.read(fp);
+        if (typeof raw !== 'string') throw new Error('Missing history file.');
+        const parsed = parseHistory(raw);
+        entries.push(...parsed);
+        const missing = splitText(raw).filter((l) => l.trim()).length - parsed.length;
+        if (missing && !(this.historyWarnings ??= new Set()).has(fp)) {
+          this.historyWarnings.add(fp);
+          this.report('warn', 'history.skipped', undefined, { path: fp, count: missing });
+          new Notice(translate('Skipped damaged entries in {path}; the rest of the history is still available.', { path: fp }), 10e3);
         }
+      } catch (e) {
+        console.error('Orbit Split View: could not read the history', fp, e);
+        failed = true;
       }
-      const sorted = sortEntries(entries.filter((e) => e.type !== 'moved'));
-      this.historyReadFailed = failed;
-      if (files && this.historyExists !== true) this.historyExists = files.length > 0;
+    }
+    if (gen !== this.historyGeneration) return this._readHistory();
+    const sorted = sortEntries(entries.filter((e) => e.type !== 'moved'));
+    this.historyReadFailed = failed;
+    if (files && this.historyExists !== true) this.historyExists = files.length > 0;
+    if (!failed) {
       this._adoptBasis(sorted);
-      if (!failed && gen === this.historyGeneration) this.historyCache = sorted;
-      return sorted;
-    })().finally(() => { this.historyLoading = null; }));
+      this.historyCache = sorted;
+    } else this.historyBasisFresh = false;
+    return sorted;
   }
 
   async tidyHistory() {
@@ -3364,7 +3376,7 @@ class SplitExplorerCorePlugin extends Plugin {
       ?? historyFile({ time: new Date().toISOString(), device: this.deviceId }, this.historyStore, this.historyPlace());
     if (named.length) await this.appendHistory(newest, named.map((e) => JSON.stringify(e)));
     for (const f of old) await adapter.remove(f.path);
-    this.historyCache = null;
+    this.forgetHistory();
     this.report('info', 'history.pruned', undefined, { files: old.length, snapshots: named.length });
   }
 

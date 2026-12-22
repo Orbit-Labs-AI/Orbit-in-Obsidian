@@ -866,9 +866,8 @@ class CollabSuite extends PolicyController {
       const store = await this.findStore();
       if (store === this.plugin.historyStore) return;
       this.plugin.historyStore = store;
-      this.plugin.historyCache = null;
+      this.plugin.forgetHistory();
       this.plugin.historyExists = await this.plugin.hasHistory();
-      this.plugin.notifyHistoryViews?.();
     } catch (e) {
       this.report('warn', 'history.store', undefined, { error: errorInfo(e) });
     }
