@@ -197,7 +197,7 @@ describe("a pull and renames with their link updates", () => {
     assert.deepEqual(order.splice(0), ["renames wait", "the pull lands", "it landed", "renames go on, told notes/a.md"]);
     s.commitAs(s.maint, "again", { "notes/a.md": "a, by the team again\n" });
     const run = bob.git.run;
-    bob.git.run = (args, options) => (args[0] === "merge" ? Promise.reject(Object.assign(new Error("cut off"), { code: null })) : run(args, options));
+    bob.git.run = (args, options) => (args[0] === "merge" ? Promise.reject(Object.assign(new Error("Git timed out: git merge"), { code: "TIMEOUT" })) : run(args, options));
     await bob.cycle("manual");
     assert.deepEqual(order.splice(0), ["renames wait", "the pull lands", "it failed", "renames go on, told nothing"]);
     bob.git.run = run;
