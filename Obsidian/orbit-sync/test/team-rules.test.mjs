@@ -385,6 +385,20 @@ describe("A rules file that cannot be used is not an empty file", () => {
     assert.deepEqual([s.remoteText(MONEY), bob.held(), bob.problem("signers")], ["bob changed the numbers\n", [], ""]);
   });
 
+  it("the folder of the members' own pages stays the one read last while the shared settings cannot be read", async t => {
+    const settings = `${TEAM}/plugins/orbit-identity.json`, s = team(t, { [settings]: json({ memberRoot: "People" }) }), bob = device(s, "bob");
+    bob.pull();
+    await bob.config._readyRole();
+    assert.equal(await bob.config.memberRoot(), "People");
+    s.commitAs(s.maint, "another folder", { [settings]: json({ memberRoot: "Members" }) });
+    bob.pull();
+    bob.faults.failing = args => args[0] === "show" && String(args[1]).endsWith(settings);
+    await bob.config._readyRole();
+    assert.equal(await bob.config.memberRoot(), "People");
+    bob.faults.failing = null;
+    assert.equal(await bob.config.memberRoot(), "Members");
+  });
+
   it("a maintainer's device always shares the repaired file, and keeps the private folder private while its own copy is damaged", async t => {
     const s = team(t), maint = device(s, "maint");
     await maint.sync();

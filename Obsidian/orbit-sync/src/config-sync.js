@@ -517,7 +517,6 @@ class ConfigSync {
     try {
       const shared = await this.syncTrustHead(opts.context || null);
       const disk = opts.checkWorktree === false ? undefined : await this.worktreeDigest(p), who = await this.authorship(p, shared);
-      if (who.superseded) return unreadable;
       const asset = opts.checkManifest === false ? null : trust.assetOf(p, this.configDir);
       const mf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
       let head = null, manifest = null;
@@ -855,7 +854,7 @@ class ConfigSync {
     const turn = this.rulesTurn;
     if (this.memberRootCache?.turn === turn) return this.memberRootCache.value;
     let shared;
-    try { shared = await this.trustedJson(this.teamPath("plugins/orbit-identity.json")); } catch { return ""; }
+    try { shared = await this.trustedJson(this.teamPath("plugins/orbit-identity.json")); } catch { return this.memberRootCache?.value ?? ""; }
     return (this.memberRootCache = { turn, value: memberRootOf(isObj(shared) ? shared : null) }).value;
   }
   async accessFile() {
