@@ -173,14 +173,6 @@ function textFrontmatterEnd(text) {
 const bodyOf = (text, end) => (end ? text.slice(end).replace(/^\r?\n/, "") : text);
 const docBody = doc => bodyOf(doc.toString(), frontmatterEnd(doc));
 
-function dispatchFrontmatter(cm, Transaction, to, insert) {
-  const changes = cm.state.changes({ from: 0, to, insert });
-  cm.dispatch({
-    changes, selection: cm.state.selection.map(changes, 1), scrollIntoView: false,
-    annotations: [Transaction.addToHistory.of(false), Transaction.userEvent.of("orbit.contributors")],
-  });
-}
-
 function contributionExtension(extension) {
   let EditorView, editorInfoField;
   try { ({ EditorView } = require("@codemirror/view")); ({ editorInfoField } = require("obsidian")); } catch { return null; }
@@ -471,7 +463,7 @@ const trackedRepos = new Map();
 const provenanceError = () => new Error(t("Cannot establish local-file provenance; attribution was not written."));
 const gitLsFiles = (base, args, maxBuffer, onDone) => {
   const { resolveGitShim, gitEnv } = L.git();
-  execFile(resolveGitShim("git"), ["-C", base, "ls-files", ...args], { timeout: 5000, maxBuffer, windowsHide: true, env: gitEnv() }, onDone);
+  execFile(resolveGitShim("git"), ["-C", base, "--literal-pathspecs", "ls-files", ...args], { timeout: 5000, maxBuffer, windowsHide: true, env: gitEnv() }, onDone);
 };
 function refreshTracked(base) {
   const cached = trackedRepos.get(base);
@@ -495,7 +487,7 @@ function refreshTracked(base) {
 }
 async function untracked(base, path, { warmOnly = false } = {}) {
   const key = String(path ?? "").normalize("NFC"), cached = trackedRepos.get(base);
-  if (cached?.set && Date.now() - cached.at < TRACKED_TTL_MS) return !cached.set.has(key);
+  if (warmOnly && cached?.set && Date.now() - cached.at < TRACKED_TTL_MS) return !cached.set.has(key);
   if (warmOnly) { if (!cached?.promise) void refreshTracked(base).catch(() => {}); return null; }
   return !(await refreshTracked(base)).has(key);
 }
@@ -655,7 +647,7 @@ class IdentityExtension {
     const ext = this, vault = this.vault, { hiddenPath } = L.md();
     this.originalCreate = vault.create;
     this.wrappedCreate = async function (p, data, ...args) {
-      const intent = { actor: ext.actor(), file: null };
+      const intent = { actor: ext.actor(), file: null, path: p };
       if (!ext.disposed && ext.allowed(p)) ext.localCreates.set(p, intent);
       try {
         const contents = ext.localCreates.get(p) === intent ? await ext.withCreationProperties(p, data, intent) : data;
@@ -663,6 +655,7 @@ class IdentityExtension {
         if (ext.localCreates.get(p) === intent && file.path === p && vault.getAbstractFileByPath(p) === file) {
           intent.file = file;
           if (intent.injected) { ext.watchTemplate(file, intent); void ext.created(file, intent).catch(e => ext.quiet("attribution", e)); }
+          else if (intent.tracked) ext.clearIntent(p);
           else ext.schedule(file);
         } else if (ext.localCreates.get(p) === intent) ext.localCreates.delete(p);
         return file;
@@ -752,65 +745,60 @@ class IdentityExtension {
     const p = file.path, intent = this.localCreates.get(p);
     let retry = false;
     if (!intent) return;
-    const props = L.props();
-    const current = () => !this.disposed && this.ready && this.plugin.settings.autoAttributeNewNotes
+    const current = () => !this.disposed && this.plugin.settings.autoAttributeNewNotes
       && intent.file === file && this.localCreates.get(p) === intent && file.path === p
       && this.vault.getAbstractFileByPath(p) === file && this.allowed(p) && this.actor() === intent.actor;
-    const defer = () => { if (current() && (intent.waitAttempts = (intent.waitAttempts || 0) + 1) <= 10) { retry = true; this.schedule(file); } };
+    const defer = () => {
+      if (!current()) return;
+      intent.waitAttempts = (intent.waitAttempts || 0) + 1;
+      if (intent.waitAttempts > 10) throw new Error(t("Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.", { path: p }));
+      retry = true;
+      this.schedule(file);
+    };
     try {
       if (!current()) return;
+      if (!this.ready) return defer();
       const actor = intent.actor;
       if (!L.login().validLogin(actor)) throw new Error(t("New-note attribution requires an identified creator."));
-      const adapter = this.vault.adapter;
-      if (await adapter.exists(".git/index.lock")) { if (current()) { retry = true; this.schedule(file); } return; }
-      if (!await untracked(adapter.getBasePath(), p) || !current()) return;
+      if (!this.creationTarget(p, actor)) return;
       const section = this.sectionOf(p);
-      if (!section) { defer(); return; }
+      if (!section) return defer();
       const v = this.plugin.access?.can?.("edit", p, { actor });
       if (v && !v.ok) { if (v.reason === "loading") defer(); return; }
-      const fm = props.parse(await this.vault.read(file)).frontmatter;
-      if (managedKind(fm, p) || drawing(p, fm)) return;
-      const dates = ps => Object.fromEntries(["added", "updated"].filter(k => !ps[k]).map(k => [k, localDate()]));
       const cm = this.editorFor(file)?.editor?.cm;
-      let Transaction = null;
-      if (cm) try { ({ Transaction } = require("@codemirror/state")); } catch {}
-      if (cm && (cm.composing || cm.compositionStarted)) { defer(); return; }
-      const apply = async patchFn => {
-        if (cm && Transaction) {
-          const liveText = cm.state.doc.toString(), lr = props.parse(liveText);
-          if (!lr.refused && !managedKind(lr.frontmatter, p) && !drawing(p, lr.frontmatter)) {
-            const patch = patchFn(lr.frontmatter);
-            if (patch) {
-              const res = props.plan(liveText, { section, location: this.locationOf(p), path: p, patch });
-              if (!res.refused && res.changed) { this.ws.assertWrite(); dispatchFrontmatter(cm, Transaction, res.to, res.insert); return res; }
-            }
-          }
-        }
-        this.ws.assertWrite();
-        return this.rewrite(file, ps => {
-          if (!current()) throw new Error(t("The created note or identity changed before attribution."));
-          this.ws.assertWrite();
-          return patchFn(ps);
-        });
-      };
-      if (section === "agent") {
-        if ((!has(fm, "added") || !has(fm, "updated")) && current()) await apply(ps => (managedKind(ps, p) ? null : dates(ps)));
-      } else if (!hasAttribution(fm) && current()) {
-        const written = await apply(ps => (hasAttribution(ps) || managedKind(ps, p) ? null : { ...newPage(ps, actor), ...dates(ps) }));
-        if (written) await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
-      }
+      if (cm?.composing || cm?.compositionStarted || this.editingProperties(file)) return defer();
+      const adapter = this.vault.adapter;
+      if (await adapter.exists(".git/index.lock")) return defer();
+      if (this.mdLeaves().some(l => l.view?.file === file)) await this.settleEditors(file);
+      if (!current()) return;
+      const text = await this.vault.read(file);
+      const ep = this.episodes.get(file);
+      const local = intent.path === p && intent.original !== undefined && (text === intent.original
+        || (ep && !ep.ended && ep.actor === actor && docBody(ep.typed) === normLF(bodyOf(text, textFrontmatterEnd(text)))));
+      if (!local && !await untracked(adapter.getBasePath(), p)) return;
+      if (intent.path && intent.path !== p && intent.original === undefined && !await untrackedSingle(adapter.getBasePath(), intent.path)) return;
+      if (!current()) return;
+      const written = await this.rewrite(file, (fm, data) => {
+        if (!current() || data !== text || !this.ready || this.sectionOf(p) !== section) throw new Error(t("The created note or identity changed before attribution."));
+        if (managedKind(fm, p) || drawing(p, fm) || this.ws.personalPaths?.has(p)) return null;
+        if (section !== "agent" && hasAttribution(fm)) return null;
+        this.assertNoteEdit({ file, path: p, actor }, fm);
+        const dates = Object.fromEntries(["added", "updated"].filter(k => !fm[k]).map(k => [k, localDate()]));
+        return section === "agent" ? (Object.keys(dates).length ? dates : null) : { ...newPage(fm, actor), ...dates };
+      });
+      if (written && section !== "agent") await this.ws.audit({ action: "new-note-attribution", actor, path: p, after: { Author: [...written.frontmatter.Author], Owner: L.meta().documentOwner(written.frontmatter) } });
     } finally { if (!retry && this.localCreates.get(p) === intent) this.clearIntent(p); }
   }
 
   async withCreationProperties(p, data, intent) {
     try {
-      if (typeof data !== "string" || /^(?:\uFEFF)?---\r?\n/.test(data) || !this.creationTarget(p, intent.actor)) return data;
-      if (!data.trim() && this.templaterRuns(p)) return data;
+      if (typeof data !== "string" || !this.creationTarget(p, intent.actor)) return data;
       const adapter = this.vault.adapter, base = adapter.getBasePath?.();
       if (!base || await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
-      const quick = await untracked(base, p, { warmOnly: true });
-      const isUntracked = typeof quick === "boolean" ? quick : await untrackedSingle(base, p);
-      if (!isUntracked || !this.creationTarget(p, intent.actor)) return data;
+      if (!await untrackedSingle(base, p)) { intent.tracked = true; return data; }
+      if (await adapter.exists(".git/index.lock") || !this.creationTarget(p, intent.actor)) return data;
+      intent.original = data;
+      if (!this.ready || /^(?:\uFEFF)?---\r?\n/.test(data) || (!data.trim() && this.templaterRuns(p))) return data;
       if (accessBlocks(this.plugin.access?.can?.("create", p, { actor: intent.actor }))) return data;
       const date = localDate(), section = this.sectionOf(p);
       if (!section) return data;
@@ -821,7 +809,7 @@ class IdentityExtension {
     } catch { return data; }
   }
   creationTarget(p, actor) {
-    return !this.disposed && this.ready && this.plugin.settings.autoAttributeNewNotes
+    return !this.disposed && this.plugin.settings.autoAttributeNewNotes
       && L.login().validLogin(actor) && this.actor() === actor && this.allowed(p) && !drawing(p) && !this.ws.personalPaths?.has(p);
   }
   templaterRuns(p) {
@@ -855,11 +843,13 @@ class IdentityExtension {
     const cur = () => !this.disposed && this.actor() === actor && file.path === p && this.vault.getAbstractFileByPath(p) === file && this.allowed(p);
     const lost = fm => !managedKind(fm, p) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
     if (!cur()) return;
+    if (this.mdLeaves().some(l => l.view?.file === file)) await this.settleEditors(file);
     const read = L.props().parse(await this.vault.read(file));
     if (read.refused || !lost(read.frontmatter) || !cur()) return;
     this.ws.assertWrite();
     await this.rewrite(file, fm => {
-      if (!cur() || !lost(fm)) return null;
+      if (!cur() || !lost(fm) || this.sectionOf(p) !== (agent ? "agent" : "human")) return null;
+      this.assertNoteEdit({ file, path: p, actor }, fm);
       const date = localDate(), patch = {};
       if (!agent && !hasAttribution(fm)) { patch.Author = [actor]; if (!hasOwner(fm)) patch.Owner = actor; }
       if (!has(fm, "added")) patch.added = date;
@@ -906,10 +896,10 @@ class IdentityExtension {
     return excludedFolderOf(folders.filter(f => typeof f === "string"), p);
   }
   typedChange(file, tr, view) {
-    const now = Date.now();
+    const now = Date.now(), actor = this.actor();
     let ep = this.episodes.get(file);
-    if (!ep || ep.ended || (now - ep.last >= EPISODE_QUIET && !this.contributions.has(file.path))) {
-      ep = { baseline: docBody(tr.startState.doc), applied: null, ended: false };
+    if (!ep || ep.actor !== actor || ep.ended || (now - ep.last >= EPISODE_QUIET && !this.contributions.has(file.path))) {
+      ep = { actor, baseline: docBody(tr.startState.doc), applied: null, ended: false };
       this.episodes.set(file, ep);
     }
     ep.last = now;
@@ -957,7 +947,8 @@ class IdentityExtension {
     const actor = this.actor(), ep = this.episodes.get(file), mode = this.contributionTarget(file, actor);
     if (!ep) return;
     const finish = () => { if ((ep.ended || !this.editorFor(file)) && this.episodes.get(file) === ep && !this.contributions.has(file.path)) this.episodes.delete(file); };
-    if (!mode || (ep.applied && ep.applied.actor !== actor)) { this.episodes.delete(file); return; }
+    if (this.localCreates.get(file.path)?.file === file) return;
+    if (!mode || ep.actor !== actor) { this.episodes.delete(file); return; }
     if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
     const props = L.props(), today = localDate(), cm = this.editorFor(file)?.editor?.cm, p = file.path;
     const opts = { people: mode === "people", path: p }, section = this.sectionOf(p), location = this.locationOf(p);
@@ -1026,7 +1017,7 @@ class IdentityExtension {
       written = null;
       const read = props.parse(data);
       if (read.refused) throw refusal(p, read.refused);
-      const patch = change(read.frontmatter);
+      const patch = change(read.frontmatter, data);
       if (patch === null) return data;
       const res = props.plan(data, { section, location, path: p, patch, fill });
       if (res.refused) throw refusal(p, res.refused);
