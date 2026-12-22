@@ -221,6 +221,7 @@ async function quiet(at) {
     for (const card of at.cards) if (card.dirty) await card.save(card.text, true).catch(() => {});
     await at.sync();
   }
+  for (const { file } of at.notes) await at.vault.adapter.reconcileInternalFile(file.path);
   await at.pause(300);
 }
 
