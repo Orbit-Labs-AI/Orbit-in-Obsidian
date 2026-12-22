@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -8,6 +8,7 @@ const { execFileSync, execFile } = require("node:child_process");
 
 const SRC = path.resolve(__dirname, "../..");
 const { assertLinearCost } = require("../../orbit-core/test/helpers/cpu-growth.mjs");
+const { createClock } = require("../../orbit-testkit/clock.mjs");
 const guard = require("../src/access-guard");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
@@ -21,8 +22,10 @@ const { createGit } = require("../src/git");
 const { mergeFile } = require("../src/merge");
 const blocks = loadLocal(path.join(SRC, "orbit-decisions/src/blocks.js"), { TFile: class {}, setIcon() {}, Notice: class {}, Modal: class {}, Menu: class {} });
 const HOST = new Proxy({ Platform: {}, setIcon() {}, parseYaml: () => ({}), normalizePath: value => value }, { get: (target, key) => (key in target ? target[key] : class {}) });
-const SyncPlugin = (loaded => loaded.default || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/plugin.js"), HOST));
-const ConfigSync = (loaded => loaded.ConfigSync || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST));
+const SyncPlugin = (loaded => loaded.default || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/plugin.js"), HOST, { globals: { window: globalThis } }));
+const configClock = createClock();
+after(() => configClock.dispose());
+const { ConfigSync } = loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST, { globals: { window: configClock } });
 const memberFolders = loadLocal(path.join(SRC, "orbit-collab-core/member-folders.js"), HOST);
 
 const ID = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", ID2 = "11111111-2222-4333-8444-555555555555";
@@ -987,7 +990,6 @@ function paneHost(root) {
 }
 
 test("editor write: typing since the merge's read is never replaced; the change is the smallest range, without scrolling; a composition or another pane holds it back", async t => {
-  const { createClock } = await import("../../orbit-testkit/clock.mjs");
   const clock = createClock();
   clock.install(t);
   t.after(() => clock.dispose());
