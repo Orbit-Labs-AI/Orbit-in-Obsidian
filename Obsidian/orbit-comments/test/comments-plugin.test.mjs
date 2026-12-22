@@ -434,7 +434,7 @@ test("A HEAD move that does not follow the last known HEAD is read from that HEA
   }
 });
 
-test("Orbit Comments reports unsaved work while a composer holds text, a comment is being sent or a reply's write is pending or failed, and never for kept drafts", async () => {
+test("Orbit Comments reports unsaved work while a composer holds text, a comment is being sent or a reply's write is pending, and never for drafts and failed replies, which the device keeps", async () => {
   const scene = busScene();
   const { plugin } = await bootCounting(scene);
   plugin.composeDrafts.set("shown.md::range::1::4", "Kept for later");
@@ -458,7 +458,7 @@ test("Orbit Comments reports unsaved work while a composer holds text, a comment
   plugin.drafts.get("document:t1").pendingPosts = [{ state: "pending" }];
   assert.equal(plugin.hasUnsavedWork(), true);
   plugin.drafts.get("document:t1").pendingPosts = [{ state: "failed" }];
-  assert.equal(plugin.hasUnsavedWork(), true);
+  assert.equal(plugin.hasUnsavedWork(), false);
   plugin.onunload();
   assert.equal(plugin.hasUnsavedWork(), false);
 });

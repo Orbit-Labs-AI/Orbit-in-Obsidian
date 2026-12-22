@@ -21,6 +21,7 @@ const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: 
 const FOLD_STYLES = ["summary", "link", "none"];
 const UNAVAILABLE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
 const ID_CHANGED = "Identity or view changed. Your draft is kept; retry after review.";
+const CLOSED_BEFORE_SAVED = "Obsidian closed before this reply was saved.";
 
 const conflicted = r => Object.keys(r?.conflicts || {}).length > 0;
 const revision = r => JSON.stringify(r?.heads || []);
@@ -203,7 +204,7 @@ function renderDiscussion(parent, options = {}) {
   const key = `${topicKind}:${topicId}`;
   if (!draftStore.has(key)) draftStore.set(key, { text: "", open: false, parentId: "" });
   const draft = draftStore.get(key);
-  const touchDraft = () => draftStore.touch?.();
+  const touchDraft = () => draftStore.touch?.(key);
   const doc = parent.ownerDocument, win = doc.defaultView;
   const component = owner.addChild(new Component()), hub = threadHub(app);
 
@@ -472,7 +473,7 @@ function renderDiscussion(parent, options = {}) {
       entry.state = "failed";
       entry.message = failureText(err, false);
       if (!hasDraftText()) restorePost(entry);
-    } finally { if (S.alive) refresh(); }
+    } finally { touchDraft(); if (S.alive) refresh(); }
   }
 
   function restorePost(e) {
@@ -501,20 +502,25 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function settlePosts(list) {
-    const ids = new Set(list.map(r => r.id)), now = Date.now();
-    draft.pendingPosts = pendingPosts().filter(e => {
-      if (e.state === "failed") return true;
+    const posts = pendingPosts(), ids = new Set(list.map(r => r.id)), now = Date.now();
+    if (!posts.length) return;
+    const claimed = new Set(posts.map(e => e.recordId).filter(Boolean));
+    const isNew = (e, r) => !claimed.has(r.id) && !e.known?.has(r.id) && createdAt(r) >= String(e.at || "");
+    const kept = posts.filter(e => {
       const landed = (e.recordId && ids.has(e.recordId) && e.recordId)
-        || list.find(r => !e.known?.has(r.id) && r.values.owner === e.actor && (r.values.text || "") === e.text
+        || list.find(r => isNew(e, r) && r.values.owner === e.actor && (r.values.text || "") === e.text
           && (r.values.parentId || "") === (e.parentId || (topicKind === "document" ? topicId : "")))?.id;
       if (landed) {
         e.recordId = landed;
+        claimed.add(landed);
+        for (const other of posts) (other.known ||= new Set()).add(landed);
         const shown = bodies.get(`pending:${e.token}`);
         if (shown && shown.text === e.text && !bodies.has(landed)) { bodies.delete(`pending:${e.token}`); shown.id = landed; bodies.set(landed, shown); }
         return false;
       }
       return !(e.state === "sent" && now - (e.sentAt || 0) > 15000);
     });
+    if (kept.length !== posts.length) { draft.pendingPosts = kept; touchDraft(); }
   }
 
   function reviewLatest() {
@@ -971,7 +977,7 @@ function renderDiscussion(parent, options = {}) {
       showBody(shown);
       state.body = shown;
       if (pending.state === "failed") {
-        loadingKit().markFailed(main, { message: pending.message, retry: () => retryPost(pending) });
+        loadingKit().markFailed(main, { message: pending.message || t(CLOSED_BEFORE_SAVED), retry: () => retryPost(pending) });
         kitBtn(main, { label: t("Edit"), icon: "pencil", variant: "link", size: "small", onClick: () => editFailedPost(pending) }, "orbit-discussion-pending-edit");
       } else loadingKit().markPending(el);
     } else if (kind !== "live") {

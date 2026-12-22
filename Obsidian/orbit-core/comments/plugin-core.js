@@ -27,7 +27,10 @@ const SHOW_RESOLVED = "orbit-comments-show-resolved";
 const DRAFTS_PREFIX = "orbit-comments-drafts:";
 const DRAFTS_VERSION = 1, DRAFTS_SAVE_MS = 400, DRAFTS_MAX_ENTRIES = 64, DRAFTS_MAX_CHARS = 200000;
 const REPLY_FIELDS = Object.freeze(["text", "open", "compose", "parentId", "parentHeads", "topicRevision", "actor"]);
+const POST_FIELDS = Object.freeze(["token", "text", "parentId", "parentHeads", "topicRevision", "actor", "at", "message"]);
 const filled = s => typeof s === "string" && s.trim().length > 0;
+const pick = (src, fields) => Object.fromEntries(fields.filter(f => src[f] !== undefined).map(f => [f, src[f]]));
+const unsavedPosts = d => (Array.isArray(d?.pendingPosts) ? d.pendingPosts : []).filter(p => filled(p?.text) && (p.state === "pending" || p.state === "failed"));
 const showResolvedKey = (login, key = SHOW_RESOLVED) => (login ? `${key}:${login}` : key);
 
 function settingsFrom(data) {
@@ -61,16 +64,24 @@ class KeptDrafts extends Map {
   forget() { super.clear(); }
 }
 
+function keptReply(d) {
+  const posts = unsavedPosts(d).map(p => ({ ...pick(p, POST_FIELDS), state: "failed" }));
+  if (!filled(d?.text) && !posts.length) return null;
+  const kept = JSON.parse(JSON.stringify({ ...pick(d, REPLY_FIELDS), ...(posts.length ? { pendingPosts: posts } : {}) }));
+  return { kept, size: [d, ...posts].reduce((sum, x) => sum + (x.text || "").length, 0) };
+}
+
 function draftsSnapshot(compose, replies) {
   const snap = { version: DRAFTS_VERSION, compose: {}, replies: {} };
   let entries = 0, chars = 0;
-  const fits = text => entries < DRAFTS_MAX_ENTRIES && chars + text.length <= DRAFTS_MAX_CHARS;
-  for (const [k, text] of compose) if (filled(text) && fits(text)) { snap.compose[k] = text; entries++; chars += text.length; }
+  const fits = size => entries < DRAFTS_MAX_ENTRIES && chars + size <= DRAFTS_MAX_CHARS;
+  for (const [k, text] of compose) if (filled(text) && fits(text.length)) { snap.compose[k] = text; entries++; chars += text.length; }
   for (const [k, d] of replies) {
-    if (!d || typeof d !== "object" || !filled(d.text) || !fits(d.text)) continue;
-    const kept = {};
-    for (const f of REPLY_FIELDS) if (d[f] !== undefined) kept[f] = d[f];
-    safe(() => { snap.replies[k] = JSON.parse(JSON.stringify(kept)); entries++; chars += d.text.length; });
+    const reply = safe(() => keptReply(d));
+    if (!reply || !fits(reply.size)) continue;
+    snap.replies[k] = reply.kept;
+    entries++;
+    chars += reply.size;
   }
   return snap;
 }
@@ -90,7 +101,7 @@ function draftKeeper(app, { compose, replies, setTimer = (fn, ms) => setTimeout(
     if (typeof stored === "string") stored = safe(() => JSON.parse(stored));
     if (!stored || typeof stored !== "object" || stored.version !== DRAFTS_VERSION) return;
     for (const [k, text] of Object.entries(stored.compose || {})) if (filled(text)) compose.restore(k, text);
-    for (const [k, d] of Object.entries(stored.replies || {})) if (d && typeof d === "object" && filled(d.text)) replies.restore(k, { ...d });
+    for (const [k, d] of Object.entries(stored.replies || {})) if (filled(d?.text) || unsavedPosts(d).length) replies.restore(k, { text: "", ...d });
   };
   return {
     get account() { return login; },
@@ -1000,7 +1011,7 @@ class CommentsCorePlugin extends Plugin {
     for (const r of this.rails || []) if (r.draft && (r.draft.busy || hasText(r.draft.editor))) return true;
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
-    for (const d of this.drafts?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending" || p?.state === "failed")) return true;
+    for (const d of this.drafts?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending")) return true;
     return false;
   }
 
