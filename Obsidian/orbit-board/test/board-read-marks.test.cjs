@@ -129,6 +129,17 @@ test("A link acknowledges only the notification rows visible when the picker ope
   assert.deepEqual(f.read, [["row-1", true]]);
 });
 
+test("A link that the folder's rules refuse after the list opened tells the member who is in charge", async t => {
+  const f = await mentionFixture(t);
+  await f.press("link-to-task");
+  f.identityApi.access = { can: () => ({ ok: false, reason: "folder", owners: ["bob"], enforced: true }) };
+  await f.lists[0].run(f.task.id);
+  await f.settle();
+  assert.match(f.lists[0].error.textContent, /@bob/);
+  assert.equal(f.lists[0].error.hidden, false);
+  assert.deepEqual(f.read, []);
+});
+
 test("After a failed link the mention stays unread until its source opens successfully", async t => {
   const f = await mentionFixture(t);
   let attempts = 0;

@@ -61,7 +61,7 @@ const listOf = v => (Array.isArray(v) ? v : v === undefined || v === null || v =
 const refused = (message, code) => require("../orbit-core/runtime/request-errors").requestRefusal(message, code);
 const peopleChange = (shown, chosen) => ({ add: chosen.filter(l => !shown.includes(l)), remove: shown.filter(l => !chosen.includes(l)) });
 const accessBlocks = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
-const refusal = (p, r) => new Error(
+const refusal = (p, r) => require("../orbit-core/runtime/error-text").memberError(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
     path: p, reason: t(L.props().REFUSALS[r] || L.props().REFUSALS.syntax),
   }),

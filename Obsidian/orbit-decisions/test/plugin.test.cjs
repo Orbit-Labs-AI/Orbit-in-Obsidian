@@ -218,16 +218,20 @@ describe("background loads and messages of the plugin", () => {
     }
   });
 
-  it("a backfill that learns where a decision's block was tells the other plugins through orbit-collab:changed", async () => {
-    const world = createWorld();
-    const triggered = [];
-    world.app.workspace.trigger = name => triggered.push(name);
+  it("when a decision's block comes, goes or turns up in Git, the other plugins hear its record through orbit-collab:changed, once and only while the plugin runs", async () => {
+    const world = createWorld(), triggered = [];
+    let drawn = 0;
+    world.app.workspace.trigger = (name, detail) => triggered.push([name, detail]);
     world.plugin.onload();
-    world.plugin.homes.fromGit = async () => true;
-    assert.equal(await world.plugin.learnPlacements(), true);
-    world.plugin.homes.fromGit = async () => false;
-    assert.equal(await world.plugin.learnPlacements(), false);
-    assert.deepEqual(triggered, ["orbit-collab:changed"]);
+    world.plugin.renderers.add({ refreshSoon() { drawn++; }, unload() {} });
+    const { homes } = world.plugin, learn = ids => { homes.set("Notes/gone.md", ids); homes.tell(); };
+    learn([ID]);
+    learn([ID]);
+    assert.deepEqual(triggered.splice(0), [["orbit-collab:changed", { keys: [`decision/${ID}`], places: [] }]]);
+    assert.equal(drawn, 1);
+    world.plugin.onunload();
+    learn([]);
+    assert.deepEqual([triggered, drawn], [[], 1]);
   });
 
   function chineseMessages() {
