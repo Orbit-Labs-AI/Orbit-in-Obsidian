@@ -5,7 +5,6 @@ const { validLogin } = require("../runtime/login");
 const { getShared, registerShared } = require("../runtime/shared");
 const { startupScheduler } = require("../runtime/startup");
 const { assertPhysicalPath, ensureParentDirs, statMtimeMs } = require("../storage/vault-paths");
-const { storeRetry } = require("../storage/store-retry");
 const { documentPolicy } = require("./document-metadata");
 const { FIELD_CHECKS, POLICY_FIELDS, createDocumentRecords } = require("./document-records");
 const { NOT_LOADED, canEdit } = require("./permissions");
@@ -58,6 +57,7 @@ function whileLoading({ known: _known, ...facts }) {
 
 class DocumentStore {
   constructor(app, host) {
+    const { storeRetry } = require("../storage/store-retry");
     Object.assign(this, {
       app, host, complete: false, trouble: "", root: null, files: new Map(), renames: [], owed: [], telling: false, tail: Promise.resolve(), shown: null, rights: null, seq: 0,
       readRetry: storeRetry(() => this.refresh()), paymentRetry: storeRetry(() => this.refresh()),

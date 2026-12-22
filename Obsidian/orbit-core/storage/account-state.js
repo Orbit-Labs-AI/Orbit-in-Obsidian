@@ -1,7 +1,6 @@
 "use strict";
 
 const { assertPhysicalPath, within, statMtimeMs, atomicWriteFile } = require("./vault-paths");
-const { storeRetry } = require("./store-retry");
 
 const SCHEMA = 1, INITIAL_READ = "";
 const READ_FAILED = "Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.";
@@ -81,6 +80,7 @@ const countSlots = list => list.reduce((total, pair) => total + slots(pair), 0);
 
 class ReplicatedState {
   constructor(app, options = {}) {
+    const { storeRetry } = require("./store-retry");
     const {
       login = "", actor = "", namespace = "", device = "", folder = null, folderOf = null, statePathOf = null,
       onChange = () => {}, onError = () => {}, onReadRecovery = () => {}, retentionDays = 180, keep = [], forever = [],

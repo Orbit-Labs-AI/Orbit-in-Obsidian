@@ -7,7 +7,6 @@ const { newId, isUuid } = require("../runtime/ids");
 const { loginFromEmail } = require("../runtime/login");
 const { frameBatched } = require("../runtime/schedule");
 const { assertPhysicalPath, statMtimeMs } = require("../storage/vault-paths");
-const { storeRetry } = require("../storage/store-retry");
 const { monthFolder } = require("../storage/store-layout");
 const { currentLayout, within, recordAt, recordName, place } = require("./store-layout");
 const C = require("./core-constants");
@@ -173,6 +172,7 @@ async function readIdentity(basePath) {
 
 class Journal {
   constructor(options) {
+    const { storeRetry } = require("../storage/store-retry");
     const unknown = Object.keys(plain(options) ? options : {}).filter(k => !OPTS.has(k));
     ensure(plain(options) && !unknown.length, `Unknown journal option: ${unknown.join(", ") || "options"}.`);
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
