@@ -163,17 +163,17 @@ describe("orbit-core runtime/schedule frameBatched", () => {
 
 describe("orbit-core runtime/schedule: waiting for a moment", () => {
   it("a moment is noticed at most WAKE_RECHECK_MS after the computer wakes, however long its timer stood still during sleep", () => {
-    const deadline = 10 * 3600000, slept = 8 * 3600000;
-    let wall = 0, waited = 0, noticedAt = null;
-    const wait = ms => { waited += 1; return ms; };
-    const step = () => {
-      const delay = wakeDelay(deadline, wall);
-      if (delay === 0) { noticedAt = wall; return false; }
-      wall += wait(delay) + (waited === 10 ? slept : 0);
-      return true;
-    };
-    while (step()) assert.ok(waited < 100);
-    assert.ok(noticedAt >= deadline && noticedAt - deadline <= WAKE_RECHECK_MS, `noticed ${noticedAt - deadline} ms late`);
+    const HOUR = 3600000, deadline = 10 * HOUR, asleepFrom = 2 * HOUR + 60000, awakeAgain = asleepFrom + 9 * HOUR;
+    let wall = 0, waits = 0;
+    for (let delay = wakeDelay(deadline, wall); delay > 0; delay = wakeDelay(deadline, wall)) {
+      const start = wall;
+      wall += delay;
+      if (start <= asleepFrom && wall > asleepFrom) wall += awakeAgain - asleepFrom;
+      waits += 1;
+      assert.ok(waits < 100);
+    }
+    assert.ok(wall >= deadline);
+    assert.ok(wall - awakeAgain <= WAKE_RECHECK_MS, `noticed ${(wall - awakeAgain) / 60000} minutes after waking`);
   });
 
   it("a near moment is waited for exactly, a passed one is due at once, and without a moment there is nothing to wait for", () => {
