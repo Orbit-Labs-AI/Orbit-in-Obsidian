@@ -26,7 +26,7 @@ async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, 
     await adapter.process(path, raw => {
       if (expected === null ? raw !== "" : !matches(raw, expected)) throw changed();
       check?.();
-      return next;
+      return typeof next === "function" ? next(raw) : next;
     });
   } catch (error) {
     if (error?.code === "ENOENT") throw changed();

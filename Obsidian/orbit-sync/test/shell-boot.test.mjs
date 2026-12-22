@@ -110,6 +110,23 @@ test("a device whose settings stay locked looks again by itself and starts, with
   firstCycle.resolve({ state: "synced" });
 });
 
+for (const [when, free] of [["still cannot be read", false], ["can be read again", true]]) {
+  test(`what a member chooses while the device looks at its settings again counts, when the file ${when}`, async t => {
+    const { app, plugin, order, firstCycle } = bootablePlugin({ local: { ...PINNED, enabled: false } });
+    t.after(() => plugin.unloadAll());
+    const release = holdDevice(app);
+    await plugin.onload();
+    await turns();
+    if (free) release();
+    plugin.tick();
+    const chosen = plugin.updateLocal({ enabled: true }).then(() => "saved", () => "refused");
+    assert.equal(await chosen, free ? "saved" : "refused");
+    await turns();
+    assert.deepEqual([JSON.parse(app.files.get(DEVICE)).enabled, plugin.local.enabled, order.includes("engine.start"), plugin.deviceWaits], [free, free, free, !free]);
+    firstCycle.resolve({ state: "synced" });
+  });
+}
+
 for (const [name, choice, enabled] of [["on", { enabled: true }, true], ["off", { enabled: false }, false], ["over to Obsidian Git", { letObsidianGit: true }, false]]) {
   test(`a member can turn sync ${name} after a power cut damaged this device's settings, and the damaged file is kept`, async t => {
     const { app, plugin, order, firstCycle } = bootablePlugin();

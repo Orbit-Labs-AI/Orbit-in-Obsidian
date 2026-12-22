@@ -134,7 +134,7 @@ describe("decision dialog writes", () => {
       await host.settle();
       if (press === "Save answer") {
         host.click(child.optionElements.get("other").control);
-        Object.assign(child.draft, { otherText: "Local answer", dirty: true });
+        host.type(child.otherInput.editor.input, "Local answer");
         host.click(child.saveButton);
       } else host.click(child.withdrawButton);
       await host.settle();
@@ -251,16 +251,33 @@ describe("decision dialog writes", () => {
     const modal = host.openDialog(), child = modal.child;
     host.click(child.optionElements.get("other").control);
     await host.settle();
-    Object.assign(child.draft, { otherText: "A third way", dirty: true });
+    host.type(child.otherInput.editor.input, "A third way");
     const gate = host.device.holdNextWrite();
     host.click(child.saveButton);
     await host.settle();
     gate.reject(LOCKED());
     await host.settle(12);
-    assert.deepEqual([savedIn(host), chosenIn(child), child.draft.otherText], [null, ["other"], "A third way"]);
+    assert.deepEqual([savedIn(host), chosenIn(child), child.otherInput.value], [null, ["other"], "A third way"]);
     host.click(child.optionElements.get("other").control);
     await host.settle(12);
     assert.deepEqual([savedIn(host), host.api.get("ballot", `${DECISION_ID}--alice`).values.otherText], [["other"], "A third way"]);
+    modal.close();
+  });
+
+  it("a written answer is saved, changed and withdrawn as one ballot each time", async () => {
+    const host = await dialogHost(), key = `${DECISION_ID}--alice`;
+    await host.decision();
+    const modal = host.openDialog(), child = modal.child, saved = () => { const { values, history } = host.api.get("ballot", key); return [values.choices, values.otherText, values.withdrawn, history.length]; };
+    host.click(child.optionElements.get("other").control);
+    for (const [text, events] of [["My alternative", 1], ["Edited alternative", 2]]) {
+      host.type(child.otherInput.editor.input, text);
+      host.click(child.saveButton);
+      await host.settle(12);
+      assert.deepEqual(saved(), [["other"], text, false, events]);
+    }
+    host.click(child.withdrawButton);
+    await host.settle(12);
+    assert.deepEqual([saved(), chosenIn(child), child.ballotStatus.textContent], [[[], "", true, 3], [], "Your ballot was withdrawn. History is preserved."]);
     modal.close();
   });
 
@@ -305,6 +322,38 @@ describe("decision dialog writes", () => {
     assert.ok(host.api.get("decision", DECISION_ID).archived);
     assert.equal(host.device.counts.refresh, 0);
     modal.close();
+  });
+
+  it("adding options in two dialogs preserves the local input and requires a choice before replacing the other option", async t => {
+    const host = await dialogHost(), id = await host.decision();
+    const left = host.openDialog(id), right = host.openDialog(id);
+    t.after(() => { left.close(); right.close(); });
+    for (const [child, label] of [[left.child, "江边"], [right.child, "旧城"]]) {
+      host.click(child.editButton);
+      host.click(child.editEl.querySelectorAll("button").find(b => b.textContent === "Add option"));
+      host.type(child.editing.rows[2].input, label);
+    }
+    host.click(left.child.editSaveButton);
+    await host.settle();
+    const saved = () => host.api.get("decision", id).values.options[2];
+    const first = saved();
+    assert.equal(first.label, "江边");
+    const { child } = right;
+    const input = child.editing.rows[2].input;
+    input.focus();
+    input.dispatchEvent(new host.FakeEvent("compositionstart"));
+    host.type(input, "旧城南门");
+    child.refresh();
+    assert.ok(input === child.editing.rows[2].input);
+    assert.equal(input.value, "旧城南门");
+    input.dispatchEvent(new host.FakeEvent("compositionend"));
+    assert.equal(child.editSaveButton.disabled, true);
+    assert.match(child.editing.effects.textContent, /江边/);
+    host.click(child.editing.effects.querySelector('[data-action="keep-mine"]'));
+    host.click(child.editSaveButton);
+    await host.settle();
+    assert.equal(saved().label, "旧城南门");
+    assert.notEqual(saved().id, first.id);
   });
 
   it("an owner change against a decision changed on another device is refused, and the newer version stays", async () => {

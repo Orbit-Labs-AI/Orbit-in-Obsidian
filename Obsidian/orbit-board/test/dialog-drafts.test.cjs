@@ -165,6 +165,28 @@ test("Undo preserves a subtask title and project name still being typed without 
   assert.equal(restored.rawField("project"), "");
 });
 
+test("A new project name brought back by Undo is asked about, not dropped, when the task is created", async t => {
+  const f = await dialogs(t);
+  f.plugin.openNewTask();
+  const input = () => f.last().fields.project.el.querySelector("input");
+  f.last().setField("title", "Launch");
+  f.last().showMoreFields();
+  input().value = "Winter camp";
+  f.last().close();
+  await f.settle();
+  f.undo().click();
+  await f.settle();
+  const restored = f.last();
+  restored.form.emit("submit");
+  await f.settle();
+  assert.ok(!restored.disposed);
+  assert.equal(input().value, "Winter camp");
+  input().emit("keydown", { key: "Enter" });
+  restored.form.emit("submit");
+  await f.settle();
+  assert.deepEqual(f.service.list().map(r => [r.values.title, r.values.project]), [["Launch", "Winter camp"]]);
+});
+
 test("Closing a notice while a successful send is pending never offers to send it again", async t => {
   const f = await dialogs(t);
   let sent;

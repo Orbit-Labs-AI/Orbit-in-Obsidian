@@ -15,8 +15,9 @@ const {
   unloadBuild, enableBuild, reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves, restoreObsidianGit,
 } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
-const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = require("./protection");
-const access = require("../../orbit-collab-core/access");
+const { rulesFor, hookScript, HOOK_MARK } = require("./protection");
+const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
+const { fileText, readRules, RuleFile } = require("../../orbit-core/storage/rule-file");
 const trust = require("./trust");
 const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
 const { KEEP_DAYS, DAY, scrubText } = require("./engine");
@@ -25,8 +26,8 @@ const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
 const { HeldFiles } = require("./held-files");
 
-const PROTECTION_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("protection read failed");
-const ACCESS_LAST = "orbit-sync/access-last.json", SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
+const READ_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("read failed");
+const SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
 const RELOAD_SLOW_MS = 15000, RELOAD_TRIES = 3, RELOAD_LATE_MS = 120000, MAX_ATTEMPTS = 3, GIT_PLUGIN = "obsidian-git";
 const ROLLED_BACK = Symbol.for("orbit-sync.rolled-back"), STARTUP_DONE = Symbol.for("orbit-sync.startup-done");
@@ -42,6 +43,7 @@ const MANIFEST_NAMES = new Set(trust.MANIFEST_FILES), SIGNERS_NAMES = new Set(["
 const msgOf = e => String(e?.message || e || "");
 const timeoutMessage = id => t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
 const errTag = e => String(e?.code || e?.name || "Error");
+const unsettled = () => new Error(t("this device cannot confirm yet who wrote it"));
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
 const spellingsOf = p => {
@@ -62,7 +64,8 @@ class ConfigSync {
       reloadingNow: false, reloadSettledAt: 0, reloadTimer: null, reloadsSince: 0, buffered: [],
       memo: trust.emptyMemo(), authorityList: null, authorityMemo: null, memoTimer: null, memoDirty: false,
       createdAt: Date.now(), beforeRevert: null, running: false, queue: Promise.resolve(), headTops: null,
-      protectionCache: undefined, accessCache: undefined, accessFailed: null, signersPin: null, signersView: null, trustEpoch: 0,
+      protectionCache: undefined, accessCache: undefined, accessFailed: null, rulesSeen: undefined, rulesTurn: 0, syncStale: false, retries: new Map(), unread: {},
+      signersPin: null, signersView: null, trustEpoch: 0,
     });
     this.undoAttempts = new UndoAttempts(MAX_ATTEMPTS, this.problems);
   }
@@ -155,7 +158,25 @@ class ConfigSync {
     const res = await eng[method](rel, val);
     return method === "writeJson" ? true : res;
   }
-  async _readyRole() { await this.ensureState(); if (!this.sync && !this.syncError) await this.readSync(); this.resolveRole(); }
+  async _readyRole() {
+    await this.ensureState();
+    if (this.signersPin?.unreadable && !this._waits("pin")) await this.readPinAgain();
+    const seen = `${this.git ? await revParseHead(this.git) : ""}:${trust.rosterDigest(this.members())}`;
+    if (seen !== this.rulesSeen) {
+      this.rulesSeen = seen;
+      this.syncStale = true;
+      this._forgetRules();
+    }
+    if (this.syncStale ? !this._waits("sync") : !this.sync && !this.syncError) this.syncStale = !this._tried("sync", await this.readSync() !== false);
+    this.resolveRole();
+  }
+  _forgetRules() { this.rulesTurn = (this.rulesTurn || 0) + 1; }
+  _waits(key) { return Date.now() < (this.retries?.get(key)?.at || 0); }
+  _tried(key, ok) {
+    const retries = (this.retries ||= new Map()), n = (retries.get(key)?.n || 0) + 1;
+    if (ok) retries.delete(key); else retries.set(key, { n, at: Date.now() + READ_RETRY_MS[Math.min(n, READ_RETRY_MS.length) - 1] });
+    return ok;
+  }
   async _hookInfo() {
     const engine = this.plugin.engine;
     if (typeof engine?.configFile !== "function") return null;
@@ -262,9 +283,15 @@ class ConfigSync {
     await this.noteSigners(s);
     return s;
   }
+  async readPinAgain() {
+    await this.loadSignersPin();
+    if (this._tried("pin", !this.signersPin?.unreadable)) this.dropTrustAuthority();
+  }
   async loadSignersPin() {
+    const before = this.signersPin;
     let read;
     try { read = await this._engJson("readJson", SIGNERS_PIN); } catch { read = { unreadable: true }; }
+    if (this.signersPin !== before) return;
     if (!read || read.missing) { this.signersPin = null; return; }
     const v = read.value, pin = !read.unreadable && v?.schema === 1 ? trust.normalizePin(v) : null;
     const cleared = !pin && !read.unreadable && v?.schema === 1 && !v.commit && Array.isArray(v.fingerprints) && !v.fingerprints.length;
@@ -391,7 +418,7 @@ class ConfigSync {
     if (named.some(p => this.isTrustAuthorityPath(p))) { trust.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch++; evicted = true; }
     return evicted;
   }
-  dropTrustAuthority() { this.trustEpoch++; trust.evictAuthority(this.memo); this.authorityMemo = this.trustContext = null; this.noteTrustMemo(); }
+  dropTrustAuthority() { this.trustEpoch++; this.syncStale = true; this.retries?.clear(); this._forgetRules(); trust.evictAuthority(this.memo); this.authorityMemo = this.trustContext = null; this.noteTrustMemo(); }
   invalidateTrust(paths) { this.trustContext = null; this.trustEpoch++; if (!Array.isArray(paths)) this.dropTrustAuthority(); else if (this.evictTrust(paths)) this.noteTrustMemo(); }
   isReloading() {
     return this.reloads.size > 0 || Boolean(this.reloadingNow) || restoringLeaves(this.app)
@@ -482,7 +509,7 @@ class ConfigSync {
       this.state.maintainerRoot = root;
       void this.saveState();
     }
-    if (changed) { this.protectionCache = this.accessCache = this.auditCache = this.memberRootCache = undefined; this.teamSettingsChanged(); }
+    if (changed) { this._forgetRules(); this.auditCache = undefined; this.teamSettingsChanged(); }
   }
 
   async authorship(p, ctx = null, again = false) {
@@ -492,8 +519,11 @@ class ConfigSync {
     const epoch = this.trustEpoch, auth = await this.trustAuthority(shared);
     if (auth.error) throw new Error(auth.cause || "Git could not read the history of the team settings");
     const res = await trust.authorship(this.git, p, auth, this.members(), null, { ...this.trustOptions(), context: shared || ctx });
-    if (epoch !== this.trustEpoch) return again ? { trusted: false, login: res.login || "", sha: null, superseded: true } : this.authorship(p, null, true);
-    this._memoSet(this.trustCache, p, res, head);
+    if (epoch !== this.trustEpoch) {
+      if (again) throw new Error(`The history of ${p} changed twice while it was read.`);
+      return this.authorship(p, null, true);
+    }
+    if (!res.unsettled) this._memoSet(this.trustCache, p, res, head);
     return res;
   }
   async verifyObsidian(p, opts = {}) {
@@ -509,7 +539,6 @@ class ConfigSync {
     try {
       const shared = await this.syncTrustHead(opts.context || null);
       const disk = opts.checkWorktree === false ? undefined : await this.worktreeDigest(p), who = await this.authorship(p, shared);
-      if (who.superseded) return unreadable;
       const asset = opts.checkManifest === false ? null : trust.assetOf(p, this.configDir);
       const mf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
       let head = null, manifest = null;
@@ -604,9 +633,10 @@ class ConfigSync {
   async trustedText(p) {
     if (!this.git) return null;
     const who = await this.authorship(p);
+    if (who.unsettled) throw unsettled();
     if (this.deviceTrusted()) {
       if (!who.trusted) { this.reportUntrusted(p, who.login); return who.sha ? this.textAt(who.sha, p) : null; }
-      return (await this.adapter.exists(p)) ? this.adapter.read(p) : null;
+      return fileText(this.adapter, p);
     }
     if (who.untracked) return null;
     if (!who.trusted) this.reportUntrusted(p, who.login);
@@ -639,6 +669,11 @@ class ConfigSync {
     await this._needTops();
     let p = this.teamPath("sync.json"), text = null, who = null;
     this.problems.delete("sync");
+    const unread = e => {
+      this.problems.set("sync", t("Could not read {path}: {error}", { path: p, error: msgOf(e) }));
+      if (!this.sync) this.syncError = { error: "unreadable" };
+      return false;
+    };
     const readText = async f => {
       who = this.git ? await this.authorship(f) : null;
       return who && !who.untracked && !who.sha ? null : this.trustedText(f);
@@ -651,14 +686,11 @@ class ConfigSync {
         if (again !== p) { p = again; text = await readText(p); }
       }
       if (this.git && this.authorityList === null) await this.trustAuthority();
-    } catch (e) {
-      this.problems.set("sync", t("Could not read {path}: {error}", { path: p, error: msgOf(e) }));
-      if (!this.sync) this.syncError = { error: "unreadable" };
-      return;
-    }
+    } catch (e) { return unread(e); }
     if (text == null && who && !who.untracked && !who.sha) {
       const shallow = await this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false);
       if (shallow) this.invalidateTrust([p]);
+      else if (who.unsettled) return unread(unsettled());
       else this.reportUntrusted(p, who.login);
       this.problems.set("sync", shallow
         ? t("This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.", { path: p })
@@ -720,48 +752,88 @@ class ConfigSync {
   }
   maintainersLabel() { return this.trustedMaintainers().map(l => `@${l}`).join(", "); }
 
+  get ruleFiles() {
+    return (this._ruleFiles ||= {
+      protection: this._ruleFile("protection", parseProtection),
+      access: this._ruleFile("access", text => this._parseAccess(text)),
+    });
+  }
+  _ruleFile(name, parse) {
+    const path = () => this.teamPath(`${name}.json`), copy = `orbit-sync/${name}-last.json`;
+    return new RuleFile({
+      parse,
+      read: use => readRules(() => this.trustedText(path()), use),
+      kept: async () => {
+        const v = (await this._engJson("readJson", copy))?.value;
+        return v?.schema === 1 && (v.text === null || typeof v.text === "string") ? { text: v.text } : null;
+      },
+      keep: async text => {
+        if (this.deviceTrusted()) return false;
+        const sha = await this.authorship(path()).then(who => who?.sha || "", () => "");
+        return this._engJson("writeJson", copy, { schema: 1, sha, text, at: Date.now() });
+      },
+      older: async use => {
+        if (!this.git) throw new Error("Orbit Sync has no Git repository on this device.");
+        const shared = await this.syncTrustHead(null), auth = await this.trustAuthority(shared);
+        if (auth.error) throw new Error(auth.cause || auth.error);
+        return trust.newestUsable(this.git, path(), auth, this.members(), { ...this.trustOptions(), context: shared }, use);
+      },
+    });
+  }
+  async _rules(name, { patient = false } = {}) {
+    await this._needTops();
+    const slot = `${name}Cache`, path = this.teamPath(`${name}.json`), before = this[slot], own = this.deviceTrusted();
+    const disk = own ? await Promise.resolve(this.adapter.stat(path)).then(st => (st ? `${st.mtime}:${st.size}` : "none"), () => "none") : "";
+    const stamp = `${this.rulesTurn || 0}:${disk}`;
+    if (before?.stamp === stamp) return before;
+    if (patient && this._waits(name)) return this.unread[name];
+    const who = await this.authorship(path).catch(error => ({ error }));
+    const version = who.error || who.unsettled || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}`;
+    if (version && before?.version === version) return (this[slot] = { ...before, stamp });
+    const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined);
+    const answer = { ...read, path, stamp, version, unread: read.state === "unusable" && read.text === null };
+    this[slot] = answer.unread ? undefined : answer;
+    if (answer.unread) (this.unread ||= {})[name] = answer;
+    if (patient) this._tried(name, !answer.unread);
+    return answer;
+  }
+
   async protection() {
     await this._readyRole();
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
-    const parsed = await this.protectionFile();
-    if (parsed === READ_FAILED) return { rules: rulesFor(this.lastProtection || FALLBACK, this.login), hold: true, reason: "protection rules could not be read; held for safety" };
-    const rules = parsed ? rulesFor(parsed, this.login) : null;
-    if (this.role === "member" && !this.roleAssumed) void this.syncHook(rules);
+    const read = await this.protectionFile(), rules = rulesFor(protectionInForce(read), this.login);
+    if (read.state === "unusable") return { rules, hold: true, reason: "protection rules could not be read; held for safety" };
+    this._followHook(rules);
     return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
   }
   async privateFolder() {
     await this._readyRole();
-    const p = await this.protectionFile();
-    if (!p || p === READ_FAILED) return "";
-    if (p.privateFolderInvalid) { this.warnOnce("private.invalid", { path: this.teamPath("protection.json") }); return ""; }
-    return p.privateFolder || "";
+    const { value, state } = await this.protectionFile();
+    return value ? value.privateFolder : state === "missing" ? "" : null;
   }
   async protectionFile() {
-    if (this.protectionCache !== undefined) return this.protectionCache;
-    if (this.protectionRetryAt && Date.now() < this.protectionRetryAt) return READ_FAILED;
-    await this._needTops();
-    const p = this.teamPath("protection.json");
-    let text;
-    try { text = await this.trustedText(p); }
-    catch (e) {
-      this.warnOnce("protect.unreadable", { path: p, error: this._scrubErr(e) });
-      this.protectionFailures = (this.protectionFailures || 0) + 1;
-      this.protectionRetryAt = Date.now() + PROTECTION_RETRY_MS[Math.min(this.protectionFailures, PROTECTION_RETRY_MS.length) - 1];
-      if (this.role !== "maintainer") {
-        this.problems.set("protection", t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path: p }));
-      }
-      this.plugin.render?.();
-      return READ_FAILED;
+    const read = await this._rules("protection", { patient: true }), { path, value, error } = read;
+    if (read === this.protectionShown) return read;
+    this.protectionShown = read;
+    let problem = "";
+    if (read.unread) {
+      this.warnOnce("protect.unreadable", { path, error: this._scrubErr(error) });
+      if (this.role !== "maintainer") problem = t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path });
+    } else if (read.state === "unusable") {
+      this.warnOnce(`protect.${error.newer ? "newer" : "invalid"}`, { path, detail: msgOf(error), schema: error.newer });
+      problem = t("The protection rules ({path}) are damaged or come from a newer version. Until a maintainer repairs the file, members' changes to protected files wait on their devices.", { path });
+    } else {
+      if (read.state === "missing") this.warnOnce("protect.missing", { path });
+      this._followHook(rulesFor(value, this.login));
     }
-    if (this.protectionFailures) { this.protectionFailures = 0; this.protectionRetryAt = 0; this.problems.delete("protection"); this.plugin.render?.(); }
-    if (text == null) { this.protectionCache = null; this.warnOnce("protect.missing", { path: p }); return null; }
-    const parsed = parseProtection(text);
-    if (parsed.error) {
-      this.protectionCache = null;
-      this.warnOnce(`protect.${parsed.error}`, { path: p, detail: parsed.detail || "", schema: parsed.schema || undefined });
-      return null;
-    }
-    return (this.protectionCache = this.lastProtection = parsed);
+    this._showProblem("protection", problem);
+    return read;
+  }
+  _followHook(rules) { if (this.role === "member" && !this.roleAssumed) void this.syncHook(rules); }
+  _showProblem(key, text) {
+    if ((this.problems.get(key) || "") === text) return;
+    this._setProblem(key, text);
+    this.plugin.render?.();
   }
 
   _accessGuard(st, extra = null) {
@@ -769,14 +841,14 @@ class ConfigSync {
     return { rules: st.rules, admins: this.trustedMaintainers(), actor, key: st.key, ...extra };
   }
   async _parseAccess(text) {
-    if (typeof text !== "string") return null;
-    const parsed = access.parseAccess(text, { privateFolder: await this.privateFolder() });
-    return parsed.errors.some(i => i.path === "") ? { invalid: parsed.errors } : { enforce: parsed.enforce, rules: parsed.rules, key: sha1(text) };
+    const { enforce, rules } = parseEditRules(text, { privateFolder: (await this.privateFolder()) || "" });
+    return { enforce, rules, key: sha1(text) };
   }
   async access() {
     await this._readyRole();
     if (this.role === "maintainer") return null;
     const st = await this.accessFile(), failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
+    if (failed?.readError.unknown) return { rules: null, unknown: true, ...failed };
     return !st?.enforce ? (failed ? { rules: null, ...failed } : null) : this._accessGuard(st, failed);
   }
   async accessAudit() {
@@ -786,6 +858,7 @@ class ConfigSync {
     const p = this.teamPath("access.json");
     let who;
     try { who = await this.authorship(p); } catch { return { pending: true }; }
+    if (who.unsettled) return { pending: true };
     if (who.untracked || !who.sha) return { enforce: false, admins: this.trustedMaintainers() };
     const st = await this.auditFile(who);
     if (st === READ_FAILED) return { pending: true };
@@ -803,79 +876,50 @@ class ConfigSync {
     if (!this.git) return null;
     await this._needTops();
     const p = this.teamPath("access.json");
-    let who = knownWho, text;
+    let who = knownWho;
     if (!who) { try { who = await this.authorship(p); } catch { return READ_FAILED; } }
     if (who.untracked || !who.sha) return null;
     if (this.auditCache?.sha === who.sha) return this.auditCache.value;
-    try { text = await this.textAt(who.sha, p); } catch { return READ_FAILED; }
-    const res = text == null ? null : await this._parseAccess(text);
-    return (this.auditCache = { sha: who.sha, value: res && !res.invalid ? res : null }).value;
+    const read = await readRules(() => this.textAt(who.sha, p), text => this._parseAccess(text));
+    if (read.state === "unusable" && read.text === null) return READ_FAILED;
+    return (this.auditCache = { sha: who.sha, value: read.value }).value;
   }
   async memberRoot() {
-    if (this.memberRootCache !== undefined) return this.memberRootCache;
+    const turn = this.rulesTurn;
+    if (this.memberRootCache?.turn === turn) return this.memberRootCache.value;
     let shared;
-    try { shared = await this.trustedJson(this.teamPath("plugins/orbit-identity.json")); } catch { return ""; }
-    return (this.memberRootCache = memberRootOf(isObj(shared) ? shared : null));
+    try { shared = await this.trustedJson(this.teamPath("plugins/orbit-identity.json")); } catch { return this.memberRootCache?.value ?? ""; }
+    return (this.memberRootCache = { turn, value: memberRootOf(isObj(shared) ? shared : null) }).value;
   }
   async accessFile() {
-    await this._needTops();
-    const p = this.teamPath("access.json"), trusted = this.deviceTrusted();
-    let stamp = trusted ? "trusted:" : "member";
-    if (trusted) { try { const st = await this.adapter.stat(p); stamp += st ? `${st.mtime}:${st.size}` : "none"; } catch { stamp += "none"; } }
-    if (this.accessCache?.stamp === stamp) return this.accessCache.value;
-    let text;
-    try { text = await this.trustedText(p); }
-    catch (e) {
-      this.warnOnce("access.unreadable", { path: p, error: this._scrubErr(e) });
-      const last = this.lastAccess || await this.lastAccessOnDevice();
-      this.problems.set("access", last
-        ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path: p })
-        : t("The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.", { path: p }));
-      this.accessCache = undefined;
-      this.accessFailed = { error: e?.code === "TIMEOUT" ? "timeout" : String(e?.name || "Error"), path: p, at: this.accessFailed?.at || Date.now() };
-      this.accessSeen = Boolean(last?.value?.enforce);
-      this.plugin.render?.();
-      return last ? last.value : null;
+    const read = await this._rules("access"), { path, value, error } = read;
+    let problem = "";
+    if (read.unread) {
+      this.warnOnce("access.unreadable", { path, error: this._scrubErr(error) });
+      problem = read.known
+        ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
+        : t("The edit rules ({path}) could not be read, and this device does not know them yet. Your changes wait here and are not lost; they sync once the rules can be read.", { path });
+    } else if (read.state === "unusable") {
+      this.warnOnce("access.invalid-file", { path, reasons: (error.errors || [{ reason: "json" }]).map(i => i.reason).slice(0, 5) });
+      problem = value
+        ? t("The edit rules ({path}) are damaged or come from a newer version; until a maintainer repairs the file, Orbit Sync keeps the rules it read last.", { path })
+        : t("The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.", { path });
     }
-    this.accessFailed = null;
-    let val = null, problem = "";
-    if (text != null) {
-      const res = await this._parseAccess(text);
-      if (res?.invalid) {
-        problem = t("The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.", { path: p });
-        this.warnOnce("access.invalid-file", { path: p, reasons: res.invalid.map(i => i.reason).slice(0, 5) });
-      } else val = res;
-    }
+    this.accessFailed = read.unread
+      ? { error: error?.code === "TIMEOUT" ? "timeout" : String(error?.name || "Error"), path, at: this.accessFailed?.at || Date.now(), ...(read.known ? {} : { unknown: true }) }
+      : null;
+    this.accessSeen = Boolean(value?.enforce);
     this._setProblem("access", problem);
-    const changed = !this.accessCache || this.accessCache.value?.key !== val?.key || (this.accessCache.problem || "") !== problem;
-    this.accessCache = { stamp, value: val, problem };
-    this.lastAccess = { value: val };
-    if (!trusted) await this.keepAccessOnDevice(text);
-    this.accessSeen = Boolean(val?.enforce);
-    if (changed) this.plugin.render?.();
-    return val;
-  }
-  async keepAccessOnDevice(text) {
-    const key = text == null ? "" : sha1(text);
-    if (this.accessKept === key || typeof this.plugin.engine?.writeJson !== "function") return;
-    let sha = "";
-    try { sha = (await this.authorship(this.teamPath("access.json")))?.sha || ""; } catch {}
-    try { if (await this._engJson("writeJson", ACCESS_LAST, { schema: 1, sha, text: text ?? null, at: Date.now() })) this.accessKept = key; } catch {}
-  }
-  async lastAccessOnDevice() {
-    let kept = null;
-    try { kept = (await this._engJson("readJson", ACCESS_LAST))?.value || null; } catch {}
-    if (!kept || kept.schema !== 1 || !Object.hasOwn(kept, "text")) return null;
-    if (typeof kept.text !== "string") return { value: null, device: true };
-    const res = await this._parseAccess(kept.text);
-    return { value: res && !res.invalid ? res : null, device: true };
+    const shown = JSON.stringify([problem, value?.key || ""]);
+    if (shown !== this.accessShown) { this.accessShown = shown; this.plugin.render?.(); }
+    return value;
   }
   async accessFallback() {
     await this.ensureState();
     this.resolveRole();
     if (this.role === "maintainer") return null;
-    const last = this.lastAccess || await this.lastAccessOnDevice();
-    return last?.value?.enforce ? this._accessGuard(last.value) : null;
+    const last = await this.ruleFiles.access.lastKnown();
+    return !last ? { rules: null, unknown: true } : last.value?.enforce ? this._accessGuard(last.value) : null;
   }
   accessStatus() { return { enforce: Boolean(this.accessSeen), problem: this.problems.get("access") || "" }; }
 
@@ -1194,10 +1238,6 @@ class ConfigSync {
     this.verifiedPull = null;
     if (!verified) this.invalidateTrust(paths);
     await this.noteTops(paths);
-    const kindOf = p => policy.classify(p, this.configDir);
-    if (paths.some(p => ["protection", "sync"].includes(kindOf(p)?.file))) this.protectionCache = undefined;
-    if (paths.some(p => ["access", "sync"].includes(kindOf(p)?.file))) this.accessCache = undefined;
-    if (paths.some(p => /(?:^|\/)plugins\/orbit-identity\.json$/i.test(p) || kindOf(p)?.file === "sync")) this.memberRootCache = undefined;
     if (!verified) await this.verifyPulledObsidian(paths, before);
     if (this.git) await this.heldFiles.settleHeld({ pulled: true }).catch(e => this.warnOnce("config.held-unsettled", { error: errTag(e) }));
     this._scheduleBatch(paths, false);
@@ -1780,9 +1820,9 @@ class ConfigSync {
     const items = [], now = Date.now();
     try {
       if (this.role !== "unknown" && !this.roleAssumed) {
-        const info = await this._hookInfo(), parsed = info?.ours ? await this.protectionFile() : null;
-        const wanted = this.role === "member" && this.plugin.syncsDevice?.() && parsed && parsed !== READ_FAILED && parsed.gitHook;
-        if (info?.ours && parsed !== READ_FAILED && !wanted) {
+        const info = await this._hookInfo(), read = info?.ours ? await this.protectionFile() : null;
+        const wanted = this.role === "member" && this.plugin.syncsDevice?.() && read?.value?.gitHook;
+        if (info?.ours && read.state !== "unusable" && !wanted) {
           items.push({ kind: "hook", path: ".git/hooks/pre-commit", bytes: Buffer.byteLength(info.cur, "utf8") });
           if (!dryRun) await this.removeHook();
         }

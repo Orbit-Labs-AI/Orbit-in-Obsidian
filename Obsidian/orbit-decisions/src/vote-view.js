@@ -16,7 +16,7 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { PRIORITY_TONES } = require("../../orbit-core/collab/ui-kit");
 const { el } = require("./ui");
 const { checkVote } = require("./blocks");
-const { provider, coded, personName, need, must, MAX_LINKS_MSG } = require("./providers");
+const { provider, coded, personName, need, must, MAX_LINKS_MSG, linksForWrite } = require("./providers");
 
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
@@ -64,6 +64,7 @@ const safeList = (api, k) => safely(() => api?.list(k) || [], []);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const pad = n => String(n).padStart(2, "0");
 const dateOf = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? d : null; };
+const ballotWording = v => stable(RECHECK.map(field => v[field]));
 const optionIds = v => [...(v?.options || []).map(o => o.id), ...(v?.allowOther ? ["other"] : [])];
 const voteResult = (v, tally) => tally?.result || { kind: v?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false };
 const cleanLogin = l => String(l).trim().replace(/^@/, "").toLowerCase();
@@ -449,7 +450,9 @@ function computeLinks(api, v, { add = [], remove = [] } = {}) {
   return { taskId, links };
 }
 
-function linkPatch(v, next) {
+async function linkPatch(api, v, change) {
+  const { values, remove } = await linksForWrite(api, v, change.remove);
+  const next = computeLinks(api, values, { add: change.add, remove });
   const patch = {};
   if ((v?.taskId || "") !== next.taskId) patch.taskId = next.taskId;
   if (stable(Array.isArray(v?.links) ? v.links : []) !== stable(next.links)) patch.links = next.links;
@@ -482,12 +485,12 @@ module.exports = {
   GRACE_MS, PRIORITIES, PRIORITY_ORDER, PRIORITY_RANK, PRIORITY_LABELS, PRIORITY_TONES,
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
-  revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
+  revision, safeList, sameHeads, ballotWording, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
   availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, voteState, voteAfter, stateLabel,
   stateNote, heldNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
   tiebreakReady, voteWakeDelay, endPlan, repairable, savedVersions, outcomeRationale,
-  withNewOptionIds, assignOptionIds, optionText, optionRow, matchOptionId, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
+  withNewOptionIds, assignOptionIds, optionText, wording, optionRow, matchOptionId, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

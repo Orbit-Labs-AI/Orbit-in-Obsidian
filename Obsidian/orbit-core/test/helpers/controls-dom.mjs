@@ -48,40 +48,14 @@ function extendNodes(env) {
   if (!("scrollIntoView" in proto)) proto.scrollIntoView = function scrollIntoView() { env.scrolled.push(this); };
 }
 
-function workingIntervals(env) {
-  const { win, counters } = env;
-  const intervals = new Map();
-  let serial = 1e6;
-  win.setInterval = (callback, delay = 0) => {
-    const id = ++serial;
-    const period = Math.max(1, Number(delay) || 0);
-    const schedule = () => {
-      intervals.set(id, win.setTimeout(() => {
-        if (!intervals.has(id)) return;
-        schedule();
-        callback();
-      }, period));
-    };
-    schedule();
-    counters.intervals++;
-    env.intervalStarts++;
-    return id;
-  };
-  win.clearInterval = id => {
-    if (!intervals.has(id)) return;
-    win.clearTimeout(intervals.get(id));
-    intervals.delete(id);
-    counters.intervals--;
-  };
-  env.liveIntervals = () => intervals.size;
-}
-
 export function createControlsEnvironment(options = {}) {
   const env = createEnvironment(options);
   env.scrolled = [];
   env.intervalStarts = 0;
   extendNodes(env);
-  workingIntervals(env);
+  const { setInterval } = env.win;
+  env.win.setInterval = (...args) => { env.intervalStarts++; return setInterval(...args); };
+  env.liveIntervals = () => env.counters.intervals;
   if (options.dark) env.doc.body.classList.add("theme-dark");
   env.svgIcon = (holder, name) => {
     const svg = env.doc.createElementNS(SVG_NAMESPACE, "svg");

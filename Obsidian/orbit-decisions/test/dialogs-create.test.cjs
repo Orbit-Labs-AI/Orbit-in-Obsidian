@@ -249,7 +249,7 @@ describe("new decision", () => {
     expanded.modal.close();
   });
 
-  it("Start voting marks only its own button busy, keeps the form enabled and writes once however often it is pressed", async () => {
+  it("Start voting marks only its own button busy, takes no more typing while it saves and writes once however often it is pressed", async () => {
     const { host, modal, opened } = await createDialog({ title: "Lunch?" });
     const gate = host.device.holdNextWrite();
     const submit = () => modal.form.dispatchEvent(new host.FakeEvent("submit"));
@@ -258,7 +258,8 @@ describe("new decision", () => {
     await host.settle();
     assert.equal(modal.openButton.classList.contains("is-pressed"), true);
     assert.equal(modal.openButton.disabled, false);
-    assert.equal(modal.titleInput.disabled, false);
+    for (const field of [modal.titleInput, modal.rows[0], modal.advanced]) assert.ok(field.closest("[inert]"), "what is typed now could not be saved any more");
+    assert.equal(modal.openButton.closest("[inert]"), null);
     assert.equal(modal.createButton.disabled, false);
     gate.resolve();
     await host.settle();

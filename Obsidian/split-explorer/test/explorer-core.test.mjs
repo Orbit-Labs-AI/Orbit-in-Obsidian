@@ -813,8 +813,8 @@ test("concurrent history loads share one read, and the start-up tidy prunes at m
   assert.equal(adapter.calls.list, 1);
   assert.equal(adapter.calls.read, 1);
   let prunes = 0;
-  const prune = plugin.pruneHistory.bind(plugin);
-  plugin.pruneHistory = (since) => { prunes += 1; return prune(since); };
+  const prune = plugin.history.pruneHistory.bind(plugin.history);
+  plugin.history.pruneHistory = (since) => { prunes += 1; return prune(since); };
   await plugin.tidyHistory();
   await plugin.tidyHistory();
   assert.equal(prunes, 1);
