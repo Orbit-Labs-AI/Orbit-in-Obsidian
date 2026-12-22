@@ -92,6 +92,19 @@ test("plain safe-vault Markdown is indexed automatically without task syntax or 
   await assert.rejects(f.comments.capture({ path: "Notes/a.md", expectedHash: md.digest("plain prose") }), /Save and reindex/);
 });
 
+test("a mention in a quote, also in a callout that holds only its title, takes comments under one ID that is written once", async t => {
+  for (const quote of ["> [!question] @bob ready by Friday?", "> [!question] @bob ready by Friday?\n> Details below.", "> @bob ready by Friday?", "> [!question] @bob ready?\n> | a | b |\n> | --- | --- |\n> | x | y |"]) {
+    const f = fixture({ "Notes/a.md": "# Meeting\n\n" + quote + "\n\nNext\n" });
+    t.after(() => f.comments.dispose());
+    await f.workspace.scan();
+    const topic = f.workspace.list().find(record => record.nativeKind === "mention");
+    for (const text of ["On Thursday.", "Thanks."]) await f.comments.add({ topicKind: "task", topicId: topic.id, text, ...f.comments.revision("task", topic.id) });
+    assert.deepEqual(f.journal.list("comment").map(comment => comment.values.taskId), [topic.id, topic.id]);
+    assert.equal(f.files.get("Notes/a.md").split("orbit-container-id").length, 2, f.files.get("Notes/a.md"));
+    assert.equal(f.workspace.get(topic.id).source.stable, true);
+  }
+});
+
 test("root and nested replies use the one journal; topic/parent are immutable and writes never touch source", async () => {
   const f = fixture(), original = f.files.get("Notes/a.md"); const first = await root(f);
   f.as("bob");
