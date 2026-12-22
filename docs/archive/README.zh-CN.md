@@ -23,7 +23,7 @@ added: 2026-12-23
 2026-12-23，这些页面的内容分到了其他页面里。Git 仍然保留着它们。下面的命令会显示其中一页，换一个路径就能看另一页：
 
 ```sh
-git show 839ca242a:docs/human/en-US/orbit-collab/identity-and-sync.md
+git show b1bc87442:docs/human/en-US/orbit-collab/identity-and-sync.md
 ```
 
 | 已删除的页面 | 内容现在在哪里 |

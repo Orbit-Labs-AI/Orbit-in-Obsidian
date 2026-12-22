@@ -75,7 +75,7 @@ A contract page says what must stay true between devices, plugins and versions: 
 | [Projects](agent/orbit-collab/contract/projects.md) | Bindings, accounts, requests to GitHub, and publishing |
 | [Cards and diagrams](agent/orbit-collab/contract/cards-and-diagrams.md) | What a card asks the network, what stays on the device, heatmaps and folder maps |
 
-What none of these pages covers yet stands in the [old contract](../Obsidian/orbit-collab-core/CONTRACT.md), in English only. Where the two differ, the page is right.
+What none of these pages covers yet stands in the [old contract](../Obsidian/orbit-collab-core/CONTRACT.md), in English only. Parts of it are out of date, so check them against the code.
 
 ### Packages
 

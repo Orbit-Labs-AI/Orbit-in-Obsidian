@@ -23,7 +23,7 @@ Pages that no longer hold. Nobody corrects or translates them, and some of what 
 On 2026-12-23 these pages were divided among others. Git keeps them. This command shows one of them; put another path in to read another page:
 
 ```sh
-git show 839ca242a:docs/human/en-US/orbit-collab/identity-and-sync.md
+git show b1bc87442:docs/human/en-US/orbit-collab/identity-and-sync.md
 ```
 
 | Deleted page | Where its subjects are now |
