@@ -73,9 +73,6 @@
     "orbit-core/split-explorer/constants.js": [
       "names orbit-split-explorer"
     ],
-    "orbit-core/split-explorer/explorer-core.js": [
-      "names orbit-identity"
-    ],
     "orbit-core/ui/trajectory.js": [
       "names orbit-personal"
     ]
@@ -216,9 +213,6 @@
     ],
     "orbit-core/runtime/i18n.js": [
       "reads settings of [id]"
-    ],
-    "orbit-core/split-explorer/explorer-core.js": [
-      "reads referencesService of orbit-identity"
     ]
   },
   "registry-key-owner": {
