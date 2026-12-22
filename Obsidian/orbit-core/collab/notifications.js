@@ -637,9 +637,8 @@ class NotificationDelivery {
       }
       for (const r of rows) {
         const sn = shared.snooze(r.id), e = b.receipts[r.id];
-        if (sn && Number.isSafeInteger(sn.until) && !(e && e.at >= sn.at) && !(e?.status === "snoozed" && e.until === sn.until)) {
-          b.setReceipt(r.id, receipt("snoozed", now, sn.until));
-        }
+        if (!sn || !Number.isSafeInteger(sn.until) || (e?.status === "snoozed" && e.until === sn.until)) continue;
+        if (!e || e.at < sn.at || (e.status === "baseline" && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
       }
       banner.sort((a, b0) => (b0.row.kind === "agent") - (a.row.kind === "agent") || b0.row.at - a.row.at);
       for (const { row } of banner) {

@@ -326,6 +326,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }),
       readData: () => this.loadData(), writeData: d => this.saveData(d), initial: initialState,
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
+      onEmptyState: file => this.logger?.warn("notify.state-empty", { file }),
     });
     const [layout, stored] = await Promise.allSettled([
       followLayout(this, async () => {
