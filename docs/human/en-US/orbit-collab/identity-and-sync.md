@@ -67,7 +67,11 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 
 ## How Orbit Sync Merges Work Without Friction
 
-**Which repository syncs?** Orbit Sync uses the vault’s own Git repository even if you opened Obsidian from a terminal set up for another one. If you cloned an empty repository, the first push creates the upstream branch. If a fetch reports a missing upstream branch, Sync checks whether this device has seen it before or the remote already has other branches or tags. In either case your changes stay here until a maintainer checks the upstream. A repository inside the vault appears under **Not synced**; sync that folder separately.
+**Which repository syncs?** Orbit Sync uses the vault’s own Git repository even if you opened Obsidian from a terminal set up for another one. A repository inside the vault appears under **Not synced**; sync that folder separately.
+
+**Starting an empty repository.** Let one member push the first note before anyone else clones the repository. If two people make independent first commits, Sync leaves the second person’s notes on their device. Clone the team repository into a new folder, then copy your edits across. Compare notes with the same name before replacing anything.
+
+**Missing upstream branch.** If the branch disappears, Sync does not recreate it with your next edit, even after a restart. Your changes stay on this device. Ask a maintainer to check the branch, then use **Sync now** once it is restored. A first push can create a branch only if the remote has no branches or tags and this device has no record of the branch.
 
 ### Three-Way Word, Frontmatter, and JSON Merging
 
