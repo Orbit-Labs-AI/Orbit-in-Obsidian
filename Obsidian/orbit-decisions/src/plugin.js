@@ -522,7 +522,7 @@ class OrbitDecisionsPlugin extends Plugin {
   openDecision(id, o = {}) {
     must(this.active, P.DISABLED_MSG);
     new (dialogs().DecisionModal)(this, notes().blockId(JSON.stringify({ id })), {
-      discussion: o?.discussion === true, ballot: o?.ballot === true, commentId: o?.commentId || "",
+      discussion: o?.discussion === true, ballot: o?.ballot === true, commentId: o?.commentId || "", editDraft: o?.editDraft || null,
     }).open();
     return true;
   }

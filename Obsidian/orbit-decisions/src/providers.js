@@ -18,6 +18,7 @@ const PAGE_DELETED = "The page with this decision was deleted, so the decision i
 const ARCHIVED_VOTE = "This decision is archived. Unarchive it to vote again.";
 const VOTES_CHANGED = "The votes changed while you chose. Review them and end the vote again.";
 const STALE_DECISION = "The decision changed during this action. Review the refreshed record and try again.";
+const IDENTITY_CHANGED = "Your identity changed. Review the form under the current identity before saving.";
 const MAX_LINKS_MSG = "A decision links at most 50 tasks, pages and decisions.";
 const UNTRANSLATED = "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.";
 const REF_RE = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}|[0-9a-f]{40})\b/gi;
@@ -140,7 +141,7 @@ function requireIdentity(app, expected) {
   must(api, NO_IDENTITY);
   const actor = api.getActor();
   must(actor, "Refresh your Git identity in Orbit Identity before writing.");
-  must(!expected || actor === expected, "Your identity changed. Review the form under the current identity before saving.");
+  must(!expected || actor === expected, IDENTITY_CHANGED);
   must(!api.errors().length, "The identity journal has diagnostics. Repair its original event files and refresh Orbit Identity before writing.");
   return api;
 }
@@ -179,7 +180,7 @@ const notifyError = error => new Notice(t("Orbit Decisions: {message}", { messag
 
 module.exports = {
   COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
-  MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, VOTES_CHANGED, STALE_DECISION, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
+  MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, VOTES_CHANGED, STALE_DECISION, IDENTITY_CHANGED, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
   manages, isAdmin, personName, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask,
   openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
   errorMessage, agentError, endRefusal, notifyError,
