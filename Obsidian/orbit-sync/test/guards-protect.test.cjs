@@ -8,7 +8,8 @@ const { execFileSync, execFile } = require("node:child_process");
 
 const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
-const protection = require("../src/protection");
+const { rulesFor } = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
 
 const INDEX = "Memory/Folders/file-index.md";
 const TEAM_INDEX = "# File index\n\n- 产品/\n";
@@ -108,7 +109,7 @@ function protectedEngine(s, { guard = {}, fsApi = fs.promises, failCheckout = ""
     return execFile(binary, args, ...rest);
   };
   const git = createGit({ execFile: spawn, cwd: s.bob, binary: "git", env: s.env });
-  const rules = protection.rulesFor(protection.parseProtection(RULES_JSON), "bob");
+  const rules = rulesFor(parseProtection(RULES_JSON), "bob");
   const log = { info: (event, data) => events.push({ level: "info", event, data }), warn: (event, data) => events.push({ level: "warn", event, data }), perf() {}, error() {} };
   const engine = new SyncEngine({ git, fs: fsApi, root: s.bob, clock: { now: () => now }, hooks: { protection: () => ({ rules, ...guard }), onProtected: report => reports.push(report) }, settings: { fetchMs: 1000, auditDelayMs: 0, log } });
   const checkouts = file => calls.filter(args => args[0] === "checkout" && args.includes(file)).length;

@@ -164,7 +164,7 @@ export function makeEngine(overrides = {}) {
     sync(reason) { this.syncs.push(reason); return Promise.resolve(this.status()); },
     wake(reason) { this.wakes.push(reason); },
     reconnect(reason) { this.reconnects.push(reason); },
-    touch() {}, markDirty() {}, stop() { this.stopped = true; },
+    touch() {}, markDirty() {}, stop() { this.stopped = true; }, retire() { this.stop(); return Promise.resolve(this.running); },
     ...overrides,
   };
   return engine;

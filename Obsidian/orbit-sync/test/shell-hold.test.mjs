@@ -55,6 +55,16 @@ test("where nothing can sync, on a phone, without Git or outside a repository, t
   }
 });
 
+test("a device whose settings cannot be read never gets an engine, so the work runs at once instead of being refused for good", async () => {
+  const plugin = await loadPlugin({ app: makeApp({ files: new Map([[".obsidian/plugins/orbit-sync/device.json", "{"]]) }) });
+  const hold = await plugin.api.hold("archiving");
+  await hold.release();
+  await plugin.api.releaseHold("op-1");
+  assert.equal(plugin.api.status().state, "off");
+  assert.match(plugin.api.status().detail, /check device\.json/);
+  plugin.unloadAll();
+});
+
 test("a hold that is not granted says why, and that nothing was changed", async () => {
   const plugin = await loadPlugin();
   withEngine(plugin, holdingEngine({ hold: async () => { throw new Error("Orbit Sync has not finished its current step."); } }));

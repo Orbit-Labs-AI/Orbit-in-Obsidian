@@ -16,7 +16,7 @@ const { conflictKey } = require("./note-merge");
 const { SCRATCH } = require("./held-files");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
-const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
+const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
@@ -56,7 +56,8 @@ const ACCOUNT_STATE = /^(?:collaboration\/state\/accounts|Agent\/collaboration\/
 const RECORD = /^(?:collaboration\/(?:log\/(?:events|purged|flags|admin|documents)|records\/releases|state\/conflicts)|Agent\/collaboration\/(?:events|purged|flags|admin|documents|releases|conflicts))\//;
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
-const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder"]);
+const PRIVATE_UNKNOWN = "waits until Orbit Sync can read which folder is private";
+const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder", PRIVATE_UNKNOWN]);
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
 const BINARY_EXTENSIONS = new Set(
   "pdf png jpg jpeg gif webp bmp ico heic tif tiff zip gz 7z rar doc docx xls xlsx ppt pptx key pages numbers epub mp3 m4a wav ogg mp4 mov webm psd ai sketch fig ttf otf woff woff2".split(" "),
@@ -303,7 +304,7 @@ class SyncEngine {
         heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [],
         crossed: [], privateSort: null, paused: null, holds: [], next: 0, branch: "", upstream: "", staleLock: false,
       },
-      held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set(),
+      held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
       heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(),
       storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
       privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
@@ -349,13 +350,22 @@ class SyncEngine {
   activity() { this.lastActivity = this.clock.now(); }
   privatePath(p) { return typeof p === "string" && this.privateNames.has(pathKey(p.split("/")[0])); }
   async readPrivateNames() {
-    let folder = "";
-    try { folder = String((await this.hooks.privateFolder?.()) || ""); } catch {}
-    this.privateNames = new Set(folder ? [pathKey(folder)] : []);
-    return folder;
+    let folder = null;
+    try { folder = this.hooks.privateFolder ? await this.hooks.privateFolder() : ""; } catch {}
+    this.privateUnknown = typeof folder !== "string";
+    if (!this.privateUnknown) this.privateNames = new Set([PRIVATE_FOLDER, folder].filter(Boolean).map(pathKey));
+    return folder || "";
   }
   sleep(ms) { return new Promise(r => this.clock.setTimeout(r, ms)); }
+  get stopped() { return Boolean(this.retired || this.resting); }
+  set stopped(value) { this.resting = value; }
   start() { this.stopped = false; return this.sync("startup"); }
+  retire() {
+    this.retired = true;
+    this.stop();
+    return Promise.resolve(this.running).then(() => {}, () => {});
+  }
+  checkRetired() { if (this.retired) throw new SyncStop("retired", ""); }
   stop() {
     this.stopped = true;
     for (const k of ["timer", "touchTimer", "lazyTimer", "maintainTimer"]) { this.clock.clearTimeout(this[k]); this[k] = null; }
@@ -746,6 +756,7 @@ class SyncEngine {
       await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
+        this.checkRetired();
         await this.hooks.saveEditors?.(); await this.onBranch(repo);
         try { await this.step("commit", () => this.commitLocal(repo, { flush })); } catch (err) { this.dirty = true; throw err; }
       };
@@ -763,6 +774,7 @@ class SyncEngine {
           try { await this.step("integrate", () => this.integrate(repo, ahead, null, dirty < 3)); }
           catch (err) {
             if (!err?.commitFirst || dirty++ >= 3) throw err;
+            this.checkRetired();
             if (err.changed) await this.setAside(err.changed);
             await commitStep(true); counts = await this.counts(repo); continue;
           }
@@ -821,6 +833,7 @@ class SyncEngine {
     this.resetStats();
   }
   async fail(err) {
+    if (err?.state === "retired") return 0;
     if (err?.wait) { this.set({ state: "waiting", message: err.message, detail: err.detail || "" }); return 3000; }
     let ahead = this.state.ahead;
     try { if (this.repo && err?.state !== "paused") ahead = (await this.counts(this.repo)).ahead; } catch {}
@@ -1151,7 +1164,7 @@ class SyncEngine {
     const lowerNew = new Map(), lower = { get: k => lowerNew.get(k) ?? lowerHead.get(k), set: (k, v) => lowerNew.set(k, v) };
     let folders = null;
     const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
-    const leaving = new Set();
+    const tops = this.privateUnknown ? new Set([...tracked].map(p => pathKey(topOf(p)))) : null, leaving = new Set();
     for (const e of entries) { if (e.from) leaving.add(e.from); if (deletedOf(e)) leaving.add(e.path); }
     const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => !deletedOf(e)).map(e => pathKey(e.path)));
     for (const p of leaving) if (lowerKept.has(pathKey(p)) && !entries.some(e => e.path === p && !deletedOf(e))) caseVariant.add(p);
@@ -1185,7 +1198,9 @@ class SyncEngine {
           continue;
         }
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
-        let reason = this.privatePath(p) ? "inside the private folder" : this.unsettled.has(p) ? NOT_HERE_YET : added ? invalidName(p) || unsharedName(p, dotFolders) : "";
+        let reason = this.privatePath(p) ? "inside the private folder"
+          : this.unsettled.has(p) ? NOT_HERE_YET
+            : !added ? "" : invalidName(p) || unsharedName(p, dotFolders) || (tops && p.includes("/") && !tops.has(pathKey(topOf(p))) ? PRIVATE_UNKNOWN : "");
         if (!reason && added && p.includes("/")) {
           const sp = this.spellFolders(p, folderMap());
           if (sp !== p) {
@@ -1347,6 +1362,7 @@ class SyncEngine {
       const staging = new Set(stage), actionOf = this.actionOf(candidates, tracked), now = this.clock.now(), held = new Map();
       for (const [p, i] of this.pendingHeld || []) if (staging.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: i.kind === "editor" ? "typing" : "merge", mixed: false, since: now });
       for (const e of this.accessHeld?.values() || []) if ((staging.has(e.path) || (e.from && staging.has(e.from))) && !held.has(e.path)) held.set(e.path, e);
+      if (guard?.unknown) this.holdUnjudged(stage, actionOf, held, now);
       if (guard?.rules) {
         try { for (const [p, e] of this.pathRefusals(stage, actionOf, guard, held, { tracked, policies: this.policiesOnDevice(stage, actionOf) })) held.set(p, { ...e, mixed: false, since: this.accessHeld?.get(p)?.since || now }); }
         catch { for (const p of stage) if (!held.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "rules", mixed: false, since: now }); }

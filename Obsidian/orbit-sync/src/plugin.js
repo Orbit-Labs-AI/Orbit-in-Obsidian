@@ -63,6 +63,7 @@ const clock = at => {
   try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); }
   catch { return new Date(at).toTimeString().slice(0, 5); }
 };
+const engineSettings = l => JSON.stringify([l.enabled, l.letObsidianGit, l.gitBinary, l.fetchSeconds, l.branch, l.upstream]);
 const shortTime = at => new Date(at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const drawIcon = (el, name) => { try { setIcon(el, name); return true; } catch { el.replaceChildren(); return false; } };
 const meta = (parent, text) => kit.el(parent, "p", "orbit-ui-meta", text);
@@ -342,7 +343,9 @@ class SyncPanel extends Modal {
       const msg = err.kind === "read"
         ? (err.kept
           ? t("The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.", failed)
-          : t("The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.", failed))
+          : err.unknown
+            ? t("The edit rules ({file}) could not be read ({error}), and this device does not know them yet; the next sync reads them again.", failed)
+            : t("The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.", failed))
         : err.kind !== "step"
           ? t("{file} could not be read and was kept beside it; Orbit Sync started a new one.", failed)
           : err.kept
@@ -353,7 +356,8 @@ class SyncPanel extends Modal {
     if (held.length) {
       meta(box, held.every(i => i.reason === "account")
         ? t("These changes wait until this device knows your account; then the edit rules decide.")
-        : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
+        : held.every(i => i.reason === "unread") ? t("These changes wait here until this device can read the edit rules, and are not lost; then the rules decide.")
+          : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
     }
     const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
     list.classList.add("orbit-sync-held");
@@ -613,13 +617,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       this.local.enabled = false;
       this.deviceError = t("Sync stays off to keep your notes local; check device.json and reload Orbit Sync.");
       this.reportFailure("sync.device-unreadable", err);
+      this.engine = null;
+      this.noteEngine();
       this.render();
       this.firstCycleSettled();
       new Notice(this.deviceError, 0);
       return;
     }
     this.render();
-    void this.scheduler.schedule(() => this.run(() => this.boot()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
+    void this.scheduler.schedule(() => this.run(() => this.restartEngine()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
   }
   onunload() {
     this.unloading?.abort();
@@ -630,7 +636,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.sessionTimer = null;
     this.landing?.dispose();
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
-    this.engine?.stop();
+    void this.engine?.retire();
     void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch {}
     this._notes?.session?.close();
@@ -677,13 +683,28 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const before = this.local;
     await this.writeLocal(patch);
     if ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled)) {
-      await this.stopEngine();
-      await this.releaseObsidianGit();
+      await this.changeEngine(async () => {
+        this.engineRuns = "";
+        await this.stopEngine();
+        await this.releaseObsidianGit();
+      });
     } else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) {
-      await this.stopEngine();
-      await this.boot();
+      await this.restartEngine();
     }
     this.render();
+  }
+  changeEngine(work) {
+    const run = Promise.resolve(this.engineWork).then(() => (this.active ? work() : undefined));
+    this.engineWork = run.catch(() => {});
+    return run;
+  }
+  restartEngine() {
+    return this.changeEngine(async () => {
+      const wanted = engineSettings(this.local);
+      if (this.engineRuns === wanted) return;
+      this.engineRuns = wanted;
+      try { await this.boot(); } catch (e) { this.engineRuns = ""; throw e; }
+    });
   }
   plugin(id) { return this.app.plugins?.plugins?.[id] || null; }
   conflictFolder() { return spellAs(place("conflicts"), rootNames(this.app)); }
@@ -712,6 +733,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async boot() {
     if (!this.active) return;
+    await this.stopEngine();
     const [team] = await Promise.all([this.readTeamSettings(), this.storeLayoutReady()]);
     if (!this.active) return;
     this.team = team;
@@ -762,9 +784,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async stopEngine() {
     if (!this.engine) return;
-    this.engine.stop();
+    const ended = this.engine.retire();
     this.markActive();
-    try { await this.engine.running; } catch {}
+    await ended;
+    await this.claimDone;
   }
   async findGit(root) {
     const { execFile } = require("node:child_process"), { trustedGit } = require("./config-policy");
@@ -1152,10 +1175,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.claimDone = (async () => {
       try {
         if ((!this.local.branch && status.branch) || (!this.local.upstream && status.upstream)) {
-          await this.writeLocal({
+          const current = this.engineRuns === engineSettings(this.local);
+          const saving = this.writeLocal({
             ...(!this.local.branch && status.branch ? { branch: status.branch } : {}),
             ...(!this.local.upstream && status.upstream ? { upstream: status.upstream } : {}),
           });
+          if (current) this.engineRuns = engineSettings(this.local);
+          await saving;
           if (this.engine) { this.engine.settings.branch = this.local.branch; this.engine.settings.upstream = this.local.upstream; }
         }
         await this.takeOverObsidianGit();
@@ -1223,7 +1249,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       [info.heldDeletes?.count, () => t("{count} deletions waiting", { count: info.heldDeletes.count })],
       [held.length, () => (held.every(i => i.reason === "account")
         ? t("{count} changes wait for this device's account", { count: total })
-        : t("{count} changes not synced: no permission", { count: total }))],
+        : held.every(i => i.reason === "unread") ? t("{count} changes wait until the edit rules can be read", { count: total })
+          : t("{count} changes not synced: no permission", { count: total }))],
       [info.waitingMerge?.length, () => t("{count} notes wait to merge the team's change: pause typing for a moment", { count: info.waitingMerge.length })],
       [info.crossed?.length, () => t("{count} commits crossed the edit rules", { count: info.crossed.length })],
       [info.skipped?.length, () => t("{count} files not synced", { count: info.skipped.length })],
@@ -1288,6 +1315,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!this.local.enabled || this.local.letObsidianGit) throw new Error(t("Git sync is off on this device. Turn it on in Orbit Sync's settings."));
   }
   async syncNow() {
+    await this.engineWork;
     this.requireSyncing();
     if (this.engine.state.state === "unsupported") throw new Error(t("Update Git to 2.38 or newer to use Orbit Sync"));
     this.engine.stopped = false;
@@ -1302,6 +1330,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return this.statusInfo();
   }
   async resume() {
+    await this.engineWork;
     this.requireEngine();
     const on = this.local.enabled && !this.local.letObsidianGit && this.engine.state.state !== "unsupported";
     if (on) this.engine.stopped = false;
@@ -1309,10 +1338,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return this.statusInfo();
   }
   async engineToHold() {
-    if (this.engine === undefined && this.active) {
+    if (this.active) {
       let timer = null;
       const late = new Promise(resolve => { timer = window.setTimeout(resolve, ENGINE_WAIT_MS); });
-      try { await Promise.race([this.engineMade, late]); } finally { window.clearTimeout(timer); }
+      try { await Promise.race([Promise.resolve(this.engineWork).then(() => this.engine === undefined && this.engineMade), late]); } finally { window.clearTimeout(timer); }
     }
     const engine = this.engine;
     if (engine === undefined) refuse(t("Orbit Sync has not started yet. Try again in a moment; if this message stays, restart Obsidian."), "NOT_READY");

@@ -137,7 +137,7 @@ When two members edit the same file concurrently, Orbit Sync applies format-awar
 
 - **Live team settings distribution**: Maintainers declare per-plugin sharing policies (`shared` with device-local exceptions in `local`) in `Tools/obsidian/sync.json`. Updated settings propagate and apply live via `onExternalSettingsChange` with no Obsidian reload; managed fields display the maintainer label and stay locked on member devices.
 - **Workspace and right-sidebar defaults**: Maintainers share baseline sidebar structure (`Tools/obsidian/layout.json`). By default, each device adds **Orbit Notify** and **Orbit Comments** to the right sidebar once, alongside bell and comment ribbon icons on the left; closed defaults stay closed, actively used core panes stay kept, and **Apply team layout** restores the baseline anytime.
-- **Maintainer-authoritative protected paths**: Core team files (`protection.json`, `access.json`, `sync.json`, `projects.json`) trust only maintainer commits. `0.1.0-dev.20 Upgrade` extends the same maintainer-only authority to the repository root `.gitattributes` (`OC-34 B`); unauthorized local edits are safely parked under `.git/orbit-sync/kept/` instead of pushed.
+- **Maintainer-authoritative protected paths**: Core team files (`protection.json`, `access.json`, `sync.json`, `projects.json`) trust only maintainer commits. `0.1.0-dev.20 Upgrade` extends the same maintainer-only authority to the repository root `.gitattributes` (`OC-34 B`); unauthorized local edits are safely parked under `.git/orbit-sync/kept/` instead of pushed. A damaged rules file, or one from a newer version, opens nothing: the last readable version stays in force until a maintainer repairs it.
 
 ### Private Folder Auto-Sorting & Sync Safety Guards
 
