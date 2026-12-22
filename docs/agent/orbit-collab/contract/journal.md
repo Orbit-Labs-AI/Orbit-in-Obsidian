@@ -111,7 +111,7 @@ One bad file never stops the others.
 3. While a vote is held, its decision has no result, unless its owner has already closed it.
 4. [Packing](#packing) leaves held events and their topics where they are.
 5. `journal.held` gives the held records and the listed and ignored files with their reasons, and for a file the Git author who added it. **Rebuild caches and clean up** shows the same list, and maintainers see a hint in Identity's status. Notices appear in this status for every member.
-6. While `events`, `purged`, `flags` or `packs` cannot be listed, nothing can be written. While `admin` cannot be listed, or holds a folder that is not a month, no admin receipt counts.
+6. While `events`, `purged`, `flags` or `packs` cannot be listed, nothing can be written. While `admin` cannot be listed, no admin receipt counts.
 
 ### Files that cannot be read at the moment
 

@@ -7,6 +7,7 @@ const layout = require("../collab/store-layout.js");
 const { Journal } = require("../collab/journal.js");
 const { newId } = require("../runtime/ids.js");
 const { LEGACY_ROOT } = require("../collab/core-constants.js");
+const { decision: vote, openStore } = await import("./helpers/journal-store.mjs");
 
 const ROOT = "Collaboration";
 const EVENTS = ROOT + "/log/events";
@@ -124,6 +125,23 @@ describe("journal: one bad file or record is held, never the whole store (AUD-07
     assert.deepEqual(journal.held().files, []);
     assert.deepEqual(journal.held().ignored.map((entry) => entry.path).sort(), [EVENTS + "/old", FLAGS + "/flag.txt", month + "/desktop.ini", month + "/nested", month + "/notes.txt", month + "/x (conflicted copy).json", PACKS + "/unexpected.txt"].sort());
     await stillWritable(journal, kept);
+  });
+
+  it("a folder that is not a month between the admin receipts is ignored with a note, and every change keeps the name of the admin who made it", async () => {
+    const store = openStore({ admins: ["maint"] }), journal = await store.open(), id = store.newId();
+    await journal.mutate("decision", id, vote());
+    store.clock.shiftWallClock(1000);
+    store.login = "maint";
+    await journal.mutate("decision", id, { status: "closed", outcome: "a" });
+    const closedBy = opened => opened.get("decision", id).history.at(-1).by, copy = ROOT + "/log/admin/2026-12 2";
+    assert.equal(closedBy(journal), "maint");
+    store.disk.outside.write(copy + "/" + store.newId() + ".json", "{}");
+    await journal.refresh();
+    assert.equal(closedBy(journal), "maint");
+    assert.equal(closedBy(await store.open()), "maint", "after a restart too");
+    assert.deepEqual(journal.held().ignored.map(entry => entry.path), [copy]);
+    assert.deepEqual(journal.notices(), []);
+    store.dispose();
   });
 
   it("a record whose projection fails (a missing causal parent) is held out with the reason, writes to it are refused, every other record stays writable", async () => {

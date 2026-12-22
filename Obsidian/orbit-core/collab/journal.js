@@ -638,7 +638,7 @@ class Journal {
     out.purged = (await this._listDir(C.PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.", undefined, ign)).sort();
     out.flags = (await this._listDir(C.FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.", undefined, ign)).sort();
     out.packs = (await this._listDir(C.PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.", undefined, ign)).sort();
-    try { out.admin = (await this._listDir(C.ADMIN_OF(), "Unexpected nested admin receipt folder.", undefined, null, m)).filter(p => !baseName(p).startsWith(".")).sort(); }
+    try { out.admin = (await this._listDir(C.ADMIN_OF(), "Unexpected nested admin receipt folder.", undefined, ign, m)).filter(p => !baseName(p).startsWith(".")).sort(); }
     catch (err) { out.adminError = err.message; }
     out.legacy = await this._listDir(C.LEGACY_ROOT, NESTED_EV, LEGACY_OPT, ign);
     out.events = await this._listDir(C.ROOT_OF(), NESTED_EV, m ? undefined : LEGACY_OPT, ign, m);
@@ -692,7 +692,7 @@ class Journal {
     }
     return this._disk;
   }
-  async _listDir(root, nested, options, ignored = null, monthly = false) {
+  async _listDir(root, nested, options, ignored, monthly = false) {
     assertPhysicalPath(this._base(), root, options);
     const base = this._diskBase();
     let files = [], folders = [];
@@ -714,10 +714,7 @@ class Journal {
       }
     }
     const months = monthly ? folders.filter(f => monthFolder(f.slice(root.length + 1))) : [];
-    if (months.length !== folders.length) {
-      ensure(ignored, nested);
-      for (const f of folders) if (!months.includes(f)) ignored.push({ path: f, reason: nested });
-    }
+    for (const f of folders) if (!months.includes(f)) ignored.push({ path: f, reason: nested });
     const out = files.filter(p => !SKIP_NAMES.has(baseName(p)));
     for (const f of [...months].sort()) out.push(...await this._listDir(f, nested, undefined, ignored));
     return out;
