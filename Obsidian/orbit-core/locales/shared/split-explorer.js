@@ -1,6 +1,9 @@
 "use strict";
 
 module.exports = {
+  "The old section property was not added. Use a section rule instead.": "没有补写旧的分区属性，请改用分区规则。",
+  "An exact path rule overrides an existing section property.": "指定完整路径的规则优先于笔记里已有的分区属性。",
+  "Split View reads this property on older notes but saves section changes in rules.": "分区视图仍读取旧笔记中的这个属性，改分区时只保存规则。",
   "Sync interrupted the save. The shared rules are unchanged; try again after syncing.": "同步中断了保存，未改动共享规则，请在同步结束后重试。",
   "Skipped damaged entries in {path}; the rest of the history is still available.": "已跳过 {path} 里损坏的记录，其他历史记录仍可使用。",
   "Moved {path}, but some links could not be updated.": "已移至 {path}，但部分链接未能更新。",

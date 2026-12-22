@@ -419,6 +419,8 @@ class PolicyController {
     const { role, login } = this._standing();
     return Boolean(p) && role !== 'none' && role !== 'maintainer' && inProtection(p, this.protection, login);
   }
+  usesNoteRules() { return this._standing().role !== 'none'; }
+
   mayWriteSetting(key) {
     const { locked, shared } = this.policyState();
     return !locked || !shared.has(key);
