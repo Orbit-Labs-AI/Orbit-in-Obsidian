@@ -667,19 +667,22 @@ class ReminderView extends ItemView {
     const places = built ? new Map() : this.places(list), top = built ? 0 : list.scrollTop;
     const firstPaint = Math.max(1, Math.ceil(24 / Math.max(1, plan.filter(([, , o]) => o).length)));
     let opened = 0;
-    for (const [id, rows, open] of plan) {
-      const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
-      const draw = () => {
+    const draw = () => {
+      for (const [id, rows, open] of plan) {
+        const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
         this.paneState(pane, rows.length, open || emptying);
         if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint, planned.get(id)); }
         else this.clearPane(pane);
-      };
-      if (open && !pane.total && !pane.open && !built && !tabChanged) {
-        pane.keyed ||= this.rowList(pane);
-        pane.keyed.around(draw);
-      } else draw();
-      if (emptying) this.foldWhenLeft(pane);
+        if (emptying) this.foldWhenLeft(pane);
+      }
+    };
+    const opening = [];
+    if (!built && !tabChanged) for (const [id, , open] of plan) {
+      const pane = this.panes.get(id);
+      if (open && !pane.total && !pane.open) opening.push(pane.keyed ||= this.rowList(pane));
     }
+    if (opening.length) opening[0].around(draw, opening.slice(1));
+    else draw();
     this.menus = new Map([...this.panes.values()].flatMap(p => [...p.drawn].map(([id, i]) => [id, i.menus])));
     this.box.classList.toggle("is-collapsed", !opened);
     qs(list, ":scope > .orbit-notify-panes-empty")?.remove();

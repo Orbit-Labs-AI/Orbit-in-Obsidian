@@ -161,6 +161,25 @@ test("the first notification in a folded section glides the following sections f
   assert.deepEqual(glides, ["translateY(-200px)"]);
 }));
 
+test("a mention and a comment opening two empty sections together glide the sections below just once", () => inbox(async ({ view, env, replace }) => {
+  const heights = { mentions: 100, discussions: 200 }, edits = view.panes.get("edits").el;
+  const glides = [];
+  const laidOut = () => Object.entries(heights).reduce((top, [id, height]) => top + (view.panes.get(id).el.classList.contains("is-folded") ? 0 : height), 40);
+  let shift = 0;
+  edits.getBoundingClientRect = () => ({ top: laidOut() + shift });
+  edits.animate = frames => {
+    glides.push(frames[0].transform);
+    shift = Number(/-?[\d.]+/.exec(frames[0].transform)[0]);
+    return { cancel() { shift = 0; } };
+  };
+  const comment = { ...activityRow(3, { kind: "comment" }), reason: "comment", commentId: "c1", topicKind: "document", topicId: "c1" };
+  replace([activityRow(1), activityRow(2, { kind: "mention" }), comment]);
+  await env.advance(500);
+  assert.equal(laidOut(), 340, "both sections unfolded");
+  assert.equal(laidOut() + shift, 40, "the section below starts where it stood");
+  assert.deepEqual(glides, ["translateY(-300px)"]);
+}));
+
 test("archiving the last visible row keeps keyboard focus inside the inbox", () => inbox(async ({ list, env }) => {
   const archive = list.querySelector('[data-action="archive"]');
   archive.focus();
