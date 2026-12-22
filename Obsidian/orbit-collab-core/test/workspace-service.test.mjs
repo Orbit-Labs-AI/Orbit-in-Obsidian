@@ -140,9 +140,9 @@ function workspaceFixture(entries = {}, options = {}) {
         for (const handler of workspaceHandlers.get(name) || []) handler(payload);
       },
       on: (name, handler) => { if (!workspaceHandlers.has(name)) workspaceHandlers.set(name, []); workspaceHandlers.get(name).push(handler); return { name, handler }; },
-      getLeavesOfType: () => [],
+      getLeavesOfType: () => options.leaves || [],
     },
-    plugins: { plugins: { "orbit-identity": { api: { deviceId: () => "11111111-1111-4111-8111-111111111111" } } } },
+    plugins: { plugins: { "orbit-identity": { api: { deviceId: () => "11111111-1111-4111-8111-111111111111" } }, ...(options.plugins || {}) } },
   };
   app[CHANGES_KEY] = Object.freeze({
     revision: 1,
@@ -981,4 +981,46 @@ test("the whiteboard drops a position only for a task known to be gone on this d
   await f.service.setBoardLayout({ nodes: [] });
   assert.deepEqual(await ids(), [archived, held].sort(), "the deleted task's position goes; the held and the archived task keep theirs");
   f.service.dispose();
+});
+
+const BOBS = memberPath("bob"), CALL = "00000001-0000-4000-8000-000000000001", ROOM = "00000002-0000-4000-8000-000000000002";
+const bobsNote = (over = {}) => frontmatterNote({ Owner: "bob" }, [[CALL, "Call the printer"], [ROOM, "Book the room"]].reduce((raw, [id, title]) => personal.appendTask(raw, {
+  version: 1, id, owner: "bob", title, status: "todo", assignees: ["bob"], editors: [], permission: "team", priority: "none",
+  createdAt: "2026-12-01T08:00:00.000Z", createdBy: "bob", updatedAt: "2026-12-01T08:00:00.000Z", updatedBy: "bob", ...(id === CALL ? over : {}),
+}), ""));
+const tick = raw => raw.replace("- [ ] Call the printer", "- [x] Call the printer");
+const taskIn = (raw, id = CALL) => { const task = personal.parsePersonalTasks(raw).tasks.find(entry => entry.data.id === id); return [task.data.status, task.checkbox, task.section, task.data.updatedBy]; };
+
+async function taskDevice(login, { sync = "synced", ...options } = {}) {
+  const f = workspaceFixture(options.files ? {} : { [BOBS]: bobsNote() }, {
+    actor: login, members: [{ id: "alice" }, { id: "bob" }, { id: "carol" }], ...options,
+    plugins: sync ? { "orbit-sync": { api: { pause() {}, resume() {}, status: () => ({ state: sync, paused: null }) } } } : {},
+  });
+  f.service.listen();
+  const settled = async () => { await turns(120); await f.service.quiet(); };
+  const pull = async (raw, { failed = false } = {}) => {
+    const lists = { added: [], modified: [BOBS], deleted: [] };
+    f.fireWorkspace("orbit-sync:pulling", { before: "1", target: "2", ...lists });
+    if (!failed) f.put(BOBS, raw);
+    f.fireWorkspace("orbit-sync:pulled", failed ? { before: "1", after: "1", added: [], modified: [], deleted: [], changed: [] } : { before: "1", after: "2", ...lists, changed: [BOBS] });
+    await settled();
+  };
+  if (!options.files) await f.service.scan();
+  await settled();
+  return { ...f, pull, settled, note: () => f.files.get(BOBS), task: id => taskIn(f.files.get(BOBS), id) };
+}
+const minutes = async (t, count, ...devices) => { for (let step = 0; step < count * 4; step++) { t.mock.timers.tick(15000); for (const device of devices) await device.settled(); } };
+const clockAt = (t, at) => t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse(at) });
+
+test("a note open in Reading view takes a task edit after a pull changed it, and refuses one while newer text waits to be saved", async () => {
+  const leaves = [], bob = await taskDevice("bob", { leaves }), pulled = bob.note().replace("Book the room", "Book the big room");
+  const view = { file: bob.objects.get(BOBS), shown: bob.note(), getMode: () => "preview", getViewData: () => view.shown, editor: { getValue: () => bobsNote() } };
+  leaves.push({ view });
+  view.shown = pulled;
+  await bob.pull(pulled);
+  await bob.service.updateTask(CALL, { status: "done" });
+  assert.deepEqual(bob.task(), ["done", "x", "done", "bob"]);
+  view.shown = `${bob.note()}typed`;
+  await assert.rejects(bob.service.updateTask(CALL, { status: "todo" }), /unsaved or newer text/);
+  bob.service.dispose();
 });
