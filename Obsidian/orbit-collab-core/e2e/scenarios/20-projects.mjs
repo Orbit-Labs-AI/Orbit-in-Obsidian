@@ -38,7 +38,7 @@ const reviewTone = (host, number) => host.eval(number => {
 
 export default {
   name: 'projects', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 600000,
-  title: 'Bind a project to a repository → the member reviews, answers card addresses and publishes by language within the owners\' rules; nothing from GitHub enters the vault',
+  title: 'Bind a repository, review a pull request and publish a page only when the member may edit it',
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, bobDevice = ctx.device('bob1'), maintDevice = ctx.device('maint');
     const mock = await startMockGitHub({ token: TOKEN });

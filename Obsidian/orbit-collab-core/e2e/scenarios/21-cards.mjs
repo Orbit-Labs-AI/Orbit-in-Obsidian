@@ -114,7 +114,7 @@ function restoreBobOffline() {
 
 export default {
   name: 'cards', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 300000,
-  title: 'Orbit Cards: a "card" link to GitHub renders through Orbit Projects, the menu switches it off, paste writes short links, local hosts are refused, cards resize by dragging, the edit rules refuse a member',
+  title: 'Render a GitHub card, paste a short link and check who can switch or resize the card',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     const ready = await maint.eval(() => {

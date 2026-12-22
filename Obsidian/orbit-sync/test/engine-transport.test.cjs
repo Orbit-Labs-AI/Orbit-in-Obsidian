@@ -60,7 +60,7 @@ test("the first commit reaches an empty remote even after a failed transfer and 
   await next.cycle("manual");
   assert.equal(next.status().state, "synced", next.status().detail);
   assert.equal(s.git(remote, "show", "collab:" + note), "first\n");
-  assert.deepEqual(calls.filter(c => c[0] === "push").map(c => c.slice()), [["push", "--porcelain", "--", "origin", s.head(dir) + "^{commit}:refs/heads/collab"]]);
+  assert.deepEqual(calls.filter(c => c[0] === "push").map(c => c.slice()), [["push", "--progress", "--porcelain", "--", "origin", s.head(dir) + "^{commit}:refs/heads/collab"]]);
 });
 
 test("a missing branch is not created on a populated remote or recreated after a prune", async t => {

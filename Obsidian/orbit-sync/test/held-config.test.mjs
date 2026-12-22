@@ -1,21 +1,23 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
 
-const { HeldConfig, HELD_FILE, nextStep } = createRequire(import.meta.url)("../src/held-config");
+const require = createRequire(import.meta.url);
+const { HeldConfig, HELD_FILE, nextStep } = require("../src/held-config");
+const { GitRecords } = require("../src/git-records");
 const [OLD, NEW, NEWER, OTHER] = ["a", "b", "c", "d"].map(letter => letter.repeat(40));
-const MAIN = ".obsidian/plugins/tasks/main.js", APP = ".obsidian/app.json";
+const MAIN = ".obsidian/plugins/tasks/main.js", APP = ".obsidian/app.json", RECORD = `.git/${HELD_FILE}`;
 const entry = (reason, extra = {}) => ({ head: NEW, disk: OLD, reason, ...extra });
 
-function device({ files = new Map(), shared = new Set() } = {}) {
-  const failures = [], fault = { write: false, read: false };
+function device({ disk = createMemoryDisk(), shared = new Set() } = {}) {
+  const failures = [], events = [];
+  const records = new GitRecords({ fs: disk.fs.promises, at: rel => disk.at(`.git/${rel}`), now: () => Date.parse("2026-12-01T08:00:00Z"), log: (level, event, data) => events.push([level, event, data]) });
   const record = new HeldConfig({
-    shared,
-    read: async rel => (fault.read ? { unreadable: true } : files.has(rel) ? { value: JSON.parse(files.get(rel)) } : { missing: true }),
-    write: async (rel, value) => { if (fault.write) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); files.set(rel, JSON.stringify(value)); },
-    failed: what => failures.push(what),
+    shared, read: (rel, parse) => records.open(rel, parse), write: (rel, value) => records.write(rel, value),
+    failed: what => failures.push(what), lost: () => events.push("lost"),
   });
-  return { record, files, shared, failures, fault };
+  return { record, disk, shared, failures, events, saved: () => JSON.parse(disk.text(RECORD)), aside: () => disk.paths().filter(name => name.startsWith(`${RECORD}.unreadable-`)) };
 }
 
 describe("the record of the files that this device keeps back", () => {
@@ -25,7 +27,7 @@ describe("the record of the files that this device keeps back", () => {
     first.record.remember(MAIN, OLD);
     first.record.remember(MAIN, NEWER);
     await first.record.put([[MAIN, entry("manifest")], [APP, entry("unverified", { found: true })]]);
-    const second = device({ files: first.files });
+    const second = device({ disk: first.disk });
     await second.record.open();
     const { at, ...kept } = second.record.get(MAIN);
     assert.deepEqual(kept, entry("manifest"));
@@ -35,19 +37,38 @@ describe("the record of the files that this device keeps back", () => {
   });
 
   it("is written again at the next look when a write failed, and forgets nothing meanwhile", async () => {
-    const { record, files, failures, fault } = device();
+    const { record, disk, failures, saved } = device();
     await record.open();
-    fault.write = true;
-    await record.put([[MAIN, entry("load-failed")]]);
-    assert.deepEqual([files.size, failures], [0, ["write"]]);
-    fault.write = false;
+    disk.faults.fail("writes", { path: /held-config/, code: "EACCES" });
+    await assert.rejects(record.put([[MAIN, entry("load-failed")]]), { code: "EACCES" });
+    assert.deepEqual([disk.exists(RECORD), failures], [false, ["write"]]);
     await record.refresh();
     assert.equal(record.has(MAIN), true);
-    assert.ok(JSON.parse(files.get(HELD_FILE)).paths[MAIN]);
+    assert.ok(saved().paths[MAIN]);
+  });
+
+  it("does not claim a hold is durable when the writer returns false", async () => {
+    const { record } = device();
+    await record.open();
+    record.write = async () => false;
+    await assert.rejects(record.put([[MAIN, entry("waiting")]]));
+    assert.equal(record.unsaved, true);
+  });
+
+  it("remembers a missing stylesheet through a restart, but never remembers an unknown file as missing", async () => {
+    const { record, disk } = device();
+    await record.open();
+    const css = ".obsidian/plugins/tasks/styles.css";
+    record.remember(css, "");
+    record.remember(MAIN, undefined);
+    await record.save();
+    const next = device({ disk }).record;
+    await next.open();
+    assert.deepEqual([...next.ran], [[css, ""]]);
   });
 
   it("follows what another Orbit Sync of the same vault wrote", async () => {
-    const first = device(), second = device({ files: first.files });
+    const first = device(), second = device({ disk: first.disk });
     await first.record.open();
     await first.record.put([[MAIN, entry("waiting")]]);
     await second.record.open();
@@ -57,21 +78,85 @@ describe("the record of the files that this device keeps back", () => {
     assert.equal(first.shared.has(MAIN), false);
   });
 
-  it("keeps what it holds when the file cannot be read, says so, and skips an entry it cannot understand", async () => {
-    const { record, files, failures, fault } = device();
+  it("is flushed to the disk before it takes its name", async () => {
+    const { record, disk } = device();
     await record.open();
     await record.put([[MAIN, entry("manifest")]]);
-    fault.read = true;
-    await record.refresh();
+    const steps = disk.log.filter(step => [step.path, step.to].some(name => name?.startsWith(RECORD))).map(step => step.op);
+    assert.ok(steps.indexOf("handle.sync") > steps.indexOf("writeFile") && steps.indexOf("handle.sync") < steps.indexOf("rename"), steps.join(", "));
+  });
+
+  it("stays as it is while the disk cannot read it, says so, and is followed again at the next look", async () => {
+    const { record, disk, failures, saved, aside } = device();
+    await record.open();
+    await record.put([[MAIN, entry("manifest")]]);
+    disk.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" });
+    await assert.rejects(record.refresh(), { code: "EBUSY" });
     assert.deepEqual([record.has(MAIN), failures], [true, ["read"]]);
-    const paths = { [MAIN]: { ...entry("manifest"), disk: "no blob" }, [APP]: entry("unverified") };
-    const other = device({ files: new Map([[HELD_FILE, JSON.stringify({ schema: 1, paths })]]) });
-    await other.record.open();
-    assert.deepEqual(other.record.list().map(([path]) => path), [APP]);
-    const newer = device({ files: new Map([[HELD_FILE, JSON.stringify({ schema: 2, paths })]]) });
-    await newer.record.open();
-    assert.deepEqual([newer.record.known, newer.failures], [false, ["read"]]);
-    assert.ok(files.has(HELD_FILE));
+    await assert.rejects(record.drop([MAIN]));
+    assert.ok(record.has(MAIN) && saved().paths[MAIN]);
+    await record.refresh();
+    await record.drop([MAIN]);
+    assert.deepEqual([saved().paths, aside()], [{}, []]);
+  });
+
+  for (const [how, damaged] of [["empty", ""], ["cut short", '{"schema":1,"pa'], ["full of zeros", "\0".repeat(64)], ["of another format", '{"schema":2,"paths":{}}'], ["without its list", '{"schema":1}']]) {
+    it(`that is ${how} is set aside once with a line in the diagnostics, and the device goes on as without one`, async () => {
+      const { record, disk, failures, events, aside } = device({ disk: createMemoryDisk({ [RECORD]: damaged }), shared: new Set([MAIN]) });
+      await record.open();
+      assert.deepEqual([failures, record.known, record.left], [[], false, [MAIN]]);
+      const [name] = aside();
+      assert.deepEqual([aside().length, disk.text(name), disk.exists(RECORD)], [1, damaged, false]);
+      assert.deepEqual(events, [["warn", "sync.record-set-aside", { file: RECORD, kept: name }], "lost"]);
+      await record.put([[APP, entry("unverified")]]);
+      await record.refresh();
+      assert.deepEqual([record.has(APP), aside().length, events.length], [true, 1, 2]);
+    });
+  }
+
+  it("that is damaged while Obsidian runs is written again from what this device still knows", async () => {
+    const { record, disk, events, saved, aside } = device();
+    await record.open();
+    await record.put([[MAIN, entry("manifest")]]);
+    events.length = 0;
+    disk.outside.write(RECORD, "");
+    await record.refresh();
+    assert.ok(record.has(MAIN) && saved().paths[MAIN]);
+    assert.deepEqual([aside().length, events.includes("lost")], [1, false]);
+  });
+
+  it("that is missing means that nothing has been checked yet, once in each start", async () => {
+    const { record, disk, events } = device();
+    await record.open();
+    await record.refresh();
+    assert.deepEqual([events, record.known], [["lost"], false]);
+    await record.save();
+    const next = device({ disk });
+    await next.record.open();
+    assert.deepEqual([next.events, next.record.known], [[], true]);
+  });
+
+  it("stays where it is when it is damaged but cannot be set aside yet", async () => {
+    const { record, disk, failures, aside } = device({ disk: createMemoryDisk({ [RECORD]: "" }) });
+    disk.faults.fail("rename", { path: RECORD, code: "EBUSY" });
+    await record.open();
+    assert.deepEqual([failures, disk.text(RECORD), record.blocked], [["read"], "", "read"]);
+    await record.refresh();
+    assert.deepEqual([aside().length, record.blocked], [1, ""]);
+  });
+
+  it("goes on holding a file whose entry it does not understand, until that file has been judged again", async () => {
+    const strange = { head: NEW, disk: OLD, reason: "a reason of a later build" }, paths = { [MAIN]: strange, [APP]: entry("unverified") };
+    const { record, disk, shared, failures, saved } = device({ disk: createMemoryDisk({ [RECORD]: JSON.stringify({ schema: 1, paths, pending: { "b.css": "no commit" } }) }) });
+    await record.open();
+    assert.deepEqual([failures, record.list().map(([path]) => path), record.left, record.pending.get("b.css")], [[], [APP], [MAIN], ""]);
+    await record.drop([APP]);
+    assert.deepEqual([saved().paths, shared.has(MAIN)], [{ [MAIN]: strange }, true]);
+    await record.settleLeft([MAIN], []);
+    assert.deepEqual([saved().paths, shared.has(MAIN), record.left], [{}, false, []]);
+    const again = device({ disk });
+    await again.record.open();
+    assert.deepEqual([again.record.known, again.record.left], [true, []]);
   });
 
   it("names the paths that a build without this record left in the window, and does not hold them unseen", async () => {

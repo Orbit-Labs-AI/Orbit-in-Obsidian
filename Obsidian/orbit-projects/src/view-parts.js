@@ -129,6 +129,7 @@ function rowSignature(e) {
   return s;
 }
 
+const listUrl = (repo, tab, state, b) => `${webBase(b)}/${repo}/${tab}?q=${encodeURIComponent(`is:${tab === "pulls" ? "pr" : "issue"}${state === "all" ? "" : ` is:${state}`}`)}`;
 const itemUrl = (e, b) => httpsUrl(e?.url) || (e?.repo && e.number ? `${webBase(b)}/${e.repo}/${e.kind === "pull" ? "pull" : "issues"}/${e.number}` : "");
 
 function person(plugin, parent, login) {
@@ -154,9 +155,9 @@ function copyText(win, text) {
   return typeof cb?.writeText === "function" ? cb.writeText(String(text)).then(() => true, () => false) : Promise.resolve(false);
 }
 
-const errorText = err => (err?.code === "rate" && err.reset > 0
+const errorText = (err, app) => (err?.code === "rate" && err.reset > 0
   ? t("GitHub's rate limit is reached until {time}.", { time: new Date(err.reset).toLocaleTimeString() })
-  : (typeof err?.message === "string" && err.message.trim()) || t("GitHub could not be reached."));
+  : require("./action-error").projectError(app, err, "load-list"));
 
 function popupMenu(event, items) {
   const { Menu } = require("obsidian");
@@ -189,6 +190,6 @@ function destroyAll(obj, keys) { for (const k of keys) { obj[k]?.dispose?.(); ob
 module.exports = {
   STALE_AFTER_MS, MAX_ROW_LABELS, MAX_ROW_PEOPLE, stateWord, stateOf, stateKindOf, reviewDecisionOf, reviewChipOf,
   checksKindOf, checksNote, runStateOf, runKindOf, involves, searchTextOf, filterWords, matchesWords, peopleOf,
-  rowSignature, webBase, itemUrl, person, openExternal, copyText, errorText, popupMenu,
+  rowSignature, webBase, listUrl, itemUrl, person, openExternal, copyText, errorText, popupMenu,
   makeLoader, markAction, actionButton, onceKey, destroyAll,
 };

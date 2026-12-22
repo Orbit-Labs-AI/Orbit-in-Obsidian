@@ -214,17 +214,28 @@ test("a full storage that already holds every word raises no alarm", async t => 
   assert.deepEqual(device.reports, [false]);
 });
 
-test("words that are not on the device yet are not given up for another account", async t => {
-  const scene = threadScene(t), device = scene.device(), thread = scene.open(device.replies);
-  scene.setQuota(0);
-  thread.compose();
-  scene.reply(thread).type("Only in memory");
-  device.keeper.useAccount("bob");
-  assert.equal(device.replies.get(THREAD_KEY).text, "Only in memory");
-  scene.setQuota(Infinity);
-  device.keeper.useAccount("bob");
-  assert.equal(device.replies.has(THREAD_KEY), false);
-  assert.ok(JSON.stringify(scene.app.loadLocalStorage(STORED_DRAFTS)).includes("Only in memory"));
+test("words that the device has no room for wait in memory for their author, hidden from the next account, and are stored once there is room", async t => {
+  for (const room of ["while the other account is signed in", "after the author is back"]) {
+    const scene = threadScene(t), device = scene.device(), thread = scene.open(device.replies), stored = () => JSON.stringify(scene.app.loadLocalStorage(STORED_DRAFTS)) || "";
+    const signIn = login => { scene.state.actor = login; device.keeper.useAccount(login); thread.refresh(); };
+    scene.setQuota(0);
+    thread.compose();
+    scene.reply(thread).type("Only in memory");
+    signIn("bob");
+    assert.deepEqual([device.keeper.account, device.replies.get(THREAD_KEY)?.text || "", thread.root.textContent.includes("Only in memory")], ["bob", "", false]);
+    assert.equal(device.keeper.flush(), false, "an update of the plugin still waits for them");
+    if (room.startsWith("while")) {
+      scene.setQuota(Infinity);
+      assert.equal(device.keeper.flush(), true);
+      assert.ok(stored().includes("Only in memory"));
+    }
+    signIn("alice");
+    assert.equal(device.replies.get(THREAD_KEY).text, "Only in memory");
+    scene.setQuota(Infinity);
+    assert.equal(device.keeper.flush(), true);
+    assert.ok(stored().includes("Only in memory"));
+    assert.equal(scene.app.loadLocalStorage("orbit-comments-drafts:bob"), null);
+  }
 });
 
 test("a reply that moves between the reply box and the unsent replies is on the device after every single write", async t => {

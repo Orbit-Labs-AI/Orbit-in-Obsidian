@@ -13,9 +13,8 @@ const logParser = () => require("./git-log-parse");
 
 const HDR_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/;
 const LOG_CLEAN = ["--no-color", "--no-show-signature"];
-const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200, RENAME_LIMIT = 4000, PASTE_MS = 3600000;
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200, RENAME_LIMIT = 4000;
 const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
-const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
 const MARKDOWN = ":(glob,icase)**/*.md";
 const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -71,44 +70,6 @@ function onAbort(signal, stop) {
   signal.addEventListener("abort", fn, { once: true });
   return () => signal.removeEventListener("abort", fn);
 }
-
-function trackMoves(commits, state = null) {
-  const steps = [], open = new Map(), gone = new Set();
-  for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
-    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => { gone.add(x.path); return { ...x }; }));
-  }
-  const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
-  commits.forEach((c, pos) => {
-    const index = offset + pos, by = { sha: c.sha, login: c.login, email: c.email, at: c.at }, added = new Map(), deleted = new Map(), known = new Set();
-    for (const ch of c.changes) {
-      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) steps.push({ ...by, from: ch.oldPath, to: ch.path });
-      else if (ch.status === "A" && ch.newBlob && !EMPTY_BLOBS.has(ch.newBlob)) added.set(ch.newBlob, [...(added.get(ch.newBlob) || []), ch.path]);
-      else if (ch.status === "D" && ch.oldBlob && !EMPTY_BLOBS.has(ch.oldBlob)) deleted.set(ch.oldBlob, [...(deleted.get(ch.oldBlob) || []), ch.oldPath]);
-    }
-    for (const [blob, found] of added) {
-      const here = deleted.get(blob) || [];
-      const earlier = (open.get(blob) || []).filter(item => item.login && item.login === c.login && c.at - item.at <= PASTE_MS && c.at >= item.at - 60000);
-      const cut = !here.length && earlier.length === 1 ? earlier[0] : null;
-      if (found.length !== 1 || !(cut || here.length === 1)) continue;
-      const from = cut ? cut.path : here[0], to = found[0];
-      if (cut) { open.set(blob, open.get(blob).filter(item => item !== cut)); gone.delete(from); } else deleted.delete(blob);
-      known.add(to);
-      if (cut || from !== to) steps.push({ ...by, from, to, inferred: true, ...(cut ? { left: { sha: cut.sha, index: cut.index } } : {}) });
-    }
-    for (const ch of c.changes) if (ch.status === "A" && !known.has(ch.path)) steps.push({ ...by, from: "", to: ch.path, ...(gone.has(ch.path) ? { reused: true } : {}) });
-    for (const [blob, found] of deleted) if (found.length === 1) { open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index, sha: c.sha }]); gone.add(found[0]); }
-    if (index % 200 === 0) {
-      gone.clear();
-      for (const [blob, items] of open) {
-        const kept = items.filter(x => c.at - x.at <= PASTE_MS);
-        if (kept.length) open.set(blob, kept); else open.delete(blob);
-        for (const x of kept) gone.add(x.path);
-      }
-    }
-  });
-  return { steps, moves: steps.filter(m => m.from && m.from !== m.to), state: { open: [...open], count: offset + commits.length } };
-}
-const movesOf = commits => trackMoves(commits).moves;
 
 function cloneCached(val) {
   if (val instanceof Map) {
@@ -324,7 +285,8 @@ class GitHistory {
 
   async graph(base, head) {
     const { SHA } = logParser();
-    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
+    const to = revision(head, false), range = base ? `${revision(base, false)}..${to}` : to;
+    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", range, "--"], { maxBuffer: LARGE });
     const g = new Map();
     for (const line of stdout.toString("utf8").split("\n")) {
       const [sha, ...ps] = line.trim().split(" ");
@@ -370,7 +332,6 @@ class GitHistory {
       return [parseRawLog(stdout.toString("utf8")), stdout.length];
     });
   }
-  async renames(base, head) { return movesOf(await this.changes(base, head)); }
 
   async reachable(base, head) {
     const { SHA } = logParser();
@@ -755,7 +716,6 @@ module.exports = {
   GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary, resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead,
   get headSignature() { return gitHead().headSignature; },
   get readGitConfig() { return gitHead().readGitConfig; },
-  trackMoves, movesOf,
   get parseRawLog() { return logParser().parseRawLog; },
   STORE_EXCLUDES,
 };

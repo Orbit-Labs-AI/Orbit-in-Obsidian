@@ -47,7 +47,7 @@ function fixture() {
   const state = { actor: "alice", members: members(), alwaysUpdateLinks: true, leaves: [], failRename: 0 };
   const parentOf = p => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
   function attach(file) { const parent = files.get(parentOf(file.path)); assert.ok(Array.isArray(parent?.children), `Missing parent: ${file.path}`); parent.children.push(file); files.set(file.path, file); return file; }
-  const app = { metadataCache: { resolvedLinks: {}, isUserIgnored: () => false }, workspace: { getLeavesOfType: () => state.leaves, iterateAllLeaves: visit => state.leaves.forEach(visit), trigger: (...args) => events.push(args) }, plugins: { plugins: {} } };
+  const app = { metadataCache: { resolvedLinks: {}, isUserIgnored: () => false }, workspace: { getLeavesOfType: () => state.leaves, iterateAllLeaves: visit => state.leaves.some(visit), trigger: (...args) => events.push(args) }, plugins: { plugins: {} } };
   app.vault = {
     adapter: { exists: async p => files.has(p), getBasePath: () => state.base }, getName: () => "Fixture vault 中文",
     getAbstractFileByPath: p => files.get(p) || null, getConfig: key => key === "alwaysUpdateLinks" && state.alwaysUpdateLinks,
@@ -262,6 +262,35 @@ test("existing handwritten and equivalent-name folders are not adopted or overwr
   await assert.rejects(g.helper.ensure("alice"), /equivalent/); assert.equal(g.renames.length, 0);
 });
 
+test("renaming a member folder saves what is typed in an open note, and never writes it over a version that reached the file a moment ago", async () => {
+  const f = fixture(); await addFolder(f, "Notes");
+  const file = await f.app.vault.create("Notes/Open.md", "Old line.\n"), view = { file, lastSavedData: "Old line.\n", dirty: true, getViewData: () => "Old line, typed.\n", save: async () => { file.raw = view.getViewData(); } };
+  view.editor = { getValue: view.getViewData };
+  f.state.leaves = [{ view }];
+  file.raw = "Team line.\n";
+  await assert.rejects(f.helper.settleEds("alice"), /This note changed a moment ago/);
+  assert.equal(file.raw, "Team line.\n");
+  file.raw = view.lastSavedData;
+  await assert.rejects(f.helper.settleEds("alice"), { retryAfter: 2000 });
+  assert.equal(file.raw, "Old line, typed.\n");
+});
+
+test("an equivalent alias keeps the exact spelling of both owned folders without a rename", async () => {
+  const f = fixture(), old = await f.helper.ensure("alice");
+  f.state.alwaysUpdateLinks = false;
+  for (const label of ["alice chen", "Ａｌｉｃｅ Chen"]) {
+    await f.helper.preflightAlias("alice", label, { live: false });
+    await f.helper.preflightAlias("alice", label);
+    f.state.members[0].label = label;
+    const again = await f.helper.ensure("alice");
+    assert.equal(again.memberFolder, old.memberFolder);
+    assert.equal(again.weeklyFolder, old.weeklyFolder);
+    assert.equal(f.renames.length, 0);
+  }
+  f.files.get(`${old.memberFolder}/${MARKER}`).raw = "{}";
+  await assert.rejects(f.helper.preflightAlias("alice", "alice chen"), /ownership cannot be proved/);
+});
+
 test("safe alias changes use Obsidian renameFile and preserve personal notes and task data", async () => {
   const f = fixture(), old = await f.helper.ensure("alice");
   await f.app.vault.create(old.tasksPath, "Hand-edited task content");
@@ -270,6 +299,39 @@ test("safe alias changes use Obsidian renameFile and preserve personal notes and
   assert.equal(f.files.has(old.memberFolder), false); assert.equal(f.files.get(next.tasksPath).raw, "Hand-edited task content");
   assert.equal(f.plugin.workspaceService.personalPaths.has(old.tasksPath), false); assert.ok(f.plugin.workspaceService.personalPaths.has(next.tasksPath));
   assert.ok(f.files.get(next.boardPath).raw.includes("&member=alice&panel=tasks"));
+});
+
+test("an alias change saves a dirty second tab before retrying, never its stale copy or a hidden reading editor", async () => {
+  const f = fixture(), old = await f.helper.ensure("alice");
+  const link = await f.app.vault.create("Link.md", "Original"), draft = "Edited [[Note]]";
+  const reading = f.files.get(old.boardPath);
+  const view = { file: link, getViewData: () => draft, editor: { getValue: () => draft }, lastSavedData: link.raw, dirty: true };
+  f.app.metadataCache.resolvedLinks = { [link.path]: { [old.boardPath]: 1 } };
+  f.state.leaves = [{ view: { file: reading, getMode: () => "preview", dirty: false, getViewData: () => reading.raw, editor: { getValue: () => "hidden" } } }, { view }];
+  await assert.rejects(f.helper.preflightAlias("alice", "Next"), error => error.retryAfter === 2000);
+  assert.equal(link.raw, draft);
+  assert.equal(view.dirty, false);
+  assert.equal(f.renames.length, 0);
+  view.dirty = true;
+  link.raw = "Another device";
+  await assert.rejects(f.helper.preflightAlias("alice", "Next"), /changed a moment ago/);
+  assert.equal(link.raw, "Another device");
+  assert.equal(f.renames.length, 0);
+});
+
+test("a newly edited second pane blocks a rename at the final check, while an excluded pane is not saved", async () => {
+  const f = fixture(), old = await f.helper.ensure("alice");
+  const file = await f.app.vault.create("Link.md", "Original"), other = await f.app.vault.create("Private.md", "Private");
+  f.plugin.workspaceService.scope.excludedFolders = ["Private.md"];
+  let text = file.raw;
+  const second = { file, lastSavedData: text, getViewData: () => text, editor: { getValue: () => text } };
+  f.state.leaves = [{ view: { file: other, dirty: true, lastSavedData: "Private", getViewData: () => "Draft", editor: { getValue: () => "Draft" } } }, { view: second }];
+  const { map } = await f.helper.readMap("alice", "alice");
+  const pre = await f.helper.renamePreflight("alice", old.memberFolder, folderPaths("alice", "New").memberFolder, map, "member");
+  text = "Changed";
+  second.dirty = true;
+  assert.throws(pre.assertCurrent, /unsaved/);
+  assert.equal(other.raw, "Private");
 });
 
 test("renames stop for link configuration, unsaved editors, exclusions and protected linking notes, not open files", async () => {
@@ -308,10 +370,40 @@ test("a collision in the second destination blocks both renames before changing 
   assert.equal(f.renames.length, 0); assert.ok(f.files.has(old.memberFolder)); assert.ok(f.files.has(old.weeklyFolder));
 });
 
+test("filing for a teammate uses both proven bindings until their device applies an alias change", async () => {
+  const f = fixture(), original = await f.helper.ensure("bob");
+  f.state.members[1].label = "Next";
+  const map = f.files.get(`${MAP_ROOT}/bob.json`), before = map.raw;
+  const bound = await f.helper.ensure("bob");
+  assert.equal(bound.tasksPath, original.tasksPath);
+  assert.equal(bound.weeklyFolder, original.weeklyFolder);
+  assert.equal(map.raw, before);
+  assert.equal(f.renames.length, 0);
+  f.plugin.workspaceService.scope.excludedFolders = [original.tasksPath];
+  await assert.rejects(f.helper.ensure("bob"), /excluded/);
+  f.plugin.workspaceService.scope.excludedFolders = [];
+  f.files.get(`${original.weeklyFolder}/${MARKER}`).raw = "{}";
+  await assert.rejects(f.helper.ensure("bob"), /ownership cannot be proved/);
+});
+
+test("another member never completes a folder move left pending after the physical rename", async () => {
+  const f = fixture();
+  await f.helper.ensure("alice");
+  f.state.members[0].label = "Next";
+  f.state.afterRename = () => { throw new Error("Interrupted"); };
+  await assert.rejects(f.helper.ensure("alice"), /Interrupted/);
+  const map = f.files.get(`${MAP_ROOT}/alice.json`), before = map.raw;
+  f.state.actor = "bob";
+  await assert.rejects(f.helper.ensure("alice"), /Only the member/);
+  assert.equal(map.raw, before);
+  assert.equal(f.renames.length, 1);
+});
+
 test("identity switches block the final rename; newly opened non-Markdown views do not", async () => {
   const f = fixture(); await f.helper.ensure("alice");
-  f.state.actor = "bob"; f.state.members[0].label = "Next";
-  await assert.rejects(f.helper.ensure("alice"), /Only the member/); assert.equal(f.renames.length, 0);
+  f.state.members[0].label = "Next";
+  f.state.beforeProcess = () => { f.state.beforeProcess = null; f.state.actor = "bob"; };
+  await assert.rejects(f.helper.ensure("alice"), /Identity changed/); assert.equal(f.renames.length, 0);
   f.state.actor = "alice";
   const read = f.app.vault.read; let openAfterMapRead = false;
   f.app.vault.read = async file => {
@@ -413,6 +505,10 @@ test("document.update forwards the reviewed document hash and fails clearly on o
   await assert.rejects(f.plugin.request(request), /unavailable/);
   let received; f.plugin.workspaceService.updateDocument = (...args) => { received = args; return "saved"; };
   assert.equal(await f.plugin.request(request), "saved"); assert.deepEqual(received, [request.path, request.patch, request.expectedHash]);
+  for (const policyRevision of ["", "0123456789abcdef"]) {
+    assert.equal(await f.plugin.request({ ...request, policyRevision }), "saved");
+    assert.deepEqual(received, [request.path, request.patch, request.expectedHash, { policyRevision }]);
+  }
 });
 
 test("the canonical front matter writer matches the golden cases shared with TeamHub", () => {

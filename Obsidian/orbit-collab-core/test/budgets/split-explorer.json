@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 802156,
+      "main": 845075,
       "styles": 298
     },
     "evaluation": {
-      "ratio": 1.26,
+      "ratio": 1.23,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -27,7 +27,6 @@
       "orbit-core/split-explorer/disk-move.js",
       "orbit-core/split-explorer/explorer-core.js",
       "orbit-core/split-explorer/hidden.js",
-      "orbit-core/split-explorer/history.js",
       "orbit-core/split-explorer/obsidian-hooks.js",
       "orbit-core/split-explorer/rules.js",
       "orbit-core/split-explorer/settings-core.js",

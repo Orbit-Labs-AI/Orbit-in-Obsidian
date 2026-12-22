@@ -1,6 +1,8 @@
 "use strict";
 
 const { Modal, setIcon } = require("obsidian");
+const { renamedPath } = require("../storage/vault-paths");
+const { followPath, reviewRoots } = require("./history-paths");
 const { t, language } = require("../runtime/i18n");
 const { button, el } = require("./ui-kit");
 const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, stable, teamOf } = require("./core-constants");
@@ -14,7 +16,9 @@ function ensureKitStyles(target, layer) {
   }
   return rt.ensureKitStyles(target, layer);
 }
-const { decisionState, voteDeadline, voteWakeDelay, heldBallotsFor, HELD_VOTE_TEXT, voteTally, sameBallotAnswer } = require("./decisions-tally");
+const { voteOf, voteInputs, voteDeadline, voteWakeDelay, heldBallotsFor, HELD_VOTE_TEXT, voteTally, sameBallotAnswer } = require("./decisions-tally");
+const { voteStatus, voteNote, heldNote } = require("./vote-status");
+const { journalRevision, journalListing, decisionRecords } = require("./journal-listing");
 const { documentLifecycle, documentEvents, boundDecision, reviewPage } = require("./notification-links");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -55,7 +59,7 @@ const FIELD_GROUPS = Object.freeze([
 ]);
 const FIELD_DEFAULTS = Object.freeze({ priority: "none", permission: "team", editors: [], taskId: "", links: [], rationale: "", outcome: "" });
 const SVG = "http://www.w3.org/2000/svg", ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
-const listings = new WeakMap(), formatters = new Map();
+const formatters = new Map();
 
 function svg(parent, tag, attrs = {}, cls = "") {
   const n = parent.ownerDocument.createElementNS(SVG, tag);
@@ -65,30 +69,6 @@ function svg(parent, tag, attrs = {}, cls = "") {
   return n;
 }
 const identity = app => { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; };
-const journalRevision = api => { try { return typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { return null; } };
-function cachedListing(api, kind) {
-  const rev = journalRevision(api), cache = api && typeof api === "object" ? listings.get(api) : null;
-  if (rev !== null && cache?.[kind]?.revision === rev) return cache[kind];
-  let records = [];
-  try { records = api?.list?.(kind) || []; } catch {}
-  const entry = { revision: rev, records, byDecision: null };
-  if (rev !== null) listings.set(api, { ...cache, [kind]: entry });
-  return entry;
-}
-const journalListing = (api, kind) => cachedListing(api, kind).records;
-function recordsByDecision(api, kind) {
-  const entry = cachedListing(api, kind);
-  if (entry.byDecision) return entry.byDecision;
-  const map = new Map();
-  for (const r of entry.records) {
-    for (const id of new Set([r?.values?.decisionId, kind === "ballot" ? String(r?.id || "").split("--")[0] : ""].filter(Boolean))) {
-      if (!map.has(id)) map.set(id, []);
-      map.get(id).push(r);
-    }
-  }
-  return (entry.byDecision = map);
-}
-const decisionRecords = (api, kind, id) => recordsByDecision(api, kind).get(id) || [];
 function journalWatch(app, key, reload) {
   let rev, last = key();
   return () => {
@@ -108,7 +88,6 @@ const reviewsByDecision = app => new Map(reviewRows(app).filter(r => r.decisionI
 const memberName = (api, login) => { if (!login) return t("Unknown"); try { return api?.getMembers?.().find(m => m.id === login)?.label || login; } catch { return login; } };
 const hueOf = (api, login) => { try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; } };
 const message = err => t(err instanceof Error ? err.message : String(err || ""));
-const actionError = err => (err?.code === require("../ui/load-state").LOAD_TIMEOUT_CODE ? t("Loading took too long.") : message(err));
 const formatter = (kind, locale, create) => { const k = `${kind}:${locale}`; if (!formatters.has(k)) formatters.set(k, create(locale)); return formatters.get(k); };
 function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -129,7 +108,6 @@ const plain = (text, limit = 140) => String(text || "")
   .replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 const shortText = (val, limit = 40) => { const s = plain(val, limit + 1); return s.length > limit ? `${s.slice(0, limit)}…` : s; };
 const titleOf = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
-const followPath = (api, p) => { try { const n = typeof api?.moves?.resolve === "function" ? api.moves.resolve(p) : null; return typeof n === "string" && n ? n : p; } catch { return p; } };
 const atOf = v => Date.parse(v || "") || 0;
 const optionLabel = (def, choice) => (choice === "other" ? t("Other") : def?.options?.find(i => i.id === choice)?.label || t("Unavailable option"));
 const uniquePaths = paths => [...new Set(paths.filter(p => typeof p === "string" && p))];
@@ -543,7 +521,7 @@ function renderTrajectory(parent, timeline, options = {}) {
           row.classList.add("is-done");
           const timer = setTimeout(() => { when.textContent = relativeTime(ev.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
           timers.add(timer);
-        }, err => { when.textContent = actionError(err); row.classList.add("is-failed"); });
+        }, err => { when.textContent = message(err); row.classList.add("is-failed"); });
       });
       row.addEventListener("focus", () => active(true));
       row.addEventListener("blur", () => active(false));
@@ -603,8 +581,8 @@ class HistoryModalBase extends Modal {
     this.timer = setTimeout(() => { void this.load({ quiet: true }); }, 350);
   }
   watch(pairs) { this.refs = pairs.map(([src, name, fn]) => [src, src?.on?.(name, fn)]).filter(([, r]) => r); }
-  load({ quiet = false } = {}) {
-    return this.closed || !this.loader ? Promise.resolve(null) : this.loader.request(({ signal }) => this.read(signal), { quiet, coalesce: true });
+  load({ quiet = false, coalesce = true } = {}) {
+    return this.closed || !this.loader ? Promise.resolve(null) : this.loader.request(({ signal }) => this.read(signal), { quiet, coalesce });
   }
   mountTimeline(content, timeline) {
     const scroll = this.contentEl.scrollTop;
@@ -655,16 +633,29 @@ class TrajectoryModal extends HistoryModalBase {
     this.watch([
       [ws, "orbit-reviews:changed", p => { if (!p || p === this.path) sched(); }],
       [ws, "orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), sched)],
-      [ws, "orbit-moves:changed", sched],
+      [ws, "orbit-moves:changed", () => {
+        const path = followPath(identity(this.app), this.path);
+        if (path === this.path) sched(); else this.moved(path);
+      }],
+      [this.app.vault, "rename", (file, old) => this.moved(renamedPath(this.path, file?.path, old))],
       [cache, "changed", f => { if (f?.path === this.path) sched(); }],
     ]);
     void this.load();
+  }
+  moved(path) {
+    if (!path || path === this.path || this.closed) return;
+    clearTimeout(this.timer);
+    this.path = path;
+    this.row = this.drawn = null;
+    this.openDecision.hidden = true;
+    this.renderHero(null);
+    void this.load({ quiet: true, coalesce: false });
   }
   journalKey() {
     const api = identity(this.app);
     try {
       const id = reviewsApi(this.app)?.get(this.path)?.decisionId || "", dec = id ? api?.get("decision", id) : null;
-      const comments = journalListing(api, "comment"), roots = new Set(comments.filter(r => r.values?.documentId === r.id && r.values?.anchor?.path === this.path).map(r => r.id));
+      const comments = journalListing(api, "comment"), roots = reviewRoots(api, comments, this.path);
       return JSON.stringify([id, dec?.heads || null, headsOf(id ? decisionRecords(api, "ballot", id) : []), headsOf(comments.filter(r => roots.has(r.values?.documentId)))]);
     } catch { return ""; }
   }
@@ -674,20 +665,21 @@ class TrajectoryModal extends HistoryModalBase {
     this.close();
     await this.app.workspace.getLeaf(false).openFile(f);
   }
-  async read() {
-    const reviews = reviewsApi(this.app);
+  async read(signal) {
+    const reviews = reviewsApi(this.app), path = this.path;
     if (!reviews) throw new Error("Update and enable Orbit Identity first.");
-    const row = reviews.get(this.path);
-    let timeline = await reviews.timeline(this.path);
-    const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
+    const row = reviews.get(path);
+    let timeline = await reviews.timeline(path);
+    if (signal?.aborted) return null;
+    const moved = [...moveEvents(identity(this.app), [path]), ...lifecycleEvents(this.app, [path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
-    const key = JSON.stringify([row, timeline, language()]);
+    const key = JSON.stringify([path, row, timeline, language()]);
     if (key === this.key && this.value) return this.value;
     this.key = key;
-    return (this.value = { row, timeline });
+    return (this.value = { path, row, timeline });
   }
   draw(content, value) {
-    if (this.closed || value === this.drawn) return;
+    if (this.closed || value.path !== this.path || value === this.drawn) return;
     this.drawn = value;
     this.row = value.row;
     this.renderHero(value.row, value.timeline);
@@ -728,14 +720,10 @@ function inOrder(history) {
 function decisionStatus(decision, state = null, team = null, name = l => `@${l}`) {
   const v = decision?.values || {};
   if (decision?.archived) return { label: t("Archived"), tone: "gray" };
-  if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
-  const phase = state?.phase || (v.status === "open" ? "voting" : v.status);
-  if (phase === "draft") return { label: t("Draft"), tone: "gray" };
-  if (state?.result?.incomplete) return { label: t(HELD_VOTE_TEXT), tone: "orange" };
-  if (phase === "voting") return state?.counting ? { label: t("Counting"), tone: "orange" } : { label: t("Voting"), tone: "accent" };
-  if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
-  if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || v.owner) }), tone: "orange" };
-  return { label: t("Closed"), tone: "green" };
+  const conflicted = Object.keys(decision?.conflicts || {}).length > 0;
+  const vote = state || { phase: v.status === "open" ? "voting" : v.status, conflicted }, { label, tone } = voteStatus({ ...vote, conflicted: vote.conflicted || conflicted });
+  const waits = vote.phase === "ended" && !(vote.waiting === "owner" && !vote.result?.other) ? voteNote(vote, { name: () => name(team?.tieBreaker || v.owner) }) || heldNote(vote) : null;
+  return waits ? { label: waits.text, tone: waits.tone } : { label: t(label), tone };
 }
 
 async function decisionTimeline(api, id, now = Date.now()) {
@@ -745,11 +733,10 @@ async function decisionTimeline(api, id, now = Date.now()) {
   catch (err) { notes.push(err instanceof Error ? err.message : String(err || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
-  const heldBallots = heldBallotsFor(api), held = heldBallots(id);
+  const { team, heldBallots } = voteInputs(api), held = heldBallots(id);
   const ballots = decisionRecords(api, "ballot", id), decisionEvents = inOrder(decision.history);
-  let team = null, state = null;
-  try { team = typeof api.team === "function" ? api.team() || null : null; } catch {}
-  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team, now, heldBallots }) : null; } catch {}
+  let state = null;
+  try { state = Array.isArray(decision.values?.options) ? voteOf(api, decision, { now }) : null; } catch {}
   const choiceIds = def => [...(def.options || []).map(i => i.id), ...(def.allowOther ? ["other"] : [])];
   const sortCounts = (def, get) => choiceIds(def).map(c => ({ label: optionLabel(def, c), count: get(c) })).sort((a, b) => b.count - a.count);
   const resultOf = (def, closing) => {
@@ -961,5 +948,5 @@ async function openDecisionHistory(app, id, options = {}) {
 module.exports = {
   openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows,
   reviewsByDecision, reviewSteps, performStep, stateChip, roundChip, doneText, relativeTime, exactTime,
-  REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS, journalRevision, journalListing, decisionRecords,
+  REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS,
 };

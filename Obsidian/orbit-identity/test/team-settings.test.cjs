@@ -14,8 +14,7 @@ const LAYOUT_1 = {
 const LAYOUT_2 = { "Collaboration/store.json": "{\"schema\":1}\n", [TEAM]: teamFile("alice") };
 
 async function signedIn(t, files) {
-  const sync = { paused: null };
-  const api = { status: () => ({ paused: sync.paused }), pause: async () => { sync.paused = { until: 0 }; }, resume: async () => { sync.paused = null; } };
+  const api = { status: () => ({ state: "synced", paused: null, holds: [] }), hold: async () => ({ release: async () => {}, leave() {} }) };
   const host = await createIdentityHost({ login: "alice", files, plugins: { enabledPlugins: new Set(), plugins: { "orbit-sync": { api } }, manifests: {} } });
   t.after(() => { if (!host.plugin.disposed) host.plugin.unload(); });
   const { files: disk, adapter } = host.vault;

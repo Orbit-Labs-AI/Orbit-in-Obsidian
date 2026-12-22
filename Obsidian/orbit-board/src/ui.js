@@ -5,6 +5,7 @@ const { normalize, blocks, displayLines } = require("../../orbit-collab-core/exc
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
+const { vaultMediaFilter } = require("../../orbit-core/markdown/vault-media");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
@@ -13,6 +14,7 @@ const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
 const OTHER_ASSIGNEES = "@unregistered";
+const INVOLVED = "@involved";
 const MEMBER_ROOT = "团队/成员与分工";
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const TASK_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission"];
@@ -31,7 +33,6 @@ const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, i) =>
 const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
 const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
 const FRIENDLY_ID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi;
-const LOCAL_ASSET = /^app:\/\/obsidian\.md\//i;
 const SAFE_LINKS = new Set(["http:", "https:", "mailto:"]);
 const UNSAFE_MEDIA = ["VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"];
 
@@ -128,24 +129,18 @@ function sourceMarkdown(record) {
 
 const urlParts = v => { const c = String(v ?? "").replace(/[\u0000-\u0020\u007f]+/g, ""), m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(c); return { c, s: m ? `${m[1].toLowerCase()}:` : "", rel: c.startsWith("//") }; };
 const safeLink = v => { const u = urlParts(v); return !u.c || (!u.rel && (!u.s || SAFE_LINKS.has(u.s))); };
-const safeMedia = v => { const u = urlParts(v); return Boolean(u.c) && !u.rel && (!u.s || LOCAL_ASSET.test(u.c)); };
-const badSrcset = v => v.split(",").map(p => p.trim().split(/\s+/)[0]).filter(Boolean).some(u => !safeMedia(u));
 
-function sanitizeBoardMarkdown(root) {
+function sanitizeBoardMarkdown(root, app) {
   if (typeof root?.querySelectorAll !== "function") return root;
-  const saved = new WeakMap();
-  for (const img of Array.from(root.querySelectorAll("img"))) {
-    const { c } = urlParts(img.getAttribute?.("src") || "");
-    if (c && LOCAL_ASSET.test(c)) saved.set(img, c);
-  }
-  sanitizeRenderedDom(root, { extraBlockedTags: UNSAFE_MEDIA });
+  let media;
+  const keepMedia = value => (media ||= vaultMediaFilter(app))(value);
+  sanitizeRenderedDom(root, { extraBlockedTags: UNSAFE_MEDIA, vaultMedia: true });
   for (const node of Array.from(root.querySelectorAll("*"))) {
     if (!node?.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (tag === "IMG") {
-      const prev = saved.get(node);
-      if (prev && !node.getAttribute?.("src")) node.setAttribute?.("src", prev);
-      if (!safeMedia(node.getAttribute?.("src") || "") || badSrcset(node.getAttribute?.("srcset") || "")) {
+      node.removeAttribute?.("srcset");
+      if (!keepMedia(node.getAttribute?.("src"))) {
         const alt = String(node.getAttribute?.("alt") || "").trim();
         node.ownerDocument?.createTextNode ? node.replaceWith(node.ownerDocument.createTextNode(alt ? `[${alt}]` : "")) : node.remove();
         continue;
@@ -154,7 +149,7 @@ function sanitizeBoardMarkdown(root) {
     for (const a of Array.from(node.attributes || [])) {
       const n = String(a.name || "").toLowerCase(), val = String(a.value || "");
       if (n === "background" || (["href", "xlink:href", "action", "formaction", "data-href"].includes(n) && !safeLink(val))
-        || (["src", "poster", "data"].includes(n) && !safeMedia(val)) || (n === "srcset" && badSrcset(val))) node.removeAttribute(a.name);
+        || n === "srcset" || (["src", "poster", "data"].includes(n) && !keepMedia(val))) node.removeAttribute(a.name);
     }
     if (tag === "A" && /^https?:/i.test(node.getAttribute?.("href") || "")) node.setAttribute?.("rel", "noopener noreferrer");
   }
@@ -165,7 +160,7 @@ function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   const draw = async () => {
     await MarkdownRenderer.render(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
-    sanitizeBoardMarkdown(target);
+    sanitizeBoardMarkdown(target, plugin.app);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
       if (m.previousSibling?.nodeType === 3) m.previousSibling.textContent = m.previousSibling.textContent.replace(/(?<=[（【「『])\s+$/u, "");
@@ -236,8 +231,13 @@ async function assertNoteAccess(app, api, path, opts = {}) {
     try { await api.access.ready(); } catch {}
     ref = noteAccessRefusal(app, api, path, opts);
   }
-  if (ref) throw new Error(ref.text);
+  if (ref) throw require("../../orbit-core/runtime/error-text").memberError(ref.text);
   return null;
+}
+
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? path : "项目";
 }
 
 function memberTaskNotePath(app, snapshot, login) {
@@ -257,10 +257,9 @@ function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = nul
   return parent?.source?.personal && parent.source.path ? parent.source.path : memberTaskNotePath(app, snapshot, assignees[0] || actor);
 }
 
-function canWriteTask(record, actor, resolve = false, api = null, app = null) {
+function canWriteTask(record, actor, resolve = false) {
   if (!record || record.lifecycle) return false;
-  const allowed = resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
-  return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
+  return resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
 }
 
 function hierarchy(records, parents = parentsOf(records)) {
@@ -447,9 +446,11 @@ function firstRank(tasks, id = "") {
   return between(null, { values: { rank: lowest } }) - offset;
 }
 
+const changedElsewhere = fields => new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(fields.map(fieldLabel))].join(", ") }));
+
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
-  if (changed.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(changed.map(fieldLabel))].join(", ") }));
+  if (changed.length) throw changedElsewhere(changed);
 }
 
 function renderConflicts(parent, record, snapshot) {
@@ -558,14 +559,14 @@ function followTasks(api, tasks) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, INVOLVED, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
   MEMBER_ROOT, COMMENTS_MISSING, pluginApi, element, input, options, select, property, titleCase, conflicted, same, copy,
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
-  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
+  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, changedElsewhere, assertUnchanged,
   renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
-  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
+  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, projectRootOf, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,
 };

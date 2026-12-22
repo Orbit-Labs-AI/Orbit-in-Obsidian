@@ -21,10 +21,10 @@ const {
   SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR,
   COUNT_SOON_MS, SNOOZE_SLACK_MS,
   workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
-  errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
+  errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, activityRows, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
-const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
+const { DeliveryStore, deliveryFolder, UNREADABLE_STATE, STATE_UNREADABLE, DEVICE_UNREADABLE } = require("./delivery-store");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 
 const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
@@ -78,8 +78,8 @@ const LOCAL_CATALOG = Object.freeze({
   "Not set": "未设置", "All identified members": "所有成员", "No minimum": "不限", "Linked task unavailable": "关联任务不可用",
   "{field}: {changes}": "{field}：{changes}", "{field}: {from} → {to}": "{field}：{from} → {to}",
   "Broke the tie: {option}": "拍板：{option}", "Voting ended at the deadline": "投票已截止",
-  "Tied, waiting for {name}": "平票，等待 {name} 拍板", "Tied": "平票", "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
-  "Admin": "管理员", "Cleared": "已清空", "Counting": "计票中", "Change history": "变更历史",
+  "Tied": "平票",
+  "Admin": "管理员", "Cleared": "已清空", "Change history": "变更历史",
 });
 
 registerCatalogs([
@@ -94,6 +94,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
 ]);
@@ -141,8 +142,6 @@ const COMMANDS = [
   ["retry-banners", "Retry failed banners", p => p.retry()],
   ["mark-all-read", "Mark all activity read", p => p.markAllRead()],
 ];
-const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
-const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
 const isInt = Number.isSafeInteger, isArr = Array.isArray, fromEnt = Object.fromEntries, hasOwn = Object.hasOwn;
 const notReady = (msg, extra = {}) => Object.assign(new Error(msg), { notReady: true, ...extra });
 const headMoveOf = d => {
@@ -268,7 +267,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
       parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
       headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
-      readHeads: (actor, id) => require("../../orbit-core/collab/activity-parts").readHeads(this.store(actor), id),
+      readHead: (actor, id, head) => require("../../orbit-core/collab/activity-parts").headMark(this.store(actor), id, head) === 1,
       markAliases: (actor, ids) => {
         const store = this.store(actor), keys = ids.map(id => `r:${id}`).filter(key => store.get(key) === undefined);
         if (keys.length) { store.setMany(Object.fromEntries(keys.map(key => [key, 1]))); this.changed(); }
@@ -319,8 +318,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.api = Object.freeze({
       version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
       ribbonElement: () => this.ribbon || null,
-      snooze: (id, ms) => this.snooze(id, ms), refresh: () => this.refresh(), request: i => this.request(i),
-      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
+      snooze: (id, ms, { actor } = {}) => this.snooze(id, ms, actor), refresh: () => this.refresh(), request: i => this.request(i),
+      markRead: (ids, read = true, { actor } = {}) => this.markReadIds(ids, read, actor),
+      archive: (ids, { actor } = {}) => this.archiveIds(ids, actor), restore: (ids, { actor } = {}) => this.restoreIds(ids, actor),
       actions: id => this.menuActions(id), runAction: (id, a) => this.runMenuAction(id, a), mentionTimes: ids => this.mentionTimes(ids),
       heldPaths: () => (this.actorNow() && this.feed ? this.feed.heldPaths(this.actorNow()) : []),
       sections: () => this.sections(), reviewRequests: () => this.sections()?.reviewRequests || [], openReviewRequest: id => this.openReviewRequest(id),
@@ -331,13 +331,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       provide: (id, prov) => this.provided.provide(id, prov), withdraw: id => this.provided.withdraw(id),
     });
     this.startCount();
+    const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
     this.deliveryStore = new DeliveryStore({
       folder: deliveryFolder({
         basePath: this.app.vault?.adapter?.getBasePath?.(),
         pluginDir: this.manifest?.dir || `${this.app.vault?.configDir || ".obsidian"}/plugins/orbit-notify`,
         device: deviceIdOf(this.app),
       }),
-      readData: () => this.loadData(), writeData: d => this.saveData(d), initial: initialState,
+      initial: initialState,
+      readData: async () => {
+        const { state, data } = await readPluginData(this);
+        return state === "unreadable" ? undefined : data;
+      },
+      writeData: async data => {
+        if (await savePluginData(this, data) === "changed") void this.run(() => this.onExternalSettingsChange(), false);
+      },
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
       onEmptyState: file => this.logger?.warn("notify.state-empty", { file }),
     });
@@ -474,9 +482,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async onExternalSettingsChange() {
     if (!this.active || !this.delivery) return;
-    const saved = await this.loadData().catch(() => null);
+    const saved = await this.delivery.serial(() => this.deliveryStore.readData());
+    if (!this.active) return;
+    this.deliveryStore.noteData(saved);
     if (!isObj(saved)) return;
-    this.deliveryStore?.noteData(saved);
     const st = this.delivery.state, patch = {};
     for (const k of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (hasOwn(saved, k) && saved[k] !== st[k]) patch[k] = saved[k];
     if (isObj(saved.kinds) && JSON.stringify({ ...st.kinds, ...saved.kinds }) !== JSON.stringify(st.kinds)) patch.kinds = saved.kinds;
@@ -575,12 +584,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.setTimer("pollTimer", () => { void this.pollTick(); }, delay);
   }
   snoozeEnds() { const s = this.store?.(); return s ? [...s.entries("z:").values()].map(e => e?.value).filter(isInt) : []; }
-  hasSnoozeDue(now = Date.now()) { const since = this.lastCycleAt || 0; return this.snoozeEnds().some(u => u <= now && u > since); }
+  hasSnoozeDue(now = Date.now()) { const since = this.lastCycleAt || 0; return this.pageWakeAt <= now || this.snoozeEnds().some(u => u <= now && u > since); }
   armSnooze(now = Date.now()) {
     clearTimeout(this.snoozeTimer);
     this.snoozeTimer = null;
-    const next = Math.min(...this.snoozeEnds().filter(u => u > now));
-    if (this.active && Number.isFinite(next)) this.setTimer("snoozeTimer", () => this.schedule(), Math.min(next - now + SNOOZE_SLACK_MS, SNOOZE_TIMER_MAX_MS));
+    const next = Math.min(this.pageWakeAt ?? Infinity, ...this.snoozeEnds().filter(u => u > now));
+    if (this.active && Number.isFinite(next)) this.setTimer("snoozeTimer", () => this.schedule(), Math.min(Math.max(0, next - now + SNOOZE_SLACK_MS), SNOOZE_TIMER_MAX_MS));
   }
   feedPath(p) { return typeof p === "string" && (!inStore(p) || !QUIET_PLACES.has(placeOf(p)?.key || "")); }
   async noteHeadMove({ paths = null, pulled = false, own = false } = {}) {
@@ -605,8 +614,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   onSyncChanged(info) {
     if (!this.active) return;
     const st = info && ["auth", "unavailable", "blocked", "error", "unsupported", "paused"].includes(info.state) ? info.state : "normal";
-    const sig = info ? JSON.stringify([st, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
-    const base = '["normal",0,0,0,0]', prev = this.lastSyncAlertSig ?? (sig === base ? base : "");
+    const sig = info ? JSON.stringify([st, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length]) : "";
+    const base = '["normal",0,0,0]', prev = this.lastSyncAlertSig ?? (sig === base ? base : "");
     this.lastSyncAlertSig = sig;
     if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
     if (sig === prev && info) return;
@@ -686,8 +695,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (device) {
       try {
         store = new AccountState(this.app, {
-          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, forever: ["visit:", "feed:"],
+          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION,
           onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed(),
+          onReadRecovery: () => { if (this.account?.store === store) { this.changed(); this.schedule({ feed: true, releases: true }); } },
         });
       } catch (e) { console.error("Orbit Notify account state", e); }
     }
@@ -770,7 +780,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (e.read) continue;
       const sec = activitySection(e), found = new Set();
       actCounts[sec]++;
-      for (const r of e.rows || [e]) {
+      for (const r of activityRows(e)) {
         for (const k of activityKeysOf(r)) { keys[sec].add(k); found.add(k); (rows[sec][k] ||= []).push(r.id); }
       }
       entries[sec].push(this.sectionEntry(e, true, rApi, [...found], roster));
@@ -871,7 +881,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return act(api, thread, meta, () => this.markThreadRead(actor, identity, row));
   }
   markThreadRead(actor, api, row) {
-    if (this.sameIdentity(actor, api)) this.markActivity(rowIds(row), true, actor);
+    if (this.sameIdentity(actor, api)) this.markActivity(activityRows(row), true, actor);
   }
   replyToComment(row, text) {
     return this.withCommentTarget(row, "add", "Enable Orbit Comments to reply.", async (api, thread, meta, mark) => {
@@ -939,11 +949,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (this.snapshotMemo?.deps[0] === api) this.snapshotMemo.deps[2] = this.epoch;
       }
       this.lastError = "";
-      await this.delivery.refresh(actor, {
+      const delivery = await this.delivery.refresh(actor, {
         reminders: this.reminderRows(snap.rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, snap.rows, r),
       }, api);
       this.cycled = true;
       this.lastCycleAt = startedAt;
+      this.pageWakeAt = delivery?.wakeAt;
       this.armSnooze();
       if (this.feed.hasHeld(actor) && this.polling && (this.pollDelay || POLL_INTERVAL_MS) > HELD_RECHECK_MS) {
         this.pollDelay = HELD_RECHECK_MS;
@@ -1007,25 +1018,29 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     s.openTabById?.(this.manifest.id);
   }
   failures(actor) { const b = this.delivery?.state.actors[actor]; return b ? Object.values(b.receipts).filter(e => e.status === "failed").length : 0; }
-  needSnapshot() {
+  async snapshotOf(member) {
+    const snap = await this.snapshot();
+    if (snap.actor !== member) throw refuse(ERR.changed, "CONFLICT");
+    return snap;
+  }
+  async needSnapshot(member = this.actorNow()) {
     if (!this.delivery) throw new Error(ERR.receipts);
-    return this.snapshot();
+    return this.snapshotOf(member);
   }
   async retry() {
     const { actor, api, rows } = await this.needSnapshot();
     await this.delivery.retry(actor, this.reminderRows(rows), api);
     await this.refresh();
   }
-  async markAllRead() {
-    const { actor, api, rows } = await this.needSnapshot();
-    const ids = this.activityEntries(actor, api, rows).flatMap(e => e.rows).filter(r => !r.read).map(r => r.id);
-    if (ids.length) this.markActivity(ids, true, actor);
+  async markAllRead(member) {
+    const { actor, api, rows } = await this.needSnapshot(member);
+    const unread = this.activityEntries(actor, api, rows).flatMap(activityRows).filter(r => !r.read);
+    if (unread.length) this.markActivity(unread, true, actor);
   }
-  async snooze(id, ms, expectedActor) {
-    const { actor, api, rows } = await this.needSnapshot();
-    if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
+  async snooze(id, ms, member) {
+    const { actor, api, rows } = await this.needSnapshot(member);
     await this.delivery.snooze(actor, id, ms, this.reminderRows(rows), api);
-    this.store(actor).set(`z:${id}`, Date.now() + ms);
+    this.accountOf(actor)?.set(`z:${id}`, Date.now() + ms);
     this.changed();
     this.armSnooze();
   }
@@ -1213,6 +1228,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return facts;
     }
     const actor = api?.getActor?.(), tk = row.kind === "task" ? record(api, "task", row.targetId) : null, dec = row.kind === "decision" ? record(api, "decision", row.targetId) : null;
+    facts.task = tk;
     facts.item = CANDIDATES.has(row.category) && tk?.source?.path ? this.trail(tk) : row.title;
     if (row.kind === "page") {
       const rev = facts.review = this.review(api, row.targetId), round = row.round || rev?.round || 1;
@@ -1229,17 +1245,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }
       chipOf(PRIORITY, tk.values?.priority, add);
     }
+    if (live && dec && (row.category === "vote" || row.category === "decision-edited")) {
+      facts.voteShown = dec.values;
+      facts.item = dec.values.title;
+    }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote?.result?.incomplete) {
-      add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
-      facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
-    } else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
+    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
         add({ text: t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dueText(vote.deadline) }) });
       }
     } else if (row.category === "vote" && row.due) add({ text: t("Due {date}", { date: dueText(row.due) }) });
+    const unread = vote && require("../../orbit-core/collab/vote-status").heldNote(vote);
+    if (unread) add(unread);
     if (dec?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
     return facts;
   }
@@ -1295,7 +1315,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (row.kind === "decision") {
       const id = row.decisionId || row.topicId, v = record(api, "decision", id)?.values;
-      if (v) return typeof v.rationale === "string" && v.rationale.trim() ? { text: v.rationale, sourcePath: "" } : null;
+      if (v) { const text = require("../../orbit-core/collab/review-replay").shownRationale(v); return text.trim() ? { text, sourcePath: "" } : null; }
       const patch = await this.eventPatch(row, "decision", id), o = patch?.outcome;
       if (!o || typeof o !== "string") return null;
       return {
@@ -1398,22 +1418,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return hinted >= 0 && hasMention(lines[hinted]) ? hinted : -1;
   }
   async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
-  async updateTask(actor, api, id, patch) {
+  async updateTask(actor, api, id, patch, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
-    const board = this.boardApi(), tk = record(api, "task", id);
+    const board = this.boardApi();
     if (typeof board?.updateTask !== "function") throw new Error("Enable Orbit Board to change this task.");
-    if (!tk) throw new Error("This task is no longer available.");
-    await board.updateTask(id, patch, { expectedHeads: tk.heads });
+    await board.updateTask(id, patch, { actor, shown });
   }
-  completeTask(a, api, id) { return this.updateTask(a, api, id, { status: "done" }); }
-  submitTask(a, api, id) { return this.updateTask(a, api, id, { status: "in-review" }); }
-  setDue(a, api, id, due) { return this.updateTask(a, api, id, { due }); }
-  pickDue(anchor, row, onPick) { require("../../orbit-core/ui/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
-  async castVote(actor, api, id, choices) {
+  completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
+  submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
+  setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
+  async castVote(actor, api, id, choices, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const dec = this.decisionsApi();
     if (typeof dec?.vote !== "function") throw new Error("Update and enable Orbit Decisions to vote here.");
-    await dec.vote(id, choices);
+    try { await dec.vote(id, choices, { shown }); }
+    catch (error) { this.changed(); throw error; }
   }
   async openInbox() {
     if (!this.active) return;
@@ -1462,14 +1481,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return [...new Set(ids)];
   }
-  activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(e => e.rows).map(r => [r.id, r])); }
-  async batchIds(ids, fn) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot();
+  activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(activityRows).map(r => [r.id, r])); }
+  async batchIds(ids, member, fn) {
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshotOf(member);
     return { updated: fn(list, actor, api, rows, this.activityMap(actor, api, rows)) };
   }
-  markReadIds(ids, read = true) {
+  markReadIds(ids, read = true, member = this.actorNow()) {
     if (typeof read !== "boolean") return Promise.reject(refuse("read must be true or false."));
-    return this.batchIds(ids, (list, actor, _api, _rows, act) => {
+    return this.batchIds(ids, member, (list, actor, _api, _rows, act) => {
       const notices = new Map((this.noticeBoard(actor)?.items || []).filter(i => i.row).map(i => [i.row, i]));
       const rows = list.filter(id => (act.has(id) ? act.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
       const todos = list.filter(id => !act.has(id) && !notices.has(id) && this.todoRead(id, actor) !== read);
@@ -1478,8 +1497,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return rows.length + todos.length;
     });
   }
-  archiveIds(ids) {
-    return this.batchIds(ids, (list, actor, api, rows, act) => {
+  archiveIds(ids, member = this.actorNow()) {
+    return this.batchIds(ids, member, (list, actor, api, rows, act) => {
       const open = new Map(this.todoList(rows, api, actor, Date.now(), { record: false }).open.map(r => [r.id, r]));
       const wanted = list.filter(id => open.has(id)), news = list.filter(id => act.has(id) && !act.get(id).read);
       if (wanted.length) this.archiveTodos(wanted, [...open.values()], actor);
@@ -1487,8 +1506,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return wanted.length + news.length;
     });
   }
-  restoreIds(ids) {
-    return this.batchIds(ids, (list, actor, api, rows, act) => {
+  restoreIds(ids, member = this.actorNow()) {
+    return this.batchIds(ids, member, (list, actor, api, rows, act) => {
       const arch = new Map(this.todoList(rows, api, actor, Date.now(), { record: false }).archived.filter(r => !r.acknowledged).map(r => [r.id, r]));
       const wanted = list.filter(id => arch.has(id)), news = list.filter(id => act.get(id)?.read === true);
       for (const id of wanted) this.restoreTodo(id, arch.get(id), actor);
@@ -1547,9 +1566,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (!this.current(actor, api)) throw refuse(ERR.changed, "CONFLICT");
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
-    const included = paths.filter(p => !skipped.some(item => item.path === p));
-    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([included, decisions, tasks, summary, recipients.map(I.identityId).sort(), input.title || "", body])).slice(0, 32)}` : undefined);
-    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths: included, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary, recipients.map(I.identityId).sort(), input.title || "", body])).slice(0, 32)}` : undefined);
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients
       ? { recipients: posted.recipients.map(i => I.identityKey(i)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(i => I.identityKey(i)) } : {}) }
@@ -1625,7 +1643,7 @@ for (const [load, prop, names] of [
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
   [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
-    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markDelivered markAllTodosRead archiveTodos restoreTodo"
+    + " mentionTimes livePath liveRow accountOf marksOf markActivity noteSince todoRead markTodos settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
     + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"

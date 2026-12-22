@@ -197,7 +197,7 @@ function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSav
         rm.addEventListener("click", () => {
           void runBusy(rm, async () => {
             if (await removeBinding(plugin, existing, rm)) { onSaved?.(null); h.close(); new Notice(t("Project binding removed.")); }
-          }).catch(e => showError(e?.message || String(e)));
+          }).catch(e => showError(require("./action-error").projectError(plugin.app, e, "remove-binding")));
         });
       }
     },
@@ -212,7 +212,7 @@ function addSettingsTab(plugin) {
   const btn = (s, act, opts, busyTask) => {
     const b = require("../../orbit-core/collab/ui-kit").button(s.controlEl, opts);
     b.dataset.action = act;
-    if (busyTask) b.addEventListener("click", () => { void require("../../orbit-core/ui/loading").runBusy(b, () => busyTask(b)).catch(e => { new Notice(e?.message || String(e)); }); });
+    if (busyTask) b.addEventListener("click", () => { void plugin.run(() => require("../../orbit-core/ui/loading").runBusy(b, () => busyTask(b)), act); });
     return b;
   };
   class ProjectsSettingsTab extends PluginSettingTab {
@@ -251,18 +251,18 @@ function addSettingsTab(plugin) {
           c.setValue(s.apiBase);
           c.inputEl.dataset.field = "apiBase";
           c.inputEl.addEventListener("change", () => {
-            void (async () => {
+            void plugin.run(async () => {
               const base = normalizeBase(c.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
               if (!base) { c.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
               if (base === plugin.settings.apiBase) { c.setValue(base); return; }
               if (!isGitHubCom(base) && !(await require("./auth").confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
               await plugin.updateSettings({ apiBase: base });
               this.display();
-            })();
+            }, "api-base");
           });
         });
       new Setting(el).setName(t("Open the projects view in"))
-        .addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.updateSettings({ openIn: v }); }));
+        .addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.run(() => plugin.updateSettings({ openIn: v }), "open-in"); }));
       btn(
         new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
         "clear-cache", { label: t("Clear") }, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }
@@ -271,8 +271,8 @@ function addSettingsTab(plugin) {
       const pending = Boolean(plugin.identityPending());
       const maintainer = !pending && plugin.isMaintainer();
       const projects = plugin.projects();
-      if (plugin.bindingsProblem) controls.banner(el, { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
-      if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
+      if (plugin.bindingsProblem) controls.banner(el, plugin.bindingNotice());
+      if (!projects.length && !plugin.bindingsWaiting) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const p of projects) {
         const desc = `${p.folder} \u2192 ${p.repo}${p.docs ? ` · ${p.docs}` : ""}${p.broken ? ` · ${t("The folder does not exist.")}` : ""}`;
         const row = new Setting(el).setName(p.name).setDesc(desc);

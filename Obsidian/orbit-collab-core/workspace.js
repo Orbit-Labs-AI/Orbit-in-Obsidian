@@ -14,10 +14,12 @@ const {
 const { NOT_LOADED, assertCanEdit, canEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
-const { DOCUMENTS_CHANGED, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
+const { DOCUMENTS_CHANGED, assertPolicyRevision, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { todayIso } = require("../orbit-core/runtime/dates");
 
+const processNote = (...args) => require("../orbit-core/storage/note-text").processNote(...args);
+const openEditorMod = () => require("../orbit-core/storage/open-editor");
 const storePagesMod = () => require("./store-pages");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
@@ -26,6 +28,7 @@ const boardLayoutMod = () => require("./board-layout");
 const accountStateMod = () => require("./account-state");
 const relevanceMod = () => require("./relevance");
 const compactMod = () => require("./history-compact");
+const holdMod = () => require("./sync-hold");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
@@ -39,8 +42,7 @@ const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isClosed = s => s === "done" || s === "canceled";
 const isCand = r => r?.nativeKind === "mention" || r?.nativeKind === "request";
-const lfOf = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-const editorHashOf = (raw, h) => (raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(lfOf(raw)) : h);
+const editorHashOf = (raw, h) => (raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(openEditorMod().plain(raw)) : h);
 const dirOf = p => p.slice(0, p.lastIndexOf("/") + 1);
 const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
@@ -569,11 +571,12 @@ class WorkspaceService {
 
   follow(path, hint = null) {
     if (typeof path !== "string" || !path) return path;
-    let next = null;
-    try { next = this.plugin.moves?.resolve?.(path) ?? null; } catch { next = null; }
+    const { moves } = this.plugin;
+    let next = null, unclear = false;
+    try { next = moves?.resolve?.(path, { sure: true }) ?? null; unclear = moves?.isUnclear?.(path) === true; } catch {}
     if (next && next !== path && safeNotePath(next) && !archivedPath(next, this.app)) return next;
     const base = v => v.split("/").at(-1), to = hint?.path;
-    return to && to !== path && hint.target !== path && base(to) === base(path) && !next
+    return to && to !== path && hint.target !== path && base(to) === base(path) && !next && !unclear
       && !this.fileAt(path) && safeNotePath(to) && !archivedPath(to, this.app) && this.fileAt(to) ? to : path;
   }
   metaHints(text, sourcePath) {
@@ -591,6 +594,9 @@ class WorkspaceService {
       paths.push({ target: named, path: typeof file?.path === "string" && (named === target || file.path === named) ? file.path : "" });
     }
     return paths;
+  }
+  async movesRead() {
+    try { return await this.plugin.moves?.current?.() !== false; } catch { return false; }
   }
   followLinks(links, hints = []) { return [...new Set(links.map((p, i) => this.follow(p, hints.length === links.length ? hints[i] : null)))]; }
   relations(rec) {
@@ -701,7 +707,9 @@ class WorkspaceService {
       const r = entry.record;
       if ((status && r.values.status !== status) || (kind && r.nativeKind !== kind) || (!includeArchived && r.values.archived)) continue;
       if ((needle && !entry.searchLower.includes(needle)) || (relFn && !relFn(r, who, ctx))) continue;
-      out.push(this.view(r));
+      const item = this.view(r);
+      if (item.source?.documentHash) item.source.policyRevision = this.parsed?.get(item.source.path)?.recorded?.revision || "";
+      out.push(item);
     }
     return out;
   }
@@ -1066,11 +1074,10 @@ class WorkspaceService {
       try {
         if (file.stat.size > this.scope.maxFileBytes) fail("Source exceeds 1 MiB; narrow or split it.");
         const p = file.path, stamp = stampOf(file.stat, true), earlier = parsed.get(p) || null;
-        const hit = stamp && earlier?.stamp === stamp && fits(earlier) && !forced.has(p) && !this.outdated.has(p);
+        const hit = stamp && earlier?.stamp === stamp && earlier.document.file === file && fits(earlier) && !forced.has(p) && !this.outdated.has(p);
         if (!hit) { parsed.delete(p); misses.push({ index, file, path: p, listed, stamp, earlier }); }
         else {
           if (this.fileAt(p) !== file) fail("Source moved or was replaced during scanning; refresh the scope.");
-          if (earlier.document.file !== file) earlier.document = { ...earlier.document, file };
           if (isPersonalTaskPath(p)) this.personalPaths.add(p);
           results[index] = { path: p, parse: earlier };
         }
@@ -1121,7 +1128,8 @@ class WorkspaceService {
       && journalRevision === this.journalSeen && Boolean(this.stateKey)
       && this.lastCleanScan?.context === context && this.lastCleanScan.entries.length === entries.length;
     const proseOnly = listingHeld ? this.proseOnlyEntries(entries) : null;
-    const same = proseOnly?.length === 0 || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
+    const unchanged = proseOnly?.length === 0 || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
+    const same = unchanged && entries.every(({ path, parse }) => this.documents.get(path)?.file === parse.document.file);
     let change = {};
     if (!same && proseOnly?.length) change = this.applyProseOnly(proseOnly, entries, context, keyOf);
     else if (!same) {
@@ -1201,8 +1209,8 @@ class WorkspaceService {
     const key = keyOf(), since = new Date().toISOString();
     const prevRecs = this.records, prevDocs = this.documents, derivedBefore = new Map();
     for (const r of next.values()) if (prevRecs.get(r.id) === r) derivedBefore.set(r, derivedKey(r));
-    const { parentsOf, depthIn } = taskTreeMod(), tasks = [...next.values()].filter(r => r.source.managed), parents = parentsOf(tasks, id => next.get(id) || this.journal.get("task", id));
-    for (const r of tasks) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
+    const { parentsOf, depthIn } = taskTreeMod(), parents = parentsOf([...next.values()], id => this.journal.get("task", id));
+    for (const r of next.values()) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
     linkChildren([...next.values()]);
     const hasQTask = [...failed.keys()].some(p => personalMod().isPersonalTaskPath(p) || within(p, place("tasks")));
     const preserved = !failed.size || !Array.isArray(this.persisted?.items) ? null
@@ -1461,14 +1469,14 @@ class WorkspaceService {
     if (!unloading()) { await this.ensureStore(); check(); }
     const sameId = id => p.oldItems.has(id) && p.newItems.has(id);
     const stableItem = id => (p.oldItems.get(id) || p.newItems.get(id))?.source?.stable !== false;
-    const { involved, changedPair, sameChange } = historyMod();
+    const { involved, changedPair, stable } = historyMod();
     let kept = p.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(p.oldItems.get(id), p.newItems.get(id), actor));
     const writes = [], pairs = new Map(kept.filter(sameId).map(id => [id, changedPair(p.before(id).item, p.after(id).item)]));
     for (const [id, pair] of pairs) if (this.movedBetweenTaskFiles(pair)) pairs.delete(id);
     kept = kept.filter(id => !sameId(id) || pairs.has(id));
     if (pairs.size) {
-      const latest = await this.historyStore.latest([...pairs.keys()], actor);
-      kept = kept.filter(id => !pairs.has(id) || !latest.has(id) || !sameChange(latest.get(id), id, pairs.get(id)));
+      const repeated = await this.historyStore.repeated(new Map([...pairs].map(([id, pair]) => [id, stable(pair)])), actor);
+      kept = kept.filter(id => !repeated.has(id));
       check();
     }
     if (kept.length) {
@@ -1531,11 +1539,14 @@ class WorkspaceService {
   }
   persistenceFailed(e) {
     if (this.disposed) return;
-    const issue = errMsg(e);
+    const issue = errMsg(e), changed = issue !== this.persistenceIssue;
+    if (!changed && this.persistRetryTimer !== null) return;
     this.warn("workspace.persist-failed", { error: issue });
-    this.persistFailures++;
-    this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
-    if (issue !== this.persistenceIssue) { this.persistenceIssue = issue; this.publish(); }
+    if (this.persistRetryTimer === null) {
+      this.persistFailures++;
+      this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
+    }
+    if (changed) { this.persistenceIssue = issue; this.publish(); }
   }
   persistenceRecovered() {
     this.persistFailures = 0;
@@ -1676,40 +1687,29 @@ class WorkspaceService {
     }));
   }
   async idle(actor) { await this.quiet(); this.assertActor(actor); }
-  syncApi() {
-    const api = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    return typeof api?.pause === "function" && typeof api?.resume === "function" && typeof api?.status === "function" ? api : null;
-  }
   async compactHistory({ dryRun = false } = {}) {
     this.assertWrite();
     const actor = this.actor;
     await this.idle(actor);
+    const installed = this.app.plugins?.plugins?.["orbit-sync"], id = "history-compaction";
+    let isWhole = !installed?.api?.status?.()?.holds?.some(h => h.operationId === id);
     const run = () => compactMod().compactHistory(this.historyStore, {
-      dryRun, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")),
+      dryRun, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")), beforeRemoval: () => { isWhole = false; },
     });
     if (dryRun) return run();
-    const sync = this.syncApi();
-    let state = "none";
-    if (sync) {
-      let held = null;
-      try { held = sync.status()?.paused || null; } catch { held = null; }
-      if (held) state = "held";
-      else { try { await sync.pause(0); if (sync.status()?.paused) state = "paused"; } catch { state = "none"; } }
-    }
-    let res;
-    try { res = await run(); }
-    catch (e) {
-      this.warn("history.compact-failed", { error: errName(e) });
-      fail(state === "paused"
-        ? t("History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.", { error: errMsg(e) })
-        : errMsg(e));
-    }
-    if (res.removed || res.packs.length) {
-      try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }
-      catch (e) { this.warn("history.compact-record-failed", { error: errName(e) }); }
-    }
-    if (state === "paused") await sync.resume();
-    return { ...res, sync: state };
+    return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operation: { id, isOver: () => isWhole } }, async () => {
+      let res;
+      try { res = await run(); isWhole = true; }
+      catch (e) {
+        this.warn("history.compact-failed", { error: errName(e) });
+        fail(isWhole ? errMsg(e) : t("History compaction stopped before it finished: {error}. Run the compaction again to finish it.", { error: errMsg(e).replace(/[.。]$/, "") }));
+      }
+      if (res.removed || res.packs.length) {
+        try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }
+        catch (e) { this.warn("history.compact-record-failed", { error: errName(e) }); }
+      }
+      return { ...res, sync: installed ? "paused" : "none" };
+    });
   }
 
   validateRelations(id, values, previous = null) {
@@ -1757,7 +1757,7 @@ class WorkspaceService {
   }
   parentLink(id) {
     const parent = id ? this.records.get(id) : null;
-    if (parent) return { title: parent.values.title, path: parent.source.path, blockId: parent.source.blockId || "" };
+    if (parent) return { title: parent.values.title, path: parent.source.path, blockId: parent.source.linkId || "" };
     const legacy = id ? this.journal.get("task", id) : null;
     return legacy ? { title: legacy.values.title, path: "", blockId: "" } : undefined;
   }
@@ -1805,8 +1805,7 @@ class WorkspaceService {
     this.assertSourceEditor(rec, file, actor);
     if (digest(raw) !== rec.source.documentHash) fail("Source document changed. Refresh before accepting it.");
   }
-  async refreshPersonal(rec, missingMsg) {
-    if (!rec.source?.personal) return rec;
+  async refreshSource(rec, missingMsg) {
     const file = this.fileAt(rec.source.path);
     if (file instanceof TFile && this.allowedSource(file.path) && digest(await this.vault.read(file)) !== rec.source.documentHash) {
       await this.scan();
@@ -1846,7 +1845,7 @@ class WorkspaceService {
       if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
-      const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
+      const tracked = source && this.promotedTask(source.id);
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
@@ -1875,7 +1874,7 @@ class WorkspaceService {
       data.assignees = assignees;
       data.title = values.title.trim();
       if (source) {
-        Object.assign(data, { sourceId: source.id, sourceBlock: source.source.blockId || "", note: source.source.path });
+        Object.assign(data, { sourceId: source.id, sourceBlock: source.source.linkId || "", note: source.source.path });
         if (source.source.headingLink && source.source.headingLink.length <= 1024) data.sourceHeading = source.source.headingLink;
       }
       const content = source ? [values.description, stripMarkers(source.source.text)].filter(s => s?.trim()).join("\n\n") : values.description || "";
@@ -1895,7 +1894,7 @@ class WorkspaceService {
       const prepare = cur => this.prepareWritten(p, personalMod().appendTask(cur, data, content, this.taskContext(p, data)), this.members(), "Member task note exceeds 1 MiB; no text was written.");
       await this.queueEdit(p, async () => {
         if (file) {
-          await this.vault.process(file, cur => {
+          await processNote(this.vault, file, cur => {
             this.assertSourceEditor(snapshot, file, actor);
             check();
             if (digest(cur) !== snapshot.source.documentHash) fail("Member task document changed; refresh before creating a task.");
@@ -1925,9 +1924,10 @@ class WorkspaceService {
   }
   assertActor(actor) { this.assertWrite(); if (this.actor !== actor) fail("Identity changed before the workspace write."); }
   assertEditorClean(p, expectedHash) {
+    const { shownText, plain } = openEditorMod();
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const { view } = leaf, shown = view.file?.path !== p ? undefined : typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
-      if (typeof shown === "string" && digest(lfOf(shown)) !== expectedHash) {
+      const { view } = leaf, shown = view.file?.path === p ? shownText(view) : undefined;
+      if (typeof shown === "string" && digest(plain(shown)) !== expectedHash) {
         fail("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
       }
     }
@@ -1949,7 +1949,7 @@ class WorkspaceService {
   }
   async auditedProcess(file, { action, actor, writer = actor, taskId, patch, rec, expectedHash, changedMsg, beforeWrite, queued = false }, transform) {
     const intent = await this.audit({ action: `${action}-intent`, actor, taskId, ...(patch !== undefined ? { patch } : {}), path: file.path });
-    const run = () => this.vault.process(file, raw => {
+    const run = () => processNote(this.vault, file, raw => {
       this.assertSourceEditor(rec, file, writer);
       beforeWrite?.();
       const rawHash = digest(raw);
@@ -1973,7 +1973,7 @@ class WorkspaceService {
     if (patch.status === "done" && rec.source.checkStatus !== "done" && primaryText(rec).includes("🔁")) {
       fail("Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.");
     }
-    const file = this.requireFile(rec.source.path, "Task source is missing or excluded.");
+    const file = this.requireFile(rec.source.path, "Task source is missing or excluded."), repairs = await this.movesRead();
     this.assertEditDoc(file.path, this.documents.get(file.path), writer);
     const intent = await this.auditedProcess(file, {
       action, actor, writer, taskId: rec.id, patch, rec, expectedHash: rec.source.documentHash,
@@ -1986,7 +1986,7 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
         const { updatePersonalTask } = personalMod();
-        const base = { ...this.staleRelations(live.values, this.metaHints(live.source.text, file.path)), ...patch };
+        const base = { ...(repairs ? this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) : null), ...patch };
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -1996,7 +1996,7 @@ class WorkspaceService {
       }
       const changes = {};
       for (const [k, field] of Object.entries(MAP)) if (patch[k] !== undefined) changes[field] = patch[k];
-      if (patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
+      if (repairs && patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const bp = { ...(patch.status !== undefined ? { status: patch.status } : {}), ...(patch.title !== undefined ? { title: patch.title } : {}) };
       return patchProperties(Object.keys(bp).length ? patchBlock(raw, rec, bp, false, members) : raw, changes, this.propertyOptions(file.path));
@@ -2017,6 +2017,14 @@ class WorkspaceService {
     }
     if (written) await this.scan();
   }
+  patchedItem(path, raw, rec, patch) {
+    const next = patchBlock(raw, rec, patch, false, this.members());
+    if (rec.source.stable) return next;
+    let found = null;
+    try { found = this.parsedRecords(path, next).find(item => item.id === rec.id); } catch {}
+    if (!found?.source.stable || found.source.line !== rec.source.line) fail("Orbit cannot give this item an ID of its own where it stands, so nothing was changed. Edit the item in its note, then try again.");
+    return next;
+  }
   updateTask(id, patch, options = {}) { return this.enqueue(() => this._updateTask(id, patch, options)); }
   async _updateTask(id, patch, options = {}) {
     this.assertWrite();
@@ -2027,7 +2035,7 @@ class WorkspaceService {
     const actor = this.actor;
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Native task not found; refresh the watched folders.");
-    rec = await this.refreshPersonal(rec, "Native task not found; refresh the watched folders.");
+    rec = await this.refreshSource(rec, "Native task not found; refresh the watched folders.");
     if (patch.links !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link several documents.");
     if (patch.mentions !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link mentions.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before source edits.");
@@ -2062,7 +2070,7 @@ class WorkspaceService {
           const live = this.parsedRecords(file.path, raw).find(i => i.id === id);
           assertCanEdit(live, actor, patch);
           this.validateRelations(id, { ...live.values, ...patch }, live.values);
-          return patchBlock(raw, rec, patch, false, this.members());
+          return this.patchedItem(file.path, raw, rec, patch);
         });
         await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
       }
@@ -2072,10 +2080,11 @@ class WorkspaceService {
     return this.get(id);
   }
   computeTasksApiToggle(rec, raw, tasks, status) {
-    const members = this.members(), lines = raw.split(/\r?\n/);
-    if (digest(raw) !== rec.source.documentHash || lines.slice(rec.source.line, rec.source.endLine + 1).join("\n") !== rec.source.text) fail("Source changed before Tasks API toggle.");
+    const { editableLines } = require("../orbit-core/markdown/source-lines");
+    const members = this.members(), { line, endLine } = rec.source;
+    if (digest(raw) !== rec.source.documentHash || editableLines(raw, line, endLine).lines.join("\n") !== rec.source.text) fail("Source changed before Tasks API toggle.");
     assertCanEdit(this.parsedRecords(rec.source.path, raw, undefined, members).find(i => i.id === rec.id), this.actor, { status });
-    const stableLines = patchBlock(raw, rec, {}, false, members).split(/\r?\n/), targetLine = stableLines[rec.source.line] || "";
+    const edit = editableLines(patchBlock(raw, rec, {}, false, members), line), targetLine = edit.lines[0];
     const quotePrefix = /^((?:[ \t]*>[ \t]?)+)/.exec(targetLine)?.[1] || "", plainLine = targetLine.slice(quotePrefix.length);
     const result = tasks.executeToggleTaskDoneCommand(plainLine, rec.source.path);
     if (typeof result !== "string" || !result.trim()) fail("Tasks returned no editable Markdown.");
@@ -2090,12 +2099,12 @@ class WorkspaceService {
     const anchorOf = l => /\s+\^([\w-]+)\s*$/.exec(l)?.[1], origAnchor = anchorOf(plainLine);
     for (const idx of rows) {
       const nextId = idx === original ? rec.id : newId(), retAnchor = anchorOf(output[idx]);
-      const anchor = idx === original ? origAnchor || retAnchor : retAnchor && retAnchor !== origAnchor ? retAnchor : `orbit-${nextId}`;
+      const anchor = idx === original ? origAnchor || retAnchor : retAnchor && retAnchor !== origAnchor ? retAnchor : quotePrefix ? "" : `orbit-${nextId}`;
       const text = output[idx].replace(/\s*<!--\s*orbit-(?:id:[0-9a-f-]{36}|status:[a-z-]+)\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "").trimEnd();
       output[idx] = `${text}${anchor === `orbit-${nextId}` ? "" : ` <!-- orbit-id:${nextId} -->`}${anchor ? ` ^${anchor}` : ""}`;
     }
-    stableLines.splice(rec.source.line, 1, ...(quotePrefix ? output.map(l => (l ? `${quotePrefix}${l}` : quotePrefix.trimEnd())) : output));
-    return stableLines.join(raw.includes("\r\n") ? "\r\n" : "\n");
+    edit.replaceLine(0, quotePrefix ? output.map(l => (l ? `${quotePrefix}${l}` : quotePrefix.trimEnd())) : output);
+    return edit.render();
   }
   toggleTask(id, expectedHeads, options = {}) { return this.enqueue(() => this._toggleTask(id, expectedHeads, options)); }
   async _toggleTask(id, expectedHeads, options = {}) {
@@ -2104,7 +2113,7 @@ class WorkspaceService {
     const actor = this.actor;
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Refresh the source task first.");
-    rec = await this.refreshPersonal(rec, "Refresh the source task first.");
+    rec = await this.refreshSource(rec, "Refresh the source task first.");
     if (!Array.isArray(expectedHeads) || !sameJson(rec.heads, expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.");
     if (rec.source.checkbox === null && !rec.source.documentTask) fail("Accept this candidate as a task first.");
     const status = rec.values.status === "done" ? "todo" : "done";
@@ -2138,7 +2147,7 @@ class WorkspaceService {
   }
   pinTask(id, options = {}) {
     return this.enqueue(async () => {
-      const { expectedHeads } = options, actor = this.actor;
+      const { expectedHeads, beforeWrite } = options, actor = this.actor;
       this.assertWrite();
       await this.readyAccess();
       await this.indexReady();
@@ -2155,11 +2164,11 @@ class WorkspaceService {
       let pinnedHash, frontmatter = null;
       const intent = await this.auditedProcess(file, {
         action: "pin-source", actor, taskId: id, rec, expectedHash: rec.source.documentHash,
-        changedMsg: "Source document changed. Refresh before linking.",
+        changedMsg: "Source document changed. Refresh before linking.", beforeWrite,
       }, raw => {
         assertCanEdit(this.parsedRecords(file.path, raw).find(i => i.id === id), actor);
         if (rec.source.structure === "document") frontmatter = splitFrontmatter(raw, parseYaml).properties;
-        const next = frontmatter ? raw : patchBlock(raw, rec, {}, false, this.members());
+        const next = frontmatter ? raw : this.patchedItem(file.path, raw, rec, {});
         pinnedHash = digest(next);
         return next;
       });
@@ -2171,7 +2180,7 @@ class WorkspaceService {
       return pinned;
     });
   }
-  async linkMention(id, taskId, expectedHeads, link = true) {
+  async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite } = {}) {
     this.assertWrite();
     if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.");
     if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.");
@@ -2179,21 +2188,22 @@ class WorkspaceService {
     if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.");
     if (!task.source.personal) fail("Only tasks in member task notes can link mentions.");
     const cur = Array.isArray(task.values.mentions) ? task.values.mentions : [];
-    if (!link) return cur.includes(id) ? this.updateTask(taskId, { mentions: cur.filter(x => x !== id) }, { expectedHeads }) : task;
+    if (!link) return cur.includes(id) ? this.updateTask(taskId, { mentions: cur.filter(x => x !== id) }, { expectedHeads, beforeWrite }) : task;
     const mention = this.get(id);
     if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.");
     if (cur.includes(id)) return task;
     const holder = this.findRecord(i => i.source.managed && i.id !== taskId && (i.values.sourceId === id || (i.values.mentions || []).includes(id)));
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
-    return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
+    return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads, beforeWrite });
   }
-  async promote(id, values, { notes, onReuse } = {}) {
+  promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
+  async promote(id, values, { notes, onReuse, beforeWrite } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
     const tracked = () => {
-      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      const existing = this.promotedTask(id);
       if (existing) onReuse?.(existing);
       return existing;
     };
@@ -2202,14 +2212,14 @@ class WorkspaceService {
     if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
     if (!rec.source.stable) {
-      try { rec = await this.pinTask(id, { expectedHeads: rec.heads }); }
+      try { rec = await this.pinTask(id, { expectedHeads: rec.heads, beforeWrite }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
       existing = tracked();
       if (existing) return existing;
     }
     return this.createTask(
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse },
+      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse, beforeWrite },
     );
   }
 
@@ -2260,7 +2270,7 @@ class WorkspaceService {
           const raw = await this.vault.read(file), { syncComments } = personalMod();
           if (digest(raw) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
           if (syncComments(raw, taskId, this.journal.list("comment")) === raw) return false;
-          await this.vault.process(file, cur => {
+          await processNote(this.vault, file, cur => {
             this.assertSourceEditor(rec, file, actor);
             if (digest(cur) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
             const liveDoc = this.documentSnapshot(file.path, cur), members = this.members();
@@ -2288,6 +2298,7 @@ class WorkspaceService {
       try { this.assertActor(actor); } catch { return; }
       await this.readyAccess();
       if (this.diagnostics.length) return;
+      if (!(await this.movesRead())) { this.repairScheduledFor = null; return; }
       const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const r of this.records.values()) {
         if (!r.source?.personal || this.documents.get(r.source.path)?.values.owner !== actor || !canEdit(r, actor, { admin: false })) continue;
@@ -2300,7 +2311,7 @@ class WorkspaceService {
           const file = this.fileAt(p);
           this.assertSourceEditor(rec, file, actor);
           this.assertEditDoc(p, this.documents.get(p), actor);
-          await this.queueEdit(p, () => this.vault.process(file, raw => {
+          await this.queueEdit(p, () => processNote(this.vault, file, raw => {
             this.assertSourceEditor(rec, file, actor);
             if (digest(raw) !== rec.source.documentHash) fail("Member task note changed; the next run repairs it.");
             const liveDoc = this.documentSnapshot(p, raw);
@@ -2360,7 +2371,7 @@ class WorkspaceService {
         const nextPage = removeBlocks(rawPage, dupIds).raw;
         if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
         scanMarkdown(page, nextPage, parseYaml, this.members());
-        await this.queueEdit(page, () => this.vault.process(pageFile, cur => {
+        await this.queueEdit(page, () => processNote(this.vault, pageFile, cur => {
           this.assertActor(actor);
           this.assertEditDoc(page, this.documentSnapshot(page, cur), actor);
           if (digest(cur) !== digest(rawPage)) fail("Rolled task note changed during duplicate cleanup.");
@@ -2391,9 +2402,9 @@ class WorkspaceService {
           result.skipped = "nothing-eligible";
           return result;
         }
-        const sync = await this.quietSync();
-        if (!sync.ok) { result.skipped = sync.reason; this.tidyAfter = Date.now() + 600000; return result; }
-        try {
+        const { withSyncHold, whyNotSettled } = holdMod(), unsettled = await whyNotSettled(this.app);
+        if (unsettled) { result.skipped = unsettled; this.tidyAfter = Date.now() + 600000; return result; }
+        await withSyncHold(this.app, { reason: "moving finished tasks" }, async () => {
           await this.scan();
           await this.enqueue(async () => {
             this.assertActor(actor);
@@ -2411,12 +2422,12 @@ class WorkspaceService {
           });
           if (result.failed) this.tidyAfter = Date.now() + 600000;
           await this.scan();
-        } finally { await sync.release(); }
+        });
         return result;
       } catch (e) {
-        result.skipped = "failed";
+        result.skipped = e?.beforeWork ? "sync-busy" : "failed";
         this.tidyAfter = Date.now() + 600000;
-        this.warn("tasks.rollover-failed", { error: errName(e) });
+        if (!e?.beforeWork) this.warn("tasks.rollover-failed", { error: errName(e) });
         return result;
       } finally {
         span?.end({ returned: result.returned, rolled: result.rolled, deduplicated, pages: result.pages.length, failed: result.failed, skipped: result.skipped });
@@ -2565,22 +2576,6 @@ class WorkspaceService {
     }
     return p;
   }
-  async quietSync() {
-    const sync = this.syncApi(), noop = async () => {}, nope = reason => ({ ok: false, reason, release: noop });
-    if (!sync) return { ok: true, reason: "", release: noop };
-    const status = () => { try { return sync.status() || {}; } catch { return {}; } };
-    if (status().paused) return nope("sync-paused");
-    if (["off", "unsupported"].includes(status().state)) return { ok: true, reason: "", release: noop };
-    try { if (typeof sync.syncNow === "function") await sync.syncNow(); } catch { return nope("sync-failed"); }
-    const after = status();
-    if (after.state !== "synced" || after.behind || after.paused) return nope("sync-not-settled");
-    try { await sync.pause(120000); } catch { return nope("sync-failed"); }
-    if (!status().paused) return nope("sync-failed");
-    return {
-      ok: true, reason: "",
-      release: async () => { try { await sync.resume(); } catch (e) { this.warn("tasks.rollover-resume-failed", { error: errName(e) }); } },
-    };
-  }
   rolledDocument(member, p, eol) {
     const { MANAGED_NOTICE, rolledTitle, emptyRegion } = personalMod();
     return `${serialize({ added: todayIso(), updated: todayIso(), ...pageProperties(member) })}\n${MANAGED_NOTICE}\n\n# ${rolledTitle(p)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
@@ -2630,13 +2625,13 @@ class WorkspaceService {
       check();
       let created = null;
       if (toFile) {
-        await this.vault.process(toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
+        await processNote(this.vault, toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
       } else {
         if (this.fileAt(to)) fail("Member task note appeared; retry without replacing it.");
         created = await this.vault.create(to, nextTo);
       }
       try {
-        await this.vault.process(fromFile, cur => {
+        await processNote(this.vault, fromFile, cur => {
           this.assertSourceEditor(first, fromFile, actor);
           check();
           if (digest(cur) !== digest(rawFrom)) fail("A member task note changed; the next run moves the tasks.");
@@ -2647,7 +2642,7 @@ class WorkspaceService {
           const f = created || toFile;
           if (digest(await this.vault.read(f)) === digest(nextTo)) {
             if (created) { if (typeof this.vault.delete === "function") await this.vault.delete(f); else await this.adapter.remove(to); }
-            else await this.vault.process(f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
+            else await processNote(this.vault, f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
           }
         } catch (undo) { this.warn("tasks.rollover-undo-failed", { path: to, error: errName(undo) }); }
         throw err;
@@ -2805,8 +2800,10 @@ class WorkspaceService {
     const raw = await this.vault.read(file), snapshot = this.documentSnapshot(path, raw);
     if (snapshot.source.documentHash !== expectedHash) fail("Document changed; refresh before editing properties.");
     const checkAuthor = cur => {
-      const fm = splitFrontmatter(cur, parseYaml).properties, rec = this.documentSnapshot(path, cur);
+      const fm = splitFrontmatter(cur, parseYaml).properties, policy = readDocument(this.app, path, fm);
+      const rec = this.documentSnapshot(path, cur, { fm, recorded: policy });
       assertCanEdit(rec, actor, patch);
+      assertPolicyRevision(options.policyRevision, policy);
       this.assertEditDoc(path, rec, actor);
       if (fm.orbit_kind !== "document-task" && Object.keys(patch).some(k => !DOC_META_KEYS.has(k))) fail("Mark the source as orbit_kind: document-task before editing its execution properties.");
       const task = this.parsedRecords(path, cur).find(i => i.source.structure === "document");
@@ -2820,28 +2817,38 @@ class WorkspaceService {
     const recorded = {}, changes = {};
     for (const [k, v] of Object.entries(patch)) if (["priority", "permission", "editors", "decisionId"].includes(k)) recorded[k] = v; else if (MAP[k]) changes[MAP[k]] = v;
     if (patch.assignees !== undefined || patch.assignee !== undefined) recorded.assignees = loginList(patch.assignees ?? patch.assignee);
-    const check = cur => {
-      this.assertSourceEditor(snapshot, file, actor);
+    const check = (cur, shown) => {
+      this.assertSourceEditor(shown, file, actor);
       options.beforeWrite?.();
-      if (digest(cur) !== expectedHash) fail("Document changed; refresh before editing properties.");
+      if (digest(cur) !== shown.source.documentHash) fail("Document changed; refresh before editing properties.");
       return checkAuthor(cur);
     };
-    const frontmatter = check(await this.vault.read(file)), whole = this.parsedRecords(path, raw).find(i => i.source.structure === "document");
+    const whole = this.parsedRecords(path, raw).find(i => i.source.structure === "document");
     if (whole && !whole.source.stable) recorded.documentId = whole.id;
-    let documentHash = expectedHash;
-    const saved = Object.keys(recorded).length ? await this.saveRecorded(path, recorded, { revision: options.policyRevision, frontmatter }) : readDocument(this.app, path, frontmatter);
+    const needsRecord = Object.keys(recorded).length > 0;
+    let written, saved;
     if (Object.keys(changes).length) {
-      await this.vault.process(file, cur => {
-        check(cur);
+      if (needsRecord && taskStoreOf(this.app)?.state !== "ready") throw Object.assign(new Error(NOT_LOADED), { code: "NOT_READY" });
+      await processNote(this.vault, file, cur => {
+        check(cur, snapshot);
         const next = patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
         this.parseWritten(path, next, this.members());
-        documentHash = digest(next);
+        written = this.documentSnapshot(path, next);
         return next;
       });
     }
+    try {
+      if (needsRecord) {
+        const frontmatter = check(await this.vault.read(file), written || snapshot);
+        saved = await this.saveRecorded(path, recorded, { revision: options.policyRevision, frontmatter });
+      } else saved = readDocument(this.app, path);
+    } catch (error) {
+      if (!written) throw error;
+      throw Object.assign(new Error(t("The note was saved, but Orbit could not confirm the shared settings; review both before trying again."), { cause: error }), { code: error?.code || "FAILED" });
+    }
     await this.audit({ action: "document-properties-completed", actor, path, intent });
     await this.scan();
-    return { path, documentHash, policyRevision: saved.revision };
+    return { path, documentHash: (written || snapshot).source.documentHash, policyRevision: saved.revision };
   }
   async saveRecorded(path, patch, options) {
     const store = taskStoreOf(this.app);

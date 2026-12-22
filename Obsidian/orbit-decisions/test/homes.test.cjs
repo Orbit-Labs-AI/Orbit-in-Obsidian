@@ -77,8 +77,14 @@ function createWorld({ notes = {}, stored = null, decisions = [], deleted = [], 
   class FakeGit {
     constructor() { gitInstances++; }
     async available() { gitCalls.push("available"); return gitAvailable; }
-    async fileLog(filePath) { gitCalls.push(`fileLog ${filePath}`); return gitTexts[filePath] === undefined ? [] : [{ sha: "a".repeat(40), path: filePath }]; }
-    async blobs(specs) { gitCalls.push(`blobs ${specs.length}`); return new Map(specs.map(spec => [spec, { text: gitTexts[spec.slice(41)] }])); }
+    async blobs(specs) {
+      return new Map(specs.map(spec => {
+        const [revision, filePath] = [spec.slice(0, 41), spec.slice(42)], text = gitTexts[filePath];
+        assert.match(revision, /^[0-9a-f]{40}\^$/, "the text before the deletion");
+        gitCalls.push(`read ${filePath}`);
+        return [spec, text === undefined ? { missing: true } : { text }];
+      }));
+    }
     dispose() { gitCalls.push("dispose"); }
   }
   const logged = [];
@@ -125,6 +131,27 @@ describe("the block index of decision placements (homes.js)", () => {
     assert.deepEqual(world.reads, []);
   });
 
+  it("votes inside comments are not placements, including saved stamps and deleted pages read from Git", async () => {
+    const hidden = "- Draft\n\n%%\n" + fence(ID_A) + "\n%%\n\n<!--\n" + fence(ID_B) + "\n-->\n";
+    const visible = "---\ntitle: '%%'\n---\n```md\n%%\n<!--\n```\n\nUse `%%` and `<!--`\n\n" + fence(ID_C);
+    const world = createWorld({
+      notes: {
+        "Notes/draft.md": { text: hidden, sections: [{ type: "list" }, { type: "comment" }, { type: "html" }] },
+        "Notes/fresh.md": { text: hidden, sections: [{ type: "list" }] },
+        "Notes/live.md": { text: visible, sections: [{ type: "code" }] },
+      },
+      stored: { schema: 1, paths: { "Notes/draft.md": [ID_A] }, stamps: { "Notes/draft.md": "1:" + hidden.length } },
+      decisions: [ID_A, ID_B, ID_C], deleted: ["Notes/gone.md"], gitTexts: { "Notes/gone.md": hidden },
+    });
+    const homes = new world.homes.DecisionHomes(world.plugin);
+    try {
+      await homes.scan();
+      await homes.fromGit();
+      assert.deepEqual([...homes.ids()], [[ID_C, ["Notes/live.md"]]]);
+      assert.ok(world.gitCalls.includes("read Notes/gone.md"));
+    } finally { homes.dispose(); }
+  });
+
   it("a vote inside a list item or a callout is indexed like a top-level one", async () => {
     const world = createWorld({ notes: {
       "Notes/list.md": { text: `- Topic\n${fence(ID_A, "  ")}\n`, sections: [{ type: "list" }] },
@@ -163,7 +190,7 @@ describe("the block index of decision placements (homes.js)", () => {
     timers.runAll();
     assert.deepEqual(world.writes, [], "no vault write method is called");
     assert.deepEqual([...new Set(world.saved)], ["orbit-decisions-homes"]);
-    assert.deepEqual(world.gitCalls, ["available", "fileLog Notes/gone.md", "blobs 1", "dispose"]);
+    assert.deepEqual(world.gitCalls, ["available", "read Notes/gone.md", "dispose"]);
     assert.deepEqual(homes.ids().get(ID_B), ["Notes/gone.md"]);
   });
 
@@ -174,18 +201,18 @@ describe("the block index of decision placements (homes.js)", () => {
     const first = homes.fromGit(), second = homes.fromGit();
     assert.equal(first, second, "a call during a run joins it");
     await first;
-    const logs = world.gitCalls.filter(call => call.startsWith("fileLog"));
+    const logs = world.gitCalls.filter(call => call.startsWith("read"));
     assert.equal(logs.length, 45);
     assert.equal(new Set(logs).size, 45, "no path is read twice");
     assert.equal(world.gitInstances, 2, "the joined call reruns once for the rest of the batch");
     assert.equal(world.homes.HOMES_GIT_BATCH, 40);
     await homes.fromGit();
-    assert.equal(world.gitCalls.filter(call => call.startsWith("fileLog")).length, 45, "checked paths are never read again");
+    assert.equal(world.gitCalls.filter(call => call.startsWith("read")).length, 45, "checked paths are never read again");
   });
 
   it("deleting a restored page keeps its placements, but restoring it without the block clears them", async () => {
     const path = "Notes/vote.md", note = { text: fence(ID_A), sections: [{ type: "code" }] };
-    const world = createWorld({ decisions: [ID_A], deleted: [path] });
+    const world = createWorld({ decisions: [ID_A], deleted: [path], gitTexts: { [path]: note.text } });
     const homes = new world.homes.DecisionHomes(world.plugin);
     for (let i = 0; i < 2; i++) {
       const file = world.addFile(path, note);
@@ -197,7 +224,7 @@ describe("the block index of decision placements (homes.js)", () => {
       await homes.fromGit();
       assert.equal(homes.bound(ID_A)?.path, path);
     }
-    assert.equal(world.gitInstances, 0);
+    assert.equal(world.gitInstances, 2, "the last text is read once for each deletion");
     homes.dispose();
     const restarted = new world.homes.DecisionHomes(world.plugin);
     assert.equal(restarted.bound(ID_A)?.path, path);
@@ -237,6 +264,99 @@ describe("the block index of decision placements (homes.js)", () => {
     const next = new world.homes.DecisionHomes(world.plugin);
     assert.ok(await next.fromGit());
     assert.equal(next.bound(ID_A)?.path, "Notes/secret plan.md");
+  });
+
+  it("a deleted page holds the votes of its last text in Git, whatever an earlier build or an earlier text left in the index", async () => {
+    const path = "Notes/draft.md", hidden = `- Draft\n\n%%\n${fence(ID_A)}\n%%\n`;
+    for (const [last, stored] of [
+      [hidden, { schema: 1, paths: { [path]: [ID_A] }, checked: [path] }],
+      [hidden, { schema: 1, visibleOnly: true, paths: { [path]: [ID_A] }, checked: [path], deletions: { [path]: "" } }],
+      [fence(ID_B), { schema: 1, visibleOnly: true, paths: { [path]: [ID_A] } }],
+    ]) {
+      const world = createWorld({ stored, decisions: [ID_A, ID_B], deleted: [path], gitTexts: { [path]: last } }), held = last === hidden ? null : path;
+      const homes = new world.homes.DecisionHomes(world.plugin);
+      await homes.scan();
+      assert.equal(homes.bound(ID_A)?.path, path, "what was known stays until the text has been read");
+      assert.equal(await homes.fromGit(), true);
+      assert.deepEqual([homes.bound(ID_A), homes.bound(ID_B)?.path || null], [null, held]);
+      homes.dispose();
+      const restarted = new world.homes.DecisionHomes(world.plugin);
+      await restarted.scan();
+      assert.equal(await restarted.fromGit(), false);
+      assert.deepEqual([restarted.bound(ID_A), restarted.bound(ID_B)?.path || null], [null, held]);
+      assert.equal(world.gitInstances, 1, "one deletion is read once");
+      restarted.dispose();
+    }
+  });
+
+  it("a vote that the last text of its known page no longer holds is looked for in the other deleted pages at once", async () => {
+    const [known, other] = ["Notes/known.md", "Notes/other.md"];
+    const world = createWorld({ stored: { schema: 1, visibleOnly: true, paths: { [known]: [ID_A] } }, decisions: [ID_A], deleted: [other, known], gitTexts: { [known]: "No block", [other]: fence(ID_A) } });
+    const homes = new world.homes.DecisionHomes(world.plugin);
+    await homes.scan();
+    await homes.fromGit();
+    assert.equal(homes.bound(ID_A)?.path, other);
+    homes.dispose();
+  });
+
+  it("a deleted page keeps its votes while Git cannot give its last text, and a failed read is tried again at the next start", async () => {
+    const path = "Notes/old.md", stored = { schema: 1, paths: { [path]: [ID_A] }, checked: [path] };
+    const failing = createWorld({ stored, decisions: [ID_A], deleted: [path], gitTexts: { [path]: "No block" } });
+    const first = new failing.homes.DecisionHomes(failing.plugin);
+    first.lastText = async () => { throw new Error("fatal: bad object"); };
+    await first.scan();
+    assert.equal(await first.fromGit(), false);
+    assert.equal(first.bound(ID_A)?.path, path);
+    first.dispose();
+    const second = new failing.homes.DecisionHomes(failing.plugin);
+    await second.scan();
+    assert.equal(await second.fromGit(), true);
+    assert.equal(second.bound(ID_A), null);
+    second.dispose();
+    for (const world of [createWorld({ stored, decisions: [ID_A], deleted: [path] }), createWorld({ stored, decisions: [ID_A], deleted: [path], gitAvailable: false })]) {
+      const homes = new world.homes.DecisionHomes(world.plugin);
+      await homes.scan();
+      assert.equal(await homes.fromGit(), false);
+      assert.equal(homes.bound(ID_A)?.path, path, "a clone without that history, or without Git");
+      homes.dispose();
+    }
+    const homes = new failing.homes.DecisionHomes(failing.plugin), last = blob => homes.lastText({ blobs: async specs => new Map(specs.map(spec => [spec, blob])) }, { commit: "f".repeat(40), path });
+    assert.deepEqual([await last({ tooLarge: true }), await last({ text: "" })], [null, ""], "too large to read is no answer, an emptied page is one");
+    homes.dispose();
+  });
+
+  it("whoever asked is told which votes to ask about again, and a start that changes nothing tells nobody", async () => {
+    const page = "Notes/live.md", copy = "Notes/copy.md", gone = "Notes/gone.md", note = { text: fence(ID_A), sections: [{ type: "code" }] };
+    const world = createWorld({ stored: { schema: 1, visibleOnly: true, paths: { [copy]: [ID_A], [gone]: [ID_A] } }, decisions: [ID_A], deleted: [gone], gitTexts: { [gone]: fence(ID_A) } });
+    const told = [], follow = () => new world.homes.DecisionHomes(world.plugin, ids => told.push(ids)), since = () => told.splice(0);
+    const homes = follow();
+    assert.equal(homes.bound(ID_A), undefined, "a page that is not there may still come");
+    await homes.scan();
+    assert.deepEqual([since(), homes.bound(ID_A)?.path], [[[ID_A]], gone], "the first complete reading decides");
+    const file = world.addFile(page, note);
+    await homes.index(file);
+    assert.deepEqual([since(), homes.bound(ID_A)], [[[ID_A]], null], "the vote came into a page");
+    await homes.index(file);
+    await homes.fromGit();
+    assert.deepEqual(since(), [], "nothing changed");
+    world.files.delete(page);
+    homes.remove(file);
+    assert.deepEqual([since(), homes.bound(ID_A)?.path], [[[ID_A]], gone], "its page went away");
+    await homes.index(world.addFile(page, note));
+    assert.deepEqual([since(), homes.bound(ID_A)], [[[ID_A]], null], "the same page came back");
+    const entry = world.files.get(page), sections = entry.sections;
+    world.files.delete(page);
+    entry.file.path = "Notes/renamed.md";
+    world.files.set(entry.file.path, { ...entry, sections: null });
+    homes.rename(entry.file, page);
+    assert.deepEqual(since(), [[ID_A]], "its page has another name, before Obsidian has read it again");
+    world.files.get(entry.file.path).sections = sections;
+    homes.dispose();
+    const restarted = follow();
+    await restarted.scan();
+    await restarted.fromGit();
+    assert.deepEqual(since(), []);
+    restarted.dispose();
   });
 
   it("a missing Git is probed once per session", async () => {

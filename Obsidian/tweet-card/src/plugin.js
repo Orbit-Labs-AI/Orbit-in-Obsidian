@@ -23,6 +23,7 @@ const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:load
 
 const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
 const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
+const nameOf = (id) => id.slice(id.lastIndexOf(':') + 1);
 const identityActor = (app) => tryGet(() => pluginApi(app, 'orbit-identity')?.getActor?.()) || '';
 
 class TweetCardPlugin extends Plugin {
@@ -308,7 +309,7 @@ class TweetCardPlugin extends Plugin {
       if (!current()) return;
       card.shown = res;
       if (!res) provider.renderLoading(host, ref);
-      else if (res.state === 'ok') provider.render(host, res.data, this.settings, ref);
+      else if (res.state === 'ok') provider.render(host, res.data, { ...this.settings, offline: this.offline }, ref);
       else provider.renderStatus(host, res.state, ref, RETRYABLE.has(res.state) ? () => this.retry(host) : null);
       addControls(this, host);
       card.onChange?.();
@@ -442,15 +443,24 @@ class TweetCardPlugin extends Plugin {
       this.store.invalidateRequests('github');
       return this.refreshViews('content', 'github');
     }
+    if (reason === 'status' && detail.keys?.length) return this.askAgain(new Set(detail.keys));
     if (reason && !PROJECTS_REASONS.has(reason)) return;
     const keys = reason && Array.isArray(detail.keys) && detail.keys.length
       ? new Set(detail.keys.map((k) => String(k).toLowerCase()))
       : null;
     for (const h of this.mountedHosts()) {
       const { ref, shown } = h.orbitCard;
-      if (ref.provider.id !== 'github' || (keys && !keys.has(ref.key.slice(ref.key.indexOf(':') + 1)))) continue;
+      if (ref.provider.id !== 'github' || (keys && !keys.has(nameOf(ref.key)))) continue;
       const ans = ref.provider.local?.(ref, this.app);
       if (ans && !sameAnswer(ans, shown)) this.remount(h);
+    }
+  }
+
+  askAgain(names) {
+    for (const id of this.store.failures.keys()) if (id.startsWith('github:') && names.has(nameOf(id))) this.store.failures.delete(id);
+    for (const h of this.mountedHosts()) {
+      const { ref } = h.orbitCard;
+      if (ref.provider.id === 'github' && names.has(nameOf(ref.key))) this.remount(h);
     }
   }
 
@@ -470,10 +480,14 @@ class TweetCardPlugin extends Plugin {
 
   refreshCardsOf(text) {
     const ids = this.cardIdsOf(text);
-    this.store.forget([...ids]);
+    const unmounted = new Set(ids);
     for (const h of this.mountedHosts()) {
-      if (ids.has(h.orbitCard.ref.id)) this.remount(h, { force: true, keep: h.orbitCard.shown });
+      const { ref, shown } = h.orbitCard;
+      if (!ids.has(ref.id)) continue;
+      unmounted.delete(ref.id);
+      this.remount(h, { force: true, keep: shown });
     }
+    this.store.forget(unmounted);
     return ids.size;
   }
 

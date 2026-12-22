@@ -22,11 +22,13 @@ const overlayDocs = () => {
   return (globalThis[OVERLAY_DOCUMENTS_KEY] = { documents: new Set() }).documents;
 };
 
+const closedDocument = doc => !doc || doc.defaultView === null || Boolean(doc.defaultView?.closed);
+
 function liveDocuments() {
   const docs = [], set = overlayDocs();
   for (const ref of [...set]) {
     const doc = typeof ref?.deref === "function" ? ref.deref() : ref;
-    if (!doc || doc.defaultView === null || doc.defaultView?.closed) set.delete(ref);
+    if (closedDocument(doc)) set.delete(ref);
     else docs.push(doc);
   }
   return docs;
@@ -42,6 +44,10 @@ const contains = (node, target) => Boolean(node && target && (node === target ||
 const isVisible = node => !node.hidden && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
 const focusNode = node => node?.focus?.({ preventScroll: true });
 const focusablesIn = el => [...el.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && isVisible(n));
+
+function hasLastingToast(owner = bundleOwner) {
+  return liveDocuments().some(doc => doc[TOASTS_KEY]?.toasts?.some(entry => ownedBy(entry, owner) && entry.el.getAttribute("data-lasting") === "true"));
+}
 
 function closeOverlays(owner = bundleOwner) {
   let closed = 0;
@@ -341,5 +347,5 @@ function floating(anchor, build, options = {}) {
 
 module.exports = {
   OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
-  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
+  floating, closeOverlays, hasLastingToast, overlayPosition, documentOf, closedDocument, contains, trackDocument,
 };

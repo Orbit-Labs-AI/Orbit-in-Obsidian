@@ -1,54 +1,15 @@
 "use strict";
 
-const {
-  STATUSES, ARRAY_FIELDS, LABEL, META, stableJson, parsePersonalTasks, maskCodeFences, contentRange, commentMarks,
-  metaLine, metadataLine, emptyRegion, insertBlocks, sameTaskBlock, retitled,
-} = require("./task-note-format");
+const { STATUSES, ARRAY_FIELDS, sameTaskBlock, retitled } = require("./task-note-format");
+const { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, partsOf, commentLines, joined, writeBlock, withTask } = require("./task-block");
 
-const REGION = "<!-- orbit-tasks:", MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/, DATA_START = "<!-- orbit-task:{", CONTENT_BEGIN = "<!-- orbit-content:begin -->";
-const BLOCK_MAX_BYTES = 65536, LIST_MAX = 100, LINKS_MAX = 20;
+const LIST_MAX = 100, LINKS_MAX = 20;
 const FIRST_FIELDS = new Set(["createdAt", "createdBy", "owner"]);
-const LINE_FIELDS = ["parentId", "assignees", "priority", "due", "links", "sourceId", "sourceBlock", "sourceHeading", "note"];
-const PARENT_PART = new RegExp(`^${LABEL.parent}：(?:\\[(?:\\\\.|[^\\]\\\\])*\\]\\((?:<[^>\\n]*>|[^)\\s]*)\\)|.*?)(?= · | ${META})`);
-const CLASH = Symbol("clash");
 
-const same = (a, b) => a === b || (typeof a === "object" && typeof b === "object" && stableJson(a) === stableJson(b));
-const pick = (base, ours, theirs) => (same(ours, theirs) || same(theirs, base) ? ours : same(ours, base) ? theirs : CLASH);
 const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
 const time = text => Date.parse(text || "") || 0;
 const ticked = task => /x/i.test(task.checkbox);
-const parentOf = data => data.parentId || "";
-const lineFields = data => stableJson(LINE_FIELDS.map(field => data[field] || ""));
-
-function readNote(text) {
-  if (!text.includes(REGION)) return null;
-  try { return parsePersonalTasks(text); } catch { return null; }
-}
 const readableTaskNote = text => Boolean(readNote(text));
-
-function partsOf(task) {
-  const block = task.text, masked = maskCodeFences(block), close = task.closeStart - task.start, start = task.primaryStart - task.start;
-  const content = contentRange(block, masked), comments = commentMarks(block, task.data.id, masked);
-  if (!content) return null;
-  const end = block.indexOf("\n", task.primaryEnd - task.start) + 1;
-  const regions = Math.min(masked.lastIndexOf(CONTENT_BEGIN, content.start), comments?.start ?? close);
-  const metas = [...masked.slice(end, Math.max(end, regions)).matchAll(/^[^\n]*<!-- orbit-meta -->$/gm)];
-  if (metas.length > 1) return null;
-  const meta = metas.length ? [end + metas[0].index, end + metas[0].index + metas[0][0].length + 1] : [regions, regions];
-  const spans = [[start, end], meta, [content.start, content.end], comments ? [comments.start, comments.end] : [close, close]];
-  const words = [];
-  let at = task.metadataEnd - task.start;
-  for (const [from, to] of [...spans, [close, close]]) {
-    if (from < at) return null;
-    words.push(block.slice(at, from));
-    at = to;
-  }
-  const [line, metaText, contentText, commentText] = spans.map(([from, to]) => block.slice(from, to));
-  return {
-    words, line, meta: metaText, content: contentText, comments: commentText, typed: Boolean(comments?.typed),
-    shown: task.shown, end: block.slice(close),
-  };
-}
 
 function stateOf(base, ours, theirs) {
   const differs = (a, b) => !b || a.data.status !== b.data.status || ticked(a) !== ticked(b), moved = task => differs(task, base);
@@ -94,86 +55,38 @@ function dataOf(base, ours, theirs, state, pinned) {
   return { data, disputed };
 }
 
-function dataLine(data, disputed) {
-  const member = (key, value) => (value === undefined ? "" : stableJson({ [key]: value }).slice(1, -1));
-  const conflicts = [];
-  let text = DATA_START;
-  for (const key of Object.keys(data).sort()) {
-    if (text !== DATA_START) text += ",";
-    const ours = member(key, data[key]), other = disputed.get(key);
-    if (other) {
-      conflicts.push({
-        kind: "frontmatter", pointer: [{ id: data.id, title: data.title }, key], from: text.length, to: text.length + ours.length,
-        base: member(key, other.base), ours, theirs: member(key, other.theirs),
-      });
-    }
-    text += ours;
-  }
-  text += "} -->";
-  if (text !== metadataLine(data)) throw new Error("The merged task data cannot be written.");
-  return { text: `${text}\n`, conflicts };
-}
-
-function readableLine(data, sides, path) {
-  const alike = sides.filter(side => lineFields(side.task.data) === lineFields(data));
-  if (alike.length === 2) {
-    const [x, y, z] = [alike[0].base, ...alike].map(side => side?.parts.meta), text = pick(x, y, z);
-    return text === CLASH ? y : text;
-  }
-  if (alike.length) return alike[0].parts.meta;
-  const source = parentOf(data) && sides.find(side => parentOf(side.task.data) === parentOf(data));
-  const parent = source ? PARENT_PART.exec(source.parts.meta)?.[0] || "" : "", rest = metaLine({ ...data, parentId: "" }, { path });
-  return rest ? `${parent && `${parent} · `}${rest}\n` : parent && `${parent} ${META}\n`;
-}
-
-function blockOf(text) {
-  const head = /^<!-- orbit-task:(\{[^\r\n]*\}) -->\n/.exec(text);
-  try {
-    const [task] = head ? parsePersonalTasks(insertBlocks(emptyRegion(), [{ data: JSON.parse(head[1]), text }])).tasks : [];
-    return task?.text === text ? task : null;
-  } catch { return null; }
-}
-
-function writeBlock({ data, disputed = new Map(), state, shown, sides, path, parts }) {
-  const out = { text: "", conflicts: [] };
-  const add = ({ text, conflicts = [] }) => {
-    for (const entry of conflicts) out.conflicts.push({ ...entry, from: entry.from + out.text.length, to: entry.to + out.text.length });
-    out.text += text;
-  };
-  const primary = `- [${state.checkbox}] ${shown} ^orbit-${data.id}`, line = sides.map(side => side.parts.line).find(text => text.trimEnd() === primary) ?? `${primary}\n`;
-  const meta = readableLine(data, sides, path), [head, afterLine, beforeContent, afterContent, tail] = parts.words;
-  const apart = meta && !sides.some(side => side.parts.meta) && !/(?:^|\n)[ \t]*\n$/.test(afterLine.text) ? "\n" : "";
-  for (const part of [dataLine(data, disputed), head, { text: line }, afterLine, { text: apart + meta }, beforeContent, parts.content, afterContent, { text: parts.comments }, tail, { text: parts.end }]) add(part);
-  if (!blockOf(out.text) || Buffer.byteLength(out.text, "utf8") > BLOCK_MAX_BYTES) throw new Error("The merged task block cannot be read.");
-  return { data, text: out.text, section: state.section, conflicts: out.conflicts };
-}
-
 const wholeBlock = (base, ours, theirs) => ({
   data: ours.data, text: ours.text, section: ours.section,
-  conflicts: [{ kind: "frontmatter", from: 0, to: ours.text.length, base: base?.text || "", ours: ours.text, theirs: theirs.text }],
+  conflicts: [{
+    kind: "frontmatter", pointer: [{ id: ours.data.id, title: ours.data.title }], from: 0, to: ours.text.length, base: base?.text || "", ours: ours.text, theirs: theirs.text,
+  }],
 });
+const keepWhole = (base, ours, theirs) => ({ text: ours, conflicts: [{ from: 0, to: ours.length, base, ours, theirs }] });
+const leavesOpen = (task, versions) => Boolean(task.unfinishedFence) && !versions.some(version => version?.unfinishedFence && version.description === task.description);
 
-function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set() }) {
-  const [x, y, z] = [base, ours, theirs].map(task => task && partsOf(task)), whole = () => wholeBlock(base, ours, theirs);
-  if (!y || !z || (base && !x)) return whole();
+function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set(), away = null }) {
+  const [x, y, z] = [base, ours, theirs].map(task => task && partsOf(task));
+  if (!y || !z || (base && !x)) return wholeBlock(base, ours, theirs);
   const state = stateOf(base, ours, theirs), { data, disputed } = dataOf(base, ours, theirs, state, pinned);
-  const typed = [[y, ours], [z, theirs]].filter(([parts, task]) => parts.shown !== task.data.title), shown = pick(x?.shown, y.shown, z.shown);
-  const comments = pick(x?.comments || "", y.comments, z.comments);
-  if ((shown === CLASH && typed.length > 1) || (comments === CLASH && y.typed && z.typed)) return whole();
-  const words = (before, mine, other) => {
-    const text = pick(before || "", mine, other);
-    if (text !== CLASH) return { text };
-    const merged = mergeText(before || "", mine, other);
-    return { text: merged.text, conflicts: merged.conflicts.map(entry => ({ kind: "text", ...entry })) };
+  const words = (text, before, mine, other, kind = "text") => {
+    const agreed = pick(before || "", mine, other);
+    if (agreed !== CLASH) return { text: agreed };
+    const merged = mergeText(before || "", mine, other), pointer = [{ id: data.id, title: data.title }, { text }];
+    return { text: merged.text, conflicts: merged.conflicts.map(entry => ({ kind, pointer, ...entry })) };
   };
-  const sides = [{ task: ours, parts: y, base: x && { parts: x } }, { task: theirs, parts: z }];
-  return writeBlock({
-    data, disputed, state, sides, path, shown: shown !== CLASH ? shown : typed.length ? retitled(typed[0][0].shown, typed[0][1].data.title, data.title) : data.title,
+  const shown = (task, parts) => (task ? retitled(parts.shown, task.data.title, data.title) : "");
+  const comments = pick(x?.comments || "", y.comments, z.comments), typed = [x, y, z].map(parts => commentLines(parts?.comments || ""));
+  const remarks = () => (y.typed && z.typed ? joined([{ text: typed[1][0] }, words("comments", ...typed.map(part => part[1])), { text: typed[1][2] }]) : { text: (z.typed ? z : y).comments });
+  const task = writeBlock({
+    data, disputed, state, path, sides: [{ task: ours, parts: y, base: x && { parts: x } }, { task: theirs, parts: z }].filter(side => side.task !== away),
+    shown: words("line", shown(base, x), shown(ours, y), shown(theirs, z), "frontmatter"),
     parts: {
-      words: y.words.map((text, index) => words(x?.words[index], text, z.words[index])), content: words(x?.content, y.content, z.content),
-      comments: comments === CLASH ? (z.typed ? z : y).comments : comments, end: y.end,
+      words: y.words.map((text, index) => words("beside", x?.words[index], text, z.words[index])), content: words("description", x?.content, y.content, z.content),
+      comments: comments === CLASH ? remarks() : { text: comments }, end: y.end,
     },
   });
+  if (leavesOpen(task, [ours, theirs])) throw new Error("The merged description would leave its code open.");
+  return task;
 }
 
 function mergeTask(base, ours, theirs, options) {
@@ -181,12 +94,13 @@ function mergeTask(base, ours, theirs, options) {
     const only = ours || theirs;
     return base && sameTaskBlock(only, base) ? null : { ...only, conflicts: [] };
   }
-  const pinned = options.pinned?.size;
+  const pinned = options.pinned?.size || options.away;
   if (!pinned && (ours.text === theirs.text || (base && theirs.text === base.text))) {
     return { ...ours, section: base && ours.section === base.section ? theirs.section : ours.section, conflicts: [] };
   }
   if (!pinned && base && ours.text === base.text) return { ...theirs, section: theirs.section === base.section ? ours.section : theirs.section, conflicts: [] };
-  try { return mergeBlocks(base, ours, theirs, options); } catch { return wholeBlock(base, ours, theirs); }
+  for (const mergeText of [options.mergeText, keepWhole]) try { return mergeBlocks(base, ours, theirs, { ...options, mergeText }); } catch {}
+  return wholeBlock(base, ours, theirs);
 }
 
 function loopIn(results) {
@@ -203,6 +117,12 @@ function loopIn(results) {
 }
 
 const byId = note => new Map((note?.tasks || []).map(task => [task.data.id, task]));
+
+function writable(versions, after) {
+  const next = readNote(after), known = versions.map(byId);
+  return Boolean(next) && next.tasks.every(task => !leavesOpen(task, known.map(tasks => tasks.get(task.data.id))));
+}
+const writableTaskNote = (before, after) => writable([readNote(before)], after);
 
 function mergeTasks(base, ours, theirs, options) {
   const [x, y, z] = [base, ours, theirs].map(byId), results = new Map();
@@ -294,51 +214,24 @@ function joinNotes(baseRaw, oursRaw, theirsRaw, [ours, theirs], { path = "", mer
   return check?.tasks.length === results.size && check.tasks.every(sound) ? out : null;
 }
 
+function mergeIntoNote(raw, { base = null, other, keeps }, options) {
+  const { id } = other.data, here = taskIn(raw, id);
+  if (!here) return null;
+  const result = mergeTask(base, ...(keeps === "here" ? [here, other] : [other, here]), { ...options, away: other });
+  let text = "";
+  try { text = withTask(raw, here, result); } catch {}
+  const placed = taskIn(text, id);
+  return placed ? { text, conflicts: result.conflicts.map(entry => ({ ...entry, from: entry.from + placed.start, to: entry.to + placed.start })) } : null;
+}
+
+const aroundTasks = raw => { const note = readNote(raw); return note && frameOf(raw, note).text; };
+
 function mergeTaskNotes(base, ours, theirs, options) {
   const notes = [ours, theirs].map(readNote);
   if (!notes.every(Boolean)) return null;
-  const joined = joinNotes(base, ours, theirs, notes, options) ?? options.mergeNote(base, ours, theirs);
-  const { text, conflicts } = readableTaskNote(joined.text) ? joined : { text: ours, conflicts: [{ kind: "frontmatter", from: 0, to: ours.length, base: base ?? "", ours, theirs }] };
+  const merged = joinNotes(base, ours, theirs, notes, options) ?? options.mergeNote(base, ours, theirs);
+  const { text, conflicts } = writable(notes, merged.text) ? merged : { text: ours, conflicts: [{ kind: "frontmatter", from: 0, to: ours.length, base: base ?? "", ours, theirs }] };
   return { text, conflicts: conflicts.map(entry => ([entry.base, entry.ours, entry.theirs].some(part => MANAGED.test(part)) ? { ...entry, kind: "frontmatter" } : entry)) };
 }
 
-function taskFieldOf({ kind, pointer, ours, quote, theirs }) {
-  const [task, key] = kind === "frontmatter" && pointer ? pointer : [];
-  if (typeof task?.id !== "string" || typeof key !== "string") return null;
-  const valueIn = member => (member ? JSON.parse(`{${member}}`)[key] : undefined);
-  try { return { id: task.id, title: String(task.title ?? ""), key, ours: valueIn(ours || quote), theirs: valueIn(theirs) }; } catch { return null; }
-}
-
-const taskIn = (raw, id) => readNote(raw)?.tasks.find(item => item.data.id === id);
-
-function withTask(raw, task, block, section) {
-  if (section === task.section) return raw.slice(0, task.start) + block.text + raw.slice(task.end);
-  return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [block]);
-}
-
-function chooseField(raw, { id, key, ours: from, theirs: to }, { path = "", stamp = {} } = {}) {
-  const task = taskIn(raw, id), parts = task && partsOf(task);
-  if (!parts || ![from, to].some(value => same(task.data[key], value))) return null;
-  const data = { ...task.data, [key]: to, ...stamp }, moved = key === "status";
-  const state = moved ? { checkbox: to === "done" ? "x" : " ", section: to } : { checkbox: task.checkbox, section: task.section };
-  const written = { ...parts, words: parts.words.map(text => ({ text })), content: { text: parts.content } };
-  const { text } = writeBlock({ data, state, shown: key === "title" ? retitled(parts.shown, task.data.title, to) : parts.shown, sides: [{ task, parts }], path, parts: written });
-  return withTask(raw, task, { data, text }, moved ? to : task.section);
-}
-
-const unstamped = task => ({ ...task, data: { ...task.data, updatedAt: "", updatedBy: "" } });
-
-function chooseBlock(raw, ours, theirs, { stamp = {} } = {}) {
-  const task = taskIn(raw, ours.data.id), data = { ...theirs.data, ...stamp };
-  if (!task || ![ours, theirs].some(version => sameTaskBlock(unstamped(task), unstamped(version)))) return null;
-  return withTask(raw, task, { data, text: `${metadataLine(data)}\n${theirs.text.slice(theirs.metadataEnd - theirs.start)}` }, data.status);
-}
-
-function recordedTask(record) {
-  const field = taskFieldOf(record);
-  if (field) return { id: field.id, key: field.key, choose: (raw, options) => chooseField(raw, field, options) };
-  const [ours, theirs] = record.kind === "frontmatter" ? [record.ours || record.quote, record.theirs].map(text => blockOf(text || "")) : [];
-  return ours && ours.data.id === theirs?.data.id ? { id: ours.data.id, choose: (raw, options) => chooseBlock(raw, ours, theirs, options) } : null;
-}
-
-module.exports = { mergeTaskNotes, taskFieldOf, recordedTask, readableTaskNote };
+module.exports = { mergeTaskNotes, mergeIntoNote, aroundTasks, readableTaskNote, writableTaskNote };

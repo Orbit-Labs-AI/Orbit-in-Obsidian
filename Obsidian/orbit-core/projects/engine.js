@@ -1,15 +1,15 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
+const { cacheAge } = require("../runtime/cache-age");
 const { optimisticLayer, optimistic } = require("../ui/optimistic");
-const { viewSnapshot } = require("../storage/view-snapshot");
 const entities = require("./entities");
 const { conditional, incomplete, readPages } = require("./pages");
+const { createRateTracker } = require("./rate");
+const { PAGE_SIZE, REPO_STATE_REUSE_MS, SHA_RE, createRepoStates, dedupe, readChecks } = require("./repo-states");
+const { DEVICE_ID_KEY, MAX_PATCH_BYTES, createProjectsStore, deviceIdOf } = require("./store");
 
 const { REPO_RE, repoKey, itemKey, revisionKey, mergeEntity, sameValue } = entities;
-const SNAPSHOT_VERSION = 1;
-const DEVICE_ID_KEY = "orbit-projects-device";
-const MAX_PATCH_BYTES = 200 * 1024;
 const LIST_KINDS = Object.freeze(["pulls", "issues"]);
 const LIST_STATES = Object.freeze(["open", "closed", "all"]);
 const DATA_REASONS = Object.freeze(["lists", "items", "detail", "cards", "inbox", "status"]);
@@ -17,458 +17,29 @@ const MAX_LIST_PAGES = 5;
 const MAX_ISSUE_SCAN_PAGES = 25;
 const MAX_LIST_ITEMS = 500;
 const PAGE_CONCURRENCY = 3;
-const PAGE_SIZE = 100;
 const INBOX_GROUP = 6;
 const INBOX_LIMIT = 200;
 const SEARCH_PAGE_SIZE = 50;
 const CARD_REUSE_MS = 3600000;
 const CARD_GONE_MS = 600000;
 const MAX_SESSION_CARDS = 400;
-const REPO_STATE_REUSE_MS = 120000;
 const LAST_LOGIN_STORAGE_KEY = "orbit-projects-last-login";
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,255}$/;
-const SHA_RE = /^[0-9a-f]{40}$/;
 const REVIEW_EVENTS = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" };
-const RESERVES = { core: 300, graphql: 300, search: 5 };
 const HTML_TYPE = "application/vnd.github.html+json";
 const FULL_TYPE = "application/vnd.github.full+json";
 
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
-const unanswered = (e, background) => background && ["offline", "rate", "not-connected"].includes(errCode(e));
-const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".");
-const posInt = k => {
-  const n = Number(k);
-  return Number.isInteger(n) && n > 0 ? n : null;
-};
+const unanswered = e => ["offline", "rate", "not-connected"].includes(errCode(e));
+const quietMiss = (e, background) => background && unanswered(e);
+
 const remember = (m, k, v, max) => {
   m.delete(k);
   m.set(k, v);
   while (m.size > max) m.delete(m.keys().next().value);
 };
-const dedupe = (m, k, fn) => {
-  if (m.has(k)) return m.get(k);
-  const p = Promise.resolve().then(() => fn(() => m.get(k) === p)).finally(() => {
-    if (m.get(k) === p) m.delete(k);
-  });
-  m.set(k, p);
-  return p;
-};
-const trimMap = (map, limit, score) => {
-  if (map.size <= limit) return;
-  const top = [...map.entries()].sort((a, b) => score(b[1]) - score(a[1])).slice(0, limit);
-  map.clear();
-  for (const [k, v] of top) map.set(k, v);
-};
-const hydrate = (map, obj, keyOf, ok) => {
-  for (const [raw, v] of Object.entries(obj || {})) {
-    const k = keyOf(raw);
-    if (k !== null && !map.has(k) && ok(v)) map.set(k, v);
-  }
-};
-
-function deviceIdOf(app) {
-  const stored = app?.loadLocalStorage?.(DEVICE_ID_KEY);
-  if (typeof stored === "string" && /^[a-z0-9-]{6,40}$/i.test(stored)) return stored;
-  let fresh = "";
-  try {
-    fresh = require("node:crypto").randomBytes(6).toString("hex");
-  } catch {
-    fresh = Math.random().toString(16).slice(2, 14).padEnd(12, "0");
-  }
-  try { app?.saveLocalStorage?.(DEVICE_ID_KEY, fresh); } catch {}
-  return fresh;
-}
-
-function trimDetail(d) {
-  if (!Array.isArray(d?.files)) return d;
-  let kept = 0;
-  return {
-    ...d,
-    files: d.files.map(f => {
-      if (typeof f?.patch !== "string" || (kept += f.patch.length) <= MAX_PATCH_BYTES) return f;
-      const { patch: _, ...rest } = f;
-      return { ...rest, patchDropped: true };
-    }),
-  };
-}
-
-function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000, storageReady = null, onError = null } = {}) {
-  const device = deviceIdOf(app);
-  const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/snapshots`;
-  const pathOf = n => `${dir}/${n}.${device}.json`;
-  const parts = new Map();
-  let account = "";
-  let dirReady = false;
-  let timer = null;
-  let flushing = Promise.resolve();
-  let disposed = false;
-  const fs = () => app?.vault?.adapter || null;
-
-  async function readJson(fp) {
-    if (storageReady) await storageReady;
-    const a = fs();
-    if (typeof a?.read !== "function") return null;
-    try {
-      if (typeof a.exists === "function" && !(await a.exists(fp))) return null;
-      const raw = await a.read(fp);
-      return typeof raw === "string" && raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  async function writeJson(fp, payload) {
-    if (storageReady) await storageReady;
-    const a = fs();
-    if (!dirReady && typeof a.mkdir === "function") {
-      if (typeof a.exists !== "function" || !(await a.exists(dir))) await a.mkdir(dir);
-      dirReady = true;
-    }
-    await a.write(fp, JSON.stringify(payload));
-  }
-
-  const mark = p => {
-    if (!p || p.retired || disposed) return;
-    p.needsSave = true;
-    if (!timer) {
-      timer = setTimeout(() => {
-        timer = null;
-        void flush();
-      }, saveDelayMs);
-    }
-  };
-  const reset = () => {
-    for (const p of parts.values()) p.retired = true;
-    parts.clear();
-  };
-  const part = (id, create, init) => {
-    if (!account) return null;
-    let p = parts.get(id);
-    if (!p && create) {
-      p = { id, account, loaded: false, loading: null, needsSave: false, retired: false, ...init() };
-      parts.set(id, p);
-    }
-    return p || null;
-  };
-  const rp = (repo, create = true) => part(`r:${repoKey(repo)}`, create, () => ({
-    kind: "repo",
-    repo: String(repo),
-    file: pathOf(`repo-${slug(repo)}`),
-    entities: new Map(),
-    checkedAt: new WeakMap(),
-    queries: new Map(),
-    details: new Map(),
-    validators: new Map(),
-  }));
-  const cp = (create = true) => part("cards", create, () => ({
-    kind: "cards",
-    file: pathOf("cards"),
-    cards: new Map(),
-  }));
-  const ip = (create = true) => part("inbox", create, () => ({
-    kind: "inbox",
-    file: pathOf("inbox"),
-    value: null,
-  }));
-  async function readPart(p) {
-    const data = await readJson(p.file);
-    if (data || p.kind !== "repo") return data;
-    const legacy = slug(p.repo).replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
-    const file = pathOf(`repo-${legacy}`);
-    return file !== p.file ? readJson(file) : null;
-  }
-  const loadOnce = (p, apply) => {
-    if (!p) return Promise.resolve(null);
-    if (p.loaded) return Promise.resolve(p);
-    return (p.loading ||= readPart(p).then(d => {
-      if (!p.retired && d?.v === SNAPSHOT_VERSION && d.account === p.account) apply(p, d);
-      p.loaded = true;
-      p.loading = null;
-      return p;
-    }));
-  };
-
-  let reported = false;
-  async function writeDirty() {
-    const jobs = [];
-    for (const p of parts.values()) {
-      if (!p.needsSave || p.retired) continue;
-      p.needsSave = false;
-      const head = { v: SNAPSHOT_VERSION, account: p.account, savedAt: now() };
-      if (p.kind === "repo") {
-        trimMap(p.entities, 2000, e => Date.parse(e?.updatedAt || "") || e?.number || 0);
-        trimMap(p.details, 20, d => +d?.touchedAt || 0);
-        for (const [url, v] of p.validators) if (v.number && !p.details.has(v.number)) p.validators.delete(url);
-        trimMap(p.validators, 300, v => +v?.at || 0);
-        const details = Object.fromEntries([...p.details].map(([k, d]) => [k, trimDetail(d)]));
-        jobs.push([p, {
-          ...head,
-          repo: p.repo,
-          entities: Object.fromEntries(p.entities),
-          queries: Object.fromEntries(p.queries),
-          details,
-          validators: Object.fromEntries(p.validators),
-        }]);
-      } else if (p.kind === "cards") {
-        trimMap(p.cards, 600, e => +e?.at || 0);
-        jobs.push([p, { ...head, cards: Object.fromEntries(p.cards) }]);
-      } else if (p.value) {
-        jobs.push([p, { ...head, ...p.value }]);
-      }
-    }
-    let failed = false;
-    for (const [p, data] of jobs) {
-      if (p.retired) continue;
-      try {
-        await writeJson(p.file, data);
-      } catch (error) {
-        dirReady = false;
-        if (!p.retired) p.needsSave = true;
-        if (!reported && !failed) {
-          const code = ["EIO", "ENOSPC", "EACCES", "EPERM", "EROFS", "ENOENT"].includes(error?.code) ? error.code : "storage";
-          try { onError?.(code); } catch {}
-        }
-        failed = true;
-      }
-    }
-    if (jobs.length) reported = failed;
-  }
-
-  function flush() {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    return flushing = flushing.then(writeDirty);
-  }
-
-  return {
-    get account() { return account; },
-    rp,
-    cp,
-    ip,
-    mark,
-    setAccount(next) {
-      const clean = typeof next === "string" && next.length > 0 && next.length <= 200 ? next : "";
-      if (clean === account) return false;
-      account = clean;
-      reset();
-      return true;
-    },
-    ready: repo => loadOnce(rp(repo), (p, d) => {
-      if (repoKey(d.repo) !== repoKey(p.repo)) return;
-      hydrate(p.entities, d.entities, posInt, Boolean);
-      hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
-      hydrate(p.details, d.details, posInt, Boolean);
-      for (const [n, row] of p.entities) {
-        const reviews = p.details.get(n)?.reviews;
-        if (row.checks || reviews) p.entities.set(n, mergeEntity(null, row, reviews));
-      }
-      hydrate(p.validators, d.validators, k => k, v => typeof v?.etag === "string");
-    }),
-    cardsReady: () => loadOnce(cp(), (p, d) => hydrate(p.cards, d.cards, k => k, Boolean)),
-    inboxReady: () => loadOnce(ip(), (p, d) => {
-      if (!p.value && Array.isArray(d.rows)) {
-        p.value = { rows: d.rows, fetchedAt: +d.fetchedAt || 0, validators: d.validators || {} };
-      }
-    }),
-    putEntities(repo, list) {
-      const p = rp(repo);
-      const changed = [];
-      if (!p) return changed;
-      for (const inc of list) {
-        if (!Number.isInteger(inc?.number)) continue;
-        const prev = p.entities.get(inc.number);
-        const merged = mergeEntity(prev, inc, p.details.get(inc.number)?.reviews);
-        const unchanged = prev && sameValue(prev, merged);
-        p.checkedAt.set(unchanged ? prev : merged, now());
-        if (unchanged) continue;
-        p.entities.set(inc.number, merged);
-        changed.push(itemKey(p.repo, inc.number));
-      }
-      if (changed.length) mark(p);
-      return changed;
-    },
-    patchEntity(repo, n, fn) {
-      const p = rp(repo);
-      const prev = p?.entities.get(n);
-      const next = prev ? fn(prev) : null;
-      if (!next || sameValue(prev, next)) return prev || null;
-      p.checkedAt.set(next, p.checkedAt.get(prev) || 0);
-      p.entities.set(n, next);
-      mark(p);
-      return next;
-    },
-    putQuery(repo, kind, state, val) {
-      const p = rp(repo);
-      if (!p) return;
-      const k = `${kind}:${state}`;
-      const prev = p.queries.get(k);
-      const same = Boolean(prev && prev.complete === val.complete && sameValue(prev.pages, val.pages));
-      p.queries.set(k, val);
-      if (!same) mark(p);
-    },
-    putDetail(repo, n, patch) {
-      const p = rp(repo);
-      if (!p) return;
-      const prev = p.details.get(n) || {};
-      const next = { ...prev, ...patch, touchedAt: now() };
-      p.details.set(n, next);
-      if (!sameValue({ ...prev, touchedAt: 0 }, { ...next, touchedAt: 0 })) mark(p);
-    },
-    setValidator(repo, url, etag, meta) {
-      const p = rp(repo);
-      if (!p) return;
-      if (!etag) {
-        if (p.validators.delete(url)) mark(p);
-        return;
-      }
-      const prev = p.validators.get(url);
-      const next = { ...meta, etag, at: now() };
-      p.validators.set(url, next);
-      if (!prev || !sameValue({ ...prev, at: next.at }, next)) mark(p);
-    },
-    dropValidators(repo, match) {
-      const p = rp(repo, false);
-      if (!p) return;
-      let n = 0;
-      for (const u of [...p.validators.keys()]) {
-        if (!match || match(u, p.validators.get(u))) { p.validators.delete(u); n++; }
-      }
-      if (n) mark(p);
-    },
-    putCard(k, card, etag = "") {
-      const p = cp();
-      if (!p) return;
-      p.cards.set(k, { card, etag, at: now() });
-      mark(p);
-    },
-    putInbox(val) {
-      const p = ip();
-      if (!p) return;
-      const prev = p.value;
-      const same = Boolean(prev && sameValue(prev.rows, val.rows) && sameValue(prev.validators, val.validators));
-      p.value = val;
-      if (!same) mark(p);
-    },
-    flush,
-    async clear() {
-      reset();
-      await flushing;
-      const a = fs();
-      if (typeof a?.list !== "function" || typeof a?.remove !== "function") return;
-      try {
-        for (const f of (await a.list(dir))?.files || []) {
-          if (f.endsWith(`.${device}.json`)) await a.remove(f);
-        }
-      } catch {
-        if (typeof a.exists !== "function" || await a.exists(dir)) throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
-      }
-    },
-    async dispose() {
-      const p = flush();
-      disposed = true;
-      await p;
-    },
-  };
-}
-
-function createRateTracker({ now = () => Date.now(), retryDelay } = {}) {
-  const mk = n => ({ limit: n, remaining: n, resetAt: 0 });
-  const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
-  const sec = new Map();
-  let offlineSince = 0;
-  let failures = 0;
-  let askAgainAt = 0;
-  const bOf = n => res[n] || res.core;
-  const blockedUntil = (r = "core", g = "default") => {
-    const t0 = now();
-    const b = bOf(r);
-    const s = sec.get(g);
-    return Math.max(b.remaining <= 0 && b.resetAt > t0 ? b.resetAt : 0, s?.until > t0 ? s.until : 0);
-  };
-  return {
-    noteHeaders(h, fb = "core") {
-      if (!h || typeof h !== "object") return;
-      const b = bOf(String(h["x-ratelimit-resource"] || fb).toLowerCase());
-      const [l, r, rst] = [+h["x-ratelimit-limit"], +h["x-ratelimit-remaining"], +h["x-ratelimit-reset"]];
-      if (l > 0) b.limit = l;
-      if (Number.isFinite(r) && r >= 0) b.remaining = r;
-      if (rst > 0) b.resetAt = rst * 1000;
-    },
-    noteGraphQL(rl) {
-      if (!rl || typeof rl !== "object") return;
-      if (Number.isFinite(+rl.remaining)) res.graphql.remaining = +rl.remaining;
-      const p = Date.parse(String(rl.resetAt || ""));
-      if (p > 0) res.graphql.resetAt = p;
-    },
-    noteRateError(e, g = "default") {
-      const t0 = now();
-      if (e?.limit === "secondary") {
-        const ms = sec.get(g)?.ms ? Math.min(sec.get(g).ms * 2, 600000) : 60000;
-        sec.set(g, { ms, until: Math.max(+e.reset || 0, t0 + ms) });
-        return;
-      }
-      const b = bOf(String(e?.resource || "core").toLowerCase());
-      b.remaining = 0;
-      b.resetAt = +e?.reset > t0 ? +e.reset : b.resetAt > t0 ? b.resetAt : t0 + 60000;
-    },
-    noteSuccess(g = "default") { sec.delete(g); },
-    noteAnswer() {
-      const was = offlineSince > 0;
-      offlineSince = failures = askAgainAt = 0;
-      return was;
-    },
-    noteOffline(until = 0) {
-      const at = now();
-      offlineSince ||= at;
-      if (until > at) askAgainAt = until;
-      else if (askAgainAt <= at) askAgainAt = at + retryDelay(++failures);
-    },
-    blockedUntil,
-    refusal(r = "core", { background = false, group = "default" } = {}) {
-      const at = now();
-      if (background && askAgainAt > at) return "offline";
-      if (blockedUntil(r, group) > at) return "rate";
-      const b = bOf(r);
-      if (b.resetAt > 0 && b.resetAt <= at) b.remaining = b.limit;
-      return background && b.remaining <= (RESERVES[r] ?? 300) ? "rate" : "";
-    },
-    snapshot() {
-      const max = Math.max(
-        ...Object.keys(res).map(k => blockedUntil(k)),
-        ...[...sec.values()].map(s => (s.until > now() ? s.until : 0)),
-        0
-      );
-      return {
-        core: { ...res.core },
-        graphql: { ...res.graphql },
-        search: { ...res.search },
-        offline: offlineSince > 0,
-        offlineSince,
-        blockedUntil: max,
-      };
-    },
-  };
-}
-
-async function readChecks(gh, repo, sha, { previous, fresh } = {}) {
-  const base = `${gh.repoPath(repo)}/commits/${sha}`;
-  const read = async (path, field, slim) => {
-    const answer = await readPages(gh.conditional, gh.url(`${base}/${path}`, { per_page: PAGE_SIZE }), {
-      maxPages: 10, field, slim, previous, fresh,
-    });
-    if (answer.total !== null && answer.total !== answer.rows.length) throw incomplete();
-    return answer;
-  };
-  const [runs, statuses] = await Promise.all([
-    read("check-runs", "check_runs", entities.slimCheckRun),
-    read("status", "statuses", entities.slimStatus),
-  ]);
-  return { runs: [...runs.rows, ...statuses.rows], pages: [...runs.pages, ...statuses.pages] };
-}
 
 async function runPool(items, limit, work) {
   let i = 0;
@@ -481,7 +52,7 @@ const sessionChanged = () => Object.assign(new Error(t("The GitHub connection ch
 const emptyList = () => ({ items: null, fetchedAt: 0, complete: false, loading: false, error: null });
 const emptyDetail = () => ({
   entity: null, body: null, timeline: null, checks: null, files: null, at: 0,
-  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [],
+  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [], stale: [],
   sections: { item: "idle", comments: "idle", reviews: "idle", checks: "idle", files: "idle" },
 });
 
@@ -502,7 +73,8 @@ function afterDispose(name) {
     case "loadDetail": return Promise.resolve(emptyDetail());
     case "loadFiles": return Promise.resolve([]);
     case "pullStates": return Promise.resolve(new Map());
-    case "fetchCard": case "client": case "loadExtras": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
+    case "loadExtras": return Promise.resolve("unavailable");
+    case "fetchCard": case "client": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
     default: return Promise.reject(sessionChanged());
   }
 }
@@ -607,7 +179,7 @@ function postBox(app, account, item) {
 }
 
 function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady, onCacheError }) {
-  const { GitHubError, retryDelay, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
+  const { GitHubError, retryDelay, retryPending, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
   const db = createProjectsStore({
     app, pluginDir, now, storageReady,
     onError(code) {
@@ -615,13 +187,13 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (valid()) onCacheError?.();
     },
   });
-  const tracker = createRateTracker({ now, retryDelay });
+  const tracker = createRateTracker({ now, retryDelay, retryPending });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 9 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages] = clearables;
+  const clearables = Array.from({ length: 10 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages, missedCards] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
@@ -650,7 +222,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     m[n] = v;
     sectionStates.set(k, m);
   };
-  const answered = () => { if (tracker.noteAnswer()) emit("status"); };
+  const backOnline = () => {
+    emit("status", [...missedCards.keys()]);
+    missedCards.clear();
+  };
+  const answered = () => { if (tracker.noteAnswer() || missedCards.size) backOnline(); };
 
   function syncAccount() {
     const cur = curSession();
@@ -704,12 +280,23 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!state.connected || state.actor !== cur.actor || state.source !== cur.source || state.base !== cur.apiBase
       || (cur.expectedActor || cur.actor) && state.login.toLowerCase() !== (cur.expectedActor || cur.actor).toLowerCase()) {
       gate("core", { background, group });
-      const login = await connection.restore({ ...cur, request: req, allowLoopbackHttp: allow, force });
+      let replied = false;
+      const checkLogin = req && (async request => {
+        const response = await req(request);
+        if (response?.status) {
+          replied = true;
+          tracker.noteHeaders(response.headers);
+        }
+        return response;
+      });
+      const retry = force || (!background && connection.problem?.()?.transient);
+      const login = await connection.restore({ ...cur, request: checkLogin, allowLoopbackHttp: allow, force: retry });
       assertCurrent();
       if (!login) {
         const problem = connection.problem?.();
-        if (problem?.code === "offline") tracker.noteOffline(problem.until);
         if (problem?.code === "rate") tracker.noteRateError({ reset: problem.until });
+        if (problem?.code === "offline") tracker.noteOffline(problem.until);
+        else if (replied) answered();
         if (problem?.transient) emit("status");
         return null;
       }
@@ -742,6 +329,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   }
 
   async function guarded(work, group = "default") {
+    const request = tracker.noteRequest();
     try {
       const ans = await work();
       assertCurrent();
@@ -751,7 +339,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return ans;
     } catch (e) {
       if (e?.status) answered();
-      if (e?.code === "offline") { tracker.noteOffline(); emit("status"); }
+      if (e?.code === "offline") { tracker.noteLost(request); emit("status"); }
       else if (e?.code === "rate") { tracker.noteRateError(e, group); emit("status"); }
       throw e;
     }
@@ -823,17 +411,17 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       items = ids.map(id => overlay(entityOf(repo, id))).filter(Boolean);
       listMemo.set(lk, { stored, len: ids.length, items });
     }
-    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
+    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), continues: stored.complete === false, loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, force = false, onChunk = null } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
     const lk = listKey(repo, kind, state);
     return dedupe(running, `L:${lk}`, async current => {
       try {
-        const gh = await readyClient(repo, { background, group: `list:${repo}` });
+        const gh = await readyClient(repo, { background, force, group: `list:${repo}` });
         if (!current()) return list({ repo, kind, state });
         const stored = queryOf(repo, kind, state);
         const previous = new Map();
@@ -879,7 +467,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         return list({ repo, kind, state });
       } catch (e) {
         if (!current()) return list({ repo, kind, state });
-        if (!unanswered(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
+        if (!quietMiss(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
           listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
@@ -1034,19 +622,18 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const map = sectionStates.get(key) || {};
     const mBusy = running.has(`D:${key}|main`);
     const fBusy = running.has(`D:${key}|files:${revision}`);
-    const sections = {};
-    for (const [n, field, busy] of [
-      ["item", "body", mBusy],
-      ["comments", "comments", mBusy],
-      ["reviews", "reviews", mBusy],
-      ["checks", "checks", mBusy],
-      ["files", "files", fBusy],
+    const sections = {}, stale = [];
+    for (const [n, value, busy] of [
+      ["item", s?.body, mBusy],
+      ["comments", s?.comments, mBusy],
+      ["reviews", s?.reviews, mBusy],
+      ["checks", checks, mBusy],
+      ["files", files, fBusy],
     ]) {
       const state = map[n] === "loading" && !busy ? "" : map[n];
-      sections[n] = state && state !== "ready" ? state : s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle";
+      sections[n] = state && state !== "ready" ? state : value != null ? "ready" : busy ? "loading" : "idle";
+      if (state === "error" && value != null) stale.push(n);
     }
-    if (!files && sections.files === "ready") sections.files = fBusy ? "loading" : "idle";
-    if (!checks && sections.checks === "ready") sections.checks = mBusy ? "loading" : "idle";
     return {
       entity,
       ...comb,
@@ -1056,6 +643,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       commits: extras?.commits || null,
       extras,
       sections,
+      stale,
       truncated: s?.truncated || [],
       failed: failedFor(key),
     };
@@ -1084,19 +672,27 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
       if (!current()) return [];
-      if (!unanswered(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
+      if (!quietMiss(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
     }
   }
 
-  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
+  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, force = false, onSection = null } = {}) {
     checkItem(repo, number);
     syncAccount();
     const key = itemKey(repo, number);
     return dedupe(running, `D:${key}|main`, async current => {
       const group = `detail:${repo}`;
-      const gh = await readyClient(repo, { background, group });
+      const failed = (e, ...sections) => {
+        if (!current()) return;
+        if (!quietMiss(e, background)) for (const name of sections) setSec(key, name, "error");
+        emit("detail", key);
+      };
+      const gh = await readyClient(repo, { background, force, group }).catch(e => {
+        failed(e, "item", "comments");
+        throw e;
+      });
       if (!current()) return detail({ repo, number });
       if (background) gate("core", { background, group });
       const known = entityOf(repo, number);
@@ -1106,10 +702,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         setSec(key, n, "ready");
         emit("detail", key);
         onSection?.(n);
-      };
-      const failed = (n, e) => {
-        if (!unanswered(e, background)) setSec(key, n, "error");
-        emit("detail", key);
       };
 
       const loadItem = async () => {
@@ -1178,7 +770,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
               db.patchEntity(repo, number, row => ({ ...row, checks: null }));
               emit("items", key);
             }
-            failed("checks", e);
+            failed(e, "checks");
           }
           throw e;
         }
@@ -1199,7 +791,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
         await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
       }
-      if (outcomes[0].status === "rejected") { failed("item", outcomes[0].reason); throw outcomes[0].reason; }
+      if (outcomes[0].status === "rejected") { failed(outcomes[0].reason, "item"); throw outcomes[0].reason; }
       return detail({ repo, number });
     });
   }
@@ -1237,25 +829,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
 
   async function loadExtras({ repo, number } = {}, { background = false } = {}) {
     checkItem(repo, number);
-    if (graphqlState === "unavailable") return null;
+    if (graphqlState === "unavailable") return "unavailable";
     syncAccount();
     const revision = revisionKey(entityOf(repo, number));
     try {
-      const gh = await client({ background, group: `extras:${repo}` });
-      if (typeof gh?.graphql !== "function") return null;
+      const gh = await readyClient(null, { background, group: `extras:${repo}` });
+      if (typeof gh.graphql !== "function") return "unavailable";
       const q = entities.pullThreadsQuery(repo, number);
       const parsed = entities.parsePullExtras((await gh.graphql(q.query, q.variables)).data);
-      if (parsed) {
-        const current = entityOf(repo, number);
-        if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
-          || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return null;
-        const k = itemKey(repo, number);
-        remember(detailExtras, k, { ...parsed, revision }, 300);
-        emit("detail", k);
-      }
-      return parsed;
-    } catch {
-      return null;
+      if (!parsed) return "unavailable";
+      const current = entityOf(repo, number);
+      if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
+        || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return "unavailable";
+      const k = itemKey(repo, number);
+      remember(detailExtras, k, { ...parsed, revision }, 300);
+      emit("detail", k);
+      return "ready";
+    } catch (e) {
+      return unanswered(e) ? "retry" : "unavailable";
     }
   }
 
@@ -1368,7 +959,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => emit("cards")).catch(() => null)));
 
   function cardHit(card, fetchedAt = 0) {
-    return card ? { ...card, fetchedAt, stale: !fetchedAt || now() - fetchedAt >= CARD_REUSE_MS } : null;
+    return card ? { ...card, fetchedAt, stale: cacheAge(fetchedAt, now()) >= CARD_REUSE_MS } : null;
   }
 
   function lookup(url) {
@@ -1379,14 +970,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!cp?.loaded) void ensureCards();
     const row = at.number ? entityOf(at.repo, at.number) : null;
     const hit = row && cardHit(entities.cardOf(row), db.rp(at.repo).checkedAt.get(row));
-    let stored = cp?.cards.get(cardKey(at));
+    const key = cardKey(at);
+    let stored = cp?.cards.get(key);
     if (!stored && cp && at.kind === "commit" && at.sha.length < 40) {
       const pfx = `${at.repo.toLowerCase()}@${at.sha}`;
       for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { stored = e; break; }
     }
+    const current = now();
+    const missingAt = cardMemo.get(key)?.gone?.at ?? (stored?.card === null ? stored.at : null);
+    if (missingAt != null) {
+      const age = cacheAge(missingAt, current);
+      return hit && Number.isFinite(age) && cacheAge(hit.fetchedAt, current) < age ? hit : null;
+    }
     const card = cardHit(stored?.card, stored?.at);
     if (!card || !hit) return card || hit;
-    return card.updated > hit.updated || (card.updated === hit.updated && card.fetchedAt >= hit.fetchedAt) ? card : hit;
+    const newer = card.updated === hit.updated
+      ? cacheAge(card.fetchedAt, current) <= cacheAge(hit.fetchedAt, current)
+      : card.updated > hit.updated;
+    return newer ? card : hit;
   }
 
   async function fetchCard(url, opts = {}) {
@@ -1397,20 +998,27 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
     syncAccount();
     const key = cardKey(at);
+    const name = at.kind === "repo" ? repoKey(at.repo) : key;
+    const noCard = missed => {
+      if (missed) remember(missedCards, name, true, MAX_SESSION_CARDS);
+      return { card: null };
+    };
     if (!opts?.force) {
       const m = cardMemo.get(key);
-      if (m?.gone && now() - m.gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
-      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
+      if (m?.gone && cacheAge(m.gone.at, now()) < CARD_GONE_MS) {
+        return lookup(url) || (opts?.status ? { state: "gone", status: m.gone.status } : null);
+      }
+      if (cacheAge(m?.fetchedAt, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
       syncAccount();
       await ensureCards();
       const s = db.cp(false)?.cards.get(key) || null;
-      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
+      if (s?.card && cacheAge(s.at, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
     }
     if (!valid()) return null;
     const out = await dedupe(running, `C:${key}`, async () => {
       try {
         const gh = await client({ background: !opts?.force, group: "cards" });
-        if (!gh) return { card: null };
+        if (!gh) return noCard(connection.problem?.()?.transient);
         await ensureCards();
         const rp = gh.repoPath(at.repo);
         const path = at.kind === "repo" ? rp : at.kind === "commit" ? `${rp}/commits/${at.sha}` : `${rp}/issues/${at.number}`;
@@ -1420,16 +1028,21 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
           db.putCard(key, card, ans.etag || "");
-          if (!sameValue(s?.card, card)) emit("cards", at.kind === "repo" ? repoKey(at.repo) : key);
+          if (!sameValue(s?.card, card)) emit("cards", name);
         }
         return { card: card && lookup(url) };
       } catch (e) {
         if (!QUIET_FAILURES.has(errCode(e))) logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
         if (e?.code === "access" && (e.status === 404 || e.status === 410)) {
+          const previous = lookup(url);
           remember(cardMemo, key, { gone: { at: now(), status: e.status } }, MAX_SESSION_CARDS);
+          if (previous) {
+            db.putCard(key, null);
+            emit("cards", name);
+          }
           return { goneStatus: e.status };
         }
-        return { card: null };
+        return noCard(errCode(e) === "offline");
       }
     });
     if (!valid()) return null;
@@ -1621,9 +1234,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     status: () => projectStatus(tracker, graphqlState, db.account, connected()),
     setOnline(v) {
-      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); }
-      else tracker.noteOffline();
-      emit("status");
+      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); backOnline(); }
+      else { tracker.noteOffline(); emit("status"); }
     },
     async clear() {
       await db.clear();
@@ -1640,110 +1252,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       await db.dispose();
     },
   });
-}
-
-function createRepoStates({ plugin, now = () => Date.now() }) {
-  let account = null;
-  let snap = null;
-  let model = { repos: {}, validators: {} };
-  const running = new Map();
-  const touched = new Map();
-  const objOf = v => (v && typeof v === "object" && !Array.isArray(v) ? { ...v } : {});
-  const norm = s => ({ ...s, fetchedAt: 0, head: { ...s.head, checks: s.head?.checks ? { ...s.head.checks, at: 0 } : null } });
-
-  function sync() {
-    const next = plugin.data.account();
-    if (next === account) return;
-    snap?.dispose();
-    account = next;
-    snap = next ? viewSnapshot(plugin.app, { plugin: "orbit-projects", view: "repos", account: next, version: 1 }) : null;
-    const stored = snap?.read()?.model;
-    model = { repos: objOf(stored?.repos), validators: objOf(stored?.validators) };
-  }
-
-  const get = repo => (REPO_RE.test(String(repo || "")) ? (sync(), model.repos[repoKey(repo)] || null) : null);
-
-  async function cond(gh, url, fn) {
-    const st = model.validators[url];
-    const ans = await conditional(gh.conditional, url, st?.value ? st : null);
-    if (ans.status === 304) return st.value;
-    const val = fn(ans.body);
-    if (ans.etag) model.validators[url] = { etag: ans.etag, value: val };
-    else delete model.validators[url];
-    return val;
-  }
-
-  const load = (repo, { background = false } = {}) => (!REPO_RE.test(String(repo || "")) ? Promise.resolve(null) : dedupe(running, repoKey(repo), async () => {
-    const key = repoKey(repo);
-    sync();
-    touched.set(key, String(repo));
-    const gh = await plugin.data.client({ background, group: `branch:${repo}` });
-    if (!gh) return get(repo);
-    const loadedFor = account;
-    const base = gh.repoPath(repo);
-    const info = await cond(gh, gh.url(base), b => ({
-      defaultBranch: String(b?.default_branch || ""),
-      private: Boolean(b?.private),
-      pushedAt: String(b?.pushed_at || "") || null,
-    }));
-    const branch = info.defaultBranch || "main";
-    const head = await cond(gh, gh.url(`${base}/branches/${branch.split("/").map(encodeURIComponent).join("/")}`), b => ({
-      sha: String(b?.commit?.sha || ""),
-      at: String(b?.commit?.commit?.committer?.date || b?.commit?.commit?.author?.date || "") || null,
-    }));
-    let checks = null, pages = [];
-    if (SHA_RE.test(head.sha)) {
-      try {
-        const answer = await readChecks(gh, repo, head.sha, { previous: url => model.validators[url] });
-        checks = entities.checksSummary(answer.runs, head.sha, now());
-        pages = answer.pages;
-      } catch (error) {
-        if (error?.code !== "incomplete") throw error;
-        checks = { ...entities.checksSummary([], head.sha, now()), incomplete: true };
-      }
-    }
-    if (account !== loadedFor) return get(repo);
-    for (const page of pages) model.validators[page.url] = { ...page, repo: key };
-    const state = { repo: String(repo), defaultBranch: branch, private: info.private, pushedAt: info.pushedAt, head: { ...head, checks }, fetchedAt: now() };
-    const prev = model.repos[key];
-    model.repos[key] = state;
-    const ks = Object.keys(model.repos).sort((a, b) => (model.repos[b]?.fetchedAt || 0) - (model.repos[a]?.fetchedAt || 0));
-    for (const k of ks.slice(50)) delete model.repos[k];
-    const kept = new Set(Object.keys(model.repos));
-    for (const u of Object.keys(model.validators)) {
-      const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u);
-      const rk = model.validators[u]?.repo || (m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "");
-      const cm = /\/commits\/([0-9a-f]{40})\//i.exec(u);
-      if (!rk || !kept.has(rk) || (cm && cm[1].toLowerCase() !== String(model.repos[rk]?.head?.sha || "").toLowerCase())) {
-        delete model.validators[u];
-      }
-    }
-    snap?.write(model);
-    if (!prev || !sameValue(norm(prev), norm(state))) plugin.changed("repos", [key]);
-    return state;
-  }));
-
-  return {
-    get,
-    load,
-    revalidate: repo => (typeof plugin.hasOpenView === "function" && !plugin.hasOpenView()
-      ? Promise.resolve([])
-      : Promise.allSettled(
-        [...touched]
-          .filter(([k]) => (!repo || k === repoKey(repo)) && now() - (model.repos[k]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS)
-          .map(([k, orig]) => load(model.repos[k]?.repo || orig, { background: true }))
-      )),
-    clear() {
-      sync();
-      model = { repos: {}, validators: {} };
-      touched.clear();
-      snap?.clear();
-    },
-    dispose() {
-      snap?.dispose();
-      snap = null;
-    },
-  };
 }
 
 module.exports = {

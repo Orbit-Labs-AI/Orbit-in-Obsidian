@@ -97,7 +97,7 @@ async function noteScene(t, { text = NOTE, post, ...options } = {}) {
     const saved = await add(request);
     const { text, anchor, range } = saved.values;
     const words = range ? editor.getValue().slice(anchor.from, anchor.from + range.length) : "";
-    posted.push({ text, path: anchor.path, words, mode: range?.mode });
+    posted.push({ text, path: anchor.path, words, mode: range?.mode, from: anchor.from, to: anchor.to });
     return saved;
   };
   const select = async (words, { at = editor.getValue().indexOf(words), mode = "text" } = {}) => {
@@ -113,7 +113,7 @@ async function noteScene(t, { text = NOTE, post, ...options } = {}) {
     assert.ok(editor.getValue() === next);
   };
   return {
-    doc, app, plugin, state, view, select, composer, clock, write, storage: host.dom.localStorage,
+    doc, app, plugin, state, view, select, composer, clock, write, disk: host.disk, storage: host.dom.localStorage,
     comment: async () => { await plugin.captureDocument(view); return composer(); },
     send: () => plugin.popover.current.sender.send(),
     close: () => plugin.popover.close(),
@@ -123,11 +123,30 @@ async function noteScene(t, { text = NOTE, post, ...options } = {}) {
     shownText: () => plugin.popover.current?.content.textContent || "",
     posted: () => posted.map(({ text, path, words }) => ({ text, path, words })),
     passages: () => posted.map(({ words, mode }) => [words, mode]),
+    places: () => posted.map(({ path, from, to }) => [path, from, to]),
     drafts: () => [...plugin.composeDrafts.values()].map(draft => (typeof draft === "string" ? draft : draft.text)).filter(words => words.trim()),
     toast: () => doc.body.querySelector(".orbit-ui-toast"),
     stop: () => plugin.unload(),
   };
 }
+
+test("Comment saves what is typed first, and never writes it over a version that another program put into the note a moment ago", async t => {
+  const scene = await noteScene(t), { disk, clock, view: { editor } } = scene, typed = NOTE.replace("Last", "Final");
+  editor.setValue(typed);
+  await scene.select(PASSAGE);
+  assert.equal(disk.text("a.md"), typed);
+  scene.close();
+  const theirs = `${typed}\nA colleague's section.\n`;
+  editor.setValue(typed.replace("First", "Opening"));
+  disk.outside.write("a.md", theirs);
+  await assert.rejects(scene.select(PASSAGE), /This note changed a moment ago/);
+  assert.equal(disk.text("a.md"), theirs);
+  assert.equal(scene.shownText(), "", "no composer opens on a passage that may have moved");
+  await clock.advance(1000);
+  await scene.select(PASSAGE);
+  assert.equal(disk.text("a.md"), theirs.replace("First", "Opening"));
+  scene.stop();
+});
 
 test("a comment is saved on its passage although the note changed elsewhere while it was written", async t => {
   const scene = await noteScene(t);
@@ -135,6 +154,19 @@ test("a comment is saved on its passage although the note changed elsewhere whil
   await scene.write(`> A new line above\n\n${NOTE.replace("Last", "Final")}`);
   await scene.send();
   assert.deepEqual(scene.posted(), [{ text: "Is this still right?", path: "a.md", words: PASSAGE }]);
+  assert.deepEqual(scene.drafts(), []);
+  scene.stop();
+});
+
+test("a draft on repeated text is sent to the chosen line after a rename and a title change", async t => {
+  const text = "# 周会\n\n张三\n- 状态：待定\n- 备注：无\n\n李四\n- 状态：待定\n- 备注：无\n", words = "备注：无";
+  const scene = await noteScene(t, { text });
+  (await scene.select(words, { at: text.lastIndexOf(words) })).type("请李四确认");
+  await scene.rename("会议记录.md");
+  await scene.write(text.replace("# 周会", "# 本周会议记录"));
+  await scene.send();
+  const at = scene.view.editor.getValue().lastIndexOf(words);
+  assert.deepEqual(scene.places(), [["会议记录.md", at, at + words.length]]);
   assert.deepEqual(scene.drafts(), []);
   scene.stop();
 });
@@ -313,7 +345,9 @@ test("a new note's draft is not offered in a note that used to have its name", a
   const moves = new PathMoves({ app: host.app });
   host.cleanup.push(() => moves.dispose());
   moves.noteRename("Untitled.md", "Plan.md");
-  api.moves = { history: name => moves.history(name) };
+  moves.noteCreation("Untitled.md");
+  moves.ready = true;
+  api.moves = { ready: () => true, trail: (name, record) => moves.trail(name, record), leftFrom: name => moves.leftFrom(name) };
   const open = async (name, words) => {
     const file = host.vault.getFileByPath(name), text = await host.vault.read(file), from = text.indexOf(words), to = from + words.length;
     const anchor = await api.comments.capture({ path: name, expectedHash: api.comments.document(name).documentHash, from, to });
@@ -345,7 +379,7 @@ test("an unsent comment comes back at its passage after a colleague's rename of 
   await scene.view.leaf.openFile(next);
   await vault.delete(vault.getFileByPath("a.md"));
   await scene.plugin.provider().comments.refresh({ scan: true });
-  scene.plugin.provider().moves = { history: path => (path === "b.md" ? [{ from: "a.md", to: "b.md" }] : []) };
+  scene.plugin.provider().moves = { ready: () => true, trail: path => (path === "a.md" ? ["b.md"] : [path]), leftFrom: () => ({ gone: "", reused: false }) };
   assert.equal((await scene.select(PASSAGE)).getValue(), "Half an hour of thought");
   assert.equal(scene.shownText().includes(LOST_PASSAGE), false);
   scene.stop();
@@ -374,12 +408,14 @@ test("a comment that could not be saved after its card was closed says so and op
   refuse();
   await scene.clock.settle();
   await scene.clock.frame();
-  assert.equal(scene.plugin.hasUnsavedWork(), false);
+  assert.equal(scene.plugin.hasUnsavedWork(), true, "the notice must still be able to reopen this draft");
   assert.ok(scene.toast()?.textContent.includes(NOT_SAVED));
   assert.ok(JSON.stringify(scene.app.loadLocalStorage(STORED_DRAFTS)).includes("Please check this number"));
   toastAction(scene.doc).click();
   await scene.clock.settle();
   assert.equal(scene.composer().getValue(), "Please check this number");
+  scene.close();
+  assert.equal(scene.plugin.hasUnsavedWork(), false, "a stored draft on its own does not hold the reload");
   scene.stop();
 });
 

@@ -187,6 +187,17 @@ class ActivityFeed {
       git, actor, members: api.getMembers(), base: from, head: to, allowed: p => this.allowed(p, api),
       parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra,
     });
+    const analyzePages = async (from, to, scope) => {
+      const last = commits[index.get(to)];
+      let span;
+      if (last?.parents?.length === 1 && last.parents[0] === from) span = [last];
+      else if (graph.has(to) && (from === base || walk(graph, from, base))) {
+        const through = walk(graph, to), before = walk(graph, from), names = new Set(scope.paths);
+        span = commits.filter(c => through.has(c.sha) && !before.has(c.sha)
+          && (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
+      } else span = await git.log(from, to, { details: true, paths: scope.paths });
+      return analyze(from, to, { scope, commits: span, limits: UNLIMITED });
+    };
     if (mem.eventsTo !== head) {
       let from = base, since = commits;
       if (mem.eventsTo && mem.eventsTo !== base && graph.has(mem.eventsTo) && walk(graph, mem.eventsTo, base)) {
@@ -224,7 +235,7 @@ class ActivityFeed {
       const batch = { rows, notices, remove, quiet, recent: [...merged.values()].slice(-RECENT), unread: [...mustBeUnread] };
       if ((await this.ingest(actor, api, batch)).status === "stale") return false;
       if (this.current(actor, api)) for (const { prior, change, head, ids } of replacements) {
-        if (rows.some(row => row.mentionChange === change) && (prior ? read(prior) : this.readHeads?.(actor, change)?.includes(head))) {
+        if (rows.some(row => row.mentionChange === change) && (prior ? read(prior) : this.readHead?.(actor, change, head))) {
           this.markAliases?.(actor, ids);
         }
       }
@@ -240,12 +251,9 @@ class ActivityFeed {
         const part = await analyze(unit.base, unit.commit.sha, { scope: { events: false }, commits: [unit.commit], limits: UNLIMITED });
         return { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       }
-      const names = new Set(unit.paths);
-      const span = commits.slice(index.get(unit.first) ?? 0, (index.get(unit.last) ?? commits.length - 1) + 1)
-        .filter(c => (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
       const scope = { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false,
         mentionRead: id => read({ kind: "mention", id, path: unit.path, at: unit.at }) };
-      const part = await analyze(unit.base, unit.last, { scope, commits: span, limits: UNLIMITED });
+      const part = await analyzePages(unit.base, unit.last, scope);
       if (unit.early) part.rows = part.rows.filter(r => r.kind === "mention" || r.kind === "assignment");
       const alone = { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       if (alone.failed.length) return alone;
@@ -259,12 +267,11 @@ class ActivityFeed {
       const earlier = inbox.filter(r => r.mentionChange === mentionChange);
       let prior = earlier[0], fresh = mentions;
       const priorRead = prior && read(prior);
-      const marked = prior ? [] : this.readHeads?.(actor, mentionChange) || [];
-      const head = prior?.head || unit.shas?.findLast(sha => sha !== unit.last && marked.includes(sha));
+      const head = prior ? prior.head : unit.shas?.findLast(sha => sha !== unit.last && this.readHead?.(actor, mentionChange, sha));
       if (head) {
         const known = new Set(earlier.flatMap(partsOf));
         if (head === unit.last || mentions.every(r => partsOf(r).every(id => known.has(id)))) return other;
-        const delta = await analyze(head, unit.last, { scope, limits: UNLIMITED });
+        const delta = await analyzePages(head, unit.last, scope);
         if (delta.failed?.length) throw delta.failed[0].error;
         fresh = delta.rows.filter(r => r.kind === "mention" && !known.has(r.id));
         const added = new Set(fresh.flatMap(partsOf));
@@ -302,9 +309,9 @@ class ActivityFeed {
       if (previous && (prevHead === unit.last || (unit.at <= previous.at && await this.restored(git, sameText, prevHead, unit.last, unit.paths)))) {
         return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
       }
-      const marked = this.readHeads?.(actor, change) || [], previousRead = previous && read(previous);
-      const boundary = unit.shas?.findLast(sha => marked.includes(sha))
-        || (previousRead ? prevHead : marked.includes(previous?.base) ? previous.base : "");
+      const marked = sha => sha && this.readHead?.(actor, change, sha), previousRead = previous && read(previous);
+      const boundary = unit.shas?.findLast(marked)
+        || (previousRead ? prevHead : marked(previous?.base) ? previous.base : "");
       const after = boundary && boundary !== unit.last ? boundary : "";
       const key = after ? `${unit.key}:${after}` : unit.key;
       const own = unit.paths.map(p => editId(p, key));
@@ -314,8 +321,7 @@ class ActivityFeed {
       const extraNotices = [];
       let net = part;
       if (ep || after) {
-        const epSpan = await git.log(since, unit.last, { details: true, paths: allPaths });
-        net = await analyze(since, unit.last, { scope: { ...scope, key, paths: allPaths }, commits: epSpan, limits: UNLIMITED });
+        net = await analyzePages(since, unit.last, { ...scope, key, paths: allPaths });
         if (net.failed?.length) throw net.failed[0].error;
         extraNotices.push(...net.notices);
       }

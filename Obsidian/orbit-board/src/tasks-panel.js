@@ -11,10 +11,12 @@ const {
   DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
   isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
   MENTION_KINDS, descendantsOf, documentLinks, noteName, friendly, taskIndexOf, localDay, memberIndex, commentsApi,
-  docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask,
 } = require("./ui");
+const { shownValue, sameField, statusPatch, shownOf, changedSince, patchOf } = require("./task-change");
+const { taskRefusal } = require("./task-rights");
+const { writeTask } = require("./task-write");
 const { relationRefuser, relatedTasks } = require("./modals");
-const { warmRecord, linkedDecisions } = require("./panels");
+const { linkedDecisions } = require("./read-model");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { NATURAL } = require("./view-options");
 
@@ -82,12 +84,12 @@ function staysInGroup(task, field, from, to) {
   return inGroup(task, field, to) && (field !== "assignee" || from === null || from === to);
 }
 
-function groupPatch(task, field, from, to) {
+function groupChange(task, field, from, to) {
   if (field === "none") return {};
-  if (field === "status") return to === "archived" ? { archived: true } : { status: to, ...(task.values.archived ? { archived: false } : {}) };
-  if (field !== "assignee") return { [field]: to };
-  if (!task.source) return { assignee: to };
-  return { assignees: [...new Set([...assigneesOf(task).filter(l => from === null || l !== from), ...(to ? [to] : [])])] };
+  if (field === "status") return { set: statusPatch(task, to) };
+  if (field !== "assignee") return { set: { [field]: to } };
+  if (!task.source) return { set: { assignee: to } };
+  return { add: { assignees: to ? [to] : [] }, remove: { assignees: from ? [from] : [] } };
 }
 
 function dueDays(now = new Date()) {
@@ -109,8 +111,6 @@ function groupIcon(view, field, group, doc) {
 }
 
 const iconKey = spec => !spec ? "" : typeof spec === "string" ? spec : spec.nodeType === 1 ? "el" : JSON.stringify(spec);
-const shownValue = (rec, field) => field === "archived" ? Boolean(rec?.values?.archived) : rec?.values?.[field] ?? "";
-const sameField = (field, a, b) => same(a, b) || (field === "priority" && (a || "none") === (b || "none"));
 
 function commentCounts(snapshot) {
   const known = commentCountsBySnap.get(snapshot);
@@ -124,13 +124,15 @@ function commentCounts(snapshot) {
   return counts;
 }
 
+const overlayOf = ({ assignees = null, ...values }) => ({ values, assignees });
+
 function showsEdit(rec, { values = {}, assignees = null } = {}) {
   if (!rec?.values) return false;
   for (const [f, v] of Object.entries(values)) if (!sameField(f, shownValue(rec, f), v)) return false;
   return !assignees || same(assigneesOf(rec), assignees);
 }
 
-const overlaid = (rec, { values = {}, assignees = null } = {}) => rec?.values
+const overlaid = (rec, { values = {}, assignees = null }) => rec?.values
   ? { ...rec, values: { ...rec.values, ...values }, ...(assignees ? { assignees: [...assignees] } : {}) }
   : rec;
 
@@ -226,6 +228,7 @@ function wireListEntry(view, entry, body, { root, anchor, sigOf, create, update,
     create,
     update,
   });
+  body.nextHidden = () => entry.group.items[entry.drawn]?.record.id || null;
   view.acceptDrops(entry.el, body, group.key, group.other);
 }
 
@@ -305,6 +308,7 @@ const tasksPanel = {
     const members = new Set(memberEntries(snapshot).map(([id]) => id));
     const all = taskIndexOf(snapshot.tasks)?.byId || new Map(snapshot.tasks.map(r => [r.id, r]));
     const shown = this.editLayer ? tasks.map(r => this.editLayer.apply(r.id, r)) : tasks;
+    if (this.optimistic?.size && this.state.sortBy === "rank") shown.sort(this.taskOrder("tasks"));
     if (this.optimistic instanceof Map && this.optimistic.size) {
       const live = new Set(this.editLayer ? this.editLayer.patches().map(e => e.key) : []);
       for (const k of [...this.optimistic.keys()]) if (!live.has(k)) this.optimistic.delete(k);
@@ -892,7 +896,7 @@ const tasksPanel = {
     if (id === "status") {
       const cur = task.values.archived ? "archived" : task.values.status;
       const ids = inlineTask(task) ? ["todo", "done"] : [...STATUSES, ...(!task.source || task.source.managed ? ["archived"] : [])];
-      pick(ids, cur, k => kit.statusIcon(holder(doc), k), next => this.editTask(task, groupPatch(task, "status", null, next), ctrl, "Change status"));
+      pick(ids, cur, k => kit.statusIcon(holder(doc), k), next => this.editTask(task, statusPatch(task, next), ctrl, "Change status"));
     } else if (id === "priority") {
       pick(PRIORITY_ORDER, task.values.priority || "none", k => kit.priorityIcon(holder(doc), k), next => this.editTask(task, { priority: next }, ctrl, "Change priority"));
     } else if (id === "due") {
@@ -944,24 +948,19 @@ const tasksPanel = {
     }
   },
 
-  serializeEdit(action) {
-    const run = (this.editQueue || Promise.resolve()).then(action);
-    this.editQueue = run.catch(() => {});
-    return run;
-  },
-
-  optimisticEdit(task, overlay, write) {
+  optimisticEdit(task, patch, write) {
     const { optimistic } = require("../../orbit-core/ui/optimistic");
-    const layer = editLayerOf(this);
-    const guard = { before: null, noop: false };
+    const layer = editLayerOf(this), overlay = overlayOf(patch);
+    let done = null;
     const edit = optimistic(layer, {
       key: task.id,
       patch: rec => overlaid(rec, overlay),
-      write: () => Promise.resolve(write(guard, overlay)).then(after => {
-        if (after?.id === task.id) layer.apply(task.id, after);
-        return after;
+      write: () => write(rec => { if (projectEdit(overlay, rec)) this.plugin.notify?.(); }).then(result => {
+        done = result;
+        if (done?.task?.id === task.id) layer.apply(task.id, done.task);
+        return done;
       }),
-      settled: live => guard.noop || showsEdit(live, overlay) || Boolean(guard.before && live?.heads && !same(live.heads, guard.before)),
+      settled: live => showsEdit(live, overlay) || Boolean(done && live?.heads && !(done.before && same(live.heads, done.before))),
       timeoutMs: TASK_EDIT_TIMEOUT_MS,
     });
     const live = this.shownTask(task.id);
@@ -983,108 +982,42 @@ const tasksPanel = {
     return edit;
   },
 
-  optimisticMutate(id, expectedHeads, preview, commit) {
-    const write = guard => this.serializeEdit(async () => {
-      const { api, current } = await this.editable(id, expectedHeads);
-      if (guard) guard.before = current.heads;
-      const patch = await commit(api, current, guard);
-      if (patch && Object.keys(patch).length) await api.mutate("task", id, patch, { expectedHeads });
-      else if (guard) guard.noop = true;
-      this.plugin.notify();
-      return api.get("task", id) || null;
-    });
-    const shown = this.shownTask(id);
-    let values = null;
-    try { values = shown && same(expectedHeads, shown.heads) ? preview(shown) : null; } catch {}
-    return values && Object.keys(values).length
-      ? this.optimisticEdit(shown, { values, ...(values.assignees ? { assignees: values.assignees } : {}) }, write)
-      : write(null);
+  moveTask(shown, changesOf) {
+    const actor = this.plugin.provider()?.getActor(), now = this.projectedTask(shown.id);
+    let preview = null;
+    try { preview = now && changesOf(now); } catch {}
+    const own = preview?.find(change => !change.id || change.id === shown.id);
+    const write = () => writeTask(this.plugin, shown.id, task => changesOf(task, preview), { actor });
+    const patch = own && !changedSince(now, own).length ? patchOf(now, own) : {};
+    return Object.keys(patch).length ? this.optimisticEdit(now, patch, write) : write();
   },
 
-  queueEdit(label, task, overlay, change) {
-    const runWrite = (guard, shown) => this.serializeEdit(async () => {
-      const exec = async () => {
-        const { api, current } = await this.editable(task.id);
-        guard.before = current.heads;
-        await change(api, current, guard, rec => { if (projectEdit(shown, rec)) this.plugin.notify?.(); });
-        return api.get("task", current.id) || null;
-      };
-      if (!label) return exec();
-      let after = null;
-      const ok = await this.plugin.run(label, async () => { after = await exec(); }, null, this);
-      if (!ok) throw EDIT_NOT_SAVED;
-      return after;
+  editInPlace(label, task, change) {
+    const actor = this.plugin.provider()?.getActor(), now = this.projectedTask(task.id) || task;
+    const asked = { shown: shownOf(task, Object.keys(change.set || {})), ...change };
+    const edit = this.optimisticEdit(now, patchOf(now, change), async onPending => {
+      const save = () => writeTask(this.plugin, task.id, { ...asked, onPending }, { actor });
+      if (!label) return save();
+      let done = null;
+      if (!await this.plugin.run(label, async () => { done = await save(); }, null, this)) throw EDIT_NOT_SAVED;
+      return done;
     });
-    const edit = this.optimisticEdit(task, overlay, runWrite);
     return label
       ? edit.then(() => true, err => { if (err === EDIT_NOT_SAVED) return false; throw err; })
       : edit.then(() => undefined);
   },
 
-  editTask(task, values, _control, label) {
-    const shown = Object.fromEntries(Object.keys(values).map(f => [f, shownValue(task, f)]));
-    const toggle = inlineTask(task) && "status" in values;
-    return this.queueEdit(label, task, { values: { ...values } }, async (api, current, guard, onPending) => {
-      for (const [f, v] of Object.entries(shown)) {
-        if (!sameField(f, shownValue(current, f), v)) throw new Error("The task changed since it was displayed. Review it and try again.");
-      }
-      if (toggle) {
-        if ((current.values.status === "done") !== (values.status === "done")) await api.workspace.toggleTask(current.id, current.heads);
-        else guard.noop = true;
-        return;
-      }
-      await api.mutate("task", current.id, values, { expectedHeads: current.heads, onPending });
-    });
-  },
+  editTask(task, values, _control, label) { return this.editInPlace(label, task, { set: values }); },
 
   editAssignees(task, people, _control, { login, add } = {}) {
-    return this.queueEdit("Assign members", task, { values: task.source ? {} : { assignee: people[0] || "" }, assignees: [...people] }, async (api, current, guard, onPending) => {
-      const now = assigneesOf(current);
-      const next = login ? (add ? [...new Set([...now, login])] : now.filter(id => id !== login)) : people;
-      if (same(next, now)) {
-        guard.noop = true;
-        return;
-      }
-      await api.mutate("task", current.id, current.source ? { assignees: next } : { assignee: next[0] || "" }, { expectedHeads: current.heads, onPending });
-    });
+    return this.editInPlace("Assign members", task, task.source ? { [add ? "add" : "remove"]: { assignees: [login] } } : { set: { assignee: people[0] || "" } });
   },
 
   archiveTask(task, archived) {
     return this.editTask(task, { archived }, null, null);
   },
 
-  async editable(id, expectedHeads = null) {
-    const api = await this.plugin.readyProvider(true);
-    const current = api.get("task", id);
-    if (!current || conflicted(current)) {
-      throw new Error(expectedHeads !== null ? "The task is missing or has unresolved conflicts. Refresh and resolve it before moving." : "This task is no longer available.");
-    }
-    if (current.source?.path) await assertNoteAccess(this.plugin.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
-    if (expectedHeads !== null && (!expectedHeads || !same(expectedHeads, current.heads))) {
-      throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-    }
-    const lock = this.taskLock(current, this.plugin.snapshot());
-    if (lock) throw new Error(lock.text);
-    return { api, current };
-  },
-
-  taskLock(task, snapshot) {
-    if (!snapshot.canWrite) return { text: t(snapshot.reason || "Read-only") };
-    if (task.lifecycle) return { text: t("This task belongs to an archived or deleted document.") };
-    if (conflicted(task)) return { text: t("Normal edits are blocked until all conflicts are explicitly resolved.") };
-    if (isQuarantinedTask(snapshot, task)) return { text: t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }) };
-    if (!canEdit(task, snapshot.actor)) return { text: t("You do not have permission to edit this item.") };
-    const path = task.source?.path;
-    if (!path) return null;
-    const api = this.plugin.provider?.() || null;
-    const refusal = noteAccessRefusal(this.plugin.app, api, path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) });
-    if (!refusal) return null;
-    if (refusal.owners?.length && refusal.verdict?.reason === "folder" && typeof api?.access?.refusalText !== "function") {
-      const names = refusal.owners.map(l => `@${this.memberLabel(l)}`).join(sepOf());
-      return { text: t("{owners} in charge · you cannot edit this note", { owners: names }), owners: refusal.owners };
-    }
-    return { text: refusal.text, owners: refusal.owners || [] };
-  },
+  taskLock(task, snapshot) { return taskRefusal(this.plugin, task, snapshot); },
 
   rowKey(e, row) {
     if (e.target !== row) return;
@@ -1122,11 +1055,12 @@ const tasksPanel = {
       this.renderData();
       return;
     }
-    const sibs = item.siblings;
+    const sibs = item.siblings.includes(task) ? item.siblings
+      : item.siblings.map(r => r.id === task.id ? task : r).sort(this.taskOrder("tasks"));
     const idx = sibs.findIndex(r => r.id === task.id);
     if (idx + step < 0 || idx + step >= sibs.length) return;
     this.pendingFocusKey = row.dataset.focusKey;
-    void this.runTask("Move task", () => this.move(task.id, item.groupKey, step < 0 ? sibs[idx - 1]?.id || null : sibs[idx + 2]?.id || null, task.heads, true));
+    void this.runTask("Move task", () => this.move(task, item.groupKey, step < 0 ? sibs[idx - 1]?.id || null : sibs[idx + 2]?.id || null, { rankOnly: true }));
   },
 
   groupDefaults(key) {
@@ -1241,7 +1175,6 @@ const tasksPanel = {
       update: (node, item, { context }) => this.fillCard(node, item, context),
       group,
     });
-    body.nextHidden = () => entry.group.items[entry.drawn]?.record.id || null;
     board.lanes.set(group.key, entry);
     return entry;
   },
@@ -1318,7 +1251,7 @@ const tasksPanel = {
     const writable = !this.taskLock(task, snapshot);
     const linked = linkedDecisions(snapshot, task);
     const openDec = async id => {
-      await warmRecord(this.plugin, "decision", id);
+      await rowsMod().warmRecord(this.plugin, "decision", id);
       return this.openDetail ? this.openDetail("decision", id) : this.plugin.openDecision(id);
     };
     const decisions = linked.length === 1
@@ -1335,7 +1268,7 @@ const tasksPanel = {
         action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }),
       },
       !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
-      v.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
+      v.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task) },
       ...decisions,
       !v.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: async () => {
@@ -1361,7 +1294,7 @@ const tasksPanel = {
         e.preventDefault();
         return;
       }
-      this.plugin.holdDrag(this, task.id, { heads: [...task.heads], lane: item.groupKey });
+      this.plugin.holdDrag(this, task.id, { shown: task, lane: item.groupKey });
       e.dataTransfer.setData(DRAG_TYPE, task.id);
       e.dataTransfer.effectAllowed = "move";
       node.classList.add("is-dragging");
@@ -1475,7 +1408,7 @@ const tasksPanel = {
       this.dropLine?.remove();
       this.clearDropInto();
       const id = this.plugin.dragged;
-      const expectedHeads = this.plugin.dragHeads;
+      const shown = this.plugin.dragShown;
       const from = this.plugin.dragLane ?? null;
       const ok = Boolean(id && e.dataTransfer?.getData(DRAG_TYPE) === id);
       const result = ok ? slot(e) : null;
@@ -1483,70 +1416,60 @@ const tasksPanel = {
       this.plugin.releaseDrag();
       if (!ok || !result) return;
       if (result.into) {
-        void this.runTask("Make subtask", () => this.nestTask(id, result.into.dataset.taskId, expectedHeads, key, from));
+        void this.runTask("Make subtask", () => this.nestTask(shown, result.into.dataset.taskId, key, from));
         return;
       }
-      void this.runTask("Move task", () => this.dropTask(id, key, result.items[result.index]?.dataset.taskId || body?.nextHidden?.() || null, expectedHeads, result.free, from));
+      void this.runTask("Move task", () => this.dropTask(shown, key, result.items[result.index]?.dataset.taskId || body?.nextHidden?.() || null, result.free, from));
     });
   },
 
   dropField() { return this.layout === "table" ? "none" : this.state.groupBy; },
   shownTask(id) { return taskIndexOf(this.plugin.snapshot?.()?.tasks)?.byId.get(id) || null; },
+  projectedTask(id) {
+    const live = this.shownTask(id);
+    return live && this.editLayer ? this.editLayer.apply(id, live) : live;
+  },
   runTask(label, action, control) { return this.plugin.run(label, action, control, this); },
-  openEditor(record, defaults = {}) { new (require("./task-modals").TaskEditorModal)(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open(); },
+  openEditor(record, defaults = {}) { new (require("./task-editor").TaskEditorModal)(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open(); },
 
-  dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
-    const task = this.shownTask(id);
+  dropTask(shown, groupKey, beforeId, free = false, from = null, field = this.dropField()) {
+    const task = this.projectedTask(shown.id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
     if (task && staysInGroup(task, field, from, groupKey)) {
-      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" }, null, field);
+      if (unparent) return this.move(shown, groupKey, null, { rankOnly: true, unparent, field });
       if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
       if (this.sortFor("tasks") !== "rank") {
         this.setOpt("sort", "rank", "tasks");
         this.showStatus?.(t("Switched to Manual order so cards can be dragged into place."), "info");
       }
-      return this.move(id, groupKey, beforeId, expectedHeads, true, {}, null, field);
+      return this.move(shown, groupKey, beforeId, { rankOnly: true, field });
     }
-    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from, field);
+    return this.move(shown, groupKey, beforeId, { unparent, from, field });
   },
 
-  nestTask(id, parentId, expectedHeads, laneKey = null, from = null, field = this.dropField()) {
-    const patchFor = (task, parent, snapshot) => {
+  nestTask(shown, parentId, laneKey = null, from = null, field = this.dropField()) {
+    return this.moveTask(shown, task => {
+      const snapshot = this.plugin.snapshot(), parent = this.shownTask(parentId);
+      if (inlineTask(task)) throw new Error(INLINE_PARENT);
+      if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
+      if (parentId === task.id || descendantsOf(task.id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
       const lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : field === "status" ? parent.values.status : parent.values[field] || "");
       const follow = field !== "none" && !staysInGroup(task, field, from, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
-      if (task.values.parentId === parent.id && !follow) return null;
-      const patch = { parentId: parent.id, ...(follow ? groupPatch(task, field, from, lane) : {}) };
+      if (task.values.parentId === parent.id && !follow) return [];
+      const { set = {}, ...people } = follow ? groupChange(task, field, from, lane) : {};
+      set.parentId = parent.id;
       if (!task.source || task.source.managed) {
         const sibs = snapshot.tasks.filter(r => r.id !== task.id && r.values.parentId === parent.id && !conflicted(r));
-        if (sibs.length && Math.max(...sibs.map(rank)) >= rank(task)) patch.rank = nextRank(sibs);
+        if (sibs.length && Math.max(...sibs.map(rank)) >= rank(task)) set.rank = nextRank(sibs);
       }
-      return patch;
-    };
-    return this.optimisticMutate(
-      id,
-      expectedHeads,
-      shown => {
-        const snapshot = this.plugin.snapshot?.();
-        const parent = this.shownTask(parentId);
-        const ok = parent && !inlineTask(shown) && !conflicted(shown) && !conflicted(parent) && !MENTION_KINDS.includes(parent.nativeKind)
-          && parentId !== id && !descendantsOf(id, snapshot.tasks).has(parentId);
-        return ok ? patchFor(shown, parent, snapshot) : null;
-      },
-      (api, task) => {
-        if (inlineTask(task)) throw new Error(INLINE_PARENT);
-        const snapshot = this.plugin.snapshot();
-        const parent = api.get("task", parentId);
-        if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
-        if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
-        return patchFor(task, parent, snapshot);
-      },
-    );
+      return [{ set, ...people, shown: shownOf(shown, Object.keys(set)) }];
+    });
   },
 
   chooseParent(task) {
     const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
     const snap = this.plugin.snapshot();
-    const refusal = relationRefuser(snap);
+    const refusal = relationRefuser(snap, this.plugin);
     pickTasks(this.app, {
       tasks: snap.tasks.filter(r => !MENTION_KINDS.includes(r.nativeKind) && !conflicted(r)),
       exclude: [task.id],
@@ -1556,65 +1479,43 @@ const tasksPanel = {
         const reason = refusal("parent", r.id, task.id);
         return reason ? { ...taskItem(r), disabled: true, hint: reason } : taskItem(r);
       },
-      onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); },
+      onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task, id)); },
     });
   },
 
-  unnestTask(id, expectedHeads) {
-    return this.optimisticMutate(
-      id,
-      expectedHeads,
-      shown => shown.values.parentId && !inlineTask(shown) ? { parentId: "" } : null,
-      (_api, task) => {
-        if (inlineTask(task)) throw new Error(INLINE_PARENT);
-        return task.values.parentId ? { parentId: "" } : null;
-      },
-    );
+  unnestTask(shown) {
+    return this.moveTask(shown, task => {
+      if (inlineTask(task)) throw new Error(INLINE_PARENT);
+      return [{ set: { parentId: "" }, shown: shownOf(shown, ["parentId"]) }];
+    });
   },
 
-  move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null, field = this.dropField()) {
+  move(shown, groupKey, beforeId, { rankOnly = false, unparent = false, from = null, field = this.dropField() } = {}) {
     if (groupKey === OTHER_ASSIGNEES) return Promise.reject(new Error("Other assignments is a display group, not a member. Choose a member or Unassigned."));
-    const state = copy(this.state), actor = this.plugin.snapshot().actor;
-    const { rankPlan, saveRanks } = require("./task-order");
-    let requested;
-    const patchFor = (task, snapshot) => {
-      let plan = null;
+    const { rankPlan, orderChanges, orderRefusal } = require("./task-order");
+    const state = copy(this.state);
+    return this.moveTask(shown, (task, preview) => {
+      const snapshot = this.plugin.snapshot();
+      if (!same(state, copy(this.state))) throw new Error("The board filters, grouping or sort changed during the move. Retry in the current view.");
       if (field === "status" && !STATUSES.includes(groupKey) && groupKey !== "archived") throw new Error("Unknown status column.");
       if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-      const patch = { ...(rankOnly || staysInGroup(task, field, from, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
+      const { set = {}, ...people } = rankOnly || staysInGroup(task, field, from, groupKey) ? {} : groupChange(task, field, from, groupKey);
+      if (unparent && task.values.parentId) set.parentId = "";
+      let plan = [];
       if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
         const group = this.visibleTasks(snapshot).filter(r => inGroup(r, field, groupKey));
         const parents = parentsOf(group);
         const order = hierarchy(group, parents).map(i => i.record).filter(r => r.id !== task.id);
         const index = beforeId ? order.findIndex(r => r.id === beforeId) : order.length;
         if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
-        const level = patch.parentId === "" ? "" : parents.get(task.id) ?? (parents.has(task.values.parentId) ? task.values.parentId : "");
+        const level = set.parentId === "" ? "" : parents.get(task.id) ?? (parents.has(task.values.parentId) ? task.values.parentId : "");
         const siblings = order.slice(0, index).filter(r => parents.get(r.id) === level);
-        const at = siblings.length;
-        plan = rankPlan(siblings.concat(task, order.slice(index).filter(r => parents.get(r.id) === level)), at);
-        const val = plan.find(item => item.id === id).value;
-        if (val !== task.values.rank) patch.rank = val;
+        plan = rankPlan(siblings.concat(task, order.slice(index).filter(r => parents.get(r.id) === level)), siblings.length);
       }
-      return { patch, plan };
-    };
-    return this.optimisticMutate(
-      id,
-      expectedHeads,
-      shown => {
-        requested = patchFor(shown, this.plugin.snapshot());
-        return requested.patch;
-      },
-      async (api, task) => {
-        if (!same(state, copy(this.state))) throw new Error("The board filters, grouping or sort changed during the move. Retry in the current view.");
-        const move = patchFor(task, this.plugin.snapshot());
-        if (move.plan?.length > 1 || requested?.plan?.length > 1) {
-          if (!same(requested, move)) throw new Error("The target position changed or is filtered out. Retry the move.");
-          await saveRanks(this.plugin, api, actor, move.plan, id, move.patch);
-          return null;
-        }
-        return move.patch;
-      },
-    );
+      const changes = orderChanges(plan, { id: task.id, set, ...people, shown: shownOf(shown, [...Object.keys(set), ...(plan.length ? ["parentId", "rank"] : [])]) });
+      if (preview !== undefined && Math.max(changes.length, preview?.length || 0) > 1 && !same(preview, changes)) throw new Error("The target position changed or is filtered out. Retry the move.");
+      return changes;
+    }).catch(error => { throw orderRefusal(error, shown.id); });
   },
 };
 

@@ -1,7 +1,8 @@
 "use strict";
 
 let _core = null;
-const inOrder = events => (_core ||= require("./core-constants")).causalOrder(events);
+const core = () => (_core ||= require("./core-constants"));
+const inOrder = events => core().causalOrder(events);
 
 const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
 const WEIGHT = Object.freeze({ pending: 0, revised: 1, approved: 2, "changes-requested": 3 });
@@ -11,6 +12,19 @@ const FIRST = Object.freeze({ state: "pending", start: "pending", round: 1, vers
 const timeOf = v => Date.parse(v) || 0;
 const personOf = e => e.by || e.actor || "";
 const waits = step => step.state === "pending" || step.state === "revised";
+
+const MARKS = /(\]\])(?: · round:(\d+):(pending|revised):(\S*))?(?: · changes:([a-z0-9-]+))?(?= · @[a-z0-9-]+$|$)/;
+function standingMarks({ round, since = "", state, by = "" }, decision, ballots) {
+  const isAsked = state === "changes-requested", start = isAsked ? replay(decision, ballots).start : state;
+  return (round > 1 ? ` · round:${round}:${start}:${since}` : "") + (isAsked && by ? ` · changes:${by}` : "");
+}
+const shownRationale = values => (core().isReviewDecision(values) ? String(values.rationale || "").replace(MARKS, "$1") : values?.rationale || "");
+
+function firstStep(event) {
+  const [, , number, start, since, asker] = MARKS.exec(event.patch?.rationale || "") || [], round = Number(number);
+  const isMarked = Number.isSafeInteger(round) && round > 1 && (!since || core().iso(since)), step = isMarked ? { ...FIRST, round, start, state: start, since } : FIRST;
+  return asker ? { ...step, state: "changes-requested", by: asker } : { ...step, by: personOf(event) };
+}
 
 function votesOf(ballots, until) {
   const votes = [];
@@ -67,7 +81,7 @@ function reader(history, ballots, until) {
 
   const stepOf = (e, base) => {
     const { status, outcome } = e.patch || {}, by = personOf(e);
-    if (!e.parents?.length) return { ...FIRST, by };
+    if (!e.parents?.length) return firstStep(e);
     if (status === "closed" && outcome === "approve") {
       const vote = supporter(e, base, "approve");
       return vote && { ...base, state: "approved", by: vote.voter };
@@ -102,4 +116,4 @@ function roundAt(decision, ballots = [], at = Infinity) {
   return replay(decision, ballots, Number.isNaN(limit) ? Infinity : limit).round;
 }
 
-module.exports = { replay, roundAt, CLOSED_STATES, compareStates };
+module.exports = { replay, roundAt, standingMarks, shownRationale, CLOSED_STATES, compareStates };

@@ -1,16 +1,16 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
 
-const KIT_KEY = Symbol.for("orbit.kitStyles.v1");
-
-function setup(options = {}) {
+function setup(options = {}, inject = () => ({})) {
   const environment = createEnvironment(options);
-  const modules = {};
-  const picker = loadOrbitModule("ui/date-picker.js", { build: "0.1.0-dev.12+2026.11.22", obsidian: { Platform: { isMobile: false } } });
-  const overlay = loadOrbitModule("ui/overlay.js", { build: "0.1.0-dev.12+2026.11.22" });
-  return Object.assign(environment, { picker, overlay, modules });
+  const { win } = environment;
+  const globals = { globalThis: win, Date: win.Date, ...inject(win) };
+  const build = "0.1.0-dev.12+2026.11.22";
+  const picker = loadOrbitModule("ui/date-picker.js", { build, globals, obsidian: { Platform: { isMobile: false } } });
+  const overlay = loadOrbitModule("ui/overlay.js", { build, globals });
+  return Object.assign(environment, { picker, overlay });
 }
 
 function keymapApp() {
@@ -20,10 +20,6 @@ function keymapApp() {
 
 const panelOf = doc => doc.querySelector(".orbit-ui-date-picker");
 const typeInto = (environment, input, text) => { input.value = text; environment.event(input, "input"); };
-
-afterEach(() => {
-  delete globalThis[KIT_KEY];
-});
 
 describe("date picker on the overlay stack", () => {
   it("follows its field without a polling timer, an interval or a document-wide observer", () => {
@@ -37,7 +33,7 @@ describe("date picker on the overlay stack", () => {
     assert.equal(counters.mutationObservers, 0);
     field.remove();
     environment.fireResize();
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
     assert.equal(environment.listenerCount(doc), 0);
     assert.equal(environment.listenerCount(environment.win), 0);
     assert.equal(counters.observers, 0);
@@ -55,7 +51,7 @@ describe("date picker on the overlay stack", () => {
     assert.deepEqual(picked, []);
     key(input, "Enter");
     assert.deepEqual(picked, ["2031-05-06"]);
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("an outside press keeps a complete typed date, and only a complete one", () => {
@@ -100,7 +96,7 @@ describe("date picker on the overlay stack", () => {
     assert.equal(first.getAttribute("aria-expanded"), "false");
     assert.equal(second.getAttribute("aria-expanded"), "true");
     second.click();
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("a field disabled while its picker is open takes no choice", () => {
@@ -112,7 +108,37 @@ describe("date picker on the overlay stack", () => {
     field.disabled = true;
     panelOf(doc).querySelector("button.orbit-ui-pop-row").click();
     assert.deepEqual(changes, []);
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
+  });
+
+  it("a picker opened for a card stays open and moves along when the control it stands at is drawn again, and closes when the card leaves", () => {
+    const environment = setup();
+    const { doc, picker, key } = environment;
+    const picked = [], card = environment.element("div");
+    card.tabIndex = 0;
+    const draw = top => {
+      card.replaceChildren();
+      const control = card.appendChild(doc.createElement("button"));
+      control.rect = { left: 40, top, width: 80, height: 28 };
+      return control;
+    };
+    const open = () => picker.openDatePicker(card, { reference: () => card.querySelector("button"), onPick: value => picked.push(value) });
+    draw(100);
+    open();
+    const input = panelOf(doc).querySelector(".orbit-ui-date-picker-input"), before = parseInt(panelOf(doc).style.top, 10);
+    typeInto(environment, input, "2031-05-06");
+    draw(160);
+    environment.fireResize();
+    assert.equal(parseInt(panelOf(doc).style.top, 10) - before, 60);
+    assert.equal(input.value, "2031-05-06");
+    key(input, "Enter");
+    assert.deepEqual(picked, ["2031-05-06"]);
+    assert.ok(doc.activeElement === card);
+    open();
+    card.remove();
+    environment.fireResize();
+    assert.ok(panelOf(doc) === null);
+    assert.deepEqual(picked, ["2031-05-06"]);
   });
 
   it("Escape while a date is being composed leaves the picker open", () => {
@@ -127,7 +153,7 @@ describe("date picker on the overlay stack", () => {
     assert.ok(panelOf(doc));
     environment.event(input, "compositionend");
     escape.handler({ isComposing: false });
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("opened from inside a popover, it is that popover's child: a press inside the picker keeps the popover open", () => {
@@ -149,28 +175,26 @@ describe("date picker on the overlay stack", () => {
     picker.openDatePicker(environment.element("button", { text: "Due" }), { owner: plugin, onPick: value => picked.push(value) });
     typeInto(environment, panelOf(doc).querySelector(".orbit-ui-date-picker-input"), "2031-05-06");
     assert.equal(overlay.closeOverlays(plugin), 1);
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
     assert.deepEqual(picked, []);
   });
 });
 
 describe("date picker: work per keystroke and per field", () => {
   it("formats dates through cached formatters, never toLocaleDateString", () => {
-    const environment = setup();
-    const { picker } = environment;
-    const original = Date.prototype.toLocaleDateString;
-    const OriginalFormat = Intl.DateTimeFormat;
     let localized = 0, made = 0;
-    Date.prototype.toLocaleDateString = function (...args) { localized++; return original.apply(this, args); };
-    Intl.DateTimeFormat = function (...args) { made++; return new OriginalFormat(...args); };
-    try {
-      const host = environment.element("div");
-      for (let day = 1; day <= 28; day++) picker.dateField(host, { value: `2031-02-${String(day).padStart(2, "0")}`, label: "Due" });
-      for (let day = 1; day <= 28; day++) picker.dateField(host, { value: `2031-03-${String(day).padStart(2, "0")}`, label: "Due" });
-    } finally {
-      Date.prototype.toLocaleDateString = original;
-      Intl.DateTimeFormat = OriginalFormat;
-    }
+    const environment = setup({}, win => ({
+      Date: class extends win.Date {
+        toLocaleDateString(...args) { localized++; return super.toLocaleDateString(...args); }
+      },
+      Intl: { DateTimeFormat: class extends Intl.DateTimeFormat {
+        constructor(...args) { super(...args); made++; }
+      } },
+    }));
+    const { picker } = environment;
+    const host = environment.element("div");
+    for (let day = 1; day <= 28; day++) picker.dateField(host, { value: `2031-02-${String(day).padStart(2, "0")}`, label: "Due" });
+    for (let day = 1; day <= 28; day++) picker.dateField(host, { value: `2031-03-${String(day).padStart(2, "0")}`, label: "Due" });
     assert.equal(localized, 0);
     assert.ok(made <= 2, `made ${made} formatters`);
   });
@@ -255,7 +279,7 @@ describe("date picker rules that used to be comments", () => {
 
   it("today or tomorrow in a field shows the full date on hover", () => {
     const environment = setup();
-    const now = new Date();
+    const now = new environment.win.Date();
     const pad = number => String(number).padStart(2, "0");
     const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     const field = environment.picker.dateField(environment.element("div"), { value: today });

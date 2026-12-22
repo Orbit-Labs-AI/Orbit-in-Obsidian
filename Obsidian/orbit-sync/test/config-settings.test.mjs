@@ -36,6 +36,80 @@ for (const role of ["maintainer", "member"]) {
   });
 }
 
+test("a pull in the last turn before sharing settings keeps its values through a retry", async t => {
+  const base = { color: "red", size: 1 }, remote = { ...base, color: "green" }, pulled = { ...base, color: "blue" };
+  const { config, disk, plugin } = settings(t, { ...base, size: 2 }, remote);
+  config.state.base.alpha = base;
+  plugin.onExternalSettingsChange = async () => {};
+  const adapter = config.adapter;
+  let waiting = true;
+  for (const op of ["process", "write"]) {
+    const run = adapter[op];
+    adapter[op] = (path, ...args) => {
+      if (path === SHARED && waiting) { waiting = false; disk.outside.write(SHARED, JSON.stringify(pulled)); }
+      return run(path, ...args);
+    };
+  }
+  await config.applySettings("alpha");
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), pulled);
+  assert.ok(config.problems.get("settings-alpha")?.includes(SHARED));
+  await config.applySettings("alpha");
+  const combined = { color: "blue", size: 2 };
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), combined);
+  assert.deepEqual(JSON.parse(disk.text(DATA)), combined);
+  assert.deepEqual(config.state.base.alpha, combined);
+  assert.equal(config.problems.has("settings-alpha"), false);
+});
+
+test("a pull while Sync reads the plugin list keeps the new ignore rules outside its block", async t => {
+  const { config, disk } = settings(t, {}, {});
+  const list = ".obsidian/community-plugins.json";
+  disk.outside.write(".gitignore", "cache/\n");
+  disk.outside.write(list, '["alpha"]');
+  config.plugin.engine.touch = () => {};
+  disk.faults.after("readFile", { path: list }, () => disk.outside.write(".gitignore", "cache/\nHR drafts/\n"));
+  assert.equal(await config.updateGitignore(true), true);
+  disk.faults.assertUsed();
+  assert.match(disk.text(".gitignore"), /^cache\/\nHR drafts\/\n/);
+  assert.match(disk.text(".gitignore"), /plugins\/alpha\//);
+  assert.equal(await config.updateGitignore(true), false);
+});
+
+test("a pull that replaces .gitignore in the last turn before a write cannot be overwritten", async t => {
+  const { config, disk } = settings(t, {}, {});
+  disk.outside.write(".gitignore", "cache/\n");
+  config.plugin.engine.touch = () => {};
+  const adapter = config.adapter;
+  for (const op of ["process", "write"]) {
+    const run = adapter[op];
+    adapter[op] = (path, ...args) => {
+      if (path === ".gitignore") disk.outside.write(path, "HR drafts/\n");
+      return run(path, ...args);
+    };
+  }
+  await config.updateGitignore(true);
+  assert.match(disk.text(".gitignore"), /^HR drafts\/\n/);
+  assert.doesNotMatch(disk.text(".gitignore"), /cache\//);
+});
+
+test("a device that cannot take a file turn refuses a team write, and a deleted file stays deleted", async t => {
+  const { config, disk } = settings(t, { size: 2 }, { size: 1 });
+  const adapter = config.adapter, process = adapter.process;
+  config.state.base.alpha = { size: 1 };
+  adapter.process = undefined;
+  await config.applySettings("alpha");
+  assert.ok(config.problems.has("settings-alpha"));
+  assert.deepEqual(JSON.parse(disk.text(SHARED)), { size: 1 });
+  adapter.process = (path, ...args) => {
+    if (path === SHARED) disk.outside.remove(path);
+    return process(path, ...args);
+  };
+  await config.applySettings("alpha");
+  assert.equal(await adapter.exists(SHARED), false);
+  assert.ok(config.problems.get("settings-alpha")?.includes(SHARED));
+  assert.deepEqual(config.state.base.alpha, { size: 1 });
+});
+
 test("a maintainer can remove the last shared key without removing unrelated settings", async t => {
   const { config, disk } = settings(t, { recent: 9 }, { settings: { color: "red", extra: true } }, { policy: "keys", keys: ["settings.color"] });
   config.state.base.alpha = { settings: { color: "red" } };
@@ -238,4 +312,19 @@ test("a plugin that never answers a live update cannot block the next team setti
   await next;
   assert.ok(config.status().problems.some(text => text.includes("alpha")));
   assert.equal(JSON.parse(disk.text(".obsidian/plugins/beta/data.json")).size, 2);
+});
+
+test("the first settings of a plugin arrive with the next apply when their first write failed, and an empty file left behind is no obstacle", async t => {
+  const { config, disk, plugin } = settings(t, null, { size: 2 });
+  config.role = "member";
+  plugin.onExternalSettingsChange = async () => {};
+  disk.faults.fail("writeFile", { path: DATA, code: "EBUSY" });
+  await config.applySettings("alpha");
+  disk.faults.assertUsed();
+  assert.ok(config.problems.has("settings-alpha"));
+  await config.applySettings("alpha");
+  assert.deepEqual([JSON.parse(disk.text(DATA)), config.problems.has("settings-alpha")], [{ size: 2 }, false]);
+  disk.outside.write(DATA, "{\"size\":");
+  await config.applySettings("alpha");
+  assert.equal(disk.text(DATA), "{\"size\":", "a damaged file is still left as it is");
 });

@@ -1,7 +1,8 @@
 "use strict";
 
 const { parsePersonalTasks, stableJson } = require("../../orbit-core/collab/task-note-format");
-const { readableTaskNote, recordedTask } = require("../../orbit-core/collab/task-note-merge");
+const { readableTaskNote, writableTaskNote } = require("../../orbit-core/collab/task-note-merge");
+const { disputeOf } = require("../../orbit-core/collab/task-dispute");
 const { assertCanEdit, canEdit, configurePermissions } = require("../../orbit-core/collab/permissions");
 const { assertRelations } = require("../../orbit-collab-core/task-relations");
 
@@ -17,10 +18,17 @@ function changedTasks(before, after) {
   });
 }
 
-function changesOf({ record, before, edit, after }) {
-  if (after && readableTaskNote(after)) return changedTasks(before, after);
-  const { id, key } = recordedTask(record) || {}, concerns = task => (id ? task.data.id === id : edit && task.start <= edit.from && edit.to <= task.end);
-  return tasksIn(before).filter(concerns).map(task => ({ task: asRecord(task), patch: key ? { [key]: null } : {} }));
+function namedTask({ record, before, find }) {
+  const { id, keys } = disputeOf(record) || {};
+  if (!id) return null;
+  const here = tasksIn(before).find(task => task.data.id === id), task = here ? asRecord(here) : find(id);
+  return { task, patch: Object.fromEntries(keys.map(key => [key, null])) };
+}
+
+function changesOf({ record, before, edit, after, find }) {
+  const named = namedTask({ record, before, find }), changed = after && readableTaskNote(after) ? changedTasks(before, after) : null;
+  if (named) return [...(changed || []), ...(named.task ? [named] : [])];
+  return changed || tasksIn(before).filter(task => edit && task.start <= edit.from && edit.to <= task.end).map(task => ({ task: asRecord(task), patch: {} }));
 }
 
 function refusalOf({ actor, isAdmin, ...choice }) {
@@ -28,7 +36,7 @@ function refusalOf({ actor, isAdmin, ...choice }) {
   for (const { task, patch } of changesOf(choice)) {
     try { assertCanEdit(task, actor, patch); }
     catch {
-      const { owner, permission, assignees, editors } = task.values, others = permission === "participants" && !canEdit(task, actor) ? [...assignees, ...editors] : [];
+      const { owner, permission, editors = [] } = task.values, others = permission === "participants" && !canEdit(task, actor) ? [...(task.assignees || []), ...editors] : [];
       return { reason: actor ? "task" : "unknown", owners: [...new Set([owner, ...others])], pending: !actor };
     }
   }
@@ -41,4 +49,4 @@ function assertRelationsKept(before, after, { actor, isAdmin, others }) {
   for (const { task, patch } of changedTasks(before, after)) assertRelations(task, { ...task.values, ...patch }, task.values, { actor, tasks });
 }
 
-module.exports = { readableTaskNote, recordedTask, refusalOf, assertRelationsKept };
+module.exports = { readableTaskNote, writableTaskNote, disputeOf, refusalOf, assertRelationsKept };

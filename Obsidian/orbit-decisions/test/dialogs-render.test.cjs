@@ -116,12 +116,13 @@ describe("decision dialog rendering", () => {
     assert.equal(child.titleInput.value, "Revised locally");
     assert.equal(child.editing?.rows[0].input.value, "Local option");
     assert.equal(child.editSaveButton.disabled, false);
+    child.titleInput.focus();
     assert.equal(host.app.keymap.stack.length, 1);
     mounted.destroy();
     assert.equal(host.app.keymap.stack.length, 0);
   });
 
-  it("remounting a vote keeps unsaved fields against the original heads, not the newer vote", async () => {
+  it("remounting a vote keeps unsaved fields against the version they were begun from, not the newer vote", async () => {
     const host = await dialogHost(), id = await host.decision(), box = host.doc.createElement("div");
     host.doc.body.appendChild(box);
     const first = host.plugin.mountDecisionDetail(box, id);
@@ -133,10 +134,11 @@ describe("decision dialog rendering", () => {
     const d = host.api.get("decision", id);
     await host.api.mutate("decision", id, { title: "From elsewhere" }, { expectedHeads: d.heads });
     const second = host.plugin.mountDecisionDetail(box, id, { editDraft });
-    assert.deepEqual(second.child.editing?.heads, d.heads);
+    assert.match(second.child.editing.effects.textContent, /From elsewhere/);
     assert.equal(second.child.titleInput.value, "Unsaved");
     assert.equal(second.child.editing.rows[1].input.value, "Second changed");
-    await assert.rejects(second.child.saveEdit(), /changed elsewhere/);
+    await second.child.saveEdit();
+    assert.match(second.child.editing.status.textContent, /changed elsewhere/);
     assert.equal(host.api.get("decision", id).values.title, "From elsewhere");
     second.child.cancelEdit();
     assert.equal(host.app.keymap.stack.length, 0);

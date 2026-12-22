@@ -6,7 +6,8 @@ const { safePath, archivedPath, safeNotePath } = require("../../orbit-core/stora
 const { inStore } = require("../../orbit-core/collab/store-layout");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
 const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
@@ -320,7 +321,7 @@ class DecisionRequests {
     const eff = def.length
       ? V.editEffects(api, d, patch)
       : { recheck: false, voided: [] };
-    const rec = await write(P.withMovedLinks(api, d.values, patch));
+    const rec = await write(await P.withMovedLinks(api, d.values, patch));
     return {
       decision: await this.describeWithRef(api, rec),
       changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)),
@@ -360,9 +361,9 @@ class DecisionRequests {
       if (l.kind === "decision" && l.target.length < 36) {
         const m = (d.values.links || []).filter(i => i.kind === "decision" && i.target.startsWith(l.target.toLowerCase()));
         if (m.length === 1) l.target = m[0].target;
-      } else if (l.kind === "page") l.target = followPage(api, l.target);
+      }
     }
-    const patch = V.linkPatch(d.values, V.computeLinks(api, followedLinks(api, d.values), { add, remove }));
+    const patch = await V.linkPatch(api, d.values, { add, remove });
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
     return { decision: await this.describeWithRef(api, await write(patch)), changed: Object.keys(patch) };
   }
@@ -497,7 +498,7 @@ class DecisionRequests {
     let line = 0;
     try {
       await saveNote();
-      await this.app.vault.process(file, text => {
+      await require("../../orbit-core/storage/note-text").processNote(this.app.vault, file, text => {
         needActor(this, api, actor);
         placed = place(text);
         check();
@@ -512,7 +513,7 @@ class DecisionRequests {
         reference
           ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
           : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.",
-        { id, path: file.path, message: err.message, reference },
+        { id, path: file.path, message: P.agentError(err).message, reference },
       );
     }
     return { decision: this.describeDecision(api, api.get("decision", id), { reference: file.path }), path: file.path, line };

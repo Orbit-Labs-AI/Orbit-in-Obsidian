@@ -22,6 +22,15 @@ function currentDecision(plugin, api, id, actor) {
   return d;
 }
 
+function ballotGate(plugin, api, id, actor, wording) {
+  return () => {
+    const current = currentDecision(plugin, api, id, actor);
+    needLive(plugin.app, current, P.ARCHIVED_VOTE);
+    need(!V.hasConflicts(current), "conflict", P.MISSING_CONFLICT);
+    need(V.ballotWording(current.values) === wording, "wording", P.BALLOT_CHANGED);
+  };
+}
+
 function writeTiebreak(plugin, api, d, actor, choice) {
   need(d, "not-found", "Decision unavailable.");
   const beforeWrite = () => {
@@ -73,4 +82,4 @@ function writeOwner(api, d, patch, gate) {
   return api.mutate("decision", d.id, patch, { expectedHeads: d.heads, beforeWrite });
 }
 
-module.exports = { needActor, needLive, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT };
+module.exports = { needActor, needLive, ballotGate, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT };

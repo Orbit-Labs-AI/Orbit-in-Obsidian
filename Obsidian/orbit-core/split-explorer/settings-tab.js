@@ -251,21 +251,22 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       s.addText((x) => x.setPlaceholder(defs.archive).setValue(cfg.archive).onChange(this.deferSave((v) => p.updateSettings({ archive: v }), 500)));
       this.markShared(s, 'archive');
     });
+    const vaultText = p.rulesOf('vault');
     this._draftSetting(add, {
       name: t.vaultRules,
       desc: t.vaultRulesDesc,
       scope: 'vault',
-      value: p.vaultText,
+      value: vaultText,
       rows: 8,
       help: { value: t.defaultNoFile, examples: VAULT_EXAMPLES.map((i) => t.patterns[i]) },
       extra: (s) => {
         const st = s.controlEl.createDiv({ cls: 'split-explorer-rule-status' });
-        if (p.vaultConflict) {
+        if (p.rules.conflicted()) {
           st.addClass('split-explorer-warning');
           st.setText(t.conflict);
           s.addButton((b) => b.setButtonText(t.resolve).setWarning().onClick(() => busyAction(p, b, () => p.resolveConflict(), () => this.display())));
         } else {
-          st.setText(p.vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(p.vaultText).filter((l) => l[0] !== '#').length));
+          st.setText(vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(vaultText).filter((l) => l[0] !== '#').length));
         }
       },
     });

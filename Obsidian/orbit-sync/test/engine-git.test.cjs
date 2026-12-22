@@ -2,6 +2,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { execFile } = require("node:child_process");
 const { createGit, classify, GitError, MUTATING_TIMEOUT_MS } = require("../src/git");
@@ -20,6 +22,52 @@ test("a shell's Git repository never receives vault edits even when its branch a
   assert.equal(engine.status().state, "synced", engine.status().detail);
   assert.equal(other.head(other.remote), original);
   assert.equal(vault.remoteText(note), "only for vault members\n");
+});
+
+test("a shallow clone cannot treat the start of its history as the commit that recorded a conflict", async t => {
+  const s = scratchRepos(), record = "Collaboration/state/conflicts/one.json", note = "notes/a.md";
+  t.after(s.cleanup);
+  s.commitAs(s.maint, "conflict", { [record]: "{}\n" });
+  s.commitAs(s.maint, "a colleague edits the note", { [note]: "more text\n" });
+  const dir = path.join(s.root, "shallow");
+  s.git(s.root, "clone", "-q", "--depth=1", pathToFileURL(s.remote).href, dir);
+  const engine = engineFor(s, dir);
+  assert.equal(await engine.changedSince([record], note), null);
+  s.git(dir, "fetch", "-q", "--deepen=1");
+  assert.equal(await engine.changedSince([record], note), null, "the record is still at the boundary");
+  s.git(dir, "fetch", "-q", "--deepen=1");
+  assert.equal(await engine.changedSince([record], note), true);
+  assert.equal(await engine.changedSince([record], "README.md"), false);
+  assert.equal(await engine.changedSince(["README.md"], note), true, "a real root commit has no hidden parent");
+});
+
+test("Sync follows a nested Git login file when it appears or changes, without rereading unchanged settings", async t => {
+  const s = scratchRepos(), calls = [];
+  t.after(s.cleanup);
+  s.env.GIT_CONFIG_NOSYSTEM = "0";
+  s.env.GIT_CONFIG_SYSTEM = path.join(s.root, "system");
+  const user = login => `[user]\n email = ${login}@users.noreply.github.com\n`;
+  s.write(s.root, "system", user("bob"));
+  s.git(s.bob, "config", "--unset", "user.email");
+  s.git(s.bob, "config", "includeIf.gitdir:**/bob/.git.path", "profile");
+  s.write(s.bob, ".git/profile", "[include]\n path = login\n");
+  const engine = engineFor(s, s.bob, { calls });
+  const verify = async login => {
+    assert.equal(s.git(s.bob, "config", "user.email").trim(), login + "@users.noreply.github.com");
+    calls.length = 0;
+    assert.equal(await engine.localLogin(), login);
+    assert.equal(await engine.localLogin(), login);
+    assert.equal(calls.filter(args => args[0] === "config").length, 1);
+  };
+  await verify("bob");
+  s.write(s.bob, ".git/login", user("alice"));
+  await verify("alice");
+  s.write(s.bob, ".git/login", user("alice-work"));
+  await verify("alice-work");
+  s.write(s.bob, ".git/login", "");
+  await verify("bob");
+  s.write(s.root, "system", user("carol"));
+  await verify("carol");
 });
 
 test("repository variables are stripped case-insensitively before setting a private index", async () => {
@@ -98,6 +146,32 @@ function hangingExecFile(record) {
     record.options.push(options);
     return child;
   };
+}
+
+for (const command of ["fetch", "push"]) {
+  test(`${command} may take more than two minutes, but two awake minutes without progress still stop it`, async () => {
+    const clock = fakeClock(), record = { kills: 0, options: [] }, stderr = new EventEmitter();
+    let argv;
+    const git = createGit({ cwd: os.tmpdir(), binary: "git", clock, execFile(...args) {
+      argv = args[1];
+      return Object.assign(hangingExecFile(record)(...args), { stderr });
+    } });
+    const running = git.run([command, "origin"], { timeout: 120000 }).catch(error => error);
+    for (const n of [25, 50, 75]) {
+      await clock.advance(75000);
+      stderr.emit("data", Buffer.from(`Writing objects: ${n}%\r`));
+      assert.equal(record.kills, 0);
+    }
+    assert.ok(argv.includes("--progress"));
+    await clock.advance(119999);
+    assert.equal(record.kills, 0);
+    await clock.advance(1);
+    assert.equal((await running).code, "TIMEOUT");
+    stderr.emit("data", Buffer.from("late output"));
+    assert.equal(record.kills, 1);
+    assert.equal(clock.pending(), 0);
+    assert.equal(stderr.listenerCount("data"), 0);
+  });
 }
 
 for (const timersPause of [false, true]) {

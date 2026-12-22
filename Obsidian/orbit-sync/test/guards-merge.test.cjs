@@ -9,6 +9,15 @@ const merge = (path, base, ours, theirs, extra = {}) => mergeFile({ path, base: 
 const textOf = result => (result.content === null ? null : result.content.toString("utf8"));
 const MARKERS = /^(?:<{7}|={7}|>{7})/m;
 
+test("a newly added property block stays above a new first line in either merge order", () => {
+  const base = "Body\n", added = "First\n" + base, block = "---\ntags: [a]\n---\n", tagged = block + base;
+  for (const [ours, theirs] of [[added, tagged], [tagged, added]]) {
+    const result = merge("note.md", base, ours, theirs);
+    assert.equal(textOf(result), block + added);
+    assert.equal(result.conflicts.length, 0);
+  }
+});
+
 const { bannerLine } = require("../../orbit-core/collab/review-state");
 const decision = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b";
 const reviewLine = (state, actor, id = decision) => bannerLine(state, ["bob", "carol"], actor, id);
@@ -201,6 +210,23 @@ test("A merge never writes conflict markers, keeps every line ours added, and ke
     for (const line of ours) if (!inBase.has(line)) assert.ok(inResult.has(line), `round ${round}: ours' line ${JSON.stringify(line)}`);
     for (const line of theirs) if (!inBase.has(line) && !ours.includes(line)) assert.ok(inResult.has(line) || quoted.includes(line), `round ${round}: theirs' line ${JSON.stringify(line)}`);
   }
+});
+
+const numbered = (...items) => `# 清单\n\n${items.map((item, n) => `${n + 1}. ${item}\n`).join("")}`;
+const [NEEDS, DRAFT, OFFERS, CONTRACT] = ["收集客户的需求", "写出方案的初稿", "找供应商要报价", "和法务签好合同"];
+
+test("two members who each delete another item of a numbered list lose neither deletion without a question", () => {
+  const base = numbered(NEEDS, DRAFT, OFFERS, CONTRACT), sides = [numbered(DRAFT, OFFERS, CONTRACT), numbered(NEEDS, OFFERS, CONTRACT)];
+  for (const [ours, theirs] of [sides, [...sides].reverse()]) {
+    const result = merge("note.md", base, ours, theirs), text = textOf(result);
+    assert.ok(result.conflicts.length || ![NEEDS, DRAFT].some(item => text.includes(item)), `a deleted item is back:\n${text}`);
+  }
+});
+
+test("an item of a numbered list never stands in its old and its new form without a question", () => {
+  const next = "找供应商要最低报价", base = numbered(NEEDS, DRAFT, OFFERS, CONTRACT);
+  const result = merge("note.md", base, numbered(DRAFT, next, CONTRACT), numbered(DRAFT, OFFERS, CONTRACT)), text = textOf(result);
+  assert.ok(result.conflicts.length || (text.includes(next) && !text.includes(OFFERS)), text);
 });
 
 test("the name of a conflict copy is known again for its own file, and no other name is", () => {

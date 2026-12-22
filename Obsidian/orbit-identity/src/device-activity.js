@@ -2,9 +2,14 @@
 
 const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
+const { accountFileExpired } = require("../../orbit-collab-core/account-state");
 const { validateStateFile, MAX_BYTES, FUTURE, utf8Bytes } = require("../../orbit-core/storage/account-state");
+const { statMtimeMs } = require("../../orbit-core/storage/vault-paths");
 
-const MONTH = 30 * 86400000;
+const MONTH = 30 * 86400000, SILENT = 180 * 86400000;
+const DEVICE_FILE = /([^/]+)--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/;
+const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
+const isIn = (path, folder) => path.startsWith(`${folder}/`);
 
 function recentDevices(devices, now, interval = MONTH) {
   return [...devices.values()].filter(entry => entry.record && (entry.activityUnknown
@@ -42,4 +47,38 @@ async function readDeviceActivity(plugin, now = Date.now()) {
   }
 }
 
-module.exports = { recentDevices, readDeviceActivity };
+async function unchangedFor(adapter, path, interval, now) {
+  const time = statMtimeMs(await adapter.stat(path).catch(() => null));
+  return Number.isFinite(time) && now - time > interval;
+}
+
+const unreadRecords = (plugin, files) => files.filter(path => isIn(path, place("devices")) && path.endsWith(".json") && !plugin.devices.get(path)?.record);
+
+async function devicesBefore(plugin, files, isOlder, now = Date.now()) {
+  const found = recentDevices(plugin.devices, now).filter(record => isOlder(record.build));
+  for (const path of unreadRecords(plugin, files)) {
+    if (await unchangedFor(plugin.app.vault.adapter, path, MONTH, now)) continue;
+    const [, login = nameOf(path), device = "?"] = DEVICE_FILE.exec(path) || [];
+    found.push({ login, device, build: "?" });
+  }
+  return found;
+}
+
+async function silentDeviceFiles(plugin, files, now = Date.now()) {
+  const { adapter } = plugin.app.vault, own = new Map(), silent = [];
+  const inUse = new Set([plugin.deviceId(), ...recentDevices(plugin.devices, now, SILENT).map(record => record.device), ...unreadRecords(plugin, files).map(path => DEVICE_FILE.exec(path)?.[2])]);
+  for (const path of files) {
+    const device = DEVICE_FILE.exec(path)?.[2];
+    if (device && !inUse.has(device) && (isIn(path, place("devices")) || isIn(path, place("accounts")))) own.set(device, [...(own.get(device) || []), path]);
+  }
+  for (const [device, paths] of own) {
+    const traces = files.filter(path => nameOf(path).includes(device.slice(0, 8)));
+    if ((await Promise.all(traces.map(path => unchangedFor(adapter, path, SILENT, now)))).includes(false)) continue;
+    for (const path of paths) {
+      if (isIn(path, place("devices")) || accountFileExpired(await adapter.read(path).catch(() => ""), path, now)) silent.push({ path, device: device.slice(0, 8) });
+    }
+  }
+  return silent;
+}
+
+module.exports = { recentDevices, readDeviceActivity, devicesBefore, silentDeviceFiles };
