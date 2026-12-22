@@ -414,7 +414,9 @@ class OrbitProjectsPlugin extends Plugin {
   async setProjects(projects) {
     if (!this.active || !this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
     const expected = bindings.serialize({ projects: this.projectsMap });
-    const replacement = bindings.validate({ schema: bindings.SCHEMA, projects }).projects;
+    let replacement;
+    try { replacement = bindings.validate({ schema: bindings.SCHEMA, projects }).projects; }
+    catch (error) { throw requestErrors().requestRefusal(error.message, "INVALID_ARGUMENT"); }
     return this.changeBindings(current => {
       if (bindings.serialize({ projects: current }) !== expected) throw bindingConflict();
       return replacement;

@@ -102,7 +102,7 @@ class LifecycleService {
       if (r.reason === "loading") throw refused(t("Access rules are still loading. Wait a moment and try again."), "NOT_READY");
       if (no.push(A(r.owners).length ? `${p} (${r.owners.map(l => "@" + l).join(", ")})` : p) > 2) break;
     }
-    chk(!no.length, t("You may not {action} {files}. Ask the people in charge; nothing was changed.", { action: t(action), files: no.join(", ") }));
+    chk(!no.length, t("You may not {action} {files}. Ask the people in charge; nothing was changed.", { action: t(action), files: no.join(", ") }), "FORBIDDEN");
   }
   held(k, id) { return safe(() => this.plugin.journal?.heldRecord?.(k, id), null); }
   heldK(k) { const i = typeof k === "string" ? k.indexOf(":") : -1; return i > 0 && Boolean(this.held(k.slice(0, i), k.slice(i + 1))); }
@@ -388,7 +388,7 @@ class LifecycleService {
     try { this.plugin.setIssue?.("lifecycle-partial", msg); } catch {}
   }
   async withLock(fn) {
-    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
+    if (this.applying) throw refused(t("Orbit is already archiving or deleting documents. Please wait."), "CONFLICT");
     const p = Promise.resolve().then(fn);
     this.applying = p;
     try { return await p; }
@@ -428,10 +428,10 @@ class LifecycleService {
   async retry(id) {
     await this.ensureLoaded();
     const op = this.records.get(id), f = this.facts();
-    if (op && f.reverted.has(id)) throw new Error(t("The documents of this {action} are back, so there is nothing left to try again.", { action: t(op.action) }));
-    chk(op && unfinished(op, f), t("Only an unfinished archive, deletion or restore can be tried again."));
+    if (op && f.reverted.has(id)) throw refused(t("The documents of this {action} are back, so there is nothing left to try again.", { action: t(op.action) }), "CONFLICT");
+    chk(op && unfinished(op, f), t("Only an unfinished archive, deletion or restore can be tried again."), op ? "CONFLICT" : "NOT_FOUND");
     const actor = this.actor(), source = this.retrySource(op, f);
-    chk(source, t("Only the member who ran it or a maintainer can try it again."));
+    chk(source, t("Only the member who ran it or a maintainer can try it again."), "FORBIDDEN");
     this.plugin.workspaceService.assertWrite();
     try {
       if (op.action !== "restore") return await this.withLock(() => this.again(op));
@@ -513,9 +513,9 @@ class LifecycleService {
   chMap(ch) {
     if (ch instanceof Map) return ch;
     const msg = t("Choices are an object of item keys and keep, archive or delete.");
-    chk(O(ch), msg);
+    chk(O(ch), msg, "INVALID_ARGUMENT");
     const m = new Map();
-    for (const [k, v] of Object.entries(ch)) { chk(AC.includes(v), msg); m.set(k, v); }
+    for (const [k, v] of Object.entries(ch)) { chk(AC.includes(v), msg, "INVALID_ARGUMENT"); m.set(k, v); }
     return m;
   }
   planDesc(g, tgt, action, choices) {
@@ -542,8 +542,8 @@ class LifecycleService {
     return desc;
   }
   async _impact({ action = "archive", paths = [], choices = {} } = {}) {
-    chk(action === "archive" || action === "delete", t("Choose archive or delete."));
-    chk(Array.isArray(paths) && paths.length && !paths.some(p => typeof p !== "string"), t("Name the documents or folders as a list of vault paths."));
+    chk(action === "archive" || action === "delete", t("Choose archive or delete."), "INVALID_ARGUMENT");
+    chk(Array.isArray(paths) && paths.length && !paths.some(p => typeof p !== "string"), t("Name the documents or folders as a list of vault paths."), "INVALID_ARGUMENT");
     await this.ensureLoaded();
     const given = [], miss = [];
     for (const raw of paths) {
@@ -554,10 +554,10 @@ class LifecycleService {
       }
       f ? given.push(f) : miss.push(p);
     }
-    chk(!miss.length, t("No file or folder at {paths}.", { paths: miss.slice(0, 3).join(", ") }));
+    chk(!miss.length, t("No file or folder at {paths}.", { paths: miss.slice(0, 3).join(", ") }), "NOT_FOUND");
     const roots = outermost(given), files = roots.flatMap(f => (isDir(f) ? walk(f, hiddenPath) : [f.path])), actor = this.actor(), seen = new Map();
     await this.settleNotes(roots);
-    const look = async p => { const found = await evidenceOf(this.app, p); chk(found, t("No file or folder at {paths}.", { paths: p })); seen.set(p, found); };
+    const look = async p => { const found = await evidenceOf(this.app, p); chk(found, t("No file or folder at {paths}.", { paths: p }), "NOT_FOUND"); seen.set(p, found); };
     for (const root of roots) await look(root.path);
     const tgt = { files, roots, seen, actor }, g = await this.graph(), desc = this.planDesc(g, tgt, action, choices), byP = new Map();
     tgt.heads = new Map(desc.items.filter(i => i.may.delete).map(i => [i.key, this.headOf("purge", i)]));
@@ -633,7 +633,7 @@ class LifecycleService {
     const { desc: impact, g, tgt: { roots, files, seen, actor, heads } } = await this._impact({ action, paths, choices }), disk = roots.flatMap(r => [...seen.get(r.path).files.keys()]);
     this.assertIndexed(disk, files);
     const long = [...disk, ...roots.map(r => r.path)].find(p => p.length > MAX_PATH);
-    chk(!long, t("{path} is too long a path for Orbit to keep track of. Shorten it first.", { path: long }));
+    chk(!long, t("{path} is too long a path for Orbit to keep track of. Shorten it first.", { path: long }), "INVALID_ARGUMENT");
     const exp = action === "archive" ? to : "", dest = action === "archive" ? this.archDest(roots, exp) : null;
     this.assertMay(action, [...new Set([...roots.map(r => r.path), ...disk])], dest);
     const attB = exp
@@ -657,12 +657,12 @@ class LifecycleService {
   assertShown(shown, now) {
     const filesIn = seen => new Map([...seen.values()].flatMap(found => [...found.files])), was = filesIn(shown.seen), is = filesIn(now.seen);
     const changed = [...new Set([...was.keys(), ...is.keys()])].filter(p => was.get(p)?.bytes !== is.get(p)?.bytes);
-    chk(!changed.length, t("{files} changed in the meantime, so nothing was done. Look at it again, then repeat.", { files: changed.slice(0, 3).join(", ") }));
+    chk(!changed.length, t("{files} changed in the meantime, so nothing was done. Look at it again, then repeat.", { files: changed.slice(0, 3).join(", ") }), "CONFLICT");
     const keysOf = im => [...im.items, ...im.attachments.collected.map(a => ({ ...a, key: "attachment:" + a.key }))].filter(i => !i.locked);
     const known = new Set(keysOf(shown.impact).map(i => i.key)), late = keysOf(now.impact).filter(i => i.choice !== "keep" && !known.has(i.key));
-    chk(!late.length, t("{count} more item(s) would go with it now than you were shown, so nothing was done. Look at it again, then repeat.", { count: late.length }));
+    chk(!late.length, t("{count} more item(s) would go with it now than you were shown, so nothing was done. Look at it again, then repeat.", { count: late.length }), "CONFLICT");
     const edited = now.plan.items.filter(i => i.step === "purge" && (!i.ref || i.ref !== shown.heads.get(ik(i))));
-    chk(!edited.length, t("{count} decision(s) or thread(s) that would be deleted changed in the meantime, so nothing was done. Look at it again, then repeat.", { count: edited.length }));
+    chk(!edited.length, t("{count} decision(s) or thread(s) that would be deleted changed in the meantime, so nothing was done. Look at it again, then repeat.", { count: edited.length }), "CONFLICT");
   }
   assertGoing(actor) {
     if (this.disposed) throw new Halted(stopped());
@@ -670,7 +670,7 @@ class LifecycleService {
   }
   assertIndexed(disk, index) {
     const read = new Set(disk.map(nfc)), listed = new Set(index.map(nfc)), late = [...read].find(p => !listed.has(p)) || [...listed].find(p => !read.has(p));
-    chk(!late, t("Obsidian is still reading {path}. Wait a moment and try again; nothing was changed.", { path: late }));
+    chk(!late, t("Obsidian is still reading {path}. Wait a moment and try again; nothing was changed.", { path: late }), "NOT_READY");
   }
   async current() {
     await this.load();
@@ -747,7 +747,8 @@ class LifecycleService {
     return documents.flatMap(d => (tracked.get(nfc(d.path)) || []).filter(({ op, entry }) => nfc(entry.path) === nfc(d.path) && !this.docBack(entry, op)).map(({ op }) => op));
   }
   async commitOp({ action, agent = null, dryRun = false, actor = this.actor(), first, again }) {
-    chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
+    if (agent !== null) agent = require("../orbit-core/collab/agent-identity").validateAgent(agent);
     this.plugin.workspaceService.assertWrite();
     const draft = (planned, id) => {
       const ks = new Set(planned.items.filter(i => !isRow(i)).map(ik)), { bySource } = this.view();
@@ -772,7 +773,7 @@ class LifecycleService {
     return { dryRun: false, operation, impact };
   }
   async apply({ action, paths, choices = {}, to = "", dryRun = false, agent = null, shown = null } = {}) {
-    chk(typeof dryRun === "boolean", t("dryRun is true or false."));
+    chk(typeof dryRun === "boolean", t("dryRun is true or false."), "INVALID_ARGUMENT");
     if (to !== "" && (action !== "archive" || paths?.length !== 1 || !safePath(to, "", { excludeSpecialFolders: false }) || inStore(to) || !archivedPath(dir(to), this.app))) {
       throw refused(t("Choose one document or folder and a destination inside the archive. Nothing was changed."), "INVALID_ARGUMENT");
     }
@@ -1063,7 +1064,7 @@ class LifecycleService {
       const picked = (operation ? op.documents : this.picked(op, path)).filter(d => !recorded.get(op.id)?.has(nfc(d.path)) && isTaken(op, d.path));
       if (picked.length) parts.push(await this.stepsBack(op, picked, finder));
     }
-    chk(parts.length > 0, t("No archive or deletion of {path} can be restored.", { path: operation || path }));
+    chk(parts.length > 0, t("No archive or deletion of {path} can be restored.", { path: operation || path }), "NOT_FOUND");
     return operation ? parts : this.onePerPage(parts);
   }
   onePerPage(parts) {
@@ -1100,9 +1101,9 @@ class LifecycleService {
     return offer;
   }
   async restore({ path = "", operation = "", dryRun = false, accept = [], shown = null } = {}) {
-    chk(Array.isArray(accept) && accept.every(p => typeof p === "string"), t("accept is a list of vault paths."));
+    chk(Array.isArray(accept) && accept.every(p => typeof p === "string"), t("accept is a list of vault paths."), "INVALID_ARGUMENT");
     await this.ensureLoaded();
-    chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
     const offered = restoreOffers.get(shown), isAllowed = ({ from, path: here, why, now }) => !why || (why !== "other" && (accept.includes(from || here) || offered?.get(from || here) === now.bytes));
     if (dryRun) return this.described(await this.restorePlan({ path, operation }), isAllowed);
     const actor = this.actor(), run = { isAllowed, actor, places: new Map(), left: [] }, result = await this.withLock(() => this.withSync(async () => {
@@ -1252,7 +1253,7 @@ class LifecycleService {
     return this._settleFrom(g, ch, scan(g, { facts: { kept: f.kept, archived: f.archived } }));
   }
   async settle({ choices = {}, dryRun = true, agent = null, shown = null } = {}) {
-    chk(typeof dryRun === "boolean", t("dryRun is true or false."));
+    chk(typeof dryRun === "boolean", t("dryRun is true or false."), "INVALID_ARGUMENT");
     const impact = shown || await this.settleImpact(choices), named = this.chMap(choices);
     if (dryRun || (!impact.items.length && !impact.documents.length)) return { dryRun, impact, operation: null };
     const isSeen = shown || !named.size ? new Set(impact.items.map(i => i.key)) : new Set(named.keys()), at0 = new Set(impact.documents.map(d => nfc(d.path)));
@@ -1261,7 +1262,7 @@ class LifecycleService {
       again: async () => {
         const now = await this.settleImpact(choices), items = now.items.filter(i => isSeen.has(i.key)), pagesOf = list => new Set(list.flatMap(i => i.documents).map(nfc)), used = pagesOf(items), all = pagesOf(now.items);
         const names = (set, d) => [d.path, d.to].some(p => p && set.has(nfc(p))), documents = now.documents.filter(d => at0.has(nfc(d.path)) && (names(used, d) || !names(all, d))).slice(0, 5000);
-        chk(documents.length, t("There is nothing left to settle. Look again."));
+        chk(documents.length, t("There is nothing left to settle. Look again."), "CONFLICT");
         const roots = [];
         for (const { path, to } of documents) roots.push({ path, to: to || "", evidence: (to && await evidenceOf(this.app, to)) || {}, isGone: true });
         return { plan: planOf({ roots, items: items.map(i => this.opItem(i)), belongs: new Map(items.map(i => [i.key, documents.filter(d => i.documents.some(p => [d.path, d.to].includes(p))).map(d => d.path)])), newId }) };
@@ -1333,7 +1334,7 @@ class LifecycleService {
   }
 
   async collect({ dryRun = true, report = null } = {}) {
-    chk(typeof dryRun === "boolean", t("lifecycle.collect takes dryRun (true or false)."));
+    chk(typeof dryRun === "boolean", t("lifecycle.collect takes dryRun (true or false)."), "INVALID_ARGUMENT");
     const rep = report || await this.scan(), ws = this.plugin.workspaceService, hold = ws?.journalHolds?.() === true;
     const archT = k => {
       const id = typeof k === "string" && k.startsWith("task:") ? k.slice(5) : "";
