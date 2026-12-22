@@ -1,17 +1,23 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 
-const require = createRequire(import.meta.url);
-const { normalizeAgent, validateAgent, agentLabel, sameAgent, agentTags, agentLine, AGENT_TEXT_MAX, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors } = require("../agent-identity.js");
-const path = require("node:path");
-const { fileURLToPath } = require("node:url");
-const { loadLocal } = require("./load.cjs");
-const { documentFixture, host } = require("./comment-dom.cjs");
-const { renderAgentTags, hueHex } = loadLocal(path.join(path.dirname(fileURLToPath(import.meta.url)), "../agent-tags.js"), host);
+import loader from "../../orbit-testkit/loader.cjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+
+const identity = () => loader.createSandbox({}).source("orbit-collab-core/agent-identity.js");
+
+function tagGroup(t) {
+  const host = createObsidian();
+  t.after(() => host.dispose());
+  const { source } = host.sandbox();
+  source("orbit-core/runtime/i18n.js").configureI18n({ language: "en" });
+  const parent = host.dom.document.createElement("div");
+  return { parent, ...source("orbit-collab-core/agent-identity.js"), ...source("orbit-collab-core/agent-tags.js") };
+}
 
 describe("agent identity on records (contract C1)", () => {
   it("normalizes the harness and the model: trimmed, NFC, inner spaces folded, frozen", () => {
+    const { normalizeAgent } = identity();
     const agent = normalizeAgent({ harness: "  Claude\u{00A0} Code ", model: "Opus 5.5" });
     assert.deepEqual(agent, { harness: "Claude Code", model: "Opus 5.5" });
     assert.ok(Object.isFrozen(agent));
@@ -19,6 +25,7 @@ describe("agent identity on records (contract C1)", () => {
   });
 
   it("refuses an agent with line breaks, control or format characters, an at sign, extra keys or missing parts", () => {
+    const { normalizeAgent, validateAgent, AGENT_TEXT_MAX } = identity();
     for (const value of [null, "Claude", [], {}, { harness: "Claude" }, { harness: "Claude", model: "Opus", extra: 1 }, { harness: "", model: "Opus" }, { harness: "   ", model: "Opus" },
       { harness: "Claude\nCode", model: "Opus" }, { harness: "Claude\tCode", model: "Opus" }, { harness: "Claude", model: "@Opus" }, { harness: "Claude\u{FF20}", model: "Opus" },
       { harness: "Claude\u{202E}edoC", model: "Opus" }, { harness: "Claude\u{200B}", model: "Opus" }, { harness: 1, model: "Opus" }, { harness: "Claude", model: "x".repeat(AGENT_TEXT_MAX + 1) }]) {
@@ -28,11 +35,13 @@ describe("agent identity on records (contract C1)", () => {
   });
 
   it("counts characters by code point, so 40 characters of any script fit", () => {
+    const { normalizeAgent, AGENT_TEXT_MAX } = identity();
     assert.ok(normalizeAgent({ harness: "智".repeat(AGENT_TEXT_MAX), model: "\u{1F916}".repeat(AGENT_TEXT_MAX) }));
     assert.equal(normalizeAgent({ harness: "智".repeat(AGENT_TEXT_MAX + 1), model: "m" }), null);
   });
 
   it("labels and compares agents and renders the author line as @harness/model, @Agent, @operator", () => {
+    const { agentLabel, sameAgent, agentTags, agentLine } = identity();
     const agent = { harness: "Claude Code", model: "Opus 5.5" };
     assert.equal(agentLabel(agent), "Claude Code/Opus 5.5");
     assert.equal(agentLabel({ harness: "x" }), "");
@@ -45,6 +54,7 @@ describe("agent identity on records (contract C1)", () => {
   });
 
   it("authorship is an ordered list of member logins with at most one agent, like a page's Author", () => {
+    const { normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags } = identity();
     assert.deepEqual(normalizeAuthors(["alice"]), ["alice"]);
     assert.deepEqual(normalizeAuthors(["agent", "@Alice", "agent", "alice"]), ["agent", "alice"]);
     for (const value of [[], ["agent"], ["bad login!"], "alice", null, Array.from({ length: 33 }, (_, index) => `m${index}`)]) {
@@ -62,31 +72,29 @@ describe("agent identity on records (contract C1)", () => {
     assert.deepEqual(agentTags({ harness: "Claude Code", model: "Opus 5.5" }, ["agent", "bob"]).map(tag => tag.text), ["@Claude Code/Opus 5.5", "@Agent", "@bob"]);
   });
 
-  it("draws the three tags as kit chips in a labelled group, the operator in the member's color", () => {
-    const doc = documentFixture();
-    const parent = doc.createElement("div");
+  it("draws the three tags as kit chips in a labelled group, the operator in the member's color", t => {
+    const { parent, renderAgentTags, hueHex } = tagGroup(t);
     const row = renderAgentTags(parent, { agent: { harness: "Claude Code", model: "Opus 5.5" }, operator: "alice" });
-    assert.equal(row.parentNode, parent);
+    assert.ok(row.parentNode === parent, "the group belongs to the supplied parent");
     assert.equal(row.getAttribute("role"), "group");
     assert.match(row.getAttribute("aria-label"), /Claude Code\/Opus 5\.5/);
-    const chips = row.children;
+    const chips = [...row.children];
     assert.deepEqual(chips.map(chip => chip.dataset.agentTag), ["model", "agent", "operator"]);
     assert.ok(chips.every(chip => chip.className.split(" ").includes("orbit-ui-chip")));
     assert.equal(chips[2].dataset.tone, "hex");
-    assert.equal(renderAgentTags(parent, { agent: null, operator: "alice" }), null);
+    assert.ok(renderAgentTags(parent, { agent: null, operator: "alice" }) === null, "an operator alone has no agent group");
     assert.match(hueHex(212), /^#[0-9a-f]{6}$/);
   });
 
-  it("draws content that names the agent in its authors but carries no agent object, as an earlier request writes it, as @Agent and its operator", () => {
+  it("draws content that names the agent in its authors but carries no agent object, as an earlier request writes it, as @Agent and its operator", t => {
+    const { parent, renderAgentTags, agentTags, agentLine } = tagGroup(t);
     assert.deepEqual(agentTags(null, ["agent", "bob"]).map(tag => [tag.kind, tag.text]), [["agent", "@Agent"], ["operator", "@bob"]]);
     assert.equal(agentLine(null, ["agent", "bob"]), "@Agent @bob");
     assert.deepEqual(agentTags(null, ["bob"]), []);
-    const doc = documentFixture();
-    const parent = doc.createElement("div");
     const row = renderAgentTags(parent, { agent: null, authors: ["agent", "bob"] });
-    assert.deepEqual(row.children.map(chip => chip.dataset.agentTag), ["agent", "operator"]);
+    assert.deepEqual(Array.from(row.children, chip => chip.dataset.agentTag), ["agent", "operator"]);
     assert.equal(row.getAttribute("aria-label"), "Written by an agent for @bob");
-    assert.equal(renderAgentTags(parent, { agent: null, authors: ["bob"] }), null);
+    assert.ok(renderAgentTags(parent, { agent: null, authors: ["bob"] }) === null, "a member alone has no agent group");
     const named = renderAgentTags(parent, { agent: { harness: "Claude Code", model: "Opus 5.5" }, authors: ["agent", "bob"] });
     assert.ok(!named.children[0].title, "the chip has no native tooltip beside the group's, which names the agent (Image #5)");
     assert.match(named.getAttribute("aria-label"), /Claude Code\/Opus 5\.5/);

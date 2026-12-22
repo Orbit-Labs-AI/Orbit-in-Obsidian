@@ -61,11 +61,13 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
 
+When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
-With edit rules enforced, **Orbit Sync** checks the team’s saved page settings even when the properties include YAML comments or use the older JSON format. If it cannot read the properties of a page that may be restricted, it keeps your edit on this device until it can confirm you may edit.
+With edit rules enforced, **Orbit Sync** checks the team’s saved page settings, whatever else stands among the page's properties. Only if it cannot tell who owns a restricted page, for example because `Owner` appears twice with different names, does every edit stay on this device, the owner's too, until a maintainer corrects the property.
 
 **Orbit Sync** shows these changes as held:
 
