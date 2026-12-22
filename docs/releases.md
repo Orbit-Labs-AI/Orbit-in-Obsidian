@@ -154,7 +154,7 @@ node Obsidian/installer/package-release.mjs --out "$FILES"
 - The installers `install.sh`, `install.ps1`, `Install-Orbit.command` and `Install-Orbit.cmd`, and the same installers packed as `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`.
 - `SHA256SUMS` with the checksum of every other file. The installers refuse a release without it.
 
-A release of the Personal edition carries one archive, `orbit-personal-<version>.zip`, with the built plugins and their installer; [its development guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/docs/development.md#releasing) has the commands.
+A release of the Personal edition carries one archive, `orbit-personal-<version>.zip`, with the built plugins and their installer; its [development guide](../Obsidian/orbit-personal/docs/development.md#releasing) on `orbit-personal` has the commands.
 
 ### Development builds as pre-releases
 
