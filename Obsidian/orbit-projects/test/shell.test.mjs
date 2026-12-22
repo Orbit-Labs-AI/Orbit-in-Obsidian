@@ -543,10 +543,9 @@ test("the repository's default branch state loads with conditional requests, ans
   states.dispose();
   const restarted = createRepoStates({ plugin, now: () => now });
   assert.equal(restarted.get("o/r")?.head?.checks?.state, "failure");
-  plugin.data.status = () => ({ offline: true, rate: {} });
-  calls.length = 0;
-  await restarted.load("o/r", { background: true });
-  assert.equal(calls.length, 0, "background loads wait while offline");
+  data.client = async () => { throw Object.assign(new Error("Offline"), { code: "offline" }); };
+  await assert.rejects(restarted.load("o/r", { background: true }), { code: "offline" });
+  assert.equal(restarted.get("o/r")?.head?.checks?.state, "failure", "a load that GitHub does not answer leaves the stored state");
 });
 
 test("B-projects-14: a stored expected login with characters outside GitHub's login syntax is dropped", () => {

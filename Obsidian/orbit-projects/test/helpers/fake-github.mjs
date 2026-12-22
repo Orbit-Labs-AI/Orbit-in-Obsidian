@@ -157,6 +157,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
     if ((match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest))) { const runs = repo.runs[match[1]] || []; return json({ total_count: runs.length, check_runs: runs }, { ifNoneMatch }); }
     if ((match = /^\/commits\/([0-9a-f]{40})\/status$/.exec(rest))) { const statuses = repo.statuses[match[1]] || []; return json({ state: "success", statuses }, { ifNoneMatch }); }
     if ((match = /^\/commits\/([0-9a-f]{7,40})$/.exec(rest))) return json({ sha: sha40(match[1]), commit: { message: "Commit title\n\nbody", author: { name: "Bob", date: "2026-11-01T00:00:00Z" } }, author: { login: "bob" }, html_url: `https://github.com/${repo.name}/commit/${sha40(match[1])}`, files: [{ filename: "a" }] }, { ifNoneMatch });
+    if ((match = /^\/branches\/(.+)$/.exec(rest))) return json({ name: match[1], commit: { sha: state.refs.get(`${repo.name}:${decodeURIComponent(match[1])}`) || sha40(match[1]), commit: { committer: { date: "2026-11-20T00:00:00Z" } } } }, { ifNoneMatch });
     if ((match = /^\/git\/ref\/heads\/(.+)$/.exec(rest))) {
       const sha = state.refs.get(`${repo.name}:${decodeURIComponent(match[1])}`);
       if (!sha) return { status: 404, headers: rateHeaders("core"), text: "{}" };

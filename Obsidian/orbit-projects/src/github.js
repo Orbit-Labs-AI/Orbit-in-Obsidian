@@ -11,6 +11,8 @@ const HTML_TYPE = "application/vnd.github.html+json";
 const PAGE_SIZE = 100;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const RETRY_FIRST_MS = 15000;
+const RETRY_MAX_MS = 300000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const ERRORS = {
   auth: () => t("GitHub did not accept the token."),
@@ -32,6 +34,8 @@ class GitHubError extends Error {
     if (reset) this.reset = reset;
   }
 }
+
+const retryDelay = failures => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
 
 function loopbackHttpAllowed(flag) {
   if (typeof flag === "boolean") return flag;
@@ -99,6 +103,11 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
     let settled = false;
     const onAbort = () => req.destroy(new Error("Request aborted"));
     const done = (err, res) => { if (!settled) { settled = true; signal?.removeEventListener?.("abort", onAbort); err ? reject(err) : resolve(res); } };
+    const lost = err => {
+      if (settled || !req.reusedSocket || signal?.aborted || agents[parsed.protocol] !== agent) return done(err);
+      for (const idle of Object.values(agent.freeSockets).flat()) idle.destroy();
+      return method === "GET" && err?.code ? done(null, send({ url, headers, signal })) : done(err);
+    };
     const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs, agent }, res => {
       const status = +res.statusCode || 0;
       const rh = lowerHeaders(res.headers);
@@ -119,7 +128,7 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
     });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     req.on("timeout", () => req.destroy(new Error("Request timed out")));
-    req.on("error", done);
+    req.on("error", lost);
     if (body !== undefined) req.write(body);
     req.end();
   });
@@ -318,6 +327,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
 
 module.exports = {
   DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, PAGE_SIZE, JSON_TYPE, HTML_TYPE,
-  GitHubError, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
+  GitHubError, retryDelay, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
   createTransport, createClient, parseCardUrl, cardKey, cardSummary,
 };

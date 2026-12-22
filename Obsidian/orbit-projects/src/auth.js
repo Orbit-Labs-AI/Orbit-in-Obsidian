@@ -1,13 +1,11 @@
 "use strict";
 
-const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase } = require("./github");
+const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, retryDelay } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
 const RETRY_MS = 300000;
-const TRANSIENT_RETRY_FIRST_MS = 15000;
-const TRANSIENT_RETRY_MAX_MS = 300000;
 const PROBE_MEMO_MS = 600000;
 const CONNECT_DEADLINE_MS = 60000;
 const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
@@ -304,7 +302,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
           reset();
           const tr = err instanceof GitHubError && TRANSIENT_CODES.has(err.code);
           const streak = tr && failed?.transient && failed.source === w && failed.base === at ? failed.streak + 1 : 1;
-          const wait = tr ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
+          const wait = tr ? retryDelay(streak) : RETRY_MS;
           failed = {
             source: w, base: at, at: now(), until: Math.max(now() + wait, tr && +err?.reset > now() ? +err.reset : 0),
             transient: tr, streak, message: err?.message || t("GitHub could not be reached."), code: err?.code || "",
@@ -470,6 +468,6 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
 }
 
 module.exports = {
-  SECRET_ID, SOURCES, RETRY_MS, TRANSIENT_RETRY_FIRST_MS, TRANSIENT_RETRY_MAX_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
+  SECRET_ID, SOURCES, RETRY_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
   GitHubIdentityMismatchError, secretKeyFor, createConnection, confirmApiHost, openConnectDialog,
 };

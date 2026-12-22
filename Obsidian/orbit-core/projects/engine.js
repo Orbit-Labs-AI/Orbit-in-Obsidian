@@ -36,6 +36,7 @@ const FULL_TYPE = "application/vnd.github.full+json";
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
+const unanswered = (e, background) => background && ["offline", "rate", "not-connected"].includes(errCode(e));
 const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
 const posInt = k => {
   const n = Number(k);
@@ -351,12 +352,13 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   };
 }
 
-function createRateTracker({ now = () => Date.now() } = {}) {
+function createRateTracker({ now = () => Date.now(), retryDelay } = {}) {
   const mk = n => ({ limit: n, remaining: n, resetAt: 0 });
   const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
   const sec = new Map();
-  let offline = false;
   let offlineSince = 0;
+  let failures = 0;
+  let askAgainAt = 0;
   const bOf = n => res[n] || res.core;
   const blockedUntil = (r = "core", g = "default") => {
     const t0 = now();
@@ -390,21 +392,26 @@ function createRateTracker({ now = () => Date.now() } = {}) {
       b.remaining = 0;
       b.resetAt = +e?.reset > t0 ? +e.reset : b.resetAt > t0 ? b.resetAt : t0 + 60000;
     },
-    noteSuccess(g = "default") {
-      offline = false;
-      offlineSince = 0;
-      sec.delete(g);
+    noteSuccess(g = "default") { sec.delete(g); },
+    noteAnswer() {
+      const was = offlineSince > 0;
+      offlineSince = failures = askAgainAt = 0;
+      return was;
     },
-    setOnline(v) {
-      offline = !v;
-      offlineSince = offline ? (offlineSince || now()) : 0;
+    noteOffline(until = 0) {
+      const at = now();
+      offlineSince ||= at;
+      if (until > at) askAgainAt = until;
+      else if (askAgainAt <= at) askAgainAt = at + retryDelay(++failures);
     },
     blockedUntil,
-    allows(r = "core", { background = false, group = "default" } = {}) {
-      if ((background && offline) || blockedUntil(r, group) > now()) return false;
+    refusal(r = "core", { background = false, group = "default" } = {}) {
+      const at = now();
+      if (background && askAgainAt > at) return "offline";
+      if (blockedUntil(r, group) > at) return "rate";
       const b = bOf(r);
-      if (b.resetAt > 0 && b.resetAt <= now()) b.remaining = b.limit;
-      return !background || b.remaining > (RESERVES[r] ?? 300);
+      if (b.resetAt > 0 && b.resetAt <= at) b.remaining = b.limit;
+      return background && b.remaining <= (RESERVES[r] ?? 300) ? "rate" : "";
     },
     snapshot() {
       const max = Math.max(
@@ -416,7 +423,7 @@ function createRateTracker({ now = () => Date.now() } = {}) {
         core: { ...res.core },
         graphql: { ...res.graphql },
         search: { ...res.search },
-        offline,
+        offline: offlineSince > 0,
         offlineSince,
         blockedUntil: max,
       };
@@ -576,9 +583,9 @@ function postBox(app, account, item) {
 }
 
 function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady }) {
-  const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
+  const { GitHubError, retryDelay, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
   const db = createProjectsStore({ app, pluginDir, now, storageReady });
-  const tracker = createRateTracker({ now });
+  const tracker = createRateTracker({ now, retryDelay });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
   const pendingEvents = new Map();
@@ -613,6 +620,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     m[n] = v;
     sectionStates.set(k, m);
   };
+  const answered = () => { if (tracker.noteAnswer()) emit("status"); };
 
   function syncAccount() {
     const cur = curSession();
@@ -670,12 +678,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       assertCurrent();
       if (!login) {
         const problem = connection.problem?.();
-        if (problem?.code === "offline") tracker.setOnline(false);
+        if (problem?.code === "offline") tracker.noteOffline(problem.until);
         if (problem?.code === "rate") tracker.noteRateError({ reset: problem.until });
         if (problem?.transient) emit("status");
         return null;
       }
-      tracker.setOnline(true);
+      answered();
     }
     syncAccount();
     const rate = {
@@ -698,10 +706,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   }
 
   function gate(r = "core", opts = {}) {
-    if (tracker.allows(r, opts)) return;
-    throw opts.background && tracker.snapshot().offline
-      ? new GitHubError("offline")
-      : new GitHubError("rate", 429, tracker.blockedUntil(r, opts.group));
+    const refusal = tracker.refusal(r, opts);
+    if (refusal === "offline") throw new GitHubError("offline");
+    if (refusal) throw new GitHubError("rate", 429, tracker.blockedUntil(r, opts.group));
   }
 
   async function guarded(work, group = "default") {
@@ -710,9 +717,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       assertCurrent();
       if (ans?.data?.rateLimit) tracker.noteGraphQL(ans.data.rateLimit);
       tracker.noteSuccess(group);
+      answered();
       return ans;
     } catch (e) {
-      if (e?.code === "offline") { tracker.setOnline(false); emit("status"); }
+      if (e?.status) answered();
+      if (e?.code === "offline") { tracker.noteOffline(); emit("status"); }
       else if (e?.code === "rate") { tracker.noteRateError(e, group); emit("status"); }
       throw e;
     }
@@ -765,7 +774,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null, signal } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
@@ -784,7 +793,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         const result = await readPages(gh.conditional, url, {
           maxPages: kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES,
           width: kind === "pulls" ? PAGE_CONCURRENCY : 1, limit: MAX_LIST_ITEMS, truncate: true,
-          previous: u => previous.get(u), fresh: fresh || listErrors.get(lk)?.code === "incomplete", signal,
+          previous: u => previous.get(u), fresh: fresh || listErrors.get(lk)?.code === "incomplete",
           slim: r => entities.slimItem(r, repo), key: r => r.number, include: r => kind !== "issues" || r.kind === "issue",
           onChunk(rows, progress) {
             const chunk = rows.map(overlay);
@@ -813,7 +822,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
         return list({ repo, kind, state });
       } catch (e) {
-        if (!signal?.aborted && (!background || !queryOf(repo, kind, state) || !["offline", "rate", "not-connected"].includes(errCode(e)))) {
+        if (!unanswered(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
           listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
@@ -1480,7 +1489,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         checkRepo(repo);
         if (!BRANCH_RE.test(String(branch || "")) || !connected()
           || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })
-          || !tracker.allows("core", { background: true, group: "heads" })) {
+          || tracker.refusal("core", { background: true, group: "heads" })) {
           return null;
         }
         const gh = await client({ background: true, group: "heads" });
@@ -1540,8 +1549,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     status: () => projectStatus(tracker, graphqlState, db.account, connected()),
     setOnline(v) {
-      tracker.setOnline(Boolean(v));
-      if (v) connection.noteOnline?.();
+      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); }
+      else tracker.noteOffline();
       emit("status");
     },
     async clear() {
@@ -1596,8 +1605,6 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const key = repoKey(repo);
     sync();
     touched.set(key, String(repo));
-    const st = plugin.data.status();
-    if (background && st.offline) return get(repo);
     const gh = await plugin.data.client({ background, group: `branch:${repo}` });
     if (!gh) return get(repo);
     const loadedFor = account;
