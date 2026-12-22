@@ -4,7 +4,7 @@ const { CommitGraph, sees } = require("../orbit-core/node/commit-graph");
 const { inStore, placeOf } = require("./store-layout");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const PASTE_MS = 36e5, CLOCK_MS = 6e4, STEPS = 64;
+const PASTE_MS = 36e5, CLOCK_MS = 6e4, STAMP_MS = 6e5, STEPS = 64;
 const EMPTY_FILES = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
 const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
 const push = (map, key, value) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
@@ -120,8 +120,13 @@ class PageStays {
     const page = this.pageSince(path, record), stays = [...this.at(path)].sort(byArrival);
     return (page && stays.slice(stays.indexOf(page)).find(stay => isHere(stay) || stay.left.some(exit => exit.to))) || null;
   }
-  whereabouts(path, exists, page = null) {
-    const pages = page ? [page] : this.last(path);
+  pagesFor(path, { until = null, ...record } = {}) {
+    if (until === null) return [this.pageFor(path, record)].filter(Boolean);
+    const stays = [...this.at(path)].sort(byArrival), first = this.pageFor(path, { ...record, slack: STAMP_MS }), last = this.pageFor(path, { since: until + STAMP_MS });
+    const isMovedIn = stay => stay.prev.some(before => nfc(before.path) !== nfc(path)), isCertain = first === last && !stays.slice(stays.indexOf(last) + 1).some(isMovedIn);
+    return first && !isCertain ? stays.slice(stays.indexOf(first)) : [first].filter(Boolean);
+  }
+  whereabouts(path, exists, pages = this.last(path)) {
     const ways = pages.map(() => new Set()), ends = pages.map((page, index) => this.endsOf(page, ways[index])), places = new Map();
     const live = list => list.filter(({ stay, exit }) => !exit && exists(stay.path));
     for (const { stay } of ends.flatMap(live).sort((a, b) => byArrival(a.stay, b.stay))) places.set(nfc(stay.path), stay.path);
@@ -129,7 +134,7 @@ class PageStays {
     const told = pages.length === 1 || ends.every(list => list.every(({ exit }) => exit)) ? ends.flat() : [];
     const state = one && places.size === 1 ? "moved" : places.size ? "split" : this.at(path).length ? "gone" : "unseen";
     return {
-      state, at: (one && [...places.values()].at(-1)) || null,
+      state, at: (one && [...places.values()].at(-1)) || null, places: [...places.values()],
       touches: names => names.has(nfc(path)) || ways.some(way => [...way].some(stay => names.has(nfc(stay.path)))),
       ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })),
     };

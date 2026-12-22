@@ -541,8 +541,8 @@ function openMenu(plugin, entries, event, anchor, view = null) {
   return menu;
 }
 
-function followPath(api, path) {
-  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; return next && safeNotePath(next) ? next : path; }
+function followPath(api, path, written = {}) {
+  try { const next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path, written) : null; return next && safeNotePath(next) ? next : path; }
   catch { return path; }
 }
 function followTasks(api, tasks) {
@@ -550,7 +550,7 @@ function followTasks(api, tasks) {
   const out = tasks.map(r => {
     const note = r?.values?.note;
     if (r?.source || typeof note !== "string" || !note) return r;
-    const next = followPath(api, note);
+    const next = followPath(api, note, require("../../orbit-core/collab/page-links").whenTaskLinked(r));
     if (next === note) return r;
     changed = true;
     return { ...r, values: { ...r.values, note: next } };

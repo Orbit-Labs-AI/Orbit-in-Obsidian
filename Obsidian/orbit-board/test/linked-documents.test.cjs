@@ -100,6 +100,14 @@ for (const [way, open] of Object.entries(WAYS)) {
   });
 }
 
+test("a task in a shared record shows the page it was made for, also when another page has that page's old name", async t => {
+  const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
+  t.after(() => f.cleanup());
+  const { moves } = await indexed(t, f, [commit(1, written(BUDGET, 1)), commit(2, renamed(BUDGET, MOVED)), commit(3, written(BUDGET, 3))]);
+  const { followTasks } = f.moduleOf("orbit-board/src/ui.js"), madeAt = minute => ({ values: { note: BUDGET }, history: [{ id: "made", at: new Date(Date.parse("2026-12-01T09:00:00Z") + minute * 60000).toISOString(), patch: { note: BUDGET } }] });
+  assert.deepEqual(followTasks({ moves }, [madeAt(1.5), madeAt(4)]).map(({ values }) => values.note), [MOVED, BUDGET]);
+});
+
 test("a save stores the new place of a linked document that moved, and two links to one document become one", async t => {
   const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "预算\n" } });
   t.after(() => f.cleanup());

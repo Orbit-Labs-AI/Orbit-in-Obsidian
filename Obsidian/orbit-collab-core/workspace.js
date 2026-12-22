@@ -32,6 +32,7 @@ const holdMod = () => require("./sync-hold");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
+const whenTaskLinked = task => require("../orbit-core/collab/page-links").whenTaskLinked(task);
 const stable = v => historyMod().stable(v);
 
 const ORDER_RANK = new Map(ORDER.map((k, i) => [k, i]));
@@ -570,11 +571,11 @@ class WorkspaceService {
     } catch (e) { this.warn("workspace.announce-failed", { error: errName(e) }); }
   }
 
-  follow(path, hint = null) {
+  follow(path, written, hint = null) {
     if (typeof path !== "string" || !path) return path;
     const { moves } = this.plugin;
     let found = { state: "unread" };
-    try { found = moves?.whereabouts?.(path) || { state: "unseen" }; } catch {}
+    try { found = moves?.whereabouts?.(path, written || {}) || { state: "unseen" }; } catch {}
     const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
     const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
     return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
@@ -598,12 +599,12 @@ class WorkspaceService {
   async movesRead() {
     try { return await this.plugin.moves?.current?.() !== false; } catch { return false; }
   }
-  followedLinks(links, hints = []) {
+  followedLinks(links, written, hints = []) {
     const stored = new Map();
-    links.forEach((p, i) => pushMap(stored, this.follow(p, hints.length === links.length ? hints[i] : null), p));
+    links.forEach((p, i) => pushMap(stored, this.follow(p, written, hints.length === links.length ? hints[i] : null), p));
     return stored;
   }
-  followLinks(links, hints = []) { return [...this.followedLinks(links, hints).keys()]; }
+  followLinks(links, written, hints = []) { return [...this.followedLinks(links, written, hints).keys()]; }
   placesKey() { return `${this.movesSeen}:${this.plugin.moves?.turn}:${this.vaultGeneration}`; }
   relations(rec) {
     const v = rec?.values, hasLinks = Array.isArray(v?.links) && v.links.length > 0;
@@ -611,9 +612,9 @@ class WorkspaceService {
     if (!hasLinks && !hasNote) return null;
     const key = this.placesKey(), cached = this.relationMemo.get(rec);
     if (cached?.key === key) return cached;
-    const hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [], stored = hasLinks ? this.followedLinks(v.links, hints) : new Map();
+    const written = whenTaskLinked(rec), hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [], stored = hasLinks ? this.followedLinks(v.links, written, hints) : new Map();
     const moved = [...stored].filter(([shown, paths]) => paths.length > 1 || paths[0] !== shown);
-    const found = { key, links: hasLinks ? [...stored.keys()] : null, movedLinks: moved.length ? Object.fromEntries(moved) : null, note: hasNote ? this.follow(v.note) : null };
+    const found = { key, links: hasLinks ? [...stored.keys()] : null, movedLinks: moved.length ? Object.fromEntries(moved) : null, note: hasNote ? this.follow(v.note, written) : null };
     this.relationMemo.set(rec, found);
     return found;
   }
@@ -638,10 +639,10 @@ class WorkspaceService {
   }
   projection(rec) {
     const note = rec?.values?.note, moving = typeof note === "string" && note !== "" && note !== rec.source?.path;
-    const key = moving ? this.placesKey() : "", cached = this.projections.get(rec);
+    const written = whenTaskLinked(this.records.get(rec?.id) || rec), key = moving ? stable([this.placesKey(), written]) : "", cached = this.projections.get(rec);
     if (cached?.key === key) return cached;
     const item = clone(historyMod().observedItem(rec));
-    if (moving && item.values) item.values.note = this.follow(note);
+    if (moving && item.values) item.values.note = this.follow(note, written);
     const found = { key, item, text: stable(item) };
     this.projections.set(rec, found);
     return found;
@@ -664,13 +665,13 @@ class WorkspaceService {
     return this.deletedIds.has(refId) || this.archivedIds.has(refId) || Boolean(this.records.get(refId)?.values?.archived);
   }
   staleRelations(data, hints = []) {
-    const patch = {};
+    const patch = {}, written = whenTaskLinked({ values: data });
     if (Array.isArray(data?.links) && data.links.length) {
-      const links = this.followLinks(data.links, hints);
+      const links = this.followLinks(data.links, written, hints);
       if (stable(links) !== stable(data.links)) patch.links = links;
     }
     if (typeof data?.note === "string" && data.note) {
-      const note = this.follow(data.note);
+      const note = this.follow(data.note, written);
       if (note !== data.note && safePath(note)) patch.note = note;
     }
     if (Array.isArray(data?.related) && data.related.length) {
@@ -1996,7 +1997,8 @@ class WorkspaceService {
         const { updatePersonalTask } = personalMod();
         const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
         const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
-        if (repairs && patch.links) base.links = this.followLinks(patch.links, patch.links.map(p => (hints.length === known.length && hints[known.indexOf(p)]) || null));
+        const followed = p => { const at = known.indexOf(p); return at < 0 ? this.follow(p) : this.follow(p, whenTaskLinked(live), hints.length === known.length ? hints[at] : null); };
+        if (repairs && patch.links) base.links = [...new Set(patch.links.map(followed))];
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -2006,7 +2008,8 @@ class WorkspaceService {
       }
       const changes = {};
       for (const [k, field] of Object.entries(MAP)) if (patch[k] !== undefined) changes[field] = patch[k];
-      if (repairs && patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
+      const { note, createdAt, updatedAt } = live.values, moved = repairs && patch.note === undefined ? this.staleRelations({ note, createdAt, updatedAt })?.note : "";
+      if (moved) changes.orbit_related_note = moved;
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const bp = { ...(patch.status !== undefined ? { status: patch.status } : {}), ...(patch.title !== undefined ? { title: patch.title } : {}) };
       return patchProperties(Object.keys(bp).length ? patchBlock(raw, rec, bp, false, members) : raw, changes, this.propertyOptions(file.path));

@@ -91,6 +91,10 @@ class LifecycleService {
   refusal(a, p, o) {
     const host = this.plugin.access;
     if (typeof host?.can !== "function") return null;
+  placesOf(p, written) {
+    const found = safe(() => this.plugin.moves?.whereabouts?.(p, written), null);
+    return found?.state === "split" ? found.places : [this.follow(p, written)];
+  }
     try {
       const v = host.can(a, p, { actor: this.actor(), ...o });
       if (v?.ok !== false) return null;
@@ -508,7 +512,7 @@ class LifecycleService {
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
-      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: (p, written) => this.follow(p, written),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: (p, written) => this.follow(p, written), places: (p, written) => this.placesOf(p, written),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
       canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
       taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
