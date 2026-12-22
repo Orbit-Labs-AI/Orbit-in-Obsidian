@@ -67,6 +67,33 @@
       "orbit-ui-pop-title"
     ]
   },
+  "stand-in-printing": {
+    "orbit-core/test/changes-source.test.mjs": [
+      "app app",
+      "view ItemView"
+    ],
+    "orbit-core/test/image-clipboard.test.mjs": [
+      "document doc"
+    ],
+    "orbit-core/test/kit-styles.test.mjs": [
+      "document without a name"
+    ],
+    "orbit-core/test/loading.test.mjs": [
+      "document doc",
+      "element FakeElement"
+    ],
+    "orbit-core/test/structures.test.mjs": [
+      "document doc",
+      "element FakeNode"
+    ],
+    "orbit-core/test/trajectory-dialogs.test.mjs": [
+      "app without a name"
+    ],
+    "orbit-core/test/ui-core.test.mjs": [
+      "document doc",
+      "element el"
+    ]
+  },
   "store-path-literal": {
     "orbit-core/collab/access.js": [
       "agent/collaboration",

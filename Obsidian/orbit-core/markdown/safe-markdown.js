@@ -23,7 +23,6 @@ const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", 
 
 const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
 const referenceKey = label => label.trim().replace(/\s+/g, " ").toLowerCase();
-const extractDest = raw => (raw.startsWith("<") ? raw.slice(1, raw.includes(">") ? raw.indexOf(">") : raw.length) : raw.split(/\s+/)[0]);
 const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
 
 function decodeEntities(text) {
@@ -33,7 +32,6 @@ function decodeEntities(text) {
 }
 const normalizeCss = raw => String(raw ?? "").replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/\\([0-9a-f]{1,6})[ \t\r\n\f]?/gi, (_, hex) => codePoint(parseInt(hex, 16))).replace(/\\([^\r\n\f0-9a-f])/gi, "$1");
-const escapeRawHtml = text => String(text ?? "").replace(/<(?=[A-Za-z/!?])/g, "&lt;");
 
 function splitPlainTextParagraphs(source) {
   if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
@@ -55,7 +53,7 @@ function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}
   return ALLOWED_PROTOCOLS.has(m[1].toLowerCase()) && (!lowerAttr || lowerAttr === "href" || lowerAttr === "data-href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
 }
 function isRemoteImageUrl(url) {
-  const cleaned = decodeEntities(String(url ?? "").trim()).replace(/[\u0000- ]+/g, "");
+  const cleaned = decodeEntities(String(url ?? "").trim()).replace(/\\([:/])/g, "$1").replace(/[\u0000- ]+/g, "");
   return REMOTE_URL.test(cleaned) && !SAFE_DATA_IMAGE.test(cleaned);
 }
 function inlineMathEnd(text, start) {
@@ -68,58 +66,84 @@ function inlineMathEnd(text, start) {
   }
   return -1;
 }
-function bracketEnd(text, open) {
-  let depth = 0;
-  for (let at = open; at < text.length; at++) {
+function imageBrackets(text) {
+  const stack = [], ends = new Map();
+  for (let at = 0; at < text.length; at++) {
     if (text[at] === "\\") { at++; continue; }
-    if (text[at] === "[") depth++;
-    else if (text[at] === "]" && --depth === 0) return at;
-    else if (text[at] === "\n" && text[at + 1] === "\n") return -1;
+    if (text[at] === "`") { at = codeSpanEnd(text, at) - 1; continue; }
+    if (text[at] === "[") stack.push(at);
+    else if (text[at] === "]" && stack.length) ends.set(stack.pop(), at);
   }
-  return -1;
+  return ends;
 }
-function remoteImageAt(text, start, remoteRefs) {
-  if (text[start + 2] === "[") return null;
-  const altEnd = bracketEnd(text, start + 1);
-  if (altEnd < 0) return null;
-  const alt = text.slice(start + 2, altEnd);
-  if (text[altEnd + 1] === "(") {
-    const close = text.indexOf(")", altEnd + 2);
-    return close >= 0 && isRemoteImageUrl(extractDest(text.slice(altEnd + 2, close).trim())) ? { end: close + 1, alt } : null;
+function remoteDestinationEnd(text, at, inline) {
+  while (/\s/.test(text[at] || "")) at++;
+  const angle = text[at] === "<";
+  if (angle) at++;
+  const from = at;
+  let depth = 0;
+  for (; at < text.length; at++) {
+    const c = text[at];
+    if (c === "\\") { at++; continue; }
+    if (angle) { if (c === ">") break; continue; }
+    if (/\s/.test(c) || (c === ")" && !depth)) break;
+    if (c === "(") depth++;
+    if (c === ")") depth--;
   }
-  if (text[altEnd + 1] === "[") {
-    const labelEnd = text.indexOf("]", altEnd + 2);
-    return labelEnd >= 0 && remoteRefs.has(referenceKey(text.slice(altEnd + 2, labelEnd) || alt)) ? { end: labelEnd + 1, alt } : null;
+  if (!isRemoteImageUrl(text.slice(from, at))) return -1;
+  if (!inline) return at;
+  if (angle) at++;
+  while (/\s/.test(text[at] || "")) at++;
+  if (text[at] === '"' || text[at] === "'" || text[at] === "(") {
+    const close = text[at] === "(" ? ")" : text[at];
+    for (at++; at < text.length && text[at] !== close; at++) if (text[at] === "\\") at++;
+    at++;
+    while (/\s/.test(text[at] || "")) at++;
   }
-  return remoteRefs.has(referenceKey(alt)) ? { end: altEnd + 1, alt } : null;
+  return text[at] === ")" ? at + 1 : -1;
+}
+function remoteImageEnd(text, start, altEnd, ends, remoteRefs) {
+  if (text[altEnd + 1] === "(") return remoteDestinationEnd(text, altEnd + 2, true);
+  if (!remoteRefs.size) return -1;
+  const labelEnd = ends.get(altEnd + 1);
+  const label = labelEnd && text.slice(altEnd + 2, labelEnd);
+  const key = referenceKey(label || text.slice(start + 2, altEnd));
+  return remoteRefs.has(key) ? (labelEnd || altEnd) + 1 : -1;
 }
 function escapeInlineParagraph(text, remoteRefs) {
   if (!text.includes("<") && !text.includes("![")) return text;
+  const ends = text.includes("![") ? imageBrackets(text) : null;
+  const skip = new Map();
   let out = "", i = 0;
   while (i < text.length) {
+    if (skip.has(i)) { i = skip.get(i); continue; }
     const ch = text[i];
     if (ch === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
     if (ch === "`") { const end = codeSpanEnd(text, i); out += text.slice(i, end); i = end; continue; }
     if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { out += text.slice(i, end).replaceAll("<", MATH_LT); i = end; continue; } }
-    if (ch === "!" && text[i + 1] === "[") { const image = remoteImageAt(text, i, remoteRefs); if (image) { out += escapeRawHtml(image.alt); i = image.end; continue; } }
+    if (ch === "!" && ends?.has(i + 1)) {
+      const altEnd = ends.get(i + 1);
+      const end = remoteImageEnd(text, i, altEnd, ends, remoteRefs);
+      if (end > 0) { skip.set(altEnd, end); i += 2; continue; }
+    }
     out += ch === "<" && TAG_START.test(text[i + 1] || "") ? "&lt;" : ch;
     i++;
   }
   return out;
 }
+const referenceContent = line => line.replace(/^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))+[ \t]*/, "");
 function remoteReferencesOf(lines) {
   const remote = new Set();
   let fence = null;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "");
+    const line = referenceContent(lines[i]);
     if (fence) { if (isFenceClose(line, fence)) fence = null; continue; }
     if ((fence = parseFenceOpen(line))) continue;
-    const def = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(.*)$/.exec(line);
+    const def = /^ {0,3}\[((?:\\.|[^\]\\\n])+)\]:[ \t]*(.*)$/.exec(line);
     if (!def) continue;
     let rest = def[2].trim();
-    if (!rest && i + 1 < lines.length) rest = lines[i + 1].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "").trim();
-    const target = extractDest(rest);
-    if (target && isRemoteImageUrl(target)) remote.add(referenceKey(def[1]));
+    if (!rest && i + 1 < lines.length) rest = referenceContent(lines[i + 1]);
+    if (remoteDestinationEnd(rest, 0, false) > 0) remote.add(referenceKey(def[1]));
   }
   return remote;
 }

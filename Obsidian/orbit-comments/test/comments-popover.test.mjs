@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { documentFixture, Component, host, cm, loadLocal, srcDir, coreDir, tick, liveEditorStub, storageApp } from "./helpers-margin.mjs";
+import { documentFixture, Component, ComposeDrafts, host, cm, loadLocal, srcDir, coreDir, tick, liveEditorStub, storageApp } from "./helpers-margin.mjs";
 
 function popoverScene({ root = null, postCapture = null } = {}) {
   const live = liveEditorStub();
@@ -18,9 +18,8 @@ function popoverScene({ root = null, postCapture = null } = {}) {
   const plugin = new Component();
   plugin.loaded = true;
   Object.assign(plugin, {
-    app, drafts: new Map(), composeDrafts: new Map(), reattaching: null,
+    app, drafts: new Map(), composeDrafts: new ComposeDrafts(), reattaching: null,
     requireProvider: () => api, provider: () => api, passageMarkdown: anchor => anchor?.quote || "",
-    composeDraftKey: anchor => `${anchor.path}::range::${anchor.from}::${anchor.to}`,
     track: cleanup => cleanup, flashComment() {}, run: action => Promise.resolve().then(action), startRangeChange() {},
     postCapture: postCapture || (async () => ({ id: "t-new" })),
   });

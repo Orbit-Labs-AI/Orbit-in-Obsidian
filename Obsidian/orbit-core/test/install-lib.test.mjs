@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } fro
 import os from "node:os";
 import path from "node:path";
 
-import { installPlugin } from "../build/install-lib.mjs";
+import { installPlugin, installPlugins } from "../build/install-lib.mjs";
 
 describe("orbit-core install-lib", () => {
   it("installs into custom configDir, enforces --replace, preserves data.json, and rejects symlinks", async () => {
@@ -93,6 +93,72 @@ describe("orbit-core install-lib swap", () => {
       assert.deepEqual((await readdir(path.join(vault, ".obsidian"))).filter(name => name.startsWith(".orbit-install")), []);
       assert.equal(await readFile(path.join(plugins, "orbit-sample", "data.json"), "utf8"), "{\"kept\":true}\n");
     } finally { await rm(tmp, { recursive: true, force: true }); }
+  });
+
+  it("keeps every original and names the recovery folder if the disk also refuses a restore", async t => {
+    const { tmp, src, vault, plugins } = await fixture();
+    t.after(() => rm(tmp, { recursive: true, force: true }));
+    const config = path.dirname(plugins);
+    const target = path.join(plugins, "orbit-sample");
+    await writeFile(path.join(target, "styles.css"), "old css");
+    let calls = 0;
+    const locked = async (from, to) => {
+      if (++calls > 1) throw new Error("EBUSY");
+      return rename(from, to);
+    };
+    let message = "";
+    await assert.rejects(installPlugin({ sourceDir: src, vaultPath: vault, rename: locked }), error => {
+      message = error.message;
+      return /EBUSY/.test(message);
+    });
+    const backups = (await readdir(config)).filter(name => name.includes("backup"));
+    assert.equal(backups.length, 1, message);
+    const folder = path.join(config, backups[0]);
+    assert.ok(message.includes(folder), message);
+    assert.equal(await readFile(path.join(folder, "orbit-sample", "main.js"), "utf8"), "// old\n");
+    assert.equal(await readFile(path.join(folder, "orbit-sample", "styles.css"), "utf8"), "old css");
+    assert.equal(await readFile(path.join(target, "data.json"), "utf8"), "{\"kept\":true}\n");
+  });
+
+  it("checks the installed bytes and restores the previous build if a move reports success but writes a short file", async t => {
+    const { tmp, src, vault, plugins } = await fixture();
+    t.after(() => rm(tmp, { recursive: true, force: true }));
+    const target = path.join(plugins, "orbit-sample");
+    const short = async (from, to) => {
+      await rename(from, to);
+      if (to.endsWith(path.join("orbit-sample", "styles.css"))) await writeFile(to, "wrong");
+    };
+    await assert.rejects(installPlugin({ sourceDir: src, vaultPath: vault, rename: short }), /verif/i);
+    assert.deepEqual((await readdir(target)).sort(), ["data.json", "main.js"]);
+    assert.equal(await readFile(path.join(target, "main.js"), "utf8"), "// old\n");
+  });
+
+  it("a failed enabled-list move rolls back both new and upgraded plugins, even if the move already took effect", async t => {
+    const { tmp, src, vault, plugins } = await fixture();
+    t.after(() => rm(tmp, { recursive: true, force: true }));
+    const other = path.join(tmp, "other");
+    await mkdir(other);
+    await writeFile(path.join(other, "manifest.json"), '{"id":"other"}');
+    await writeFile(path.join(other, "main.js"), "other");
+    await writeFile(path.join(other, "styles.css"), "");
+    const config = path.dirname(plugins);
+    const enabled = path.join(config, "community-plugins.json");
+    await writeFile(enabled, '["kept"]\r\n');
+    let fail = true;
+    const failAfterListMove = async (from, to) => {
+      await rename(from, to);
+      if (fail && path.basename(to) === "community-plugins.json") {
+        fail = false;
+        throw new Error("failed list move");
+      }
+    };
+    const sources = [{ sourceDir: src }, { sourceDir: other }];
+    await assert.rejects(installPlugins({ sources, vaultPath: vault, enable: true, rename: failAfterListMove }), /failed list move.*restored/);
+    assert.deepEqual((await readdir(config)).sort(), ["community-plugins.json", "plugins"]);
+    assert.deepEqual(await readdir(plugins), ["orbit-sample"]);
+    assert.equal(await readFile(enabled, "utf8"), '["kept"]\r\n');
+    assert.equal(await readFile(path.join(plugins, "orbit-sample", "main.js"), "utf8"), "// old\n");
+    assert.deepEqual((await readdir(path.join(plugins, "orbit-sample"))).sort(), ["data.json", "main.js"]);
   });
 
   it("puts the old installation back when the swap fails, and leaves no staging folder", async () => {

@@ -69,7 +69,10 @@ function loadBundle({ locale = "en" } = {}) {
     }
     addSettingTab() { this.settingTabs += 1; }
     async loadData() { return typeof this.app.loadSettings === "function" ? this.app.loadSettings() : null; }
-    async saveData(data) { this.saved.push(data); }
+    async saveData(data) {
+      this.saved.push(data);
+      await this.app.vault.adapter.write(`${this.app.vault.configDir}/plugins/${this.manifest.id}/data.json`, JSON.stringify(data));
+    }
   }
   const obsidian = {
     AbstractInputSuggest: class {},
@@ -847,6 +850,7 @@ test("with Orbit in Obsidian Team's suite attached, a rename right after a sync 
   const tree = vaultTree(["Specs/", "Specs/doc.md"]);
   const fixture = sidebarFixture({ tree });
   const plugin = new SplitExplorerPlugin(fixture.app, { id: "orbit-split-explorer", version: "test" });
+  plugin.suite.configReady = true;
   plugin.settings = plugin.sanitize({ layout: "panes", rules: ["/OldSpecs"], history: false });
   plugin.savedSettings = plugin.sanitize(plugin.settings);
   plugin.classifier = { forget() {}, setRules() {}, invalidate() {}, isDisplayable: () => true };

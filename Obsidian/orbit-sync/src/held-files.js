@@ -45,7 +45,7 @@ class HeldFiles {
   runs(id) { const plugins = this.app.plugins; return id === this.selfId || Boolean(plugins?.plugins?.[id] || plugins?.enabledPlugins?.has?.(id)); }
 
   async blobsIn(tree, paths) {
-    const found = await lsTreeBlobs(this.git, tree, paths, { ok: [0] });
+    const found = await lsTreeBlobs(this.git, tree, paths);
     return new Map(paths.map(p => [p, String(found.get(p)?.sha || "").toLowerCase()]));
   }
   async headBlobs(paths) {
@@ -73,7 +73,7 @@ class HeldFiles {
   async putFile(p, bytes) {
     const root = this.git?.cwd || "", gitDir = root ? await this.plugin.engine?.locate?.() : "", target = nodePath.join(root, ...p.split("/")), folder = nodePath.dirname(target);
     this.memo.disk.delete(p);
-    this.plugin.engine?.markSelfWrite?.([p], SELF_WRITE_MS);
+    this.plugin.engine?.markSelfWrite?.([p], SELF_WRITE_MS, new Map([[p, bytes ? trust.gitBlobOid(bytes) : ""]]));
     if (root && !await insideVault(root, folder)) throw new Error(t("its folder is a link to a place outside the vault"));
     if (root && await isLink(target)) await fs.unlink(target);
     if (!bytes) { if (await this.adapter.exists(p)) await this.adapter.remove(p); return; }

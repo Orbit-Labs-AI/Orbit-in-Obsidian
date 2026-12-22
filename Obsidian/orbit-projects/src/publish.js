@@ -216,10 +216,11 @@ const attrOf = (attrs, name) => {
   return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
 };
 
-function transformProse(text, report) {
-  const masked = maskCodeSpans(text);
-  let src = masked.text.includes("]:")
-    ? masked.text.split("\n").filter((line, i, lines) => {
+const emptyReport = () => ({ keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] });
+
+function transformLinks(text, report) {
+  let src = text.includes("]:")
+    ? text.split("\n").filter((line, i, lines) => {
       const l = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
       const continued = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*$/.test(l) && lines[i + 1];
       const m = REF_DEF.exec(continued ? l + " " + lines[i + 1].replace(/^(?: {0,3}>[ \t]?)+/, "").trim() : l);
@@ -230,7 +231,7 @@ function transformProse(text, report) {
       report.links++;
       return false;
     }).join("\n")
-    : masked.text;
+    : text;
   if (src.includes("<")) {
     src = src
       .replace(HTML_LINK, (w, a, inner) => (vaultTarget(attrOf(a, "href")) ? (report.links++, inner) : w))
@@ -245,12 +246,17 @@ function transformProse(text, report) {
   }
   const chunks = src.split(/(\n[ \t]*\n)/);
   for (let c = 0; c < chunks.length; c += 2) chunks[c] = rewriteChunk(chunks[c], report);
-  return restoreCodeSpans(chunks.join("").replace(BARE_VAULT, () => (report.links++, "")).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
+  return chunks.join("").replace(BARE_VAULT, () => (report.links++, ""));
+}
+
+function transformProse(text, report) {
+  const masked = maskCodeSpans(text);
+  return restoreCodeSpans(transformLinks(masked.text, report).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
 }
 
 function prepare(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n");
-  const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const report = emptyReport();
   const split = splitFrontmatter(source, null);
   let front = "";
   let body = source;
@@ -272,7 +278,7 @@ function prepare(raw) {
       if (e.k !== null && (SUITE_KEYS.has(e.k) || /^orbit_/i.test(e.k))) report.keys.push(e.k);
       else {
         const field = e.lines.join("\n");
-        if (transformProse(field, report) === field) kept.push(field);
+        if (transformLinks(field, emptyReport()) === field) kept.push(field);
         else if (e.k) report.keys.push(e.k);
       }
     }
@@ -280,8 +286,12 @@ function prepare(raw) {
     front = y.trim() ? `---\n${y}\n---\n` : "";
     body = split.body;
   }
-  const banner = body.includes("Agent 撰写") && require("../../orbit-core/collab/review-state").readCallout(body);
-  if (banner) body = body.replace(banner.line, "");
+  let clean = "", offset = 0;
+  for (const { at, line } of require("../../orbit-core/collab/review-callout").bodyCallouts(body)) {
+    clean += body.slice(offset, at);
+    offset = at + line.length;
+  }
+  if (offset) body = clean + body.slice(offset);
   const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
@@ -304,7 +314,7 @@ const targetPath = v => {
 };
 
 function defaultTarget(docs, fileName, raw = "") {
-  const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const dummy = emptyReport();
   const body = splitPage(splitFrontmatter(String(raw || "").replace(/\r\n/g, "\n"), null).body, dummy).filter(p => !p.code).map(p => p.text).join("\n");
   const cleaned = rewriteChunk(maskCodeSpans(body).text, dummy, true).replace(/\uE000[^\uE001]*\uE001/g, " ").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
   const lang = (cleaned.match(/\p{Script=Han}/gu) || []).length > (cleaned.match(/\p{Script=Latin}+/gu) || []).length ? "zh-CN" : "en-US";
@@ -420,7 +430,37 @@ function localReceipt(app, scope) {
   };
 }
 
-async function publishPage(plugin, file, { target, pull = null, onStep = null, plan: confirmed = null, confirmReplace = null }) {
+async function resumePublication(client, { saved, choice, repo, path, login, text, hash, verify }) {
+  if (saved.hash !== hash) return null;
+  if (saved.number) return { saved };
+  const { branch } = saved;
+  await verify();
+  const matches = await client.openPulls(repo, { head: branch });
+  const mine = matches.find(p => eligiblePull(p, repo, login) && p.head.ref === branch);
+  if (mine && saved.created && saved.uploaded && (!mine.head.sha || mine.head.sha === saved.commit)) {
+    return { saved: { ...saved, number: mine.number, url: mine.html_url || "" } };
+  }
+  await verify();
+  const tip = await client.ref(repo, branch);
+  if (!tip && !matches.length && !saved.pull && !saved.uploaded) return { saved: null };
+  if (saved.uploaded) return saved.commit && tip === saved.commit && !matches.length ? { saved } : null;
+  if (!tip || !saved.head || !(saved.created || saved.pull)) return null;
+  if (saved.pull ? mine?.number !== saved.pull : matches.length) return null;
+  await verify();
+  const existing = await client.getContent(repo, path, tip);
+  if (tip === saved.head) {
+    if (saved.pull && (choice?.number !== saved.pull || choice?.branch !== branch)) return null;
+    return { saved, existing };
+  }
+  if (existing?.text !== text) return null;
+  await verify();
+  const commit = await client.commit(repo, tip);
+  if (commit?.author?.login?.toLowerCase() !== login || commit.parents?.length !== 1 || commit.parents[0].sha !== saved.head
+    || commit.files?.length !== 1 || commit.files[0].filename !== path) return null;
+  return { saved: { ...saved, uploaded: true, commit: tip, number: saved.pull } };
+}
+
+async function publishPage(plugin, file, { target, pull = null, onStep = null, plan: confirmed = null, confirmReplace = null, confirmRestart = null }) {
   const prob = refusal(plugin, file);
   if (prob) throw new Error(prob);
   const path = targetPath(target);
@@ -450,37 +490,14 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
     const inspect = () => new Error(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
     try {
       let existing;
-      if (saved && saved.hash !== hash) throw inspect();
-      if (saved && !saved.number) {
+      if (saved) {
+        const resumed = await resumePublication(client, { saved, choice, repo, path, login, text, hash, verify });
+        if (!resumed && !(await confirmRestart?.({ branch, path }))) throw inspect();
         await verify();
-        const matches = await client.openPulls(repo, { head: branch });
-        const mine = matches.find(p => eligiblePull(p, repo, login) && p.head.ref === branch);
-        if (mine && saved.created && saved.uploaded && (!mine.head.sha || mine.head.sha === saved.commit)) {
-          saved = { ...saved, number: mine.number, url: mine.html_url || "" };
-        } else {
-          await verify();
-          const tip = await client.ref(repo, branch);
-          if (!tip && !matches.length && !saved.pull && !saved.uploaded) {
-            receipt.save(null);
-            saved = null;
-          } else if (saved.uploaded) {
-            if (!saved.commit || tip !== saved.commit || matches.length) throw inspect();
-          } else {
-            if (!tip || !saved.head || !(saved.created || saved.pull)) throw inspect();
-            if (saved.pull ? mine?.number !== saved.pull : matches.length) throw inspect();
-            await verify();
-            existing = await client.getContent(repo, path, tip);
-            if (tip !== saved.head) {
-              if (existing?.text !== text) throw inspect();
-              await verify();
-              const commit = await client.commit(repo, tip);
-              if (commit?.author?.login?.toLowerCase() !== login || commit.parents?.length !== 1 || commit.parents[0].sha !== saved.head
-                || commit.files?.length !== 1 || commit.files[0].filename !== path) throw inspect();
-              saved = { ...saved, uploaded: true, commit: tip, number: saved.pull };
-            } else if (saved.pull && (choice?.number !== saved.pull || choice?.branch !== branch)) throw inspect();
-          }
-        }
-        if (saved) receipt.save(saved);
+        if (JSON.stringify(receipt.read()) !== JSON.stringify(saved)) throw inspect();
+        saved = resumed?.saved || null;
+        existing = resumed?.existing;
+        receipt.save(saved);
       }
       if (!saved) {
         if (choice) {
@@ -653,7 +670,12 @@ async function showPublishDialog(plugin, file, plan) {
           text: t("The file on GitHub differs from this page. Check it before replacing it."),
           confirmLabel: t("Replace file"), danger: true,
         });
-        const res = await plugin.publishPage(page, { plan, target, pull, confirmReplace, onStep: s => h.status?.set(s) });
+        const confirmRestart = ({ branch, path }) => require("./settings").askConfirm(plugin.app, {
+          title: t("Start a new publication of {path}?", { path }),
+          text: t("Check {branch} on GitHub first. This device will forget the interrupted publication without deleting the branch or pull request.", { branch }),
+          confirmLabel: t("Forget progress and publish"), danger: true,
+        });
+        const res = await plugin.publishPage(page, { plan, target, pull, confirmReplace, confirmRestart, onStep: s => h.status?.set(s) });
         new Notice(t("Published to {repo} in pull request #{pr}.", { repo: res.repo, pr: res.pr }));
         return true;
       },

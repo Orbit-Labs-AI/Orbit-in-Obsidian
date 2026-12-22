@@ -61,6 +61,7 @@ const closingFence = (l, m) => {
   const h = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(l);
   return Boolean(h) && h[1][0] === m[0] && h[1].length >= m.length;
 };
+const isProse = kind => kind === "paragraph" || kind === "item" || kind === "quote";
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const endOf = (src, line) => src.starts[line] + src.lines[line].length;
 const extentOf = b => ({
@@ -82,7 +83,7 @@ function linesOf(text) {
 
 function parseRange(src, first, last) {
   const { lines } = src, out = [];
-  const make = (kind, line, endLine, extra = {}) => ({ kind, line, endLine, ...extra });
+  const make = (kind, line, endLine, extra = {}) => ({ kind, line, endLine, children: [], ...extra });
   const scan = (from, pred) => { let e = from; while (e + 1 <= last && pred(lines[e + 1])) e++; return e; };
   const scanUntil = (from, pred) => { let e = from; while (e <= last && !pred(lines[e])) e++; return Math.min(e, last); };
 
@@ -146,7 +147,7 @@ function parseRange(src, first, last) {
         }
         cur.endLine = e;
         const children = items.map(en => {
-          const ib = make("item", en.line, Math.min(en.endLine, e), { children: [] });
+          const ib = make("item", en.line, Math.min(en.endLine, e));
           if (ib.endLine > ib.line) ib.children = parseRange(src, ib.line + 1, ib.endLine);
           return ib;
         });
@@ -365,6 +366,6 @@ function resolveStructure(anchor, text, { structure = null, key = "" } = {}) {
 }
 
 module.exports = {
-  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, blockAt, headingsAt,
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, isProse, blockAt, headingsAt,
   extentOf, blockText, fingerprint, signatureOf, similarity, structureAnchor, resolveStructure, fallbackFor,
 };

@@ -5,7 +5,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
-const { teamConfigPath, rootNames, resolveTop, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
+const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
 const github = () => require("./github");
@@ -22,7 +22,7 @@ const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error")
 const plainObj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const bindingConflict = () => new Error(t("The project bindings changed. Reopen the binding and try again."));
 const bindingsUnreadable = () => t("The project bindings could not be read. Check the file and try again.");
-const itemKeyOf = (r, n) => `${String(r || "").toLowerCase()}#${n}`;
+const itemKeyOf = (r, n) => require("../../orbit-core/projects/entities").itemKey(r, n);
 
 const legacyItemOf = e => ({
   number: e.number, title: e.title, state: e.state === "merged" ? "closed" : e.state, draft: e.draft,
@@ -104,9 +104,7 @@ class OrbitProjectsPlugin extends Plugin {
     const p = this.app?.plugins;
     let found = Boolean(this.identity() || p?.plugins?.["orbit-sync"] || p?.enabledPlugins?.has?.("orbit-identity") || p?.enabledPlugins?.has?.("orbit-sync"));
     if (!found) {
-      const r = rootNames(this.app);
-      const s = resolveTop(r, "store");
-      const m = [teamConfigPath(r, "sync.json"), teamConfigPath(r, "access.json"), teamConfigPath(r, "protection.json"), `${s}/store.json`, `${s}/team/team.json`];
+      const m = managedVaultMarkers(this.app);
       const a = this.app?.vault?.adapter;
       found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)));
       if (!found) {
@@ -588,19 +586,23 @@ class OrbitProjectsPlugin extends Plugin {
   }
   reviewedByMe(r, n) {
     const v = String(this.connection.state().login || "").toLowerCase();
-    return Boolean(v && (this.reviewedThisSession.has(itemKeyOf(r, n)) || Object.hasOwn(this.dataLayer?.item({ repo: r, number: n })?.review?.latest || {}, v)));
+    const item = this.dataLayer?.item({ repo: r, number: n }) || { repo: r, number: n };
+    return require("../../orbit-core/projects/entities").reviewedBy(item, v, this.reviewedThisSession);
   }
-  async postToGitHub(project, number, { action, body = "" } = {}) {
+  async postToGitHub(project, number, { action, body = "", revision, retryId } = {}) {
     const repo = project.repo;
+    const session = this.sessionKey();
     const text = String(body || "");
-    if (action === "comment") await this.data.comment({ repo, number, body: text });
-    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
+    if (action === "comment") await this.data.comment({ repo, number, body: text, retryId });
+    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, revision, retryId, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
     else throw new Error(t("Unknown action."));
+    if (session !== this.sessionKey()) return;
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
   }
+  githubLogin() { return this.connection.state().login || this.expectedLogin || this.actor() || ""; }
   confirmGitHub({ anchor = null, label = "" } = {}) {
-    const login = this.connection.state().login || this.expectedLogin || this.actor() || "?";
+    const login = this.githubLogin() || "?";
     return askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login }), confirmLabel: label || t("Post") });
   }
   afterOwnAction(project, number, kind = null) {
@@ -608,8 +610,9 @@ class OrbitProjectsPlugin extends Plugin {
     const repo = project.repo;
     const itemKind = kind || this.dataLayer?.item({ repo, number })?.kind || null;
     const lk = itemKind === "issue" ? "issues" : "pulls";
-    if (Array.isArray(this.data.list({ repo, kind: lk, state: "open" }).items)) {
-      void this.data.loadList({ repo, kind: lk, state: "open" }, { fresh: true, background: true }).catch(() => null);
+    const states = this.data.invalidateItem?.(repo, number, lk) || ["open"];
+    for (const state of states) {
+      void this.data.loadList({ repo, kind: lk, state }, { fresh: true, background: true }).catch(() => null);
     }
     void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
   }
@@ -651,7 +654,10 @@ class OrbitProjectsPlugin extends Plugin {
 
   async open({ project, repo, number } = {}) {
     if (!this.active) return null;
-    const target = (project && this.project(project)) || (repo && this.projectOfRepo(repo)) || null;
+    const target = project !== undefined ? this.project(project) : repo !== undefined ? this.projectOfRepo(repo) : null;
+    if ((project !== undefined && !target) || (repo !== undefined && (!target || target.repo.toLowerCase() !== String(repo).toLowerCase()))) {
+      throw new Error(t("This project or repository is no longer bound; nothing was opened."));
+    }
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = this.settings.openIn === "right" ? this.app.workspace.getRightLeaf(false) : this.app.workspace.getLeaf("tab");
@@ -660,13 +666,15 @@ class OrbitProjectsPlugin extends Plugin {
     }
     await this.app.workspace.revealLeaf(leaf);
     await leaf.loadIfDeferred?.();
+    if (!this.active) return null;
+    if (target && this.project(target.id)?.repo !== target.repo) throw new Error(t("The project changed; choose the item again."));
     const view = leaf.view?.getViewType?.() === VIEW_TYPE ? leaf.view : null;
     if (view && (target || number !== undefined)) {
       view.show({ ...(target ? { project: target.id } : {}), ...(number !== undefined ? { number: Number.isInteger(number) ? number : null } : {}) });
     }
     return view;
   }
-  openItem(repo, number) { const p = this.projectOfRepo(repo); return this.run(() => this.open(p ? { project: p.id, number } : { repo, number })); }
+  openItem(repo, number) { return this.run(() => this.open({ repo: repo || "", number })); }
   rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
   changed(reason, keys = []) { if (this.active) this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] }); }
@@ -703,14 +711,16 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   async clearCache() {
+    const a = this.app.vault.adapter;
+    const p = `${this.manifest.dir}/cache.json`;
+    try { if (await a.exists(p)) await a.remove(p); } catch (e) {
+      this.logger.warn("projects.cache-failed", { code: errCode(e) });
+      throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+    }
     await this.data.clear();
     this.repoStates?.clear();
     this.links?.clear();
     this.listViews?.clear();
-    const a = this.app.vault.adapter;
-    const p = `${this.manifest.dir}/cache.json`;
-    try { if (await a.exists(p)) await a.remove(p); } catch (e) { this.logger.warn("projects.cache-failed", { code: errCode(e) }); }
-    this.changed("cards");
   }
 
   onunload() {

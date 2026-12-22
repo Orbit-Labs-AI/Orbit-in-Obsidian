@@ -139,7 +139,7 @@ test("R2 P0-5: multi-page list refresh preserves page 2+ and updates ETags when 
 
   const third = await data.loadList({ repo: "o/r", kind: "pulls", state: "open" });
   assert.equal(third.items.length, 140);
-  assert.deepEqual(condHits, ["1:304", "2:304"]);
+  assert.deepEqual(condHits, ["1:304", "1:304", "1:304", "2:304"], "each changed result verifies page one; an unchanged result reuses both pages");
   await data.dispose();
 });
 
@@ -175,7 +175,7 @@ test("R2 P1-1 & P1-4: fetchPages defers ETag commit until pagination finishes an
   assert.equal(data.detail({ repo: "o/r", number: 7 }).sections.comments, "error");
   page2Fails = false;
   await data.loadDetail({ repo: "o/r", number: 7, kind: "issue" });
-  assert.deepEqual(seenPage1IfNoneMatch, ["", ""]);
+  assert.deepEqual(seenPage1IfNoneMatch, ["", "", 'W/"c1-v2"'], "only the completed run can recheck page one with its validator");
   assert.equal(data.detail({ repo: "o/r", number: 7 }).sections.comments, "ready");
   assert.equal(data.detail({ repo: "o/r", number: 7 }).timeline.length, 2);
   await data.dispose();
@@ -292,7 +292,7 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
     token: "ghp_1234567890",
     request: async () => jsonRes(409, { message: "Head branch was modified. Review and try the merge again." }),
   });
-  await assert.rejects(() => err409.mergePull("o/r", 1, { method: "squash" }), e => {
+  await assert.rejects(() => err409.mergePull("o/r", 1, { method: "squash", sha: "a".repeat(40) }), e => {
     assert.equal(e.status, 409);
     assert.match(e.message, /Head branch was modified/);
     return true;
@@ -300,6 +300,8 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
 
   const gqlCalls = [];
   const makePlugin = gh => ({
+    githubLogin: () => "alice",
+    sessionKey: () => "session",
     confirmGitHub: async () => true,
     afterOwnAction: () => {},
     data: {
@@ -317,7 +319,7 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
       if (query.includes("issueOrPullRequest")) {
         return {
           data: {
-            viewer: { id: "U_alice" },
+            viewer: { id: "U_alice", login: "Alice" },
             u0: variables.u0 === "bob" ? { id: "U_bob" } : null,
             u1: variables.u1 === "carol" ? { id: "U_carol" } : null,
             repository: {

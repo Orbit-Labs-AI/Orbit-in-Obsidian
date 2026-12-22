@@ -7,12 +7,12 @@ const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).co
 const {
   FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
   DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
-  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
+  has, plain, ensure, stable, freeze, stampAfter, validateFields, teamOf, causalOrder, causalAncestors, standingWriters, snapshotOf,
 } = require("./core-constants");
 
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const historyChangeCache = new WeakMap(), ballotsIndexCache = new WeakMap(), validBallotValuesCache = new WeakMap();
+const historyCache = new WeakMap(), ballotsIndexCache = new WeakMap(), validBallotValuesCache = new WeakMap();
 const tallyWeak = new WeakMap(), stateWeak = new WeakMap();
 const tallyCache = new Map(), stateCache = new Map();
 const CACHE_MAX = 4096;
@@ -38,32 +38,36 @@ function validateBallot(decision, ballot, actor, at, deadline = decision.values.
   ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
 
+function ofHistory(events, key, compute) {
+  const last = events.at(-1);
+  let known = historyCache.get(events);
+  if (!known || known.length !== events.length || known.lastId !== last?.id || known.lastAt !== last?.at) {
+    known = { length: events.length, lastId: last?.id, lastAt: last?.at, values: new Map() };
+    historyCache.set(events, known);
+  }
+  if (!known.values.has(key)) known.values.set(key, compute());
+  return known.values.get(key);
+}
+
 function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
   const events = decision?.history || [];
   if (events.length < 2) return "";
-  const lastEv = events.at(-1), fKey = fieldsKey(fields);
-  let bucket = historyChangeCache.get(events);
-  if (bucket && bucket.len === events.length && bucket.lastId === lastEv?.id && bucket.lastAt === lastEv?.at) {
-    if (bucket.map.has(fKey)) return bucket.map.get(fKey);
-  } else {
-    bucket = { len: events.length, lastId: lastEv?.id, lastAt: lastEv?.at, map: new Map() };
-    historyChangeCache.set(events, bucket);
-  }
-  const states = new Map(), CONFLICT = {};
-  let latest = "";
-  for (const ev of causalOrder(events)) {
-    const parents = ev.parents.map(id => states.get(id)).filter(Boolean), state = {};
-    let changed = false;
-    for (const f of fields) {
-      const before = !parents.length ? undefined : parents.every(p => p[f] === parents[0][f]) ? parents[0][f] : CONFLICT;
-      state[f] = has(ev.patch, f) ? stable(ev.patch[f]) : before;
-      if (parents.length && has(ev.patch, f) && state[f] !== before) changed = true;
+  return ofHistory(events, fieldsKey(fields), () => {
+    const states = new Map(), CONFLICT = {};
+    let latest = "";
+    for (const ev of causalOrder(events)) {
+      const parents = ev.parents.map(id => states.get(id)).filter(Boolean), state = {};
+      let changed = false;
+      for (const f of fields) {
+        const before = !parents.length ? undefined : parents.every(p => p[f] === parents[0][f]) ? parents[0][f] : CONFLICT;
+        state[f] = has(ev.patch, f) ? stable(ev.patch[f]) : before;
+        if (parents.length && has(ev.patch, f) && state[f] !== before) changed = true;
+      }
+      states.set(ev.id, state);
+      if (changed && (!latest || compareIsoTime(ev.at, latest) > 0)) latest = ev.at;
     }
-    states.set(ev.id, state);
-    if (changed && (!latest || compareIsoTime(ev.at, latest) > 0)) latest = ev.at;
-  }
-  bucket.map.set(fKey, latest);
-  return latest;
+    return latest;
+  });
 }
 
 function getBallotsForDecision(ballots, decisionId) {
@@ -107,6 +111,32 @@ function latestBallotAt(history) {
   return latest;
 }
 
+function ballotAsOf(ballot, endMs) {
+  const events = Array.isArray(ballot.history) ? ballot.history : [], timely = events.filter(ev => Date.parse(ev.at) <= endMs);
+  if (!timely.length) return null;
+  if (timely.length === events.length) return ballot;
+  const byEvent = new Map(events.map(ev => [ev.id, ev])), kept = new Set(timely.flatMap(ev => [ev, ...causalAncestors(ev, byEvent)]));
+  if (kept.size === events.length) return ballot;
+  const history = events.filter(ev => kept.has(ev));
+  return { ...ballot, ...snapshotOf("ballot", history), history };
+}
+
+const answerOf = ({ values }) => ({ choices: [...(values.choices || [])], otherText: values.otherText || "", withdrawn: values.withdrawn === true });
+const sameAnswer = (a, b) => a === b || stable(answerOf(a)) === stable(answerOf(b));
+
+function castIn(decision, ballot) {
+  const values = ballot?.values, actor = values?.owner;
+  try {
+    ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
+    ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}`, "Invalid ballot owner.");
+    checkBallotFieldsCached(values);
+    ensure(values.decisionId === decision.id, "Ballot references another decision.");
+  } catch { return null; }
+  const { choices, otherText, withdrawn } = values;
+  if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) return null;
+  return { actor, choices: [...choices], otherText, at: latestBallotAt(ballot.history) };
+}
+
 function allFrozen(bucket) {
   for (let i = 0; i < bucket.length; i++) if (!Object.isFrozen(bucket[i])) return false;
   return true;
@@ -115,20 +145,6 @@ function sameRefs(a, b) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
-}
-function freezeTally(t) {
-  Object.freeze(t.counts);
-  for (const b of t.ballots) { Object.freeze(b.choices); Object.freeze(b); }
-  Object.freeze(t.ballots);
-  for (const v of t.void) { Object.freeze(v.choices); Object.freeze(v); }
-  Object.freeze(t.void);
-  if (t.result.tied) Object.freeze(t.result.tied);
-  Object.freeze(t.result);
-  return Object.freeze(t);
-}
-function freezeState(s) {
-  if (s.tally && !Object.isFrozen(s.tally)) freezeTally(s.tally);
-  return Object.freeze(s);
 }
 function weakGet(wmap, rec, key, bucket) {
   const m = wmap.get(rec), hit = m?.get(key);
@@ -142,8 +158,9 @@ function weakSet(wmap, rec, key, bucket, value) {
   return value;
 }
 
+const eventsKey = events => events.map(ev => `${ev.id}@${ev.at}`).join(",");
 function decisionSignatureKey(d) {
-  const v = d.values || {}, hist = d.history || [], lastEv = hist.at(-1);
+  const v = d.values || {}, hist = d.history || [];
   const cKeys = d.conflicts ? Object.keys(d.conflicts) : [];
   if (cKeys.length > 1) cKeys.sort();
   let opts = "";
@@ -154,7 +171,7 @@ function decisionSignatureKey(d) {
   const tb = d.tiebreak ? `${d.tiebreak.choice}|${d.tiebreak.actor}|${d.tiebreak.at}|${d.tiebreak.flag}` : "";
   const ex = d.extension ? `${d.extension.extensions}|${d.extension.deadline}|${d.extension.since}|${d.extension.reason}` : "";
   const heads = Array.isArray(d.heads) ? d.heads.join(",") : "";
-  return `${d.id}\x1f${heads}\x1f${cKeys.join(",")}\x1f${hist.length}\x1f${lastEv?.id || ""}\x1f${lastEv?.at || ""}\x1f`
+  return `${d.id}\x1f${heads}\x1f${cKeys.join(",")}\x1f${eventsKey(hist)}\x1f`
     + `${v.status || ""}\x1f${v.outcome || ""}\x1f${v.mode || ""}\x1f${v.allowOther ? 1 : 0}\x1f${v.quorum ?? ""}\x1f`
     + `${v.closesAt || ""}\x1f${v.owner || ""}\x1f${opts}\x1f${elig}\x1f${tb}\x1f${ex}`;
 }
@@ -168,7 +185,7 @@ function ballotBucketSignature(bucket) {
     const cc = b.conflicts ? Object.keys(b.conflicts).length : 0;
     const ch = Array.isArray(v.choices) ? v.choices.join(",") : "";
     out += `${i ? "\x1d" : ""}${b.id}\x1f${heads}\x1f${cc}\x1f${v.owner || ""}\x1f${v.decisionId || ""}\x1f`
-      + `${v.withdrawn ? 1 : 0}\x1f${ch}\x1f${v.otherText || ""}\x1f${h.length}\x1f${latestBallotAt(h)}`;
+      + `${v.withdrawn ? 1 : 0}\x1f${ch}\x1f${v.otherText || ""}\x1f${eventsKey(h)}`;
   }
   return out;
 }
@@ -200,31 +217,22 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
   tally.closed = closedFlag;
   tally.editedAt = definitionChangedAt(decision);
   const eligibleSet = values.eligible.length ? new Set(values.eligible) : null, seen = new Set();
+  const refusal = ({ choices }) => (choices.some(c => c !== "other" && !allowedSet.has(c)) ? "option-removed"
+    : choices.includes("other") && !values.allowOther ? "other-disabled"
+    : values.mode !== "multiple" && choices.length > 1 ? "mode" : "");
 
   for (const ballot of bucket) {
     if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
-    let actor, at;
-    try {
-      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      actor = ballot.values.owner;
-      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      checkBallotFieldsCached(ballot.values);
-      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = latestBallotAt(ballot.history);
-    } catch { tally.excluded++; continue; }
-    seen.add(actor);
-    const { choices, otherText, withdrawn } = ballot.values;
-    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const atMs = Date.parse(at);
-    const reason = eligibleSet && !eligibleSet.has(actor) ? "eligibility"
-      : ends && Number.isFinite(endsMs) && (!Number.isFinite(atMs) || atMs > endsMs) ? "deadline"
-      : choices.some(c => c !== "other" && !allowedSet.has(c)) ? "option-removed"
-      : choices.includes("other") && !values.allowOther ? "other-disabled"
-      : values.mode !== "multiple" && choices.length > 1 ? "mode" : "";
-    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    const timely = ends && Number.isFinite(endsMs) ? ballotAsOf(ballot, endsMs) : ballot, latest = castIn(decision, ballot);
+    const inTime = timely === ballot ? latest : castIn(decision, timely), cast = inTime || latest;
+    if (!cast || seen.has(cast.actor)) { tally.excluded++; continue; }
+    seen.add(cast.actor);
+    if (inTime && !sameAnswer(timely, ballot)) cast.late = { ...answerOf(ballot), at: latestBallotAt(ballot.history) };
+    const reason = eligibleSet && !eligibleSet.has(cast.actor) ? "eligibility" : !inTime ? "deadline" : refusal(cast);
+    if (reason) { tally.excluded++; tally.void.push({ ...cast, reason }); continue; }
     tally.voters++;
-    for (const c of choices) tally.counts[c]++;
-    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && compareIsoTime(at, tally.editedAt) < 0 });
+    for (const c of cast.choices) tally.counts[c]++;
+    tally.ballots.push({ ...cast, preEdit: Boolean(tally.editedAt) && compareIsoTime(cast.at, tally.editedAt) < 0 });
   }
   tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
   tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
@@ -256,8 +264,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     delete result.otherText;
     result.incomplete = true;
   }
-  if (weakKey) return weakSet(tallyWeak, decision, weakKey, bucket, freezeTally(tally));
-  return cacheKey ? lruSet(tallyCache, cacheKey, freezeTally(tally)) : tally;
+  if (weakKey) return weakSet(tallyWeak, decision, weakKey, bucket, freeze(tally));
+  return cacheKey ? lruSet(tallyCache, cacheKey, freeze(tally)) : tally;
 }
 
 const laterIso = (a, b) => (!a ? b : !b ? a : compareIsoTime(a, b) >= 0 ? a : b);
@@ -286,30 +294,25 @@ function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = ""
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const bucket = _bucket || getBallotsForDecision(ballots, record.id);
-  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig, _frozen }).ballots
-    .map(b => Date.parse(b.at)).filter(Number.isFinite).sort((a, b) => a - b);
-  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times.at(-1) : -Infinity, length = EXTENSION_DAYS * DAY;
-  const startAt = Date.parse(closesAt);
-  let at = startAt, extensions = 0, unanswered = "", counted = 0;
+  const votersAt = time => tallyDecision(record, bucket, now, { deadline: new Date(time).toISOString(), format, _bucket: bucket, _decSig, _balSig, _frozen }).voters;
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), length = EXTENSION_DAYS * DAY, startAt = Date.parse(closesAt);
+  let at = startAt, extensions = 0, unanswered = "";
   const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
   if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
     const capped = Math.min(persisted.extensions, MAX_EXTENSIONS), floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
     if (floorAt > at) {
       at = floorAt;
       extensions = capped;
-      const priorWindowEnd = startAt + (extensions - 1) * length;
-      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
-      unanswered = persisted.reason || (counted ? "quorum" : "empty");
+      unanswered = persisted.reason || (votersAt(startAt + (extensions - 1) * length) ? "quorum" : "empty");
     }
   }
   while (at + VOTE_GRACE_MS <= now) {
-    while (counted < times.length && times[counted] <= at) counted++;
-    if (counted > 0 && counted >= values.quorum) break;
-    unanswered = counted ? "quorum" : "empty";
+    const voters = votersAt(at);
+    if (voters > 0 && voters >= values.quorum) break;
+    unanswered = voters ? "quorum" : "empty";
     if (extensions >= MAX_EXTENSIONS) break;
-    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
-    at += steps * length;
-    extensions += steps;
+    at += length;
+    extensions++;
   }
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
 }
@@ -337,28 +340,31 @@ function f2PhaseBucket(record, format, tMs) {
 }
 
 function latestWith(history, field) {
-  const list = history || [], byEvent = new Map(list.map(e => [e.id, e])), depth = new Map();
-  for (const ev of causalOrder(list)) depth.set(ev.id, Math.max(-1, ...ev.parents.map(p => (byEvent.has(p) ? depth.get(p) ?? -1 : -1))) + 1);
-  let latest = null;
-  for (const ev of list) {
-    if (!has(ev.patch || {}, field)) continue;
-    const order = (depth.get(ev.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
-    const cmp = latest ? compareIsoTime(ev.at, latest.at) : 1;
-    if (!latest || order > 0 || (order === 0 && (cmp > 0 || (cmp === 0 && ev.id > latest.id)))) latest = ev;
-  }
-  return latest;
+  return standingWriters(history || [], field).reduce((a, b) => {
+    const order = a ? compareIsoTime(b.at, a.at) : 1;
+    return order > 0 || (order === 0 && b.id > a.id) ? b : a;
+  }, null);
+}
+
+const endsVoting = patch => patch.status === "closed" || (Boolean(patch.closesAt) && Date.parse(patch.closesAt) <= Date.now());
+const timesBeforeEnd = (patch, ballots) => (endsVoting(patch) ? ballots.map(ballot => latestBallotAt(ballot.history)) : []);
+
+function afterWrite(record, patch, ballots = []) {
+  const parents = record.heads || [], at = stampAfter(...timesBeforeEnd(patch, getBallotsForDecision(ballots, record.id)));
+  const event = { id: `after ${parents.join(" ")}`, at, parents, patch };
+  return { ...record, heads: [event.id], conflicts: {}, values: { ...record.values, ...patch }, history: [...(record.history || []), event] };
 }
 
 function closedSince(record) {
-  const byEvent = new Map((record.history || []).map(e => [e.id, e]));
-  const earlier = ev => {
-    const seen = new Map(), queue = [...ev.parents];
-    while (queue.length) { const p = byEvent.get(queue.pop()); if (p && !seen.has(p.id)) { seen.set(p.id, p); queue.push(...p.parents); } }
-    return [...seen.values()];
-  };
-  let at = "";
-  for (let ev = latestWith(record.history, "status"); ev?.patch.status === "closed"; ev = latestWith(earlier(ev), "status")) at = ev.at;
-  return at;
+  const events = record.history || [];
+  return ofHistory(events, "closed", () => {
+    const byEvent = new Map(events.map(ev => [ev.id, ev])), since = new Map();
+    const agreed = writers => (writers.length && writers.every(ev => since.get(ev.id)) ? writers.map(ev => since.get(ev.id)).reduce(laterIso) : "");
+    for (const ev of causalOrder(events)) if (has(ev.patch || {}, "status")) {
+      since.set(ev.id, ev.patch.status === "closed" ? agreed(standingWriters([...causalAncestors(ev, byEvent)], "status")) || ev.at : "");
+    }
+    return agreed(standingWriters(events, "status"));
+  });
 }
 
 function stateTimeBucket(record, settings, time) {
@@ -389,8 +395,8 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
   const balSig = !useWeak && cacheable ? ballotBucketSignature(bucket) : "";
   const cacheKey = cacheable && !useWeak ? `${decSig}\x1e${balSig}\x1e${settings.decisionFormat}\x1e${settings.tieBreaker || ""}\x1e${tBucket}` : "";
   if (cacheKey) { const hit = lruGet(stateCache, cacheKey); if (hit) return hit; }
-  const store = st => (weakKey ? weakSet(stateWeak, record, weakKey, bucket, freezeState(st))
-    : cacheKey ? lruSet(stateCache, cacheKey, freezeState(st)) : st);
+  const store = st => (weakKey ? weakSet(stateWeak, record, weakKey, bucket, freeze(st))
+    : cacheKey ? lruSet(stateCache, cacheKey, freeze(st)) : st);
 
   const state = {
     phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "",
@@ -461,6 +467,6 @@ function decisionBlocks(text) {
 
 module.exports = {
   HELD_VOTE_TEXT, heldBallotsOf, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
-  extensionOf, latestWith, decisionState, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  extensionOf, latestWith, timesBeforeEnd, afterWrite, decisionState, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
   isDecisionFence, decisionBlocks,
 };

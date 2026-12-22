@@ -3,7 +3,7 @@
 const { MarkdownView, Plugin, debounce } = require('obsidian');
 const { lang, setLanguage } = require('./strings');
 const { applyStyle, setCardWidth, tryGet, pluginApi } = require('./render');
-const { matchLinkLine, fetchable } = require('./links');
+const { protectedLines, matchLinkLine, fetchable } = require('./links');
 const { CardStore } = require('./store');
 const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = require('./settings');
 const { refreshCards, editorExtension, renderLinks, pasteLink } = require('./live-preview');
@@ -21,11 +21,12 @@ const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:load
 
 const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
 const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
+const identityActor = (app) => tryGet(() => pluginApi(app, 'orbit-identity')?.getActor?.()) || '';
 
 class TweetCardPlugin extends Plugin {
   onload() {
     Object.assign(this, {
-      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: false,
+      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: null,
       epochs: { x: 0, github: 0, web: 0 },
       waiting: new Map(), hosts: new Set(), nearObservers: new Map(), listening: new Map(), timers: new Set(),
       writeChain: Promise.resolve(), heightTimer: null,
@@ -63,7 +64,7 @@ class TweetCardPlugin extends Plugin {
       }],
       ['orbit-projects:changed', (d) => this.projectsChanged(d)],
       ['orbit-access:changed', () => this.refreshControls()],
-      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged()]),
+      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged(ev)]),
     ];
     for (const [ev, fn] of events) this.registerEvent(this.app.workspace.on(ev, fn));
     this.api = { request: (input) => this.agentRequest(input) };
@@ -115,12 +116,14 @@ class TweetCardPlugin extends Plugin {
     if (this.unloaded) return;
     this.settings = sanitizeSettings(saved.data.settings);
     this.settingsUnreadable = saved.failed;
-    this.store.hydrate(cache);
+    const purge = this.store.hydrate(cache);
     this.projectsConnection = this.projectsConnected();
+    this.actor = identityActor(this.app);
     this.hydrated = true;
     this.syncUi(this.renderedBeforeReady ? 'detect' : null);
-    if (this.store.savedCount > this.store.limit) this.saveCache();
-    void this.probeManagedVault();
+    if (purge) void this.writeCache();
+    else if (this.store.savedCount > this.store.limit) this.saveCache();
+    await this.probeManagedVault();
   }
 
   syncUi(scope) { this.applySettings(); this.restyle(); if (scope) this.refreshViews(scope); this.redrawSettings(); }
@@ -170,8 +173,15 @@ class TweetCardPlugin extends Plugin {
 
   redrawSettings() { if (this.settingTab?.containerEl?.isConnected) this.settingTab.display(); }
 
-  suiteChanged() {
+  suiteChanged(ev) {
     if (this.unloaded || !this.hydrated) return;
+    if (ev === 'identity:changed') {
+      const actor = identityActor(this.app);
+      if (actor !== this.actor || (!actor && this.projectsConnection)) {
+        this.actor = actor;
+        this.projectsChanged({ reason: 'connection' });
+      }
+    }
     const prev = lang.locale;
     this.applySettings();
     if (lang.locale !== prev) this.refreshViews('content');
@@ -215,6 +225,7 @@ class TweetCardPlugin extends Plugin {
       void this.writeCache();
     }
     this.store?.dispose();
+    for (const h of this.hosts || []) this.unwatch(h);
     for (const t of this.timers || []) clearTimeout(t);
     for (const o of this.nearObservers?.values() || []) o.disconnect();
     for (const d of this.listening?.values() || []) d();
@@ -226,18 +237,24 @@ class TweetCardPlugin extends Plugin {
   }
 
   async probeManagedVault() {
-    const adapter = this.app?.vault?.adapter;
-    if (typeof adapter?.exists !== 'function') return;
-    for (const p of managedMarkers()) {
-      const found = await adapter.exists(p).catch(() => false);
-      if (this.unloaded) return;
-      if (!found) continue;
-      if (!this._managedVault) {
-        this._managedVault = true;
-        this.refreshControls();
+    this.markerError = false;
+    const vault = this.app.vault;
+    let found = null;
+    try {
+      const markers = managedMarkers(this.app);
+      if (markers.some(p => vault.getAbstractFileByPath?.(p))) found = true;
+      else {
+        const results = await Promise.all(markers.map(async p => vault.adapter.exists(p)));
+        if (results.some(Boolean)) found = true;
+        else if (results.every(v => v === false)) found = false;
       }
-      return;
+    } catch (err) {
+      this.warn('tweet-card.vault-check', err);
     }
+    if (this.unloaded) return;
+    this.markerError = found === null;
+    this._managedVault = found;
+    if (!this.markerError) this.refreshControls();
   }
 
   applySettings() {
@@ -270,6 +287,10 @@ class TweetCardPlugin extends Plugin {
     for (const o of this.nearObservers.values()) o.unobserve(host);
     this.waiting.delete(host);
     this.hosts.delete(host);
+    if (host.orbitCard?.ref.provider.id === 'github') {
+      host.textContent = host.orbitCard.ref.url;
+      delete host.orbitCard;
+    }
   }
 
   mount(host, ref, onChange, where, width = null, opts = {}) {
@@ -277,7 +298,7 @@ class TweetCardPlugin extends Plugin {
     host.orbitCard = card;
     this.waiting.delete(host);
     setCardWidth(host, width, ref.provider.minWidth);
-    if (!where?.view) this.hosts.add(host);
+    if (!where?.view || ref.provider.id === 'github') this.hosts.add(host);
     const force = Boolean(opts?.force);
     const { provider } = ref;
     const current = () => host.orbitCard === card && !this.unloaded;
@@ -300,7 +321,7 @@ class TweetCardPlugin extends Plugin {
     const load = () => {
       if (!current() || (where?.view && !host.isConnected)) return;
       this.store.load(ref, { force }).then((res) => {
-        if (!known || res.state === 'ok') show(res);
+        if (!known || res.state === 'ok' || res.state === 'gone') show(res);
       });
     };
     if (!where?.view) this.whenNear(host, load);
@@ -384,6 +405,7 @@ class TweetCardPlugin extends Plugin {
   refreshControls() { if (!this.unloaded) for (const h of this.mountedHosts()) addControls(this, h); }
 
   refreshViews(scope = 'content', providerId = null) {
+    const previous = scope === 'detect' ? [...this.hosts] : null;
     for (const id of Object.keys(this.epochs)) {
       if (!providerId || id === providerId) this.epochs[id] += 1;
     }
@@ -393,8 +415,12 @@ class TweetCardPlugin extends Plugin {
       v.editor?.cm?.dispatch({ effects: refreshCards.of(null) });
       if (scope === 'detect') v.previewMode?.rerender(true);
     });
-    if (scope === 'detect') {
-      for (const h of [...this.hosts, ...this.waiting.keys()]) this.unwatch(h);
+    if (previous) {
+      for (const h of previous) {
+        if (!this.hosts.has(h) || h.orbitCard?.where?.view) continue;
+        if (h.isConnected) this.remount(h);
+        else this.unwatch(h);
+      }
       return;
     }
     for (const h of [...this.hosts]) {
@@ -411,9 +437,7 @@ class TweetCardPlugin extends Plugin {
     const flipped = connected !== this.projectsConnection;
     this.projectsConnection = connected;
     if (reason === 'connection' || (!reason && flipped)) {
-      for (const id of [...this.store.failures.keys()]) {
-        if (id.startsWith('github:')) this.store.failures.delete(id);
-      }
+      this.store.invalidateRequests('github');
       return this.refreshViews('content', 'github');
     }
     if (reason && !PROJECTS_REASONS.has(reason)) return;
@@ -431,8 +455,11 @@ class TweetCardPlugin extends Plugin {
   cardIdsOf(text) {
     const ids = new Set();
     let resolve = null;
-    for (const line of String(text).split('\n')) {
-      const m = matchLinkLine(line, this.settings.namedLinks);
+    const lines = String(text).split('\n');
+    const blocked = protectedLines(lines);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (blocked[i]) continue;
+      const m = matchLinkLine(lines[i], this.settings.namedLinks);
       const ref = m && (resolve ||= require('./registry').resolve)(m.url, m.title === 'card');
       if (ref) ids.add(ref.id);
     }

@@ -2,6 +2,7 @@
 
 const path = require("node:path");
 const { createSandbox } = require("../../../orbit-collab-core/test/load.cjs");
+const { describeApp, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 
@@ -90,6 +91,7 @@ function createPageHost({
       getLeavesOfType: type => (type === "markdown" ? leaves : []), getActiveFile: () => null, getActiveViewOfType: () => null, updateOptions() {},
     },
   };
+  printsAs(app, describeApp);
   const { prototype: identity } = load("orbit-identity/src/plugin.js");
   const plugin = {
     app, manifest: { id: "orbit-identity", version: "0.0.9" }, disposed: false, layoutStarted: true, settingsTrusted: true, lifetime: new AbortController(),

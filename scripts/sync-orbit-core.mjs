@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,19 +7,17 @@ const SHARED_CORE_PATH = "Obsidian/orbit-core";
 
 export function syncOrbitCore({ from = "orbit-collab", check = false, cwd = process.cwd() } = {}) {
   const git = (...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
-
-  const sourceCommit = git("rev-parse", "--verify", "--end-of-options", `${from}^{commit}`);
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  cwd = git("rev-parse", "--show-toplevel").replace(/\r?\n$/, "");
+  const sourceCommit = git("rev-parse", "--verify", "--end-of-options", `${from}^{commit}`).trim();
+  const paths = (...args) => git(...args, "-z", "--", SHARED_CORE_PATH).split("\0").filter(Boolean);
+  const targetFiles = new Set(git("ls-tree", "-rz", "--name-only", sourceCommit, "--", SHARED_CORE_PATH + "/").split("\0").filter(Boolean));
+  if (!targetFiles.size) throw new Error(`${from} has no shared core; no files were changed.`);
 
   if (check) {
-    const diff = git("diff", "--name-status", sourceCommit, "--", SHARED_CORE_PATH)
-      .split("\n")
-      .filter(Boolean);
-    const untracked = git("ls-files", "--others", "--exclude-standard", "--", SHARED_CORE_PATH)
-      .split("\n")
-      .filter(Boolean)
-      .map((file) => `?\t${file}`);
-    const changes = [...diff, ...untracked];
+    const diff = git("diff", "--name-status", sourceCommit, "--", SHARED_CORE_PATH).trimEnd();
+    const untracked = paths("ls-files", "--others", "--exclude-standard").map(file => `?\t${JSON.stringify(file)}`);
+    const changes = [diff, ...untracked].filter(Boolean);
     if (changes.length > 0) {
       throw new Error(
         `${SHARED_CORE_PATH} drifted from ${from} (${sourceCommit.slice(0, 7)}):\n${changes.join("\n")}`,
@@ -29,28 +26,15 @@ export function syncOrbitCore({ from = "orbit-collab", check = false, cwd = proc
     return { ok: true, from, commit: sourceCommit, changed: [] };
   }
 
-  const targetFiles = new Set(
-    git("ls-tree", "-r", "--name-only", sourceCommit, "--", SHARED_CORE_PATH)
-      .split("\n")
-      .filter(Boolean),
-  );
-  const currentTracked = git("ls-files", "--", SHARED_CORE_PATH)
-    .split("\n")
-    .filter(Boolean);
-  const removed = [];
-  for (const file of currentTracked) {
-    if (!targetFiles.has(file)) {
-      rmSync(path.join(cwd, file), { force: true });
-      git("rm", "--quiet", "--ignore-unmatch", "--", file);
-      removed.push(file);
-    }
+  const tracked = paths("ls-files", "-v");
+  const hidden = tracked.filter(entry => !entry.startsWith("H "));
+  const dirty = paths("--no-optional-locks", "status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "--ignored=matching");
+  if (hidden.length || dirty.length) {
+    const files = [...hidden, ...dirty].map(entry => JSON.stringify(entry)).join("\n");
+    throw new Error(`Cannot sync ${SHARED_CORE_PATH}: local changes or unchecked files found; nothing was overwritten.\n${files}`);
   }
-
-  execFileSync("git", ["checkout", sourceCommit, "--", SHARED_CORE_PATH], {
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
+  const removed = tracked.map(entry => entry.slice(2)).filter(file => !targetFiles.has(file));
+  git("restore", `--source=${sourceCommit}`, "--staged", "--worktree", "--", SHARED_CORE_PATH);
   return { ok: true, from, commit: sourceCommit, synced: targetFiles.size, removed };
 }
 
