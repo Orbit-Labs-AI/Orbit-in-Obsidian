@@ -104,6 +104,7 @@ function makeObsidian(extra = {}) {
   }
   class Plugin {
     constructor() { this.cleanups = []; this.commands = []; }
+    register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => clearInterval(id)); }
     registerDomEvent(el, name, fn) { el?.addEventListener?.(name, fn); this.cleanups.push(() => el?.removeEventListener?.(name, fn)); }
     registerEvent() {}
@@ -910,7 +911,7 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       assert.equal(p2.badgeEl.hidden, false);
       assert.equal(p2.badgeEl.dataset.priority, "high");
     } finally {
-      p2.onunload();
+      p2.unload();
     }
     assert.equal(app2.orbit.mode, "standalone");
     assert.equal(app2.orbit.has("identity"), false);
@@ -1783,7 +1784,7 @@ test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor
   assert.match(pluginSrc, /registerCatalogs\(\[/);
 });
 
-test("ReviewService.request refuses uneditable approved page with reviewers-only message", async () => {
+test("ReviewService.request names the owner who can request a review of an uneditable approved page", async () => {
   const obsidian = makeObsidian();
   const overrides = makeOverrides();
   const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
@@ -1822,7 +1823,7 @@ test("ReviewService.request refuses uneditable approved page with reviewers-only
 
   await assert.rejects(
     () => service.request("知识与指南/不可编辑.md"),
-    /Only the page's reviewers|审阅人/,
+    { code: "FORBIDDEN", message: /@maint/ },
   );
   assert.equal(mutated, false);
   assert.equal(await app.vault.read(app.vault.getAbstractFileByPath("知识与指南/不可编辑.md")), closedDoc);

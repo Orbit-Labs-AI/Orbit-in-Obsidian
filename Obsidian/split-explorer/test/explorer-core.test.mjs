@@ -278,6 +278,11 @@ function memoryAdapter(initial = {}) {
       if (!files.has(path)) throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
       return files.get(path);
     },
+    async process(path, change) {
+      const text = change(await this.read(path));
+      await this.write(path, text);
+      return text;
+    },
     async write(path, text) {
       calls.write += 1;
       files.set(path, text);
@@ -669,6 +674,36 @@ test("the team's settings open no pane on a device with settings of its own, aft
   await member.onExternalSettingsChange();
   assert.equal(closed.leaves["split-explorer-middle"].length, 0, "the member turned the split off by closing the Agent pane");
   assert.equal(closed.calls.created.length, 1);
+});
+
+test("Files loaded after startup gets one sorting and creation hook even with the split off, and unload restores both", async t => {
+  const { SplitExplorerCorePlugin } = loadBundle();
+  const tree = vaultTree(["Work/2026-01-01 old.md", "Work/2026-02-01 new.md", "Work/cache.json"]);
+  const storage = new Map([["split-explorer-device", "aaaaaa"], ["split-explorer-off", "1"]]);
+  const { View, app, views, leaves } = sidebarFixture({ middle: false, agent: false, storage, tree, settings: { hiddenExtensions: ["json"] } });
+  const leaf = leaves["file-explorer"][0];
+  leaf.view = {};
+  const sort = View.prototype.getSortedFolderItems = folder => folder.children.map(file => ({ file }));
+  const create = View.prototype.createAbstractFile = () => "created";
+  const plugin = new SplitExplorerCorePlugin(app, { id: "orbit-split-explorer", version: "test" });
+  t.after(() => {
+    plugin.onunload();
+    for (const dispose of plugin.disposers.reverse()) dispose();
+    assert.ok(View.prototype.getSortedFolderItems === sort);
+    assert.ok(View.prototype.createAbstractFile === create);
+  });
+  await plugin.onload();
+  await app.startup.run("visible");
+  assert.equal(plugin.patched, false);
+  leaf.view = views.files;
+  app.workspace.trigger("layout-change");
+  const wrapped = View.prototype.createAbstractFile;
+  assert.ok(wrapped !== create);
+  app.workspace.trigger("layout-change");
+  assert.ok(View.prototype.createAbstractFile === wrapped);
+  assert.deepEqual(views.files.getSortedFolderItems(tree.get("Work")).map(i => i.file.name), ["2026-02-01 new.md", "2026-01-01 old.md"]);
+  plugin.createRefusal = () => "protected";
+  assert.equal(await views.files.createAbstractFile("file", tree.get("Work")), undefined);
 });
 
 test("start patches the explorer first, keeps going when a phase throws, and leaves history, hidden items and set-up for idle", async () => {

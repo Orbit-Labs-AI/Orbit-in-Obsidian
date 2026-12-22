@@ -427,7 +427,13 @@ class PolicyController {
   }
 
   protects(p) { return Boolean(p) && this.mayChange('edit', p, null, { quiet: true })?.kind === 'protected'; }
-  mayWriteRules() { return !this.policyState().locked && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
+  usesNoteRules() { return this._standing().role !== 'none'; }
+
+  mayWriteSetting(key) {
+    const { locked, shared } = this.policyState();
+    return !locked || !shared.has(key);
+  }
+  mayWriteRules() { return this.mayWriteSetting('rules') && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
   allowRootTarget() { const { role } = this._standing(); return role === 'none' || role === 'maintainer'; }
   topText() { return getT().topOnly(this._maintainers().join(', ')); }
   protectedText() { return this.refusalText('protected'); }

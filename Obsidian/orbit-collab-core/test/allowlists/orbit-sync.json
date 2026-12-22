@@ -8,9 +8,6 @@
     "orbit-sync/test/guards-conflicts.test.cjs": [
       "app app"
     ],
-    "orbit-sync/test/r2-correctness.test.mjs": [
-      "app plugin.app"
-    ],
     "orbit-sync/test/shell-layout.test.mjs": [
       "app app"
     ],

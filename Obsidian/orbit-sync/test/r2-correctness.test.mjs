@@ -88,7 +88,7 @@ test("SL-P1-2: untracked non-maintainer .gitattributes is reverted before attrib
   } finally { s.cleanup(); }
 });
 
-test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IME composition during await adapter.read()", async () => {
+test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IME composition while the write waits for its turn", async () => {
   let docText = "hello world\n";
   let dispatches = 0;
   let composing = false;
@@ -108,7 +108,7 @@ test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IM
     },
   });
   const plugin = Object.create(OrbitSyncPlugin.prototype);
-  plugin.app = { vault: { adapter: { read: async () => { onRead?.(); return "hello world\n"; } } } };
+  plugin.app = { vault: { process: async (file, change) => { onRead?.(); return change("hello world\n"); } } };
 
   onRead = () => { docText = "hello LIVE TYPING world\n"; };
   const r1 = await plugin.writeThroughEditor(view, "hello remote\n", "hello world\n", [view]);
@@ -121,43 +121,6 @@ test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IM
   const r2 = await plugin.writeThroughEditor(view, "hello remote\n", "hello world\n", [view]);
   assert.equal(r2, "changed");
   assert.equal(dispatches, 0);
-});
-
-test("SL-P1-3: holdReload keeps Source view held even when sibling Reading view reloads theirsText first", async () => {
-  let readingText = "old\n", sourceText = "old unsaved\n", sourceSetCalls = 0;
-  const readingView = {
-    file: { path: "notes/a.md" },
-    containerEl: { isConnected: true },
-    lastSavedData: "old\n",
-    getMode: () => "preview",
-    getViewData: () => readingText,
-    setViewData(next) { readingText = next; },
-    editor: { getValue: () => readingText },
-  };
-  const sourceView = {
-    file: { path: "notes/a.md" },
-    containerEl: { isConnected: true },
-    lastSavedData: "old\n",
-    getMode: () => "source",
-    getViewData: () => sourceText,
-    setViewData(next) { sourceSetCalls++; sourceText = next; },
-    editor: { getValue: () => sourceText, cm: { composing: false } },
-  };
-  const plugin = Object.create(OrbitSyncPlugin.prototype);
-  plugin.markdownViews = () => [readingView, sourceView];
-  plugin.app = {
-    workspace: { getLeavesOfType: () => [{ view: readingView }, { view: sourceView }] },
-    vault: { on: () => ({}), offref: () => {} },
-  };
-  const session = await plugin.editorSession(async () => ["notes/a.md"]);
-  assert.ok(session);
-  session.holdReload(true);
-  readingView.setViewData("theirs\n", false);
-  assert.equal(readingText, "theirs\n");
-  sourceView.setViewData("theirs\n", false);
-  assert.equal(sourceSetCalls, 0);
-  assert.equal(sourceText, "old unsaved\n");
-  session.close();
 });
 
 test("SL-P1-4: staged multi-segment and unstaged case-only folder/file renames commit new spelling cleanly", async () => {

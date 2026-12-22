@@ -5,6 +5,7 @@ const { AGENT, HISTORY_DIR, HUMAN, RECENT_CHANGES, TRASH_DIR } = require('./cons
 const { protectedPath } = require('./hidden');
 const { ruleLinesOf } = require('./rules');
 const { CORE_DEFAULTS, CORE_SWITCHER_EXAMPLES, DEVICE_EXAMPLES, VAULT_EXAMPLES, errorInfo, isHiddenPath, parseExtensions } = require('./settings-core');
+const { t: translate } = require('../runtime/i18n');
 const { STRINGS, getT } = require('./strings-core');
 const { HistoryModal, PathSuggest, loadingKit, mountHistoryLoad } = require('./modals');
 
@@ -220,14 +221,15 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const cfg = p.settings;
     const defs = this.defaults();
     const add = settingGroup(el, t.groupClassify);
-    add((s) => s.setDesc(t.classifyIntro).settingEl.addClass('split-explorer-text'));
+    const ruleNotes = p.suite?.usesNoteRules?.();
+    add((s) => s.setDesc(ruleNotes ? translate('An exact path rule overrides an existing section property.') : t.classifyIntro).settingEl.addClass('split-explorer-text'));
     add((s) => {
       s.setName(t.property);
       const help = s.descEl.createDiv();
       const draw = () => {
         const open = help.querySelector('details')?.open ?? false;
         help.empty();
-        help.createDiv({ text: t.propertyDesc(cfg.property) });
+        help.createDiv({ text: ruleNotes ? translate('Split View reads this property on older notes but saves section changes in rules.') : t.propertyDesc(cfg.property) });
         addHelp(help, { codes: [defs.property], examples: t.propertyExamples(cfg.property), open });
       };
       draw();
