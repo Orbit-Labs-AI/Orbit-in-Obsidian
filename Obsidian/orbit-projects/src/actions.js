@@ -118,7 +118,6 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   const [field, inKey, extraDecl, extraArg] = MUT_SPECS[key];
   const answer = await gh.graphql(`mutation($id: ID!${extraDecl}) { ${field}(input: { ${inKey}: $id${extraArg} }) { clientMutationId } }`, vars);
   if (!answer.data?.[field] || answer.errors?.length) throw failureOf(answer.errors);
-  plugin.data.invalidateItem?.(project.repo, number);
   plugin.afterOwnAction(project, number, isPull ? "pull" : "issue");
   return true;
 }
@@ -128,7 +127,6 @@ async function mergePull(plugin, { project, number, method = "squash", revision,
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
   check();
   await plugin.data.mergePull({ repo, number, method, revision });
-  plugin.data.invalidateItem?.(repo, number);
   plugin.afterOwnAction(project, number, "pull");
   return true;
 }

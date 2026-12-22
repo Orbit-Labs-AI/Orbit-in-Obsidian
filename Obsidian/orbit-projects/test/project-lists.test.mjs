@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { click, createViewEnv, shownRows } from "./helpers/view-env.mjs";
 import { issue, pullRequest } from "./helpers/fake-github.mjs";
-import { answer, projectModules, projectSession, repo } from "./helpers/project-session.mjs";
+import { answer, item, projectModules, projectSession, repo, turn } from "./helpers/project-session.mjs";
 
 test("an explicit unlock restores replies while a partial refresh keeps the conversation locked", async t => {
   const row = { ...issue(repo, 1), locked: true, active_lock_reason: "resolved" };
@@ -315,4 +315,64 @@ test("a binding replaced during reveal cannot redirect an item request", async t
   await h.settle();
   assert.ok(!h.view.detail && !h.view.item);
   assert.ok(!h.fake.log.some(call => call.path.endsWith("/o/s/issues/1")));
+});
+
+const closedIssues = { repo, kind: "issues", state: "closed" };
+
+test("reopening from Closed refreshes every cached state even without an Open list", async t => {
+  let state = "closed";
+  const h = await projectSession(t, ({ path, url }) => {
+    const row = issue(repo, 1, { state });
+    if (path.endsWith("/issues")) return answer(["all", state].includes(url.searchParams.get("state")) ? [row] : []);
+    return answer(path.endsWith("/issues/1") ? row : []);
+  });
+  const all = { ...closedIssues, state: "all" };
+  await h.data.loadList(closedIssues);
+  await h.data.loadList(all);
+  h.calls.length = 0;
+  state = "open";
+  h.plugin.afterOwnAction({ repo }, 1, "issue");
+  await turn();
+  assert.equal(h.data.list(closedIssues).items.length, 0);
+  assert.equal(h.data.list(all).items[0].state, "open");
+  assert.deepEqual(h.calls.filter(c => c.path.endsWith("/issues")).map(c => c.url.searchParams.get("state")).sort(), ["all", "closed"]);
+});
+
+test("pre-action list and detail responses cannot restore an old state over a later refresh", async t => {
+  const gate = Promise.withResolvers();
+  let phase = "initial", held = 0;
+  const h = await projectSession(t, async ({ path }) => {
+    if (path.endsWith("/comments")) return answer([]);
+    const open = phase === "after";
+    if (phase === "held") { held++; await gate.promise; }
+    const row = issue(repo, 1, { state: open ? "open" : "closed" });
+    return answer(path.endsWith("/issues") ? open ? [] : [row] : row);
+  });
+  await h.data.loadList(closedIssues);
+  phase = "held";
+  const before = Promise.all([h.data.loadList(closedIssues), h.data.loadDetail({ ...item, kind: "issue" })]);
+  await turn();
+  assert.equal(held, 2);
+  phase = "after";
+  h.plugin.afterOwnAction({ repo }, 1, "issue");
+  await turn();
+  gate.resolve();
+  await before;
+  assert.equal(h.data.item(item).state, "open");
+  assert.equal(h.data.list(closedIssues).items.length, 0);
+  assert.equal(h.data.list(closedIssues).loading, false);
+});
+
+test("a refreshed item cannot appear under the wrong state if reloading the list fails", async t => {
+  let reopened = false;
+  const h = await projectSession(t, ({ path }) => {
+    if (path.endsWith("/issues")) return reopened ? answer({}, 503) : answer([issue(repo, 1, { state: "closed" })]);
+    return answer(path.endsWith("/issues/1") ? issue(repo, 1) : []);
+  });
+  await h.data.loadList(closedIssues);
+  reopened = true;
+  h.plugin.afterOwnAction({ repo }, 1, "issue");
+  await turn();
+  assert.equal(h.data.item(item).state, "open");
+  assert.equal(h.data.list(closedIssues).items.length, 0);
 });

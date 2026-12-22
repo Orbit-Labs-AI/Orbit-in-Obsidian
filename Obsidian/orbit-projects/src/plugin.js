@@ -610,8 +610,9 @@ class OrbitProjectsPlugin extends Plugin {
     const repo = project.repo;
     const itemKind = kind || this.dataLayer?.item({ repo, number })?.kind || null;
     const lk = itemKind === "issue" ? "issues" : "pulls";
-    if (Array.isArray(this.data.list({ repo, kind: lk, state: "open" }).items)) {
-      void this.data.loadList({ repo, kind: lk, state: "open" }, { fresh: true, background: true }).catch(() => null);
+    const states = this.data.invalidateItem?.(repo, number, lk) || ["open"];
+    for (const state of states) {
+      void this.data.loadList({ repo, kind: lk, state }, { fresh: true, background: true }).catch(() => null);
     }
     void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
   }
