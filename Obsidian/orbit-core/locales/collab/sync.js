@@ -77,6 +77,7 @@ module.exports = Object.assign({}, require("./common"), {
   "You may not change this file, so you cannot settle this conflict.": "你没有权限修改这个文件，所以不能处理这处冲突。",
   "{owners} in charge of this task: only they can settle this conflict.": "这个任务由 {owners} 负责，只有他们能处理这处冲突。",
   "{reason} Nothing was changed, and the conflict stays open.": "{reason}没有改动任何内容，这处冲突仍然保留。",
+  "This version would break the task list of the note, so nothing was changed. Open the note and edit it by hand.": "采用这个版本会弄坏这一页的任务列表，所以没有改动任何内容。请打开笔记手动编辑。",
   "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
   "Pausing…": "正在暂停…",
   "Finishing the current step before pausing": "完成当前步骤后暂停",

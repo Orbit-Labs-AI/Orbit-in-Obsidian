@@ -191,12 +191,13 @@ class ConflictStore {
     const raw = await this.app.vault.adapter.read(rec.path), text = normalized(raw);
     if (!text.includes(TASKS)) return null;
     const edit = rec.theirs || !rec.copyPath ? this.editFor(rec, "theirs", text, raw) : null;
-    return taskConflicts().refusalOf(rec, text, edit && spliced(text, edit), this.actor);
+    return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), actor: this.actor });
   }
-  assertTaskEdits(rec, text, next) {
-    const refused = taskConflicts().refusalOf(rec, text, next, this.actor);
+  assertTaskEdits(rec, text, edit, next) {
+    const { readableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, actor: this.actor });
     if (refused) throw new Error(refusalText(refused));
-    try { taskConflicts().assertRelationsKept(text, next, { actor: this.actor, others: () => this.identity?.list?.("task") || [] }); }
+    if (readableTaskNote(text) && !readableTaskNote(next)) throw new Error(t("This version would break the task list of the note, so nothing was changed. Open the note and edit it by hand."));
+    try { assertRelationsKept(text, next, { actor: this.actor, others: () => this.identity?.list?.("task") || [] }); }
     catch (err) { throw new Error(t("{reason} Nothing was changed, and the conflict stays open.", { reason: t(err.message, err.values) })); }
   }
   async whyNot(rec) {
@@ -325,7 +326,7 @@ class ConflictStore {
       const text = normalized(raw), edit = change(text, raw);
       if (!edit) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
       const { from, to, insert } = edit, next = spliced(text, edit);
-      if (text.includes(TASKS)) this.assertTaskEdits(rec, text, next);
+      if (text.includes(TASKS)) this.assertTaskEdits(rec, text, edit, next);
       for (const other of this.records.values()) {
         if (other === rec || other.path !== rec.path || !["text", "frontmatter"].includes(other.kind)) continue;
         const pos = this.positions.get(other) || other;

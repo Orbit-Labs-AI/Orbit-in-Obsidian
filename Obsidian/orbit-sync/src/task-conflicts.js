@@ -1,7 +1,7 @@
 "use strict";
 
 const { parsePersonalTasks, stableJson } = require("../../orbit-core/collab/task-note-format");
-const { recordedTask } = require("../../orbit-core/collab/task-note-merge");
+const { readableTaskNote, recordedTask } = require("../../orbit-core/collab/task-note-merge");
 const { assertCanEdit, canEdit } = require("../../orbit-core/collab/permissions");
 const { assertRelations } = require("../../orbit-collab-core/task-relations");
 
@@ -17,14 +17,14 @@ function changedTasks(before, after) {
   });
 }
 
-function changesOf(record, before, after) {
-  if (after !== null) return changedTasks(before, after);
-  const { id, key } = recordedTask(record) || {};
-  return tasksIn(before).filter(task => task.data.id === id).map(task => ({ task: asRecord(task), patch: key ? { [key]: null } : {} }));
+function changesOf({ record, before, edit, after }) {
+  if (after && readableTaskNote(after)) return changedTasks(before, after);
+  const { id, key } = recordedTask(record) || {}, concerns = task => (id ? task.data.id === id : edit && task.start <= edit.from && edit.to <= task.end);
+  return tasksIn(before).filter(concerns).map(task => ({ task: asRecord(task), patch: key ? { [key]: null } : {} }));
 }
 
-function refusalOf(record, before, after, actor) {
-  for (const { task, patch } of changesOf(record, before, after)) {
+function refusalOf({ actor, ...choice }) {
+  for (const { task, patch } of changesOf(choice)) {
     try { assertCanEdit(task, actor, patch); }
     catch {
       const { owner, permission, assignees, editors } = task.values, others = permission === "participants" && !canEdit(task, actor) ? [...assignees, ...editors] : [];
@@ -39,4 +39,4 @@ function assertRelationsKept(before, after, { actor, others }) {
   for (const { task, patch } of changedTasks(before, after)) assertRelations(task, { ...task.values, ...patch }, task.values, { actor, tasks });
 }
 
-module.exports = { recordedTask, refusalOf, assertRelationsKept };
+module.exports = { readableTaskNote, recordedTask, refusalOf, assertRelationsKept };

@@ -111,6 +111,13 @@ describe("a choice never breaks what the tasks of a note are to each other", () 
     assert.equal(card.task(1).data.parentId, id(7));
   });
 
+  it("a version of a passage that would leave the task list unreadable is refused", async t => {
+    const words = text => edit(1, { description: text }), code = body => `\`\`\`\n${body}\n\nEnd\n\`\`\``;
+    const card = await open(t, { base: note(task(1, { description: code("Text") }), task(2)), ours: words("Mine\n\nEnd"), theirs: words(code("Theirs")), actor: "alice" });
+    assert.equal(card.record.kind, "text");
+    await assertRefused(card, ["theirs"], /break the task list|任务列表/);
+  });
+
   it("a whole task of any length is taken while it is unchanged, never beside the one that is there", async t => {
     const retyped = words => raw => raw.replace("Task 1 ^", `${words} ^`), conflict = { base: note(task(1, { description: "长".repeat(4200) }), task(2)), ours: retyped("原文"), theirs: retyped("新文") };
     await assertRefused(await open(t, conflict), ["both"], /./);
