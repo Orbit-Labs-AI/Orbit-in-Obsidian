@@ -31,8 +31,7 @@ async function showPublishDialog(plugin, file, plan) {
   const kit = require("../../orbit-core/collab/ui-kit");
   const project = plugin.projectOf(page);
   const { removed } = prepare(raw);
-  let rec = null;
-  try { rec = (await publications().latestPublications(plugin)).get(file.path) || null; } catch {}
+  const { record: rec, unsure } = await publications().publicationOf(plugin, file.path).catch(() => ({ record: null, unsure: true }));
   checkContext(plugin, file, plan);
   const prevRaw = rec ? publications().publicationInfo(rec) : parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
   const prev = prevRaw && prevRaw.repo.toLowerCase() === String(project.repo).toLowerCase() ? prevRaw : null;
@@ -99,6 +98,7 @@ async function showPublishDialog(plugin, file, plan) {
     },
     onOpen: h => {
       const b = h.body;
+      if (unsure && !prevRaw) require("../../orbit-core/ui/controls").banner(b, { tone: "warning", text: t("Orbit cannot tell whether this page was published before under another name. Check the path and the pull request.") });
       new Setting(b).setName(t("Repository")).setDesc(project.repo);
       new Setting(b).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
         .addText(c => { c.inputEl.dataset.field = "path"; c.setValue(target).onChange(v => { target = v; }); });

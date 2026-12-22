@@ -92,6 +92,43 @@ test("an explicit unlock restores replies while a partial refresh keeps the conv
   assert.ok(h.view.item.composer);
 });
 
+test("a list that GitHub continues says that it holds only the newest items and links to the rest, also over a filter that finds nothing", async t => {
+  const pulls = Array.from({ length: 510 }, (_, i) => pullRequest(repo, 510 - i, { state: "closed", body: "", title: i === 505 ? "Budget page" : "Pull" }));
+  const h = await createViewEnv({ scope: "everyone", repos: { [repo]: { pulls, issues: [issue(repo, 600)] } } });
+  t.after(() => h.close());
+  const opened = [], hint = () => h.view.bannersEl.querySelector('[data-banner="newest"]'), count = tab => h.view.headerEl.querySelector(`[data-id="${tab}"] .orbit-ui-count`)?.textContent ?? "";
+  h.view.openExternal = url => opened.push(url);
+  assert.equal(hint(), null);
+  h.view.pick({ state: "closed" });
+  await h.settle(2000);
+  assert.match(hint().textContent, /Only the newest 500 are loaded here; older ones are on GitHub\./);
+  assert.equal(count("pulls"), "500+");
+  h.view.setFilter("budget", { input: true });
+  await h.settle();
+  assert.match(h.view.bodyEl.textContent, /Nothing matches the filter\./);
+  assert.ok(hint());
+  click(h.env, hint().querySelector('[data-action="github"]'));
+  assert.deepEqual(opened, ["https://github.com/o/r/pulls?q=is%3Apr%20is%3Aclosed"]);
+  h.view.pick({ tab: "issues", state: "open" });
+  await h.settle();
+  assert.equal(hint(), null);
+  assert.equal(count("issues"), "1");
+});
+
+test("a short list makes no claim about older items when one of its items turns out to be closed", async t => {
+  const row = issue(repo, 1), h = await createViewEnv({ tab: "issues", scope: "everyone", repos: { [repo]: { issues: [row, issue(repo, 2)] } } });
+  t.after(() => h.close());
+  row.state = "closed";
+  h.view.openItem(1);
+  await h.settle();
+  h.view.closeDetail();
+  await h.settle();
+  assert.equal(shownRows(h.view).length, 1);
+  assert.equal(h.plugin.data.list({ repo, kind: "issues" }).complete, false);
+  assert.equal(h.view.bannersEl.querySelector('[data-banner="newest"]'), null);
+  assert.equal(h.view.headerEl.querySelector('[data-id="issues"] .orbit-ui-count').textContent, "1");
+});
+
 test("Related to me counts comment-only reviewers after list and verdict refreshes without inventing approvals", async t => {
   const reviews = { 1: [{ id: 3, state: "COMMENTED", user: { login: "Alice" } }] };
   const h = await createViewEnv({ repos: { [repo]: { pulls: [pullRequest(repo, 1), pullRequest(repo, 2)], reviews } } });

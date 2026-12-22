@@ -142,9 +142,9 @@ class PickerModal extends Modal {
   async run(value, control = null) {
     if (this.busy) return;
     this.busy = true; this.error.setText("");
-    const { runBusy } = require("../ui/loading"), { LOAD_TIMEOUT_CODE } = require("../ui/load-state");
+    const { runBusy, saveErrText } = require("../ui/loading");
     try { await runBusy(control, () => this.choose(value), { onSlow: () => new Notice(t("Still working…")) }); this.close(); }
-    catch (error) { this.error.setText(error?.code === LOAD_TIMEOUT_CODE ? t("Not saved.") : t(error?.message || String(error))); }
+    catch (error) { this.error.setText(saveErrText(error, this.contentEl.ownerDocument.defaultView)); }
     finally { this.busy = false; }
   }
   onClose() { this.contentEl.empty(); if (typeof this.onClosed === "function") Promise.resolve().then(() => this.onClosed()); }

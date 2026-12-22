@@ -21,6 +21,15 @@ describe("orbit-core runtime/error-text: what of an error a member can read", ()
     assert.equal(readableError("请先连接 GitHub。"), "请先连接 GitHub。");
   });
 
+  it("a refusal is written for the member: it is shown translated when the catalogs hold it, and as it is when it names a person or a page", () => {
+    for (const [language, known] of [["zh-CN", "请选择标签。"], ["en", "Choose a label."]]) {
+      use(language);
+      assert.equal(readableError(requestRefusal("Choose a label.", "INVALID_ARGUMENT")), known);
+      assert.equal(readableError(requestRefusal("负责人：@bob。", "FORBIDDEN")), "负责人：@bob。");
+      assert.equal(readableError(Object.assign(requestRefusal("负责人：@bob。", "FORBIDDEN"), { message: "EIO: /private/a" })), "");
+    }
+  });
+
   it("a system error is never shown, not even when a Chinese path makes it look translated or another error carries its text", () => {
     for (const language of ["zh-CN", "en"]) {
       use(language);

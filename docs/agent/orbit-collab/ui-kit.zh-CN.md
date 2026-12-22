@@ -29,7 +29,7 @@ added: 2026-12-23
 | 语言改变 | 收到 `orbit-language:changed` 时重新绘制。组件一直显示当初传入的文字 |
 | 标签页移到另一个窗口 | 在 `onOpen()` 里调用 `rebuildWhenMoved(this)`。组件的计时器和观察器属于绘制它的那个窗口，所以标签页会在新窗口里重新打开一次。还没保存的内容通过 `getEphemeralState()` 带过去 |
 | 视图隐藏 | 把工作交给 `whenVisible(view, work)`，等视图显示时再做；需要反复检查的事交给 `pollWhileVisible(work, { intervalMs, view })`。两者都随视图结束 |
-| 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`，或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface` 和 `composer` 只说没有成功，详细情况记入诊断 |
+| 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`、一次拒绝（`requestRefusal`），或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface`、`composer` 和选择对话框只说没有成功，详细情况记入诊断 |
 
 ## 控件
 
@@ -113,6 +113,7 @@ added: 2026-12-23
 | `skeleton(parent, { shape })`、`progressLine(host)`、`statusLine(parent)`、`reveal(nodes)` | 单独使用这种区域的某个部分 | `remove()`；`done()`；`set(text, { tone })`；`cancel()` |
 | `runBusy(control, task, { onSlow })` | 所有需要花时间的按钮：再按一次不起作用，时间长了才出现转圈图标 | 任务会写入数据时传入 `onSlow`；不传的话，15 秒后算作失败 |
 | `markPending(node)`、`markFailed(node, { retry })`、`clearMark(node)` | 正在保存或没能保存的行 | |
+| `saveErrText(error, window)` | 保存失败时显示的文字：能读懂的原因，否则是**未保存。** 起因记入诊断 | |
 
 ## 选择器和表单项
 

@@ -304,11 +304,11 @@ test("when Obsidian ends before, inside or after any write while it restores two
   assert.ok(points > 60, `only ${points} points`);
 });
 
-for (const action of ["delete", "archive"]) test(`when Obsidian ends before, inside or after any write while it ${action}s a page, sync may never run on half of it, and may run again within three minutes`, async () => {
-  const { points } = await everyCrash({
+for (const action of ["delete", "archive"]) test(`when Obsidian ends before, inside or after any write while it ${action}s a page, sync may never run on half of it, and may run again within three minutes; only a page that went to the trash right before the end is left to the member`, async () => {
+  const unproven = [], { points } = await everyCrash({
     files, stages: ["before", "inside", "after"],
     run: program => lifecycleOf(program, pauseFileOf(program), inside(program)).apply({ action, paths: [NOTE] }),
-    check: async program => {
+    check: async (program, { stage, operation: last }) => {
       const { clock, disk } = program, sync = pauseFileOf(program);
       const whole = () => {
         const operations = disk.paths().filter(isRecord).map(path => JSON.parse(disk.text(path))), [operation] = operations;
@@ -320,11 +320,18 @@ for (const action of ["delete", "archive"]) test(`when Obsidian ends before, ins
       await service.start();
       for (let waited = 0; waited < 3 * MINUTE && !await sync.mayRun(); waited += 2000) await clock.advance(2000);
       assert.equal(disk.exists("orbit-sync.pause"), false);
+      const [record] = disk.paths().filter(isRecord), left = record && JSON.parse(disk.text(record));
+      if (left?.state === "partial") {
+        assert.deepEqual([action, disk.text(NOTE), left.errors.map(({ target }) => target)], ["delete", null, [NOTE]]);
+        unproven.push(stage + " " + last);
+        await service.retry(left.id);
+      }
       whole();
       service.dispose();
     },
   });
   assert.ok(points > 25, `only ${points} points`);
+  assert.deepEqual([unproven[0], unproven.at(-1)?.split(" ", 2).join(" ")], action === "delete" ? ["after unlink " + NOTE, "before rename"] : [undefined, undefined], "from the trash until the receipt is written");
 });
 
 test("an interrupted deletion that finds sync busy is tried again a minute later", async t => {
