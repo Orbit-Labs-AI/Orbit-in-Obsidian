@@ -364,7 +364,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           snooze: id => { const s = this.store(), u = s.get(`z:${id}`); return Number.isSafeInteger(u) ? { until: u, at: s.stamp(`z:${id}`) } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
           delivered: ids => safely(() => this.markDelivered(ids)),
-          read: row => this.activityRead(row), readReminder: (id, since) => this.todoRead(id) && !(this.store().stamp(`t:${id}`) <= since),
+          read: row => this.activityRead(row), readReminder: (id, since) => this.todoRead(id, undefined, since),
           archived: row => this.archivedAt(row, this.store()) !== undefined,
         },
       });

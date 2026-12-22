@@ -258,20 +258,24 @@ class Lists {
     if (ids.length) this.changed();
   }
   noteSince(rows) { this.todoSince = new Map((rows || []).map(r => [r.id, sinceOf(r)]).filter(([id, t]) => Number.isFinite(t) && HASH.test(id))); }
-  todoRead(id, actor = this.account?.login) {
+  todoRead(id, actor = this.account?.login, after = 0) {
     const store = this.store(actor), k = `t:${id}`;
     if (store.get(k) !== 1) return false;
-    const since = this.todoSince?.get(id);
-    return !(Number.isFinite(since) && typeof store.stamp === "function" && store.stamp(k) < since);
+    const at = store.stamp?.(k), since = this.todoSince?.get(id);
+    return !(at <= after || (Number.isFinite(since) && at < since));
   }
   markTodos(ids, read, opts = {}) {
-    const actor = this.actorOf(opts.actor), store = this.store(actor);
-    const keys = ids.filter(id => HASH.test(id) && this.todoRead(id, actor) !== read).map(id => `t:${id}`);
-    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, null])));
-    else if (keys.length) {
-      const now = Date.now(), at = Math.max(now, ...ids.map(id => this.todoSince?.get(id)).filter(Number.isFinite));
-      markNow(store, keys, at > now ? at : undefined);
+    const actor = this.actorOf(opts.actor), store = this.store(actor), keys = [];
+    let earliest = 0;
+    for (const id of ids) {
+      if (!HASH.test(id)) continue;
+      const snoozedAt = read && isInt(store.get(`z:${id}`)) ? store.stamp(`z:${id}`) : 0;
+      if (this.todoRead(id, actor, snoozedAt) === read) continue;
+      keys.push(`t:${id}`);
+      earliest = Math.max(earliest, this.todoSince?.get(id) || 0, snoozedAt + 1);
     }
+    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, null])));
+    else if (keys.length) markNow(store, keys, earliest > Date.now() ? earliest : undefined);
     if (!opts.quiet && ids.length) this.changed();
   }
   markDelivered(ids) { markNow(this.store(), ids.map(id => `b:${id}`)); }
