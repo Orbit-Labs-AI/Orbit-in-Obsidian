@@ -25,14 +25,14 @@ function page(fields, body = "Text") {
 }
 
 function createPageHost({
-  actor = "alice", admins = ["carol"], members = ["alice", "bob", "carol"], files = {}, access = null, protection = null, split = null, base = "/synthetic/none", obsidianExtra = {},
+  actor = "alice", admins = ["carol"], members = ["alice", "bob", "carol"], files = {}, access = null, protection = null, split = null, base = "/synthetic/none", obsidianExtra = {}, sandbox = {},
 } = {}) {
   const notices = [];
   const obsidian = {
     TFile, TFolder, MarkdownView, Modal: class {}, EditorSuggest: class {}, FuzzySuggestModal: class {}, Setting: class {}, Plugin: class {},
     Notice: class { constructor(text) { notices.push(text); } }, setIcon() {}, parseYaml: () => ({}), stringifyYaml: () => "", ...obsidianExtra,
   };
-  const box = createSandbox(obsidian), load = file => box.require(path.join(ROOT, file));
+  const box = createSandbox(obsidian, sandbox), load = file => box.require(path.join(ROOT, file));
   const properties = load("orbit-collab-core/properties.js"), state = { actor };
   const disk = new Map(Object.entries({
     "Tools/obsidian/sync.json": JSON.stringify({ maintainers: admins }), ...files,

@@ -180,6 +180,31 @@ test("a pane whose last row is archived folds only after that row has left, so t
   } finally { env.done(); }
 });
 
+test("a vote that becomes incomplete after the inbox opened shows the hold, not a partial count or a quick vote", async () => {
+  const env = await viewsEnv();
+  try {
+    const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
+      values: { status: "open", title: "Launch", mode: "single", owner: "alice", eligible: ["bob"], quorum: 1, closesAt: "",
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] } };
+    const api = identityApi({ records: { decision: [decision] } });
+    let revision = 1;
+    api.journalRevision = () => revision;
+    api.held = () => ({ records: revision === 1 ? [] : [{ kind: "ballot", id: "d1--bob" }] });
+    const plugin = inboxPlugin(env, { api });
+    plugin.decisionsApi = () => ({ vote: () => {} });
+    const view = openView(env, env.ReminderView, plugin);
+    const row = { id: hex(72), targetId: "d1", kind: "decision", category: "vote", title: "Launch", reason: "Your vote is requested" };
+    const card = () => view.todoRow(row, { api, actor: "bob", roster: [], todo: [row] }).node;
+    assert.ok(card().querySelector('[data-action="vote:yes"]'));
+    revision++;
+    const held = card();
+    assert.match(held.textContent, /选票|cannot be read/);
+    assert.doesNotMatch(held.textContent, /0\/1/);
+    assert.ok(!held.querySelector('[data-action="vote:yes"]'));
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("a row of an archived page keeps the page's last name as its title and shows the shared Archive chip; a held task's to-do stays open as a placeholder", async () => {
   const env = await viewsEnv();
   try {

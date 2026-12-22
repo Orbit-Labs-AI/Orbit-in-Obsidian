@@ -396,6 +396,22 @@ async function confirmShown(h) {
   return until(h, () => h.env.doc.querySelector('.orbit-ui-confirm [data-action="confirm"]'));
 }
 
+test("an equal-length review edit replaces the visible text even without an updated time", async t => {
+  const pulls = [pullRequest("o/r", 3, { author: "alice" })];
+  const review = { id: 22, user: { login: "bob" }, submitted_at: "2026-11-02T10:00:00Z", state: "COMMENTED", body: "Before" };
+  const h = await createViewEnv({ repos: { "o/r": { pulls, reviews: { 3: [review] } } } });
+  t.after(() => h.close());
+  const item = await openItem(h, 3);
+  const shown = () => item.querySelector("li.orbit-ui-entry")?.textContent || "";
+  assert.match(shown(), /Before/);
+  review.body = "Newest";
+  await h.view.refresh(true);
+  await h.settle();
+  assert.equal(h.view.item.detail().timeline[0].body, "Newest");
+  assert.match(shown(), /Newest/);
+  assert.doesNotMatch(shown(), /Before/);
+});
+
 test("R-projects-30: every post asks first; the comment then shows at once as pending, one POST goes out and the entry settles", async () => {
   const pulls = [pullRequest("o/r", 3, { author: "bob", requested: ["alice"] })];
   const h = await createViewEnv({ repos: { "o/r": { pulls, comments: { 3: [commentOf(501, "bob", "First note")] } } } });

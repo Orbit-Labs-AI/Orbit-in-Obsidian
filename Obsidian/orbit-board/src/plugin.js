@@ -1124,6 +1124,7 @@ class OrbitBoardPlugin extends Plugin {
     const run = (label, fn) => (...a) => this.run(label, () => fn.apply(this, a));
     return {
       version: 1,
+      ribbonElement: () => this.ribbon || null,
       openTask: run("Open task", this.openTask),
       openDecision: run("Open decision", this.openDecision),
       openSection: run("Open board", this.openSection),

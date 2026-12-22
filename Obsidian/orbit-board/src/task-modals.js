@@ -204,9 +204,9 @@ function makeRichField(field, plugin, parent, value, onChange) {
   return frequencyField(parent, { value: value || "", label: t("Cycle"), onChange });
 }
 
-function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
+function clampMarkdown(plugin, parent, text, sourcePath, owner, state, className) {
   const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
-  renderMarkdown(app, clamp, text, sourcePath, owner);
+  renderMarkdown(plugin, clamp, text, sourcePath, owner);
   const longText = String(text || "").length > 360 || String(text || "").split("\n").length > 7;
   let more = null;
   const sync = () => {
@@ -851,7 +851,7 @@ class TaskEditorModal extends BoardModal {
     this.quoteState ||= { expanded: false };
     this.quote.replaceChildren();
     this.quote.setAttribute("aria-label", t("Source text"));
-    clampMarkdown(this.app, this.quote, sourceMarkdown(this.candidate), this.candidate.source?.path, this.quoteOwner, this.quoteState, "orbit-board-convert-quote-body");
+    clampMarkdown(this.plugin, this.quote, sourceMarkdown(this.candidate), this.candidate.source?.path, this.quoteOwner, this.quoteState, "orbit-board-convert-quote-body");
   }
 
   async convert() {
@@ -1208,7 +1208,7 @@ class TaskDetailPane {
     return [
       ["hero", sig([prog, v.note !== rec.source?.path && gone(v.note), localDay(), language()]), () => {
         this.heading.replaceChildren(); this.chips.replaceChildren(); this.meta.replaceChildren();
-        renderMarkdown(this.app, this.heading, richText(rec), rec.source?.path || v.note, this.sectionOwner("hero"));
+        renderMarkdown(this.plugin, this.heading, richText(rec), rec.source?.path || v.note, this.sectionOwner("hero"));
         this.renderHero(...args);
       }],
       ["summary", sig([]), () => { this.summary.replaceChildren(); this.sectionOwner("summary"); this.renderBody(...args); }],
@@ -1277,7 +1277,7 @@ class TaskDetailPane {
     const v = rec.values;
     if (v.documentReview) kitControls().banner(this.summary, { tone: "info", text: t("Document review is pending; task completion does not clear it.") });
     const body = rec.conflicts?.description ? t("Description has conflicting versions.") : rec.source && !rec.source.managed ? sourceMarkdown(rec) : v.description;
-    if (String(body || "").trim()) clampMarkdown(this.app, this.summary, body, rec.source?.path || v.note, this.sectionOwners.get("summary") || this.sectionOwner("summary"), this, "orbit-board-detail-description");
+    if (String(body || "").trim()) clampMarkdown(this.plugin, this.summary, body, rec.source?.path || v.note, this.sectionOwners.get("summary") || this.sectionOwner("summary"), this, "orbit-board-detail-description");
     else if (writable && !native && !(rec.source && !rec.source.managed)) {
       qBtn(this.summary, "Add a description", () => new TaskEditorModal(this.plugin, rec).open(), { icon: "pencil", mods: ["quiet", "small", "flush"] });
     }
@@ -1334,7 +1334,7 @@ class TaskDetailPane {
     this.list(this.subtasks, {
       rows: children.map(tk => ({
         id: tk.id, title: plainTitleOf(tk), status: tk.values.status,
-        render: node => renderMarkdown(this.app, node, richText(tk), tk.source?.path || tk.values.note, owner),
+        render: node => renderMarkdown(this.plugin, node, richText(tk), tk.source?.path || tk.values.note, owner),
         check: {
           checked: tk.values.status === "done", disabled: !editable(tk), label: t("Toggle {title}", { title: taskTitle(tk) }),
           onChange: () => this.guardedSave(tk.id, c => c.values.status === tk.values.status, ({ api: a, current: c }) => (

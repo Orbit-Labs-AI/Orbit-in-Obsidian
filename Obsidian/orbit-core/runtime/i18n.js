@@ -91,7 +91,13 @@ function languageResolver(app, { preferredBy = "" } = {}) {
   let seen = null, resolved = "";
   return () => {
     let pref = "";
-    if (preferredBy) { try { const v = app?.plugins?.plugins?.[preferredBy]?.settings?.language; if (typeof v === "string") pref = v; } catch {} }
+    if (preferredBy) {
+      try {
+        const owner = app?.plugins?.plugins?.[preferredBy];
+        const v = typeof owner?.api?.preferences === "function" ? owner.api.preferences()?.language : owner?.settings?.language;
+        if (typeof v === "string") pref = v;
+      } catch {}
+    }
     if (resolved && pref === seen) return resolved;
     seen = pref;
     resolved = normalizeLanguage(pref || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);

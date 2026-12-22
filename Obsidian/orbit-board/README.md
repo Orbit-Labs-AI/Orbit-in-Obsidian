@@ -14,6 +14,8 @@ Multi-view team task workspace, embedded task/decision detail pane, review queue
 - **Document tasks, relations & Message Board**: Supports opted-in whole-note tasks (`orbit_kind: document-task`), parent/subtask/prerequisite/related graphs with real-time cycle rejection, in-place expanding team notices with multi-sender/agent addressing, and device-local view choices (`orbit-board-view:<login>`) alongside maintainer team defaults.
 - **One tab with Team activity**: Board and Orbit Notify's Team activity share one tab; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
 
+The getting started tour points to the Board button in the ribbon. Board asks Orbit Identity where to find each member’s task notes.
+
 ## Build and install
 
 ```sh

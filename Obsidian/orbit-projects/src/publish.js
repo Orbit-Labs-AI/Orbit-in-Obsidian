@@ -5,6 +5,7 @@ const { ORDER } = require("../../orbit-core/collab/property-order");
 const { isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { splitFrontmatter, parseYamlKeyLine } = require("../../orbit-core/markdown/frontmatter");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+const { parseParenTarget, unesc } = require("../../orbit-core/markdown/link-target");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { memberError, readableError } = require("../../orbit-core/runtime/error-text");
 const publications = () => require("./publications");
@@ -23,7 +24,6 @@ const publishing = new Set();
 const openDialogs = new Map();
 
 const extTarget = s => SCHEME.test(s) && !VAULT_SCHEME.test(s);
-const unesc = s => String(s).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
 const baseName = s => { const p = String(s).split("#")[0].split("|")[0].split("/").pop().trim(); try { return decodeURIComponent(p); } catch { return p; } };
 const vaultTarget = v => typeof v === "string" && v.trim() !== "" && !v.trim().startsWith("#") && !extTarget(v.trim());
 const isEscaped = (s, i) => { let n = 0; while (i > 0 && s[--i] === "\\") n++; return (n & 1) === 1; };
@@ -65,58 +65,6 @@ function restoreCodeSpans(text, spans, marker) {
   if (!spans.length) return text;
   const esc = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.replace(new RegExp(`${esc}(\\d+)\uE001`, "g"), (m, idx) => spans[Number(idx)] ?? m);
-}
-
-function parseParenTarget(ch, at) {
-  if (ch[at] !== "(") return null;
-  let p = at + 1;
-  let rawDest = "";
-  let target = "";
-  let title = null;
-  const ws = () => { while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; if (ch[p] === "\n") { p++; while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; } };
-  ws();
-  if (ch[p] === "<") {
-    const s = p++;
-    while (p < ch.length && ch[p] !== ">") {
-      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
-      else if (ch[p] === "<" || ch[p] === "\n") return null;
-      else p++;
-    }
-    if (ch[p] !== ">") return null;
-    rawDest = ch.slice(s, ++p);
-    target = unesc(rawDest.slice(1, -1).trim());
-  } else {
-    const s = p;
-    let d = 0;
-    while (p < ch.length) {
-      const c = ch[p];
-      if (c === "\\" && p + 1 < ch.length) { p += 2; continue; }
-      if (c === "(") d++;
-      else if (c === ")") { if (!d) break; d--; }
-      else if (c <= " " || c === "\x7f") { if (" \t\r\n".includes(c)) break; return null; }
-      p++;
-    }
-    if (d) return null;
-    rawDest = ch.slice(s, p);
-    target = unesc(rawDest);
-  }
-  const bWs = p;
-  ws();
-  if (p < ch.length && ch[p] !== ")") {
-    const op = ch[p];
-    const cl = op === "(" ? ")" : op;
-    if (p === bWs || !`"'(`.includes(op)) return null;
-    const ts = ++p;
-    while (p < ch.length && ch[p] !== cl) {
-      if (ch[p] === "\\" && p + 1 < ch.length) p += 2;
-      else if (op === "(" && ch[p] === "(") return null;
-      else p++;
-    }
-    if (ch[p] !== cl) return null;
-    title = unesc(ch.slice(ts, p++));
-    ws();
-  }
-  return ch[p] === ")" ? { rawDest, target, title, end: p + 1 } : null;
 }
 
 function splitPage(body, report) {
