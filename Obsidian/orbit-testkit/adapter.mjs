@@ -164,14 +164,6 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
       await settled(normal);
     }
   });
-  const reading = (normal, work) => queue(async () => {
-    try {
-      return await work(fullOf(normal));
-    } catch (error) {
-      void queue(() => settled(normal));
-      throw error;
-    }
-  });
 
   const adapter = {
     basePath: base,
@@ -208,8 +200,16 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
       }
       return found;
     }),
-    read: normal => reading(normal, full => promises().readFile(full, "utf8")),
-    readBinary: normal => reading(normal, async full => arrayBufferOf(await promises().readFile(full))),
+    read: normal => queue(() => promises().readFile(fullOf(normal), "utf8")),
+    readBinary: normal => queue(async () => {
+      const full = fullOf(normal);
+      try {
+        return arrayBufferOf(await promises().readFile(full));
+      } catch (error) {
+        void queue(() => settled(normal));
+        throw error;
+      }
+    }),
     write: (normal, text, options) => writing(normal, options, full => promises().writeFile(full, text, "utf8")),
     writeBinary: (normal, data, options) => writing(normal, options, full => promises().writeFile(full, Buffer.from(data))),
     append: (normal, text, options) => writing(normal, options, full => promises().appendFile(full, text, "utf8")),

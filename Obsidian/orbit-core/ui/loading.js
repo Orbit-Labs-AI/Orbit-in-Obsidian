@@ -31,12 +31,7 @@ const positiveMs = (v, fb) => { const n = Number(v); return Number.isFinite(n) &
 const clampInt = (v, lo, hi, fb) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb; };
 const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc, "loading");
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
-const readable = (err, win, fallback, event, data) => {
-  const text = readableError(err);
-  if (text) return text;
-  if (err) reportUncaught(win, err, event, data);
-  return fallback;
-};
+const readable = (err, win, fallback, event, data) => readableError(err, cause => reportUncaught(win, cause, event, data)) || fallback;
 const loadErrText = (err, win, data) => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : readable(err, win, t("Could not load."), LOAD_FAILED_EVENT, data));
 
 function timersOf(node) {

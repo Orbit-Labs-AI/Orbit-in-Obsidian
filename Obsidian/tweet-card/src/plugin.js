@@ -50,7 +50,7 @@ class TweetCardPlugin extends Plugin {
     ];
     this.commandLabels = cmds.map(([id, lbl, spec]) => [this.addCommand({ id, name: lang.T[lbl], ...spec }), lbl]);
     this.registerEditorExtension(editorExtension(this));
-    this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
+    this.registerMarkdownPostProcessor(require('../../orbit-core/runtime/post-processor').guardedPostProcessor(this.app, this.manifest?.id || 'orbit-tweet-card', (el, ctx) => renderLinks(this, el, ctx)));
     this.addSettingTab((this.settingTab = new TweetCardSettingTab(this.app, this)));
     const events = [
       ['editor-paste', (e, ed, info) => this.paste(e, ed, info)],

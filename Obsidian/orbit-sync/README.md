@@ -11,6 +11,7 @@ Orbit Sync uses the vault’s Git repository, including reftable clones. It can 
 - **Automated background Git cycles**: Replaces Obsidian Git polling with quiet commit, pull, merge, and push cycles plus a status-bar chip and popover (**Sync now**, **Pause/Resume**, recent activity).
 - **Format-aware 3-way merging**: Pairs Markdown lines before merging words. Where a match is unclear, your text stays and a conflict card shows the other version. Orbit Sync reconciles canonical YAML properties, merges member task notes task by task and field by field, and merges JSON/JSONL records structurally without leaving raw `<<<<<<<` conflict markers in notes. Git changes files in turn with Obsidian's own writes, so an edit that meets a pull never puts old text back.
 - **Conflict cards & undo-safe live patching**: Surfaces true text and binary conflicts as interactive resolution cards (Keep mine / Take theirs / Keep both) and applies incoming remote updates to open editors via non-history CodeMirror 6 transactions so `Cmd/Ctrl+Z` undo history stays intact. You can settle neighbouring passages in either order. If cleanup fails after a choice is saved, repeat that choice to finish without inserting the passage twice.
+- **Page permissions**: With edit rules enforced, Sync checks the committed page and its shared records. If the page may be restricted and Sync cannot read its properties, your edit stays on this device.
 - **Shared records**: Sync holds suspicious deletions even if someone dragged the store to another folder. The team settings and layout marker are protected even below the usual threshold. Settling many conflicts or restoring discussions and votes together does not require approving a mass deletion.
 - **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
 - **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work. Sync never commits the collaboration store’s temporary files, even without a `*.tmp` ignore rule.
@@ -23,5 +24,7 @@ Orbit Projects can ask which Git program you set on this device. The getting sta
 node Obsidian/orbit-collab-core/build.mjs
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
+
+**Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 
 Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).

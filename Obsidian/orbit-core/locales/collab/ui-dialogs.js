@@ -16,6 +16,7 @@ module.exports = Object.assign({}, require("../shared/tasks"), require("../share
   "The source document changed": "原文有变化",
   "Pinned the source block": "固定了原文段落",
   "The source text changed": "原文文字有变化",
+  "History could not be read.": "无法读取任务历史记录。",
   "First recorded": "首次记录",
   "Appeared in the source": "出现在原文中",
   "Removed from the source": "已从原文中移除",
