@@ -7,6 +7,18 @@ import { createPageHost } from "./helpers/page-host.cjs";
 
 const index = "Collaboration/state/index", snapshot = index + "/bob.json", readme = index + "/README.md";
 const note = index + "/Minutes.md", prose = "# Meeting notes\r\n\r\nMember text.\r\n";
+const RETIRED = "33333333-3333-4333-8333-333333333333", DAY = 86400000;
+const recordOf = "Collaboration/state/devices/bob--" + RETIRED + ".json", accountOf = namespace => "Collaboration/state/accounts/bob/" + namespace + "--" + RETIRED + ".json";
+const accountText = (namespace, entries) => JSON.stringify({ schema: 1, login: "bob", device: RETIRED, namespace, entries });
+
+async function retired(t, { days = 200, files = {}, readable = true } = {}) {
+  const context = await setup(t, {}), { disk, host } = context, now = disk.clock.now(), old = now - days * DAY;
+  const record = { schema: 1, device: RETIRED, login: "bob", build: "0.0.9+2026.12.01", decisionFormat: 2, at: new Date(old).toISOString() };
+  if (readable) host.plugin.devices.set(recordOf, { record });
+  disk.outside.write(recordOf, readable ? JSON.stringify(record) : JSON.stringify({ ...record, schema: 2 }), { mtimeMs: old });
+  for (const [path, [text, age]] of Object.entries(files)) disk.outside.write(path, typeof text === "function" ? text(old) : text, { mtimeMs: now - age * DAY });
+  return { ...context, removed: async () => (await context.clean(false)).removed.filter(item => item.what === "silent-device").map(item => item.path).sort() };
+}
 
 async function setup(t, files = {}) {
   const clock = createClock(), disk = createMemoryDisk({ [snapshot]: "{}", ...files }, { clock });
@@ -89,6 +101,67 @@ test("clean-up checks the generated text again after removing an index snapshot"
   const result = await clean(false);
   assert.equal(disk.text(readme), prose);
   assert.deepEqual(result.removed.map(i => i.path), [snapshot]);
+});
+
+test("a device that was silent for 180 days leaves with its record and what expired in its account", async t => {
+  const { removed, disk } = await retired(t, { files: {
+    [accountOf("notify")]: [old => accountText("notify", { "r:item": [1, old] }), 200],
+    [accountOf("workspace")]: [old => accountText("workspace", { main: [["Notes/A.md"], old] }), 200],
+  } });
+  assert.deepEqual(await removed(), [accountOf("notify"), accountOf("workspace"), recordOf]);
+  assert.equal(disk.exists(recordOf), false);
+});
+
+for (const [what, namespace, entries] of [
+  ["the start of its member's feed", "notify", old => ({ "feed:readBefore": [old, old], "r:item": [1, old] })],
+  ["the member's last visit", "notify", old => ({ "visit:head": ["abc", old] })],
+  ["a finished first-run guide", "identity", old => ({ "onboarding.v1": ["done", old] })],
+  ["a permanent key somebody deleted", "notify", old => ({ "visit:head": [null, old] })],
+  ["a namespace of another build", "calendar", old => ({ "r:item": [1, old] })],
+]) test("the account file of a silent device stays for good while it holds " + what, async t => {
+  const { removed, disk } = await retired(t, { files: { [accountOf(namespace)]: [old => accountText(namespace, entries(old)), 200] } });
+  assert.deepEqual(await removed(), [recordOf]);
+  assert.deepEqual(await removed(), [], "the next clean-up keeps it, too");
+  assert.equal(disk.exists(accountOf(namespace)), true);
+});
+
+test("an account file that cannot be read keeps everything of its device", async t => {
+  const { removed } = await retired(t, { files: { [accountOf("notify")]: ["{\"schema\":1,\"login\":\"bob\"", 200] } });
+  assert.deepEqual(await removed(), []);
+});
+
+const topic = "44444444-4444-4444-8444-444444444444", anchor = "Collaboration/state/anchors/" + topic + "--bob--" + RETIRED.slice(0, 8) + ".json";
+for (const [what, path] of [
+  ["the position of a comment", anchor],
+  ["its diagnostics", "Collaboration/log/diagnostics/2026-12/bob--" + RETIRED + ".jsonl"],
+  ["Split View's history", "Collaboration/log/explorer/2026-12/" + RETIRED + ".jsonl"],
+  ["a second copy of its account file", accountOf("notify").replace(".json", " 2.json")],
+]) test("a device that wrote " + what + " this week is not silent, however old its record is", async t => {
+  const { removed } = await retired(t, { files: { [path]: ["{}\n", 3], [accountOf("workspace")]: [old => accountText("workspace", { main: [1, old] }), 200] } });
+  assert.deepEqual(await removed(), []);
+});
+
+test("the position of a comment stays when the device that wrote it is silent", async t => {
+  const { removed, disk } = await retired(t, { files: { [anchor]: ["{}\n", 200] } });
+  assert.deepEqual(await removed(), [recordOf]);
+  assert.equal(disk.exists(anchor), true);
+});
+
+test("a device whose file times cannot be read is not silent", async t => {
+  const { removed, disk } = await retired(t);
+  disk.faults.fail("stat", { path: recordOf, times: Infinity, code: "EACCES" });
+  assert.deepEqual(await removed(), []);
+});
+
+test("a device record that Orbit cannot read counts as in use, for its own files and for those only old builds need", async t => {
+  const files = { [accountOf("workspace")]: [old => accountText("workspace", { main: [1, old] }), 200] };
+  const silent = await retired(t, { readable: false, files });
+  assert.deepEqual(await silent.removed(), []);
+  const recent = await retired(t, { readable: false, days: 2 });
+  const { items } = await recent.clean(true), [wait] = items;
+  assert.deepEqual([wait.action, wait.what, wait.devices], ["wait", "dead-index", ["bob (33333333, ?)"]]);
+  assert.equal((await recent.clean(false)).removed.length, 0);
+  assert.equal(recent.disk.exists(snapshot), true);
 });
 
 test("the last old file is not proof of a silent device when its other records cannot be listed", async t => {

@@ -222,10 +222,6 @@
     "orbit-core/test/kit-styles.test.mjs": [
       "document without a name"
     ],
-    "orbit-core/test/loading.test.mjs": [
-      "document doc",
-      "element FakeElement"
-    ],
     "orbit-core/test/structures.test.mjs": [
       "document doc",
       "element FakeNode"
