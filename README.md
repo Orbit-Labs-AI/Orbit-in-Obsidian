@@ -19,7 +19,7 @@ Your notes stay ordinary Markdown files on your own computer. The plugins add wh
 | Branch | `orbit-collab` | `orbit-personal` |
 | Start here | [Guide](docs/human/en-US/orbit-collab/index.md) | [Guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) |
 
-- A vault runs one edition, never both. The installers refuse to mix them.
+- A vault runs one edition, never both. The installers on the releases page refuse to mix them.
 - The interface is in Chinese at first. You can change it to English in the settings.
 - An update keeps your settings and records. The computers of a team can update one after another. If a version needs all of them first, its changelog says so at the top.
 
@@ -33,7 +33,7 @@ Orbit runs in the desktop app of Obsidian, version 1.14 or newer, on macOS, Wind
 | The Team edition in a vault of your own | Download the installer from the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases) and start it. See [Install Orbit in your own vault](docs/human/en-US/orbit-collab/index.md#install-orbit-in-your-own-vault) |
 | The Personal edition | Follow [its guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md#install) |
 
-To install the Team edition from the source instead, you need Node.js 22.19 or newer. Close the vault, then run this in a clone of the branch `orbit-collab`. To update an earlier installation, add `--replace`:
+To install the Team edition from the source instead, you need Node.js 22.19 or newer. Take a vault without the Personal edition, because this way does not check it, and close it. Then run this in a clone of the branch `orbit-collab`. To update an earlier installation, add `--replace`:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
