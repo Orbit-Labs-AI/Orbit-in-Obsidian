@@ -38,6 +38,13 @@ const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]
 
 const pathKey = v => String(v).normalize("NFC").toLowerCase();
 const blobOid = (data, length) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+const lfBytes = data => Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+function bytesForBlob(data, oid) {
+  if (blobOid(data, oid.length) === oid) return data;
+  if (!data.includes(13)) return null;
+  const normalized = lfBytes(data);
+  return blobOid(normalized, oid.length) === oid ? normalized : null;
+}
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
@@ -144,6 +151,22 @@ async function catCheck(git, specs, fmt = "") {
   return (await catIn(git, fmt ? `--batch-check=${fmt}` : "--batch-check", specs)).stdout.toString("utf8").split("\n");
 }
 
+async function versionInHistory(git, head, blobs) {
+  if (!blobs.size || ![...blobs.values()].every(Boolean)) return false;
+  if (blobs.size === 1) {
+    const [[p, oid]] = blobs;
+    return Boolean((await git.text(["log", "-1", "--format=%H", `--find-object=${oid}`, head, "--", p], { ok: [0] })).trim());
+  }
+  const paths = [...blobs.keys()];
+  const commits = (await git.text(["rev-list", head, "--", ...paths], { ok: [0] })).split("\n").filter(s => OID_RE.test(s));
+  for (let i = 0; i < commits.length; i += 128) {
+    const batch = commits.slice(i, i + 128);
+    const oids = await catCheck(git, batch.flatMap(s => paths.map(p => `${s}:${p}`)), "%(objectname)");
+    if (batch.some((_, n) => paths.every((p, j) => oids[n * paths.length + j] === blobs.get(p)))) return true;
+  }
+  return false;
+}
+
 async function catBatch(git, specs) {
   const out = new Map();
   if (!specs.length) return out;
@@ -192,19 +215,19 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function listTree(git, tree, flags, paths) {
+async function listTree(git, tree, flags, paths, { ok = [0, 128] } = {}) {
   const out = [];
   for (const batch of chunksOf(paths)) {
-    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok: [0, 128] });
+    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok });
     if (r.code !== 0 && !NO_COMMIT_YET.test(r.stderr)) throw new GitError(r.stderr.trim() || "git ls-tree failed", { code: r.code, stderr: r.stderr, args: ["ls-tree"] });
     for (const entry of r.stdout.toString("utf8").split("\0")) if (entry) out.push(entry);
   }
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths) {
+async function lsTreeBlobs(git, tree, paths, options) {
   const out = new Map();
-  for (const entry of await listTree(git, tree, [], paths)) {
+  for (const entry of await listTree(git, tree, [], paths, options)) {
     const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
@@ -427,7 +450,7 @@ function createGit({
 }
 
 module.exports = {
-  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid,
+  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid, bytesForBlob, lfBytes, versionInHistory,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
   parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
