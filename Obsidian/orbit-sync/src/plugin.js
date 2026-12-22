@@ -634,6 +634,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.sessionTimer = null;
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     this.engine?.stop();
+    this.landing?.dispose();
     void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch {}
     this.api = undefined;
@@ -791,7 +792,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const { SyncEngine } = require("./engine"), { createGit } = require("./git");
     const { trailerBlock } = require("../../orbit-collab-core/editing");
     let engine = null;
-    const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env });
+    this.landing?.dispose();
+    const landing = (this.landing = require("./landing").createLanding(this.app, { logger: this.log }));
+    const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env, land: landing.write });
     const cfg = (m, fb) => (...a) => this.configSync?.[m]?.(...a) || fb;
     return (engine = new SyncEngine({
       git, fs, root,
@@ -810,6 +813,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         onPrivateSorted: r => this.onPrivateSorted(r),
         onStatus: s => { this.render(); this.claim(s); },
         saveEditors: () => this.saveEditors(),
+        holdRenames: () => landing.holdRenames(),
         editors: list => this.editorSession(list),
         onDeletionsHeld: r => new Notice(t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count: r.count }), 15000),
         access: cfg("access", null),
