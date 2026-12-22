@@ -43,6 +43,19 @@ async function root(f, path = "Notes/a.md", from = 7, to = 25) {
 }
 const options = (f, record) => ({ ...f.comments.revision("document", record.values.documentId), expectedHeads: record.heads });
 
+test("a surrogate pair at either context boundary never makes a selected passage too long or splits a character", async t => {
+  const edge = "📌" + "a".repeat(47), pad = "📌" + "b".repeat(14);
+  const left = pad + edge, body = "Review " + edge, raw = left + body + "c".repeat(63) + "📌";
+  const f = fixture({ "Notes/a.md": raw });
+  t.after(() => f.comments.dispose());
+  const { values } = await root(f, "Notes/a.md", left.length, left.length + body.length);
+  assert.equal(values.anchor.quote, body);
+  assert.equal(values.anchor.prefix, left.slice(2));
+  assert.equal(values.anchor.suffix, "c".repeat(63));
+  assert.equal(values.range.start.context, "a".repeat(47));
+  assert.equal(values.range.end.quote, "a".repeat(47));
+});
+
 test("anchors retain UTF-16 offsets, normalized line endings, context and exact source revision", () => {
   const raw = "\uFEFF# Heading\r\nBefore 😀 target afterwards\r\n";
   const text = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""), from = text.indexOf("😀"), to = from + "😀 target".length;
@@ -140,6 +153,29 @@ test("same-file rename preserves immutable topic, path reuse cannot inherit it, 
   f.as("bob"); await assert.rejects(service.reattach(first.id, anchor, { expectedHeads: first.heads, expectedSourceHash: anchor.documentHash }), /owner/);
   f.as("alice"); const attached = await service.reattach(first.id, anchor, { expectedHeads: first.heads, expectedSourceHash: anchor.documentHash });
   assert.equal(attached.id, first.id); await service.refresh(); assert.equal(service.location(first.id).status, "attached"); service.dispose();
+});
+
+for (const keyed of [false, true]) test(`a ${keyed ? "keyed" : "plain"} page follows a pulled move from its last local name, never a replacement while move evidence is pending`, async t => {
+  const old = "Notes/a.md", local = "Notes/b.md", pulled = "Notes/c.md";
+  const raw = (keyed ? `---\n${JSON.stringify({ orbit_document_id: newId() })}\n---\n` : "") + "Monday plan.";
+  const f = fixture({ [old]: raw });
+  t.after(() => f.comments.dispose());
+  const { id } = await root(f, old, 0, 0);
+  const scan = async () => { await f.workspace.scan(); await f.comments.refresh(); };
+  f.rename(old, local); f.put(old, "Another plan.");
+  await scan();
+  assert.equal(f.comments.location(id).path, local);
+  f.objects.delete(local); f.files.delete(local); f.put(pulled, raw);
+  await scan();
+  assert.equal(f.comments.location(id).status, "detached");
+  assert.equal(f.comments.canWrite("document", id), false);
+  f.plugin.moves = { resolve: path => path === local ? pulled : path };
+  await f.comments.refresh();
+  assert.equal(f.comments.location(id).path, pulled);
+  assert.equal(f.comments.canWrite("document", id), true);
+  f.objects.delete(pulled); f.put(pulled, raw);
+  await scan();
+  assert.equal(f.comments.location(id).status, "detached");
 });
 
 test("pre-existing explicit document identity survives reload/rename; duplicates are ambiguous and deletion stays detached", async () => {
@@ -275,6 +311,41 @@ test("same-member concurrent reaction roots converge or conflict causally; resol
   assert.throws(() => project("reaction", reaction.id, [reaction.history[0], forged]), /owner|actor/); f.comments.dispose();
 });
 
+test("deleting a decision's page freezes replies, edits, resolution and reactions until the page returns, including cached topics", async t => {
+  const f = fixture(), decisionId = newId(), page = "Notes/review.md";
+  t.after(() => f.comments.dispose());
+  f.app.plugins.plugins["orbit-identity"] = f.plugin;
+  let gone = false;
+  f.plugin.api.documentLifecycle = { version: 1, status: path => ({ state: gone && path === page ? "deleted" : "live", path }) };
+  const decision = await f.journal.mutate("decision", decisionId, {
+    title: "审阅：Review", rationale: "审阅 [[Notes/review]]", options: [{ id: "approve", label: "Approve" }, { id: "revise", label: "Revise" }],
+    mode: "single", allowOther: false, eligible: ["alice"], quorum: 1, closesAt: "", status: "open", outcome: "", taskId: "",
+  });
+  const topic = { topicKind: "decision", topicId: decisionId, text: "Feedback", expectedTopicHeads: decision.heads };
+  const first = await f.comments.add(topic);
+  const opts = { expectedHeads: first.heads, expectedTopicHeads: decision.heads };
+  const listed = () => f.comments.query({}).some(item => item.id === decisionId);
+  assert.equal(listed(), true);
+  gone = true;
+  assert.equal(f.comments.archived("decision", decisionId), true);
+  assert.equal(f.comments.canWrite("decision", decisionId), false);
+  assert.equal(listed(), false);
+  const refusal = { code: "archived" };
+  await assert.rejects(f.comments.add(topic), refusal);
+  await assert.rejects(f.comments.add({ ...topic, parentId: first.id, expectedParentHeads: first.heads }), refusal);
+  await assert.rejects(f.comments.edit(first.id, { text: "Edit" }, opts), refusal);
+  await assert.rejects(f.comments.resolve(first.id, true, opts), refusal);
+  await assert.rejects(f.comments.react(first.id, "like", { ...opts, expectedHeads: [], expectedCommentHeads: first.heads }), refusal);
+  gone = false;
+  assert.equal(listed(), true);
+  assert.equal(f.comments.canWrite("decision", decisionId), true);
+  const mutate = f.plugin.mutate;
+  f.plugin.mutate = (...args) => { gone = true; return mutate(...args); };
+  await assert.rejects(f.comments.add(topic), refusal);
+  assert.equal(f.journal.list("comment").length, 1);
+  assert.equal(f.journal.list("reaction").length, 0);
+});
+
 test("task, decision and document reactions share one schema and never count duplicate projections", async () => {
   const f = fixture(), doc = await root(f), decisionId = newId();
   await f.journal.mutate("decision", decisionId, { title: "Choose", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "" });
@@ -333,6 +404,7 @@ test("after a rename comment.query, comment.threads and comment.thread give the 
 test("a page that left as one file and came back as another, as Git brings an archive and a restore to the other device, takes its thread back", async () => {
   const f = fixture(), first = await root(f), page = first.values.anchor.path, raw = f.files.get(page), archived = `Archive/${page}`;
   await f.comments.refresh(); assert.equal(f.comments.location(first.id).status, "attached");
+  f.app.vault.getRoot = () => ({ children: [{ path: "Archive", children: [] }] });
   f.objects.delete(page); f.files.delete(page); f.put(archived, raw);
   await f.workspace.scan(); await f.comments.refresh();
   assert.notEqual(f.comments.location(first.id).status, "attached");
