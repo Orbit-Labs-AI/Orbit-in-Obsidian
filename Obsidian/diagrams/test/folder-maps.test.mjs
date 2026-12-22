@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createDomHarness, createFakeApp, loadDiagrams } from "./load-plugin.mjs";
 
 const LABELS = { upper: "Upper", middle: "Middle", agent: "Agent" };
@@ -244,6 +245,17 @@ test("with Pele a folder map whose folders changed takes its new text in the dra
     assert.equal(inners[0].updates.length, 1);
     assert.match(inners[0].updates[0], /\["Design"\]/);
     assert.equal(host.children.length, 1);
+    const update = inners[0].update;
+    inners[0].update = () => { throw new Error("Pele failed"); };
+    root.children.push({ name: "Release", path: "Release", parent: root, isRoot: () => false, children: [] });
+    app.workspace.trigger("orbit-split-view:changed");
+    assert.equal(map.stale, true);
+    assert.doesNotMatch(inners[0].source, /Release/);
+    inners[0].update = update;
+    app.workspace.trigger("orbit-split-view:changed");
+    assert.match(inners[0].source, /Release/);
+    assert.equal(inners[0].updates.length, 2);
+    assert.equal(renders.length, 1);
     map.onunload();
     plugin.onunload();
   } finally {
@@ -273,4 +285,110 @@ test("loading Diagrams sorts nothing: the first folder map creates the one colla
   } finally {
     Intl.Collator = Collator;
   }
+});
+
+async function mapWithRenderer(t) {
+  const dom = createDomHarness();
+  const clock = createClock();
+  Object.assign(dom.win, clock.globals());
+  const versions = [];
+  const state = { fail: false, blank: false, notices: [] };
+  const markdownRenderer = {
+    async render(_app, _markdown, container) {
+      if (state.fail) throw new Error("render");
+      if (!state.blank) container.createDiv({ cls: "mermaid" }).createEl("svg");
+    },
+  };
+  const { DiagramsPlugin, FolderMap, restoreGlobals } = loadDiagrams(["DiagramsPlugin", "FolderMap"], {
+    dom, markdownRenderer, apiVersion: "1.14.0",
+    host: {
+      Notice: class { constructor(message) { state.notices.push(message); } },
+      Component: class {
+        load() { versions.push(this); this.stops = 0; }
+        unload() { this.stops++; }
+      },
+    },
+  });
+  const plugin = new DiagramsPlugin(createFakeApp({ treeSpec: { Docs: { One: { Two: {} } } } }));
+  await plugin.onload();
+  const host = dom.doc.body.createDiv();
+  const map = new FolderMap(plugin, host, "depth: 1", "Map.md");
+  t.after(() => { map.onunload(); plugin.onunload(); clock.dispose(); restoreGlobals(); });
+  return { map, host, versions, state, dom, clock };
+}
+
+test("a failed or empty folder-map replacement keeps the working drawing alive until a retry succeeds", async (t) => {
+  const { map, host, versions, state, clock } = await mapWithRenderer(t);
+  await map.draw();
+  const original = host.querySelector("svg");
+  assert.ok(original);
+  map.source = "depth: 2";
+  for (const mode of ["fail", "blank"]) {
+    state[mode] = true;
+    await clock.until(map.draw());
+    state[mode] = false;
+    assert.ok(host.querySelector("svg") === original);
+    assert.ok(map.drawn === versions[0]);
+    assert.equal(map.stale, true);
+    assert.equal(versions[0].stops, 0);
+    assert.equal(versions.at(-1).stops, 1);
+    assert.equal(host.children.length, 1);
+  }
+  await clock.until(map.draw());
+  assert.ok(host.querySelector("svg") && host.querySelector("svg") !== original);
+  assert.equal(versions[0].stops, 1);
+  assert.deepEqual(state.notices, ["文件夹地图绘制失败，笔记未改动。"]);
+  assert.equal(map.stale, false);
+});
+
+test("an initial folder-map failure explains the missing drawing and retries on the same source", async (t) => {
+  const { map, host, state, clock } = await mapWithRenderer(t);
+  state.fail = true;
+  await map.draw();
+  assert.ok(host.querySelector(".pele-error")?.textContent);
+  state.fail = false;
+  await clock.until(map.draw());
+  assert.ok(host.querySelector("svg"));
+  assert.ok(!host.querySelector(".pele-error"));
+});
+
+test("a folder map disconnected between swap frames keeps its current drawing and cancels pending work on unload", async (t) => {
+  const { map, host, versions, dom, clock } = await mapWithRenderer(t);
+  await map.draw();
+  map.source = "depth: 2";
+  const pending = map.draw();
+  await clock.settle();
+  await clock.frame();
+  host.remove();
+  await clock.frame();
+  await pending;
+  assert.ok(map.drawn === versions[0]);
+  assert.equal(map.stale, true);
+  dom.doc.body.appendChild(host);
+  const retry = map.draw();
+  await clock.settle();
+  await clock.frame();
+  assert.ok(clock.size > 0);
+  map.onunload();
+  assert.equal(clock.size, 0);
+  await retry;
+  assert.deepEqual(versions.map(c => c.stops), [1, 1, 1]);
+});
+
+test("a newer folder-map render supersedes a pending swap without discarding the displayed drawing", async (t) => {
+  const { map, host, versions, clock } = await mapWithRenderer(t);
+  await map.draw();
+  map.source = "depth: 2";
+  const earlier = map.draw();
+  await clock.settle();
+  await clock.frame();
+  map.source = "depth: 3";
+  const latest = map.draw();
+  await earlier;
+  assert.ok(map.drawn === versions[0]);
+  assert.equal(versions[1].stops, 1);
+  await clock.until(latest);
+  assert.ok(map.drawn === versions[2]);
+  assert.equal(host.children.length, 1);
+  assert.deepEqual(versions.map(c => c.stops), [1, 1, 0]);
 });
