@@ -5,6 +5,7 @@ const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const core = require("../core");
 const md = require("../markdown");
+const { openTaskStore } = require("../../orbit-core/collab/document-store");
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
 const host = { TFile, parseYaml, stringifyYaml: object => JSON.stringify(object, null, 2), FuzzySuggestModal: class {}, Modal: class {}, EditorSuggest: class {}, MarkdownView: class {}, Notice: class {} };
@@ -17,7 +18,8 @@ function fixture(entries = {}, actor = "alice") {
     read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing file"); return files.get(p); },
     write: async (p, value) => { writes.push(p); put(p, value); },
     rename: async (from, to) => { if (!files.has(from)) throw new Error("Missing file"); put(to, files.get(from)); files.delete(from); objects.delete(from); writes.push(to); },
-    list: async p => ({ files: [...files.keys()].filter(f => f.startsWith(`${p}/`) && !f.slice(p.length + 1).includes("/")), folders: [] }) };
+    append: async (p, text) => { writes.push(p); put(p, (files.get(p) || "") + text); },
+    list: async p => { const inside = [...files.keys()].filter(f => f.startsWith(`${p}/`)).map(f => f.slice(p.length + 1)); return { files: inside.filter(f => !f.includes("/")).map(f => `${p}/${f}`), folders: [...new Set(inside.filter(f => f.includes("/")).map(f => `${p}/${f.split("/")[0]}`))] }; } };
   const vault = { adapter, configDir: ".obsidian", getMarkdownFiles: () => [...objects.values()].filter(f => f.extension === "md"),
     getAbstractFileByPath: p => objects.get(p) || null, read: f => adapter.read(f.path),
     createFolder: async p => folders.add(p),
@@ -32,6 +34,7 @@ function fixture(entries = {}, actor = "alice") {
   const plugin = { app, getActor: () => actor, registerEvent() {}, register() {}, settings: { autoAttributeNewNotes: true }, extension: { ensureMemberFolders: memberFolders },
     validateNotePath: p => { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); return p; } };
   plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
+  openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin); plugin.workspaceService = service;
   service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
   return { service, plugin, app, files, reads, writes, put, objects, as: value => { actor = value; } };

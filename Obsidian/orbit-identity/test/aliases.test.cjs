@@ -287,6 +287,20 @@ test("renames stop for link configuration, unsaved editors, exclusions and prote
   assert.equal(f.renames.length, 0);
 });
 
+test("a folder rename stops for a linking note that is restricted in the shared records, and says so while those are loading", async t => {
+  const { registerShared } = require("../../orbit-core/runtime/shared"), f = fixture(), old = await f.helper.ensure("alice");
+  await addFolder(f, "Notes");
+  const file = await f.app.vault.create("Notes/Link.md", "---\nOwner: bob\n---\n");
+  f.app.metadataCache.resolvedLinks = { [file.path]: { [old.boardPath]: 1 } };
+  await f.helper.preflightAlias("alice", "New");
+  let state = "ready";
+  t.after(registerShared(f.app, "taskStore", { read: (path, facts) => ({ ...facts, state, permission: path === file.path ? "owner" : "team" }) }));
+  await assert.rejects(f.helper.preflightAlias("alice", "New"), /permission to edit/);
+  state = "loading";
+  await assert.rejects(f.helper.preflightAlias("alice", "New"), error => error.code === "NOT_READY");
+  assert.equal(f.renames.length, 0);
+});
+
 test("a collision in the second destination blocks both renames before changing data", async () => {
   const f = fixture(), old = await f.helper.ensure("alice");
   await addFolder(f, folderPaths("alice", "Next").weeklyFolder); f.state.members[0].label = "Next";
@@ -375,6 +389,23 @@ test("task comment create/edit/delete project only after successful journal writ
   await f.plugin.mutate("comment", "d", { deleted: true }); assert.equal(projected.length, 3);
   f.plugin.journal.mutate = async () => { throw new Error("Append failed"); };
   await assert.rejects(f.plugin.mutate("comment", "c", { text: "Unwritten" }), /Append failed/); assert.equal(projected.length, 3);
+});
+
+test("a direct decision comment write checks for a deleted page again after waiting to append", async () => {
+  const { app, plugin } = fixture();
+  const decision = { id: "vote", values: { title: "Vote" } };
+  let gone = true, writes = 0;
+  plugin.api.documentLifecycle = { version: 1, status: () => ({ state: "live" }) };
+  app.plugins.plugins["orbit-decisions"] = { api: { version: 1, documentBound: () => gone ? { path: "Deleted.md" } : null } };
+  plugin.refresh = async () => {};
+  plugin.withJournal = fn => fn();
+  plugin.journal.get = kind => kind === "decision" ? decision : null;
+  plugin.journal.mutate = async (_kind, _id, _patch, opts) => { await opts.beforeWrite?.(); writes++; };
+  const send = opts => plugin.mutate("comment", "new", { decisionId: decision.id, text: "Comment" }, opts);
+  await assert.rejects(send(), { code: "archived" });
+  gone = false;
+  await assert.rejects(send({ beforeWrite: async () => { gone = true; } }), { code: "archived" });
+  assert.equal(writes, 0);
 });
 
 test("document.update forwards the reviewed document hash and fails clearly on older workspace providers", async () => {

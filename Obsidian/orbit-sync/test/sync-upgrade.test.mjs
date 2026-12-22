@@ -590,7 +590,7 @@ test("V3-10: writeThroughEditor emits ChangeSpec[] for multi-hunk updates and at
       },
     };
     const host = {
-      app: { vault: { adapter: { read: async () => fs.readFileSync(path.join(root, file), "utf8") } } },
+      app: { vault: { process: async (note, change) => change(fs.readFileSync(path.join(root, file), "utf8")) } },
     };
     const result = await SyncPlugin.prototype.writeThroughEditor.call(host, pane, after, before, [pane]);
     assert.equal(result, true);
