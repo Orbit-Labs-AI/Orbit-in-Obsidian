@@ -185,7 +185,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 6. A file that was restored 3 times within 10 minutes, or that comes back with a text this device has restored before, stays uncommitted until the committed version changes. Otherwise a tool that keeps writing the file would fill the kept folder.
 7. With `topLevel`, a member's new file or folder at the top of the vault stays uncommitted, and a top-level folder that a member deleted or renamed comes back.
 8. When a member moves a file to a place where it may not go, the file comes back at its old place as well.
-9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
+9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes, and so does a commit under a maintainer's address. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
 
 ## The private folder
 

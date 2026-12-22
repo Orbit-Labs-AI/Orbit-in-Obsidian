@@ -176,3 +176,7 @@ Only a vault that began with a build of 0.0 needs this: its shared records still
 | **Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.** | Update Orbit on your other devices |
 | **The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.** | Do step 1 of [Sign your changes](#sign-your-changes) here, and add the key |
 | **This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.** | Find out who replaced the history or merged another vault into it |
+| **The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.** | Put the old history back on GitHub. If you cannot, everybody saves what is not pushed yet and clones the vault again |
+| **The upstream branch is missing, so your changes stay here until a maintainer checks the remote.** | Restore the branch on GitHub |
+| **Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.** | Delete one of the two files on github.com |
+| **a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed** | Add a line such as `*.png binary` to `.gitattributes` |
