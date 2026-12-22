@@ -357,7 +357,9 @@ class ReminderService {
     try { ignored = this.app.vault.getConfig?.("userIgnoreFilters") ?? null; } catch {}
     const d = new Date(now);
     const membersSig = (api.getMembers() || []).map(m => `${m?.id || ""}:${m?.agent ? 1 : 0}`).join(",");
-    const pagesSig = pages.map(p => `${p.path}:${p.info ? `${p.info.state}:${p.info.round}:${p.info.decisionId || ""}` : JSON.stringify(p.frontmatter)}`).join("|");
+    const pagesSig = pages.map(({ path, info, frontmatter }) => info
+      ? [path, info.state, info.round, info.decisionId, info.reviewers, info.authors, info.since]
+      : [path, frontmatter]);
     return JSON.stringify([
       this.inputsEpoch, journal, ws.recordsRevision, dateKey(d), d.getTimezoneOffset(), api.getActor(),
       api.team?.() || {}, membersSig, ws.scope ?? null, this.plugin.settings?.excludedFolders ?? null,

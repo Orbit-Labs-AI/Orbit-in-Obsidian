@@ -118,7 +118,7 @@ export function createTeam(t, { files, now } = {}) {
   return printsAs(team, () => `team with ${devices.length} devices`);
 }
 
-function createObsidian({ clock, disk, dom, local, saved }) {
+function createObsidian({ clock, disk, dom, local }) {
   const classes = createVaultClasses(clock);
   const commands = new Map();
   class Plugin extends classes.Component {
@@ -132,8 +132,8 @@ function createObsidian({ clock, disk, dom, local, saved }) {
     addSettingTab() {}
     registerHoverLinkSource() {}
     registerView() {}
-    async loadData() { return structuredClone(saved.data); }
-    async saveData(value) { saved.data = structuredClone(value); }
+    loadData() { return vault.readPluginData(this.manifest.dir); }
+    saveData(value) { return vault.writePluginData(this.manifest.dir, value); }
   }
   const exports = {
     ...classes, Plugin, parseYaml,
@@ -171,7 +171,6 @@ function createDevice({ team, login, name, members = TEAM, api: more = {}, plugi
   const disk = openFolderDisk(folder, { home: lab.root, clock, owner: name });
   const commands = createCommands(clock, lab.env);
   const local = new Map([["orbit-identity-device", deviceId], ["orbit-notify-device", { bulletinOnStart: false }]]);
-  const saved = { data: null };
   const banners = [];
   let dom = null;
   let plugin = null;
@@ -195,7 +194,7 @@ function createDevice({ team, login, name, members = TEAM, api: more = {}, plugi
     async start({ identity = IDENTITY_STEPS } = {}) {
       dom = createDom({ clock });
       dom.window.Notification = Notification;
-      const { app: opened, exports } = createObsidian({ clock, disk, dom, local, saved });
+      const { app: opened, exports } = createObsidian({ clock, disk, dom, local });
       app = opened;
       const files = Object.create(disk.fs, { watch: { value: undefined } });
       sandbox = loader.createSandbox(exports, { builtins: { fs: files, child_process: commands.childProcess }, globals: Object.assign(dom.globals(), { Notification }) });

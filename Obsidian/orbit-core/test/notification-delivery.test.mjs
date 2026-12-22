@@ -71,6 +71,22 @@ describe("notification delivery state", () => {
     assert.equal(h.saves.length, saved);
   });
 
+  it("delivery reports the next page grace deadline on quiet cycles and on cycles that submit other banners", async () => {
+    const h = harness(), page = key => reminder(key, { kind: "page", category: "page-review", reason: "Agent page waits for your review" });
+    const a = page("one"), b = page("two");
+    await h.delivery.refresh("alice", []);
+    const both = [a, b];
+    const first = await h.delivery.refresh("alice", [a, reminder("task")]);
+    assert.equal(first.wakeAt, START_MS + 120000);
+    h.setNow(START_MS + 60000);
+    assert.equal((await h.delivery.refresh("alice", both)).wakeAt, first.wakeAt);
+    h.setNow(first.wakeAt);
+    const next = await h.delivery.refresh("alice", both);
+    assert.deepEqual(next.ids, [a.id]);
+    assert.equal(next.wakeAt, START_MS + 180000);
+    assert.equal((await h.delivery.refresh("alice", [a])).wakeAt, undefined);
+  });
+
   it("a read or disabled row cannot silence an eligible mention in the same arrival group", async () => {
     for (const reason of ["read", "disabled"]) {
       const first = activityRow("one"), next = activityRow("two", { group: first.group, kind: "mention", reason: "mention", at: START_MS + 1 });

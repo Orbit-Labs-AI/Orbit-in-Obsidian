@@ -24,7 +24,8 @@ const {
   errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
-const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
+const { DeliveryStore, deliveryFolder, UNREADABLE_STATE, STATE_UNREADABLE } = require("./delivery-store");
+const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 
 const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
@@ -141,7 +142,6 @@ const COMMANDS = [
   ["retry-banners", "Retry failed banners", p => p.retry()],
   ["mark-all-read", "Mark all activity read", p => p.markAllRead()],
 ];
-const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
 const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
 const isInt = Number.isSafeInteger, isArr = Array.isArray, fromEnt = Object.fromEntries, hasOwn = Object.hasOwn;
 const notReady = (msg, extra = {}) => Object.assign(new Error(msg), { notReady: true, ...extra });
@@ -337,7 +337,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         pluginDir: this.manifest?.dir || `${this.app.vault?.configDir || ".obsidian"}/plugins/orbit-notify`,
         device: deviceIdOf(this.app),
       }),
-      readData: () => this.loadData(), writeData: d => this.saveData(d), initial: initialState,
+      initial: initialState,
+      readData: async () => {
+        const { state, data } = await readPluginData(this);
+        return state === "unreadable" ? undefined : data;
+      },
+      writeData: async data => {
+        if (await savePluginData(this, data) === "changed") void this.run(() => this.onExternalSettingsChange(), false);
+      },
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
       onEmptyState: file => this.logger?.warn("notify.state-empty", { file }),
     });
@@ -474,9 +481,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async onExternalSettingsChange() {
     if (!this.active || !this.delivery) return;
-    const saved = await this.loadData().catch(() => null);
+    const saved = await this.delivery.serial(() => this.deliveryStore.readData());
+    if (!this.active) return;
+    this.deliveryStore.noteData(saved);
     if (!isObj(saved)) return;
-    this.deliveryStore?.noteData(saved);
     const st = this.delivery.state, patch = {};
     for (const k of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (hasOwn(saved, k) && saved[k] !== st[k]) patch[k] = saved[k];
     if (isObj(saved.kinds) && JSON.stringify({ ...st.kinds, ...saved.kinds }) !== JSON.stringify(st.kinds)) patch.kinds = saved.kinds;
@@ -575,12 +583,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.setTimer("pollTimer", () => { void this.pollTick(); }, delay);
   }
   snoozeEnds() { const s = this.store?.(); return s ? [...s.entries("z:").values()].map(e => e?.value).filter(isInt) : []; }
-  hasSnoozeDue(now = Date.now()) { const since = this.lastCycleAt || 0; return this.snoozeEnds().some(u => u <= now && u > since); }
+  hasSnoozeDue(now = Date.now()) { const since = this.lastCycleAt || 0; return this.pageWakeAt <= now || this.snoozeEnds().some(u => u <= now && u > since); }
   armSnooze(now = Date.now()) {
     clearTimeout(this.snoozeTimer);
     this.snoozeTimer = null;
-    const next = Math.min(...this.snoozeEnds().filter(u => u > now));
-    if (this.active && Number.isFinite(next)) this.setTimer("snoozeTimer", () => this.schedule(), Math.min(next - now + SNOOZE_SLACK_MS, SNOOZE_TIMER_MAX_MS));
+    const next = Math.min(this.pageWakeAt ?? Infinity, ...this.snoozeEnds().filter(u => u > now));
+    if (this.active && Number.isFinite(next)) this.setTimer("snoozeTimer", () => this.schedule(), Math.min(Math.max(0, next - now + SNOOZE_SLACK_MS), SNOOZE_TIMER_MAX_MS));
   }
   feedPath(p) { return typeof p === "string" && (!inStore(p) || !QUIET_PLACES.has(placeOf(p)?.key || "")); }
   async noteHeadMove({ paths = null, pulled = false, own = false } = {}) {
@@ -939,11 +947,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (this.snapshotMemo?.deps[0] === api) this.snapshotMemo.deps[2] = this.epoch;
       }
       this.lastError = "";
-      await this.delivery.refresh(actor, {
+      const delivery = await this.delivery.refresh(actor, {
         reminders: this.reminderRows(snap.rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, snap.rows, r),
       }, api);
       this.cycled = true;
       this.lastCycleAt = startedAt;
+      this.pageWakeAt = delivery?.wakeAt;
       this.armSnooze();
       if (this.feed.hasHeld(actor) && this.polling && (this.pollDelay || POLL_INTERVAL_MS) > HELD_RECHECK_MS) {
         this.pollDelay = HELD_RECHECK_MS;
