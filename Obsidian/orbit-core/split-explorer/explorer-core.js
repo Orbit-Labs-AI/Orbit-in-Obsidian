@@ -2301,16 +2301,16 @@ class SplitExplorerCorePlugin extends Plugin {
       }
       return ref ? { refuse: this.refusalText(ref), reason: ref } : null;
     }
+    const folder = place.folder;
+    const target = !folder || isRoot(folder) ? '' : folder.path;
+    const archive = this._isArchiveDrop(items, target);
     const s = this.viewSection(v);
-    const cross = Boolean(s) && this._isCross(items, s);
-    if (cross && this._ruleDropRefusal(items, s, place.folder)) {
+    const cross = !archive && Boolean(s) && this._isCross(items, s);
+    if (cross && this._ruleDropRefusal(items, s, folder)) {
       return { refuse: this.protectedText(), reason: 'protected' };
     }
-    if (!place.folder) return cross ? { items, section: s, sectionOnly: true, action: t.moveTo[s], hoverEl: place.el } : { refuse: t.dropOnFolder };
-    const folder = place.folder;
-    const target = isRoot(folder) ? '' : folder.path;
+    if (!folder) return cross ? { items, section: s, sectionOnly: true, action: t.moveTo[s], hoverEl: place.el } : { refuse: t.dropOnFolder };
     if (items.some((i) => i instanceof TFolder && inside(target, i.path) && !(cross && target.toLowerCase() === i.path.toLowerCase()))) return { refuse: t.dropSelf };
-    const archive = this._isArchiveDrop(items, target);
     const moves = items.filter((i) => archive || parentOf(i.path).toLowerCase() !== target.toLowerCase());
     if (!cross && !moves.length) return { refuse: t.dropHere, same: true };
     const ref = this._dropRefusal(moves, target, archive, ev?.type !== 'drop');

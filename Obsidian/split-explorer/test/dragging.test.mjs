@@ -52,6 +52,20 @@ test("a drag asks for the rights once for each folder it passes, however long it
   assert.match(await drag.over("Other"), /ann/, "the next drag asks anew");
 });
 
+test("dragging a legacy note onto the archive needs no section rule, but other cross-section drops still do", async t => {
+  const note = "---\nworkspace: human\n---\nKeep";
+  const rules = "/Archive\n/Other\n";
+  const drag = await dragging(t, { files: { ".split-explorer": rules, "Work/a.md": note, "Archive/log/x.md": "x" } });
+  const { d } = drag;
+  d.plugin.viewSection = () => "agent";
+  drag.start("Work/a.md");
+  assert.match(await drag.over("Other"), /maint/);
+  await drag.over("Archive");
+  await drag.send("drop");
+  assert.equal(d.text("Archive/Work/a.md"), note);
+  assert.equal(d.text(".split-explorer"), rules);
+});
+
 test("a drop where the item already is says so at the pointer only, and other refused drops say why", async t => {
   const { d, ...drag } = await dragging(t, { identity: identityWith({ actor: "maint" }), files: { "Work/Plan/p.md": "p" } });
   drag.start("Work/a.md");
