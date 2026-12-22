@@ -19,12 +19,13 @@ const ERRORS = {
   permissions: () => t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions."),
   access: () => t("The repository is private or does not exist for this account."),
   invalid: () => t("GitHub refused the request."),
+  "review-unavailable": () => t("Only an open pull request by someone else can be reviewed here."),
   offline: () => t("GitHub could not be reached."),
 };
 
 class GitHubError extends Error {
   constructor(code, status = 0, reset = 0, detail = "") {
-    super(detail || (ERRORS[code] || (() => t("GitHub answered with an error.")))());
+    super(detail || (Object.hasOwn(ERRORS, code) ? ERRORS[code]() : t("GitHub answered with an error.")));
     this.name = "GitHubError";
     this.code = code;
     this.status = status;

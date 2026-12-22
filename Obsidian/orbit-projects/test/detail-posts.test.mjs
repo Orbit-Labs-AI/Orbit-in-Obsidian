@@ -4,7 +4,7 @@ import { createGate } from "../../orbit-testkit/gate.mjs";
 import { answer, item, projectSession, repo } from "./helpers/project-session.mjs";
 import { createViewEnv } from "./helpers/view-env.mjs";
 import { obsidianState } from "./helpers/mock-env.mjs";
-import { issue } from "./helpers/fake-github.mjs";
+import { issue, pullRequest } from "./helpers/fake-github.mjs";
 
 function panel(h) {
   const { ItemPanel } = h.load("detail-view");
@@ -30,6 +30,30 @@ async function session(t) {
   h.posts = () => h.calls.filter(q => q.method === "POST").length;
   return h;
 }
+
+test("a saved refusal names the missing token permissions even after reconnecting", async t => {
+  const h = await session(t);
+  h.request = () => answer({}, 403, { "x-accepted-github-permissions": "issues=write" });
+  const reason = new (h.load("github").GitHubError)("permissions").message;
+  await assert.rejects(h.data.comment({ ...item, body: "Keep this" }), { message: reason });
+  await h.switchTo("bob");
+  await h.switchTo("alice");
+  const [entry] = h.failed();
+  assert.equal(entry.body, "Keep this");
+  assert.ok(entry.message.includes(reason), entry.message);
+  assert.ok(entry.message.includes(h.load("orbit-core/runtime/i18n").t("The post was not sent; your text is saved on this device.")));
+});
+
+test("the failed review explains that the pull closed before confirmation", async t => {
+  const h = await session(t);
+  const pull = pullRequest(repo, 1);
+  h.request = q => answer(q.path.endsWith("/pulls") ? [pull] : { ...pull, state: "closed" });
+  await h.data.loadList({ repo });
+  const reason = h.load("orbit-core/runtime/i18n").t("Only an open pull request by someone else can be reviewed here.");
+  await assert.rejects(h.data.review({ ...item, revision: h.data.item(item), event: "APPROVE" }), { message: reason });
+  assert.ok(h.failed()[0].message.includes(reason), h.failed()[0].message);
+  assert.equal(h.posts(), 0);
+});
 
 test("posting or retrying after an account switch explains the refusal and keeps the original reply", async t => {
   const h = await session(t), p = panel(h);

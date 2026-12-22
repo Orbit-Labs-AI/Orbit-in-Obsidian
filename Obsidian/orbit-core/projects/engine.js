@@ -945,7 +945,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (e.code === "pull-changed") return pullChanged().message;
     if (e.code === "post-matched") return t("A matching post is on GitHub; your copy was kept and not sent again.");
     if (e.unknown) return t("GitHub may have received this post; Retry checks without sending it again.");
-    return t("The post was not sent; your text is saved on this device.");
+    const reason = e.code ? new GitHubError(e.code).message : "";
+    return [reason, t("The post was not sent; your text is saved on this device.")].filter(Boolean).join(" ");
   }
 
   function failedFor(key) {
@@ -1377,7 +1378,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const login = viewer.toLowerCase();
       const known = entityOf(repo, number);
       if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) {
-        throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+        throw new GitHubError("review-unavailable");
       }
       const pending = { kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
       const opinion = state !== "COMMENTED";
@@ -1405,7 +1406,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         writeFn: async (gh, send) => {
           const p = await verifyPull(gh, repo, number, revision);
           if (event !== "COMMENT" && (p.state !== "open" || String(p.user?.login || "").toLowerCase() === login)) {
-            throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+            throw new GitHubError("review-unavailable");
           }
           const ans = await send(() => gh.review(repo, number, { event, body: text, sha: p.head.sha }));
           db.dropValidators(repo, u => u.includes(`/pulls/${number}/reviews`));
