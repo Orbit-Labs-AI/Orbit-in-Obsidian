@@ -52,7 +52,7 @@ async function open(random) {
       return written;
     };
   }
-  d.app.vault.on("rename", (item, from) => { if ([...d.plugin.ownMoves].some(move => move.from === from && move.to === item.path)) world.moved.push(from + " > " + item.path); });
+  d.app.vault.on("rename", (item, from) => { if ([...d.plugin.moves.ownMoves].some(move => move.from === from && move.to === item.path)) world.moved.push(from + " > " + item.path); });
   world.confirmed = watchConfirm(d);
   world.items = () => d.app.vault.getAllLoadedFiles().filter(item => /^(?:Work|Other|Archive|Guides|Top)(?:\/|$)/.test(item.path)).sort((left, right) => (left.path < right.path ? -1 : 1));
   world.some = () => [...new Set(Array.from({ length: random.int(1, 3) }, () => random.pick(world.items())))];

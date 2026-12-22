@@ -59,9 +59,9 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 **Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. For example, if you changed only the priority, the new list of editors stays in place.
 
-When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
-
 If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
+
+When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
 
 ### Commit-Time Access Holds Instead of Data Loss
 
