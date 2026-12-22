@@ -20,6 +20,7 @@ describe("a device that ends in the middle of a sync", () => {
     start,
     run: ({ bob }) => bob.engine.cycle("manual"),
     check: async ({ team, bob }) => {
+      assert.equal(bob.disk.exists(".git/orbit-sync.lock"), true, "the interrupted writer had the vault");
       if (!await bob.clearStaleLock()) assert.equal((await bob.sync()).state, "synced", "the sync waits for the program that has ended");
       await team.converged();
       team.nothingLost();

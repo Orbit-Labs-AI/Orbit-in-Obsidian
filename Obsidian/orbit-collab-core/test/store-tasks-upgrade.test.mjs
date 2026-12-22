@@ -543,6 +543,7 @@ test("a finished task that was opened again moves back only while a settled Orbi
   const page = body => frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, body), pages = { [memberPath("alice")]: page(task("Stays")), [rolledPath("alice")]: page(task("Opened again")) };
   for (const { status = {}, refuses = false, skipped = "", log = [] } of [
     { log: ["sync", "hold moving finished tasks", "write", "write", "release"] },
+    { status: { state: "off" }, log: ["hold moving finished tasks", "write", "write", "release"] },
     { status: { paused: { until: 0 } }, skipped: "sync-paused" }, { status: { behind: 1 }, skipped: "sync-not-settled", log: ["sync"] }, { refuses: true, skipped: "sync-busy", log: ["sync"] },
   ]) {
     const f = createServiceFixture(pages), calls = [], { process } = f.app.vault, warned = [];

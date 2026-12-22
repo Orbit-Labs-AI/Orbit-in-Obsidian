@@ -71,17 +71,28 @@ test("a page is deleted only after sync has stopped; when it cannot stop in time
   nothingHalfDone(lab);
 });
 
-test("a deletion during a pause of the member is done, and the pause stays", async t => {
-  const { lab, clock, bob, remove } = await vault(t);
-  await clock.until(bob.engine.pause(0, "bob"));
-  await clock.until(remove());
-  assert.equal(bob.text(NOTE), null);
-  assert.equal((await bob.sync()).state, "paused");
-  assert.equal(lab.remoteText(NOTE), "one\n");
-  await clock.until(bob.engine.resume({ sync: false }));
-  await bob.sync();
-  assert.equal(lab.remoteText(NOTE), null);
-  nothingHalfDone(lab);
+test("the member's pause outlasts a deletion, and resuming during the deletion never shares its unfinished record", async t => {
+  for (const resumeDuring of [false, true]) {
+    const { lab, clock, bob, remove } = await vault(t, { deletes: async path => {
+      bob.disk.outside.remove(path);
+      if (resumeDuring) {
+        await bob.engine.resume({ sync: false });
+        await bob.engine.cycle("manual");
+      }
+    } });
+    await clock.until(bob.engine.pause(0, "bob"));
+    await clock.until(remove());
+    assert.equal(bob.text(NOTE), null);
+    assert.equal(lab.remoteText(NOTE), "one\n");
+    if (!resumeDuring) {
+      assert.equal((await bob.sync()).state, "paused");
+      assert.equal(lab.remoteText(NOTE), "one\n");
+      await clock.until(bob.engine.resume({ sync: false }));
+    }
+    assert.equal((await bob.sync()).state, "synced");
+    assert.equal(lab.remoteText(NOTE), null);
+    nothingHalfDone(lab);
+  }
 });
 
 function pauseFileOf(program) {
