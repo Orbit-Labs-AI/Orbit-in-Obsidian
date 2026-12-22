@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const { FUTURE, utf8Bytes, validateStateFile } = require("../../orbit-core/storage/account-state.js");
@@ -27,6 +28,23 @@ function makeMemoryApp() {
       offref: () => {},
     },
   };
+}
+
+function clockAccount(t) {
+  const app = makeMemoryApp(), now = 1_800_000_000_000, clock = createClock({ now });
+  const local = "11111111-1111-4111-8111-111111111111", peer = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const open = async (device = local, time = clock.now) => {
+    const state = new AccountState(app, { login: "al", namespace: "notify", device, clock: time });
+    t.after(() => state.dispose());
+    await state.load();
+    return state;
+  };
+  const pull = async (state, entries) => {
+    const path = accountPath("al", "notify", peer);
+    app.files.set(path, JSON.stringify({ schema: 1, login: "al", namespace: "notify", device: peer, entries }));
+    await state.read(path);
+  };
+  return { app, now, clock, peer, open, pull };
 }
 
 describe("orbit-collab-core AccountState", () => {
@@ -96,6 +114,86 @@ describe("orbit-collab-core AccountState", () => {
     await third.read(path);
     assert.equal(third.get("ui:tab"), "activity");
     assert.equal(third.has("z:task"), true);
+  });
+
+  it("starting two days behind never erases read marks when saving an unrelated choice", async t => {
+    const { app, now, clock, open } = clockAccount(t), before = await open();
+    for (let i = 0; i < 20; i++) before.set(`r:${i}`, 1);
+    await before.dispose();
+    clock.setWallClock(now - 2 * FUTURE);
+    const state = await open();
+    assert.equal(state.entries("r:").size, 0);
+    state.set("ui:tab", "todo");
+    await state.flush();
+    const saved = JSON.parse(app.files.get(state.path)).entries;
+    assert.equal(Object.keys(saved).filter(k => k.startsWith("r:")).length, 20);
+    assert.equal(state.set("r:0", 0, clock.now() - 1), false);
+    clock.setWallClock(now + 60000);
+    assert.equal(state.entries("r:").size, 20);
+    assert.equal(state.stamp("r:0"), now);
+  });
+
+  it("a peer's marks return at the future cutoff and a corrected clock counts them before a write", async t => {
+    const { now, clock, peer, open } = clockAccount(t), before = await open(peer);
+    for (let i = 0; i < 20; i++) before.set(`r:${i}`, 1);
+    await before.dispose();
+    clock.setWallClock(now - 2 * FUTURE);
+    const state = await open();
+    assert.equal(state.entries("r:").size, 0);
+    clock.setWallClock(now - FUTURE);
+    assert.equal(state.entries("r:").size, 20);
+    clock.setWallClock(now - FUTURE - 1);
+    assert.equal(state.has("r:0"), false);
+    clock.setWallClock(now + 60000);
+    assert.equal(state.set("r:0", 0, now - 1), false);
+    assert.equal(state.entries("r:").size, 20);
+  });
+
+  it("a correction of less than a day can make a waiting entry current", async t => {
+    const { now, clock, open, pull } = clockAccount(t), state = await open();
+    await pull(state, { "r:0": [1, now + FUTURE + 1] });
+    assert.equal(state.has("r:0"), false);
+    clock.setWallClock(now + 1);
+    assert.equal(state.get("r:0"), 1);
+  });
+
+  it("choosing the same tab again after correcting a fast clock overrides the peer's choice, even across a reread", async t => {
+    const { app, now, clock, peer, open } = clockAccount(t);
+    clock.setWallClock(now + 3 * FUTURE);
+    const state = await open();
+    state.set("ui:tab", "todo");
+    await state.flush();
+    const watcher = await open(), other = await open(peer, () => now);
+    other.set("ui:tab", "activity");
+    await other.dispose();
+    clock.setWallClock(now + 60000);
+    await state.read(other.path);
+    assert.equal(state.get("ui:tab"), "activity");
+    assert.equal(state.set("ui:tab", "todo"), true);
+    assert.equal(state.stamp("ui:tab"), clock.now());
+    const previous = JSON.parse(app.files.get(state.path));
+    previous.entries["r:0"] = [1, now];
+    app.files.set(state.path, JSON.stringify(previous));
+    await state.read(state.path);
+    assert.equal(state.get("r:0"), 1);
+    assert.equal(state.get("ui:tab"), "todo");
+    await state.dispose();
+    clock.setWallClock(now + 4 * FUTURE);
+    await watcher.read(watcher.path);
+    assert.equal(watcher.stamp("ui:tab"), now + 60000);
+    assert.equal((await open()).get("ui:tab"), "todo");
+  });
+
+  it("clearing a snooze again after a pull also clears the version on a fast clock", async t => {
+    const { now, clock, open, pull } = clockAccount(t), state = await open();
+    state.delete("z:task");
+    await pull(state, { "z:task": [now + 7 * FUTURE, now + 3 * FUTURE] });
+    clock.setWallClock(now + 60000);
+    assert.equal(state.delete("z:task"), true);
+    assert.equal(state.delete("z:task"), false);
+    await state.dispose();
+    clock.setWallClock(now + 4 * FUTURE);
+    assert.equal((await open()).has("z:task"), false);
   });
 
   it("a migration with an older explicit time cannot overwrite a newer local choice or deletion", async t => {

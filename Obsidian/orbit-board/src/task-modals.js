@@ -346,7 +346,11 @@ function extraDocRows(app, api, record, since = "") {
 
 async function activityEntries(plugin, app, id) {
   const api = plugin.provider(), rec = api?.get?.("task", id);
-  const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
+  let audit = [];
+  if (typeof api?.workspace?.history === "function") {
+    try { audit = await api.workspace.history(id, 200); }
+    catch (cause) { throw require("../../orbit-core/runtime/error-text").memberError(t("History could not be read."), cause); }
+  }
   const intents = new Map(audit.map(e => [e.id, e])), obs = [];
   for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
     const ch = observedChange(e, id);
@@ -657,7 +661,10 @@ class TaskEditorModal extends BoardModal {
     this.save.type = "submit";
     form.addEventListener("submit", e => {
       e.preventDefault();
-      if (!this.saving) void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
+      if (this.saving) return;
+      const project = this.fields.project?.el;
+      if (project && !project.acceptKnown()) { more.open = true; project.focus(); return; }
+      void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
     });
     this.updateLive();
     title.focus();
@@ -1018,6 +1025,11 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
+      const kept = [];
+      for (const id of this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o))) {
+        await removeRelation(this.plugin, "related", this.id, id).catch(err => { kept.push(errorText(err)); });
+      }
+      if (kept.length) announce(this.plugin, kept.join(" "), "error");
       this.close();
     } finally { this.saving = false; if (!this.disposed) this.updateLive(); }
   }
@@ -1028,7 +1040,7 @@ class TaskDetailPane {
     Object.assign(this, {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
-      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
+      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null, projectDraft: opts.projectDraft,
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -1496,6 +1508,11 @@ class TaskDetailPane {
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec));
+        if (f === "project") {
+          el.draft = this.projectField?.draft ?? this.projectDraft;
+          this.projectDraft = null;
+          this.projectField = el;
+        }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
         if (target) target.dataset.focusKey = `prop-${f}`;

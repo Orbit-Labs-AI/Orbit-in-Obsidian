@@ -20,6 +20,10 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `disk.mjs` | 内存或临时文件夹上的同一套 `fs`，可以注入故障，也可以从外部改文件 |
 | `adapter.mjs` | 任意磁盘上的 `app.vault.adapter` |
 | `vault.mjs` | 任意磁盘上的 Obsidian 仓库：文件、文件夹、事件、缓存和设置 |
+| `obsidian.mjs`、`obsidian/` | 应用、插件、元数据、链接、Markdown 编辑器、视图、窗格与控件 |
+| `network.mjs`、`github.mjs` | 离线 HTTP 路由和 GitHub 分支状态 |
+| `contracts/`、`fakes/` | 针对真实实现和调用方替身的共同用例 |
+| `index.mjs`、`compose.mjs` | 统一入口，以及会检查清理结果的宿主 |
 | `program.mjs` | 把时钟、磁盘和加载器合成一个可以结束、再启动的程序 |
 | `schedule.mjs` | `explore()`：未完成的操作可能以哪些顺序结束 |
 | `crash.mjs` | `everyCrash()`：让程序在每一次写入处结束 |
@@ -47,7 +51,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
 
 ## 磁盘与故障
 
@@ -74,7 +78,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` 有 `fail`、`tear`、`delay`、`hold`、`before` 和 `after`。筛选条件可以写 `path`（文字或正则）、`nth` 和 `times`；操作可以写名字，例如 `"rename"`，也可以写 `"writes"`。`disk.outside` 像另一个程序那样改文件，也可以带 `{ eol: "\r\n", bom: true }`。
 
-`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。
+`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。`adapter.read()` 异步读取失败时不会触发 `raw` 事件，插件需要自行安排重试。`adapter.readBinary()` 异步读取失败时会排队重新检查文件，届时触发 `raw`。
 
 ## 操作的先后顺序
 
@@ -106,6 +110,8 @@ test("a write and a refresh at the same time show both what was written and what
   }, { runs: 60 });
 });
 ```
+
+运行较慢的场景可以用 `for (const [name, run] of oneSwapCases(scenario, { runs: 8, seed: 17 })) test(name, run);` 分开注册，每个用例单独计时。同一种子下，顺序与 `explore` 设置 `swaps: 1` 时相同：先跑两种基本顺序，再跑六种单次插队的顺序。单独跑某次插队时，会先记录基准顺序。各用例只共用调度计划，请在场景内部创建设备。可选的插队次数不足时，缺少的用例会报错。
 
 失败时会打印操作顺序和一个 `replay: [...]` 选项。把它粘到 `explore()` 的选项里，测试就只跑这一种顺序，成为回归测试。如果修好的代码再也走不到这个顺序，重放会通过，返回值里 `followed` 为 `false`，所以请把探索本身也留着。
 
@@ -203,6 +209,67 @@ test("the Enter that ends a composition does not send the reply", () => {
 - **残留：** 先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
 
 这个 DOM 没有的东西会直接报错：shadow 树、伪元素、`execCommand`、不认识的媒体特性和样式名。
+
+## 元数据
+
+`await vault.load()` 后，用 `obsidian/metadata.mjs` 的 `const cache = createMetadataCache(vault, { delay: 20 })` 创建缓存。`await cache.initialize()` 注册监听并发出 `finished`，此时还没有 `changed`。在 `await vault.clock.advance(20)` 或 `await cache.flush()` 之前，读到的仍是上次解析的结果；解析完才更新链接。大小和修改时间都没变时，索引可能漏掉编辑。改名会移动缓存条目，不发 `changed`。用完调用 `await cache.dispose()`。
+
+## 文件管理器
+
+`obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。
+
+## 编辑器
+
+`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。这里模拟文本和选区，不运行 CodeMirror 扩展，也不保留撤销历史。
+
+## Markdown 视图
+
+`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认只合并双方各一段且互不重叠的改动；如有重叠，请传入 `merge(base, draft, outside)`。用完调用 `view.unload()`。
+
+## 工作区与窗格
+
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
+
+## Obsidian 宿主
+
+`obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
+
+## 离线 HTTP
+
+`network.mjs` 的 `createNetwork({ clock, latency, addresses })` 为 `fetch`、Obsidian 的 `requestUrl` 和 Node 的 `http`、`https`（`network.builtins`）提供离线响应。用 `network.route("GET", url, { json: { ok: true } })` 指定响应，也可传入处理请求的函数，或用 `failNext`、`redirect`、`limit(method, url, ms)`。后加的匹配规则优先。没有匹配的地址或域名也不会联网。延迟和超时只看测试时钟。
+
+## GitHub
+
+`github.mjs` 的 `createGitHub({ network, repo: "org/notes", files })` 添加当前用户、仓库、分支引用、提交、文本文件和待合并拉取请求的离线路由。PUT 成功只推进指定分支，按旧提交读取仍可得到旧文本；拿旧版本覆盖已更新的文件会返回 409。标识符按固定顺序生成，不是 Git 对象哈希。用 `github.dispose()` 移除路由。
+
+## 接口契约
+
+`contracts/index.mjs` 的 `contract(name, cases, { provider: startReal, fake: startFake })` 为每个用例分别创建真实实现和替身，把测试上下文传给工厂。现有用例覆盖身份插件启动和批注注册、同步引擎未启动时的响应、通知订阅、能力归属和日志里的成员修改。`fakes/index.mjs` 的工厂仅模拟这些场景。测其他行为请用真实插件，或先写两边都运行的契约再扩充替身。
+
+## 插件和存储的生命周期
+
+十个团队版插件共用 `pluginCases` 检查注册与卸载。`storeCases` 写入一个值，关闭写入方，换一份模块缓存从同一磁盘重开，再读取两次。`test/store-contracts.test.mjs` 中的适配覆盖日志、页面权限、旧版页面元数据、历史、项目快照、通知投递、同步冲突和卡片高度。新适配需提供 `read`、`write`，如有关闭操作再提供 `close`。
+
+## 组合使用
+
+可以分别导入部件，也可在 ESM 或 CommonJS 中直接使用 `index.mjs`。`await compose({ files, plugins, clock, disk, vault, dom, network, git })` 补齐缺少的测试部件，按指定顺序启动插件，再恢复布局。Git 默认关闭；要在新克隆里测试，用 Git 实验环境代替磁盘。传入的部件应共用一个时钟。每个应用的窗口和模块注册表彼此独立。`dispose()` 关闭宿主，报告遗留的定时器、监听器、观察器、窗口、待处理请求、Git 进程和锁、文件句柄和磁盘监听。调用方仍负责清理自己提供的部件。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compose } from "../../orbit-testkit/index.mjs";
+
+test("typing in Live Preview changes the note on disk", async t => {
+  const host = await compose({ files: { "note.md": "before" } });
+  t.after(() => host.dispose());
+  const leaf = host.workspace.getLeaf(false);
+  const file = host.vault.getFileByPath("note.md");
+  await leaf.openFile(file);
+  leaf.view.editor.setValue("after");
+  await host.clock.advance(2000);
+  assert.equal(host.disk.text(file.path), "after");
+});
+```
 
 ## 简短的失败信息与内存
 

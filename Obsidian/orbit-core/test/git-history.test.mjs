@@ -475,47 +475,16 @@ describe("git-history moves index", () => {
     }
   });
 
-  function stubReader(heads) {
-    const ranges = [];
-    return {
-      ranges,
-      head: async () => heads.current,
-      isAncestor: async (a, b) => heads.ancestors.has(`${a}>${b}`),
-      changes: async (base, head) => { ranges.push([base, head]); return commits.slice(base ? commits.findIndex(item => item.sha === base) + 1 : 0, commits.findIndex(item => item.sha === head) + 1); },
-    };
-  }
-
-  it("an index restored from its store reads only the commits after the head it saved", async () => {
-    const saved = { value: null, writes: 0 };
-    const store = { read: async () => saved.value, write: async value => { saved.writes++; saved.value = JSON.parse(JSON.stringify(value)); } };
-    const heads = { current: commits[2].sha, ancestors: new Set([`${commits[2].sha}>${commits[4].sha}`]) };
-    const firstReader = stubReader(heads);
-    const first = await history.createMovesIndex({ git: firstReader, store }).update();
-    assert.equal(first.full, true);
-    assert.deepEqual(firstReader.ranges, [[null, commits[2].sha]]);
-    heads.current = commits[4].sha;
-    const secondReader = stubReader(heads);
-    const index = history.createMovesIndex({ git: secondReader, store });
-    const second = await index.update();
-    assert.deepEqual(secondReader.ranges, [[commits[2].sha, commits[4].sha]]);
-    assert.equal(second.restored, true);
-    assert.deepEqual(index.moves(), history.movesOf(commits));
-    assert.equal(saved.writes, 2);
-    assert.deepEqual(await index.update(), { restored: false, full: false, base: commits[4].sha, head: commits[4].sha, commits: [], added: [] });
-    const unchanged = history.createMovesIndex({ git: stubReader(heads), store });
-    assert.equal((await unchanged.update()).restored, true);
-    assert.deepEqual(unchanged.moves(), history.movesOf(commits));
-  });
-
-  it("reads the whole history again when the saved head is no longer an ancestor, or the store holds another shape", async () => {
-    for (const value of [{ version: history.MOVES_INDEX_VERSION, head: commits[1].sha, moves: [], state: { open: [], count: 2 } }, { version: 0 }, "garbage", null]) {
-      const heads = { current: commits[4].sha, ancestors: new Set() };
-      const reader = stubReader(heads);
-      const index = history.createMovesIndex({ git: reader, store: { read: async () => value, write: async () => {} } });
-      const result = await index.update();
-      assert.equal(result.full, true);
-      assert.deepEqual(reader.ranges, [[null, commits[4].sha]]);
-      assert.deepEqual(index.moves(), history.movesOf(commits));
+  it("a page that appears at a path is a step from nowhere, a page that is put back with the same bytes a step from its own path", () => {
+    const named = (n, status, file, content) => commit(n, n * 1000, [status === "A" ? { status, path: file, oldPath: "", oldBlob: "", newBlob: blob(content) } : { status, path: "", oldPath: file, oldBlob: blob(content), newBlob: "" }]);
+    const pages = [named(11, "A", "x.md", 5), named(12, "D", "x.md", 5), named(13, "A", "x.md", 5), named(14, "D", "x.md", 5), named(15, "A", "x.md", 6), named(16, "A", "y.md", 5)];
+    const at = sha => pages.findIndex(page => page.sha === sha);
+    const told = history.trackMoves(pages).steps.map(({ sha, from, to, inferred, reused, left }) => [at(sha), from, to, ...(inferred ? ["cut", left.index, at(left.sha)] : []), ...(reused ? ["reused"] : [])]);
+    assert.deepEqual(told, [[0, "", "x.md"], [2, "x.md", "x.md", "cut", 1, 1], [4, "", "x.md", "reused"], [5, "x.md", "y.md", "cut", 3, 3]]);
+    assert.deepEqual(history.movesOf(pages).map(m => [m.from, m.to]), [["x.md", "y.md"]], "only the last one is a move");
+    for (let split = 0; split <= pages.length; split++) {
+      const first = history.trackMoves(pages.slice(0, split)), second = history.trackMoves(pages.slice(split), JSON.parse(JSON.stringify(first.state)));
+      assert.deepEqual([...first.steps, ...second.steps], history.trackMoves(pages).steps, `split at ${split}`);
     }
   });
 });

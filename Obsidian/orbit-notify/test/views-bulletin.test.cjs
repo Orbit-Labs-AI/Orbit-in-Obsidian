@@ -34,6 +34,31 @@ function boardPlugin(env, { git = {}, store = memoryStore(), data } = {}) {
   return { plugin, calls, store };
 }
 
+test("moving Team activity retains its range and the query typed before the search delay", async () => {
+  const env = await viewsEnv();
+  try {
+    const { plugin } = boardPlugin(env);
+    const first = openView(env, env.BulletinView, plugin);
+    let move, saved;
+    first.leaf.view = first;
+    first.leaf.rebuildView = () => { saved = first.getEphemeralState(); };
+    first.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+    first.range = "month";
+    await first.onOpen();
+    await env.settle();
+    first.search.input.value = "My draft";
+    move?.();
+    await first.onClose();
+    assert.ok(saved && !move);
+    const next = openView(env, env.BulletinView, plugin);
+    await next.onOpen();
+    next.setEphemeralState(saved);
+    await env.settle();
+    assert.deepEqual([next.search.input.value, next.query, next.range], ["My draft", "My draft", "month"]);
+    await next.onClose();
+  } finally { env.done(); }
+});
+
 test("every team activity row is an item of a list named by what it says, and the rows that open take the focus", async () => {
   const env = await viewsEnv();
   try {

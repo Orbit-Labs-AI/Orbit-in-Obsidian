@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createMemoryDisk } from "../disk.mjs";
+import { createDom } from "../dom.mjs";
+import { createVault } from "../vault.mjs";
+import { createWorkspace } from "../obsidian/workspace.mjs";
+
+async function setup(t) {
+  const vault = createVault(createMemoryDisk({ "a.md": "before", "b.md": "second" }));
+  await vault.load();
+  const dom = createDom({ clock: vault.clock });
+  const before = dom.snapshot();
+  const ws = createWorkspace(vault, { dom });
+  t.after(async () => {
+    await ws.dispose();
+    assert.deepEqual(dom.leftovers(before), []);
+    dom.dispose();
+    vault.adapter.unwatch();
+  });
+  return { ws, dom, vault, clock: vault.clock };
+}
+
+test("layout reads once, announces readiness before callbacks and defers hidden restored tabs", async t => {
+  const { ws, clock } = await setup(t);
+  const order = [];
+  ws.onLayoutReady(() => order.push("callback"));
+  ws.on("layout-ready", () => order.push("event"));
+  assert.equal(ws.layoutReady, false);
+  ws.readWorkspaceFile = async () => {
+    order.push("read");
+    return { main: { type: "split", children: [{ type: "tabs", currentTab: 0, children: ["a", "b"].map(id => ({ type: "leaf", id, state: { type: "markdown", state: { file: id + ".md" } } })) }] }, active: "a" };
+  };
+  await ws.loadLayout();
+  assert.deepEqual(order, ["read", "event"]);
+  await clock.advance(0);
+  assert.deepEqual(order, ["read", "event", "callback"]);
+  assert.equal(ws.getActiveFile()?.path, "a.md");
+  const other = ws.getLeavesOfType("markdown").find(leaf => leaf.id === "b");
+  assert.equal(other.isDeferred, true);
+  assert.equal(other.getViewState().state.file, "b.md");
+  await ws.revealLeaf(other);
+  assert.equal(other.isDeferred, false);
+  assert.equal(other.view.getViewData(), "second");
+  assert.equal(ws.getLayout().main.children[0].currentTab, 1);
+});
+
+test("an active file in two panes follows a save; closing the last pane saves outstanding input", async t => {
+  const { vault, ws, clock } = await setup(t);
+  await ws.loadLayout();
+  const file = vault.getFileByPath("a.md");
+  const first = ws.getLeaf(false);
+  await first.openFile(file);
+  const second = ws.getLeaf("split");
+  await second.openFile(file);
+  assert.ok(ws.getActiveViewOfType(ws.classes.MarkdownView) === second.view);
+  assert.ok(ws.activeEditor.editor === second.view.editor);
+  first.view.editor.setValue("first edit");
+  await first.view.save();
+  await clock.settle();
+  assert.equal(second.view.getViewData(), "first edit");
+  await first.detach();
+  second.view.editor.setValue("last edit");
+  await second.detach();
+  assert.equal(await vault.read(file), "last edit");
+  assert.equal(ws.getLeavesOfType("markdown").length, 0);
+});
+
+test("a pop-out owns its document; opening, unregistering and restoring a view balances the hooks", async t => {
+  const { ws, dom } = await setup(t);
+  await ws.loadLayout();
+  const calls = [];
+  class Tool extends ws.classes.ItemView {
+    getViewType() { return "tool"; }
+    async onOpen() { calls.push("open"); }
+    async onClose() { calls.push("close"); }
+    onunload() { calls.push("unload"); }
+  }
+  const make = leaf => new Tool(leaf);
+  ws.app.viewRegistry.registerView("tool", make);
+  assert.throws(() => ws.app.viewRegistry.registerView("tool", make), /existing view type/);
+  const leaf = ws.getLeaf("window");
+  await leaf.setViewState({ type: "tool", active: true });
+  assert.ok(leaf.view.containerEl.ownerDocument !== dom.document);
+  assert.ok(dom.activeWindow === leaf.view.containerEl.ownerDocument.defaultView);
+  await ws.app.viewRegistry.unregisterView("tool");
+  assert.ok(!(leaf.view instanceof Tool));
+  assert.deepEqual(calls, ["open", "close", "unload"]);
+  ws.app.viewRegistry.registerView("tool", make);
+  await ws.idle();
+  assert.ok(leaf.view instanceof Tool);
+  await leaf.detach();
+  assert.deepEqual(calls, ["open", "close", "unload", "open", "close", "unload"]);
+});
+
+test("extension registration lets plugins listen for new displayable file types", async t => {
+  const { ws } = await setup(t);
+  const registry = ws.app.viewRegistry;
+  const updates = [];
+  registry.on("extensions-updated", () => updates.push(registry.isExtensionRegistered("demo")));
+  assert.ok(registry.isExtensionRegistered("md"));
+  registry.registerExtensions(["demo"], "example");
+  assert.throws(() => registry.registerExtensions(["demo"], "other"));
+  registry.unregisterExtensions(["demo"]);
+  assert.deepEqual(updates, [true, false]);
+});
+
+test("the left and right splits retain their leaves across a layout round trip", async t => {
+  const { ws } = await setup(t);
+  await ws.loadLayout();
+  const leaf = ws.getRightLeaf(false);
+  await leaf.setViewState({ type: "panel", state: { id: "draft" } });
+  await ws.changeLayout(ws.getLayout());
+  const [restored] = ws.getLeavesOfType("panel");
+  assert.ok(restored.getRoot() === ws.rightSplit);
+  assert.equal(restored.getViewState().state.id, "draft");
+  assert.ok(ws.getLeftLeaf(false).getRoot() === ws.leftSplit);
+});

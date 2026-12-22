@@ -130,7 +130,17 @@ test("a connection change lets GitHub cards that waited for a connection load ag
   }
 });
 
-test("a detection setting redraws connected GitHub cards outside Markdown leaves and releases detached ones", async (t) => {
+function assertReleasedLink(host, url) {
+  assert.ok(!host.orbitCard, "the card releases the Projects response");
+  const links = host.querySelectorAll("a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, url);
+  assert.equal(host.textContent, url);
+  assert.ok(links[0].classList.contains("external-link"));
+  assert.match(links[0].rel, /\bnoopener\b/);
+}
+
+test("a detection setting redraws connected GitHub cards outside Markdown leaves and keeps scrolled-out cards clickable", async (t) => {
   const restore = installGlobals();
   const { plugin, app, state, cards, hosts, restoreRender } = await twoGithubCards();
   t.after(() => { plugin.onunload(); restoreRender(); restore(); });
@@ -144,6 +154,8 @@ test("a detection setting redraws connected GitHub cards outside Markdown leaves
   assert.equal(visible.orbitCard.shown.data.title, "Updated title");
   assert.equal(plugin.hosts.has(removed), false);
   assert.doesNotMatch(removed.textContent, /Four/);
+  document.body.appendChild(removed);
+  assertReleasedLink(removed, ISSUE_4);
   state.connected = false;
   app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
   assert.doesNotMatch(visible.textContent, /Updated title/);
@@ -188,6 +200,44 @@ test("Orbit Cards' diagnostics reach the suite's current sink, with fixed texts 
   } finally {
     restore();
   }
+});
+
+for (const close of ["window-close", "unload"]) test(`a resize stops on ${close} without changing the note or leaving a captured pointer`, async (t) => {
+  const restore = installGlobals();
+  const note = '[Card](https://example.com/a "card")';
+  const app = makeApp({ notes: { "Note.md": note } });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { if (!plugin.unloaded) plugin.onunload(); restore(); });
+  const win = close === "unload" ? window : fakeWindow();
+  if (win !== window) app.workspace.trigger("window-open", { win }, win);
+  let frame = 0;
+  win.requestAnimationFrame = () => (frame = 42);
+  win.cancelAnimationFrame = id => { if (frame === id) frame = 0; };
+  const doc = win.document;
+  const parent = doc.body.createDiv();
+  parent.clientWidth = 800;
+  const host = parent.createDiv({ cls: "tweet-card-host" });
+  host.getBoundingClientRect = () => ({ width: 550, left: 0, bottom: 100 });
+  plugin.mount(host, resolve("https://example.com/a", true), null, { sourcePath: "Note.md" });
+  const handle = host.children.find(el => el.classList.contains("mod-end"));
+  let pointer;
+  handle.setPointerCapture = id => { pointer = id; };
+  handle.releasePointerCapture = id => { if (pointer === id) pointer = undefined; };
+  handle.closest = sel => sel === ".tweet-card-resize" ? handle : sel === ".tweet-card-host" ? host : null;
+  doc.emit("pointerdown", { button: 0, isPrimary: true, pointerId: 1, clientX: 550, target: handle });
+  doc.emit("pointermove", { pointerId: 1, clientX: 450 });
+  assert.equal(frame, 42);
+  assert.equal(pointer, 1);
+  if (close === "unload") plugin.onunload();
+  else app.workspace.trigger("window-close", { win }, win);
+  assert.equal(doc.listeners.length, 0);
+  assert.equal(doc.body.classList.contains("tweet-card-resizing"), false);
+  assert.equal(host.classList.contains("is-resizing"), false);
+  assert.equal(frame, 0);
+  assert.equal(pointer, undefined);
+  doc.emit("pointerup", { pointerId: 1 });
+  await settle();
+  assert.equal(app.vault.notes.get("Note.md"), note);
 });
 
 test("a closed pop-out window keeps no listener of Orbit Cards on its document", async () => {
@@ -345,7 +395,29 @@ test("an account change separates pending requests and removes the last account'
   }, { timers: false });
 });
 
-test("a public response stays available offline but unloading Cards leaves no Projects title on a mounted host", async (t) => {
+test("a late deletion notice for the last account never hides the card from the next one", async (t) => {
+  const restore = installGlobals();
+  const { app } = projectsApp({});
+  const answers = [];
+  app.plugins.plugins["orbit-projects"].api.fetchCard = () => new Promise((resolve) => { answers.push(resolve); });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const ref = resolve(ISSUE_3, true);
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, ref, null, { view: printsAs({}, describeView) });
+  await settle();
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  await settle();
+  assert.equal(answers.length, 2);
+  answers[1](card(3, "Visible to me"));
+  await settle();
+  answers[0]({ state: "gone" });
+  await settle();
+  assert.equal(host.orbitCard.shown.data.title, "Visible to me");
+  assert.equal(plugin.store.peek(ref), null);
+});
+
+test("a public response stays available offline and unloading Cards replaces a private Projects title with the original link", async (t) => {
   const restore = installGlobals();
   const { app, state } = projectsApp({}, { connected: false });
   const plugin = await startPlugin(OrbitCardsPlugin, app);
@@ -363,5 +435,6 @@ test("a public response stays available offline but unloading Cards leaves no Pr
   plugin.onunload();
   assert.notEqual(host.orbitCard?.shown?.data?.title, "Private");
   assert.doesNotMatch(host.textContent, /Private/);
+  assertReleasedLink(host, ISSUE_3);
   assert.equal(plugin.store.peek(ref).data.title, "Public");
 });

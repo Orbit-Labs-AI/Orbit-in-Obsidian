@@ -18,6 +18,8 @@ const OBSIDIAN = {
   moment: { locale: () => "en" },
 };
 
+const NO_GUARD = { refusalIn: () => null, creating: run => run() };
+
 function loadHooks() {
   return loadOrbitModule("split-explorer/obsidian-hooks.js", { obsidian: OBSIDIAN });
 }
@@ -90,6 +92,7 @@ function fakePlugin(overrides = {}) {
     mayChange: () => null,
     createRefusal: () => null,
     allowedParent: folder => folder,
+    whenReady: () => undefined,
     activePane: () => null,
     ...overrides,
   };
@@ -155,7 +158,7 @@ describe("split-explorer hooks into Obsidian", () => {
     });
     plugin.app.plugins.enablePlugin = enableOriginal;
     assert.equal(hooks.patchExplorerPrototype(plugin, proto), true);
-    hooks.watchFileManagerCreation(plugin);
+    hooks.watchFileManagerCreation(plugin, NO_GUARD);
     disposers.push(hooks.patchCoreRevealCommand(plugin));
     disposers.push(hooks.watchPluginEnable(plugin.app, () => {}));
     disposers.push(hooks.installHiddenAdapter(adapter, () => false));
@@ -301,7 +304,7 @@ describe("split-explorer hooks into Obsidian", () => {
       activePane: fail, claimCreated: fail, isUnified: () => false, classifier: { revealSection: fail },
       app: { fileManager: manager, internalPlugins: { plugins: { "file-explorer": { instance: reveal } } }, plugins },
     });
-    hooks.watchFileManagerCreation(plugin);
+    hooks.watchFileManagerCreation(plugin, NO_GUARD);
     assert.equal(manager.getNewFileParent(), "host-parent");
     assert.equal(await manager.createNewFile(null, "New", "md"), created);
     hooks.patchCoreRevealCommand(plugin);

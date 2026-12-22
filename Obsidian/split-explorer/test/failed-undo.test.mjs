@@ -53,6 +53,52 @@ test("even when compensation fails the history records the completed part and th
   await retry(d);
 });
 
+test("the retry after a failed compensation also brings back the rule of a folder that had already returned", async t => {
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }),
+    files: { ".split-explorer": "/Work/Specs\n", "Work/Specs/n.md": "n", "Work/2.md": "two" },
+  });
+  const batch = await d.on(d.plugin.moveToFolder(d.items("Work/2.md", "Work/Specs"), d.item("Other")));
+  await d.settle();
+  d.faults.fail("rename", { path: "Other/2.md", code: "EPERM" });
+  d.faults.fail("rename", { path: "Work/Specs", nth: 2, code: "EBUSY" });
+  await d.on(d.plugin.undo(batch));
+  await d.settle();
+  d.faults.assertUsed();
+  await d.on(d.plugin.undoLast());
+  await d.settle();
+  assert.deepEqual([d.text("Work/2.md"), d.text("Work/Specs/n.md")], ["two", "n"]);
+  assert.equal(d.text(".split-explorer"), "/Work/Specs\n");
+});
+
+test("a partial Undo keeps both rule files aligned with only the folders that actually returned", async t => {
+  const rules = ["/Work/A", "/Work/B", "/Work/C", "/Lab"];
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }),
+    settings: { rules },
+    files: { ".split-explorer": rules.join("\n") + "\n", "Work/A/a.md": "a", "Work/B/b.md": "b", "Work/C/c.md": "c" },
+  });
+  const batch = await d.on(d.plugin.moveToFolder(d.items("Work/A", "Work/B", "Work/C"), d.item("Other")));
+  await d.settle();
+  d.faults.fail("rename", { path: "Other/A", code: "EPERM" });
+  d.faults.fail("rename", { path: "Work/C", nth: 2, code: "EBUSY" });
+  await d.on(d.plugin.undo(batch));
+  await d.settle();
+  d.faults.assertUsed();
+  assert.deepEqual([d.text("Other/A/a.md"), d.text("Other/B/b.md"), d.text("Work/C/c.md")], ["a", "b", "c"]);
+  const half = ["/Other/A", "/Other/B", "/Work/C", "/Lab"];
+  assert.equal(d.text(".split-explorer"), half.join("\n") + "\n");
+  assert.deepEqual(d.plugin.settings.rules, half);
+  const [partial] = await d.history();
+  assert.equal(partial.partial, true);
+  assert.deepEqual(partial.changes.filter(c => c.kind === "device").at(-1).after, half);
+  await d.restart();
+  await d.on(d.plugin.undoLast());
+  await d.settle();
+  assert.equal(d.text(".split-explorer"), rules.join("\n") + "\n");
+  assert.deepEqual(d.plugin.settings.rules, rules);
+});
+
 test("compensation never moves a replacement at a just-restored path", async t => {
   const { d, batch } = await dropped(t);
   const fm = d.app.fileManager;
