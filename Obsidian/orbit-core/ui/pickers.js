@@ -51,6 +51,39 @@ function comboInput(parent, cls, { placeholder, label, listId }) {
   kit.setAttrs(input, { role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-label": label || null, "aria-controls": listId });
   return input;
 }
+function bindSuggestionField(el, input, list, confirm, display = () => "", pending) {
+  let disposed = false;
+  const blur = event => {
+    list.hide();
+    input.setAttribute("aria-expanded", "false");
+    const text = input.value;
+    const commit = () => { if (!disposed && input.isConnected && input.value === text) confirm(); };
+    if (event.relatedTarget === null) queueMicrotask(commit);
+    else commit();
+  };
+  input.addEventListener("blur", blur);
+  el.destroy = () => { disposed = true; input.removeEventListener("blur", blur); list.hide(); };
+  el.focus = opts => input.focus(opts);
+  Object.defineProperty(el, "draft", {
+    get: () => input.value === display() ? "" : input.value,
+    set: text => { if (typeof text === "string" && text.trim() && text !== display()) { input.value = text; pending?.(true); } },
+  });
+  el.editDraft = () => ({
+    text: input.value === display() ? null : input.value,
+    focused: input.ownerDocument.activeElement === input,
+    start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection,
+  });
+  el.restoreDraft = draft => {
+    if (typeof draft?.text === "string") { input.value = draft.text; pending?.(input.value !== display()); }
+    if (!draft?.focused) return;
+    input.focus({ preventScroll: true });
+    if (Number.isInteger(draft.start)) {
+      input.selectionStart = draft.start;
+      input.selectionEnd = draft.end;
+      input.selectionDirection = draft.direction;
+    }
+  };
+}
 function rankSuggestions(items, typed, known, createItem) {
   const exact = known.find(x => fold(x) === fold(typed));
   if (typed && !exact && createItem) items.unshift(createItem);
@@ -363,7 +396,7 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   input.addEventListener("compositionend", () => { composing = false; if (/[,，]/.test(input.value)) add(input.value); else suggest(); });
   input.addEventListener("focus", suggest);
   input.addEventListener("input", e => { if (!e.isComposing && !composing) { if (/[,，]/.test(input.value)) add(input.value); else suggest(); } });
-  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); if (input.value.trim()) add(input.value); });
+  bindSuggestionField(el, input, list, () => { if (input.value.trim()) add(input.value); });
   input.addEventListener("keydown", e => {
     if (e.isComposing || e.keyCode === 229 || composing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -378,8 +411,6 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   el.addEventListener("click", e => { if (e.target === el || e.target === chips) input.focus(); });
   controlProps(el, () => [...values], next => { values = [...new Set((next || []).map(String))]; render(); }, off => { input.disabled = off; render(); });
   el.disabled = disabled;
-  el.focus = opts => input.focus(opts);
-  el.destroy = () => list.hide();
   render();
   return el;
 }
@@ -422,10 +453,6 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
     list.show(rankSuggestions(items, typed, known, typed ? { label: t(createLabel, { name: typed }), value: typed, icon: "plus" } : null));
     input.setAttribute("aria-expanded", String(list.open));
   }
-  Object.defineProperty(el, "draft", {
-    get: () => input.value === display() ? "" : input.value,
-    set: text => { if (typeof text === "string" && text.trim() && text !== display()) { input.value = text; pending(true); } },
-  });
   el.acceptKnown = () => {
     const typed = input.value.trim();
     if (!typed || typed === display()) { show(); return true; }
@@ -436,7 +463,7 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   };
   input.addEventListener("focus", () => { input.select?.(); suggest(input.value === display()); });
   input.addEventListener("input", () => { pending(false); suggest(); });
-  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); el.acceptKnown(); });
+  bindSuggestionField(el, input, list, el.acceptKnown, display, pending);
   input.addEventListener("keydown", e => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!list.move(e.key === "ArrowDown" ? 1 : -1)) suggest(true); }
@@ -446,8 +473,6 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   clear.addEventListener("click", () => { choose(""); input.focus(); });
   controlProps(el, () => current, next => { current = String(next ?? ""); show(); }, off => { input.disabled = off; show(); });
   el.disabled = disabled;
-  el.focus = opts => input.focus(opts);
-  el.destroy = () => list.hide();
   show();
   return el;
 }

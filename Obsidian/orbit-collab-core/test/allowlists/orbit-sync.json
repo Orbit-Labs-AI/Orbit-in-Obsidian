@@ -1,8 +1,5 @@
 {
   "foreign-method": {
-    "orbit-sync/src/config-sync.js": [
-      "runs methods of HeldFiles"
-    ],
     "orbit-sync/src/engine.js": [
       "runs methods of AccessPart",
       "runs methods of CommitPart",

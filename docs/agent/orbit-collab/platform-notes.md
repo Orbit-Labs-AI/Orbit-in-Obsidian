@@ -1,5 +1,6 @@
 ---
 added: 2026-11-22
+updated: 2026-12-23
 ---
 
 # Orbit in Obsidian Team Platform Notes
@@ -31,6 +32,7 @@ This page records facts about Obsidian, Electron, Chromium, Git and GitHub that 
 17. **A save marks the text as saved before it is written.** `TextFileView.save()` sets `data` and `lastSavedData` to the new text and then writes it. Only a write that fails sets `lastSavedData` back, shows a notice and hands the text to File Recovery (`storeTextFileBackup`); the tab then stays on its note. `save(true)`, which a tab runs before it closes or shows another note, empties the view after the write, so what is typed during that write is gone (read in Obsidian 1.15.1's `app.js`). Orbit Sync therefore moves a pane's base only after the write, and saves again while a tab that is about to change still holds new words (`orbit-sync/src/open-notes.js`).
 18. **Panes of one note copy whole texts to each other.** 10 ms after typing, `onInternalDataChange()` hands the whole text of the pane to `onQuickPreview`, and every other view of the file takes it over, also when it has words of its own; a save within these 10 ms suppresses the copy. A note edited in a canvas card or an embed speaks at once, inside its `save(text)`; it hears the others only when it shows a whole note, and it compares a new version with the text it last loaded, not with what it shows (read in Obsidian 1.15.1's `app.js`). Orbit Sync passes on the change instead (`orbit-sync/src/pane-talk.js`).
 19. **A reload while a note has unsaved words can drop them.** `loadFileInternal()` applies the words to the new text as a fuzzy patch; words whose place moved far are dropped without a message (seen with 1,200 characters added above them, Obsidian 1.15.1). Orbit Sync merges by lines and words and records what it cannot join (`orbit-sync/src/note-merge.js`).
+17. **Quit is not plugin unload.** Obsidian 1.15.1 can close without running `onunload()`. The workspace emits `quit` with a task collector and waits for registered promises. Use `onQuit(app, save)` from `orbit-core/runtime/quit.js`: return a promise only for pending work, otherwise return `null`, and call the returned disposer on unload. One listener per app waits up to 3 seconds for all saves together, not 3 seconds per plugin.
 
 ## 3. Electron and Chromium
 

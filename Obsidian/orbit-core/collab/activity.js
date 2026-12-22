@@ -656,7 +656,7 @@ async function analyzeBatch({
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
         const occ = counted.get(item.key) || 0;
         counted.set(item.key, occ + 1);
-        if (item.author.login === actor) continue;
+        if (item.author.login === actor || !fromChange(item.author)) continue;
         const sender = item.author.login || "";
         const found = mentioned.get(sender) || { lines: [], request: false, direct: false };
         found.request ||= req;
@@ -692,7 +692,7 @@ async function analyzeBatch({
       const replaced = [], deletions = [];
       for (const h of edits) {
         const gone = range(h.a0, h.a1).filter(i => before.keys[i]), fresh = after ? range(h.b0, h.b1).filter(j => after.keys[j]) : [];
-        const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(i => i.author.login !== actor) : [];
+        const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(i => i.author.login !== actor && fromChange(i.author)) : [];
         for (const s of new Set(writers.map(i => i.author.login || ""))) grow(s, writers.filter(i => (i.author.login || "") === s).map(i => i.line), gone.length);
         if (pageOwner) for (const { line, author } of writers) mark(author, "page", line);
         if (!gone.length) continue;

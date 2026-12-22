@@ -344,6 +344,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
 test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-identity/agent.mjs are preserved cleanly", async () => {
   const s = makeScratch();
+  const restoreWindow = makeStubWindow();
   try {
     const idMain = "console.log('identity');\n";
     const idManifest = JSON.stringify({ id: "orbit-identity", version: "0.1.0" });
@@ -399,8 +400,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
       },
       plugins: { manifests: {}, plugins: {} },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, engine: { git }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, engine: s.engineFor(s.bob), manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
     cfg.sync = policy.parseSync(JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     cfg.state.maintainers = ["maint"];
     cfg.login = "bob";
@@ -417,6 +417,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
     assert.equal(identityRes.ok, true, "orbit-identity passes even when agent.mjs is not in collaboration-plugins.json assets");
     assert.equal(s.read(s.bob, ".obsidian/plugins/orbit-identity/agent.mjs"), idAgent);
   } finally {
+    restoreWindow();
     s.cleanup();
   }
 });
@@ -1608,8 +1609,7 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
       workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
       plugins: { plugins: { "orbit-identity": { api: { getActor: () => "bob", getMembers: () => [{ id: "maint" }, { id: "bob" }] } } }, enabledPlugins: new Set() },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: { git }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: s.engineFor(s.bob), render() {} });
     assert.equal(cfg.state.maintainers, null, "precondition: state.maintainers not yet loaded");
     const verified = [];
     const verify = cfg.verifyObsidian.bind(cfg);

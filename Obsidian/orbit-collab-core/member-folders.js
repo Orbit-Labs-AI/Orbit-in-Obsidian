@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
+const { saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
@@ -27,7 +28,6 @@ const safeDir = p => typeof p === "string" && p.length > 0 && p.length <= 512 &&
   && p.split("/").every(s => s && s === s.trim() && s !== "." && s !== ".." && s[0] !== ".");
 const kOf = v => String(v).normalize("NFKC").toLowerCase();
 const under = (p, f) => { const a = kOf(String(f).replace(/\/+$/, "")), b = kOf(String(p).replace(/\/+$/, "")); return Boolean(a) && (b === a || b.startsWith(`${a}/`)); };
-const nTxt = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
 const die = m => { throw new Error(m); };
 const isBoard = (s, tok, l) => {
   const fm = splitFrontmatter(s, parseYaml).properties;
@@ -220,32 +220,42 @@ class MemberFolders {
     await this.save(a, st);
     if (k === "member") this.syncT(bef, folder);
   }
-  tOf(k, e, des, lbl, l) {
+  tOf(k, e, des, lbl, l, actor) {
     if (!e?.path) return des[`${k}Folder`];
+    if (actor !== l) return e.path;
     const pp = dirOf(e.path), n = e.path.slice(pp ? pp.length + 1 : 0);
-    return n.endsWith(` (@${l})`) ? `${pp ? `${pp}/` : ""}${lbl} (@${l})` : e.path;
+    const next = `${lbl} (@${l})`;
+    if (!n.endsWith(` (@${l})`) || kOf(next) === kOf(n)) return e.path;
+    return pp ? `${pp}/${next}` : next;
   }
   async settleEds(a) {
-    const { saveOpenNote, shownText } = require("../orbit-core/storage/open-editor"), ws = this.app.workspace, v = this.app.vault;
+    const ws = this.app.workspace, v = this.app.vault;
     const eds = () => {
       const r = [];
-      if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => r.push(l));
+      if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => { r.push(l); });
       else if (v.adapter.getBasePath?.()) die(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
       else r.push(...(ws.getLeavesOfType?.("markdown") || []));
-      return r.map(l => l.view).filter(x => x?.file?.extension === "md" && x.editor?.getValue);
+      return r.map(l => l.view).filter(x => x?.file?.extension === "md" && (x.getViewData || x.editor?.getValue));
     };
+    const text = view => plain(typeof view.getViewData === "function" ? view.getViewData() : view.editor.getValue());
     const sn = new Map();
-    let sv = false;
-    for (const x of eds()) {
-      const f = x.file;
-      try { this.guard(a, f.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
-      let raw = nTxt(await v.read(f));
-      if (nTxt(shownText(x)) !== raw && await saveOpenNote(this.app, f) === "saved") { sv = true; raw = nTxt(await v.read(f)); }
-      if (nTxt(shownText(x)) !== raw) die(E.unsaved());
-      sn.set(f, raw);
+    let saved = false;
+    for (const view of eds()) {
+      const file = view.file;
+      try { this.guard(a, file.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
+      let raw = plain(await v.read(file));
+      if (view.saving || text(view) !== raw) {
+        if (!ws.getLeavesOfType) die(E.unsaved());
+        const result = await saveOpenNote(this.app, file);
+        if (result === "changed") die(t(OPEN_NOTE_CHANGED));
+        if (result === "saved") saved = true;
+        raw = plain(await v.read(file));
+      }
+      if (text(view) !== raw) die(E.unsaved());
+      sn.set(file, raw);
     }
-    if (sv) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
-    return () => { for (const x of eds()) if (sn.has(x.file) && nTxt(shownText(x)) !== sn.get(x.file)) die(E.unsaved()); };
+    if (saved) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
+    return () => { for (const view of eds()) if (sn.has(view.file) && text(view) !== sn.get(view.file)) die(E.unsaved()); };
   }
   async renameStatic(a, fr, to, m, k) {
     if (a !== m.login) die(t("Only the member can rename their managed folders after an alias change."));
@@ -292,7 +302,7 @@ class MemberFolders {
     const al = validateAlias(lbl, l, this.plugin.getMembers()), des = this.paths(l, al), st = await this.readMap(a, l);
     for (const k of KINDS) {
       if (live) await this.locate(a, st, k);
-      const e = st.map?.folders[k], tgt = this.tOf(k, e, des, al, l);
+      const e = st.map?.folders[k], tgt = this.tOf(k, e, des, al, l, a);
       this.guard(a, tgt);
       if (e?.pending) die(t("A member-folder operation is unfinished. Retry folder setup before changing the alias again."));
       if (e?.path && e.path !== tgt) await (live ? this.renamePreflight : this.renameStatic).call(this, a, e.path, tgt, st.map, k);
@@ -336,8 +346,9 @@ class MemberFolders {
   async ensureNow(l) {
     this.renaming = false;
     const a = this.actor(), lbl = this.member(l), des = this.paths(l, lbl), st = await this.readMap(a, l), pre = new Map();
+    if (a !== l && KINDS.some(k => st.map?.folders[k].pending?.from)) die(t("Only the member can rename their managed folders after an alias change."));
     for (const k of KINDS) await this.locate(a, st, k);
-    const tgtOf = k => this.tOf(k, st.map?.folders[k], des, lbl, l);
+    const tgtOf = k => this.tOf(k, st.map?.folders[k], des, lbl, l, a);
     this.renaming = KINDS.some(k => { const e = st.map?.folders[k]; return Boolean(e?.pending?.from || (e?.path && e.path !== tgtOf(k))); });
     for (const k of KINDS) {
       const tgt = tgtOf(k), e = st.map?.folders[k];
@@ -358,6 +369,7 @@ class MemberFolders {
     await this.assertMap(a, st);
     const mf = st.map.folders.member.path, act = { memberFolder: mf, weeklyFolder: st.map.folders.weekly.path, tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` };
     const bp = act.boardPath, v = this.app.vault;
+    this.guard(a, act.tasksPath, true);
     this.guard(a, bp, true);
     const b = await this.lookup(bp);
     if (b) {

@@ -41,15 +41,20 @@ class VaultFiles {
     try { await handle.sync(); } finally { await handle.close(); }
   }
 
-  async replace(p, was, next, { kept = "", mode = "" } = {}) {
+  replace(p, was, next, options) {
+    return this.swap(p, async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken))), next, { fresh: was === null, ...options });
+  }
+
+  makeWay(p, kept, next) { return this.swap(p, async taken => taken !== null, next, { kept: this.at(kept) }); }
+
+  async swap(p, holds, next, { kept = "", mode = "", fresh: isNew = false }) {
     const { file, fresh, claim } = await this.placesOf(randomUUID(), p);
-    const holds = async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken)));
     const retire = kept ? async taken => { await this.fs.mkdir(nodePath.dirname(kept), { recursive: true }); await move(this.fs, taken, kept); } : undefined;
     try {
       if (next !== null) {
         await ensureWrite(this.fs, fresh, next);
         await this.flush(fresh);
-        const own = (await this.fs.stat(mode || was === null ? fresh : file)).mode & 0o777;
+        const own = (await this.fs.stat(mode || isNew ? fresh : file)).mode & 0o777;
         await this.fs.chmod(fresh, mode === "100755" ? own | ((own >> 2) & 0o111) : own);
       }
       const done = await replaceFile(this.fs, { file, fresh: next === null ? null : fresh, claim, holds, retire });
@@ -156,7 +161,10 @@ class VaultFiles {
       const empty = await this.fs.rmdir(file).then(() => true, () => false);
       if (!now) return DONE;
       if (!empty) return WAITS;
-    } else if (there.oid === oidOf(now) && fitsMode(there.executable, now)) return DONE;
+    } else if (there.oid === oidOf(now) && fitsMode(there.executable, now)) {
+      if (!now) await removeEmptyFolders(this.fs, this.root, p);
+      return DONE;
+    }
     const lends = there.oid === null && await this.lends(p);
     if (there.oid === null && !lends && !cut) return MINE;
     if (now && (await this.inPlaceOfFolder(p, folders) || !await isThere(this.fs, fresh))) return WAITS;

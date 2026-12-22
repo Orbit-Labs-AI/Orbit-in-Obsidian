@@ -6,6 +6,7 @@ const access = require("../../orbit-collab-core/access");
 const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
 const { mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
@@ -29,7 +30,7 @@ class SyncWait extends Error {
   }
 }
 
-const WAITS = "pull";
+const UNREAD_MERGES = "Orbit Sync cannot read yet which changes are still to be merged, so it commits nothing until it can. Your files stay as they are.";
 const TEXT = /\.(?:md|canvas)$/i, ID_FILE = /^[0-9a-f-]{36}$/, HASH_RE = /^[0-9a-f]{40,64}$/;
 const MERGE_TRIES = 5, RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
@@ -37,6 +38,8 @@ const ASIDE = "orbit-sync/held-aside";
 const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576;
 const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
+const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
+const sameKeptFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
 const toRel = rel => rel.split("/").join(nodePath.sep);
 const errName = e => String(e?.name || "Error");
 const errCode = e => String(e?.code || e?.name || "Error");
@@ -309,18 +312,13 @@ class AccessPart {
   }
 
   async settleAccess(held) {
-    const before = this.accessHeld || new Map(), now = this.clock.now();
     await this.loadPending();
-    for (const [p, e] of held) {
-      const old = before.get(p);
-      e.since = old?.action === e.action ? old.since : now;
-      if (this.heldOrphans.has(p)) e.orphan = true;
-    }
+    const { added, released } = await (this.heldSince ||= new HeldSince()).update(this, held);
+    for (const [p, e] of held) if (this.heldOrphans.has(p)) e.orphan = true;
     this.accessHeld = held;
     let orphans = false;
     for (const p of [...this.heldOrphans.keys()]) if (!held.has(p)) { this.heldOrphans.delete(p); orphans = true; }
     if (orphans) await this.writePending();
-    const added = [...held.keys()].filter(p => !before.has(p)), released = [...before.keys()].filter(p => !held.has(p));
     this.showHeld();
     if (added.length) {
       this._log("info", "sync.access-held", {
@@ -419,7 +417,7 @@ class AccessPart {
     const [status, theirs, bases, pending] = await Promise.all([
       this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], sources: [], aside: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -435,37 +433,28 @@ class AccessPart {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          prep.sources.push({ path: p, mode: pulled.mode, sha: pulled.sha });
           merge(e.path, was.sha, p);
         } else if (e.action === "delete" && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
-      if (!pulled) { if (was) prep.aside.push(p); continue; }
+      if (!pulled) { if (was) prep.orphans.push(p); continue; }
       merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
     }
-    if (!prep.paths.length && !prep.sources.length && !prep.aside.length) return null;
-    if (prep.added.length) await this.writePending();
-    const index = [...prep.paths.filter(p => !prep.from.has(p)).map(p => [p, theirs.get(p)]), ...prep.sources.map(i => [i.path, i])];
-    if (index.length) {
-      await this.git.run(["update-index", "-z", "--index-info"], { input: Buffer.from(index.map(([p, i]) => `${i.mode} ${i.sha}\t${p}\0`).join(""), "utf8") });
-    }
-    if (prep.aside.length) {
-      try { await this.putAside(prep); } catch (err) { await this.unstageHeld(prep).catch(() => {}); throw err; }
-    }
+    if (!prep.paths.length && !prep.orphans.length) return null;
+    for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
 
   async unstageHeld(prep) {
     if (!prep) return;
-    const paths = [...prep.paths.filter(p => !prep.from.has(p)), ...prep.sources.map(i => i.path)];
-    if (paths.length) { try { await this.git.chunked(["reset", "-q"], paths); } catch {} }
-    await this.dropPending(prep.added || []);
-    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: false });
+    for (const p of prep.orphans) this.heldOrphans.delete(p);
+    for (const p of prep.added) this.pendingHeld.delete(p);
+    await this.writePending();
   }
 
   async settleHeld(prep) {
     if (!prep) return;
-    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: true });
     const at = this.clock.now();
     for (const p of prep.paths) await this.finishMerge(p, prep.base.get(p) || "", at, prep.from.get(p) || p);
   }
@@ -517,21 +506,6 @@ class AccessPart {
     catch { return ""; }
   }
 
-  async putAside(prep) {
-    const dir = this._gitRel(ASIDE), now = this.clock.now();
-    const planned = prep.aside.map(p => ({ path: p, id: randomUUID() })), moved = [];
-    for (const i of planned) this.heldAside.set(i.path, { file: i.id, at: now });
-    await this.writePending();
-    await this.fs.mkdir(dir, { recursive: true });
-    for (const i of planned) {
-      try { await this.moveFile(this.workFile(i.path), nodePath.join(dir, i.id)); moved.push(i); }
-      catch (err) { this.heldAside.delete(i.path); this._log("warn", "sync.access-aside-failed", { path: i.path, error: errCode(err) }); }
-    }
-    if (moved.length !== planned.length) await this.writePending();
-    prep.aside = moved;
-    if (moved.length) this._log("info", "sync.access-aside", { count: moved.length, paths: moved.map(i => i.path).slice(0, 20) }, { keep: true });
-  }
-
   async restoreAside(items, { pulled }) {
     const dir = this._gitRel(ASIDE), now = this.clock.now(), orphans = [];
     for (const { path: p, id } of items) {
@@ -573,13 +547,14 @@ class AccessPart {
 
   async writeJson(rel, val, opts) {
     const file = this._gitRel(rel), tmp = `${file}.tmp`;
-    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`, opts);
+    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`);
+    if (opts?.flush) await this.vaultFiles.flush(tmp);
     await this.fs.rename(tmp, file);
   }
 
   async readJson(rel) {
     let text;
-    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true }; }
+    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true, failed: e }; }
     try { return { value: JSON.parse(text) }; } catch { return { unreadable: true }; }
   }
 
@@ -590,18 +565,21 @@ class AccessPart {
     this._log("warn", "sync.access-file-unreadable", { file: `.git/${rel}` });
   }
 
+  async refreshPending() { if (this.pendingUnsaved) await this.writePending(); else this.pendingHeld = null; }
+
   async loadPending() {
     if (this.pendingHeld) return this.pendingHeld;
+    const read = await this.readJson(PENDING);
+    if (read.failed) throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${read.failed.code || "Error"})`);
     this.pendingHeld = new Map();
     this.heldAside = new Map();
     this.heldOrphans = new Map();
     this.heldMoves = new Map();
-    const read = await this.readJson(PENDING);
     if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
     const v = read.value || {};
     const fill = (src, dest, parse) => { for (const [k, i] of Object.entries(src || {})) { const val = parse(i); if (val !== null) dest.set(k, val); } };
     fill(v.paths, this.pendingHeld, i => (typeof i?.base === "string"
-      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(["editor", WAITS].includes(i.kind) ? { kind: i.kind } : {}), ...(HASH_RE.test(i.before) ? { before: i.before } : {}) }
+      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: i.kind } : {}) }
       : null));
     fill(v.aside, this.heldAside, i => (typeof i?.file === "string" && ID_FILE.test(i.file) ? { file: i.file, at: num(i.at) } : null));
     fill(v.orphans, this.heldOrphans, num);
@@ -610,6 +588,12 @@ class AccessPart {
   }
 
   async writePending() {
+    this.pendingUnsaved = true;
+    await this.savePending();
+    this.pendingUnsaved = false;
+  }
+
+  async savePending() {
     if (!this.pendingHeld?.size && !this.heldAside?.size && !this.heldOrphans?.size && !this.heldMoves?.size) {
       await this.fs.unlink(this._gitRel(PENDING)).catch(() => {});
       return;
@@ -639,23 +623,28 @@ class AccessPart {
       if (gone.length) await this.restoreAside(gone, { pulled: true });
     }
     await this.landLate();
-    const at = this.clock.now(), merges = [...pending].filter(([, i]) => i.kind !== WAITS);
-    for (const [p, item] of merges) await this.finishMerge(p, item.base, at, item.from || p);
-    if (merges.length) this.showHeld();
+    if (!pending.size) return;
+    const at = this.clock.now();
+    for (const [p, item] of [...pending]) await this.finishMerge(p, item.base, at, item.from || p);
+    this.showHeld();
   }
 
-  async _backupKept(p, keptRoot, { useLstat = false, throwOnChange = false } = {}) {
-    const file = this.workFile(p), statFn = useLstat ? "lstat" : "stat";
+  async _backupKept(p, keptRoot) {
+    const file = this.workFile(p), copy = nodePath.join(keptRoot, ...p.split("/"));
     let before;
-    try { before = await this.fs[statFn](file); } catch { return "skip"; }
-    if (!before.isFile()) return "skip";
-    await copyFileSafe(this.fs, file, nodePath.join(keptRoot, ...p.split("/")));
-    const after = await this.fs[statFn](file);
-    if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
-      if (throwOnChange) throw new Error("The file changed while it was being kept aside. Try again.");
-      return "changed";
-    }
-    return "ok";
+    try { before = await this.fs.lstat(file); } catch (err) { if (err?.code === "ENOENT") return null; throw err; }
+    if (!before.isFile()) return;
+    await copyFileSafe(this.fs, file, copy);
+    if (sameKeptFile(before, await this.fs.lstat(file))) return { before, copy };
+  }
+
+  async replaceKept(p, kept, entry) {
+    if (entry && SPECIAL.has(entry.mode)) return false;
+    const next = entry ? (await this.git.run(["cat-file", "--filters", `--path=${p}`, entry.sha])).stdout : null;
+    const was = kept ? await this.fs.readFile(kept.copy) : null;
+    if (kept && !sameKeptFile(kept.before, await this.fs.lstat(this.workFile(p)))) return false;
+    if (!await this.replaceText(p, was, next, { kept: kept?.copy, mode: entry?.mode })) return false;
+    return Boolean(entry) || !await this.lexists(p);
   }
 
   async discardHeld(pathArg) {
@@ -665,20 +654,24 @@ class AccessPart {
       if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then discard the change.");
       const entries = [...new Map(wanted.map(p => this.heldEntry(p)).filter(Boolean).map(e => [e.path, e])).values()];
       if (!entries.length) throw new Error("This change is not held.");
-      const restore = [], remove = [];
+      const back = [], remove = [], absent = new Set();
       for (const e of entries) {
-        if (e.action === "move") { restore.push(e.from); remove.push(e.path); }
-        else (e.action === "create" ? remove : restore).push(e.path);
+        if (e.action === "delete" || e.action === "move") absent.add(e.from || e.path);
+        if (e.action === "move") { back.push(e.from); remove.push(e.path); }
+        else (e.action === "create" ? remove : back).push(e.path);
       }
-      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = [];
-      const inHead = await lsTreeNames(this.git, "HEAD", restore), back = restore.filter(i => inHead.has(i));
+      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = new Map();
+      const all = [...back, ...remove], head = await this.treeEntries("HEAD", all);
+      if (back.some(p => !head.has(p)) || remove.some(p => head.has(p))) throw changedWhileKeeping();
       await this.inFileQueue(async () => {
-        for (const item of [...restore, ...remove]) if (await this._backupKept(item, keptRoot, { throwOnChange: true }) === "ok") kept.push(item);
-        if (back.length) await this.checkoutHead(back, { queued: true });
-        for (const item of remove) await this._removeWorkFile(item);
+        for (const p of all) {
+          const copy = await this._backupKept(p, keptRoot);
+          if (copy === undefined || (copy === null) !== absent.has(p)) throw changedWhileKeeping();
+          if (copy) kept.set(p, copy);
+        }
+        for (const p of all) if (!await this.replaceKept(p, kept.get(p), head.get(p))) throw changedWhileKeeping();
       });
-      if (remove.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], remove);
-      const all = [...restore, ...remove];
+      await this.git.chunked(["reset", "-q"], all);
       await this.dropPending(all);
       await this.heldConflicts.drop(all);
       for (const e of entries) {
@@ -687,12 +680,13 @@ class AccessPart {
         this.heldOrphans?.delete(e.path);
         this.heldMoves?.delete(e.path);
       }
+      await this.heldSince?.update(this, this.accessHeld);
       if (this.heldOrphans) await this.writePending();
       this.showHeld();
-      const folderStr = kept.length ? `.git/${folder}` : "";
+      const folderStr = kept.size ? `.git/${folder}` : "";
       this._log("info", "sync.access-discarded", {
         count: entries.length, actions: [...new Set(entries.map(e => e.action))],
-        kept: kept.length, restored: back.length, removed: remove.length, folder: folderStr,
+        kept: kept.size, restored: back.length, removed: remove.length, folder: folderStr,
       }, { keep: true });
       return { path: entries[0].path, action: entries[0].action, count: entries.length, kept: folderStr, restored: back, removed: remove };
     });
@@ -702,14 +696,12 @@ class AccessPart {
 
   async keepHeldForPull(paths) {
     const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder);
-    const inHead = await lsTreeNames(this.git, "HEAD", paths), kept = [];
+    const head = await this.treeEntries("HEAD", paths), kept = [];
     await this.loadPending();
     for (const p of paths) {
       const gone = await this.inFileQueue(async () => {
-        if (await this._backupKept(p, keptRoot, { useLstat: true }) !== "ok") return false;
-        if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p], { queued: true });
-        else await this._removeWorkFile(p, { ignoreMissing: false });
-        return true;
+        const copy = await this._backupKept(p, keptRoot);
+        return copy && this.replaceKept(p, copy, head.get(p));
       });
       if (!gone) continue;
       for (const e of [...(this.accessHeld?.values() || [])]) if (e.path === p || e.from === p) { this.accessHeld.delete(e.path); this.heldMoves.delete(e.path); }
@@ -721,6 +713,7 @@ class AccessPart {
       kept.push(p);
     }
     if (kept.length) {
+      await this.heldSince?.update(this, this.accessHeld);
       await this.writePending();
       this.showHeld();
       this._log("info", "sync.access-kept-for-pull", { count: kept.length, paths: kept.slice(0, 20), folder: `.git/${folder}` }, { keep: true });
@@ -731,6 +724,7 @@ class AccessPart {
   async loadAudit() {
     if (this.auditState) return this.auditState;
     const read = await this.readJson(AUDIT);
+    if (read.failed) throw read.failed;
     if (read.unreadable) await this.keepUnreadable(AUDIT, "audit");
     const v = read.value || {};
     this.auditState = {
@@ -909,6 +903,6 @@ class AccessPart {
 }
 
 module.exports = {
-  AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE,
+  AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE,
   BLOB_BATCH_BYTES, chunksOf,
 };

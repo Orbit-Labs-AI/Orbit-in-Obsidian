@@ -61,6 +61,16 @@ async function meet(app, file, { join = savedAlone, show = showText, keep = null
   throw Object.assign(new Error(OPEN_NOTE_CHANGED), { code: "BUSY" });
 }
 
+function hasUnsavedText(leaves, file, raw) {
+  const expected = plain(raw);
+  return leaves.some(leaf => {
+    const view = leaf?.view;
+    if (view?.file?.path !== file.path) return false;
+    const shown = shownText(view);
+    return typeof shown === "string" ? plain(shown) !== expected : typeof view.getViewData === "function" || typeof view.editor?.getValue === "function";
+  });
+}
+
 async function saveOpenNote(app, file) {
   const open = panesOf(app, file);
   if (!open.length) return "clean";
@@ -68,4 +78,4 @@ async function saveOpenNote(app, file) {
   return (await meet(app, file)).answer;
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, meet, plain, inStyle, showing, panesOf, takenIn };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, hasUnsavedText, meet, plain, inStyle, showing, panesOf, takenIn };

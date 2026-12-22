@@ -207,6 +207,28 @@ test("the panel shows Ask to edit and uses Identity's API or the previous access
   assert.deepEqual(asked, [["api", "Notes/", "owner"], ["old", "Notes/", "owner"]]);
 });
 
+test("a failed batch of edit requests names the completed and failed paths without asking twice", async t => {
+  const calls = [], app = makeApp({ plugins: { "orbit-identity": { api: { version: 1, access: {
+    async askToEdit(path) {
+      calls.push(path);
+      if (path === "b.md") throw Object.assign(new Error("workspace still loading"), { code: "NOT_READY" });
+    },
+  } } } } });
+  const plugin = await loadPlugin({ app });
+  t.after(() => plugin.unloadAll());
+  withEngine(plugin, makeEngine({ heldEntry: p => heldItem(p) }));
+  await assert.rejects(plugin.api.request({ operation: "sync.access", action: "ask", paths: ["a.md", "b.md", "c.md"] }), err => {
+    assert.equal(err.code, "NOT_READY");
+    assert.match(err.message, /workspace still loading/);
+    assert.match(err.message, /a\.md/);
+    assert.match(err.message, /b\.md/);
+    assert.deepEqual(err.asked, [{ path: "a.md", owner: "owner" }]);
+    assert.equal(err.failed, "b.md");
+    return true;
+  });
+  assert.deepEqual(calls, ["a.md", "b.md"]);
+});
+
 test("sync.access takes several paths for every action that names held changes", async () => {
   const plugin = await loadPlugin();
   const held = new Map([["a.md", heldItem("a.md", { action: "delete" })], ["b.md", heldItem("b.md", { action: "delete" })], ["c.md", heldItem("c.md")]]);

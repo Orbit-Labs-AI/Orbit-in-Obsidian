@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -7,6 +7,8 @@ const path = require("node:path");
 const { execFileSync, execFile } = require("node:child_process");
 
 const SRC = path.resolve(__dirname, "../..");
+const { assertLinearCost } = require("../../orbit-core/test/helpers/cpu-growth.mjs");
+const { createClock } = require("../../orbit-testkit/clock.mjs");
 const guard = require("../src/access-guard");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
@@ -19,7 +21,9 @@ const { chunksOf } = require("../src/engine-access");
 const { createGit } = require("../src/git");
 const blocks = loadLocal(path.join(SRC, "orbit-decisions/src/blocks.js"), { TFile: class {}, setIcon() {}, Notice: class {}, Modal: class {}, Menu: class {} });
 const HOST = new Proxy({ Platform: {}, setIcon() {}, parseYaml: () => ({}), normalizePath: value => value }, { get: (target, key) => (key in target ? target[key] : class {}) });
-const ConfigSync = (loaded => loaded.ConfigSync || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST));
+const configClock = createClock();
+after(() => configClock.dispose());
+const { ConfigSync } = loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST, { globals: { window: configClock } });
 const memberFolders = loadLocal(path.join(SRC, "orbit-collab-core/member-folders.js"), HOST);
 
 const ID = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", ID2 = "11111111-2222-4333-8444-555555555555";
@@ -220,11 +224,13 @@ test("guard: the Board's pages count only in a real member folder directly under
   assert.equal(guard.boardKind("已完成任务 2026 Q4.md"), "personal-tasks");
 });
 
-test("guard: a very long front matter line is compared as raw text, at once (review N3)", () => {
-  const before = "---\nadded: 2026-11-01\n---\n正文\n", after = `---\nadded: 2026-11-01\nk${" ".repeat(64000)}x\n---\n正文\n`;
-  const started = Date.now(), result = judge(before, after);
+test("guard: a very long front matter line is compared as raw text in linear time", () => {
+  const before = "---\nadded: 2026-11-01\n---\n正文\n";
+  const result = assertLinearCost("front matter guard", 8000, 64000, size => {
+    const after = `---\nadded: 2026-11-01\nk${" ".repeat(size)}x\n---\n正文\n`;
+    return () => judge(before, after);
+  });
   assert.equal(result.exempt, false);
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });
 
 test("guard and rules: the committed note's policy, and restricted folders", () => {
@@ -282,6 +288,62 @@ const rulesOf = (rules, actor = "bob") => () => ({ rules: access.parseAccess(JSO
 const storeRecords = s => s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflicts\/[^/]+\.json$/i.test(line));
 const heldRecords = dir => { try { return fs.readdirSync(path.join(dir, ".git/orbit-sync/held-conflicts")).filter(name => name.endsWith(".json")); } catch { return []; } };
 
+test("a held edit keeps its age across a restart and only a newly held note triggers another notice", async t => {
+  const s = scratch(), notices = [], first = "产品/规则/说明.md", second = "产品/规则/丢弃页.md";
+  t.after(s.cleanup);
+  let now = Date.now();
+  const start = () => {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), onAccessHeld: report => notices.push(report.paths) });
+    bob.clock = { ...bob.clock, now: () => now };
+    return bob;
+  };
+  const before = start();
+  s.write(s.bob, first, "first draft\n");
+  await before.cycle("manual");
+  const since = before.status().heldAccess[0].since;
+  before.stop();
+  now += 86400000;
+  const after = start();
+  s.write(s.bob, second, "second draft\n");
+  await after.cycle("manual");
+  assert.deepEqual(after.status().heldAccess.map(i => [i.path, i.since]), [[first, since], [second, now]]);
+  assert.deepEqual(notices, [[first], [second]]);
+  assert.equal(s.read(s.bob, ".git/orbit-sync/held-merges.json"), null);
+  await after.discardHeld(first);
+  after.stop();
+  now += 86400000;
+  s.write(s.bob, first, "new draft\n");
+  const again = start();
+  await again.cycle("manual");
+  assert.equal(again.heldEntry(first).since, now);
+  assert.deepEqual(notices, [[first], [second], [first]]);
+  again.stop();
+});
+
+test("a different move source, a different action or a release starts a new hold, never a stale permission", async t => {
+  const s = scratch(), target = "产品/规则/新.md", notices = [];
+  t.after(s.cleanup);
+  const bob = engine(s.env, s.bob, { onAccessHeld: report => notices.push(report.paths) });
+  await bob.locate();
+  let now = 1000;
+  bob.clock = { ...bob.clock, now: () => now };
+  const hold = async (action, from, owner = "alice") => {
+    await bob.settleAccess(new Map([[target, { path: target, action, from, owners: [owner], reason: "rules" }]]));
+    return bob.heldEntry(target).since;
+  };
+  assert.equal(await hold("move", "公开/a.md"), 1000);
+  now = 2000;
+  assert.equal(await hold("move", "公开/a.md", "maint"), 1000);
+  assert.deepEqual(bob.heldEntry(target).owners, ["maint"]);
+  assert.equal(await hold("move", "公开/b.md"), 2000);
+  now = 3000;
+  assert.equal(await hold("create"), 3000);
+  await bob.settleAccess(new Map());
+  now = 4000;
+  assert.equal(await hold("create"), 4000);
+  assert.equal(notices.length, 4);
+});
+
 test("engine: a refused edit stays in place and unpublished; exempt writes, a grant and enforce off publish", async () => {
   const s = scratch();
   try {
@@ -324,6 +386,19 @@ test("engine: a refused edit stays in place and unpublished; exempt writes, a gr
     assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.reason]), [["产品/规则/丢弃页.md", "account"]]);
     assert.doesNotMatch(s.remoteText("产品/规则/丢弃页.md"), /账号未知/);
   } finally { s.cleanup(); }
+});
+
+test("engine: an edit to a shared note in a folder whose name ends in a dot goes out where the rules allow it", async t => {
+  const s = scratch(), note = "公开/Acme Inc./纪要.md";
+  t.after(s.cleanup);
+  s.write(s.maint, note, "第一行。\n");
+  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "note"); s.git(s.maint, "push", "-q");
+  s.git(s.bob, "pull", "-q");
+  const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+  s.write(s.bob, note, "第一行。\nbob 的补充。\n");
+  await bob.cycle("manual");
+  assert.deepEqual(bob.status().heldAccess, []);
+  assert.match(s.remoteText(note), /bob 的补充/);
 });
 
 test("engine: a pull merges into a held file without writing over it; its conflict records stay on the device until the change is published (review S10)", async () => {
@@ -433,16 +508,18 @@ test("engine: a pull that deletes or moves away a held note leaves the member's 
     s.write(s.bob, "产品/规则/丢弃页.md", "原文。bob 的修改。\n");
     await bob.cycle("manual");
     assert.equal(bob.status().heldAccess.length, 2);
+    const { ino } = fs.statSync(path.join(s.bob, "产品/规则/说明.md"));
     s.git(s.maint, "rm", "-q", "产品/规则/说明.md");
     s.git(s.maint, "mv", "产品/规则/丢弃页.md", "产品/规则/改名页.md");
     s.git(s.maint, "commit", "-q", "-m", "delete and rename"); s.git(s.maint, "push", "-q", "origin", "collab");
     await bob.cycle("manual");
     assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "the pull went through");
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), "bob 改过的说明。\n", "the member's text stays at its path");
+    assert.equal(fs.statSync(path.join(s.bob, "产品/规则/说明.md")).ino, ino, "it never left its place, so Obsidian keeps its tab open");
     assert.equal(s.read(s.bob, "产品/规则/丢弃页.md"), "原文。bob 的修改。\n");
     assert.equal(s.read(s.bob, "产品/规则/改名页.md"), "原文。\n", "the team's renamed note arrived");
     assert.deepEqual(s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflict/i.test(line)), [], "nothing was set aside as a copy");
-    assert.deepEqual(fs.readdirSync(path.join(s.bob, ".git/orbit-sync/held-aside")), [], "nothing left aside");
+    assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-aside")), false, "nothing was moved aside");
     assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]).sort(), [["orphan", "产品/规则/丢弃页.md"], ["orphan", "产品/规则/说明.md"]]);
     const deleted = heldRecords(s.bob).map(name => JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-conflicts", name), "utf8")));
     assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]).sort(), [["deleted", "theirs", "产品/规则/丢弃页.md", "maint"], ["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
@@ -786,7 +863,7 @@ test("engine: a verdict is judged again after a rewrite that keeps the size and 
   } finally { s.cleanup(); }
 });
 
-test("engine: the fast-forward never stashes held files, whatever merge.autoStash says (review N10)", async () => {
+test("engine: a pull never stashes held files, whatever merge.autoStash says (review N10)", async () => {
   const s = scratch();
   try {
     s.git(s.bob, "config", "merge.autoStash", "true");
@@ -798,8 +875,7 @@ test("engine: the fast-forward never stashes held files, whatever merge.autoStas
     s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint。"));
     await maint.cycle("manual");
     await bob.cycle("manual");
-    const merge = calls.find(args => args.includes("merge") && args.includes("--ff-only"));
-    assert.ok(merge.includes("--no-autostash"), merge.join(" "));
+    assert.deepEqual(calls.filter(args => args.includes("merge") || args.includes("stash")), []);
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), SAID.replace("第一段原文。", "第一段原文。bob。").replace("第三段原文。", "第三段原文。maint。"));
     assert.equal(s.git(s.bob, "stash", "list").trim(), "");
   } finally { s.cleanup(); }

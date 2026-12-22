@@ -142,7 +142,7 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
   vault.getAbstractFileByPath = () => null;
   vault.adapter = {
     exists: async path => files.has(path),
-    read: async path => { if (!files.has(path)) throw new Error(`ENOENT ${path}`); return files.get(path); },
+    read: async path => { if (!files.has(path)) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" }); return files.get(path); },
     write: async (path, text) => { files.set(path, text); },
     list: async () => ({ files: [], folders: [] }),
   };
