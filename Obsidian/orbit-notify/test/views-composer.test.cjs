@@ -77,6 +77,16 @@ test("a reply under way stays in its card with its text when a newer comment lea
   same(field(), null, "a sent reply leaves the card");
 }));
 
+test("a reply under way is back in its card with its text after the inbox was closed and opened again", () => scene({}, async ({ view, plugin, reply }, env) => {
+  reply("Half a sentence");
+  await view.onClose();
+  const again = openView(env, env.ReminderView, plugin);
+  await again.onOpen();
+  await env.advance(2000);
+  assert.equal(again.contentEl.querySelector(CARD + " textarea")?.value, "Half a sentence");
+  await again.onClose();
+}));
+
 test("Reply on a card whose newer comment leads turns the reply under way to that comment and keeps its text", () => scene({}, async ({ card, field, reply, newer, posted }, env) => {
   const input = reply("Thanks, both");
   await newer();
