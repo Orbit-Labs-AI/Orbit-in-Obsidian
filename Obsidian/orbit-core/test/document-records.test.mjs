@@ -134,6 +134,25 @@ describe("a page that changes hands", () => {
     assert.deepEqual(rights(), ["participants", "dave", "frank"]);
   });
 
+  it("the editors whom the page showed when a maintainer limited it to them stay when its owner hands it over", async t => {
+    const { save, handOver, rights } = await team(t);
+    await save("alice", { permission: "participants", editors: ["bob", "dave"] });
+    await save("carol", { permission: "owner" });
+    await save("carol", { permission: "participants" });
+    await handOver("alice", "bob");
+    assert.deepEqual(rights(), ["participants", "bob", "dave"]);
+  });
+
+  it("an owner who only limits their page to its editors says nothing about who they are, so a maintainer's choice that they had not seen stays", async t => {
+    const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } }), alice = await open(t, vault, "alice", { admins: ["carol"] });
+    await alice.store.saveDocument(PLAN, { permission: "team", editors: ["dave"] });
+    const [{ doc, at: seenAt }] = vault.lines();
+    await alice.store.saveDocument(PLAN, { permission: "participants" });
+    vault.put(fileOf("carol", seenAt), lineOf("carol", PLAN, { editors: ["erin"] }, { at: seenAt, doc, seq: 9 }));
+    await alice.store.reload();
+    assert.deepEqual([...alice.page().editors], ["erin"]);
+  });
+
   it("what its owner had opened stays open when a maintainer hands it over, also to the owner's renamed account, and closes when only the owner says so", async t => {
     for (const [by, to, permission] of [["carol", "bob", "team"], ["carol", "alice-w", "team"], ["alice", "bob", "owner"]]) {
       const { save, handOver, rights } = await team(t);

@@ -188,7 +188,7 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 
 1. An earlier owner can only narrow. Every way in which the page may have come to its present owner is worked out by itself, and the strictest result counts. So nobody opens a page by claiming that it was once theirs.
 2. A restriction therefore stays when the page changes hands. An editor whom an earlier owner took out stays out, and one whom only the earlier owner let in waits until the new owner names them. A hand-over by an admin changes nobody's right.
-3. The next change of `permission` or `editors` records both as the page showed them, and that settles it.
+3. The next change of `permission` or `editors` records both as the page showed them, and that settles it. An admin who limits somebody else's page to its participants always records the editors shown, so these stay when the page changes hands.
 4. An owner who was entered by hand starts anew: what the earlier one had set no longer counts.
 5. With more than 200 possible ways the page counts as `owner` until its owner or an admin chooses again.
 6. A line stands behind the one that it names in `after`, whatever the clocks say. Only between other lines the time decides.
