@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { createVault, fileOf, lineOf, openDevice, turns } from "./helpers/document-host.mjs";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { createVault, fileOf, FOLDER, lineOf, openDevice, turns } from "./helpers/document-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { readDocument, taskStoreOf } = require("../collab/document-store.js");
@@ -23,6 +24,40 @@ describe("the files that hold the records of the pages", () => {
     const bob = await ready(openDevice(vault, "bob")), [plan, other, old] = Object.keys(pages).map(path => readDocument(bob.app, path));
     assert.deepEqual([plan.permission, other.permission, other.editors, old.priority], ["owner", "participants", ["carol"], "low"]);
     await closeAll(first, second, bob);
+  });
+
+  it("keep the next permission and report one damaged line when another write tears between the read and the append", async t => {
+    const path = "Plan.md", host = createObsidian({ files: { [path]: "---\nOwner: alice\n---\nPlan" } });
+    const { app, disk } = host, warnings = [];
+    let close;
+    t.after(async () => { try { await close?.(); } finally { await host.dispose(); } });
+    await host.start();
+    await host.metadataCache.flush();
+    const open = async () => {
+      const { openTaskStore, taskStoreOf } = host.sandbox().source("orbit-core/collab/document-store.js");
+      close = openTaskStore(app, {
+        actor: () => "alice", device: () => "one", folder: () => FOLDER,
+        logger: { warn: (event, data) => warnings.push({ event, ...data }) },
+      });
+      const store = taskStoreOf(app);
+      await store.whenReady();
+      return store;
+    };
+    const store = await open();
+    await store.saveDocument(path, { priority: "high" });
+    const [file] = disk.paths(FOLDER);
+    disk.faults.before("appendFile", { path: file }, async () => {
+      disk.faults.tear("appendFile", { path: file, code: "ENOSPC" });
+      await assert.rejects(disk.fs.promises.appendFile(disk.at(file), disk.text(file)), { code: "ENOSPC" });
+    });
+    assert.equal((await store.saveDocument(path, { permission: "owner" })).permission, "owner");
+    await close();
+    const reopened = await open();
+    await reopened.reload();
+    const page = reopened.read(path);
+    assert.deepEqual([page.priority, page.permission], ["high", "owner"]);
+    assert.deepEqual(warnings, [{ event: "documents.lines-skipped", path: file, damaged: 1, foreign: 0 }]);
+    assert.equal(foldDocuments(disk.tree(FOLDER)).read(path, "alice").permission, "owner");
   });
 
   it("count for their page whatever their line ends, a byte order mark and the Unicode spelling of its name", async () => {
