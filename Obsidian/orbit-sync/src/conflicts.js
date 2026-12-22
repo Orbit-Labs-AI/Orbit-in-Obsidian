@@ -7,7 +7,7 @@ const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
-const { formatJson, isCopyOf, matches, tokens } = require("./merge");
+const { formatJson, isCopyOf, matches, passageAt, tokens } = require("./merge");
 const { UNSAFE } = require("./git");
 
 registerCatalogs([
@@ -41,7 +41,10 @@ function validRecord(v) {
 function atItsPlace(text, at, { kind, quote, prefix, suffix }) {
   if (kind === "frontmatter") return at < (PROPERTIES.exec(text)?.[0].length ?? 0);
   const before = prefix.slice(-NEIGHBOUR), after = suffix.slice(0, NEIGHBOUR);
-  return !(before || after) || Boolean(before && text.slice(0, at).endsWith(before)) || Boolean(after && text.startsWith(after, at + quote.length));
+  const end = at + quote.length;
+  if (!(before || after) || (before && text.slice(0, at).endsWith(before)) || (after && text.startsWith(after, end))) return true;
+  if (!before && at === 0 && !text.includes(after)) return quote.endsWith("\n") || text[end] === "\n";
+  return !after && end === text.length && !text.includes(before) && (at === 0 || text[at - 1] === "\n");
 }
 
 function locatePassage(raw, rec) {
@@ -111,7 +114,7 @@ class ConflictStore {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, records: new Map(), files: new Map(), loaded: false,
-      resolving: new Map(), runningLoad: null, queuedLoad: null, removedDuringLoad: null,
+      resolving: new Map(), positions: new WeakMap(), runningLoad: null, queuedLoad: null, removedDuringLoad: null,
     });
   }
   get folder() { return this.plugin.conflictFolder(); }
@@ -137,7 +140,11 @@ class ConflictStore {
           if (!f.endsWith(".json")) continue;
           let rec = null;
           try { rec = validRecord(JSON.parse(await adapter.read(f))); } catch {}
-          if (rec && !next.has(rec.id)) { next.set(rec.id, rec); files.set(rec.id, f); }
+          if (rec && !next.has(rec.id)) {
+            const known = this.records.get(rec.id);
+            next.set(rec.id, isDeepStrictEqual(known, rec) ? known : rec);
+            files.set(rec.id, f);
+          }
         }
       }
     } finally { if (this.removedDuringLoad === removed) this.removedDuringLoad = null; }
@@ -276,13 +283,24 @@ class ConflictStore {
     }
     await this.remove(rec);
   }
-  rewrite(file, rec, change) {
-    return this.app.vault.process(file, raw => {
-      const text = normalized(raw), at = locatePassage(raw, rec);
+  async rewrite(file, rec, change) {
+    const updates = [];
+    await this.app.vault.process(file, raw => {
+      const text = normalized(raw), at = locatePassage(raw, this.positions.get(rec) || rec);
       if (!at) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
       const { from, to, insert } = change(text, at), next = text.slice(0, from) + insert + text.slice(to);
+      for (const other of this.records.values()) {
+        if (other === rec || other.path !== rec.path || !["text", "frontmatter"].includes(other.kind)) continue;
+        const pos = this.positions.get(other) || other;
+        if (pos.from < to && pos.to > from) continue;
+        if (!pos.quote || pos.to - pos.from !== pos.quote.length || pos.from < pos.prefix.length
+          || !text.startsWith(pos.prefix + pos.quote + pos.suffix, pos.from - pos.prefix.length)) continue;
+        const shift = pos.from >= to ? insert.length - (to - from) : 0;
+        updates.push([other, { ...other, ...passageAt(next, pos.from + shift, pos.to + shift) }]);
+      }
       return (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next);
     });
+    for (const [record, position] of updates) this.positions.set(record, position);
   }
 }
 
