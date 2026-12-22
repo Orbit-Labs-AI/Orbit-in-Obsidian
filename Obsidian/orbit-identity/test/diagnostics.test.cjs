@@ -60,15 +60,16 @@ test("performance records stay in .git while warnings and errors reach the share
   storeLayout.setStoreRoot("Collaboration");
   storeLayout.setLayout(2);
   Object.assign(plugin, { layoutStarted: true, layoutConfirmed: true, actor: "octocat" });
+  const before = new Set(disk.paths()), logger = plugin.logger;
   plugin.configureDiagnostics();
-  const logger = plugin.logger;
   logger.perf("startup.phase", 42, { phase: "boot" });
   logger.perf("startup.slow", 300, { phase: "boot" });
   logger.warn("diag.warning", { detail: "check" });
   logger.error("diag.error", new Error("failed"));
   await logger.sink.flush();
+  await host.settle();
 
-  const sharedEntries = disk.paths().filter(file => file.endsWith(".jsonl") && !file.startsWith(".git/")).map(file => [file, disk.text(file)]);
+  const sharedEntries = disk.paths().filter(file => !before.has(file) && !file.startsWith(".git/")).map(file => [file, disk.text(file)]);
   assert.ok(sharedEntries.length > 0, "warn/error must flush to place('diagnostics')");
   for (const [trackedPath, raw] of sharedEntries) {
     assert.ok(trackedPath.startsWith("Collaboration/log/diagnostics/"));

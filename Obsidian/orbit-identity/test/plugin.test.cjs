@@ -223,8 +223,7 @@ test("rejects unsafe, excluded and non-Markdown paths before any vault lookup", 
     "Ignored/note.md", "core-denied.md",
   ];
   vault.setConfig("userIgnoreFilters", ["Ignored/"]);
-  const paths = source("orbit-core/storage/vault-paths.js"), safe = paths.safeNotePath;
-  paths.safeNotePath = name => name !== "core-denied.md" && safe(name);
+  source("orbit-core/storage/vault-paths.js").safeNotePath = name => name !== "core-denied.md";
   const exists = vault.adapter.exists, calls = [];
   vault.adapter.exists = file => { calls.push(file); return exists(file); };
   for (const notePath of blocked) {

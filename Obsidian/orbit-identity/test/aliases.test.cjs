@@ -83,6 +83,10 @@ test("member mutations recheck alias collisions at the final journal append and 
   await plugin.mutate("member", "alice", { label: "Next" });
   assert.deepEqual(calls, ["preflight", "append", "folders"]);
   assert.deepEqual(card.values.aliases, ["阿青", "Alice Chen"]);
+  extension.ready = false;
+  calls.length = 0;
+  await plugin.mutate("member", "alice", { label: "Later" });
+  assert.deepEqual(calls, ["append"], "folders wait until Identity is ready");
 });
 
 test("person rendering is text-only, alias-centric for mentions, and color-stable by login", async t => {

@@ -12,7 +12,8 @@ async function open(t) {
 }
 
 test("task comment create/edit/delete project only after successful journal writes; decision comments skip projection", async t => {
-  const { plugin } = await open(t), projected = [], pinned = [], records = new Map();
+  const { plugin, extension } = await open(t), projected = [], pinned = [], synced = [], records = new Map();
+  extension.syncFolders = async id => { synced.push(id); };
   Object.assign(plugin.workspaceService, {
     get: id => (id === "task" ? {} : null),
     pinTask: async id => { pinned.push(id); },
@@ -35,6 +36,7 @@ test("task comment create/edit/delete project only after successful journal writ
   plugin.journal.mutate = async () => { throw new Error("Append failed"); };
   await assert.rejects(plugin.mutate("comment", "c", { text: "Unwritten" }), /Append failed/);
   assert.equal(projected.length, 3);
+  assert.deepEqual(synced, [], "a comment never sets up member folders");
 });
 
 test("a direct decision comment write checks for a deleted page again after waiting to append", async t => {
