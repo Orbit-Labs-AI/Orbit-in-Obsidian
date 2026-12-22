@@ -146,7 +146,7 @@ test("words that the member has just typed are saved before the people of the pa
   host.plugin.registerEvent(host.vault.on("modify", file => { if (file.path === PLAN) saved.push(host.disk.text(PLAN)); }));
   await host.request("document.reviewers", { path: PLAN, set: ["carol"] });
   assert.deepEqual(saved, [`${text}Typed.\n`, host.disk.text(PLAN)]);
-  assert.deepEqual([view.saves, view.dirty, view.lastSavedData], [0, false, saved[0]]);
+  assert.deepEqual([view.saves, view.dirty, view.lastSavedData, view.getViewData()], [0, false, saved[1], saved[1]]);
   assert.match(host.disk.text(PLAN), /Typed\./);
   assert.deepEqual(host.properties(PLAN).Reviewer, ["carol"]);
   const other = await open(t), late = await pane(other, { typed: `${text}Typed.\n` }), pulled = `${text}Pulled.\n`;
