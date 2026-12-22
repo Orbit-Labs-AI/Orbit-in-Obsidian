@@ -161,6 +161,8 @@ Team vaults generate plenty of background Git commits, yet only a handful requir
 
 At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds. Each section opens with 30 rows and loads older ones when you scroll to its end.
 
+If another program locks a local notification file, Orbit Notify tries again. If it still cannot read the file, it pauses delivery and leaves your inbox and receipts intact. Restart Obsidian when the file is available again.
+
 From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and shows the same objects, so the two never disagree:
 
 | Board panel | To-do | Activity |

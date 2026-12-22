@@ -220,6 +220,12 @@ function makeMemoryApp(initialFiles = {}, { basePath = "/tmp/synthetic-vault" } 
         async exists(p) { return files.has(p) || dirs.has(p); },
         async read(p) { if (!files.has(p)) throw new Error(`ENOENT: ${p}`); return files.get(p); },
         async write(p, data) { ensureDirs(p); files.set(p, String(data)); },
+        async append(p, data) { await this.write(p, (files.get(p) ?? "") + data); },
+        async process(p, change) {
+          const before = await this.read(p), next = change(before);
+          if (before !== next) await this.write(p, next);
+          return next;
+        },
         async mkdir(p) {
           const parts = String(p || "").split("/").filter(Boolean);
           for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join("/"));

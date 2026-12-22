@@ -22,7 +22,7 @@ node Obsidian/orbit-collab-core/build.mjs
 node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
 ```
 
-End users install packaged releases via the one-step installers in `Obsidian/installer/`. Update all installed Team plugins together.
+End users install packaged releases via the one-step installers in `Obsidian/installer/`. If a Windows drive cannot report a vault's final path, the installer uses the full folder path and still lists the other vaults. Update all installed Team plugins together.
 
 ## Verification and release status
 

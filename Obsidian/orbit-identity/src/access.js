@@ -203,18 +203,22 @@ class AccessHost {
   write(change) {
     const run = this.queue.then(async () => {
       await this.ready();
-      if (!access.can(this.context(), this.plugin.getActor(), "manage", "").ok) {
-        throw refuse(t("Only a maintainer can change owners and permissions."), "FORBIDDEN");
-      }
-      const currentText = await this.readText(this.file);
+      const adapter = this.app.vault.adapter, file = this.file, actor = this.plugin.getActor();
+      const check = () => {
+        if (this.disposed) throw refuse(t("Orbit was turned off or updated before this was saved, so nothing was changed. Try again."), "NOT_READY");
+        if (this.plugin.getActor() !== actor) throw refuse(t("Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again."), "NOT_READY");
+        if (this.file !== file || !access.can(this.context(), actor, "manage", "").ok) {
+          throw refuse(t("Only a maintainer can change owners and permissions."), "FORBIDDEN");
+        }
+      };
+      check();
+      const currentText = await adapter.exists(file) ? await adapter.read(file) : null;
       const current = access.parseAccess(currentText, { privateFolder: this.state.protection?.privateFolder || "" });
       const next = await change({ enforce: current.enforce, rules: { ...current.rules } });
       if (!next) return this.rules();
       const text = access.serializeAccess(next);
       if (text === currentText) return this.rules();
-      const folder = this.file.slice(0, this.file.lastIndexOf("/")), adapter = this.app.vault.adapter;
-      if (!await adapter.exists(folder)) await adapter.mkdir(folder);
-      await adapter.write(this.file, text);
+      await require("../../orbit-collab-core/team-file").replaceTeamFile(adapter, file, currentText, text, { check });
       await this.load();
       return this.rules();
     });
@@ -262,7 +266,10 @@ class AccessHost {
       const rules = {};
       for (const [k, r] of Object.entries(state.rules)) rules[access.renamedKey(k, from, to) ?? k] = r;
       return { ...state, rules };
-    }).catch(err => this.plugin.logger?.warn?.("access.rename-failed", { from, to, error: err.message }));
+    }).catch(err => {
+      this.plugin.logger?.warn?.("access.rename-failed", { from, to, error: err.message });
+      if (!this.disposed) this.plugin.notifyError?.(err);
+    });
   }
   async request(operation, args) {
     await this.ready();

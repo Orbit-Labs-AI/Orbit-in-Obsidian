@@ -24,7 +24,7 @@ const {
   errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
-const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
+const { DeliveryStore, deliveryFolder, UNREADABLE_STATE, STATE_UNREADABLE, DEVICE_UNREADABLE } = require("./delivery-store");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
 
 const DEVICE = "orbit-notify-device", SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/;
@@ -94,6 +94,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
 ]);
@@ -141,8 +142,6 @@ const COMMANDS = [
   ["retry-banners", "Retry failed banners", p => p.retry()],
   ["mark-all-read", "Mark all activity read", p => p.markAllRead()],
 ];
-const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
-const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
 const isInt = Number.isSafeInteger, isArr = Array.isArray, fromEnt = Object.fromEntries, hasOwn = Object.hasOwn;
 const notReady = (msg, extra = {}) => Object.assign(new Error(msg), { notReady: true, ...extra });
 const headMoveOf = d => {
@@ -331,13 +330,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       provide: (id, prov) => this.provided.provide(id, prov), withdraw: id => this.provided.withdraw(id),
     });
     this.startCount();
+    const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
     this.deliveryStore = new DeliveryStore({
       folder: deliveryFolder({
         basePath: this.app.vault?.adapter?.getBasePath?.(),
         pluginDir: this.manifest?.dir || `${this.app.vault?.configDir || ".obsidian"}/plugins/orbit-notify`,
         device: deviceIdOf(this.app),
       }),
-      readData: () => this.loadData(), writeData: d => this.saveData(d), initial: initialState,
+      initial: initialState,
+      readData: async () => {
+        const { state, data } = await readPluginData(this);
+        return state === "unreadable" ? undefined : data;
+      },
+      writeData: async data => {
+        if (await savePluginData(this, data) === "changed") void this.run(() => this.onExternalSettingsChange(), false);
+      },
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
       onEmptyState: file => this.logger?.warn("notify.state-empty", { file }),
     });
@@ -474,9 +481,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async onExternalSettingsChange() {
     if (!this.active || !this.delivery) return;
-    const saved = await this.loadData().catch(() => null);
+    const saved = await this.delivery.serial(() => this.deliveryStore.readData());
+    if (!this.active) return;
+    this.deliveryStore.noteData(saved);
     if (!isObj(saved)) return;
-    this.deliveryStore?.noteData(saved);
     const st = this.delivery.state, patch = {};
     for (const k of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (hasOwn(saved, k) && saved[k] !== st[k]) patch[k] = saved[k];
     if (isObj(saved.kinds) && JSON.stringify({ ...st.kinds, ...saved.kinds }) !== JSON.stringify(st.kinds)) patch.kinds = saved.kinds;
