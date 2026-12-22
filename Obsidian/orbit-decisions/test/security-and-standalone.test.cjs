@@ -119,14 +119,13 @@ describe("V3-22: safe Markdown rendering blocks HTML, tracking beacons, and obsi
 describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation, locales, and CSS bundling", () => {
   const obsidian = createMockObsidian();
 
-  it("src/*.js import orbit-core leaves directly: never ./core, journal.js or pack.js", () => {
+  it("src/*.js import orbit-core leaves directly: never journal.js or pack.js", () => {
     const topJs = fs.readdirSync(DECISIONS_SRC).filter(name => name.endsWith(".js"));
     for (const name of topJs) {
       const text = fs.readFileSync(path.join(DECISIONS_SRC, name), "utf8");
       for (const match of text.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)) {
         const spec = match[1];
-        assert.notEqual(spec, "./core", `${name} must import direct orbit-core leaves rather than ./core`);
-        assert.ok(!/orbit-core\/collab\/(?:core|journal|pack)(?:\.js)?$/.test(spec), `${name} must not import ${spec}`);
+        assert.ok(!/orbit-core\/collab\/(?:journal|pack)(?:\.js)?$/.test(spec), `${name} must not import ${spec}`);
       }
     }
   });

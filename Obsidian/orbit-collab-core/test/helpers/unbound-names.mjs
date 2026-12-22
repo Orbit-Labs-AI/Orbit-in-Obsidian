@@ -4,7 +4,7 @@ import { loadAcorn } from "../../../orbit-core/build/comments.mjs";
 
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 const CLASSES = new Set(["ClassDeclaration", "ClassExpression"]);
-const BLOCKS = new Set(["Program", "BlockStatement", "StaticBlock", "SwitchStatement", "ForStatement", "ForInStatement", "ForOfStatement"]);
+const BLOCKS = new Set(["Program", "BlockStatement", "StaticBlock", "ForStatement", "ForInStatement", "ForOfStatement"]);
 const NAMED_PARTS = new Set(["Property", "MethodDefinition", "PropertyDefinition"]);
 const WITHOUT_NAMES = new Set(["BreakStatement", "ContinueStatement", "MetaProperty"]);
 
@@ -45,7 +45,10 @@ function blockNames(node) {
 function unboundNames(program, host) {
   const found = [];
   const visit = (node, scopes) => {
-    const visitAll = (nodes, names) => nodes.filter(Boolean).forEach(child => visit(child, names ? [...scopes, new Set(names)] : scopes));
+    const visitAll = (nodes, names) => {
+      const inner = names?.length ? [...scopes, new Set(names)] : scopes;
+      for (const child of nodes) if (child) visit(child, inner);
+    };
     if (node.type === "Identifier") {
       if (!scopes.some(names => names.has(node.name))) found.push(node);
     } else if (node.type === "MemberExpression") visitAll([node.object, node.computed && node.property]);
@@ -53,10 +56,15 @@ function unboundNames(program, host) {
     else if (node.type === "LabeledStatement") visitAll([node.body]);
     else if (FUNCTIONS.has(node.type)) {
       const own = node.type === "ArrowFunctionExpression" ? [] : ["arguments", node.id?.name];
-      visitAll([...node.params, node.body], [...own, ...node.params.flatMap(namesIn), ...hoistedNames(node.body)]);
+      const parameters = [...own, ...node.params.flatMap(namesIn)];
+      visitAll(node.params, parameters);
+      visitAll([node.body], [...parameters, ...hoistedNames(node.body)]);
     } else if (CLASSES.has(node.type)) visitAll([node.superClass, node.body], [node.id?.name]);
     else if (node.type === "CatchClause") visitAll([node.param, node.body], namesIn(node.param));
-    else if (BLOCKS.has(node.type)) visitAll(childrenOf(node), [...blockNames(node), ...(node.type === "Program" || node.type === "StaticBlock" ? hoistedNames(node) : [])]);
+    else if (node.type === "SwitchStatement") {
+      visit(node.discriminant, scopes);
+      visitAll(node.cases, blockNames(node));
+    } else if (BLOCKS.has(node.type)) visitAll(childrenOf(node), [...blockNames(node), ...(node.type === "Program" || node.type === "StaticBlock" ? hoistedNames(node) : [])]);
     else if (!WITHOUT_NAMES.has(node.type)) visitAll(childrenOf(node));
   };
   visit(program, [host]);

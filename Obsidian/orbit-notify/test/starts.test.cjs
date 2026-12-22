@@ -4,16 +4,16 @@ const { createMembers, identityApi, FIXTURE_NOW_MS } = require("./helpers/notify
 
 const HOUR = 3600000;
 
-async function deviceOf(t, login, now = FIXTURE_NOW_MS) {
-  const members = createMembers(t, { now });
+async function deviceOf(t, login, options) {
+  const members = createMembers(t, options);
   const api = { ...identityApi({ actor: login }), moves: { version: 1, history: () => [] } };
   const member = await members.device(login, { api });
   const { digest } = member.source("orbit-collab-core/markdown.js");
-  return { ...member, subjectOf: (...parts) => digest(JSON.stringify(parts)) };
+  return { ...member, disk: members.disk, subjectOf: (...parts) => digest(JSON.stringify(parts)) };
 }
 
 test("a page that asks for a second review is open and unread, although the mark of its archived first review reached the device after the request; a mark made in the second round hides it", async t => {
-  const login = "yhyfhgs", { plugin, store, api, subjectOf } = await deviceOf(t, login, Date.parse("2026-12-03T20:00:00.000Z"));
+  const login = "yhyfhgs", { plugin, store, api, subjectOf } = await deviceOf(t, login, { now: Date.parse("2026-12-03T20:00:00.000Z") });
   const id = subjectOf(login, "page", "Human/Plan.md", 2), first = Date.parse("2026-12-01T19:42:07.854Z"), second = Date.parse("2026-12-03T07:00:00.000Z");
   const row = { id, kind: "page", targetId: "Human/Plan.md", sourcePath: "Human/Plan.md", category: "page-review", round: 2, since: "2026-12-03T06:44:25.779Z", title: "Plan", reason: "Agent page waits for your review" };
   store.set("a:" + id, first, Date.parse("2026-12-03T06:45:34.055Z"));
@@ -55,4 +55,29 @@ test("a decision to-do whose vote started again is open although its subject was
   assert.equal(plugin.todoRead(row.id, "alice"), false);
   plugin.noteSince([plain]);
   assert.equal(plugin.todoRead(row.id, "alice"), true);
+});
+
+test("an archived to-do of a page that moved stays archived while Orbit does not know yet where the page is, and goes when the page is gone", async t => {
+  const { plugin, store, api, app, clock, disk } = await deviceOf(t, "alice", { files: { "Plan.md": "The plan" } });
+  const row = { id: "d".repeat(64), kind: "page", targetId: "Plan.md", sourcePath: "Plan.md", category: "page-review", title: "Plan", reason: "Waits for your review" };
+  plugin.todoList([row], api, "alice", clock.now());
+  store.set("a:" + row.id, clock.now());
+  await clock.advance(1000);
+  disk.outside.mkdir("Work");
+  disk.outside.rename("Plan.md", "Work/Plan.md");
+  let isRead = false;
+  const here = path => Boolean(app.vault.getFileByPath(path));
+  Object.assign(api.moves, { ready: () => isRead, resolve: path => (here(path) ? path : isRead && here("Work/Plan.md") ? "Work/Plan.md" : null) });
+  const listed = async () => {
+    await clock.advance(1000);
+    plugin.changed();
+    return plugin.todoList([], api, "alice", clock.now()).archived.map(item => item.targetId);
+  };
+  const marks = () => ["s:" + row.id, "a:" + row.id].map(key => store.get(key) !== undefined);
+  await listed();
+  assert.deepEqual([here("Plan.md"), here("Work/Plan.md"), marks()], [false, true, [true, true]]);
+  isRead = true;
+  assert.deepEqual([await listed(), marks()], [["Work/Plan.md"], [true, true]]);
+  disk.outside.remove("Work/Plan.md");
+  assert.deepEqual([await listed(), marks()], [[], [false, false]]);
 });

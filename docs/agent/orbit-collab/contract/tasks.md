@@ -202,10 +202,11 @@ All changes that Board makes, also for other plugins, go through `writeTask`:
 
 ## Linked pages
 
-1. `links` and `note` hold the paths as they were saved. Everywhere they are shown as the place where the page is now.
-2. The stored path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known. It follows only when the history of moves is complete and names one place.
-3. If no move is known, a link in the readable line that Obsidian has changed counts, as long as the file name is the same.
-4. Otherwise the path stays, also when the page is gone. Orbit never guesses.
+1. `links` and `note` hold the paths as they were saved. They are shown as the place where the page is now, if the history of moves is complete and names one place; otherwise as saved. Where a shown link differs from the saved one, `movedLinks` gives the saved paths behind it.
+2. The saved path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known.
+3. For a page that Git has never seen, a link in the readable line that Obsidian has changed counts, as long as the file name is the same and no other page has left that place.
+4. Otherwise the path stays, also when the page is gone, and while the commits of a pull are being read. Orbit never guesses.
+5. A change sends the whole list `links`. What it sends back as shown keeps the page that was meant.
 
 ## Period pages
 

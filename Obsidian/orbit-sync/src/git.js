@@ -163,6 +163,12 @@ async function catCheck(git, specs, fmt = "") {
   return (await catIn(git, fmt ? `--batch-check=${fmt}` : "--batch-check", specs)).stdout.toString("utf8").split("\n");
 }
 
+async function committedHere(git, head, p) {
+  const sha = await git.trimmed(["log", "-1", "--format=%H", head, "--", p]);
+  const moves = sha ? await git.text(["log", "--walk-reflogs", "-n", "1000", "--format=%H %gs", "HEAD", "--"], { ok: [0, 128] }) : "";
+  return moves.split("\n").some(line => line.startsWith(`${sha} commit`));
+}
+
 async function versionInHistory(git, head, blobs) {
   if (!blobs.size || ![...blobs.values()].every(Boolean)) return false;
   if (blobs.size === 1) {
@@ -497,7 +503,7 @@ function createGit({
 }
 
 module.exports = {
-  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid, bytesForBlob, lfBytes, versionInHistory,
+  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid, bytesForBlob, lfBytes, versionInHistory, committedHere,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
   parseMergeTree, parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,

@@ -7,7 +7,9 @@ const loadNotify = host => {
   const sandbox = createSandbox(host), src = name => path.resolve(__dirname, "../src", name);
   return { Notify: sandbox.require(src("plugin.js")), ReminderView: sandbox.require(src("view.js")).ReminderView, BulletinView: sandbox.require(src("bulletin.js")).BulletinView };
 };
-const { Journal, newId, ROOT } = require("../../orbit-collab-core/core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { newId } = require("../../orbit-core/runtime/ids");
+const ROOT = require("../../orbit-core/collab/core-constants").ROOT_OF();
 const { NotificationDelivery } = require("../../orbit-collab-core/notifications");
 const { collectReminders } = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/reminders.js"), { Modal: class {} });
 class Adapter {

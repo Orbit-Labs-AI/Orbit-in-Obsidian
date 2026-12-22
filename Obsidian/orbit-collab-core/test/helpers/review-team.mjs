@@ -144,7 +144,7 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
     vault.on("create", file => moves.noteCreation(file.path));
     const served = (owner, names) => Object.fromEntries(names.map(name => [name, (...values) => owner[name](...values)]));
     plugin.api = {
-      version: 1, moves: { version: 1, ...served(moves, ["resolve", "history", "list", "trail", "current"]), ready: () => moves.ready },
+      version: 1, moves: { version: 1, ...served(moves, ["resolve", "history", "list", "trail", "leftFrom", "current"]), ready: path => moves.isRead(path) },
       documentLifecycle: { version: 1, ...served(lifecycle, ["status", "history", "deletionsAt", "deletedPaths"]) }, isAdmin, getMembers: plugin.getMembers, getActor: plugin.getActor,
       get: (kind, id) => journal.get(kind, id), list: kind => journal.list(kind), held: () => journal.held(), hidden: (kind, id) => journal.hidden(kind, id),
       isCold: (kind, id) => journal.isCold(kind, id), thaw: spec => journal.thaw(spec), coldTopics: spec => journal.coldTopics(spec), journalRevision: () => journal.revision(),

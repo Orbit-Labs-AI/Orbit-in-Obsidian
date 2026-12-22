@@ -320,6 +320,17 @@ describe("what one device does and another has not seen", () => {
     });
   }
 
+  it("a deletion that could not be written at once says what its author had seen, not what arrived while it waited", async t => {
+    const files = restricted(ago(9), { permission: "participants", editors: ["carol"] }), alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files });
+    await carol.rename(PLAN, RENAMED);
+    alice.vault.hooks.before = op => { if (op === "append") throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); };
+    await alice.remove(PLAN);
+    alice.vault.hooks.before = null;
+    await send(carol, alice);
+    await alice.create(RENAMED);
+    assert.deepEqual([alice.permission(RENAMED), committed(alice, RENAMED, "alice")], ["participants", "participants"]);
+  });
+
   it("a rename that Orbit Sync holds back leaves the page restricted when somebody else uses the new name", async t => {
     const files = restricted(ago(9)), bob = await open(t, "bob", { pages: { [PLAN]: byAlice() }, files, indexed: false }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files });
     await bob.rename(PLAN, OTHER);
