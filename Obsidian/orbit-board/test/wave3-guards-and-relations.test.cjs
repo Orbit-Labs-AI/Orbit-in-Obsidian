@@ -84,6 +84,28 @@ test("An agent can update a permitted task after a pull, but not after the manag
   assert.ok(f.memory.texts.get(f.path) === changed, "neither caller may edit an ordinary note");
 });
 
+test("A new task and a converted mention reach a teammate's managed note immediately after a pull", async t => {
+  const f = await memberFolderRules(t);
+  f.memory.put("Notes/Ask.md", "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n");
+  await f.service.scan();
+  await f.settle();
+  const mention = f.plugin.snapshot().tasks.find(r => r.nativeKind === "mention");
+  for (const [title, open] of [["For Bob", () => f.plugin.openNewTask()], ["Slides", () => { void f.taskModalsModule.openConvertTask(f.plugin, mention); }]]) {
+    open();
+    const editor = [...f.plugin.modals].at(-1);
+    editor.setField("title", title);
+    editor.setField("assignees", ["bob"]);
+    f.memory.put(f.path, f.memory.texts.get(f.path) + `\n手写一行：${title}\n`);
+    editor.updateDestination();
+    assert.ok(!editor.save.disabled, editor.live.textContent);
+    editor.form.emit("submit");
+    await f.settle();
+    assert.ok(editor.disposed, editor.live.textContent);
+    assert.equal(f.service.list().find(r => r.values.title === title)?.source.path, f.path);
+    assert.ok(f.memory.texts.get(f.path).includes(`手写一行：${title}`));
+  }
+});
+
 test("A drop between tied tasks can reorder a teammate's managed note immediately after a pull", async t => {
   const f = await memberFolderRules(t);
   for (const [title, rank, login] of [["B", 100, "bob"], ["C", 100, "bob"], ["D", 300, "alice"]]) {

@@ -9,7 +9,7 @@ installObsidianMock();
 const require = createRequire(import.meta.url);
 const auth = require("../src/auth.js");
 const github = require("../src/github.js");
-const { createProjectsData, deviceIdOf, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
+const { createProjectsData, deviceIdOf, CARD_REUSE_MS, CARD_GONE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
 
 const BASE = "https://api.github.com";
 const PLUGIN_DIR = ".obsidian/plugins/orbit-projects";
@@ -445,6 +445,56 @@ test("remoteHead says changed: false only when GitHub answers 304, so Orbit Sync
   for (let index = 0; index < 3; index++) answers.push(await data.remoteHead({ repo: "o/r", branch: "collab" }));
   assert.deepEqual(answers, Array.from({ length: 3 }, () => ({ sha: "a".repeat(40), changed: true, notModified: false })));
   await data.dispose();
+});
+
+test("an unavailable GitHub card hides its earlier list row and rechecks without the obsolete ETag after cooldown", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const { data, fake, events } = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1";
+  await data.loadList(PULLS);
+  assert.equal((await data.fetchCard(url)).title, "Pull 1");
+  await data.flush();
+  clock.advanceSync(2000);
+  pulls.pop();
+  events.length = 0;
+  const gone = { state: "gone", status: 404 };
+  assert.deepEqual(await data.fetchCard(url, { status: true, force: true }), gone);
+  assert.equal(data.lookup(url), null);
+  assert.ok(events.some(e => e.reason === "cards" && e.keys.includes("o/r#1")));
+  fake.reset();
+  assert.deepEqual(await data.fetchCard(url, { status: true }), gone);
+  assert.equal(fake.log.length, 0);
+  clock.shiftWallClock(-1000);
+  assert.equal(data.lookup(url), null, "a clock correction does not make an older row a new answer");
+  clock.shiftWallClock(1000);
+  clock.advanceSync(CARD_GONE_MS);
+  assert.equal(data.lookup(url), null);
+  pulls.push(pullRequest("o/r", 1, { title: "Restored" }));
+  assert.equal((await data.fetchCard(url))?.title, "Restored");
+  assert.equal(data.lookup(url)?.title, "Restored");
+  assert.deepEqual(apiCalls(fake).map(call => call.conditional), [false]);
+});
+
+test("reopening Projects cannot restore a deleted card from either snapshot, but a later list can restore it", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const first = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => first.data.dispose());
+  const url = "https://github.com/o/r/pull/1";
+  await first.data.loadList(PULLS);
+  await first.data.fetchCard(url);
+  await first.data.flush();
+  pulls.pop();
+  assert.equal((await first.data.fetchCard(url, { status: true, force: true })).state, "gone");
+  await first.data.dispose();
+  const { data } = setup({ app: first.app, fake: first.fake, now: clock.now });
+  t.after(() => data.dispose());
+  await data.preload(["o/r"]);
+  assert.equal(data.lookup(url), null);
+  clock.advanceSync(CARD_GONE_MS);
+  pulls.push(pullRequest("o/r", 1, { title: "Available again" }));
+  await data.loadList(PULLS);
+  assert.equal(data.lookup(url)?.title, "Available again");
 });
 
 test("a start with stored cards sends no card request: fetchCard answers from this device's card while it is younger than an hour, then revalidates it", async () => {
