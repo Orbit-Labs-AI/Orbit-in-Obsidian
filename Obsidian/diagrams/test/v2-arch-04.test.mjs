@@ -108,6 +108,67 @@ test("V2-ARCH-04: Pele capability fence handles frozen globalThis.pele cleanly, 
   }
 });
 
+test("rapid changes to diagram settings preserve both choices on disk and in the open tab", async (t) => {
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"]);
+  const app = createFakeApp();
+  const plugin = new DiagramsPlugin(app);
+  t.after(() => { plugin.onunload(); restoreGlobals(); });
+  plugin._saved = {};
+  app.vault.adapter = { read: async () => JSON.stringify(plugin._saved) };
+  await plugin.onload();
+  const tab = plugin.settingTab;
+  tab.display();
+  const [theme, full] = tab.containerEl.querySelectorAll(".setting-item").map(row => row.toggle).filter(Boolean);
+  const gate = Promise.withResolvers();
+  const writes = [];
+  plugin.saveData = async data => {
+    writes.push(data);
+    if (writes.length === 1) await gate.promise;
+    plugin._saved = data;
+  };
+  const first = theme(false);
+  const second = full(false);
+  await new Promise(resolve => setImmediate(resolve));
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.equal(plugin.settings.theme, false);
+  assert.equal(plugin.settings.fullView, false);
+  assert.equal(plugin._saved.theme, false);
+  assert.equal(plugin._saved.fullView, false);
+  assert.equal(writes[0].fullView, true);
+});
+
+test("unreadable diagram settings keep the last choices and do not block a later successful read and save", async (t) => {
+  const notices = [];
+  const host = { Notice: class { constructor(text) { notices.push(text); } } };
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { host });
+  const app = createFakeApp();
+  app.orbitDiagnostics = { push() {} };
+  const plugin = new DiagramsPlugin(app);
+  t.after(() => { plugin.onunload(); restoreGlobals(); });
+  plugin._saved = { theme: false, language: "en" };
+  app.vault.adapter = { read: async () => JSON.stringify(plugin._saved) };
+  await plugin.onload();
+  const theme = () => {
+    plugin.settingTab.display();
+    return plugin.settingTab.containerEl.querySelectorAll(".setting-item").find(row => row.toggle).toggle;
+  };
+  plugin._saved = undefined;
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.settings.theme, false);
+  await theme()(true);
+  assert.equal(plugin._saved, undefined);
+  assert.match(notices[0], /cannot be read/);
+  plugin._saved = { theme: false, language: "en" };
+  await plugin.onExternalSettingsChange();
+  await theme()(true);
+  assert.equal(plugin._saved.theme, true);
+  plugin.saveData = async () => {};
+  await theme()(false);
+  assert.match(notices.at(-1), /not saved/);
+  assert.equal(plugin._saved.theme, true);
+});
+
 test("V2-ARCH-04 & V2-COMP-01: modular layout exists and styles.css includes standalone token fallbacks", () => {
   const css = readFileSync(path.join(rootDir, "styles.css"), "utf8");
   assert.match(css, /var\(--orbit-ui-radius-s,\s*var\(--radius-s,\s*6px\)\)/);

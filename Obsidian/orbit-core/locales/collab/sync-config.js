@@ -35,6 +35,7 @@ module.exports = {
   "{path} is not valid JSON; the shared settings of {plugin} are not applied.": "{path} 不是有效的 JSON；未应用 {plugin} 的共享设置。",
   "This device's settings file of {plugin} is not valid JSON; it was left as it is.": "本设备上 {plugin} 的设置文件不是有效的 JSON；已保持原样。",
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
+  "{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.": "{plugin} 没有响应，设置已保留，其他插件仍可更新。请重启 Obsidian 再试。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
   "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",

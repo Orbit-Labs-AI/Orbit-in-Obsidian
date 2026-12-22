@@ -276,6 +276,7 @@ function environment() {
   const clock = fakeClock();
   const doc = createDocument(clock);
   const orbit = moduleLoader();
+  orbit("runtime/i18n.js").registerCatalogs([{ "Git is busy.": "Git 正忙。", "Still offline.": "仍然离线。" }]);
   return { clock, doc, orbit, loading: orbit("ui/loading.js"), kit: orbit("ui/ui-kit.js"), loadState: orbit("ui/load-state.js") };
 }
 
@@ -769,6 +770,20 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await settle();
     assert.equal(item.querySelector(".orbit-ui-mark-failed-text").textContent, "未保存。");
     assert.deepEqual(pushed.map(record => [record.level, record.event, record.data.error.code]), [["error", "load.failed", "ENOENT"], ["error", "save.failed", "EACCES"]]);
+  });
+
+  it("load and save failures do not expose paths embedded in untyped messages", async () => {
+    const env = environment(), records = [];
+    env.doc.defaultView.app = { orbitDiagnostics: { push: record => records.push(record) } };
+    const { host, state } = surfaceHarness(env);
+    const message = "Read failed in /home/reader/客户/draft.md";
+    await state.request(async () => { throw new Error(message); });
+    const item = env.kit.el(env.doc.body, "div");
+    env.loading.markFailed(item, { retry: async () => { throw new Error(message); } });
+    retryOf(item).click();
+    await settle();
+    assert.doesNotMatch(errorOf(host).textContent + item.textContent, /客户/);
+    assert.deepEqual(records.map(record => [record.event, record.data.error.message]), [["load.failed", message], ["save.failed", message]]);
   });
 
   it("a quiet first load is silent too: its skeleton holds the place, and its failure leaves no error state", async () => {
