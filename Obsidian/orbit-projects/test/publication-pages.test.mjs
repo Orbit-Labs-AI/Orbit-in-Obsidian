@@ -90,6 +90,19 @@ for (const [when, clock] of [["long after its publication", 100], ["an hour afte
   });
 }
 
+for (const [what, record, history] of [
+  ["renamed there and back", { page: BUDGET, at: at(2) }, [commit(1, [added(BUDGET, 1)]), commit(50, [renamed(BUDGET, OLD, 1)]), commit(60, [renamed(OLD, BUDGET, 1)])]],
+  ["renamed only in the case of its letters", { page: "Docs/budget.md", at: at(2) }, [commit(1, [added("Docs/budget.md", 1)]), commit(50, [renamed("Docs/budget.md", BUDGET, 1)])]],
+  ["published by a colleague whose clock was behind its creation", { page: BUDGET, at: at(0.5) }, [commit(1, [added(BUDGET, 1)])]],
+  ["deleted by mistake and restored", { page: BUDGET, at: at(2) }, [commit(1, [added(BUDGET, 1)]), commit(50, [deleted(BUDGET, 1)]), commit(51, [added(BUDGET, 1)])]],
+]) test("a page " + what + " keeps its publication", async t => {
+  const h = await device(t, { pages: [BUDGET], commits: history, records: [{ path: "docs/budget.md", pr: 5, ...record }] });
+  const { path, pull, text } = await h.offered(BUDGET);
+  assert.deepEqual([await h.shownAs(BUDGET), path, pull, text.includes(UNSURE)], [5, "docs/budget.md", "5", false]);
+  await h.publish(BUDGET);
+  assert.deepEqual(h.kept(), [90]);
+});
+
 test("publishing a page never removes the record of a later page that had its earlier name while the newest commits are unread", async t => {
   const h = await device(t, {
     pages: [OLD], read: 2,
