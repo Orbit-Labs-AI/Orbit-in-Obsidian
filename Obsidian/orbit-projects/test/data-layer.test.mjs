@@ -532,3 +532,22 @@ test("GitHub cards expose the age of rows and refresh after an hour even when Gi
   assert.equal(data.lookup(url).fetchedAt, clock.now());
   assert.equal(data.lookup(url).stale, false);
 });
+
+test("Notify can reread an empty inbox without a refresh loop and sees a saved inbox load once", async t => {
+  const app = createMockApp();
+  const first = setup({ app, repos: { "o/r": { pulls: [pullRequest("o/r", 5, { requested: ["alice"] })] } } });
+  t.after(() => first.data.dispose());
+  for (let i = 0; i < 4; i++) {
+    assert.equal(first.data.inbox(), null);
+    await turn();
+  }
+  assert.equal(first.events.filter(e => e.reason === "inbox").length, 0);
+  await first.data.reviewRequests({ repos: ["o/r"] });
+  await first.data.flush();
+  const second = setup({ app });
+  t.after(() => second.data.dispose());
+  for (let i = 0; i < 4; i++) second.data.inbox();
+  await turn();
+  assert.equal(second.data.inbox().rows[0].number, 5);
+  assert.equal(second.events.filter(e => e.reason === "inbox").length, 1);
+});

@@ -1208,6 +1208,15 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return job;
   }
 
+  async function ensureInbox() {
+    const part = db.ip();
+    if (!part || part.loaded) return part?.value || null;
+    const starting = !part.loading;
+    await db.inboxReady();
+    if (starting && !part.retired && part.value?.rows.length) emit("inbox");
+    return part.value;
+  }
+
   const ensureCards = () => (cardsLoading && cardsAccount === db.account
     ? cardsLoading
     : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => emit("cards")).catch(() => null)));
@@ -1428,8 +1437,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     inbox() {
       syncAccount();
-      const v = db.ip(false)?.value || null;
-      if (!v) void db.inboxReady().then(() => emit("inbox"), () => {});
+      const part = db.ip();
+      if (part && !part.loaded && !part.loading) void ensureInbox().catch(() => {});
+      const v = part?.value;
       return v ? { rows: v.rows, fetchedAt: v.fetchedAt } : null;
     },
     reviewRequests({ repos = [] } = {}, { background = true } = {}) {
@@ -1438,8 +1448,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         syncAccount();
         const gh = wanted.length && connected() ? await client() : null;
         if (!gh) return null;
-        await db.inboxReady();
-        const prev = db.ip(false)?.value || null;
+        const prev = await ensureInbox();
         const used = {};
         const rows = new Map();
         for (let i = 0; i < wanted.length; i += 10) {
