@@ -1,6 +1,6 @@
 "use strict";
 
-const { place, rootOf, currentLayout } = require("../../orbit-collab-core/store-layout");
+const { place, rootOf, currentLayout, temporaryPath } = require("../../orbit-collab-core/store-layout");
 const { generatedPage } = require("../../orbit-collab-core/store-pages");
 const { walk } = require("../../orbit-collab-core/store-move");
 const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
@@ -61,7 +61,7 @@ async function deviceItems(plugin) {
     const mt = statMtime(await statOf(adapter, folder));
     if (Number.isFinite(mt) && now - mt > 7 * DAY) items.push({ action: "delete", what: "install-leftover", path: folder, folder: true });
   }
-  for (const p of (await walkSafe(adapter, rootOf(currentLayout()))).files.filter(f => /\.tmp$/.test(f))) {
+  for (const p of (await walkSafe(adapter, rootOf(currentLayout()))).files.filter(temporaryPath)) {
     const mt = statMtime(await statOf(adapter, p));
     if (Number.isFinite(mt) && now - mt > DAY) items.push({ action: "delete", what: "temporary", path: p });
   }

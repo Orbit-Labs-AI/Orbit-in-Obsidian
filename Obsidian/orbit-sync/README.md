@@ -10,7 +10,7 @@ Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive
 - **Format-aware 3-way merging**: Merges Markdown paragraphs line-by-line then word-by-word (respecting code fences and CJK/Latin tokens), reconciles canonical YAML properties, and merges JSON/JSONL records structurally without leaving raw `<<<<<<<` conflict markers in notes.
 - **Conflict cards & undo-safe live patching**: Surfaces true text and binary conflicts as interactive resolution cards (Keep mine / Take theirs / Keep both) and applies incoming remote updates to open editors via non-history CodeMirror 6 transactions so `Cmd/Ctrl+Z` undo history stays intact.
 - **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
-- **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work.
+- **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work. Sync never commits the collaboration store’s temporary files, even without a `*.tmp` ignore rule.
 
 ## Build and install
 

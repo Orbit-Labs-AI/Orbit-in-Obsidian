@@ -1082,8 +1082,13 @@ class SyncEngine {
         } else break;
       }
     }
-    const candidates = new Map(), skipped = [];
+    const candidates = new Map(), skipped = [], temporary = new Set();
     for (const entry of entries) {
+      if (layoutMod.temporaryPath(entry.path) && !(tracked.has(entry.path) && deletedOf(entry))) {
+        temporary.add(entry.path);
+        if (entry.from) temporary.add(entry.from);
+        continue;
+      }
       for (const item of [{ path: entry.path, x: entry.x, y: entry.y }, ...(entry.from ? [{ path: entry.from, x: "D", y: " ", source: true }] : [])]) {
         if (item.source && skipped.some(o => o.path === entry.path)) { skipped.push({ path: item.path, reason: "renamed to a name that is not synced" }); continue; }
         let p = item.path;
@@ -1175,7 +1180,7 @@ class SyncEngine {
     const staging = new Set(stage);
     this.held = new Set([...skipped, ...keptHere].map(i => i.path).concat(list.map(i => i.path).filter(p => !staging.has(p) && !reverting.includes(p) && !deferred.has(p))));
     const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
-    const unstaged = [...this.held].filter(p => stagedByHand.has(p));
+    const unstaged = [...stagedByHand].filter(p => this.held.has(p) || temporary.has(p));
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
     if (!stage.length) return 0;
     this.working();
