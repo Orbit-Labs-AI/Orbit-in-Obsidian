@@ -63,8 +63,21 @@ describe("comment preview rendering", () => {
       ["![local](Attachments/a.png) ![[embed.png]]", "![local](Attachments/a.png) ![[embed.png]]"],
     ]) {
       await preview.update(input);
-      assert.equal(received.at(-1), expected);
+      assert.equal(received.at(-1).replaceAll("\u2060", ""), expected);
     }
+  });
+
+  it("a comment preview shows code as it was written, without the breaks that kept its tags and images apart", async t => {
+    const env = environmentWithReplaceChildren(), code = "`<b>` and `![shot](https://example.test/a.png)`", received = [];
+    const { liveMarkdown } = loadCommentRender(async (_app, markdown, element) => {
+      received.push(markdown);
+      element.appendChild(env.doc.createElement("code")).textContent = markdown;
+    });
+    const target = env.element("div"), preview = liveMarkdown({}, new StubComponent(), target);
+    t.after(() => preview.dispose());
+    await preview.update(code);
+    assert.notEqual(received[0], code);
+    assert.equal(target.textContent, code);
   });
 
   it("link and other URL attributes follow the safe Markdown module's URL rule", () => {

@@ -57,6 +57,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/tasks"),
   () => IDENTITY_FALLBACK_ZH,
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 const BUILD = "2026.12.11-dev.22";

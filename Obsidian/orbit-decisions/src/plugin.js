@@ -25,6 +25,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/identity"),
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 let modalsMod = null, requestsMixed = false;
