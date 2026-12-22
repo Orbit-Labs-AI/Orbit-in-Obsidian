@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -37,7 +37,7 @@ Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Ob
 
 ### 3. 启用套件插件
 
-一步安装程序会把十个插件装进笔记库。在 Orbit in Obsidian 团队协作版的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。请先退出 Obsidian，或让安装程序等到你退出。与团队共享的笔记库由 Orbit Sync 带来插件，所以安装程序会拒绝这样的笔记库，什么也不改；只有确实要替换团队构建的维护者才加上 `--team-vault`（Windows 上为 `-TeamVault`），而且安装程序从不在团队笔记库中卸载插件。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall`、`--yes` 和 `--downgrade`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`、`-Downgrade`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
+一步安装程序会把十个插件装进笔记库。在 Orbit in Obsidian 团队协作版的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。在 Windows 上，如果磁盘无法解析某个库的最终路径，列表中会显示该库的完整文件夹路径，你仍可选择其他库。请先退出 Obsidian，或让安装程序等到你退出。与团队共享的笔记库由 Orbit Sync 带来插件，所以安装程序会拒绝这样的笔记库，什么也不改；只有确实要替换团队构建的维护者才加上 `--team-vault`（Windows 上为 `-TeamVault`），而且安装程序从不在团队笔记库中卸载插件。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall`、`--yes` 和 `--downgrade`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`、`-Downgrade`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
 
 当十款插件安装至 `.obsidian/plugins/` 并在 Obsidian“第三方插件”面板启用后，工作区会自动就绪：
 

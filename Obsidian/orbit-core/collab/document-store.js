@@ -12,7 +12,6 @@ const { monthFolder, monthOf, place, within } = require("./store-layout");
 
 const SLOT = "taskStore", HOST_PLUGIN = "orbit-identity", DOCUMENTS_CHANGED = "orbit-documents:changed";
 const GATHER_MS = 50, READ_BATCH = 16;
-const RETRY_MS = Object.freeze([2000, 10000, 60000]);
 const NEVER_READ = "Document permissions could not be read yet, so notes that you are not in charge of stay read-only. Orbit tries again by itself.";
 const UNREADABLE = "Document permissions could not be read again. Orbit keeps the last known ones and tries again.";
 const NO_ACTOR = "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.";
@@ -43,9 +42,11 @@ function whileLoading({ known: _known, damaged: _damaged, ...facts }) {
 
 class DocumentStore {
   constructor(app, host) {
+    const { storeRetry } = require("../storage/store-retry");
     Object.assign(this, {
       app, host, complete: false, trouble: "", root: null, files: new Map(), renames: [], owed: [], telling: false, tail: Promise.resolve(), shown: null, rights: null, seq: 0,
-      misses: 0, unpaid: 0, retryTimer: null, gatherTimer: null, closing: false, disposed: false, lifetime: new AbortController(), refs: [], reported: new Set(),
+      readRetry: storeRetry(() => this.refresh()), paymentRetry: storeRetry(() => this.refresh()),
+      gatherTimer: null, closing: false, disposed: false, lifetime: new AbortController(), refs: [], reported: new Set(),
     });
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
     this.pages = pageFacts(app, path => app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }));
@@ -151,9 +152,7 @@ class DocumentStore {
   }
   readable() {
     this.tell("");
-    this.misses = 0;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = null;
+    this.readRetry.reset();
     if (!this.complete) {
       this.complete = true;
       this.becameReady();
@@ -162,13 +161,7 @@ class DocumentStore {
   }
   unreadable(error) {
     this.tell(this.complete ? UNREADABLE : NEVER_READ);
-    if (!this.misses) this.warn("documents.read-failed", { state: this.state, error: error?.code || error?.name || "Error" });
-    this.retryLater(this.misses++);
-  }
-  retryLater(failures) {
-    if (this.disposed || this.retryTimer !== null) return;
-    this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.refresh(); }, RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
-    this.retryTimer?.unref?.();
+    if (!this.disposed && this.readRetry.schedule()) this.warn("documents.read-failed", { state: this.state, error: error?.code || error?.name || "Error" });
   }
 
   async listed(folder) {
@@ -300,7 +293,7 @@ class DocumentStore {
   }
   async payOwed() {
     while (this.owed.length && !this.disposed) {
-      const { actor, entries } = this.payableTogether(), paid = () => { this.owed = this.owed.filter(entry => !entries.includes(entry)); this.unpaid = 0; this.showOwed(); };
+      const { actor, entries } = this.payableTogether(), paid = () => { this.owed = this.owed.filter(entry => !entries.includes(entry)); this.paymentRetry.reset(); this.showOwed(); };
       if (!actor || !this.folder) return false;
       try {
         await this.readAll();
@@ -311,7 +304,7 @@ class DocumentStore {
       } catch (error) {
         if (!entries[0].told) this.warn("documents.write-failed", { op: entries[0].op, count: entries.length, error: error?.code || error?.name || "Error" });
         for (const entry of entries) entry.told = true;
-        this.retryLater(this.unpaid++);
+        if (!this.disposed) this.paymentRetry.schedule();
         return false;
       }
     }
@@ -344,8 +337,8 @@ class DocumentStore {
     this.gatherTimer = null;
     await this.run(() => this.payOwed());
     this.disposed = true;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = null;
+    this.readRetry.reset();
+    this.paymentRetry.reset();
   }
   api() {
     const store = this;

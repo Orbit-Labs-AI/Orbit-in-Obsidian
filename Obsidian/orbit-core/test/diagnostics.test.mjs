@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createComponentClasses } from "../../orbit-testkit/obsidian/components.mjs";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
 
@@ -63,6 +64,30 @@ function memoryAdapter(files = new Map()) {
 const currentMonth = () => new Date().toISOString().slice(0, 7);
 
 describe("orbit-core runtime/diagnostics", () => {
+  it("quitting drains warnings that arrived during a write and releases the listener with the writer", async t => {
+    const { Events } = createComponentClasses(globalThis);
+    const app = { workspace: new Events() }, sink = sinkOf(app), saved = [], waits = [];
+    const quit = () => app.workspace.trigger("quit", { addPromise: work => waits.push(work) });
+    const hold = Promise.withResolvers();
+    t.after(async () => { hold.resolve(); await sink.detachHost(); });
+    const write = async (_month, _text, rows) => { await hold.promise; saved.push(...rows.map(row => row.event)); };
+    sink.configure({ write });
+    quit();
+    assert.equal(waits.length, 0);
+    sink.push({ level: "warn", event: "first" });
+    const writing = sink.flush();
+    sink.push({ level: "error", event: "second" });
+    quit();
+    hold.resolve();
+    await Promise.all([writing, ...waits]);
+    assert.equal(waits.length, 1);
+    assert.deepEqual(saved, ["first", "second"]);
+    quit();
+    assert.equal(waits.length, 1);
+    await sink.detachHost();
+    assert.equal(app.workspace._.quit, undefined);
+  });
+
   it("routes perf to writePerf local tier and keeps shared writer for error/warn/manual export", async () => {
     const app = {};
     const sharedWrites = [];

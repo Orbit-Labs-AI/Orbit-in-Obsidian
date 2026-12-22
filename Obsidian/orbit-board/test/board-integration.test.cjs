@@ -4,6 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+const { dialogHost } = require("../../orbit-decisions/test/helpers/dialogs-host.cjs");
 const { startupScheduler } = require(path.resolve(__dirname, "../../orbit-core/runtime/startup.js"));
 
 const overlays = doc => {
@@ -88,6 +89,10 @@ test("a moved Board keeps its tab, member, unfinished search and task details wi
   project.value = "Winter";
   project.emit("input");
   project.emit("blur");
+  const label = first.detailEl.querySelector(".orbit-picker-token-input");
+  label.focus();
+  label.value = "sec";
+  label.emit("input");
   move?.();
   assert.ok(saved && !move, "the migration takes a single transient snapshot");
   await first.onClose();
@@ -101,6 +106,7 @@ test("a moved Board keeps its tab, member, unfinished search and task details wi
     assert.equal(next.activeDetail?.id, "t0");
     assert.equal(next.detailEl.querySelector(".orbit-picker-combo-input")?.value, "Winter");
     assert.equal(next.detailEl.querySelector(".orbit-picker-combo")?.value, "");
+    assert.equal(next.detailEl.querySelector(".orbit-picker-token-input")?.value, "sec");
   } finally { await next.onClose(); }
 });
 
@@ -122,6 +128,89 @@ test("a Board rebuild returns the opaque edit draft to the same embedded decisio
   f.view.languageChanged();
   assert.deepEqual(mounts, [["d1", false], ["d1", true], ["d1", true]]);
 });
+
+const popOut = view => [...view.detailEl.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Pop out");
+
+test("Pop out hands the unsaved vote to its dialog and leaves the details open when no dialog opens", async t => {
+  const f = await createBoardFixture({ language: "en" });
+  t.after(() => f.cleanup());
+  const draft = Object.freeze({}), opened = [];
+  let answer = false, closed = 0;
+  f.app.plugins.plugins["orbit-decisions"] = { api: {
+    version: 1,
+    mountDecisionDetail: () => ({ editDraft: () => draft, destroy() { closed += 1; } }),
+    openDecision: async (id, options) => { opened.push([id, options.editDraft === draft, closed]); if (answer instanceof Error) throw answer; return answer; },
+  } };
+  f.view.openDetail("decision", "d1");
+  for (const failure of [false, new Error("No dialog")]) {
+    answer = failure;
+    popOut(f.view).emit("click");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.view.activeDetail?.id, "d1");
+  }
+  answer = true;
+  popOut(f.view).emit("click");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.view.activeDetail, null);
+  assert.deepEqual([opened, closed], [[["d1", true, 0], ["d1", true, 0], ["d1", true, 0]], 1]);
+});
+
+test("a vote with unsaved words that leaves the Board's details offers them again, and the same vote opened once more keeps them", async t => {
+  const f = await createBoardFixture({ language: "en" });
+  t.after(() => f.cleanup());
+  const mounts = [], draft = Object.freeze([]);
+  f.app.workspace.getLeavesOfType = () => [{ view: f.view }];
+  f.plugin.openBoard = async () => f.view;
+  f.app.plugins.plugins["orbit-decisions"] = { api: {
+    version: 1,
+    mountDecisionDetail: (_box, id, options) => { mounts.push([id, options.editDraft === draft]); return { editDraft: () => draft, leave: async () => (id === "d1" ? draft : null), destroy() {} }; },
+  } };
+  const undo = () => { f.flushRaf(); return f.doc.body.querySelector('[data-action="toast-action"]'); };
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  f.view.openDetail("decision", "d1");
+  f.view.openDetail("decision", "d1");
+  assert.deepEqual(mounts, [["d1", false], ["d1", true]]);
+  for (const leave of [() => f.view.openDetail("decision", "d2"), () => [...f.view.detailEl.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Close").emit("click")]) {
+    leave();
+    await settle();
+    assert.ok(undo());
+    undo().emit("click");
+    await settle();
+    await settle();
+    assert.deepEqual([f.view.activeDetail?.id, mounts.at(-1)], ["d1", ["d1", true]]);
+  }
+});
+
+const UNSAVED = {
+  question: { write(h, child, text) { h.click(child.editButton); h.type(child.titleInput, text); }, read: child => (child.titleInput.hidden ? null : child.titleInput.value) },
+  context: { write(h, child, text) { h.click(child.contextButton); h.type(child.rationaleInput.editor.input, text); }, read: child => (child.contextEditor.hidden ? null : child.rationaleInput.value) },
+  answer: { write(h, child, text) { h.click(child.optionElements.get("other").control); h.type(child.otherInput.editor.input, text); }, read: child => (child.otherField.hidden ? null : child.otherInput.value) },
+};
+const MOVES = {
+  "a move to another window": view => { const saved = view.getEphemeralState(); view.closeDetail(); view.setEphemeralState(saved); },
+  "a change of language": view => view.languageChanged(),
+  "Pop out": view => popOut(view).emit("click"),
+};
+for (const [move, run] of Object.entries(MOVES)) for (const [what, field] of Object.entries(UNSAVED)) {
+  test(`${move} keeps the unsaved ${what} of a vote open in the Board, and saves nothing`, async t => {
+    const h = await dialogHost(), id = await h.decision({ rationale: "Saved background" }), f = await createBoardFixture({ language: "en" });
+    t.after(async () => { await f.cleanup(); for (const modal of [...h.plugin.modals]) modal.close(); });
+    f.app.plugins.plugins["orbit-decisions"] = { api: {
+      version: 1,
+      mountDecisionDetail: (_box, key, options) => h.plugin.mountDecisionDetail(h.doc.body.appendChild(h.doc.createElement("div")), key, options),
+      openDecision: (key, options) => h.plugin.openDecision(key, options),
+    } };
+    f.view.openDetail("decision", id);
+    const shown = () => [...h.plugin.renderers], [before] = shown();
+    field.write(h, before, "未保存的内容");
+    run(f.view);
+    await h.settle();
+    assert.equal(shown().length, 1);
+    assert.ok(shown()[0] !== before);
+    assert.equal(field.read(shown()[0]), "未保存的内容");
+    assert.equal(h.device.counts.mutate, 0);
+  });
+}
 
 test("Identity's workspace milestone ends the Board's placeholder rows even when no change event follows it", async t => {
   const f = await createBoardFixture({ snapshot: { revision: 0, tasks: [] } });

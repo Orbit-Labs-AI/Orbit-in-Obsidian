@@ -624,7 +624,7 @@ class OrbitProjectsPlugin extends Plugin {
     for (const state of states) {
       void this.data.loadList({ repo, kind: lk, state }, { fresh: true, background: true }).catch(() => null);
     }
-    void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
+    void this.data.loadDetail({ repo, number, kind: itemKind }).catch(() => null);
   }
   runAction(project, number, action, o = {}) { return require("./actions").runAction(this, { project, number, action, ...o }); }
   repoState(p) { return p?.repo ? this.repoStates?.get(p.repo) || null : null; }

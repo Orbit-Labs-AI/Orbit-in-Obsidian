@@ -167,6 +167,22 @@ test("native source writes reject stale heads and stale raw file content", async
   await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /document changed/);
   assert.equal(f.files.get("Notes/a.md"), "- [ ] Different @alice");
 });
+test("checking a task changes only that line, including when Tasks inserts a new occurrence", async t => {
+  for (const recur of [false, true]) {
+    const before = "Start\r\nSome text\n\n", after = "\nNext line\r\nLast line\n", path = "Notes/mixed.md";
+    const f = fixture({ [path]: before + "- [ ] Send" + after });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const [task] = f.service.list();
+    if (recur) {
+      f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => line.replace("[ ]", "[x]") + "\r\n" + line } };
+      await f.service.toggleTask(task.id, task.heads);
+    } else await f.service.updateTask(task.id, { status: "done" }, { expectedHeads: task.heads });
+    const following = recur ? "\n- [ ] Send ^orbit-" + f.service.list().find(item => item.id !== task.id).id : "";
+    assert.equal(f.files.get(path), before + "- [x] Send ^orbit-" + task.id + following + after);
+  }
+});
+
 test("Tasks recurrence keeps the completed identity in either order and preserves existing block links", async () => {
   for (const doneFirst of [false, true]) for (const suffix of ["", " <!-- orbit-status:in-review --> ^existing"]) {
     const f = fixture({ "Notes/a.md": `- [ ] Repeat @alice 🔁 every day${suffix}` }); await f.service.scan(); const old = f.service.list()[0];
