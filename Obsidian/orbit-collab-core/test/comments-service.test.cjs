@@ -91,6 +91,53 @@ test("a note with a heading inside a numbered step takes comments like any other
   assert.deepEqual((await alice.comments.threads({ path: "Notes/a.md" })).threads[0].anchor.headings, ["步骤"]);
 });
 
+async function rangeChange() {
+  const vault = sharedVault(), members = [{ id: "alice" }, { id: "bob" }];
+  const alice = device(vault, { members }), bob = device(vault, { members, actor: "bob" });
+  const { id } = await documentThread(alice, vault), path = "Notes/a.md", raw = vault.files.get(path);
+  await bob.journal.load(); await bob.workspace.scan(); await bob.comments.refresh();
+  const documentHash = md.digest(raw), from = raw.indexOf("After");
+  const anchor = await bob.comments.capture({ path, expectedHash: documentHash, from, to: from + 5 });
+  const map = () => bob.comments.persistHint(id, { path, documentHash, from: 8, to: 23, source: "mapped" });
+  return { vault, bob, id, anchor, map };
+}
+
+for (const phase of ["read", "write", "remove"]) test(`a range chosen while a previous hint waits to ${phase} wins on disk and in the running session`, async t => {
+  const { vault, bob, id, anchor, map } = await rangeChange();
+  const { comments } = bob;
+  if (phase === "remove") await map();
+  const host = phase === "read" ? bob.app.vault : vault.adapter;
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const run = host[phase];
+  t.mock.method(host, phase, async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return run(...args);
+  }, { times: 1 });
+  const first = phase === "remove" ? comments.hints.remove(id, "bob", comments.deviceId()) : map();
+  await entered.promise;
+  const selected = comments.changeRange(id, anchor);
+  await new Promise(resolve => setImmediate(resolve));
+  release.resolve();
+  await Promise.all([first, selected]);
+  const disk = JSON.parse(vault.files.get(hintPath(id, "bob", comments.deviceId())) || "{}");
+  assert.deepEqual([disk.source, disk.quote], ["selected", "After"]);
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "After");
+});
+
+test("a hint that waited through an account change is neither saved nor reported as a successful choice", async () => {
+  for (const choice of [false, true]) {
+    const { vault, bob, id, anchor, map } = await rangeChange();
+    const read = bob.app.vault.read;
+    bob.app.vault.read = async file => { bob.as("alice"); return read(file); };
+    if (choice) await assert.rejects(bob.comments.changeRange(id, anchor));
+    else assert.equal(await map(), false);
+    assert.deepEqual(hintNames(vault, id), []);
+  }
+});
+
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {
   const vault = sharedVault(), alice = device(vault);
   const root = await documentThread(alice, vault);

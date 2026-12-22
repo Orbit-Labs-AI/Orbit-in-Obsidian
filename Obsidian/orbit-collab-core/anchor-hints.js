@@ -1,7 +1,7 @@
 "use strict";
 
 const { digest } = require("../orbit-core/markdown/markdown");
-const { assertPhysicalPath } = require("../orbit-core/storage/vault-paths");
+const { assertPhysicalPath, atomicWriteFile, queueFileChange } = require("../orbit-core/storage/vault-paths");
 const { commentPath, normalized, anchorHash, safeSlice } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
 
@@ -59,15 +59,6 @@ const fileName = path => {
   const root = HINTS_ROOT_OF();
   return typeof path === "string" && path.length > root.length && within(path, root) ? path.slice(root.length + 1) : "";
 };
-
-async function ensureDir(adapter, folder) {
-  if (await adapter.exists(folder)) return;
-  let cur = "";
-  for (const part of String(folder).split("/").filter(Boolean)) {
-    cur = cur ? `${cur}/${part}` : part;
-    if (!await adapter.exists(cur)) { try { await adapter.mkdir(cur); } catch {} }
-  }
-}
 
 class AnchorHints {
   constructor(app, { onChange = () => {}, onRemoved = () => {}, onError = () => {} } = {}) {
@@ -161,40 +152,35 @@ class AnchorHints {
     if (dropped) try { this.onRemoved(dropped); } finally { this.onChange(); }
   }
 
-  async write(hint) {
+  async write(hint, { current = () => true } = {}) {
     validateHint(hint);
-    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
+    const path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`, epoch = this.epoch;
     if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new Error("Hint too large.");
-    const base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    await ensureDir(adapter, HINTS_ROOT_OF());
-    let written = false;
-    if (base) {
-      try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/"));
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-        await fs.promises.mkdir(paths.dirname(target), { recursive: true });
-        await fs.promises.writeFile(tmp, text, "utf8");
-        try { await fs.promises.rename(tmp, target); written = true; }
-        finally { if (!written) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-      } catch { written = false; }
+    const live = () => !this.disposed && this.epoch === epoch && current();
+    if (await atomicWriteFile(this.adapter, path, text, { current: live }) === false) return null;
+    if (!this.disposed && this.epoch === epoch) {
+      const name = fileName(path);
+      this.nextGen(name);
+      this.set(name, hint);
     }
-    if (!written) await adapter.write(path, text);
-    const name = fileName(path);
-    this.nextGen(name);
-    this.set(name, hint);
     return path;
   }
 
-  async remove(topicId, writer, device, { notify = true } = {}) {
-    const path = hintPath(topicId, writer, device), name = fileName(path);
-    assertPhysicalPath(this.adapter.getBasePath?.(), path);
-    this.nextGen(name);
-    const dropped = this.drop(name);
-    try { if (await this.adapter.exists(path)) await this.adapter.remove(path); }
-    catch (error) { if (dropped && !this.disposed) this.set(name, dropped); throw error; }
-    if (dropped && notify) this.onChange();
-    return Boolean(dropped);
+  remove(topicId, writer, device, { notify = true, current = () => true, expected } = {}) {
+    const path = hintPath(topicId, writer, device), name = fileName(path), epoch = this.epoch;
+    const get = () => this.byTopic.get(topicId)?.get(name);
+    const prior = expected || get();
+    return queueFileChange(path, async () => {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const exists = await this.adapter.exists(path);
+      if (this.disposed || this.epoch !== epoch || prior !== get() || !current()) return false;
+      this.nextGen(name);
+      const dropped = this.drop(name);
+      try { if (exists) await this.adapter.remove(path); }
+      catch (error) { if (dropped && !this.disposed && this.epoch === epoch && !get()) this.set(name, dropped); throw error; }
+      if (dropped && notify) this.onChange();
+      return Boolean(dropped);
+    });
   }
 
   dispose() { this.disposed = true; this.clearState(); }

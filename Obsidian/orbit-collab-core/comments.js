@@ -623,7 +623,7 @@ class CommentsService {
           const obsolete = root ? !rev || (rev !== h.anchorHash && (before(revAt) || aged)) : hidden ? !undoable && (before(hiddenAt) || aged) : !cold && aged;
           const settled = (cold && (own || aged)) || (Boolean(root?.values.resolved) && before(resAt)) || (chosen !== undefined && h.anchorHash === rev && h.at < chosen);
           const retired = Boolean(known) && !known.has(`${h.writer}\0${h.device}`) && aged;
-          if ((obsolete || settled || retired) && !this.disposed && await this.hints.remove(id, h.writer, h.device, { notify: false })) removed = true;
+          if ((obsolete || settled || retired) && !this.disposed && await this.hints.remove(id, h.writer, h.device, { notify: false, expected: h })) removed = true;
         }
       }
       if (removed && !this.disposed) this.schedule();
@@ -651,8 +651,9 @@ class CommentsService {
       for (const h of [...files.values()]) {
         if (h.writer !== actor || h.device !== former || this.disposed) continue;
         try {
-          await this.hints.write({ ...h, device });
-          if (await this.hints.remove(h.topicId, actor, former, { notify: false })) moved = true;
+          const current = () => this.actor() === actor && !this.hints.get(h.topicId).some(v => v.writer === actor && v.device === device && v.at >= h.at);
+          if (!await this.hints.write({ ...h, device }, { current })) continue;
+          if (await this.hints.remove(h.topicId, actor, former, { notify: false, expected: h })) moved = true;
         } catch (e) {
           this.log().error("comments.hints-adopt-failed", e, { topicId: h.topicId });
           if (moved && !this.disposed) this.schedule();
@@ -704,31 +705,46 @@ class CommentsService {
     this.queueHint(id, { path, documentHash, from, to, source: "mapped" }, 2000);
   }
 
+  hintIntent(id) {
+    return { actor: this.actor(), anchor: anchorIdentity(this.comment(id)?.values.anchor), choice: this.chosen.get(id), hints: this.hints.revision(id) };
+  }
+
+  hintCurrent(id, intent, doc) {
+    if (!this.healthy() || this.actor() !== intent.actor || this.chosen.get(id) !== intent.choice) return false;
+    const root = this.comment(id);
+    if (!root || conflict(root) || anchorIdentity(root.values.anchor) !== intent.anchor) return false;
+    const live = this.locate(id, root.values.anchor).doc;
+    return live?.file === doc.file && live.source.path === doc.source.path && canEdit(live, intent.actor);
+  }
+
   queueHint(id, target, delay) {
+    if (this.chosen.get(id)?.pending) return;
     const existing = this.hintQueue.get(id);
     if (target.source === "confirmed" && existing?.target.source === "mapped") return;
     clearTimeout(existing?.timer);
-    target = { ...target, queuedAt: Date.now() };
+    target = { ...target, intent: this.hintIntent(id) };
     const wait = Math.max(delay, (this.hintWritten.get(id) || 0) + 10000 - Date.now(), this.removedHintWait(id));
     this.hintQueue.set(id, { target, timer: setTimeout(() => { this.hintQueue.delete(id); void this.persistHint(id, target).catch(() => {}); }, wait) });
   }
 
   async persistHint(id, target) {
-    const actor = this.actor();
+    const intent = target.intent || this.hintIntent(id), { actor } = intent;
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.comment(id);
     if (!root || conflict(root) || root.values.parentId || root.values.documentId !== id
-      || root.values.anchor?.kind !== "range" || root.values.resolved || Number(target.queuedAt) <= (this.chosen.get(id) || 0)) return false;
+      || root.values.anchor?.kind !== "range" || root.values.resolved || intent.choice?.pending) return false;
     const doc = this.locate(id, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
+    const current = () => this.hintCurrent(id, intent, doc) && !this.comment(id).values.resolved && this.hints.revision(id) === intent.hints;
+    if (!current()) return false;
     const raw = await this.app.vault.read(doc.file);
-    if (this.disposed || digest(raw) !== target.documentHash) return false;
+    if (!current() || digest(raw) !== target.documentHash) return false;
     const dev = this.deviceId(), rev = anchorHash(root.values.anchor);
     const own = this.hints.get(id).find(h => h.writer === actor && h.device === dev && h.anchorHash === rev);
     const others = this.hintsFor(root, doc).filter(h => h !== own);
     const cur = resolveAnchor(root.values.anchor, raw, others, { documentHash: target.documentHash });
     if (cur.from === target.from && cur.to === target.to && this.reproducible(root, doc, cur, others)) {
-      if (own) { await this.hints.remove(id, actor, dev); this.schedule(); }
+      if (own && await this.hints.remove(id, actor, dev, { current, expected: own })) this.schedule();
       return false;
     }
     const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
@@ -738,7 +754,7 @@ class CommentsService {
       if (own.from === hint.from && own.to === hint.to && own.textHash === hint.textHash) return false;
       hint = { ...hint, at: own.at };
     }
-    await this.hints.write(hint);
+    if (!await this.hints.write(hint, { current })) return false;
     this.hintWritten.set(id, Date.now());
     this.schedule();
     return true;
@@ -1120,22 +1136,25 @@ class CommentsService {
     clearTimeout(this.hintQueue.get(id)?.timer);
     this.hintQueue.delete(id);
     this.clearConfirmation(id);
-    this.chosen.set(id, Date.now());
-    if (root.values.owner === actor || this.isAdmin(actor)) {
-      const record = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewed(options) });
-      this.chosen.set(id, Date.now());
-      return { id, mode: "anchor", record };
-    }
-    const raw = await this.app.vault.read(doc.file);
-    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
-    const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
-    const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
-    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
-    await this.hints.write(hint);
-    this.hintWritten.set(id, Date.now());
-    this.chosen.set(id, Date.now());
-    this.schedule();
-    return { id, mode: "hint" };
+    const choice = { pending: true };
+    this.chosen.set(id, choice);
+    try {
+      if (root.values.owner === actor || this.isAdmin(actor)) {
+        const record = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewed(options) });
+        return { id, mode: "anchor", record };
+      }
+      const intent = this.hintIntent(id), current = () => this.hintCurrent(id, intent, doc);
+      const raw = await this.app.vault.read(doc.file);
+      const changed = "Source revision changed. Refresh and review before commenting.";
+      if (!current() || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error(changed);
+      const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
+      const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
+      if (!hint) throw new Error("This passage is too long to keep as a comment range.");
+      if (!await this.hints.write(hint, { current })) throw new Error(changed);
+      this.hintWritten.set(id, Date.now());
+      this.schedule();
+      return { id, mode: "hint" };
+    } finally { choice.pending = false; }
   }
 
   canChangeRange(id) {
