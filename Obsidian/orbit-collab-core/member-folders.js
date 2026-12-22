@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
+const { saveOpenNote, OPEN_NOTE_CHANGED, plain } = require("../orbit-core/storage/open-editor");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
@@ -27,7 +28,6 @@ const safeDir = p => typeof p === "string" && p.length > 0 && p.length <= 512 &&
   && p.split("/").every(s => s && s === s.trim() && s !== "." && s !== ".." && s[0] !== ".");
 const kOf = v => String(v).normalize("NFKC").toLowerCase();
 const under = (p, f) => { const a = kOf(String(f).replace(/\/+$/, "")), b = kOf(String(p).replace(/\/+$/, "")); return Boolean(a) && (b === a || b.startsWith(`${a}/`)); };
-const nTxt = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
 const die = m => { throw new Error(m); };
 const isBoard = (s, tok, l) => {
   const fm = splitFrontmatter(s, parseYaml).properties;
@@ -229,23 +229,29 @@ class MemberFolders {
     const ws = this.app.workspace, v = this.app.vault;
     const eds = () => {
       const r = [];
-      if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => r.push(l));
+      if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => { r.push(l); });
       else if (v.adapter.getBasePath?.()) die(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
       else r.push(...(ws.getLeavesOfType?.("markdown") || []));
-      return r.map(l => l.view).filter(x => x?.file?.extension === "md" && x.editor?.getValue);
+      return r.map(l => l.view).filter(x => x?.file?.extension === "md" && (x.getViewData || x.editor?.getValue));
     };
+    const text = view => plain(typeof view.getViewData === "function" ? view.getViewData() : view.editor.getValue());
     const sn = new Map();
-    let sv = false;
-    for (const x of eds()) {
-      const f = x.file;
-      try { this.guard(a, f.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
-      let raw = nTxt(await v.read(f));
-      if (nTxt(x.editor.getValue()) !== raw && typeof x.save === "function") { await x.save(); sv = true; raw = nTxt(await v.read(f)); }
-      if (nTxt(x.editor.getValue()) !== raw) die(E.unsaved());
-      sn.set(f, raw);
+    let saved = false;
+    for (const view of eds()) {
+      const file = view.file;
+      try { this.guard(a, file.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
+      if (view.dirty || view.saving) {
+        if (!ws.getLeavesOfType) die(E.unsaved());
+        const result = await saveOpenNote(this.app, file);
+        if (result === "changed") die(t(OPEN_NOTE_CHANGED));
+        if (result === "saved") saved = true;
+      }
+      const raw = plain(await v.read(file));
+      if (text(view) !== raw) die(E.unsaved());
+      sn.set(file, raw);
     }
-    if (sv) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
-    return () => { for (const x of eds()) if (sn.has(x.file) && nTxt(x.editor.getValue()) !== sn.get(x.file)) die(E.unsaved()); };
+    if (saved) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
+    return () => { for (const view of eds()) if (sn.has(view.file) && text(view) !== sn.get(view.file)) die(E.unsaved()); };
   }
   async renameStatic(a, fr, to, m, k) {
     if (a !== m.login) die(t("Only the member can rename their managed folders after an alias change."));

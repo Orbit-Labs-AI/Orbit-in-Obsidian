@@ -47,7 +47,7 @@ function fixture() {
   const state = { actor: "alice", members: members(), alwaysUpdateLinks: true, leaves: [], failRename: 0 };
   const parentOf = p => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
   function attach(file) { const parent = files.get(parentOf(file.path)); assert.ok(Array.isArray(parent?.children), `Missing parent: ${file.path}`); parent.children.push(file); files.set(file.path, file); return file; }
-  const app = { metadataCache: { resolvedLinks: {}, isUserIgnored: () => false }, workspace: { getLeavesOfType: () => state.leaves, iterateAllLeaves: visit => state.leaves.forEach(visit), trigger: (...args) => events.push(args) }, plugins: { plugins: {} } };
+  const app = { metadataCache: { resolvedLinks: {}, isUserIgnored: () => false }, workspace: { getLeavesOfType: () => state.leaves, iterateAllLeaves: visit => state.leaves.some(visit), trigger: (...args) => events.push(args) }, plugins: { plugins: {} } };
   app.vault = {
     adapter: { exists: async p => files.has(p), getBasePath: () => state.base }, getName: () => "Fixture vault 中文",
     getAbstractFileByPath: p => files.get(p) || null, getConfig: key => key === "alwaysUpdateLinks" && state.alwaysUpdateLinks,
@@ -270,6 +270,39 @@ test("safe alias changes use Obsidian renameFile and preserve personal notes and
   assert.equal(f.files.has(old.memberFolder), false); assert.equal(f.files.get(next.tasksPath).raw, "Hand-edited task content");
   assert.equal(f.plugin.workspaceService.personalPaths.has(old.tasksPath), false); assert.ok(f.plugin.workspaceService.personalPaths.has(next.tasksPath));
   assert.ok(f.files.get(next.boardPath).raw.includes("&member=alice&panel=tasks"));
+});
+
+test("an alias change saves a dirty second tab before retrying, never its stale copy or a hidden reading editor", async () => {
+  const f = fixture(), old = await f.helper.ensure("alice");
+  const link = await f.app.vault.create("Link.md", "Original"), draft = "Edited [[Note]]";
+  const reading = f.files.get(old.boardPath);
+  const view = { file: link, getViewData: () => draft, editor: { getValue: () => draft }, lastSavedData: link.raw, dirty: true };
+  f.app.metadataCache.resolvedLinks = { [link.path]: { [old.boardPath]: 1 } };
+  f.state.leaves = [{ view: { file: reading, getMode: () => "preview", dirty: false, getViewData: () => reading.raw, editor: { getValue: () => "hidden" } } }, { view }];
+  await assert.rejects(f.helper.preflightAlias("alice", "Next"), error => error.retryAfter === 2000);
+  assert.equal(link.raw, draft);
+  assert.equal(view.dirty, false);
+  assert.equal(f.renames.length, 0);
+  view.dirty = true;
+  link.raw = "Another device";
+  await assert.rejects(f.helper.preflightAlias("alice", "Next"), /changed a moment ago/);
+  assert.equal(link.raw, "Another device");
+  assert.equal(f.renames.length, 0);
+});
+
+test("a newly edited second pane blocks a rename at the final check, while an excluded pane is not saved", async () => {
+  const f = fixture(), old = await f.helper.ensure("alice");
+  const file = await f.app.vault.create("Link.md", "Original"), other = await f.app.vault.create("Private.md", "Private");
+  f.plugin.workspaceService.scope.excludedFolders = ["Private.md"];
+  let text = file.raw;
+  const second = { file, lastSavedData: text, getViewData: () => text, editor: { getValue: () => text } };
+  f.state.leaves = [{ view: { file: other, dirty: true, lastSavedData: "Private", getViewData: () => "Draft", editor: { getValue: () => "Draft" } } }, { view: second }];
+  const { map } = await f.helper.readMap("alice", "alice");
+  const pre = await f.helper.renamePreflight("alice", old.memberFolder, folderPaths("alice", "New").memberFolder, map, "member");
+  text = "Changed";
+  second.dirty = true;
+  assert.throws(pre.assertCurrent, /unsaved/);
+  assert.equal(other.raw, "Private");
 });
 
 test("renames stop for link configuration, unsaved editors, exclusions and protected linking notes, not open files", async () => {
