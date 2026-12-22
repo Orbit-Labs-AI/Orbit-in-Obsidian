@@ -15,6 +15,11 @@
       "refuses a symlinked vault"
     ]
   },
+  "module-only-reexports": {
+    "orbit-identity/src/git-identity.js": [
+      "only re-exports"
+    ]
+  },
   "module-size": {
     "orbit-identity/src/plugin.js": [
       "more than 1000 lines"
@@ -52,11 +57,6 @@
     ],
     "orbit-identity/test/startup.test.cjs": [
       "app app"
-    ]
-  },
-  "unbound-name": {
-    "orbit-identity/src/dialogs.js": [
-      "uses refuse"
     ]
   }
 }

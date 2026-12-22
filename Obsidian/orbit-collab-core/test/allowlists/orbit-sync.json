@@ -31,7 +31,6 @@
   "plugin-private-read": {
     "orbit-sync/src/plugin.js": [
       "reads access of orbit-identity",
-      "reads access of orbit-identity",
       "reads deviceId of orbit-split-explorer"
     ]
   },
