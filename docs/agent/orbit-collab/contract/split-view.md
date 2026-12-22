@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](split-view.zh-CN.md)
 
-How Orbit Split View divides the files into a Human and an Agent section: how an item gets its section, what a move does and who may do it, what the shared history records and what Undo takes back. The guide `files` explains what members see. Rights in general stand on the page `rights`, archives on the page `lifecycle`.
+How Orbit Split View divides files into a Human and an Agent section: how an item gets its section, what a move does, who may do it, what the shared history records, what Undo takes back. What members see is in the [guide](../../../human/en-US/orbit-collab/files.md). General rights are on `rights`, archives on `lifecycle`.
 
 Source: `Obsidian/orbit-core/split-explorer/` (`classifier.js`, `rules-store.js`, `move-engine.js`, `history.js`), `Obsidian/split-explorer/src/collab/policy.js`, `Obsidian/split-explorer/src/collab/reviews.js`
 

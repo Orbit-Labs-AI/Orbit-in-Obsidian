@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](split-view.md) | 简体中文
 
-Orbit Split View 怎样把文件分成人工区和智能体区：一个项目怎样得到分区，移动时会发生什么、谁可以移动，共享历史记录什么，撤销会收回什么。成员看到什么，见指南 `files`。通用的权限写在 `rights` 页，归档写在 `lifecycle` 页。
+Orbit Split View 怎样把文件分成人工区和智能体区：一个项目怎样得到分区，移动时会发生什么、谁可以移动，共享历史记录什么，撤销会收回什么。成员看到什么，见[指南](../../../human/zh-CN/orbit-collab/files.md)。通用的权限写在 `rights` 页，归档写在 `lifecycle` 页。
 
 源码：`Obsidian/orbit-core/split-explorer/`（`classifier.js`、`rules-store.js`、`move-engine.js`、`history.js`）、`Obsidian/split-explorer/src/collab/policy.js`、`Obsidian/split-explorer/src/collab/reviews.js`
 
