@@ -1,7 +1,7 @@
 'use strict';
 
 const { DEFAULTS } = require('./settings');
-const { cacheAge } = require('../../orbit-core/runtime/cache-age');
+const cacheAge = (at, now) => require('../../orbit-core/runtime/cache-age').cacheAge(at, now);
 
 const CACHE_VERSION = 3;
 const RETRY_MAX = 5 * 60e3;
