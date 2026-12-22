@@ -123,3 +123,20 @@ test("disconnect invalidates both provider lists before another account can read
   assert.equal(changed, 2);
   for (const provider of registered) assert.deepEqual(provider.list(), []);
 });
+
+test("a lookup during Clear cannot hydrate the replacement session from the retiring snapshot", async t => {
+  const h = await projectSession(t, () => answer({ number: 1, title: "retired" }));
+  await h.data.fetchCard(cardUrl);
+  await h.data.flush();
+  const a = h.app.vault.adapter, remove = a.remove;
+  const gate = Promise.withResolvers(), ready = Promise.withResolvers();
+  a.remove = async path => { ready.resolve(); await gate.promise; return remove(path); };
+  const cleared = h.data.clear();
+  await ready.promise;
+  h.data.lookup(cardUrl);
+  await turn();
+  gate.resolve();
+  await cleared;
+  await h.data.preload([]);
+  assert.ok(h.data.lookup(cardUrl) === null);
+});

@@ -88,7 +88,7 @@ function trimDetail(d) {
   };
 }
 
-function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000 } = {}) {
+function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000, storageReady = null } = {}) {
   const device = deviceIdOf(app);
   const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/snapshots`;
   const pathOf = n => `${dir}/${n}.${device}.json`;
@@ -101,6 +101,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   const fs = () => app?.vault?.adapter || null;
 
   async function readJson(fp) {
+    if (storageReady) await storageReady;
     const a = fs();
     if (typeof a?.read !== "function") return null;
     try {
@@ -113,6 +114,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   }
 
   async function writeJson(fp, payload) {
+    if (storageReady) await storageReady;
     const a = fs();
     if (typeof a?.write !== "function") return;
     if (!dirReady && typeof a.mkdir === "function") {
@@ -423,6 +425,7 @@ function createProjectsData(options) {
   let active = null;
   let disposed = false;
   let revision = 0;
+  let clearing = null;
   const context = () => (typeof session === "function" ? session() : session) || {};
   const key = s => JSON.stringify([revision, connection.generation?.(), s.actor, s.expectedActor, s.requireActor, s.source, s.apiBase]);
   const retire = () => {
@@ -440,7 +443,7 @@ function createProjectsData(options) {
     retire();
     const controller = new AbortController();
     const valid = () => !disposed && !controller.signal.aborted && id === key(context());
-    const data = sessionData({ ...options, session: config, valid, signal: controller.signal });
+    const data = sessionData({ ...options, session: config, valid, signal: controller.signal, storageReady: clearing?.catch(() => null) });
     active = { id, data, controller };
     data.subscribe(event => {
       if (valid()) for (const fn of [...listeners]) {
@@ -458,26 +461,29 @@ function createProjectsData(options) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    async clear() {
+    clear() {
+      if (clearing) return clearing;
       const previous = current();
       revision++;
       retire();
-      await Promise.all([...pending]);
-      await previous?.clear();
-      if (!disposed) for (const fn of [...listeners]) fn({ reason: "lists", keys: [] });
+      clearing = Promise.all([...pending]).then(() => previous?.clear()).finally(() => {
+        clearing = null;
+        if (!disposed) for (const fn of [...listeners]) fn({ reason: "lists", keys: [] });
+      });
+      return clearing;
     },
     async dispose() {
       disposed = true;
       listeners.clear();
       retire();
-      await Promise.all([...pending]);
+      await Promise.all([...pending, clearing?.catch(() => null)]);
     },
   });
 }
 
-function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal }) {
+function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady }) {
   const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
-  const db = createProjectsStore({ app, pluginDir, now });
+  const db = createProjectsStore({ app, pluginDir, now, storageReady });
   const tracker = createRateTracker({ now });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
