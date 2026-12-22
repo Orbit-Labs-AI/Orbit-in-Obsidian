@@ -117,6 +117,7 @@ To deliver full suite maturity for solo users without sacrificing offline privac
 - **Automated sync loop**: Smoothly takes over background syncing from Obsidian Git, running periodic stage, commit, pull, and push cycles. A compact status-bar chip reflects live health (Synced, Syncing, Conflicts, Paused, Needs attention) and opens a popover with **Sync now**, **Pause/Resume**, and recent sync activity.
 - **Quiet background operation**: Routine syncs never trigger intrusive popups. Transient network errors retry with backoff; only actionable situations (merge conflicts, mass-deletion holds, filename collisions, or permission holds) surface in the status bar, sync popover, and Notify inbox.
 - **Explicit pause API**: Maintainers and agents pause Orbit Sync before bulk file moves, property migrations, or manual commits and resume afterward so large changes land as one clean commit.
+- **Orbit's own bulk work arrives whole**: Archives, deletions, restores, clean-ups and store moves wait until sync has stopped and let it go on when they are done, so teammates never receive half of a change. A pause you set stays yours, sync waits while Orbit finishes an interrupted archive, deletion or restore, and two Obsidians on one vault folder take turns.
 
 ### Three-Way Word-Level & Structured Merging
 
@@ -136,7 +137,7 @@ When two members edit the same file concurrently, Orbit Sync applies format-awar
 
 - **Live team settings distribution**: Maintainers declare per-plugin sharing policies (`shared` with device-local exceptions in `local`) in `Tools/obsidian/sync.json`. Updated settings propagate and apply live via `onExternalSettingsChange` with no Obsidian reload; managed fields display the maintainer label and stay locked on member devices.
 - **Workspace and right-sidebar defaults**: Maintainers share baseline sidebar structure (`Tools/obsidian/layout.json`). By default, each device adds **Orbit Notify** and **Orbit Comments** to the right sidebar once, alongside bell and comment ribbon icons on the left; closed defaults stay closed, actively used core panes stay kept, and **Apply team layout** restores the baseline anytime.
-- **Maintainer-authoritative protected paths**: Core team files (`protection.json`, `access.json`, `sync.json`, `projects.json`) trust only maintainer commits. `0.1.0-dev.20 Upgrade` extends the same maintainer-only authority to the repository root `.gitattributes` (`OC-34 B`); unauthorized local edits are safely parked under `.git/orbit-sync/kept/` instead of pushed.
+- **Maintainer-authoritative protected paths**: Core team files (`protection.json`, `access.json`, `sync.json`, `projects.json`) trust only maintainer commits. `0.1.0-dev.20 Upgrade` extends the same maintainer-only authority to the repository root `.gitattributes` (`OC-34 B`); unauthorized local edits are safely parked under `.git/orbit-sync/kept/` instead of pushed. A damaged rules file, or one from a newer version, opens nothing: the last readable version stays in force until a maintainer repairs it.
 
 ### Private Folder Auto-Sorting & Sync Safety Guards
 

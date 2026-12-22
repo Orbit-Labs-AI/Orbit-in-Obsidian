@@ -479,7 +479,7 @@ test("refusing another member's comment reaction speaks the member's language", 
   await assert.rejects(host.plugin.api.mutate("reaction", "c1--someone", { commentId: "c1", value: "+1" }), /只能修改自己的评论回应/);
 });
 
-test("a change to access rules checks the file again in its write turn, including on first creation", async t => {
+test("a change to access rules is worked out again in its write turn: what a pull brought meanwhile stays, a first file is never written over, and another account changes nothing", async t => {
   const { createMemoryDisk } = await import("../../orbit-testkit/disk.mjs");
   const { createAdapter } = await import("../../orbit-testkit/adapter.mjs");
   const { app, resolveModule } = await createIdentityHost();
@@ -490,30 +490,37 @@ test("a change to access rules checks the file again in its write turn, includin
     const disk = createMemoryDisk(), adapter = createAdapter(disk);
     app.vault.adapter = adapter;
     const notices = [];
-    const host = new AccessHost({ app, getActor: () => "maint", isAdmin: () => true, admins: () => ["maint"], notifyError: err => notices.push(err.code) });
+    let actor = "maint", inTurn = null;
+    const host = new AccessHost({ app, getActor: () => actor, isAdmin: () => true, admins: () => ["maint"], notifyError: err => notices.push(err.message) });
     t.after(() => { host.dispose(); disk.end(); });
     const file = host.file, rules = { "Plans/": rule("maint") };
     if (present) disk.outside.write(file, text(rules));
     await host.ready();
-    const pulled = text({ ...rules, "Salaries/": rule("carol") });
-    let waiting = true;
     for (const op of ["process", "write"]) {
       const run = adapter[op];
       adapter[op] = (p, ...args) => {
-        if (p === file && waiting) { waiting = false; disk.outside.write(p, pulled); }
+        if (p === file && inTurn) { const act = inTurn; inTurn = null; act(); }
         return run(p, ...args);
       };
     }
-    await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
-    assert.equal(disk.text(file), pulled);
+    const pulled = text({ ...rules, "Salaries/": rule("carol") }), pull = () => { inTurn = () => disk.outside.write(file, pulled); };
+    pull();
+    if (!present) {
+      await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
+      assert.equal(disk.text(file), pulled);
+    }
     await host.set("Notes/", rule("maint"));
     assert.deepEqual(Object.keys(host.rules()).sort(), ["Notes/", "Plans/", "Salaries/"]);
     disk.outside.mkdir("Budget");
-    waiting = true;
+    pull();
     host.followRename(new TFolder("Budget"), "Plans");
     await host.queue;
-    assert.equal(disk.text(file), pulled);
-    assert.deepEqual(notices, ["NOT_READY"]);
+    const saved = disk.text(file);
+    assert.deepEqual(Object.keys(JSON.parse(saved).rules).sort(), ["Budget/", "Salaries/"]);
+    assert.deepEqual(notices, []);
+    inTurn = () => { actor = "carol"; };
+    await assert.rejects(host.set("Team/", rule("maint")), { code: "NOT_READY" });
+    assert.equal(disk.text(file), saved);
   }
 });
 
@@ -654,7 +661,7 @@ test("the access rules load reads the two rule files and only checks that the sy
   t.after(() => host.plugin.unload());
   await host.plugin.access.ready();
   const reads = host.state.io.filter(([kind]) => kind === "read").map(([, filePath]) => filePath);
-  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")), ["Tools/obsidian/access.json"]);
+  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")).sort(), ["Tools/obsidian/access.json", "Tools/obsidian/protection.json"]);
   assert.equal(host.plugin.access.managed, true);
 });
 
