@@ -105,6 +105,23 @@ test("the team settings, layout marker and a whole small device folder wait for 
   }
 });
 
+test("Restore brings back the remaining files even when the team already removed a held path", async t => {
+  const store = await openStore(t), { s } = store, [obsolete, edited, ...live] = Object.keys(EVENTS);
+  store.remove(EVENTS);
+  assert.equal((await store.sync()).records, 40);
+  s.commitAs(s.maint, "remove one", { [obsolete]: null });
+  s.git(s.bob, "pull", "-q", "--ff-only");
+  const replace = store.engine.replaceText.bind(store.engine);
+  store.engine.replaceText = (p, ...args) => {
+    if (p === edited) s.write(s.bob, p, "newer\n");
+    return replace(p, ...args);
+  };
+  assert.equal(await store.act(() => store.engine.restoreDeletions()), live.length);
+  assert.equal(store.here(live), live.length);
+  assert.equal(store.here([obsolete]), 0);
+  assert.equal(s.read(s.bob, edited), "newer\n");
+});
+
 test("events that were packed leave the store at once, whether the pack is in the same commit or an earlier one", async t => {
   const store = await openStore(t);
   assert.equal((await store.compact()).removed, 40);

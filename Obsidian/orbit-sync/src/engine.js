@@ -1363,8 +1363,19 @@ class SyncEngine {
       if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then restore the files.");
       const paths = [];
       await this.inFileQueue(async () => {
-        for (const p of this.heldDeletions) if (!await this.lexists(p)) paths.push(p);
-        if (paths.length) await this.checkoutHead(paths, { queued: true });
+        const head = await this.treeEntries("HEAD", [...this.heldDeletions]), missing = [];
+        for (const p of this.heldDeletions) if (head.has(p) && !await this.lexists(p)) missing.push({ path: p, now: head.get(p) });
+        if (!missing.length) return;
+        const files = this.vaultFiles, id = randomUUID(), folder = (await files.placesOf(id, "")).fresh;
+        try {
+          await this.withPrivateIndex("HEAD", ({ GIT_INDEX_FILE }) => files.stage(id, GIT_INDEX_FILE, missing));
+          for (const { path: p, now } of missing) {
+            if (!/^100/.test(now.mode)) continue;
+            const bytes = await this.fs.readFile((await files.placesOf(id, p)).fresh);
+            if (await this.replaceText(p, null, bytes, { mode: now.mode })) paths.push(p);
+          }
+          if (paths.length) await this.setIndex(paths.map(p => [p, head.get(p)]));
+        } finally { await this.fs.rm(folder, { recursive: true, force: true }); }
       });
       this.deleteCheck = null;
       this._log("info", "sync.deletions-restored", { count: paths.length }, { keep: true });
