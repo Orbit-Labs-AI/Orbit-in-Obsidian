@@ -1107,7 +1107,15 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const key = itemKey(repo, number);
     return dedupe(running, `D:${key}|main`, async current => {
       const group = `detail:${repo}`;
-      const gh = await readyClient(repo, { background, force, group });
+      const failed = (e, ...sections) => {
+        if (!current()) return;
+        if (!unanswered(e, background)) for (const name of sections) setSec(key, name, "error");
+        emit("detail", key);
+      };
+      const gh = await readyClient(repo, { background, force, group }).catch(e => {
+        failed(e, "item", "comments");
+        throw e;
+      });
       if (!current()) return detail({ repo, number });
       if (background) gate("core", { background, group });
       const known = entityOf(repo, number);
@@ -1117,10 +1125,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         setSec(key, n, "ready");
         emit("detail", key);
         onSection?.(n);
-      };
-      const failed = (n, e) => {
-        if (!unanswered(e, background)) setSec(key, n, "error");
-        emit("detail", key);
       };
 
       const loadItem = async () => {
@@ -1189,7 +1193,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
               db.patchEntity(repo, number, row => ({ ...row, checks: null }));
               emit("items", key);
             }
-            failed("checks", e);
+            failed(e, "checks");
           }
           throw e;
         }
@@ -1210,7 +1214,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
         await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
       }
-      if (outcomes[0].status === "rejected") { failed("item", outcomes[0].reason); throw outcomes[0].reason; }
+      if (outcomes[0].status === "rejected") { failed(outcomes[0].reason, "item"); throw outcomes[0].reason; }
       return detail({ repo, number });
     });
   }

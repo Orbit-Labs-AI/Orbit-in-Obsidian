@@ -86,6 +86,30 @@ test("a login that uses the last request replaces the offline notice with the li
   assert.equal(h.plugin.data.status().offline, false);
 });
 
+test("an item opened offline keeps Retry through quiet login failures until the item and conversation load", async t => {
+  const h = await offlineStart(t, { number: 3 });
+  const panel = h.view.item;
+  const retry = panel.bodyEl.querySelector('[data-action="retry"]');
+  assert.ok(retry);
+  for (const ms of [1000, MINUTE, 1000]) {
+    h.pass(ms);
+    await h.view.revalidate({ quiet: true });
+    await h.settle();
+    assert.match(panel.bodyEl.textContent, /Could not load/);
+    assert.ok(retry === panel.bodyEl.querySelector('[data-action="retry"]'));
+    assert.ok(panel.threadNote.querySelector('[data-action="retry"]'));
+    assert.ok(!panel.conversation.querySelector(".orbit-ui-skeleton"));
+  }
+  h.fake.state.offline = false;
+  h.pass(5 * MINUTE);
+  await h.view.revalidate({ quiet: true });
+  await h.settle();
+  assert.equal(panel.entity()?.number, 3);
+  assert.equal(panel.detail().sections.comments, "ready");
+  assert.ok(!panel.bodyEl.querySelector('[data-action="retry"]'));
+  assert.ok(!panel.threadNote.querySelector('[data-action="retry"]'));
+});
+
 test("after an offline start a tab opened by hand retries the login even while background checks wait", async t => {
   const h = await offlineStart(t);
   h.fake.state.offline = false;
