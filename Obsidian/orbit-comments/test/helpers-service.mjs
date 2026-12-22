@@ -42,7 +42,7 @@ export async function serviceScene(t, files, { device = { ...newDevice(t, files)
     externalDocument: (values, id) => identity.commentsService.journalSource(values, id),
   });
   await clock.until(journal.refresh());
-  identity.purge = (...args) => journal.purge(...args);
+  Object.assign(identity, { purge: (...args) => journal.purge(...args), mutate: (_kind, ...args) => identity.commentsService.mutate(...args) });
   const provider = createIdentityFake({ actor: state.actor, journal });
   const api = identity.api = {
     ...provider, workspace, getActor, getMembers: identity.getMembers, admins: () => [], errors: () => [], refresh: async () => {},

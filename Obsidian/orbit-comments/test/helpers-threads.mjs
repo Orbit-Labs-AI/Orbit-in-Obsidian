@@ -5,7 +5,8 @@ import { commentsHost } from "./helpers-host.mjs";
 export const THREAD_KEY = "document:t1";
 export const STORED_DRAFTS = "orbit-comments-drafts:alice";
 export const STORED_UNSENT = "orbit-comments-unsent:alice";
-export const ID_TAKEN = "This record changed during your action. Refresh and review before saving; your draft is not discarded.";
+export const THREAD_CHANGED = "Document thread changed. Review it before replying.";
+export const COMMENT_CHANGED = "Comment changed. Refresh and review before saving.";
 
 export function commentRecord(id, { owner = "alice", text = `Comment ${id}`, parentId = "", at = "2026-11-20T10:00:00.000Z", heads = [`h-${id}`] } = {}) {
   return {
@@ -16,8 +17,10 @@ export function commentRecord(id, { owner = "alice", text = `Comment ${id}`, par
 
 function threadService(records, clock, { add = null, edit = null, refresh = async () => {}, comments = {} } = {}) {
   const state = { actor: "alice", revision: 1, calls: [] };
-  const save = (id, patch) => {
+  const isLatest = (id, heads) => JSON.stringify(records.find(item => item.id === id)?.heads || []) === JSON.stringify(heads);
+  const save = (id, patch, { expectedHeads } = {}) => {
     const saved = records.find(item => item.id === id);
+    if (expectedHeads && !isLatest(id, expectedHeads)) throw new Error(COMMENT_CHANGED);
     Object.assign(saved.values, patch);
     saved.heads = [`h${state.calls.length}-${id}`];
     state.revision++;
@@ -25,7 +28,8 @@ function threadService(records, clock, { add = null, edit = null, refresh = asyn
   };
   const create = options => {
     const id = options.id || `r${records.length}`;
-    if (records.some(item => item.id === id)) throw new Error(ID_TAKEN);
+    if (options.expectedTopicHeads && !isLatest(records[0].id, options.expectedTopicHeads)) throw new Error(THREAD_CHANGED);
+    if (records.some(item => item.id === id)) throw new Error(COMMENT_CHANGED);
     const saved = commentRecord(id, { owner: state.actor, text: options.text, parentId: options.parentId, at: new Date(clock.now()).toISOString() });
     records.push(saved);
     state.revision++;
@@ -44,7 +48,7 @@ function threadService(records, clock, { add = null, edit = null, refresh = asyn
       revision: () => ({ expectedTopicHeads: records[0]?.heads || [] }),
       reactions: () => ({ like: 0, dislike: 0, own: "neutral" }),
       add: async options => { state.calls.push(["add", options]); return add ? add(options, create) : create(options); },
-      edit: async (id, patch, options) => { state.calls.push(["edit", id, patch, options]); return edit ? edit(id, patch, save, options) : save(id, patch); },
+      edit: async (id, patch, options) => { state.calls.push(["edit", id, patch, options]); return edit ? edit(id, patch, save, options) : save(id, patch, options); },
       ...comments,
     },
   };
