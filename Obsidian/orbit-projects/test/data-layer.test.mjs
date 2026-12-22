@@ -591,7 +591,7 @@ test("background cards, item sections and extra queries wait offline and at the 
   const url = "https://github.com/o/r/pull/2000";
   data.setOnline(false);
   await data.fetchCard(url);
-  await data.loadExtras(item).catch(() => null);
+  await data.loadExtras(item, { background: true });
   await data.loadDetail(item, { background: true }).catch(() => null);
   assert.equal(fake.log.length, 0);
   data.setOnline(true);

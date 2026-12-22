@@ -1208,7 +1208,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     ));
   }
 
-  async function loadExtras({ repo, number } = {}, { background = true } = {}) {
+  async function loadExtras({ repo, number } = {}, { background = false } = {}) {
     checkItem(repo, number);
     if (graphqlState === "unavailable") return null;
     syncAccount();

@@ -98,6 +98,29 @@ test("a list that had loaded only in part is read again after the member's own a
   assert.equal(h.plugin.data.list({ repo: "o/r" }).items.length, 140);
 });
 
+test("reactions whose request was lost arrive with the next quiet check and are not asked for again", async t => {
+  const pull = pullRequest("o/r", 9, { author: "alice" });
+  const fake = createFakeGitHub({ repos: { "o/r": { pulls: [pull] } } }), send = fake.request;
+  const found = { id: "PR_9", headRefOid: pull.head.sha, reactionGroups: [{ content: "HEART", viewerHasReacted: false, reactors: { totalCount: 3 } }] };
+  let lost = true, asked = 0;
+  fake.request = async q => {
+    if (!q.body?.includes("issueOrPullRequest")) return send(q);
+    asked++;
+    if (lost) throw new Error("socket hang up");
+    return { status: 200, headers: {}, text: JSON.stringify({ data: { repository: { issueOrPullRequest: found } } }) };
+  };
+  const h = await createViewEnv({ fake });
+  t.after(() => h.close());
+  h.view.openItem(9);
+  await h.settle();
+  assert.equal(h.view.item.detail().reactions, null);
+  lost = false;
+  h.plugin.data.setOnline(true);
+  for (let i = 0; i < 3; i++) { await h.view.revalidate({ quiet: true }); await h.settle(); }
+  assert.equal(h.view.item.detail().reactions?.[0].count, 3);
+  assert.equal(asked, 2);
+});
+
 test("a server error during a quiet check leaves the known checks readable and offers Retry", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const runs = { [pull.head.sha]: [{ id: 1, name: "build", status: "completed", conclusion: "success" }, { id: 2, name: "tests", status: "in_progress" }] };
