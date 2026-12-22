@@ -196,7 +196,7 @@ A card can stand for several rows:
 4. A notice for agents alone tells no member. It stands on the message board of the members behind them, as read.
 5. `title` is one line of at most 120 characters, `body` has 1 to 2,000 characters. `paths`, `tasks` and `decisions` hold at most 20 entries each. The file has at most 16 KiB. A file that breaks a rule is ignored.
 6. `key` prevents doubles: a second notice of the same member with the same key is not written. If two devices wrote one each, all devices show the earlier.
-7. The address record is written before the notice and removed after it, so that no device takes a notice for agents as one for members. While a file cannot be read, the last complete list stays.
+7. The address record is written before the notice and removed after it, so that no device takes a notice for agents as one for members. An address record without a notice stays until its file has been on its sender's device for 2 days, because a pull may still bring the notice. While a file cannot be read, the last complete list stays.
 8. A notice never changes. It ends after 30 days, or after `days`, at most 90. Its sender can withdraw it at any time, and it is then gone for everybody. The sender's device removes the files, looking once a day.
 9. Orbit's own notices have a key that begins with `orbit:`. They tell every member they name, also the one whose device posted them, and show Orbit as sender.
 10. The message board of Board shows the notices to the reader, to the reader's agents and from the reader, and all other rows of the section **Notices**, with the same marks.
@@ -237,7 +237,7 @@ A card can stand for several rows:
 ## Actions of a to-do
 
 1. These archive the to-do once they are done: **Complete**, an option of a vote, **Approve**, **Request changes**, **Mark revised** and **Reopen review**. **Cast your vote** archives it as soon as the ballot opens. All others leave it open.
-2. An action works on what the card shows. If the state or the due date of the task, the question or the options of the vote, or the state of the review is another by now, nothing is saved, and the card says so.
+2. An action works on what the card shows. If the state or the due date of the task, the question or the options of the vote, or the state of the review is another by now, nothing is saved, and the card says so. No other change stands in the way, such as one elsewhere in the page of the task.
 3. An action that takes longer than 15 seconds goes on, and the card says so. The same button starts no second one.
 
 ## Mentions sent again

@@ -9,11 +9,11 @@ English | [简体中文](../../zh-CN/orbit-collab/notifications.md) · [Contract
 > [!CAUTION]
 > An agent wrote this guide from the source code. No person has reviewed it yet.
 
-Orbit Notify tells you what waits for you and what is new for you: in an inbox in the right sidebar, and with banners of your system. What the whole team did stands on another page, [Team activity](activity.md).
+Orbit Notify tells you what waits for you and what is new for you: in an inbox in the right sidebar, and with banners of your system. What the whole team did is on the page [Team activity](activity.md).
 
 ## Open the inbox
 
-Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count}** in the status bar shows how many to-dos are open; a click on it opens them.
+Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count}** in the status bar shows how many to-dos are open; a click opens them.
 
 | Tab | What it holds |
 | --- | --- |
@@ -24,7 +24,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 - A dot marks a card that you have not read. The numbers on the two tabs count these cards.
 - More actions are in the menu with the three dots.
 - Click the head of a section to fold it. Drag the line between two sections to change their size.
-- On the keyboard, the arrow keys go from card to card, and Enter opens one.
+- The arrow keys go from card to card, and Enter opens one.
 
 ## What waits for you
 
@@ -46,7 +46,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 - Overdue tasks stand at the top, then what came last.
 - From 3 days before its due date, a task comes back every day, unread and with a banner, until you finish or archive it.
 - If somebody else was faster, nothing is saved, and the card says so. Look at it again and decide.
-- The Board shows the same tasks, votes and reviews under **Waiting for me**. What you settle or archive in one place leaves the other.
+- The [Board](tasks.md) shows the same tasks, votes and reviews under **Waiting for me**. What you settle or archive in one place leaves the other.
 
 ## What is new
 
@@ -59,7 +59,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | **Notices** | You get a [notice](#notices), your agent reports that it has finished, or there is a new version of Orbit |
 
 - What you do yourself does not appear.
-- A click on an edit shows the changed lines. **Open page** in the menu shows the change in the page.
+- A click on an edit shows the changed lines, **Open page** in the menu shows them in the page.
 - A discussion about a page has one card, with the newest comment. The edits of one person in one page share a card too, as long as nobody else writes there in between.
 
 ## Read, put away, come back later
@@ -78,13 +78,13 @@ Your other computers know this after the next sync. News older than 30 days coun
 
 **Reply** opens a field in the card. **Send** or Cmd/Ctrl+Enter sends your answer, and **Cancel** drops it. Esc closes the field and keeps your words until you quit Obsidian; **Reply** brings them back. To answer a comment on a task or a decision, click the card.
 
-**Copy comment** copies the whole comment, also what the card cuts off. If you started the discussion, **Resolve** and **Reopen** are in the menu.
+**Copy comment** copies the whole comment, also what the card cuts off. If you started the discussion, **Resolve** and **Reopen** are in the menu. See also [Comments](comments.md).
 
 ## Banners
 
 A banner says what is new and who did it. One banner covers everything that is new at that moment. A click opens the item, or the inbox when there are several.
 
-Orbit cannot see whether your system shows its banners. Check it once on each computer:
+Orbit cannot see whether your system shows banners. Check it once on each computer:
 
 1. Choose **Send test banner** in the inbox or the settings.
 2. If you see the banner, choose **I saw it**, otherwise **I did not**. The inbox then says what to change in your system.
@@ -97,7 +97,7 @@ You get no banner:
 - on a new computer, for what was there before;
 - on a phone: Orbit Notify runs only on computers.
 
-A banner can appear on a locked screen. It always shows the title of the item and who did something. **Show previews in banners** adds up to 120 characters of the text. A notice without a title shows the beginning of its text in any case.
+A banner can appear on a locked screen. It always shows the title of the item and who acted. **Show previews in banners** adds up to 120 characters of the text. A notice without a title shows the beginning of its text in any case.
 
 ## Notices
 
@@ -152,7 +152,7 @@ The gear at the top of the inbox opens them. Maintainers can set them for the wh
 | **Show system banners** | Turns all banners on or off; the inbox stays the same. When you turn them on again, one banner covers what is new and unread | On |
 | **Banner test** | Sends a [test banner](#banners); this computer | |
 | **System notification permission** | Whether your system lets Obsidian send notifications; this computer | |
-| **When you click a notification** | Where a page opens: in the tab that shows it, or else in the current one; always in the current tab; or in a new tab. This computer | The tab that shows it |
+| **When you click a notification** | Where a page opens: in the tab that shows it, else in the current one; always in the current tab; in a new tab. This computer | The tab that shows it |
 | **Show team activity on start** | Opens [Team activity](activity.md) behind your note when there is something new; this computer | On |
 | **Show previews in banners** | Adds the beginning of the text to a banner | Off |
 | **Notify me about** | What raises a banner; the inbox shows everything. To-dos about tasks, votes and conflicts, and new versions of Orbit, always raise one | |
