@@ -6,6 +6,7 @@ import { checkDocs, codeOf, documents, markdown, pairOf, read, rowSites, tables 
 
 const cell = value => value.replace(/^`([^`]+)`$/, "$1");
 const terms = value => value.replaceAll("`", "").replace(/\s+/g, "").replace(/[,，、]/g, "+");
+const scoreOf = sandbox => sandbox.source("orbit-notify/src/stats-records.js").SCORE;
 const kinds = {
   "contract/store": {
     header: ["Place", "位置"],
@@ -14,7 +15,7 @@ const kinds = {
   },
   "contract/activity": {
     header: ["Dimension", "维度"],
-    expected: sandbox => sandbox.source("orbit-notify/src/stats-records.js").SCORE.dimensions.map(({ id, weight, reference, dailyCap, terms }) =>
+    expected: sandbox => scoreOf(sandbox).dimensions.map(({ id, weight, reference, dailyCap, terms }) =>
       [id, weight, reference, dailyCap ?? "—", terms.map(([name, value]) => `${name}×${value}`).join("+")].join(" ")),
     keys: row => [[...row.slice(0, 4).map(cell), terms(row[4] ?? "")].join(" ")],
   },
@@ -27,6 +28,13 @@ const kinds = {
     },
   },
 };
+
+function scoreScaleSites(file, text, { curve, week }) {
+  const descriptions = markdown(text).filter(row => codeOf(row.text).includes(curve));
+  const days = new RegExp(`(?:^|[^0-9])${week}(?:[- ]days?\\b| *天)`, "i");
+  if (descriptions.some(row => days.test(row.text))) return [];
+  return [{ file, line: descriptions[0]?.line ?? 1, key: `describe the \`${curve}\` curve and ${week} days together` }];
+}
 
 function recordSites(file, text, kind, expected) {
   const rows = tables(markdown(text)).filter(table => kind.header.includes(table.header[0])).flatMap(table => table.rows);
@@ -49,6 +57,11 @@ describe("contract tables match the records and exports they describe", () => {
     assert.deepEqual(wrong("contract/store", "team old.json"), []);
     assert.deepEqual(wrong("contract/activity", "tasks 10 6 — done×0.5"), []);
     assert.deepEqual(wrong("ui-kit", "stale"), []);
+    const scale = text => scoreScaleSites("demo.md", text, { curve: "sqrt", week: 7 });
+    assert.equal(scale("`sqrt` over 17 days.").length, 1);
+    assert.equal(scale("`linear` over 7 days.").length, 1);
+    assert.deepEqual(scale("7-day rate and `sqrt`."), []);
+    assert.deepEqual(scale("按 7 天折算，再用 `sqrt`。"), []);
   });
 
   it("store lists the places of catalogOf(2), activity the dimensions of SCORE and ui-kit its exports", t => {
@@ -60,7 +73,11 @@ describe("contract tables match the records and exports they describe", () => {
       const page = `docs/agent/orbit-collab/${name}.md`;
       const files = [page, pairOf(page)].filter(file => documents.includes(file));
       t.diagnostic(`${name}: ${expected.length} rows, ${files.length} page(s)`);
-      for (const file of files) sites.push(...recordSites(file, read(file), kind, expected));
+      for (const file of files) {
+        const text = read(file);
+        sites.push(...recordSites(file, text, kind, expected));
+        if (name === "contract/activity") sites.push(...scoreScaleSites(file, text, scoreOf(sandbox)));
+      }
     }
     checkDocs(t, "records", sites);
   });

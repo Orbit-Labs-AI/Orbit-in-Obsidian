@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { createSandbox } from "./load.cjs";
-import { COLLAB_PLUGIN_FOLDERS, createBundleHost, drainBackground, installHostGlobals, settle } from "./helpers/bundle-host.mjs";
+import { COLLAB_PLUGIN_FOLDERS, createBundleHost, drainBackground, installHostGlobals, runStartupToIdle, settle } from "./helpers/bundle-host.mjs";
 import { checkDocs, documents, inlineCode, isChinese, markdown, pairOf, read, repoFiles, repoPath, rowSites, tables } from "./helpers/docs.mjs";
 
 const GUIDE_PLUGINS = {
@@ -64,16 +64,24 @@ async function registrations(folder, language, labels) {
     workspace.layoutReady = true;
     workspace.trigger("layout-ready");
     for (const callback of workspace.layoutReadyCallbacks.splice(0)) callback();
-    await drainBackground(host);
+    await runStartupToIdle(host);
     const commands = Object.values(host.app.commands.commands).map(command => command.name);
-    const settings = new Set();
+    const rows = new Map();
     const prototype = host.obsidian.Setting.prototype, original = prototype.setName;
     prototype.setName = function(name) {
-      if (typeof name === "string") settings.add(name);
+      if (typeof name === "string") rows.set(this, name);
       return original.call(this, name);
     };
-    for (const tab of host.app.setting.pluginTabs) await wait(tab.display());
+    for (const tab of host.app.setting.pluginTabs) {
+      host.document.body.appendChild(tab.containerEl);
+      await wait(tab.display());
+    }
     await drainBackground(host);
+    const settings = new Set();
+    for (const [row, name] of rows) {
+      labels.add(name);
+      if (row.components.length || row.controlEl.childElementCount || row.settingEl.classList.contains("setting-item-heading")) settings.add(name);
+    }
     for (const entry of catalogs) {
       const catalog = typeof entry === "function" ? entry() : entry;
       for (const text of catalogTexts(catalog, language)) labels.add(text);
@@ -99,7 +107,6 @@ async function surface(language) {
       labels.add(command);
       labels.add(shortName(plugin.name, command));
     }
-    for (const setting of plugin.settings) labels.add(setting);
   }
   return { plugins, labels: [...labels] };
 }

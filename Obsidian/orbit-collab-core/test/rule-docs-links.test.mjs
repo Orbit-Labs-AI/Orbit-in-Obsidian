@@ -29,7 +29,7 @@ function linkSites(files, readPage, exists) {
     for (const { text, line } of lines) {
       const links = text.replace(inlineCode, "").matchAll(/(?:\]\(\s*|^\s*\[[^\]]+\]:\s*)(?:<([^>]+)>|((?:[^\s()]|\([^()\s]*\))+))/g);
       for (const match of links) {
-        const href = match[1] ?? match[2];
+        const href = (match[1] ?? match[2]).replace(/^https:\/\/github\.com\/Orbit-Labs-AI\/Orbit-in-Obsidian\/(?:blob|tree)\/orbit-collab\//i, "/");
         if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(href)) continue;
         const [url, fragment = ""] = href.split("#");
         let target, anchor;
@@ -62,11 +62,13 @@ describe("links in active pages and changelogs", () => {
         "[中文](start.zh-CN.md#%E9%A1%B5)", "[file](absent.md)", "[heading](#hidden)", "[archive](../docs/%61rchive/old.md)",
         "```md", "## Hidden", "[not a link](absent.md)", "```", "## A `name`", "## A name", "[here](#a-name-1)",
         "[external](https://example.org/)", "`[example](no.md)`", "[photo](<a b.png>)",
+        "[archived](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/archive/old.md)",
       ].join("\n"),
       "docs/start.zh-CN.md": "# 页",
     };
     assert.deepEqual(linkSites(Object.keys(sample), file => sample[file], file => file in sample || file === "docs/a b.png").map(site => site.key), [
-      "missing file: absent.md", "missing heading: #hidden", "link into the archive: ../docs/%61rchive/old.md", "no language link to docs/start.md",
+      "missing file: absent.md", "missing heading: #hidden", "link into the archive: ../docs/%61rchive/old.md",
+      "link into the archive: /docs/archive/old.md", "no language link to docs/start.md",
     ]);
   });
 
