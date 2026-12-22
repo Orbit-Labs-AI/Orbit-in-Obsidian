@@ -7,7 +7,8 @@ const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
-const { formatJson, isCopyOf, matches, passageAt, tokens } = require("./merge");
+const { formatJson } = require("../../orbit-core/storage/json-layout");
+const { isCopyOf, matches, passageAt, tokens } = require("./merge");
 const { UNSAFE } = require("./git");
 const { pluginActive } = require("./plugin-active");
 
