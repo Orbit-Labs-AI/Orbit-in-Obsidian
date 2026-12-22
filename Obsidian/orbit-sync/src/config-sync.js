@@ -1166,7 +1166,7 @@ class ConfigSync {
         const fp = `${dir}/${name}`, inHead = tracked.has(fp), kept = this.held.get(fp);
         if (!kept && !inHead && !await this.adapter.exists(fp)) continue;
         seenAny = true;
-        if (kept && this.refusedBuild(fp, kept) && await this.adapter.exists(fp)) return { ok: false, reason: kept.reason, login: "" };
+        if (kept && this.heldFiles.refusedBuild(fp, kept) && await this.adapter.exists(fp)) return { ok: false, reason: kept.reason, login: "" };
         if (kept?.reason === "unverified") return { ok: false, reason: "unreadable", login: "", unverifiable: true };
         const res = kept
           ? { trusted: this.heldFiles.usable(kept), reason: kept.reason, login: "" }
