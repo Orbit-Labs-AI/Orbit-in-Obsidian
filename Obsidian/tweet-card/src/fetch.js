@@ -199,7 +199,7 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
         };
         let resEnded = false;
         const enc = (headersOf(response)['content-encoding'] || '').toLowerCase().trim();
-        if (enc && enc !== 'identity') {
+        if (enc && !/^(?:identity|none|utf-?8)$/.test(enc)) {
           if (!Object.hasOwn(DECODERS, enc) || !zlib?.[DECODERS[enc]]) return end(new Error('unsupported-content-encoding'));
           dec = zlib[DECODERS[enc]]();
         }

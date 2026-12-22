@@ -217,8 +217,8 @@ test("singleHop decompresses gzip, deflate, and br responses from a real HTTP se
   }
 });
 
-function webPage(body, headers = {}) {
-  const { overrides } = fakeWebServer(() => ({ headers: { "content-type": "text/html", ...headers }, body }));
+function webPage(body, headers = {}, status = 200) {
+  const { overrides } = fakeWebServer(() => ({ status, headers: { "content-type": "text/html", ...headers }, body }));
   const { CardStore, resolve } = loadPlugin(["CardStore", "resolve"], { overrides });
   const ref = resolve("https://example.com/report", true);
   return { ref, store: new CardStore(null, () => {}) };
@@ -249,17 +249,34 @@ test("only real head boundaries stop a web card, even when markup arrives one by
   }
 });
 
-test("UTF-8 and UTF-16 byte order marks override even a conflicting HTTP charset", async (t) => {
+function parseWebTitles(t) {
   const previous = globalThis.DOMParser;
   t.after(() => { globalThis.DOMParser = previous; });
   globalThis.DOMParser = class {
     parseFromString(html) { return { title: /<title>(.*?)<\/title>/.exec(html)?.[1], querySelectorAll: () => [] }; }
   };
+}
+
+test("UTF-8 and UTF-16 byte order marks override even a conflicting HTTP charset", async (t) => {
+  parseWebTitles(t);
   const html = "\uFEFF<head><title>测试</title></head>";
   for (const body of [Buffer.from(html), Buffer.from(html, "utf16le"), Buffer.from(html, "utf16le").swap16()]) {
     const { ref, store } = webPage(body, { "content-type": "text/html; charset=windows-1252" });
     assert.equal((await store.load(ref)).data?.title, "测试");
     store.dispose();
+  }
+});
+
+test("plain pages mislabeled with no compression or UTF-8 still show a title or a deletion", async (t) => {
+  parseWebTitles(t);
+  for (const encoding of ["none", "UTF-8", "utf8"]) {
+    for (const status of [200, 404]) {
+      const { ref, store } = webPage("<title>Wanted</title>", { "content-encoding": encoding }, status);
+      t.after(() => store.dispose());
+      const result = await store.load(ref);
+      assert.equal(result.state, status === 200 ? "ok" : "gone", encoding);
+      if (status === 200) assert.equal(result.data.title, "Wanted");
+    }
   }
 });
 
@@ -269,10 +286,12 @@ test("an unsupported encoding is a retryable failure and never a week-long empty
   globalThis.DOMParser = class {
     parseFromString() { return { title: "", querySelectorAll: () => [] }; }
   };
-  const { ref, store } = webPage(zlib.zstdCompressSync("<title>Compressed</title>"), { "content-encoding": "zstd" });
-  assert.equal((await store.load(ref)).state, "error");
-  assert.equal(store.entries.has(ref.id), false);
-  store.dispose();
+  for (const encoding of ["zstd", "gzip, zstd", "unknown"]) {
+    const { ref, store } = webPage(zlib.zstdCompressSync("<title>Compressed</title>"), { "content-encoding": encoding });
+    t.after(() => store.dispose());
+    assert.equal((await store.load(ref)).state, "error", encoding);
+    assert.equal(store.entries.has(ref.id), false, encoding);
+  }
 });
 
 test("streaming stops at the real head end, including a split UTF-16 byte order mark", async () => {
