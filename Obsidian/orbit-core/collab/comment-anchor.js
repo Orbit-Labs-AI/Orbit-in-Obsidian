@@ -2,7 +2,7 @@
 
 const { digest } = require("../markdown/markdown");
 const { safePath, excludedFolderPath, archivedPath } = require("../storage/vault-paths");
-const editionRules = () => require("../comments/edition");
+const editionRules = () => require("../runtime/comment-edition");
 const { UUID_RE: UUID } = require("../runtime/ids");
 
 const HASH = /^[0-9a-f]{64}$/;

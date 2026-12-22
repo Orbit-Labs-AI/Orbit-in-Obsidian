@@ -8,11 +8,6 @@
       "Agent/templates"
     ]
   },
-  "core-layer-order": {
-    "orbit-core/collab/comment-anchor.js": [
-      "requires ../comments/edition"
-    ]
-  },
   "core-names-plugin": {
     "orbit-core/collab/changes-people.js": [
       "names orbit-identity"
