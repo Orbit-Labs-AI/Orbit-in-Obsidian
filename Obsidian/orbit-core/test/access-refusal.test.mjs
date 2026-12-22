@@ -59,6 +59,23 @@ describe("editRefusal: one reading of an edit verdict for every writer", () => {
   });
 });
 
+describe("one vault path for each permission check", () => {
+  const context = { admins: ["maint"], protection: { paths: ["Tools/"], allow: [] } };
+  it("refuses ambiguous paths even outside a managed vault and on either side of a move", () => {
+    for (const p of ["./Tools/a.md", "/Tools/a.md", "Docs/../Tools/a.md", "Tools\\a.md", "Tools//a.md", "Tools./a.md", "Tools /a.md", "C:/Tools/a.md", "Tools/a.md\0", ""]) {
+      for (const v of [can(context, "bob", "edit", p), can(context, "bob", "move", "Notes/a.md", { to: p })]) {
+        assert.deepEqual([v.ok, v.reason, v.enforced], [false, "unknown", true], p);
+      }
+    }
+  });
+  it("preserves folder checks, hidden entries, ordinary files and the internal administrator check", () => {
+    assert.equal(can(context, "bob", "edit", "Tools/").reason, "protected");
+    for (const file of [".obsidian/app.json", "Images/a #1.png", "资料/", "Café".normalize("NFD")]) assert.equal(can(context, "bob", "edit", file).ok, true);
+    assert.equal(can(context, "maint", "manage", "").ok, true);
+    assert.equal(can(context, "bob", "manage", "").reason, "manage");
+  });
+});
+
 describe("protectedFor: the one reading of protection.json's paths and allow entries", () => {
   const { protectedFor } = access;
   const protection = { paths: ["Guides/", "Tools/obsidian/", "README.md"], allow: ["Guides/Drafts/", "Tools/obsidian/members/{login}/"] };

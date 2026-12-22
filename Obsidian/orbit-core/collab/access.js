@@ -202,8 +202,15 @@ function protectionPatterns(protection, actor) {
 }
 const protectedFor = (protection, actor, path) => protectedForCompiled(compileProtection(protection), actor, fold(path));
 
+function validAccessPath(p) {
+  return typeof p === "string" && Boolean(p) && !/^[a-z]:|^\/|\/\/|[. ](?:\/|$)|[\\\u0000-\u001f\u007f]/i.test(p);
+}
+
 function can(context, actor, action, path, { doc = null, to = null } = {}) {
   const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
+  if ((!(action === "manage" && path === "") && !validAccessPath(path)) || (to !== null && !validAccessPath(to))) {
+    return { ok: false, reason: "unknown", owners: admins.slice(), enforced: true };
+  }
   if (context?.loading === true) return { ok: false, reason: "loading", owners: admins.slice(), enforced: true };
   const prot = compileProtection(context?.protection);
   if (!actor || !LOGIN.test(actor)) {
@@ -262,4 +269,4 @@ function renamedKey(key, from, to) {
   return null;
 }
 
-module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, restricts, editRefusal, protectedFor, protectionPatterns, ruleKey, ruleOf, renamedKey, covers };
+module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, validAccessPath, restricts, editRefusal, protectedFor, protectionPatterns, ruleKey, ruleOf, renamedKey, covers };

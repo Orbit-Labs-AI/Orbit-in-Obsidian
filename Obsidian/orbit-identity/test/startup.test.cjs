@@ -368,6 +368,27 @@ test("access rules are read in onload, so verdicts need no layout", async t => {
   assert.equal(host.plugin.api.access.can("edit", "Restricted/a.md").reason, "folder");
 });
 
+test("access.check refuses malformed source and destination paths before looking up a note", async t => {
+  const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Résumé/": { owners: ["bob"], editors: ["bob"] } } }) };
+  const host = await started({ files, folders: ["Notes", "Résumé"] });
+  t.after(() => host.plugin.unload());
+  await host.settle();
+  await host.plugin.refresh({ identity: true });
+  const check = (path, other) => host.plugin.api.request({ operation: "access.check", action: "move", path, ...other });
+  const seen = [], resolve = host.plugin.access.docOf.bind(host.plugin.access);
+  host.plugin.access.docOf = p => { seen.push(p); return resolve(p); };
+  for (const bad of ["./Résumé/a.md", "/Résumé/a.md", "Notes/../Résumé/a.md", "Résumé\\a.md", "Résumé//a.md", "Résumé./a.md", "C:/Résumé/a.md", "Résumé/a.md\0", "", null, 12]) {
+    await assert.rejects(check(bad), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(check("Notes/a.md", { to: bad }), { code: "INVALID_ARGUMENT" });
+  }
+  assert.deepEqual(seen, []);
+  const folded = await check("RÉSUMÉ/".normalize("NFD"));
+  assert.equal(folded.reason, "folder");
+  assert.deepEqual(plain(folded.effective.owners), ["bob"]);
+  assert.equal((await check("Notes/pic.png", { to: "Résumé/pic.png" })).reason, "folder");
+  assert.equal((await check("Notes/a.pdf", { to: "Notes/b.pdf" })).ok, true);
+});
+
 test("api.access.editRefusal answers with the suite's one refusal table: pending while the rules load, the owners once they refuse", async t => {
   const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }) };
   const host = await createIdentityHost({ files, folders: ["Notes", "Restricted"] });
