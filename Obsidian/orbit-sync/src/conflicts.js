@@ -98,7 +98,10 @@ function getAt(root, ptr) {
 }
 
 function setAt(root, ptr, value, remove = false, allowAdd = false) {
-  if (!ptr.length) return root;
+  if (!ptr.length) {
+    if (remove) throw new Error(t("The changed value is no longer in the file. Open it and edit it by hand."));
+    return value;
+  }
   const parent = ptr.slice(0, -1).reduce((n, step) => n[keyAt(n, step)], root), last = ptr.at(-1);
   if (remove) {
     const k = keyAt(parent, last);

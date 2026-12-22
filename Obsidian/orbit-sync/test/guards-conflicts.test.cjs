@@ -240,6 +240,21 @@ test("A resolution changes the file of an open note, at the passage's place in i
   assert.deepEqual(touched, []);
 });
 
+test("a choice at the JSON root writes the selected list or primitive, but never replaces a newer root", async () => {
+  for (const [ours, theirs] of [['["a","mine"]', '["a","other"]'], ["2", "0"], ['"mine"', "false"], ["true", "null"]]) {
+    const path = "s/root.json", files = new Map([[path, "42\n"], [recordFile(ID1), json(record(ID1, { path, kind: "json", pointer: [], ours, theirs }))]]);
+    const { store } = vaultOf(files);
+    await store.load();
+    await assert.rejects(store.resolve(ID1, "theirs"));
+    assert.equal(files.get(path), "42\n");
+    assert.ok(store.get(ID1));
+    files.set(path, `${ours}\n`);
+    await store.resolve(ID1, "theirs");
+    assert.equal(files.get(path), `${theirs}\n`);
+    assert.ok(!store.get(ID1));
+  }
+});
+
 test("A JSON record takes theirs at its pointer and keeps the file's layout; only theirs is offered", async () => {
   const settings = '{\n\t"theme": "dark",\n\t"size": 14\n}\n';
   const files = new Map([["s/app.json", settings], [recordFile(ID1), json(record(ID1, { path: "s/app.json", kind: "json", pointer: ["size"], ours: "14", theirs: "16" }))]]);
