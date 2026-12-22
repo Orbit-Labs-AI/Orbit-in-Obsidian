@@ -220,6 +220,25 @@ test("While a write is pending the row shows the record the journal projects for
   assert.equal(await edit, true);
 });
 
+test("Dropping below the last visible list row places the task before the next page, not at the end of the group", async t => {
+  const f = await listFixture(env => Array.from({ length: 60 }, (_, i) => env.makeRecord("task", "t" + i, {
+    title: "Task " + i, status: "todo", owner: "alice", assignee: "alice", rank: (i + 1) * 1024,
+  }, { heads: ["h" + i] })));
+  t.after(() => f.cleanup());
+  f.view.setSort("tasks", "rank");
+  await drainFrames(f);
+  const { gates, calls } = gatedMutate(f);
+  const visible = rows(f), first = visible[0], dt = transfer();
+  assert.equal(visible.length, 30);
+  first.emit("dragstart", { dataTransfer: dt, target: first });
+  first.closest(".orbit-ui-group").emit("drop", { dataTransfer: dt, clientX: 900, clientY: 9000 });
+  await settle(f);
+  gates[0].resolve();
+  await settle(f);
+  const rank = calls[0].patch.rank;
+  assert.ok(rank > 30 * 1024 && rank < 31 * 1024, "drop rank: " + rank);
+});
+
 test("A dropped card shows in its new column before the write lands, and a refused write puts it back", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());

@@ -222,6 +222,7 @@ function wireListEntry(view, entry, body, { root, anchor, sigOf, create, update,
     create,
     update,
   });
+  body.nextHidden = () => entry.group.items[entry.drawn]?.record.id || null;
   view.acceptDrops(entry.el, body, group.key, group.other);
 }
 
@@ -1236,7 +1237,6 @@ const tasksPanel = {
       update: (node, item, { context }) => this.fillCard(node, item, context),
       group,
     });
-    body.nextHidden = () => entry.group.items[entry.drawn]?.record.id || null;
     board.lanes.set(group.key, entry);
     return entry;
   },
