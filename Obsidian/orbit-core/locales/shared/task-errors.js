@@ -28,7 +28,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Reopen this inline task with its checkbox before selecting another workflow status.": "请先用复选框重新打开这个行内任务，再选择其他状态。",
   "Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.": "请先保存其他修改，再单独完成这个行内任务，以保持 Tasks 的重复规则。",
   "Inline task source paths cannot be changed by a task patch.": "不能通过修改任务来更改行内任务的原文路径。",
-  "Source document changed. Refresh before editing.": "原文已更改。请刷新后再编辑。",
+  "Source document changed. Refresh before editing.": "任务所在的笔记刚刚有变化，这次没有保存。请再试一次。",
   "Refresh the source task first.": "请先刷新任务。",
   "Query the task, then provide current expectedHeads before toggling.": "请先查询任务，并提供当前的 expectedHeads 后再切换。",
   "Source changed or has diagnostics; refresh before toggling.": "原文已更改或有诊断问题，请刷新后再切换。",
