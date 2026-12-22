@@ -275,7 +275,11 @@ class OrbitBoardView extends ItemView {
   openDetail(kind, id, options = {}) {
     if (!this.board || !id) return false;
     const { element } = ui(), kit = kitMod(), shown = this.activeDetail;
-    if (shown?.kind === kind && shown.id === id) { options = { ...this.detailState(), ...options }; this.closeDetail(); } else this.leaveDetail();
+    if (shown?.kind === kind && shown.id === id) {
+      const own = this.detailState();
+      options = { ...own, ...options, editDraft: own.editDraft || options.editDraft };
+      this.closeDetail();
+    } else this.leaveDetail();
     const entry = { kind, id, cleanup: null };
     const closeSelf = () => { if (this.activeDetail === entry) this.leaveDetail(); };
     this.activeDetail = entry;
@@ -317,7 +321,8 @@ class OrbitBoardView extends ItemView {
             embedded: true, ballot: Boolean(options?.ballot), discussion: Boolean(options?.discussion),
             commentId: options?.commentId || "", close: closeSelf, editDraft: options?.editDraft,
           });
-          Object.assign(entry, { editDraft: () => mounted?.editDraft?.(), leave: () => mounted?.leave?.() });
+          const reopen = editDraft => this.plugin.active && this.plugin.openDecision(id, { inBoard: true, editDraft });
+          Object.assign(entry, { editDraft: () => mounted?.editDraft?.(), leave: () => mounted?.leave?.({ target: this.contentEl, reopen }) });
           entry.cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
         } else {
           const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
@@ -334,9 +339,8 @@ class OrbitBoardView extends ItemView {
   }
 
   leaveDetail() {
-    const { id, leave } = this.activeDetail || {}, author = this.plugin.provider()?.getActor(), left = leave?.();
+    void this.activeDetail?.leave?.();
     this.closeDetail();
-    void left?.then(editDraft => { if (editDraft) this.plugin.offerDraft(this.contentEl, author, () => this.plugin.openDecision(id, { inBoard: true, editDraft })); });
   }
 
   closeDetail() {
@@ -510,7 +514,7 @@ class OrbitBoardView extends ItemView {
     this.postFocusTimer = 0;
     this.clearReviewTimers?.();
     this.endNoticeVisit?.();
-    this.closeDetail();
+    this.leaveDetail();
     this.cancelHiddenRefresh?.();
     this.cancelHiddenRefresh = null;
     this.dragWatch?.release();

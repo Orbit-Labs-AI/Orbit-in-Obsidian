@@ -60,28 +60,29 @@ describe("orbit-decisions R2 regressions", () => {
     assert.equal(closedCount, 1, "onunload must close embedded Board detail shell");
   });
 
-  it("BN-P1-4: clicking Other or editing otherInput cancels pending multi-choice ballotTimer and bumps draft.version", async () => {
+  it("in a multiple-choice vote a tick is saved a moment later, but not while a written answer waits for Save answer", async () => {
     const host = await dialogHost({ overrides: { "orbit-core/ui/live-editor.js": liveEditorStub } });
     await host.decision({ mode: "multiple", allowOther: true });
-    const modal = host.openDialog();
-    const child = modal.child;
+    const modal = host.openDialog(), child = modal.child, tick = id => host.click(child.optionElements.get(id).control);
+    const waits = () => [Boolean(child.ballotTimer), Boolean(child.ballotQueued)];
 
-    host.click(child.optionElements.get("a").control);
-    assert.ok(child.ballotTimer, "Selecting a multi-choice option arms ballotTimer");
-
-    host.click(child.optionElements.get("other").control);
-    assert.equal(child.ballotTimer, null, "Clicking Other with empty text cancels pending ballotTimer");
-    assert.equal(child.ballotQueued, false);
-
+    tick("a");
+    assert.deepEqual(waits(), [true, false]);
+    tick("other");
+    assert.deepEqual(waits(), [false, false], "Other without words");
     host.type(child.otherInput.editor.input, "Initial written answer");
-    host.click(child.optionElements.get("b").control);
-    assert.ok(child.ballotTimer, "Re-arming ballotTimer on another option once Other text is non-empty");
-    const versionBefore = child.draft.version;
+    tick("b");
+    assert.deepEqual(waits(), [false, false], "words nobody has pressed Save for");
+    host.click(child.saveButton);
+    await host.settle(12);
+    assert.deepEqual(host.api.get("ballot", `${DECISION_ID}--alice`).values.choices, ["a", "other", "b"]);
+    tick("b");
+    assert.deepEqual(waits(), [true, false], "the words are saved already");
     host.type(child.otherInput.editor.input, "Updated written answer");
-    assert.equal(child.ballotTimer, null, "Typing in otherInput cancels pending ballotTimer");
-    assert.equal(child.ballotQueued, false);
-    assert.ok(child.draft.version > versionBefore, "Typing in otherInput increments draft.version");
+    assert.deepEqual(waits(), [false, false], "typing takes the pending save back");
     modal.close();
+    await host.settle(12);
+    assert.equal(host.api.get("ballot", `${DECISION_ID}--alice`).values.otherText, "Initial written answer");
   });
 
   it("BN-P2-1: switching language while editing releases keymap scope before clearing editing state", async () => {
