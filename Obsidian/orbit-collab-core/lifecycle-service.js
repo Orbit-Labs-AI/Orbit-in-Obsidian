@@ -15,7 +15,7 @@ const {
 const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
-const { isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
+const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
 const { CanvasLinks } = require("./canvas-links");
 const { info, warn, RecoveryFailures } = require("./lifecycle-diagnostics");
 const { withSyncHold } = require("./sync-hold");
@@ -1984,6 +1984,16 @@ class LifecycleService {
     });
   }
 
+  async forkAtHome(op, path, copy, graph) {
+    const [here, there] = await Promise.all([evidenceOf(this.app, path), evidenceOf(this.app, copy)]);
+    if (!here || !there || here.holds || there.holds) return false;
+    const was = evidenceFor(op, path), same = sameDocument(was, { id: here.id, doc: this.recordAtPath(path) });
+    if (same === false || ((was.words || was.id) && !isSame(was, there))) return false;
+    if (same) return true;
+    const survived = await this.plugin.lifecycle?.survivedArchive?.(path, copy);
+    if (survived != null) return survived;
+    return (was.words !== BLANK && isSame(was, here)) || op.items.some(i => i.done && i.kind === "task" && i.choice === "archive" && graph.nodes.get(ik(i))?.home?.key === pathKey(path));
+  }
   async scan() {
     await this.ensureLoaded();
     const g = await this.graph(), f = this.facts(), ops = this.operations(), fs0 = scan(g, { facts: { kept: f.kept, archived: f.archived } }), now = Date.now();
@@ -1997,9 +2007,17 @@ class LifecycleService {
       const rd = async p => { try { const fl = this.fileAt(p); return fl ? (await this.app.vault.cachedRead(fl)).replace(/\r\n/g, "\n").trim() : null; } catch { return null; } };
       let reads = 0;
       for (const o of ops) if (o.action === "archive" && !f.reverted.has(o.id) && live(o)) for (const d of o.documents) {
-        if (this.exists(d.path) || reads >= 200) continue;
+        if (reads >= 200 || !isTaken(o, d.path) || f.recorded.get(o.id)?.has(nfc(d.path))) continue;
         const cp = this.archCopy(d);
         if (!cp) continue;
+        if (this.exists(d.path)) {
+          if (!isPage(d.path) || !this.docLive(d.path)) continue;
+          reads += 2;
+          try {
+            if (await this.forkAtHome(o, d.path, cp, g)) fs0.push({ type: "forked", operation: o.id, path: d.path, copy: cp, live: d.path, written: "person" });
+          } catch (error) { warn(this.plugin, "fork-check-failed", error, { operation: o.id, path: d.path }); }
+          continue;
+        }
         for (const mv of safe(() => mvs.departures(d.path), [])) {
           const lv = typeof mv?.target === "string" ? this.fileAt(mv.target)?.path || "" : "";
           if (!lv || lv === cp || !this.docLive(lv)) continue;

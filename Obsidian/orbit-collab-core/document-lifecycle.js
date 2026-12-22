@@ -296,6 +296,15 @@ class DocumentLifecycle {
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
   }
+  async survivedArchive(path, copy) {
+    const { head, git } = this;
+    if (!head || !git?.blobs) return null;
+    const last = this.history(path).at(-1), arrival = this.history(copy).at(-1);
+    if (!last?.commit || !arrival?.commit) return null;
+    if (last.commit !== arrival.commit || (last.event !== "deleted" && !(last.event === "archived" && nfc(last.to) === nfc(copy)))) return false;
+    const specs = [path, copy].map(p => head + ":" + p), entries = await git.blobs(specs, { check: true });
+    return this.head === head && specs.every(spec => entries.get(spec)?.present);
+  }
   history(p) {
     try {
       if (typeof p !== "string" || !p) return [];
