@@ -21,9 +21,10 @@ function resembles(x, y) {
   return shared / Math.min(mine.total, theirs.total) >= SHINGLES;
 }
 
-function byShingle(list) {
+function* byShingle(list) {
   const postings = new Map(), short = [], few = [];
   for (const piece of list) {
+    yield;
     if (piece.text.length < SHORT) short.push(piece);
     const { counts, total } = shingles(piece);
     if (total < 3) few.push(piece);
@@ -50,13 +51,13 @@ function byShingle(list) {
 function otherPieces(gone, fresh) {
   let old, now;
   return {
-    targets(x) {
+    *targets(x) {
       if (fresh.length < 16 || shingles(x).total < 3) return fresh;
-      return (now ??= byShingle(fresh)).possible(x);
+      return (now ??= yield* byShingle(fresh)).possible(x);
     },
-    sources(y) {
+    *sources(y) {
       if (gone.length < 16) return gone;
-      const { possible, few } = (old ??= byShingle(gone)), found = possible(y);
+      const { possible, few } = (old ??= yield* byShingle(gone)), found = possible(y);
       for (const x of few) found.add(x);
       return found;
     },
