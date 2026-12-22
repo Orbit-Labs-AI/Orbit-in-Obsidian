@@ -20,12 +20,13 @@ const tallyCache = new Map(), stateCache = new Map();
 const CACHE_MAX = 4096;
 
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
-const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : [])
-  .filter(e => (e.kind === "ballot" && String(e.id).startsWith(`${decisionId}--`)) || (e.kind === "decision" && e.id === decisionId)).length;
+const heldBallotsOf = (held, decisionId, actor = "") => (Array.isArray(held?.records) ? held.records : [])
+  .filter(e => e.kind === "decision" && e.id === decisionId
+    || e.kind === "ballot" && (actor ? e.id === `${decisionId}--${actor}` : String(e.id).startsWith(`${decisionId}--`))).length;
 function heldBallotsFor(api) {
   let held;
   try { held = api?.held?.(); } catch {}
-  return id => heldBallotsOf(held, id);
+  return heldBallotsOf.bind(null, held);
 }
 const fieldsKey = f => (f === RECHECK_FIELDS ? "R" : f === TALLY_FIELDS ? "T" : f === DEFINITION ? "D" : f.join(","));
 

@@ -179,7 +179,7 @@ function mountDiscussion(host, { force = false, missingText = "", extra = {} } =
   if (!api) { if (missingText) el(host.discussionEl, "p", "od-note", t(missingText)); return; }
   host.discussionCleanup = api.renderDiscussion(host.discussionEl, {
     app: host.plugin.app, owner: host, topicKind: "decision", topicId: host.id,
-    sourcePath: host.sourcePath, drafts: host.discussionDrafts, notify: () => host.refreshSoon?.(), ...extra,
+    sourcePath: host.sourcePath, drafts: host.plugin.commentDrafts, notify: () => host.refreshSoon?.(), ...extra,
   });
   if (host.discussionCleanup?.toggle && host.headerActions) host.headerActions.appendChild(host.discussionCleanup.toggle);
 }

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
 import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, deviceEngine, syncFile, sha256 } from "./config-fixtures.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
@@ -28,6 +29,32 @@ test("a hand-over keeps every file the former maintainer wrote trusted, and judg
     assert.equal(who.trusted, false);
     assert.equal(who.sha, app, "the last trusted version is the one maint wrote while maintaining");
   } finally { s.cleanup(); }
+});
+
+test("a shallow clone names the missing history instead of asking a maintainer to commit again", async t => {
+  const s = scratch(), restore = installWindow();
+  t.after(() => { restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]) });
+  s.commit(s.maint, "member note", { "note.md": "note" }, "bob");
+  const dir = s.root + "/shallow";
+  s.git(s.root, "clone", "-q", "--depth", "1", pathToFileURL(s.maint).href, dir);
+  const { git } = countingGit(dir, s.env);
+  const engine = deviceEngine(dir, git);
+  const { config } = configSyncFor(dir, { git, login: "carol", engine });
+  await config.readSync();
+  const message = config.problems.get("sync") || "";
+  await config.saveTrustMemo();
+  config.stop();
+  assert.equal(config.sync, null);
+  assert.equal(config.syncError?.error, "untrusted");
+  assert.match(message, /git fetch --unshallow/);
+  s.git(dir, "fetch", "-q", "--unshallow");
+  trust.clearTrustCaches();
+  const reopened = configSyncFor(dir, { git, login: "carol", engine }).config;
+  await reopened.readSync();
+  await reopened.saveTrustMemo();
+  reopened.stop();
+  assert.deepEqual(reopened.sync?.maintainers, ["maint"]);
 });
 
 test("a member's commit of sync.json never becomes the list, whatever it names", async () => {

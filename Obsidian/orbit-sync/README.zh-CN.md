@@ -29,4 +29,6 @@ bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 
 **应用更新**：团队设置不会覆盖本机专用的设置，即使你刚刚保存了更改。所有窗口都停下输入、没有未保存的草稿后，插件才会重载。点**立即应用团队设置**可以重新尝试开启插件。未通过审核的新插件文件保留在插件目录外的 `.git/orbit-sync/kept/`。
 
+**共享设置**：同一组里的不同设置可以分别合并，键名中带点也能同步。删除共享项不会影响本机专用的设置。如果插件反复改回某一项，Orbit Sync 会指出是哪一项，并将它暂留在本机。手动拉取或拉取中断后，启动和完整同步时也会核对主题和代码片段。
+
 完整说明见 [身份归属与自动同步指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) 与 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
