@@ -74,6 +74,8 @@ Agents post notices through the agent bridge in their operator's name; such a no
 
 Feedback belongs next to the exact sentence under discussion, not buried in a chat channel. Selecting any passage in a note lets you attach an **Orbit Comments** thread directly in the right editor margin:
 
+- **Who can join**: Once Orbit Identity recognizes you, you can comment, reply and react on any shared page you can see, even if only the owner or selected participants can edit it. For example, a reviewer can select a sentence and explain a requested change without editing the page.
+- **Who can change a thread**: Only the author can edit a comment’s text. The person who started the thread or an admin can resolve or reopen it. To move an existing comment to another passage, you must be able to edit the target page.
 - **Sticky-note margin cards**: Compact margin cards sit alongside the anchored paragraph so prose stays clean and free of inline markup pollution; clicking a card expands replies and emoji reactions.
 - **Resilient quote + context anchoring**: Threads bind to both the quoted phrase and surrounding document context. As teammates edit nearby paragraphs, anchors track the sentence automatically; if the original passage is deleted completely, the thread marks itself orphaned and can be reattached to a new selection in one click.
 - **Instant sending and kept drafts**: A sent comment shows in place at once, marked as saving. If saving fails, the text returns to the editor with the reason, or the comment offers **Retry** and **Edit**. Unsent comments and replies survive a plugin update, kept on this device for your account, and the margin's **Unresolved / All** choice is kept per account.
@@ -111,6 +113,8 @@ While the sidebar is open, the margin beside the note steps aside, and the page'
 
 **See the version a comment was written on.** **Edit history** opens the note's changes in a tab beside the note: one node per change with its author and time, the diff of the selected changes, and a button that highlights the change in the note. Every comment and reply remembers the version and the passage it was written on, so the history marks that version and lists the comments written on it, also for text that was not committed yet.
 
+When a teammate renames a note while you work offline, the history includes your edits under the previous name once the changes merge. The list covers up to 300 commits and tells you when it reaches that limit. Several commits can form one change. If either version exceeds 1 MiB, Orbit shows a size notice instead of a diff.
+
 **Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. Opening history from a comment or the bulletin also records the version you saw. **Last 7 days** uses the date of the edit. Moving the tab to another window keeps the same comparison, selected changes and member filters.
 
 If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion. A vote that stands in several pages stays open until the last of them is deleted.
@@ -121,11 +125,15 @@ If the page for a vote or review is deleted, its discussion leaves **Posts** and
 
 ### Page Review Requests and Revision Rounds
 
-A page that an agent wrote for people names its reviewers in `Reviewer` and starts with a colored review callout: red while it waits, orange when changes are requested, blue when it was revised, green when it is approved. Orbit keeps the state of the review in the page's review decision and in that callout, never in other page properties.
+The `Reviewer` property names the people reviewing a page. The review line is red while it waits, orange when changes are requested, blue after a revision and green after approval. **A copy needs its own review**, even if you copied the green line and later removed it from the original. A renamed page keeps its approval. Another page that takes its old name does not get it, and neither does a new version you write after deleting the approved page. Check **Reviews** on the Board rather than relying on the color.
 
 1. The review starts when the agent asks for it (the bridge request `review.request`) or with a reviewer's first verdict. The page then waits under **Reviews** in each reviewer's Orbit Notify to-dos and on the Board's **Reviews** tab.
 2. A reviewer reads the page and its comments, then chooses **Approve** or **Request changes** on the Notify card, or by pointing at the page's row on the Board.
-3. After changes are requested, the page's authors revise it and choose **Mark revised**; the reviewers get the page again in a new round. **Review trajectory** shows every round with its commits, verdicts and comments.
+3. After a request for changes, the authors revise the page and choose **Mark revised**. If the only author is an agent, the request goes to the person who asked for the review. Reviewers get a new round. Changing reviewers keeps that round, so archiving an earlier request does not hide a new one.
+
+If Orbit says the verdict was recorded but the line could not be updated, save your edits. Orbit retries without replacing your text. You do not need to vote again. **Review trajectory** shows commits, verdicts and comments.
+
+An agent's report can link to a page even when the sender could not request its review. The agent gets the reason. A missing page stops the report; correct the path and send it again.
 
 ### Inline Git Change History Rail
 
@@ -181,6 +189,7 @@ From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and sh
 - Board's tabs follow the order of these sections: **Tasks**, **Decisions** and **Reviews**, then **Mentions & requests**, **Discussions** and **Message board** (0.1.0-dev.19).
 - On **Related to me**, a Board tab shows the number its Notify section shows: open to-dos for Tasks, Decisions and Reviews, unread items for Mentions, Discussions and the message board; point at the number to see what it counts.
 - A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote. You can switch tabs while the inbox refreshes without reopening a review archived on another device.
+- **Complete**, **Submit for acceptance** and **Set due date** work on what the card shows. When a teammate has changed that state or date in the meantime, nothing is saved and the card says so: look at the new value, then decide again. A save that takes longer than 15 seconds says “Still working…”; you need not click again. After you change the Git account on this device, what the former member had started no longer touches the new member's to-dos, read marks or last visit to **Team activity**.
 - A task or a decision opens where Board opens it: a task kept in a note at its line, a decision at its block in its note; a task Orbit keeps in a member's task document, and every comment, open their details.
 - **Edits**: consecutive edits by one member to one page are one row; clicking it opens the page's edit history at that change, and **Open page** in its menu shows the change in the note.
 - **Comments as cards**: under **Discussions**, a thread is one card, led by its newest comment: the thread's title, who wrote the comment (an agent with its three tags) and when, what they wrote with the passage they selected and where it is (heading path and line), then one line with how many of its other comments you have not read and the participants (as many as fit, then how many more). **Reply** and **Archive** work in the card, and the thread's owner can resolve or reopen it from the card's menu; a resolved thread shows **Resolved**. A click on the card opens the note at the thread, with its card in the Comments sidebar. A comment written on another device or by an agent appears without a refresh. Each open section keeps at least its head and its first card, and the whole inbox scrolls, so a card is never cut off.

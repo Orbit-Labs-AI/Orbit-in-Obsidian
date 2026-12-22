@@ -184,6 +184,19 @@ describe("finding a target again", () => {
     assert.equal(reveal.resolveTarget(text, { line: 20, ...keys }).line, 2000);
   });
 
+  it("a stale quote offset still finds the nearest table row after hundreds of identical cells", () => {
+    const text = Array.from({ length: 700 }, (_, i) => `Row ${i} | Pending`).join("\n");
+    const quote = "Pending", line = 649, at = text.indexOf(quote, text.indexOf("Row 649 |"));
+    const found = reveal.resolveTarget(text, { quote, line, from: at - 1, to: at + quote.length - 1 });
+    assert.deepEqual([found.found, found.exact, found.line, found.from, found.to], ["quote", false, line, at, at + quote.length]);
+  });
+
+  it("equally near quotes choose the first offset on the earlier line, including overlapping matches", () => {
+    const text = "aaaa\ngap\naaa", quote = "aaa";
+    assert.equal(reveal.resolveTarget(text, { quote, from: 5 }).from, 0);
+    assert.equal(reveal.resolveTarget(text, { quote, line: 2 }).from, 9);
+  });
+
   it("a moved line is still found by its key, nearest to the hint, and marked as not exact", () => {
     const text = longNote(200);
     const keys = reveal.contentKeys(text, 51);

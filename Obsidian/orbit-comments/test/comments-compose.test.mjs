@@ -139,6 +139,20 @@ test("a comment is saved on its passage although the note changed elsewhere whil
   scene.stop();
 });
 
+test("a draft on repeated text is sent to the chosen line after a rename and a title change", async t => {
+  const text = "# 周会\n\n张三\n- 状态：待定\n- 备注：无\n\n李四\n- 状态：待定\n- 备注：无\n", words = "备注：无";
+  const scene = await noteScene({ text });
+  t.after(() => scene.stop());
+  (await scene.select(words, { at: text.lastIndexOf(words) })).type("请李四确认");
+  scene.rename("会议记录.md");
+  scene.note.text = text.replace("# 周会", "# 本周会议记录");
+  await scene.send();
+  const posted = scene.state.calls.filter(([name]) => name === "add").map(([, { anchor }]) => [anchor.path, anchor.from, anchor.to]);
+  const at = scene.note.text.lastIndexOf(words);
+  assert.deepEqual(posted, [["会议记录.md", at, at + words.length]]);
+  assert.deepEqual(scene.drafts(), []);
+});
+
 test("a comment on the whole note is saved although the note changed while it was written", async () => {
   const scene = await noteScene();
   (await scene.comment()).type("Good plan");

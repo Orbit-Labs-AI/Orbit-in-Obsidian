@@ -69,8 +69,8 @@ function liveReview(d) {
 }
 
 function pageDecision(d, path) {
-  return liveReview(d) && Boolean(path) && (!d.home || d.home === path)
-    && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
+  if (!liveReview(d) || !path || d.isOwn === false) return false;
+  return d.isOwn === true || d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
 }
 
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
@@ -81,7 +81,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
   let info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
-  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
+  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id, path) || null : null; } catch { return null; } };
   const target = frontOf(after);
   const same = change => {
     const planned = planReview(before, path, change);
@@ -90,7 +90,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     return !match.refused && sameValues(match.values, target.values) && match.body === target.body;
   };
   const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
-  const copied = oldDec?.home && oldDec.home !== path && liveReview(oldDec);
+  const copied = liveReview(oldDec) && oldDec.isOwn === false;
   const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
     && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
   if (copied || replacement) {
@@ -99,9 +99,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   }
   const replaceable = !info.decisionId || (oldDec && (!oldDec.exists || oldDec.deleted || oldDec.archived));
   const newDec = id => replaceable && pageDecision(ask(id), path);
-  let asked = "";
-  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
-  if (!legacy && liveReview(oldDec) && oldDec.home === path && nextDec === info.decisionId && oldDec.review
+  const askedBy = review => { try { return String((typeof requester === "function" ? requester(review) : requester) || ""); } catch { return ""; } }, asked = askedBy(info);
+  if (!legacy && liveReview(oldDec) && oldDec.isOwn && nextDec === info.decisionId && oldDec.review
     && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
     const to = oldDec.review.state;
     const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
@@ -114,11 +113,12 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     const patch = legacy ? legacyPatch(to, info.round, id) : null;
     if (same({ patch, banner: bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy }) })) return to;
   }
-  const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
-  const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
-  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    if (same(reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement))) return "request";
-  }
+  const attached = ask(nextDec), isRestored = !legacy && !info.decisionId && attached?.isOwn === true;
+  const allowed = reviewMod.canRequestReview(info, actor, { requester: isRestored ? askedBy({ ...info, decisionId: nextDec }) : asked }) || (legacy && !info.authors.length);
+  const canAttach = allowed && (info.authors.includes(actor) || attached?.owner === actor || isRestored);
+  const states = isRestored && attached.review ? [info.state, attached.review.state] : [info.state];
+  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach
+    && states.some(state => same(reviewMod.reviewAttachment(old.frontmatter, state, nextDec, copied)))) return "request";
   return "";
 }
 

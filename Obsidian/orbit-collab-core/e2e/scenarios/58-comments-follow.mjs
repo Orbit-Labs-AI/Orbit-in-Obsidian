@@ -36,7 +36,7 @@ async function places(host, ids) {
 
 export default {
   name: 'comments-follow', fixture: 'teamhub', devices: ['maint'], timeout: 420000,
-  title: 'Comment anchors follow the note through real commits: a paragraph rewritten completely, a sentence whose paragraph is rewritten wholesale, a list that grows, a moved block and a renamed note stay commented and say that they changed; a repeated short quote binds to its own place; a deleted block ends with its last text and comes back; a broken table ends and resumes when repaired',
+  title: 'Follow a comment through rewrites, moves and renames; recover its anchor when the passage returns',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     await waitSynced(maint);

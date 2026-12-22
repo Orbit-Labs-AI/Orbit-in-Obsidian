@@ -41,7 +41,7 @@ const eventsOnDisk = (host, id) => host.eval(async id => {
 }, id);
 
 export default {
-  name: 'comments-mixed-builds', title: 'A device on a build before 0.1.0-dev.18 stops its journal at the first comment record of this build and reports the unknown field; once it loads this build, every comment written on both sides during the gap is there, once', devices: ['maint', 'bob1'], fixture: 'teamhub', upgrade: true, timeout: 600000,
+  name: 'comments-mixed-builds', title: 'Start without comment.threads; after upgrade, recover comments written on both builds without duplicates', devices: ['maint', 'bob1'], fixture: 'teamhub', upgrade: true, timeout: 600000,
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, env = ctx.env;
     if (!await dialogOpen(bob)) await runCommand(bob, 'command-palette:open');

@@ -91,7 +91,7 @@ async function switchTimes(host, rounds) {
 
 export default {
   name: 'comments-sidebar', fixture: 'teamhub', devices: ['maint'], timeout: 600000,
-  title: 'Every page has the history and comments buttons; the Comments sidebar lists the note\'s threads, hands the margin off while shown and back when Notify is shown (20 switches, timed), keeps drafts, follows the cursor and scales to 300 threads',
+  title: 'Switch between margin and sidebar, follow the cursor and open a note with 300 comment threads',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     await waitSynced(maint);
