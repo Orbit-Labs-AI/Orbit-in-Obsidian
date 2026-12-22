@@ -373,7 +373,7 @@ class ItemPanel {
     const hasBody = Boolean(String(text).trim());
     const chip = rev ? REVIEW_CHIPS[e.state] : null;
     return {
-      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${String(text).length}|${language()}`,
+      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${language()}|${e.bodyHtml ? "html" : "text"}|${text}`,
       lead: h => controls.kind(h, chip ? { icon: chip[2], tone: chip[1] } : { icon: "message-square", tone: "gray" }),
       head: h => parts.person(this.view.plugin, h, e.author || "?"),
       meta: [
