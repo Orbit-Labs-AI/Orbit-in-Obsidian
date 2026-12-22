@@ -17,6 +17,14 @@ const {
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
+function calloutOf(text) {
+  const callout = readCallout(text), fm = !callout?.decisionId && text.includes("orbit_review_decision") ? props.parse(text).frontmatter : null;
+  return legacyReview(fm) && fm.orbit_review_decision ? { ...callout, decisionId: fm.orbit_review_decision } : callout;
+}
+function wordsBelow(text) {
+  const line = readCallout(text)?.line;
+  return text.slice(props.span(text)?.to || 0).split(/\r?\n/).filter(row => row.trim() && row !== line).join("\n");
+}
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
@@ -38,7 +46,7 @@ class ReviewService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
-      repairs: new Map(), tried: new WeakMap(),
+      repairs: new Map(), tried: new WeakMap(), departures: new Map(),
       watching: false, indexComplete: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
@@ -49,6 +57,7 @@ class ReviewService {
     this.queues.clear();
     this.callouts.clear();
     this.hooks.clear();
+    this.departures.clear();
     this.unread.clear();
     this.pages = null;
     this.warming = null;
@@ -84,12 +93,7 @@ class ReviewService {
   }
   rememberCallout(p, text, { quiet = false } = {}) {
     if (this.disposed) return;
-    const known = this.callouts.has(p), before = JSON.stringify(this.callouts.get(p) ?? null);
-    let callout = readCallout(text);
-    if (!callout?.decisionId && text.includes("orbit_review_decision")) {
-      const fm = props.parse(text).frontmatter;
-      if (legacyReview(fm) && fm.orbit_review_decision) callout = { ...callout, decisionId: fm.orbit_review_decision };
-    }
+    const known = this.callouts.has(p), before = JSON.stringify(this.callouts.get(p) ?? null), callout = calloutOf(text);
     this.dropCallout(p);
     this.callouts.set(p, callout);
     const id = callout?.decisionId;
@@ -181,7 +185,21 @@ class ReviewService {
     if (candidate) holders.add(candidate);
     const reviewAt = p => { const id = this.callouts.get(p)?.decisionId; return id ? api.get("decision", id) : null; };
     const lastStepAt = d => Date.parse(this.latestAt(d)) || 0;
-    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt }), holders };
+    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt, lineLeft: (p, commit) => this.lineLeft(decision.id, p, commit) }), holders };
+  }
+  lineLeft(id, p, commit) {
+    const key = [id, p, commit].join("\0");
+    if (!this.departures.has(key)) { this.departures.set(key, null); void this.readDeparture(key, id, p, commit); }
+    return this.departures.get(key);
+  }
+  async readDeparture(key, id, p, commit) {
+    const before = `${commit}^:${p}`, after = `${commit}:${p}`;
+    try {
+      const texts = await this.plugin.moves.git.blobs([before, after]), [was, is] = [before, after].map(spec => texts.get(spec)?.text || ""), hadLine = text => calloutOf(text)?.decisionId === id;
+      if (this.disposed) return;
+      this.departures.set(key, hadLine(was) && !hadLine(is) && wordsBelow(was) !== wordsBelow(is));
+      this.app.workspace?.trigger?.("orbit-reviews:changed");
+    } catch { this.departures.delete(key); }
   }
   decisionsByPage() {
     const api = this.plugin.api, pages = new Map();

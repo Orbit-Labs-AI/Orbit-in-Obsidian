@@ -139,6 +139,7 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
     });
     const moves = new (load("orbit-collab-core/path-moves.js").PathMoves)({ app, actor: () => actor, index: null, git: NOTHING_COMMITTED });
     const lifecycle = new (load("orbit-collab-core/document-lifecycle.js").DocumentLifecycle)({ app, moves });
+    plugin.moves = moves;
     vault.on("rename", (file, from) => moves.noteRename(from, file.path));
     vault.on("create", file => moves.noteCreation(file.path));
     const served = (owner, names) => Object.fromEntries(names.map(name => [name, (...values) => owner[name](...values)]));
