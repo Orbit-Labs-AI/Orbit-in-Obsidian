@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture, NOW } = require("./helpers/board-test-env.cjs");
 
 const countOf = (f, tab) => f.view.tabs.get(tab)?.querySelector(".orbit-ui-count")?.textContent || "";
 const sections = (todo = {}, activity = {}) => ({ actor: "alice", todo: { tasks: 0, decisions: 0, reviews: 0, system: 0, ...todo }, activity: { mentions: 0, discussions: 0, progress: 0, edits: 0, notices: 0, ...activity } });
@@ -94,7 +94,7 @@ test("Reviews lists the pull requests that Orbit Notify counts in its Reviews se
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "reviews"), "1");
   rows[0].click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(opened, [requests[0].id]);
   f.view.selectTab("reviews", "");
   f.flushRaf();
@@ -182,12 +182,12 @@ test("the message board lists announcements, messages to me and what I or my age
   assert.deepEqual([...row("n2").querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@carol"]);
   assert.equal(row("n1").classList.contains("is-unread"), true);
   assert.equal(row("n3").querySelector('[data-action="withdraw"]') !== null, true, "the sender can withdraw");
-  assert.equal(row("n1").querySelector('[data-action="withdraw"]'), null, "nobody else can");
+  assert.ok(!row("n1").querySelector('[data-action="withdraw"]'), "nobody else can");
   row("n3").querySelector('[data-action="withdraw"]').click();
-  await new Promise(resolve => setImmediate(resolve));
+  await f.settle();
   assert.deepEqual(withdrawn, ["n3"]);
   row("n1").querySelector('[data-action="archive"]').click();
-  await new Promise(resolve => setImmediate(resolve));
+  await f.settle();
   assert.deepEqual(marked, [[["r1"], true]]);
 });
 
@@ -246,14 +246,14 @@ test("a decision with a ballot this device cannot read says that its result wait
   assert.match(f.view.heldLine.textContent, /1/);
   f.identityApi.held = () => ({ records: [] });
   f.bumpRevision(() => {});
-  assert.equal(f.view.heldLine, null, "the line leaves once everything can be read");
+  assert.ok(!f.view.heldLine, "the line leaves once everything can be read");
 });
 
 test("a running vote with a ballot this device cannot read still says when voting closes, and an ended one what its result waits for", async t => {
   const f = await createBoardFixture({ language: "en" });
   t.after(() => f.cleanup());
   const vote = (id, values) => f.makeRecord("decision", id, { title: id, status: "open", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], owner: "alice", mode: "single", quorum: 1, eligible: [], allowOther: false, outcome: "", ...values });
-  const day = 86400000, at = days => new Date(Date.now() + days * day).toISOString();
+  const day = 86400000, at = days => new Date(NOW + days * day).toISOString();
   f.state.team = { decisionFormat: 1, tieBreaker: "" };
   f.state.decisions = [vote("running", { closesAt: at(2) }), vote("ended", { closesAt: at(-2) }), vote("concluded", { status: "closed", outcome: "a" })];
   f.state.ballots = f.state.decisions.map(({ id }) => f.makeRecord("ballot", `${id}--alice`, { decisionId: id, choices: ["a"], owner: "alice", otherText: "", withdrawn: false }));
@@ -287,8 +287,8 @@ test("a review whose verdict this device cannot read says that the review waits 
 test("qa-26: on Related to me the message board's number counts the unread notices it lists under Announcements and Messages to me, never one under Sent, and is Notify's Notices number when Notify gives one", async t => {
   const f = await tasksFixture(t);
   const agent = { harness: "Claude Code", model: "Opus 5.5" };
-  const notice = (id, by, to, { read = false, row = `row-${id}`, byAgent = false } = {}) => ({ id, row, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: byAgent, read, expires: Date.now() + 86400000,
-    record: { schema: 1, id, at: new Date(Date.now() - 60000).toISOString(), by, authors: byAgent ? ["agent", by] : [by], agent: byAgent ? agent : null, to, title: `Notice ${id}`, body: `About ${id}.`, paths: [], tasks: [], decisions: [] } });
+  const notice = (id, by, to, { read = false, row = `row-${id}`, byAgent = false } = {}) => ({ id, row, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: byAgent, read, expires: NOW + 86400000,
+    record: { schema: 1, id, at: new Date(NOW - 60000).toISOString(), by, authors: byAgent ? ["agent", by] : [by], agent: byAgent ? agent : null, to, title: `Notice ${id}`, body: `About ${id}.`, paths: [], tasks: [], decisions: [] } });
   const items = [notice("n1", "bob", ["*"]), notice("n2", "bob", ["alice"], { read: true }), notice("n3", "alice", ["alice"], { byAgent: true }),
     notice("n4", "alice", ["*"], { row: "" }), notice("n5", "alice", ["*"], { row: "", read: true, byAgent: true })];
   let shown = null;
@@ -307,7 +307,7 @@ test("qa-26: on Related to me the message board's number counts the unread notic
 
 test("qa-26: the message board lists Notify's other Notices rows, a release under Announcements, Orbit's own notice under From Orbit and an earlier agent report under Messages to me, opens them through Notify and counts them as it counts notices", async t => {
   const f = await tasksFixture(t);
-  const opened = [], at = Date.now();
+  const opened = [], at = NOW;
   const item = (kind, row, fields) => ({ id: `${kind}:${row}`, kind, row, path: "", record: null, body: "", by: "", paths: [], mine: false, everyone: false, agent: false, read: false, open: kind !== "orbit", expires: 0, ...fields });
   const items = [item("release", "r1", { title: "Orbit 0.1.0", body: "The message board and Notices agree.", by: "bob", at: at - 60000, everyone: true }),
     item("orbit", "r2", { title: "Orbit could not read the team's history.", at: at - 120000 }),
@@ -322,9 +322,9 @@ test("qa-26: the message board lists Notify's other Notices rows, a release unde
   assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="report:r3"]').closest(".orbit-ui-group").dataset.group, "archive", "the report I read waits under Archived");
   assert.equal(countOf(f, "notices"), "2", "the number counts the unread rows it lists");
   f.view.board.querySelector('.orbit-board-notice[data-notice="release:r1"] [data-action="open"]').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(opened, ["r1"], "Open runs the Notify row's own open");
-  assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="orbit:r2"] [data-action="open"]'), null, "Orbit's own notice has no Open, as in Notify");
+  assert.ok(!f.view.board.querySelector('.orbit-board-notice[data-notice="orbit:r2"] [data-action="open"]'), "Orbit's own notice has no Open, as in Notify");
 });
 
 
@@ -409,7 +409,7 @@ test("Mentions on Related to me: the waiting group holds the mentions Notify cou
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "mentions"), "2");
   f.view.markMentionRead("m-feed");
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(marked, [[["feed-row"], true]], "handling a waiting mention on the Board marks Notify's row read");
   assert.ok(me);
 });
@@ -423,7 +423,7 @@ test("Discussions on Related to me: a resolved thread with unread comments that 
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "posts"), "1");
   f.view.board.querySelector('[data-group="@waiting"] .orbit-board-post').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(marked, [[["c-row-1", "c-row-2"], true]]);
 });
 
@@ -450,13 +450,13 @@ test("on Related to me every waiting group draws one card for each row of Notify
     assert.equal(group.querySelector(".orbit-ui-count")?.textContent, String(entries[section].length), `${tab}: the group's number is its cards`);
     assert.equal(countOf(f, tab), String(entries[section].length), `${tab}: the tab's number is the group's`);
     assert.equal(extra.length, entries[section].length - own, `${tab}: the rows the Board has no item for are drawn from Notify's own row`);
-    assert.equal(group.querySelector(".orbit-board-group-note"), null, `${tab}: no empty-group line above cards`);
+    assert.ok(!group.querySelector(".orbit-board-group-note"), `${tab}: no empty-group line above cards`);
   }
   const opened = [];
   f.app.plugins.plugins["orbit-notify"].api.openItem = async id => { opened.push(id); };
   f.view.selectTab("mentions", "@me"); f.flushRaf();
   f.view.board.querySelector('.orbit-ui-group[data-group="@waiting"] .orbit-board-entry').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await f.settle();
   assert.deepEqual(opened, ["e11"], "a card drawn from Notify's row opens that row through Notify");
 });
 
@@ -467,13 +467,12 @@ test("on Related to me the Board layout keeps the chosen grouping, so the To do 
   f.view.selectTab("tasks", "@me");
   f.view.setGroup("status");
   f.view.setLayout("board");
-  const settle = async () => { for (let round = 0; round < 30; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); } };
-  await settle();
+  await f.settle();
   const lanes = [...f.view.board.querySelectorAll(".orbit-board-lane")].map(lane => lane.dataset.group);
   assert.ok(lanes.includes("todo") && !lanes.some(key => key.startsWith("@")), JSON.stringify(lanes));
   assert.equal(f.view.board.querySelectorAll('.orbit-board-lane[data-group="todo"] .orbit-board-lane-body .orbit-board-card').length, 30, "the To do column draws its first page");
   f.view.setLayout("list");
-  await settle();
+  await f.settle();
   const groups = [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
   assert.equal(groups[0], "@waiting", JSON.stringify(groups));
   assert.equal(f.view.board.querySelectorAll('.orbit-ui-group[data-group="@waiting"] .orbit-board-task-row').length, 30, "the waiting group draws its first page of 30");
@@ -483,8 +482,6 @@ test("Orbit Notify's changes redraw a Board tab only when what that tab draws fr
   const { f } = await realHistory(t, REAL_KEYS, { entries: { tasks: [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 }] } });
   f.view.selectTab("tasks", "@me");
   f.flushRaf();
-  const win = f.view.contentEl.ownerDocument.defaultView;
-  if (win && typeof win.setTimeout !== "function") Object.assign(win, { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) });
   const api = f.app.plugins.plugins["orbit-notify"].api, first = api.sections();
   let current = first;
   api.sections = () => current;
@@ -493,7 +490,7 @@ test("Orbit Notify's changes redraw a Board tab only when what that tab draws fr
   let draws = 0;
   const body = f.view.renderBody.bind(f.view);
   f.view.renderBody = (...args) => { draws++; return body(...args); };
-  const idle = () => new Promise(resolve => setTimeout(resolve, 2300));
+  const idle = () => f.clock.advance(2300);
   api.heldPaths = () => ["Notes/Held.md"];
   publish({ mentions: [...first.keys.mentions, "line:Notes/Other.md:3"] });
   await idle();
@@ -511,7 +508,6 @@ test("on Related to me the Board layout marks the cards of Notify's Tasks set in
   const tasksEntries = [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 },
     { id: "e3", keys: ["task:t-elsewhere"], kind: "task", title: "A task the Board does not list", text: "", sender: "", at: 3 }];
   const { f } = await realHistory(t, { ...REAL_KEYS, tasks: [...REAL_KEYS.tasks, "task:t-elsewhere"] }, { entries: { tasks: tasksEntries }, todo: { tasks: 3 } });
-  const settle = async () => { for (let round = 0; round < 20; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); } };
   const read = () => ({
     marked: [...new Set([...f.view.board.querySelectorAll(".orbit-board-card")].filter(card => card.querySelector(".orbit-board-card-waiting")).map(card => card.dataset.taskId))].sort(),
     unmarked: [...f.view.board.querySelectorAll(".orbit-board-card")].filter(card => !card.querySelector(".orbit-board-card-waiting")).map(card => card.dataset.taskId).sort(),
@@ -521,7 +517,7 @@ test("on Related to me the Board layout marks the cards of Notify's Tasks set in
   f.view.selectTab("tasks", "@me");
   f.view.setGroup("status");
   f.view.setLayout("board");
-  await settle();
+  await f.settle();
   let seen = read();
   assert.deepEqual(seen.marked, ["t-acceptance", "t-open"], "the cards of the set carry the mark");
   assert.ok(seen.unmarked.includes("t-in-review") && !seen.unmarked.includes("t-open"), JSON.stringify(seen));
@@ -530,15 +526,15 @@ test("on Related to me the Board layout marks the cards of Notify's Tasks set in
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "tasks"), String(seen.marked.length + 1), "the tab's number is the marked cards plus the line");
   f.view.setGroup("priority");
-  await settle();
+  await f.settle();
   seen = read();
   assert.deepEqual(seen.marked, ["t-acceptance", "t-open"], "in every grouping");
   f.view.waitingLine.querySelector('[data-action="waiting-list"]').click();
-  await settle();
+  await f.settle();
   assert.equal(f.view.layout, "list", "the line opens the list");
   f.view.setLayout("board");
   f.view.selectTab("tasks", "");
-  await settle();
+  await f.settle();
   seen = read();
   assert.deepEqual([seen.marked, seen.line], [[], ""], "outside Related to me no card has the mark and there is no line");
 });
@@ -548,7 +544,7 @@ test("with every row of the set on a card there is no line above the columns", a
   const { f } = await realHistory(t, REAL_KEYS, { entries: { tasks: tasksEntries } });
   f.view.selectTab("tasks", "@me");
   f.view.setLayout("board");
-  for (let round = 0; round < 20; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); }
+  await f.settle();
   assert.equal(Boolean(f.view.waitingLine?.isConnected), false);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-card-waiting").length, 2);
 });

@@ -2,11 +2,12 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+const { createBoardFixture, fire, NOW } = require("./helpers/board-test-env.cjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
-const { settle } = require("./helpers/tasks-fixture.cjs");
+const { boardWithDecisions } = require("./helpers/votes.cjs");
 
 const COMMENT = "11111111-1111-4111-8111-111111111111";
+const NOTES = Object.freeze({ "Notes/Plan.md": "@alice please check the budget\n" });
 
 function notifyWith(f, section, rows, extra = {}) {
   const read = [];
@@ -21,21 +22,25 @@ function notifyWith(f, section, rows, extra = {}) {
   return read;
 }
 
-async function mentionFixture(t) {
-  const f = await realServiceFixture({ notes: { "Notes/Plan.md": "@alice please check the budget\n" } });
+async function boardOnly(t, options) {
+  const f = await realServiceFixture(options);
   t.after(() => f.cleanup());
-  const lists = [], open = f.host.Modal.prototype.open;
-  f.host.Modal.prototype.open = function opened() { if (this.options?.onApply) lists.push(this); return open.call(this); };
+  return f;
+}
+
+async function mentionFixture(t, start = boardOnly) {
+  const f = await start(t, { notes: NOTES });
   const task = await f.createTask({ title: "Prepare the budget", assignees: ["alice"] });
   const mention = f.plugin.snapshot().tasks.find(record => record.nativeKind === "mention");
   const read = notifyWith(f, "mentions", { [`task:${mention.id}`]: ["row-1"] });
   f.view.selectTab("mentions", "@me");
   await f.settle();
-  const row = () => f.view.board.querySelectorAll(".orbit-board-mention").find(node => node.dataset.focusKey === `${mention.id}-row`);
-  const press = async action => { row().querySelectorAll("button").find(node => node.dataset.action === action).click(); await f.settle(); };
+  const row = () => [...f.view.board.querySelectorAll(".orbit-board-mention")].find(node => node.dataset.focusKey === `${mention.id}-row`);
+  const press = async action => { [...row().querySelectorAll("button")].find(node => node.dataset.action === action).click(); await f.settle(); };
   const dialog = () => [...f.plugin.modals].find(modal => modal.candidate) || null;
+  const list = () => [...f.kit.modals].find(modal => modal.options?.onApply) || null;
   const error = () => row()?.querySelector(".is-error")?.textContent || "";
-  return { ...f, task, mention, read, press, dialog, lists, error };
+  return { ...f, task, mention, read, press, dialog, list, error };
 }
 
 test("Convert to task marks the mention read once the task exists, not when the dialog is cancelled", async t => {
@@ -47,7 +52,7 @@ test("Convert to task marks the mention read once the task exists, not when the 
   await f.settle();
   assert.deepEqual(f.read, [], "cancelling keeps the mention waiting");
   await f.press("convert-to-task");
-  f.dialog().form.emit("submit");
+  fire(f.dialog().form, "submit");
   await f.settle();
   assert.ok(!f.dialog(), "the conversion dialog closed");
   assert.equal(f.service.list().filter(record => record.values.sourceId === f.mention.id).length, 1);
@@ -57,13 +62,13 @@ test("Convert to task marks the mention read once the task exists, not when the 
 test("Link to task marks the mention read once it is linked, not when the list opens or closes without a choice", async t => {
   const f = await mentionFixture(t);
   await f.press("link-to-task");
-  assert.equal(f.lists.length, 1, "the list is open");
+  assert.ok(f.list(), "the list is open");
   assert.deepEqual(f.read, [], "opening the list marks nothing");
-  f.lists[0].close();
+  f.list().close();
   await f.settle();
   assert.deepEqual(f.read, [], "closing it keeps the mention waiting");
   await f.press("link-to-task");
-  await f.lists[1].run(f.task.id);
+  await f.list().run(f.task.id);
   await f.settle();
   assert.deepEqual([...f.stored(f.task.id).values.mentions], [f.mention.id]);
   assert.deepEqual(f.read, [["row-1", true]]);
@@ -85,16 +90,10 @@ test("Propose decision marks the mention read only when a decision was created",
 });
 
 test("The real proposal dialog marks the mention read after the journal records its decision", async t => {
-  const f = await mentionFixture(t);
-  const { dialogHost } = require("../../orbit-decisions/test/helpers/dialogs-host.cjs");
-  const host = await dialogHost();
-  host.app.plugins.plugins["orbit-identity"].api = f.identityApi;
-  host.plugin.saveReference = async () => "Notes/Ref.md";
-  host.plugin.openDecision = () => {};
-  f.app.plugins.plugins["orbit-decisions"].api.proposeFromTask = id => host.plugin.proposeFromTask(id);
+  const f = await mentionFixture(t, boardWithDecisions);
   const action = f.view.attemptMention(f.mention.id, "Propose decision", () => f.plugin.propose(f.mention.id));
   await f.settle();
-  const [modal] = host.plugin.modals;
+  const [modal] = f.decisions.modals;
   assert.ok(modal);
   assert.deepEqual(f.read, []);
   await modal.create();
@@ -128,7 +127,7 @@ test("A link acknowledges only the notification rows visible when the picker ope
   const counts = f.app.plugins.plugins["orbit-notify"].api.sections();
   counts.rows.mentions[`task:${f.mention.id}`].push("row-2");
   assert.deepEqual(f.read, [], "an open picker acknowledges nothing");
-  await f.lists[0].run(f.task.id);
+  await f.list().run(f.task.id);
   await f.settle();
   assert.deepEqual(f.read, [["row-1", true]]);
 });
@@ -137,10 +136,10 @@ test("A link that the folder's rules refuse after the list opened tells the memb
   const f = await mentionFixture(t);
   await f.press("link-to-task");
   f.identityApi.access = { can: () => ({ ok: false, reason: "folder", owners: ["bob"], enforced: true }) };
-  await f.lists[0].run(f.task.id);
+  await f.list().run(f.task.id);
   await f.settle();
-  assert.match(f.lists[0].error.textContent, /@bob/);
-  assert.equal(f.lists[0].error.hidden, false);
+  assert.match(f.list().error.textContent, /@bob/);
+  assert.equal(f.list().error.hidden, false);
   assert.deepEqual(f.read, []);
 });
 
@@ -149,11 +148,11 @@ test("After a failed link the mention stays unread until its source opens succes
   let attempts = 0;
   f.service.linkMention = async () => { attempts++; throw new Error("Link refused."); };
   await f.press("link-to-task");
-  await f.lists[0].run(f.task.id);
+  await f.list().run(f.task.id);
   await f.settle();
   assert.equal(attempts, 1);
   assert.deepEqual(f.read, [], "a refused link marks nothing");
-  f.lists[0].close();
+  f.list().close();
   f.identityApi.workspace.openSource = async () => { throw new Error("The note could not be opened."); };
   await f.view.openMention(f.mention);
   await f.settle();
@@ -186,7 +185,7 @@ test("A discussion is marked read once it opened; when it cannot be opened it st
   const read = notifyWith(f, "discussions", { [`topic:document:${COMMENT}`]: ["row-1"] });
   f.view.selectTab("posts", "@me");
   f.bumpRevision();
-  const open = async () => { f.view.board.querySelector(".orbit-board-post").click(); await settle(f); };
+  const open = async () => { f.view.board.querySelector(".orbit-board-post").click(); await f.settle(); };
   await open();
   assert.match(f.view.statusText.textContent, /The note could not be opened\./);
   assert.deepEqual(read, []);
@@ -205,12 +204,12 @@ for (const [field, label] of [["tasks", "task"], ["decisions", "decision"]]) {
   test(`A notice for a missing ${label} stays unread`, async t => {
     const f = await realServiceFixture();
     t.after(() => f.cleanup());
-    const record = { schema: 1, id: "n1", at: new Date().toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Please check", body: "See this item.", [field]: [COMMENT] };
+    const record = { schema: 1, id: "n1", at: new Date(NOW).toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Please check", body: "See this item.", [field]: [COMMENT] };
     const item = { id: "n1", kind: "notice", row: "row-1", mine: false, read: false, record };
     const read = notifyWith(f, "notices", {}, { notices: () => ({ actor: "alice", items: [item] }), postNotice: async () => ({}) });
     f.view.selectTab("notices", "@me");
     await f.settle();
-    const button = f.view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "notice:n1-open");
+    const button = [...f.view.board.querySelectorAll("button")].find(node => node.dataset.focusKey === "notice:n1-open");
     assert.ok(button);
     assert.ok(!f.identityApi.get(label, COMMENT));
     button.click();
@@ -223,13 +222,13 @@ for (const [field, label] of [["tasks", "task"], ["decisions", "decision"]]) {
 test("Opening what a notice links to marks the notice read once it opened, not when that failed", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
-  const record = { schema: 1, id: "n1", at: new Date().toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Hello", body: "Please read.", paths: ["Notes/plan.md"] };
+  const record = { schema: 1, id: "n1", at: new Date(NOW).toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Hello", body: "Please read.", paths: ["Notes/plan.md"] };
   const item = { id: "n1", kind: "notice", row: "row-1", mine: false, everyone: false, agent: false, read: false, record };
   const read = notifyWith(f, "notices", {}, { notices: () => ({ actor: "alice", items: [item] }), postNotice: async () => ({}) });
   f.view.selectTab("notices", "@me");
   let reachable = false;
   f.plugin.openNote = async () => { if (!reachable) throw new Error("The note could not be opened."); };
-  const open = async () => { f.view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "notice:n1-open").click(); await settle(f); };
+  const open = async () => { [...f.view.board.querySelectorAll("button")].find(node => node.dataset.focusKey === "notice:n1-open").click(); await f.settle(); };
   await open();
   assert.match(f.view.statusText.textContent, /The note could not be opened\./);
   assert.deepEqual(read, []);

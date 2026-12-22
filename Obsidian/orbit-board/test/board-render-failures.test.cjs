@@ -2,8 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
-const { settle } = require("./helpers/tasks-fixture.cjs");
+const { createBoardFixture, NOW } = require("./helpers/board-test-env.cjs");
 
 const PREVIEW_NOTE = "Preview unavailable. Open the source to read this content.";
 
@@ -11,9 +10,10 @@ async function failingFixture(t, options) {
   const f = await createBoardFixture(options);
   t.after(() => f.cleanup());
   f.logged = [];
+  const { logger } = f.plugin;
   f.plugin.logger = {
     warn: (event, data) => f.logged.push([event, data.error]), error: (event, error) => f.logged.push([event, error.message]),
-    info() {}, span: () => ({ end() {} }), dispose: async () => {},
+    info() {}, span: () => ({ end() {} }), dispose: () => logger.dispose(),
   };
   return f;
 }
@@ -36,9 +36,8 @@ test("A text that cannot be rendered shows a note in its own place, whether rend
   };
   const f = await failingFixture(t);
   f.host.MarkdownRenderer.render = (app, text, el) => failures[text] ? failures[text](app, text, el) : void (el.textContent = text);
-  delete f.app.plugins.plugins["orbit-board"];
-  const targets = [...Object.keys(failures), "fine"].map(text => f.uiModule.renderMarkdown(f.plugin, f.doc.body, text, "", null));
-  await settle(f);
+  const targets = [...Object.keys(failures), "fine"].map(text => f.uiModule.renderMarkdown(f.plugin, f.view.contentEl, text, "", null));
+  await f.settle();
   assert.deepEqual(targets.map(target => target.textContent), [PREVIEW_NOTE, PREVIEW_NOTE, PREVIEW_NOTE, "fine"]);
   assert.ok(!targets[2].querySelector("img"), "HTML that was not cleaned never stays");
   assert.deepEqual(f.logged, [["board.markdown-failed", "a post-processor failed"]], "one record for one cause");
@@ -54,23 +53,23 @@ test("Task details draw every other part when one part fails, say that something
   const restore = refuses(f.identityApi, "renderPerson");
   const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, "t1");
   modal.open();
-  await settle(f);
+  await f.settle();
   assert.match(modal.summary.textContent, /Ten lines\./);
   assert.match(modal.subtasks.textContent, /Collect sources/);
   assert.ok(modal.footerEnd.querySelector("button"), "the footer's buttons are there");
-  assert.equal(modal.side.querySelectorAll("dt").some(node => node.dataset.field === "due"), false, "the properties stop at the failing person");
+  assert.equal([...modal.side.querySelectorAll("dt")].some(node => node.dataset.field === "due"), false, "the properties stop at the failing person");
   assert.match(modal.banner.textContent, /Part of this task could not be shown/);
   assert.deepEqual([...new Set(f.logged.map(([event]) => event))], ["board.details-failed"]);
   restore();
   modal.update();
-  assert.ok(modal.side.querySelectorAll("dt").some(node => node.dataset.field === "due"), "the same data draws the missing part now");
+  assert.ok([...modal.side.querySelectorAll("dt")].some(node => node.dataset.field === "due"), "the same data draws the missing part now");
   assert.doesNotMatch(modal.banner.textContent, /could not be shown/);
   modal.close();
 });
 
 test("A notice whose row fails to draw leaves no half-drawn row behind, however often the message board redraws", async t => {
   const f = await failingFixture(t);
-  const record = { schema: 1, id: "n1", at: new Date().toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Hello", body: "Please read.", paths: ["Notes/plan.md"] };
+  const record = { schema: 1, id: "n1", at: new Date(NOW).toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Hello", body: "Please read.", paths: ["Notes/plan.md"] };
   const item = { id: "n1", kind: "notice", row: "row-n1", mine: false, everyone: false, agent: false, read: false, record };
   f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, notices: () => ({ actor: "alice", items: [item] }), postNotice: async () => ({}), markRead: async () => ({ updated: 1 }) } };
   const rows = () => f.view.board.querySelectorAll(".orbit-board-notice").length;

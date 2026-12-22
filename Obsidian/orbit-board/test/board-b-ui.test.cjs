@@ -2,58 +2,52 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
-const { countingProto, ticks } = require("./helpers/board-b-dom.cjs");
+const { createBoardFixture, fire } = require("./helpers/board-test-env.cjs");
 
-function transfer() {
-  const data = new Map();
-  return { get types() { return [...data.keys()]; }, setData(key, value) { data.set(key, String(value)); }, getData(key) { return data.get(key) || ""; }, setDragImage() {}, effectAllowed: "move", dropEffect: "" };
-}
+const ROW_PX = 40, LEFT = 100;
 
-function sortable(f, onMove) {
-  const host = f.doc.createElement("div");
-  f.doc.body.appendChild(host);
-  const list = f.modalsModule.sortableList(f.plugin, host, { rows: ["a", "b", "c", "d"].map(id => ({ id, title: `Row ${id}` })), onMove, run: (label, action) => action() });
-  const rows = list.querySelectorAll(".orbit-ui-list-row");
-  rows.forEach((row, index) => {
-    row.offsetTop = index * 40;
-    row.offsetHeight = 40;
-    row._rect = { left: 0, right: 300, top: 100 + index * 40, bottom: 140 + index * 40, width: 300, height: 40 };
-  });
-  return { list, rows };
+async function sortable(t, onMove = () => {}) {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const body = f.view.contentEl.appendChild(f.doc.createElement("div"));
+  body.className = "scrolling-body";
+  f.dom.css(".scrolling-body", { overflow: "auto" });
+  f.dom.css(".orbit-ui-list-row", { height: `${ROW_PX}px` });
+  f.dom.place(body, { left: 0, top: 100, width: 300, height: 100 });
+  const list = f.modalsModule.sortableList(f.plugin, body, { rows: ["a", "b", "c", "d"].map(id => ({ id, title: `Row ${id}` })), onMove, run: (label, action) => action() });
+  const dataTransfer = new f.dom.DataTransfer(), [row] = list.querySelectorAll(".orbit-ui-list-row");
+  const at = (type, y) => fire(f.doc.elementFromPoint(LEFT, y), type, { clientX: LEFT, clientY: y, dataTransfer });
+  return {
+    f, body, list,
+    grab() { fire(row.querySelector(".orbit-ui-list-grip"), "pointerdown"); fire(row, "dragstart", { dataTransfer }); },
+    over: y => at("dragover", y),
+    drop: y => at("drop", y),
+    letGo: () => fire(row, "dragend", { dataTransfer }),
+  };
 }
 
 test("The drop slot of a sorted list follows the pointer after the dialog body scrolls during a drag", async t => {
-  const f = await createBoardFixture();
-  t.after(() => f.cleanup());
   const moves = [];
-  const { list, rows } = sortable(f, ids => { moves.push(ids); });
-  const dt = transfer();
-  rows[0].emit("pointerdown", { target: rows[0].querySelector(".orbit-ui-list-grip") });
-  rows[0].emit("dragstart", { dataTransfer: dt });
-  list.emit("dragover", { clientY: 150, dataTransfer: dt });
-  rows.forEach((row, index) => { row._rect = { ...row._rect, top: index * 40, bottom: 40 + index * 40 }; });
-  f.doc.emit("scroll", { target: f.doc.body });
-  list.emit("dragover", { clientY: 150, dataTransfer: dt });
-  list.emit("drop", { clientY: 150, dataTransfer: dt });
-  await ticks();
+  const { f, body, grab, over, drop } = await sortable(t, ids => { moves.push(ids); });
+  grab();
+  over(190);
+  body.scrollTop = 60;
+  await f.clock.frame(2);
+  assert.equal(body.scrollTop, 60);
+  over(190);
+  drop(190);
+  await f.settle();
   assert.deepEqual(moves.at(-1), ["b", "c", "d", "a"], "a pointer below the last row's middle drops at the end");
 });
 
 test("Dragging over a sorted list moves the drop line without reading row offsets on each event", async t => {
-  const { counts, reset } = countingProto(t);
-  const f = await createBoardFixture();
-  t.after(() => f.cleanup());
-  const { list, rows } = sortable(f, () => {});
-  const dt = transfer();
-  rows[0].emit("pointerdown", { target: rows[0].querySelector(".orbit-ui-list-grip") });
-  rows[0].emit("dragstart", { dataTransfer: dt });
-  list.emit("dragover", { clientY: 150, dataTransfer: dt });
-  reset(); f.doc.rectReads = 0;
-  for (const y of [160, 170, 180, 200]) list.emit("dragover", { clientY: y, dataTransfer: dt });
-  assert.equal(counts.topReads + counts.heightReads + f.doc.rectReads, 0);
-  const line = list.querySelector(".orbit-ui-drop-line");
-  assert.match(line.style.transform, /translateY\(/);
-  rows[0].emit("dragend");
-  assert.equal(list.querySelector(".orbit-ui-drop-line"), null);
+  const { f, list, grab, over, letGo } = await sortable(t);
+  grab();
+  over(170);
+  const line = () => list.querySelector(".orbit-ui-drop-line"), { layoutReads } = f.dom.counts;
+  for (const y of [175, 180, 190, 195]) over(y);
+  assert.equal(f.dom.counts.layoutReads, layoutReads);
+  assert.match(line().style.transform, /translateY\(/);
+  letGo();
+  assert.equal(line(), null);
 });

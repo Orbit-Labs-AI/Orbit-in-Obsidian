@@ -32,50 +32,28 @@ function measureSync(counter, action) {
   return { counts: delta(counter, before), outcome };
 }
 
-function instrumentBoardPrototype(prototype, counter) {
-  const values = new WeakMap();
-  const restore = [];
-  for (const name of BOARD_LAYOUT_PROPERTIES) {
-    restore.push([name, Object.getOwnPropertyDescriptor(prototype, name)]);
-    Object.defineProperty(prototype, name, {
-      configurable: true,
-      get() {
-        counter.layoutReads += 1;
-        return values.get(this)?.[name] ?? 0;
-      },
-      set(value) {
-        if (!values.has(this)) values.set(this, {});
-        values.get(this)[name] = value;
-      },
-    });
-  }
-  for (const method of ["getBoundingClientRect", "getClientRects"]) {
-    const original = prototype[method];
-    restore.push([method, Object.getOwnPropertyDescriptor(prototype, method)]);
-    if (typeof original !== "function") continue;
-    prototype[method] = function countedLayoutRead(...args) {
+function countBoardLayoutReads(element, counter) {
+  for (const name of [...BOARD_LAYOUT_PROPERTIES, "getBoundingClientRect", "getClientRects"]) {
+    let owner = Object.getPrototypeOf(element);
+    while (!Object.hasOwn(owner, name)) owner = Object.getPrototypeOf(owner);
+    const descriptor = Object.getOwnPropertyDescriptor(owner, name);
+    const counted = read => function countedLayoutRead(...args) {
       counter.layoutReads += 1;
-      return original.apply(this, args);
+      return read.apply(this, args);
     };
+    Object.defineProperty(owner, name, descriptor.get ? { ...descriptor, get: counted(descriptor.get) } : { ...descriptor, value: counted(descriptor.value) });
   }
-  return () => {
-    for (const [name, descriptor] of restore) {
-      if (descriptor) Object.defineProperty(prototype, name, descriptor);
-      else delete prototype[name];
-    }
-  };
 }
 
 export async function measureBoard({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
   const boardEnv = require(nodePath.join(obsidianRoot, "orbit-board/test/helpers/board-test-env.cjs"));
   const counter = createCounter();
-  const prototype = Object.getPrototypeOf(boardEnv.createDomFixture().doc.body);
-  const restorePrototype = instrumentBoardPrototype(prototype, counter);
   const fixture = await boardEnv.createBoardFixture({ snapshot: { tasks: [], decisions: [], comments: [], votes: [], members: [] } });
   try {
     const { doc, win, identityApi } = fixture;
+    countBoardLayoutReads(doc.body, counter);
     for (const name of ["createElement", "createElementNS"]) {
-      const create = doc[name];
+      const create = doc[name].bind(doc);
       doc[name] = (...args) => {
         counter.elements += 1;
         return create(...args);
@@ -97,8 +75,7 @@ export async function measureBoard({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
     const data = teamhubBoardRecords(fixture.makeRecord);
     Object.assign(fixture.state, { members: data.members, tasks: data.tasks, decisions: data.decisions, ballots: data.ballots, comments: data.comments });
     fixture.bumpRevision();
-    const factory = fixture.plugin._views.get(fixture.VIEW_TYPE);
-    const second = factory({ app: fixture.app });
+    const second = fixture.newView();
     let opening = null;
     const open = measureSync(counter, () => {
       opening = second.onOpen();
@@ -115,7 +92,6 @@ export async function measureBoard({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
     };
   } finally {
     await fixture.cleanup();
-    restorePrototype();
   }
 }
 

@@ -74,10 +74,5 @@
       "Symbol.for(\"orbit.shared.v1\")",
       "Symbol.for(\"orbit.startup.v1\")"
     ]
-  },
-  "stand-in-printing": {
-    "orbit-board/test/board-plugin-paths.test.cjs": [
-      "app app"
-    ]
   }
 }

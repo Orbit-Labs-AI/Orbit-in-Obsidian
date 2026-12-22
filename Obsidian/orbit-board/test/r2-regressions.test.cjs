@@ -35,17 +35,17 @@ test("BN-P1-3 & BN-P1-6: Board openDetail rolls back on mount error, scopes clos
   };
 
   assert.throws(() => f.view.openDetail("decision", "d1"), /mount exploded/);
-  assert.equal(f.view.activeDetail, null, "Failed openDetail must clear activeDetail");
-  assert.equal(f.view.splitEl, null, "Failed openDetail must remove splitEl");
-  assert.equal(f.view.detailEl, null, "Failed openDetail must clear detailEl");
-  assert.equal(f.view.board.parentNode, f.view.contentEl, "Failed openDetail must restore board to contentEl");
+  assert.ok(!f.view.activeDetail, "Failed openDetail must clear activeDetail");
+  assert.ok(!f.view.splitEl, "Failed openDetail must remove splitEl");
+  assert.ok(!f.view.detailEl, "Failed openDetail must clear detailEl");
+  assert.ok(f.view.board.parentNode === f.view.contentEl, "Failed openDetail must restore board to contentEl");
 
   assert.equal(f.view.openDetail("decision", "d1"), true);
   assert.equal(typeof staleClose, "function");
   assert.equal(f.view.openDetail("task", "t1"), true);
   const currentEntry = f.view.activeDetail;
   staleClose();
-  assert.equal(f.view.activeDetail, currentEntry, "Stale closeSelf from previous pane must not close the newly opened detail pane");
+  assert.ok(f.view.activeDetail === currentEntry, "Stale closeSelf from previous pane must not close the newly opened detail pane");
   f.view.closeDetail();
 
   const seenCalls = [];
