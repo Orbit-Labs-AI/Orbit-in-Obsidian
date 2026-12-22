@@ -147,3 +147,68 @@ describe("a dialog that closed with unsaved words in it", () => {
     assert.deepEqual([s.shown().length, s.log], [0, ["expired", "expired"]]);
   });
 });
+
+describe("unsaved words from a window of its own", () => {
+  function windows() {
+    const main = createEnvironment(), popout = createEnvironment(), owner = { active: true }, log = [];
+    let actor = "alice";
+    const { offerDraft } = loadOrbitModule("collab/closed-draft.js", { globals: { document: main.doc, setInterval: main.win.setInterval, clearInterval: main.win.clearInterval } });
+    const run = async action => { try { await action(); } catch (error) { log.push(error.message); } };
+    const shownIn = env => { env.flushFrames(); return env.doc.querySelectorAll(".orbit-ui-toast:not(.is-leaving)"); };
+    return {
+      main, popout, owner, log,
+      offer: () => offerDraft(popout.element("div"), { owner, authors: ["alice"], run, actor: () => actor, reopen: () => { log.push("reopened"); }, expired: () => log.push("expired") }),
+      as: login => { actor = login; },
+      closeWindow: () => { popout.win.closed = true; },
+      shown: () => ({ popout: shownIn(popout).length, main: shownIn(main).length }),
+      press: async env => { shownIn(env)[0].querySelector('[data-action="toast-action"]').click(); await settle(); },
+    };
+  }
+
+  it("are offered there while it is open, and go on in the main window with the full time once it has closed", () => {
+    const s = windows(), offer = s.offer();
+    s.main.tick(5000);
+    assert.deepEqual(s.shown(), { popout: 1, main: 0 });
+    s.closeWindow();
+    s.main.tick(1000);
+    assert.deepEqual([s.shown().main, offer.open], [1, true]);
+    s.main.tick(9900);
+    assert.deepEqual([s.shown().main, offer.open, s.log], [1, true, []]);
+    s.main.tick(200);
+    assert.deepEqual([s.shown().main, offer.open, s.log, s.main.counters.intervals], [0, false, ["expired"], 0]);
+  });
+
+  it("come back from the main window, also after another account was refused in the window that closed", async () => {
+    for (const refused of [false, true]) {
+      const s = windows(), offer = s.offer();
+      if (refused) { s.as("bob"); await s.press(s.popout); s.as("alice"); }
+      s.closeWindow();
+      s.main.tick(refused ? MINUTE : 1000);
+      await s.press(s.main);
+      s.main.tick(MINUTE);
+      assert.deepEqual([s.shown().main, offer.open, s.log.at(-1), s.main.counters.intervals], [0, false, "reopened", 0]);
+    }
+  });
+
+  it("are offered in the main window from the start when theirs has closed before", () => {
+    const s = windows();
+    s.closeWindow();
+    const offer = s.offer();
+    assert.deepEqual([s.shown().main, offer.open, s.main.counters.intervals], [1, true, 0]);
+  });
+
+  it("are no longer held once their plugin has stopped, the offer is withdrawn or no window is left", () => {
+    const ends = {
+      "the plugin has stopped": s => { s.owner.active = false; },
+      "the offer is withdrawn": (_s, offer) => offer.close(),
+      "no window is left": s => { s.main.win.closed = true; },
+    };
+    for (const [name, end] of Object.entries(ends)) {
+      const s = windows(), offer = s.offer();
+      s.closeWindow();
+      end(s, offer);
+      s.main.tick(MINUTE);
+      assert.deepEqual([s.shown().main, offer.open, s.main.counters.intervals], [0, false, 0], name);
+    }
+  });
+});

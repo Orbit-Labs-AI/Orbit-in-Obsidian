@@ -4,6 +4,7 @@ const { t, registerCatalogs } = require("../runtime/i18n");
 
 registerCatalogs?.([() => require("../locales/shared/drafts")]);
 
+const WINDOW_LOOK_MS = 1000;
 const UNDO_MS = 10000;
 const offered = new WeakMap();
 
@@ -23,11 +24,20 @@ function offerDraft(target, offer) {
     } catch (error) { show(0); throw error; }
   };
   const show = ms => {
-    if (owner && !owner.active) { end(); return; }
+    const { documentOf, closedDocument } = require("../ui/floating"), main = globalThis.document, gone = at => closedDocument(documentOf(at));
+    const place = [target, main].find(at => !gone(at));
+    if (!place || (owner && !owner.active)) { end(); return; }
     open = true;
-    shown = require("../ui/overlay").toast(target, {
+    const watch = documentOf(place) === main ? null : setInterval(() => { if (gone(place)) notice.close("window"); }, WINDOW_LOOK_MS);
+    watch?.unref?.();
+    const notice = shown = require("../ui/overlay").toast(place, {
       owner, timeoutMs: ms, text, action: { label, onClick: () => run(undo) },
-      onClose: reason => { if (reason === "withdrawn") open = false; else if (reason !== "action") end(); },
+      onClose: reason => {
+        clearInterval(watch);
+        if (reason === "withdrawn") open = false;
+        else if (reason === "window") show(ms);
+        else if (reason !== "action") end();
+      },
     });
   };
   show(away ? 0 : timeoutMs);
