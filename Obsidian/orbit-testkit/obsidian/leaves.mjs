@@ -113,7 +113,20 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
 export function createViewRegistry(workspace) {
   const makers = new Map();
   const rebuild = type => Promise.all(workspace.getLeavesOfType(type).map(leaf => leaf.rebuildView()));
-  return {
+  const extensions = new Map([["md", "markdown"], ["pdf", "pdf"], ["canvas", "canvas"], ["base", "bases"],
+    ...["png", "jpg", "jpeg", "svg", "webp", "gif"].map(ext => [ext, "image"])]);
+  return Object.assign(new workspace.app.vault.classes.Events(), {
+    isExtensionRegistered: ext => extensions.has(ext),
+    getTypeByExtension: ext => extensions.get(ext) ?? null,
+    registerExtensions(names, type) {
+      if (names.some(name => extensions.has(name))) throw new Error("Attempting to register an existing extension");
+      for (const name of names) extensions.set(name, type);
+      this.trigger("extensions-updated");
+    },
+    unregisterExtensions(names) {
+      for (const name of names) extensions.delete(name);
+      this.trigger("extensions-updated");
+    },
     getViewCreatorByType: type => makers.get(type),
     registerView(type, make) {
       if (makers.has(type)) throw new Error("Attempting to register an existing view type: " + type);
@@ -123,5 +136,5 @@ export function createViewRegistry(workspace) {
     unregisterView(type) {
       if (makers.delete(type)) return rebuild(type);
     },
-  };
+  });
 }

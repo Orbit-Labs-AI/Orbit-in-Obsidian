@@ -92,6 +92,18 @@ test("a pop-out owns its document; opening, unregistering and restoring a view b
   assert.deepEqual(calls, ["open", "close", "unload", "open", "close", "unload"]);
 });
 
+test("extension registration lets plugins listen for new displayable file types", async t => {
+  const { ws } = await setup(t);
+  const registry = ws.app.viewRegistry;
+  const updates = [];
+  registry.on("extensions-updated", () => updates.push(registry.isExtensionRegistered("demo")));
+  assert.ok(registry.isExtensionRegistered("md"));
+  registry.registerExtensions(["demo"], "example");
+  assert.throws(() => registry.registerExtensions(["demo"], "other"));
+  registry.unregisterExtensions(["demo"]);
+  assert.deepEqual(updates, [true, false]);
+});
+
 test("the left and right splits retain their leaves across a layout round trip", async t => {
   const { ws } = await setup(t);
   await ws.loadLayout();

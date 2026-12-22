@@ -100,6 +100,10 @@ export function createPlugins(host) {
       app.viewRegistry.registerView(type, creator);
       this.register(() => app.viewRegistry.unregisterView(type));
     }
+    registerExtensions(names, type) {
+      app.viewRegistry.registerExtensions(names, type);
+      this.register(() => app.viewRegistry.unregisterExtensions(names));
+    }
     #bind(registry, key, value) {
       registry.set(key, value);
       this.register(() => { if (registry.get(key) === value) registry.delete(key); });
