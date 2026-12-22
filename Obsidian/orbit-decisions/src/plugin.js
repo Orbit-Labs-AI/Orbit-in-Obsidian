@@ -500,7 +500,7 @@ class OrbitDecisionsPlugin extends Plugin {
   async guard(action, feedback = null) {
     if (feedback) ui().report(feedback, "");
     try { return await action(); } catch (e) {
-      this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
+      this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: (e?.cause || e)?.message || String(e) });
       if (feedback && feedback.isConnected !== false) ui().report(feedback, errorMessage(e), "error"); else P.notifyError(e);
       return false;
     }
