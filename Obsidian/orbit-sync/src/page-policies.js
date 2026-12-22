@@ -1,16 +1,52 @@
 "use strict";
 
 const { createDocumentRecords, writerOf } = require("../../orbit-core/collab/document-records");
-const { LAYOUTS, storePath, within } = require("../../orbit-core/collab/store-layout");
+const { LAYOUTS, canonicalPath, markerPath, migratedPath, storePath, within } = require("../../orbit-core/collab/store-layout");
 const { notePolicy } = require("./access-guard");
 
 const RECORDS_MAX = 16 * 1048576;
 const NO_PAGE = Object.freeze({ owner: "", permission: "team", editors: [], assignees: [] }), CLOSED = Object.freeze({ ...NO_PAGE, permission: "owner" });
 const isRecordFile = path => path.endsWith(".jsonl") && LAYOUTS.some(layout => within(path, storePath(layout, "tasksDb")));
 
-function foreignWriter(path, actor, tracked) {
-  const folder = storePath(2, "tasksDb"), writer = isRecordFile(path) && within(path, folder) ? writerOf(path) : "";
-  return writer !== actor && !tracked?.has(storePath(1, "tasksDb") + path.slice(folder.length)) ? writer : "";
+function foreignWriter(path, actor) {
+  const writer = isRecordFile(path) ? writerOf(path) : "";
+  return writer !== actor ? writer : "";
+}
+
+const isMarker = path => canonicalPath(path) === canonicalPath(markerPath());
+const legacyDeletes = refused => [...refused].filter(([path, entry]) => entry.action === "delete" && within(path, storePath(1, "tasksDb"))).map(([path]) => path);
+
+function guardRecordMove(refused, stage, actionOf) {
+  const [blocked] = legacyDeletes(refused);
+  if (blocked) {
+    const path = stage.find(isMarker);
+    if (path && actionOf(path) === "create") refused.set(path, { ...refused.get(blocked), path, action: "create" });
+  }
+  return refused;
+}
+
+function activeRecords(tracked) {
+  const current = [], legacy = [];
+  let moved = false;
+  for (const path of tracked) {
+    if (isRecordFile(path)) (within(path, storePath(2, "tasksDb")) ? current : legacy).push(path);
+    else if (!moved && isMarker(path)) moved = true;
+  }
+  return moved || !legacy.length ? current : legacy;
+}
+
+async function allowRecordMoves(refused, tracked, engine) {
+  const old = legacyDeletes(refused);
+  if (!old.length) return;
+  const targets = new Map();
+  for (const path of tracked) if (isRecordFile(path) && !refused.has(path)) targets.set(canonicalPath(path), path);
+  for (const [path, entry] of refused) if (entry.action === "create" && isRecordFile(path)) targets.set(canonicalPath(path), path);
+  const pairs = old.map(from => [from, targets.get(canonicalPath(migratedPath(from)))]).filter(([, to]) => to);
+  const names = pairs.map(([, to]) => to);
+  const [head, added] = await Promise.all([engine.headBlobs([...old, ...names.filter(to => tracked.has(to))]), engine.hashFiles(names.filter(to => !tracked.has(to)))]);
+  if (pairs.length !== old.length || pairs.some(([from, to]) => !head.get(from) || head.get(from) !== (head.get(to) || added.get(to)))) return;
+  for (const [from, to] of pairs) { refused.delete(from); refused.delete(to); }
+  for (const path of refused.keys()) if (isMarker(path)) refused.delete(path);
 }
 
 class PagePolicies {
@@ -21,8 +57,14 @@ class PagePolicies {
       moves: { trail: (path, seen) => this.moves?.trail?.(path, seen) || [path], leftFrom: () => null },
     });
   }
-  async follow({ tracked, admins, moves }) {
-    const paths = [...tracked].filter(isRecordFile), committed = paths.length ? await this.headBlobs(paths) : new Map();
+  async follow({ tracked, admins, moves, pages }) {
+    const paths = activeRecords(tracked);
+    if (paths.length && moves?.current) {
+      let current;
+      try { current = (typeof moves.ready === "function" ? moves.ready() : moves.ready) === false || await moves.current(); } catch {}
+      if (!current) throw Object.assign(new Error("The rename index is not up to date."), { waitingForMoves: new Set(pages) });
+    }
+    const committed = paths.length ? await this.headBlobs(paths) : new Map();
     const news = [...committed].filter(([file, blob]) => this.files.get(file) !== blob), texts = news.length ? await this.readBlobs(news.map(([, blob]) => blob), { maxBytes: RECORDS_MAX }) : new Map();
     if (news.some(([, blob]) => !texts.has(blob))) throw new Error("The committed page permissions could not be read.");
     Object.assign(this, { tracked, admins, moves });
@@ -38,4 +80,4 @@ class PagePolicies {
   }
 }
 
-module.exports = { CLOSED, PagePolicies, foreignWriter };
+module.exports = { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove };

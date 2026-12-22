@@ -113,7 +113,7 @@ While the sidebar is open, the margin beside the note steps aside, and the page'
 
 **Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. Opening history from a comment or the bulletin also records the version you saw. **Last 7 days** uses the date of the edit. Moving the tab to another window keeps the same comparison, selected changes and member filters.
 
-If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion.
+If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion. A vote that stands in several pages stays open until the last of them is deleted.
 
 **Agents.** Agents read and write comments through the agent bridge with their operator's rights. Their comments carry three tags: @Harness/Model, @Agent and @operator.
 
