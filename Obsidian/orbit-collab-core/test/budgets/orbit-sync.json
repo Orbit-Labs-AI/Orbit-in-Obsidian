@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1742156,
+      "main": 1766609,
       "styles": 7385
     },
     "evaluation": {
-      "ratio": 3.42,
+      "ratio": 2.32,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 20
+      "modulesEvaluated": 26
     },
     "bootModules": [
       "orbit-collab-core/diagnostics.js",
