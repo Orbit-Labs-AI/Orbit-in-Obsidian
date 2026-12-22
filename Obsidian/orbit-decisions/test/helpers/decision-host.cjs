@@ -77,10 +77,10 @@ function createMember(clock, login, { format, tieBreaker, admins, members }, vau
   };
 }
 
-async function openScreen(clock, member, teardown, { language = "en", identity = true, renderer, prepare, another }) {
+async function openScreen(clock, member, teardown, { language = "en", identity = true, overrides = {}, renderer, prepare, another }) {
   const dom = createDom({ clock }), before = dom.snapshot(), renders = [], places = [], suggests = [];
   const MarkdownRenderer = { render: renderer ?? (async (_app, markdown, element) => { renders.push(markdown); element.createEl("p", { text: markdown }); }) };
-  const host = createObsidian({ clock, dom, vault: member.vault, obsidian: { MarkdownRenderer } });
+  const host = createObsidian({ clock, dom, vault: member.vault, obsidian: { MarkdownRenderer }, overrides });
   const { app, obsidian } = host, { source, loaded } = host.sandbox(), { document: doc } = dom;
   const settings = { language }, { registerEditorSuggest } = obsidian.Plugin.prototype;
   obsidian.Plugin.prototype.registerEditorSuggest = function register(suggest) { suggests.push(suggest); return registerEditorSuggest.call(this, suggest); };
@@ -115,6 +115,12 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
       assert.ok(doc.activeElement === target, "the field takes the focus");
       target.select();
       if (text) dom.paste(text); else dom.press("Backspace");
+    },
+    leave: undo => { places.push(undo); },
+    async createNote(path, text) {
+      const { vault } = member, folder = path.slice(0, path.lastIndexOf("/"));
+      if (folder && !vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
+      return vault.create(path, text);
     },
     async openNote(path, cursor = { line: 0, ch: 0 }) {
       const leaf = app.workspace.getLeaf(false);

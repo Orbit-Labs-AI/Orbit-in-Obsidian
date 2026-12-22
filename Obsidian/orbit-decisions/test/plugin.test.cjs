@@ -3,16 +3,12 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { decisionHost, decisionValues, blockOf, DECISION_ID: ID, OTHER_DECISION_ID: OTHER, MINUTE } = require("./helpers/decision-host.cjs");
+const { withStartup, beforeFirstScan } = require("./helpers/vote-pages.cjs");
 
 const REVIEW = { title: "审阅：Agent page", options: [{ id: "approve", label: "Approve" }, { id: "revise", label: "Revise" }] };
 const GENERIC = "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.";
 const access = answer => ({ can: () => answer });
 const can = (reason, rest = {}) => access({ ok: false, enforced: true, reason, ...rest });
-
-const withStartup = change => ({ app, startup }) => {
-  const own = startup();
-  Object.defineProperty(app, Symbol.for("orbit.startup.v1"), { value: { ...own, ...change(own) } });
-};
 
 async function noteHost(t, path, text, { rules = null, ...options } = {}) {
   const host = await decisionHost(t, { files: { [path]: text }, ...options });
@@ -121,8 +117,8 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
   });
 
   it("locate finds a vote nested in a list before the first scan by running the index's scan, reading each note once", async t => {
-    const nested = "- Topic\n" + blockOf(ID).replace(/^(?=.)/gm, "  "), idleNeverComes = withStartup(own => ({ schedule: (task, options) => (options.label === "decisions:homes" ? new Promise(() => {}) : own.schedule(task, options)) }));
-    const host = await decisionHost(t, { prepare: idleNeverComes, files: { "Notes/list.md": nested, "Notes/plain.md": "Nothing here" } });
+    const nested = "- Topic\n" + blockOf(ID).replace(/^(?=.)/gm, "  ");
+    const host = await decisionHost(t, { prepare: beforeFirstScan, files: { "Notes/list.md": nested, "Notes/plain.md": "Nothing here" } });
     const { vault, plugin } = host, { homes } = plugin, { cachedRead } = vault, reads = [];
     for (const known of [homes.byPath, homes.stamps]) known.clear();
     homes.byId = null;
