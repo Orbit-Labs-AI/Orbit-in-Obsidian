@@ -256,32 +256,76 @@ function rewriteLine(line, fix, st) {
   return out;
 }
 
-function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
+function relativeDestination(raw) {
+  if (typeof raw !== 'string' || /[\x00-\x1f]/.test(raw)) return null;
+  const bounds = parseDest(`(${raw})`, 0);
+  if (!bounds || bounds[0] !== 1 || bounds[1] !== raw.length + 1) return null;
+  const ang = raw[0] === '<' && raw.endsWith('>');
+  const href = ang ? raw.slice(1, -1) : raw;
+  const at = href.search(/[?#]/);
+  const part = at < 0 ? href : href.slice(0, at);
+  let path = part;
+  try { path = decodeURIComponent(part); } catch {}
+  if (!path || /^[a-z][a-z0-9+.-]*:|^[#?/]|[\\\x00-\x1f]/i.test(path)) return null;
+  return { ang, path, part, sub: at < 0 ? '' : href.slice(at) };
+}
+
+function linkSources(text, resolve) {
+  const result = [];
+  rewriteLinks(text, (raw) => {
+    const link = relativeDestination(raw);
+    result.push(link && { raw, target: resolve(link.path) });
+    return raw;
+  });
+  return result;
+}
+
+function relinkMoved(text, from, to, { exists, moved = (p) => p, undo = null, changes, sources, resolve }) {
   const oldDir = parentOf(from);
   const newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
+  let index = 0;
+  return rewriteLinks(text, (raw) => {
+    const at = index++;
+    const prior = sources?.[at];
+    if (sources && !prior) return raw;
+    const original = prior?.raw ?? raw;
+    const link = relativeDestination(original);
+    if (!link) return raw;
+    if (raw !== original) {
+      const current = relativeDestination(raw);
+      if (!current || link.sub !== current.sub || !prior.target || resolve(current.path) !== prior.target) return raw;
+    }
+    const { ang, path, part, sub } = link;
+    const bef = resolveLink(oldDir, path);
+    const tgt = bef && moved(bef);
+    const now = resolveLink(newDir, path);
+    if (undo) {
+      const pair = undo.get(at);
+      if (!prior || pair?.after !== original) return raw;
+      const restored = relativeDestination(pair.before);
+      if (!restored || restored.sub !== sub) return raw;
+      if (pair.before !== original && (!tgt || resolveLink(newDir, restored.path) !== tgt)) return raw;
+      changes?.push([at, original, pair.before]);
+      return pair.before;
+    }
+    if (!tgt || !exists(tgt)) {
+      if (now && exists(now)) changes?.push([at, original, original]);
+      return raw;
+    }
+    if (now && now.toLowerCase() === tgt.toLowerCase()) return raw;
+    const dest = relativeLink(newDir, tgt);
+    const enc = (/%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(dest) : dest.replace(/ /g, '%20')).replace(/#/g, '%23').replace(/\?/g, '%3F');
+    const next = ang || /[()<>\s]/.test(enc) ? `<${dest}${sub}>` : `${enc}${sub}`;
+    if (next !== original) changes?.push([at, original, next]);
+    return next;
+  });
+}
+
+function rewriteLinks(text, fix) {
   const { properties, prefix, body } = require('../markdown/frontmatter').splitFrontmatter(text);
   const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/fences');
   if (/^(?:tasks|personal-(?:tasks|board))$/.test(String(properties.orbit_kind ?? '')) || MANAGED_PAGE.test(body)) return text;
-  const fix = (raw) => {
-    const ang = raw[0] === '<' && raw.endsWith('>');
-    const href = ang ? raw.slice(1, -1) : raw;
-    if (!href || /^[a-z][a-z0-9+.-]*:|^[#?/]/i.test(href)) return raw;
-    const at = href.search(/[?#]/);
-    const part = at < 0 ? href : href.slice(0, at);
-    const sub = at < 0 ? '' : href.slice(at);
-    let p = part;
-    try { p = decodeURIComponent(part); } catch {}
-    const bef = p && resolveLink(oldDir, p);
-    const tgt = bef && moved(bef);
-    if (!tgt || !exists(tgt)) return raw;
-    const now = resolveLink(newDir, p);
-    if (now && now.toLowerCase() === tgt.toLowerCase()) return raw;
-    const link = relativeLink(newDir, tgt);
-    if (ang) return `<${link}${sub}>`;
-    const enc = (/%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20')).replace(/#/g, '%23').replace(/\?/g, '%3F');
-    return /[()<>\s]/.test(enc) ? `<${link}${sub}>` : `${enc}${sub}`;
-  };
   const lines = body.split('\n');
   const st = { rm: false };
   let fence = null;
@@ -299,7 +343,11 @@ function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
     const wasBlank = blank;
     blank = !rest.trim();
     if (!st.rm) {
-      if (fence) { if (qd < fq || isFenceClose(rest, fence)) { fence = null; fq = 0; } continue; }
+      if (fence && qd < fq) fence = null;
+      if (fence) {
+        if (isFenceClose(rest, fence)) fence = null;
+        continue;
+      }
       const op = parseFenceOpen(rest);
       if (op) { fence = op; fq = qd; continue; }
       if (math) { if (UNESCAPED_DOLLARS.test(rest)) math = false; continue; }
@@ -314,5 +362,5 @@ function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
 
 module.exports = {
   inside, joinPath, traceOps, kindAfter, checkOp, outermost, outermostItems,
-  planDrop, movesOf, resolveLink, relativeLink, relinkMoved, errorInfo,
+  planDrop, movesOf, resolveLink, relativeLink, relinkMoved, linkSources, errorInfo,
 };
