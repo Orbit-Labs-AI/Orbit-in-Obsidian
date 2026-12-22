@@ -288,7 +288,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       continue;
     }
     const cs = arr(e.changes);
-    if (!targets.has(e.id)) {
+    if (!targets.has(e.id) || (e.partial && (e.undoes ?? e.before) === entries.at(-1)?.id)) {
       rs.unshift(...cs.filter((c) => c?.kind === 'path'));
       continue;
     }

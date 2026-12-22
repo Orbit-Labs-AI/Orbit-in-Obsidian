@@ -25,7 +25,7 @@ const { checkOp, inside, movesOf, outermostItems, planDrop, relinkMoved, linkSou
 const {
   actionableEntry, compatibleProperty, describeEntry, entriesNewerThan, formatList, formatTime,
   historyFile, historyFileInfo, insertSortedEntry, keptSince, namedPaths, namesPath,
-  parentIdsOf, parseHistory, planRevert, planSnapshot, renamedPath, shouldSuppressPulledRename,
+  laterNames, parentIdsOf, parseHistory, planRevert, planSnapshot, renamedPath, shouldSuppressPulledRename,
   sortEntries, undoneIds,
 } = require('./history');
 const {
@@ -2727,6 +2727,19 @@ class SplitExplorerCorePlugin extends Plugin {
     return require('./drop-journal').openJournal(this.app, this.manifest, this.deviceId);
   }
 
+  async _beginJournal(ch, plan, entry, sources) {
+    ch.journal = this._dropJournal();
+    try {
+      entry.id = await ch.journal.begin({ ...plan, sources }, entry, this.settings.history, () => this._recoverDrop(ch.journal));
+      if (this._planCurrent(plan, sources)) return true;
+      await this._clearDrop(ch.journal);
+      return false;
+    } catch (err) {
+      if (!this.awaitingDrop) this._journalError(err);
+      return false;
+    }
+  }
+
   _journalError(err) {
     this.fail('drop.recovery', 'could not update the interrupted drop record', err);
     new Notice(translate('Split View could not save the move record. Check the files and restart before moving more items.'), 10e3);
@@ -2762,7 +2775,7 @@ class SplitExplorerCorePlugin extends Plugin {
       return;
     }
     await this.historyWrite;
-    const { paths, id, entry, final, prepared } = pending;
+    const { paths, id, entry, final, prepared, revert } = pending;
     const history = pending.history && this.settings.history;
     if (history) {
       const all = await this.loadHistory();
@@ -2770,12 +2783,13 @@ class SplitExplorerCorePlugin extends Plugin {
       if (all.some((e) => e.id === id)) return this._clearDrop(journal);
     }
     if (this.unloading) return;
-    if (!paths.length) {
+    if (!paths.length && !revert) {
       new Notice(translate('No move could be verified after the interruption. No files were moved on restart.'));
       return this._clearDrop(journal);
     }
-    const items = paths.filter((op) => op.kind === 'path').map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
-    const record = { ...entry, id, items };
+    const moves = paths.filter((op) => op.kind === 'path');
+    const record = { ...entry, id };
+    if (!revert) record.items = moves.map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
     if (this._waitForDropPermission()) return;
     if (this._followHidden(paths)) {
       if (!await this.persistSettings()) {
@@ -2784,22 +2798,39 @@ class SplitExplorerCorePlugin extends Plugin {
       }
       if (this.unloading || this._waitForDropPermission()) return;
     }
-    const denied = !final && !this.mayWriteRules();
+    const denied = !final && (!revert || revert.changes.some((c) => c.kind !== 'property')) && !this.mayWriteRules();
     if (final) {
-      if (history && !await this.record({ ...record, changes: final.changes, links: final.links })) return;
+      if (history && !await this.record({ ...record, changes: final.changes, links: final.links })) {
+        this.awaitingDrop = true;
+        return;
+      }
     } else {
+      const links = prepared?.links ?? (history ? await pending.links() : []);
+      if (this.unloading || this._waitForDropPermission()) return;
       const ch = this.beginChange();
-      ch.pathsFirst = true;
+      ch.pathsFirst = !revert;
       ch.journal = journal;
       ch.paths = paths;
-      ch.links = prepared?.links ?? (history ? await pending.links() : []);
-      for (const c of prepared?.rules ?? []) {
-        if ((c.kind === 'vault' || c.kind === 'device') && sameValue(c.after, this.rulesOf(c.kind))) {
+      ch.links = links;
+      const moved = laterNames(moves).path;
+      const prior = new Map();
+      const applied = new Map();
+      for (const c of revert?.changes ?? prepared?.rules ?? []) {
+        if (c.kind === 'property') {
+          if (sameValue(c.after, this.currentState().property(moved(c.path)))) ch.properties.push(c);
+        } else if (sameValue(c.after, this.rulesOf(c.kind))) {
           ch.rules.push({ change: c, saved: Promise.resolve(true) });
-        }
+          applied.set(c.kind, c.after);
+        } else if (sameValue(c.before, this.rulesOf(c.kind))) prior.set(c.kind, c.before);
       }
       if (!denied) {
-        const rules = this._followMoves(paths);
+        const rules = this._followMoves(paths, revert ? prior : null);
+        if (revert) {
+          const waiting = this._followMoves(revert.remaining, applied);
+          rules.vault ||= waiting.vault;
+          rules.device ||= waiting.device;
+          rules.allowMerge = false;
+        }
         this.saveRuleChanges(ch, rules);
       }
       const changes = await this._completedChanges(ch);
@@ -2807,11 +2838,15 @@ class SplitExplorerCorePlugin extends Plugin {
         this.awaitingDrop = true;
         return;
       }
-      if (history && !await this._recordChange(ch, record, changes)) return;
+      if (history && changes.length && !await this._recordChange(ch, record, changes)) {
+        this.awaitingDrop = true;
+        return;
+      }
     }
     await this._clearDrop(journal);
     new Notice(denied
       ? translate('The completed moves are safe, but you do not have permission to update the section rules.')
+      : entry.partial ? translate('Split View kept the completed steps. Repeat the interrupted Undo or Restore to finish the remaining moves.')
       : translate('Split View recovered the completed moves. The remaining items were not moved.'), 10e3);
   }
 
@@ -2867,14 +2902,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const change = this.beginChange();
     change.pathsFirst = true;
     const entry = { type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}) };
-    if (plan.ops.length > 1) {
-      change.journal = this._dropJournal();
-      try { entry.id = await change.journal.begin(plan.ops, entry, this.settings.history, () => this._recoverDrop(change.journal)); }
-      catch (err) {
-        if (!this.awaitingDrop) this._journalError(err);
-        return null;
-      }
-    }
+    if (plan.ops.length > 1 && !await this._beginJournal(change, plan, entry, sources)) return null;
     const { kept, ok } = await this.applyOps(plan.ops, change, { archive: Boolean(archive), sources });
     if (this.unloading && change.journal) return null;
     if (!ok) {
@@ -3799,15 +3827,16 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     if (!this._allowPlan(plan, sources)) return false;
     return this.exclusive(async () => {
-      const ch = await this._runPlan(plan, sources);
-      if (!ch) return false;
+      const ch = await this._runPlan(plan, sources, entry);
+      if (!ch || (ch.journal && this.unloading)) return false;
       if (ch.failed) {
         const changes = await this._completedChanges(ch);
-        if (changes.length) await this._compensate(ch, changes, entry, sources);
+        if (!changes.length || await this._compensate(ch, changes, entry, sources)) await this._clearDrop(ch.journal);
         return false;
       }
       ch.links = await this.relinkMoves(ch, plan.links);
       const rec = await this.endChange(ch, entry);
+      if (rec || !this.settings.history) await this._clearDrop(ch.journal);
       return !ch.failed && (this.settings.history ? Boolean(rec) : true);
     });
   }
@@ -3824,7 +3853,7 @@ class SplitExplorerCorePlugin extends Plugin {
         const back = await this._runPlan(inverse, pinned);
         if (back && !back.failed && !back.kept?.length) {
           new Notice(translate('The change stopped and its completed steps were reversed. You can try again.'));
-          return;
+          return true;
         }
         if (back) {
           const reverted = await this._completedChanges(back);
@@ -3832,8 +3861,9 @@ class SplitExplorerCorePlugin extends Plugin {
         }
       }
     }
-    await this.record({ ...entry, partial: true, changes });
+    const saved = await this.record({ ...entry, partial: true, changes });
     new Notice(translate('Only part of the change could be reversed. Check the history before trying again.'), 10e3);
+    return saved || !this.settings.history;
   }
 
   async _followPartial(pinned, reverted) {
@@ -3852,20 +3882,26 @@ class SplitExplorerCorePlugin extends Plugin {
     return this._completedChanges(ch);
   }
 
-  async _runPlan(plan, sources) {
-    const t = getT();
-    await Promise.all([this.vaultWrite, ...this.writes.values()]);
-    await this.loadVaultRules();
+  _planCurrent(plan, sources) {
+    if (this.unloading) return false;
     const cur = this.currentState();
     const applied = [];
     const badOp = (plan.ops ?? []).some((op) => (checkOp(applied, op, (p) => this.kindAt(p)) ? true : (applied.push(op), false)));
-    const stale = plan.changes.some((i) => !sameValue(i.before, i.kind === 'vault' ? cur.vault : i.kind === 'device' ? cur.device : cur.property(i.path)));
+    const stale = plan.changes?.some((i) => !sameValue(i.before, i.kind === 'vault' ? cur.vault : i.kind === 'device' ? cur.device : cur.property(i.path)));
     if (stale || badOp) {
-      new Notice(t.stalePlan);
-      return null;
+      new Notice(getT().stalePlan);
+      return false;
     }
-    if (!this._allowPlan(plan, sources)) return null;
+    return this._allowPlan(plan, sources);
+  }
+
+  async _runPlan(plan, sources, entry = null) {
+    const t = getT();
+    await Promise.all([this.vaultWrite, ...this.writes.values()]);
+    await this.loadVaultRules();
+    if (!this._planCurrent(plan, sources)) return null;
     const ch = this.beginChange();
+    if (entry && plan.ops?.length && !await this._beginJournal(ch, plan, entry, sources)) return null;
     const noteItems = [];
     const rules = { vault: false, device: false };
     for (const i of plan.changes) {

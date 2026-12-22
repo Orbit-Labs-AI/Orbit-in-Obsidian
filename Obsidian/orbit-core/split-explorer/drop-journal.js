@@ -55,16 +55,16 @@ function openJournal(app, manifest, device) {
     await adapter.rename(path, damaged);
     return { damaged };
   };
-  const begin = async (ops, entry, history, recover) => {
+  const begin = async ({ ops, changes, sources }, entry, history, recover) => {
     if (await exists()) {
       await recover();
       if (await exists()) throw new Error('An interrupted drop still needs recovery.');
     }
     const time = Date.now();
-    const id = `${time.toString(36)}-${device}-drop-${Math.random().toString(36).slice(2)}`;
-    const proof = ops.map((op) => op.kind === 'path' ? witness(vault.getAbstractFileByPath(op.from)) : null);
+    const id = `${time.toString(36)}-${device}-${entry.type}-${Math.random().toString(36).slice(2)}`;
+    const proof = ops.map((op) => op.kind === 'path' ? witness(sources.get(op)?.file) : null);
     await require('../storage/vault-paths').ensureParentDirs(adapter, path);
-    await adapter.write(path, JSON.stringify({ v: HISTORY_VERSION, device, id, time: new Date(time).toISOString(), entry, history, ops, proof }) + '\n');
+    await adapter.write(path, JSON.stringify({ v: HISTORY_VERSION, device, id, time: new Date(time).toISOString(), entry, history, ops, proof, changes }) + '\n');
     return id;
   };
   const read = async (kind) => {
@@ -74,9 +74,12 @@ function openJournal(app, manifest, device) {
     const lines = text.slice(0, text.lastIndexOf('\n')).split('\n');
     let header;
     try { header = JSON.parse(lines.shift()); } catch { return setAside(); }
-    const { id, entry, ops, proof, history } = header ?? {};
+    const { id, entry, ops, proof, history, changes } = header ?? {};
     const valid = (changes) => actionableEntry({ ...header, type: 'drop', changes });
-    if (header?.device !== device || !valid(ops) || entry?.type !== 'drop' || !Array.isArray(proof)
+    const reverting = entry?.type === 'undo' || entry?.type === 'restore';
+    if (header?.device !== device || !valid(ops) || !Array.isArray(proof)
+      || (reverting ? !Array.isArray(changes) || !actionableEntry({ ...header, type: entry.type, undoes: entry.undoes, changes: ops })
+        || changes.some((c) => !['vault', 'device', 'property'].includes(c?.kind) || !valid([c])) : entry?.type !== 'drop')
       || ops.some((o) => !['path', 'mkdir', 'rmdir'].includes(o.kind) || (o.into && !safeVaultPath(o.into)))) {
       return setAside();
     }
@@ -97,19 +100,40 @@ function openJournal(app, manifest, device) {
       } else if (Array.isArray(part.rules) && part.rules.every((c) => ['vault', 'device'].includes(c?.kind) && valid([c]))) prepared = part;
       else if (part.changes && valid(part.changes)) final = part;
     }
-    const paths = ops.filter((op, i) => {
-      if (!done.has(i) && (i !== next || op.kind !== 'path')) return false;
-      if (op.kind === 'mkdir') return kind(op.path) === 'folder';
-      if (op.kind === 'rmdir') return !kind(op.path) && (!op.into || kind(op.into) === 'folder');
-      if (kind(op.from) || kind(op.to) !== (op.folder ? 'folder' : 'file')) return false;
-      const observed = witness(vault.getAbstractFileByPath(op.to));
+    const verified = (op, i, path) => {
+      if (kind(path) !== (op.folder ? 'folder' : 'file')) return false;
+      const observed = witness(vault.getAbstractFileByPath(path));
       return observed && sameValue(proof[i], observed);
-    });
+    };
+    const paths = [];
+    const remaining = [];
+    const moves = [];
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i];
+      if (reverting && op.kind === 'path' && !kind(op.to) && verified(op, i, op.from)) {
+        remaining.push({ kind: 'path', from: op.to, to: op.from });
+      }
+      if (!done.has(i) && (i !== next || op.kind !== 'path')) continue;
+      if (op.kind === 'mkdir') {
+        if (kind(op.path) !== 'folder') continue;
+      } else if (op.kind === 'rmdir') {
+        if (kind(op.path) || (op.into && kind(op.into) !== 'folder')) continue;
+      } else {
+        const to = reverting ? laterNames(moves).path(op.to) : op.to;
+        if (kind(op.from) || !verified(op, i, to)) continue;
+        moves.unshift(op);
+      }
+      paths.unshift(op);
+    }
     const stable = paths.length === done.size && !paths.includes(ops[next]);
     const actual = final?.changes.filter((c) => ['path', 'mkdir', 'rmdir'].includes(c.kind));
-    const meta = { type: 'drop', target: entry.target, ...(entry.archive ? { archive: true } : {}), ...(entry.section ? { section: entry.section } : {}) };
+    const meta = reverting
+      ? { type: entry.type, ...(entry.type === 'undo' ? { undoes: entry.undoes } : { before: entry.before }) }
+      : { type: 'drop', target: entry.target, ...(entry.archive ? { archive: true } : {}), ...(entry.section ? { section: entry.section } : {}) };
+    if (reverting && ops.some((op, i) => !paths.includes(op) && (done.has(i) || i >= next))) meta.partial = true;
+    const revert = reverting ? { changes, remaining } : null;
     const links = () => recoverLinks(app, paths, captured);
-    return { id, entry: meta, history, paths, links, prepared: stable ? prepared : null, final: stable && sameValue(actual, paths) ? final : null };
+    return { id, entry: meta, history, paths, revert, links, prepared: stable ? prepared : null, final: stable && sameValue(actual, paths) ? final : null };
   };
   return { begin, append, capture, clear, read };
 }

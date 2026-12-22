@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { team, identityWith, syncWith } from "./vault-device.mjs";
+import { team, identityWith, syncWith, watchConfirm } from "./vault-device.mjs";
 
 const RULES = "/Work/Specs\n/Tools\n";
 
@@ -150,6 +150,115 @@ test("a plugin that is loaded again in the middle of a drop records the drop onc
   assert.deepEqual(places(d), ["n", "a", "last"]);
   assert.equal(d.text(".split-explorer"), RULES);
   again.unload();
+});
+
+async function revert(d, action, entry) {
+  if (action === "Undo") return d.plugin.undoLast();
+  const confirmed = watchConfirm(d);
+  await d.plugin.restore(entry);
+  return confirmed()();
+}
+
+for (const action of ["Undo", "Restore"]) test("an interrupted " + action + " keeps rules with their folders and retries only the remaining moves", async t => {
+  const { d } = await open(t, { settings: { rules: ["/Work/Specs", "/Work/last.md"] } });
+  const entry = await d.on(drop(d));
+  await d.settle();
+  const hold = d.faults.hold("rename", { path: "Other/a.md" });
+  void revert(d, action, entry).catch(() => {});
+  await d.on(hold.reached);
+  assert.equal(d.text(".split-explorer"), RULES);
+  assert.equal(d.text("Work/last.md"), "last");
+  await d.restart();
+  assert.deepEqual(places(d), [null, null, "last"]);
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
+  assert.deepEqual(d.plugin.settings.rules, ["/Other/Specs", "/Work/last.md"]);
+  const [partial] = await d.history();
+  assert.equal(partial.partial, true);
+  assert.equal(partial.type, action.toLowerCase());
+  assert.equal(partial.undoes ?? partial.before, entry.id);
+  assert.deepEqual(partial.changes.filter(c => c.kind === "path").map(c => c.to), ["Work/last.md"]);
+  await d.restart();
+  const moved = [];
+  d.app.vault.on("rename", (_, from) => moved.push(from));
+  await d.on(revert(d, action, entry));
+  await d.settle();
+  assert.deepEqual(places(d), ["n", "a", "last"], d.notices().join(" "));
+  assert.ok(!moved.includes("Work/last.md"));
+  assert.equal(d.text(".split-explorer"), RULES);
+  assert.deepEqual(d.plugin.settings.rules, ["/Work/Specs", "/Work/last.md"]);
+  assert.equal((await d.history()).filter(e => e.partial).length, 1);
+});
+
+test("the first move of an Undo is verified even if the quit prevented its receipt, and newer rules stay intact", async t => {
+  const { d } = await open(t);
+  const entry = await d.on(drop(d));
+  await d.settle();
+  const hold = d.faults.hold("appendFile", { path: /pending-drop-/ });
+  void d.plugin.undoLast().catch(() => {});
+  await d.on(hold.reached);
+  assert.equal(d.text("Work/last.md"), "last");
+  d.disk.outside.write(".split-explorer", "/Changed\n");
+  await d.restart();
+  assert.equal(d.text(".split-explorer"), "/Changed\n");
+  const [partial] = await d.history();
+  assert.equal(partial.undoes, entry.id);
+  assert.equal(partial.partial, true);
+  assert.deepEqual(partial.changes.map(c => c.to), ["Work/last.md"]);
+  await d.on(d.plugin.undoLast());
+  assert.deepEqual(places(d), ["n", "a", "last"]);
+  assert.equal(d.text(".split-explorer"), "/Changed\n");
+});
+
+test("losing rights while saving the Undo journal stops the batch before any file moves", async t => {
+  const { d, identity } = await team(t, { files: { "Work/last.md": "last" } });
+  await d.on(d.plugin.moveToFolder(d.items("Work/a.md", "Work/last.md"), d.item("Other")));
+  await d.settle();
+  const moved = [];
+  d.app.vault.on("rename", (_, from) => moved.push(from));
+  const hold = d.faults.hold("writeFile", { path: /pending-drop-/ });
+  const undo = d.plugin.undoLast();
+  await d.on(hold.reached);
+  identity.state.rules = { "Other/a.md": { owners: ["ann"], editors: [] } };
+  hold.release();
+  await d.on(undo);
+  await d.settle();
+  assert.deepEqual(moved, []);
+  assert.equal(pending(d), undefined);
+  assert.match(d.notices().join(" "), /ann/);
+});
+
+test("another interruption on the last item of a retry does not strand the same Undo", async t => {
+  const { d } = await open(t);
+  const entry = await d.on(d.plugin.moveToFolder(d.items("Work/a.md", "Work/last.md"), d.item("Other")));
+  await d.settle();
+  for (const [op, path] of [["rename", "Other/a.md"], ["appendFile", /log\/explorer\/.*\.jsonl$/]]) {
+    const hold = d.faults.hold(op, { path });
+    void d.plugin.undoLast().catch(() => {});
+    await d.on(hold.reached);
+    await d.restart();
+  }
+  const steps = (await d.history()).filter(e => e.undoes === entry.id);
+  assert.deepEqual(steps.map(e => Boolean(e.partial)), [false, true]);
+  assert.deepEqual(places(d), ["n", "a", "last"]);
+});
+
+test("an Undo completed before a quit is recorded once and can be redone", async t => {
+  const { d } = await open(t);
+  const entry = await d.on(drop(d));
+  await d.settle();
+  const hold = d.faults.hold("appendFile", { path: /log\/explorer\/.*\.jsonl$/ });
+  void d.plugin.undoLast().catch(() => {});
+  await d.on(hold.reached);
+  await d.restart();
+  await d.restart();
+  const undos = (await d.history()).filter(e => e.undoes === entry.id);
+  assert.equal(undos.length, 1);
+  assert.ok(!undos[0].partial);
+  assert.deepEqual(places(d), ["n", "a", "last"]);
+  await d.on(d.plugin.undo(undos[0]));
+  await d.settle();
+  assert.deepEqual(places(d), [null, null, null]);
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
 });
 
 test("an Undo whose rules cannot be saved moves nothing and works on the next try", async t => {
