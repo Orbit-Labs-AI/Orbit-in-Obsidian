@@ -141,8 +141,6 @@ const mkHero = (p, live = false) => {
 
 function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = "" }) {
   const setl = mode === "settle", ch = new Map(), del = action === "delete", attC = del ? ALL_C : ARC_C;
-  impact.items.forEach(i => { if (!i.fixed) ch.set(i.key, i.choice); });
-  impact.attachments.collected.forEach(a => { if (!a.locked) ch.set("attachment:" + a.key, a.choice); });
   if (setl && !impact.items.length && !impact.documents.length) return Promise.resolve(null);
   let cur = impact, tm = null, pend = null, seq = 0, draw = () => {};
   const subj = paths.length === 1 ? _.stem(paths[0]) : t("{count} documents", { count: cur.documents.length });
@@ -231,6 +229,7 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = ""
           [t("Restorable"), "green", "rotate-ccw", "restore", restHint],
         ];
         for (const p of pills) if (p) tag(ln, p[0], p[1], p[2], p[4] ? { title: p[4] } : undefined).dataset.summary = p[3];
+        if (cur.attachments.unchecked?.length) box.createDiv({ cls: "orbit-ui-field-help", text: t("Orbit could not check {files}, so it will keep the attachments that those canvases might use.", { files: cur.attachments.unchecked.slice(0, 3).join(", ") }) });
         const det = box.createEl("details", { cls: "orbit-lifecycle-details" });
         det.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
         const detail = text => det.createDiv({ cls: "orbit-ui-field-help", text });
@@ -337,6 +336,12 @@ function openRestoreDialog(svc, { path, plan }) {
         tag(ln, `${l.length} ${t(tx)}`, "gray", ic);
       }
       if (atts.length) tag(ln, t("{count} attachment(s)", { count: atts.length }), "gray", "paperclip");
+      for (const { path: at, why } of _.A(plan?.unsure)) {
+        if (why === "other" || why === "added") continue;
+        kit.el(head, "p", "orbit-ui-field-help", why === "changed"
+          ? t("{path} is not word for word what went. Restore it only if it is the same page.", { path: at })
+          : t("An earlier Orbit did not record what {path} held. Restore it only if it is the same page.", { path: at }));
+      }
       drawGroup(m, body, "pages", moves, (el, x) => drawRow(el, {
         title: _.stem(x.to) || _.base(x.to), mark: n => tag(n, t("Page"), "green", "file-text"), meta: backMeta(x.to, x.from),
       }), ro);

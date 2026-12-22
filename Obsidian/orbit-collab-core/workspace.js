@@ -1843,7 +1843,7 @@ class WorkspaceService {
       if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
-      const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
+      const tracked = source && this.promotedTask(source.id);
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
@@ -2194,13 +2194,14 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
+  promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
     const tracked = () => {
-      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      const existing = this.promotedTask(id);
       if (existing) onReuse?.(existing);
       return existing;
     };
