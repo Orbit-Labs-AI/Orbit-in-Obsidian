@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](lifecycle.md) | 简体中文
 
-页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。谁能做什么见 `rights` 页，Orbit Sync 怎样等待见 `sync` 页。
+页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。成员看到什么见指南 `files`，谁能做什么见 `rights` 页，Orbit Sync 怎样等待见 `sync` 页。
 
 源码：`Obsidian/orbit-collab-core/`（`lifecycle-service.js`、`lifecycle-steps.js`、`lifecycle-records.js`、`lifecycle-monitor.js`、`lifecycle-registries.js`、`reference-providers.js`、`document-lifecycle.js`、`path-moves.js`、`link-guard.js`）、`Obsidian/orbit-core/collab/document-state.js`
 
@@ -108,7 +108,7 @@ added: 2026-12-23
 ## 页面回来时
 
 1. 页面重新出现在知识库里，并且能证明就是记录里的那一页，才算回来：凭它的 `orbit_document_id`；两边都没有时，凭相同的文字。只有名称相同、页面是空的，或者它用的是另一份权限记录，都不能证明；页面本身还在归档里时，它的副本也不算。
-2. 怎样回来的都可以：手工移回、从回收站找回，或者用 Git。归档的页面，从归档移到哪里都能认出来；删除的页面，回到原来的路径才能认出来，回来后马上改名也没关系。
+2. 怎样回来的都可以：手工移回、从回收站找回，或者用 Git。归档的页面，从归档移到哪里都能认出来。删除的页面要先回到原来的路径，之后可以马上改名；放在别处，什么都不会发生，也没有提示。
 3. 文件夹下面的页面全部回来，文件夹才算回来；没有页面的文件夹，要正好含有记录里的那些文件。在此之前，每个页面单独计算。
 4. 然后 Orbit 撤回这次操作：去掉它写的标记、删除回执和任务里的 `archived`，放回附件，并恢复已删除页面的权限和优先级。别人归档或删除的内容保持不变。
 5. 这件事由执行操作的成员的设备马上做；维护者的设备要等 1 天。做完会写一条 `restore`。
@@ -183,7 +183,6 @@ added: 2026-12-23
 | --- | --- | --- |
 | **你无权{action} {files}，请联系负责人；没有做任何更改。** | 归档和删除第 2 条 | 不变 |
 | **{files} 在此期间有改动，因此没有执行。请重新查看后再操作一次。** | 同上，第 5 条和第 7 条 | 不变 |
-| **{files} 在你确认{action}之后有改动，Orbit 没有动它；其余部分已完成。** | 同上，第 7 条 | 这些留下，其他的已处理 |
 | **Orbit 在完成之前被停用或重新加载，下次启动时会继续。** | 中断之后第 1 条 | 已处理一部分；Orbit Sync 等待 |
 
 对 Agent 来说，`CONFLICT` 表示文件和 Orbit 预期的不同，因此什么都没有做；`NOT_READY` 表示 Orbit 还在加载，或者操作正在等待；`INVALID_ARGUMENT` 表示这个路径不能归档或删除。
@@ -194,7 +193,6 @@ added: 2026-12-23
 | --- | --- |
 | `api.references.intercept("archive", files)` | 供自己归档文件的插件使用：`applied` 或 `cancelled`（插件不再移动），或者 `native`（插件继续） |
 | `api.references.recordState(kind, id)` | 操作对一个条目的决定：`kept`、`archived` 或 `deleted` |
-| `api.references.linkState(target, source)` | `live`、`archived` 或 `deleted` |
 | `api.moves.resolve(path, { sure })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure` |
 | `api.moves.trail(path, { since, gone })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置 |
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()` |

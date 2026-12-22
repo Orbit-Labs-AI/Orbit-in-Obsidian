@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](lifecycle.zh-CN.md)
 
-What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. Who may do what stands on the page `rights`, how Orbit Sync waits on the page `sync`.
+What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the guide `files`, who may do what on the page `rights`, how Orbit Sync waits on the page `sync`.
 
 Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
 
@@ -108,7 +108,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 ## When a page comes back
 
 1. A page is back when it is in the vault again and proves to be the recorded one: by its `orbit_document_id` or, if neither has one, by the same words. The name alone, an empty page, or one with another permission record proves nothing, nor does a copy while the page itself is still in the archive.
-2. It does not matter how it came back: by hand, from the trash or with Git. An archived page is recognized wherever it goes from the archive, a deleted one at its old path, also if it is renamed right after.
+2. It does not matter how it came back: by hand, from the trash or with Git. An archived page is recognized wherever it goes from the archive. A deleted one has to come to its old path first, and may be renamed right after. Anywhere else nothing happens, and nobody is told.
 3. A folder is back when all its pages are; one without pages, when it holds exactly the recorded files. Until then each page counts for itself.
 4. Orbit then takes back what this operation did: it removes its flags, its deletion receipts and `archived` in tasks, and returns attachments and the permission and priority of a deleted page. What somebody else archived or deleted stays.
 5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`.
@@ -183,7 +183,6 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 | --- | --- | --- |
 | **You may not {action} {files}. Ask the people in charge; nothing was changed.** | Archiving and deleting, rule 2 | Unchanged |
 | **{files} changed in the meantime, so nothing was done. Look at it again, then repeat.** | The same, rules 5 and 7 | Unchanged |
-| **{files} changed after you confirmed the {action}, so Orbit left it as it is. The rest is done.** | The same, rule 7 | These stay, the others have gone |
 | **Orbit was stopped or reloaded before this was finished. It goes on at its next start.** | Interruption, rule 1 | Partly gone; Orbit Sync waits |
 
 For agents, `CONFLICT` says that a file was not what Orbit expected and nothing was done, `NOT_READY` that Orbit is still loading or the operation waits, `INVALID_ARGUMENT` that the path cannot be archived or deleted.
@@ -194,7 +193,6 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | --- | --- |
 | `api.references.intercept("archive", files)` | For a plugin that archives files itself: `applied` or `cancelled` (it moves nothing), or `native` (it goes on) |
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
-| `api.references.linkState(target, source)` | `live`, `archived` or `deleted` |
 | `api.moves.resolve(path, { sure })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure` |
 | `api.moves.trail(path, { since, gone })` | For a record that must not land on another page: the places where the page may be that had this path then |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()` |
