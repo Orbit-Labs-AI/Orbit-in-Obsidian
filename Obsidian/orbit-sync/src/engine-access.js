@@ -126,9 +126,9 @@ class AccessPart {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const ctx = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
-      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { policies });
+      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { policies, tracked });
       if (refused.size) {
-        await allowRecordMoves(refused, tracked, this);
+        await allowRecordMoves(refused, stage, actionOf, { tracked, actor, engine: this });
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
         for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies })) held.set(p, e);
         await this.pairMoves(held, stage, actionOf, staged);
@@ -167,7 +167,7 @@ class AccessPart {
     return new Map(paths.filter(p => failure?.waitingForMoves?.has(p) || this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
   }
 
-  pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map() } = {}) {
+  pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map(), tracked = [] } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
     const ctx = { rules: guard.rules, enforce: true, protection: null, admins }, refused = new Map();
     for (const p of stage) {
@@ -183,7 +183,7 @@ class AccessPart {
         refused.set(p, { path: p, action, owners: owners.length ? owners : doc?.owner ? [doc.owner] : [...admins], reason: "account" });
       }
     }
-    return guardRecordMove(refused, stage, actionOf);
+    return guardRecordMove(refused, stage, actionOf, { tracked, actor });
   }
 
   async refusalAt(p, action) {
