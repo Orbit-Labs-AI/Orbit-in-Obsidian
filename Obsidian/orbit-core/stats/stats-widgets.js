@@ -222,7 +222,8 @@ function heatSpec(ctx) {
   };
 }
 function heatmap(ctx) {
-  let cur = heatSpec(ctx), st = { ctx, ...cur }, prevKey = `${ctx.stats}\0${ctx.scope || ""}\0${cur.metric}\0${language()}`;
+  const factsKey = c => `${c.scope || ""}\0${cur.metric}\0${language()}`;
+  let cur = heatSpec(ctx), st = { ctx, ...cur }, prevStats = ctx.stats, prevKey = factsKey(ctx);
   const { side } = cur, holder = sel(ctx.body, "div", `heat${side ? " mod-side" : ""}`);
   let facts = factList(holder, cur.factItems);
   const tip = d => {
@@ -248,8 +249,8 @@ function heatmap(ctx) {
   ctx.onUpdate?.(next => {
     cur = heatSpec(next);
     if (cur.side !== side) return false;
-    const fk = `${next.stats}\0${next.scope || ""}\0${cur.metric}\0${language()}`;
-    if (fk !== prevKey) { prevKey = fk; const n = factList(holder, cur.factItems); facts.replaceWith(n); facts = n; }
+    const fk = factsKey(next);
+    if (next.stats !== prevStats || fk !== prevKey) { prevStats = next.stats; prevKey = fk; const n = factList(holder, cur.factItems); holder.replaceChild(n, facts); facts = n; }
     st = { ctx: next, ...cur };
     sync(next);
     return true;

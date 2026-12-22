@@ -481,6 +481,12 @@ export function createMockApp({
       },
       async read(file) { return store.get(typeof file === "string" ? file : file.path) ?? ""; },
       async cachedRead(file) { return store.get(typeof file === "string" ? file : file.path) ?? ""; },
+      async process(file, fn) {
+        const previous = await app.vault.read(file);
+        const next = fn(previous);
+        if (next !== previous) await app.vault.modify(file, next);
+        return next;
+      },
       async modify(file, content) {
         const p = typeof file === "string" ? file : file.path;
         store.set(p, content);

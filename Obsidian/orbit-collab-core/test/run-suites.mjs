@@ -13,6 +13,7 @@ export const LEAK_GUARD_PATH = path.join(testFolder, "helpers/leak-guard.mjs");
 export const TEST_TIMEOUT_MS = 60_000;
 export const TEST_FILE_PATTERN = /\.test\.[cm]?js$/;
 export const SUITE_FOLDERS = Object.freeze([
+  "orbit-testkit",
   "orbit-core",
   "orbit-collab-core",
   "orbit-identity",

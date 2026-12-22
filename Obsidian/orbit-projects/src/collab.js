@@ -68,7 +68,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   }
 
   function reviewRows() {
-    const inbox = !disposed && plugin.active && plugin.settings?.source ? plugin.data.inbox() : null;
+    const inbox = !disposed && plugin.active && plugin.settings?.source && plugin.connected() ? plugin.data.inbox() : null;
     if (!inbox) return [];
     const set = bound();
     return inbox.rows.filter(r => set.has(lower(r.repo))).map(r => ({
@@ -136,11 +136,12 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
       const repos = [...new Set(plugin.projects().map(p => p.repo))];
       if (!repos.length) return null;
-      polling = plugin.data.reviewRequests({ repos }, { background: !force })
-        .then(r => { if (r !== null) lastPollAt = now(); return r; })
+      const run = plugin.data.reviewRequests({ repos }, { background: !force })
+        .then(r => { if (run === polling && r !== null) lastPollAt = now(); return r; })
         .catch(e => { if (!QUIET_FAILURES.has(errCode(e))) plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; })
-        .finally(() => { polling = null; });
-      return polling;
+        .finally(() => { if (polling === run) polling = null; });
+      polling = run;
+      return run;
     },
     observe({ reason, keys = [] } = {}) {
       if (disposed) return;
@@ -207,6 +208,16 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
       newsSnap.write(news);
       if (added) tell(subs.news);
+    },
+    reset() {
+      polling = null;
+      lastPollAt = 0;
+      newsSnap?.dispose();
+      newsSnap = null;
+      newsAccount = null;
+      news = { seen: {}, rows: [] };
+      tell(subs.rev);
+      tell(subs.news);
     },
     refreshRows() { tell(subs.rev); tell(subs.news); },
     dispose() {

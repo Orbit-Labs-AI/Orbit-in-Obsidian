@@ -271,7 +271,7 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     const open = vault("Open In Obsidian");
     const fake = path.join(root, "bin", process.platform === "darwin" ? "Obsidian" : "obsidian");
     mkdirSync(path.dirname(fake), { recursive: true });
-    copyFileSync("/bin/sleep", fake);
+    symlinkSync("/bin/sleep", fake);
     const process_ = spawn(fake, ["30"], { stdio: "ignore" });
     try {
       await new Promise(resolve => setTimeout(resolve, 300));

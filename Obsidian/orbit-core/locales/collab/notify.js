@@ -289,6 +289,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "Enable Orbit Comments to reply.": "启用 Orbit Comments 后才能回复。",
   "This comment is no longer available.": "这条评论已不可用。",
   "The reply was not sent. {reason}": "回复没有发出。{reason}",
+  "It is not certain that the reply was sent. Look at the thread before you send it again.": "还不确定这条回复有没有发出去，请先看看讨论，再决定要不要重发。",
   "This task cannot be read on this device.": "此设备无法读取此任务。",
   "A newer Orbit build changed this task. Update Orbit to show it.": "更新版本的 Orbit 修改了此任务。请更新 Orbit 后查看。",
 });

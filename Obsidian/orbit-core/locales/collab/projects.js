@@ -1,6 +1,20 @@
 "use strict";
 
 module.exports = Object.assign({}, require("./common"), {
+  "The GitHub connection changed. Check the account and try again.": "GitHub 连接已变更，请核对账号后重试。",
+  "Some GitHub cache files could not be cleared. Try again.": "部分 GitHub 缓存文件未能清除，请重试。",
+  "The page, review or destination changed. Open Publish again.": "页面、审阅状态或发布目标有变，请重新打开发布窗口。",
+  "Wait for Orbit Identity to verify the page review before publishing.": "请等待 Orbit 身份核实页面审阅状态后再发布。",
+  "Save the latest page text before publishing.": "请先保存页面的最新内容，再发布。",
+  "Check branch {branch} on GitHub before retrying. No branch was deleted.": "请先在 GitHub 核对分支 {branch}，再重试。未删除任何分支。",
+  "The publication receipt could not be saved on this device.": "无法在此设备保存发布进度。",
+  "The page has unsupported YAML. Check its properties before publishing.": "页面的 YAML 格式不受支持，请检查属性后再发布。",
+  "Replace {path} on {branch}?": "要替换 {branch} 上的 {path} 吗？",
+  "The file on GitHub differs from this page. Check it before replacing it.": "GitHub 上的文件与此页面不同，请核对后再替换。",
+  "Replace file": "替换文件",
+  "The project bindings changed. Reopen the binding and try again.": "项目绑定已变更，请重新打开绑定窗口再试。",
+  "The project bindings could not be read. Check the file and try again.": "无法读取项目绑定，请检查文件后重试。",
+  "Orbit Projects cannot verify whether this is a team vault. Check the vault and try again.": "无法确认此库是否为团队库，请检查后重试。",
   "Projects": "项目",
   "Open projects": "打开项目",
   "Pull requests": "拉取请求",
