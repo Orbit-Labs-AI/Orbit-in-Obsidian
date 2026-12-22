@@ -54,7 +54,7 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
-- **A damaged rules file opens nothing**: When `access.json` or `protection.json` cannot be read, for example after a slip in a hand edit, every device keeps the rules it knew and its status names the file. Nobody loses work meanwhile. Once a maintainer has repaired the file, the new rules count from the next sync on; until then **Owners and permissions** changes no rule, so that none gets lost.
+- A damaged rules file opens nothing: When `access.json` or `protection.json` cannot be read, for example after a slip in a hand edit, every device keeps the rules it knew and its status names the file. Nobody loses work meanwhile. Once a maintainer has repaired the file, the new rules count from the next sync on; until then **Owners and permissions** changes no rule, so that none gets lost.
 
 Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If the settings file cannot be read, Identity keeps the last known list and tries again.
 
@@ -163,7 +163,7 @@ Most days you never need to touch **Orbit Sync**. The status bar item shows the 
 
 - **Sync Now**: Click the status bar item and choose **Sync now**, or run **Orbit Sync: Sync now** from the command palette, to commit, pull and push immediately.
 - **Pause Before Manual Git Work**: Whenever you or a local coding agent plan to run manual `git commit`, `git merge`, or branch operations in a terminal, pause automatic background sync first (via the status bar menu or `sync.pause` on the CLI bridge, defaulting to 60 minutes, up to 7 days) and resume (`sync.resume`) once your terminal work finishes.
-- **Switching Sync Off**: When you switch **Orbit Sync** off on a device, or let Obsidian Git sync it, nothing you type afterwards is sent by **Orbit Sync**, also when a sync was still running. Your text stays in your notes and syncs once you switch it on again.
+- Switching sync off: When you switch **Orbit Sync** off on a device, or let Obsidian Git sync it, nothing you type afterwards is sent by **Orbit Sync**, also when a sync was still running. Your text stays in your notes and syncs once you switch it on again.
 
 ### How Quickly Changes Reach Teammates
 

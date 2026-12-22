@@ -376,7 +376,7 @@ describe("A rules file that cannot be used is not an empty file", () => {
       assert.match(bob.problem("maintainer-history"), /first maintainer list|首份维护者名单/, when);
       assert.match(bob.problem("sync"), /shallow/.test(what) ? /fetch --unshallow/ : /cannot confirm yet who wrote it|暂时无法确认它由谁写入/, when);
       assert.deepEqual([...bob.config.problems.keys()].filter(key => key.startsWith("untrusted-")), [], "nobody is blamed");
-      assert.deepEqual(["protection", "access"].map(name => typeof JSON.parse(fs.readFileSync(path.join(s.bob, `.git/orbit-sync/${name}-last.json`), "utf8")).text), ["string", "string"], "the copies of the rules stay");
+      assert.deepEqual(["protection-last.json", "access-last.json"].map(file => typeof JSON.parse(fs.readFileSync(path.join(s.bob, ".git", "orbit-sync", file), "utf8")).text), ["string", "string"], "the copies of the rules stay");
     }
   });
 
