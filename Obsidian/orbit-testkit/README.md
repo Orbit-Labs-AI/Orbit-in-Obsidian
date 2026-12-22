@@ -239,6 +239,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
 
+## Keys and scopes
+
+`app.keymap` follows Obsidian 1.15.1. Each window has its own stack of scopes, and the top one sees a key before the field that has the focus. Its first match decides, and only the answer `false` keeps the key from the field. A key the scope does not know goes to its parent, never to the scope below it. A modal opens with a scope of its own and moves the focus to its first control. When it closes, it gives both back. In a test, press keys with `host.dom.press("Enter", { mod: true })` and do not call a handler. `host.openScopes()` lists the scopes that are open, and the teardown of `compose()` names those a test left behind.
+
 ## Offline HTTP
 
 `createNetwork({ clock, latency, addresses })` from `network.mjs` serves `fetch`, Obsidian’s `requestUrl` and Node’s `http` and `https` (`network.builtins`). Use `network.route("GET", url, { json: { ok: true } })`, a function of the request, or `failNext`, `redirect` and `limit(method, url, ms)`. The newest matching route wins. No unmatched URL or name lookup reaches the network. Only the test clock advances latency and deadlines.
