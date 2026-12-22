@@ -11,7 +11,6 @@ Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive
 - **Conflict cards & undo-safe live patching**: Surfaces true text and binary conflicts as interactive resolution cards (Keep mine / Take theirs / Keep both) and applies incoming remote updates to open editors via non-history CodeMirror 6 transactions so `Cmd/Ctrl+Z` undo history stays intact. You can settle neighbouring passages in either order.
 - **Shared records**: Sync holds suspicious deletions even if someone dragged the store to another folder. Restoring a page brings its discussions and votes back for the team without a deletion prompt.
 - **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
-- **Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 - **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work.
 
 ## Build and install
@@ -20,5 +19,7 @@ Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive
 node Obsidian/orbit-collab-core/build.mjs
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
+
+**Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 
 Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
