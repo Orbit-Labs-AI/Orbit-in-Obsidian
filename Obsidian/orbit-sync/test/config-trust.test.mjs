@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, syncFile, sha256 } from "./config-fixtures.mjs";
+import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, deviceEngine, syncFile, sha256 } from "./config-fixtures.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
 const FORGED_AUTHOR = "maint <maint@users.noreply.github.com>";
@@ -326,6 +326,39 @@ function signingScratch() {
     s.git(s.maint, "merge", "-q", "--ff-only", branch);
   };
   return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
+}
+
+for (const target of ["edit rules", "signer rotation"]) {
+  test(`a temporary signature check failure for the ${target} is not a refusal, even after saving the trust cache`, async t => {
+    const { s, keyOf, line, commitAs } = signingScratch(), restore = installWindow();
+    const signers = "Tools/obsidian/allowed_signers", access = "Tools/obsidian/access.json";
+    const { git } = countingGit(s.maint, s.env);
+    const engine = deviceEngine(s.maint, git), { config } = configSyncFor(s.maint, { engine, login: "bob" });
+    t.after(() => { config.stop(); restore(); s.cleanup(); });
+    const key = await keyOf("maint"), listed = await line("maint@users.noreply.github.com", key);
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [access]: JSON.stringify({ schema: 1, enforce: false, rules: {} }) });
+    await commitAs({ [signers]: listed }, { key });
+    const next = target === "signer rotation" ? await keyOf("next") : key;
+    const rotation = next !== key && await commitAs({ [signers]: await line("maint@users.noreply.github.com", next) }, { key });
+    const rule = await commitAs({ [access]: JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": { owners: ["maint"] } } }) }, { key: next });
+    const run = git.run;
+    git.run = async (args, opts) => {
+      if (args.includes("verify-commit") && args.includes(rotation || rule)) throw Object.assign(new Error("Git timed out"), { code: "TIMEOUT" });
+      return run(args, opts);
+    };
+    await config.readSync();
+    const during = await config.access();
+    await config.saveTrustMemo();
+    const saved = (await engine.readJson(trust.TRUST_MEMO_FILE)).value;
+    git.run = run;
+    assert.ok(during?.readError, "the device reports that it could not read the edit rules");
+    assert.ok(!saved.who.some(([path]) => path === access));
+    assert.ok((await config.access())?.rules, "the same commit is retried");
+    trust.clearTrustCaches();
+    const restart = configSyncFor(s.maint, { engine, login: "bob" }).config;
+    try { assert.ok((await restart.access())?.rules, "a restart uses the signed rules too"); }
+    finally { restart.stop(); }
+  });
 }
 
 test("once signing is active, a forged unsigned commit that deletes, empties, replaces or extends allowed_signers changes nothing", async () => {

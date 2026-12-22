@@ -478,10 +478,8 @@ async function principalsBatch(git, shas, signers, ctx = null, file = null) {
   }
   if (!todo.length) return out;
   const verify = async (f, list) => {
-    try {
-      const r = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${f}`, "verify-commit", ...list], { ok: [0, 1] });
-      return r.code === 0 ? signaturePrincipals(`${r.stderr || ""}\n${r.stdout || ""}`) : [];
-    } catch { return []; }
+    const r = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${f}`, "verify-commit", ...list], { ok: [0, 1] });
+    return r.code === 0 ? signaturePrincipals(`${r.stderr || ""}\n${r.stdout || ""}`) : [];
   };
   const run = async f => {
     if (todo.length > 1) { const found = await verify(f, todo); if (found.length === todo.length) { todo.forEach((s, i) => remember(s, found[i])); return; } }
@@ -616,18 +614,14 @@ async function loadSigners(git, maintainers, members = [], opts = {}) {
   const ck = `${authKey(authority, members)}\0${undecided ? 1 : 0}\0${pinKeyOf(pin)}\0${candidates.join("\0")}`;
   if (hs?.signersCache.has(ck)) { const c = hs.signersCache.get(ck); if (ctx) ctx.signers = c; return c; }
   const headTree = hs ? await loadHeadTree(git, hs) : null;
-  let graph = null;
-  try { graph = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null; } catch {}
+  const graph = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
   const basis = pinKeyOf(pin);
   let res = signersResult({ basis, pin: pin && !pin.unreadable && !pin.commit ? { root: "", commit: "", fingerprints: [...pin.fingerprints] } : null });
   for (const p of candidates) {
-    let commits;
-    try { commits = await historyForPath(git, p, members, hs, opts); } catch { commits = []; }
+    const commits = await historyForPath(git, p, members, hs, opts);
     if (!commits.length) continue;
-    if (!graph) { res = signersResult({ basis, active: true, compromised: true, state: "unreadable", path: p }); break; }
-    let j;
-    try { j = await judgeSigners(git, graph, p, commits, headTree?.get(p), { authority, pin, undecided }); }
-    catch { res = signersResult({ basis, active: true, compromised: true, state: "unreadable", path: p }); break; }
+    if (!graph) throw new Error("Git could not read the signers history");
+    const j = await judgeSigners(git, graph, p, commits, headTree?.get(p), { authority, pin, undecided });
     if (j.state === "pinned") {
       const text = j.textOf(j.tip) || "", fps = signerFingerprints(text);
       res = signersResult({
@@ -695,10 +689,8 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
 
 async function signedSinceExempt(git, signers, ctx, opts = {}) {
   if (!signers?.active || signers.compromised || !signers.roots?.length) return null;
-  try {
-    const hs = await resolveHeadState(git, ctx), g = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
-    return g ? exemptOf(g, signers.roots) : null;
-  } catch { return null; }
+  const hs = await resolveHeadState(git, ctx), g = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
+  return g ? exemptOf(g, signers.roots) : null;
 }
 
 async function authorship(git, p, maintainers, members = [], list = null, opts = {}) {
