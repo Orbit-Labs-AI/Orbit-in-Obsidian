@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { seededRepos, engineFor } = require("./engine-helpers.cjs");
+const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
+const { createOperation, operationText, withState } = createSandbox().source("orbit-collab-core/lifecycle-records.js");
 const layout = require("../../orbit-collab-core/store-layout");
 const { Journal } = require("../../orbit-core/collab/journal");
 const { HistoryStore } = require("../../orbit-collab-core/history-store");
@@ -146,6 +148,57 @@ test("a store that moves to another folder is no loss, whether its files move in
   store.remove(legacy);
   assert.equal(await store.sync(), null);
   assert.deepEqual([store.left(legacy), store.left(EVENTS)], [0, 40]);
+});
+
+function restored(step) {
+  const flag = step === "flag", kind = flag ? "decision" : "comment";
+  const items = Array.from({ length: 25 }, (_, n) => ({ kind, id: uuid("a", n), step, choice: "restore", done: true, ref: uuid("b", n) }));
+  const records = files(items.length, flag ? "log/flags" : "log/purged", n => ({
+    schema: 1, id: items[n].ref, actor: "bob", at: at(n), entities: [[kind, items[n].id]], ...(flag ? { flag: "archived" } : {}),
+  }));
+  const op = createOperation({
+    id: uuid("c", 1), actor: "bob", device: "bob-pc", at: at(30), action: "restore", restores: [uuid("c", 0)],
+    documents: [{ path: "notes/a.md" }], items,
+  });
+  return { records, op, file: layout.recordAt("lifecycle", op.id, op.at) };
+}
+
+for (const [step, name] of [["purge", "deletion receipts"], ["flag", "archive flags"]]) {
+  test(`restoring a page removes all its ${name} for everyone, even when the restore reached the team first`, async t => {
+    const store = await openStore(t), { s } = store, { records, file, op } = restored(step);
+    s.commitAs(s.maint, "the page is gone", records);
+    await store.sync();
+    s.write(s.bob, file, operationText(withState(op, "applied")));
+    store.remove(records);
+    assert.equal((await store.sync())?.count ?? 0, 0);
+    assert.equal(store.left(records), 0);
+    s.commitAs(s.maint, "an older device brought them back", records);
+    await store.sync();
+    store.remove(records);
+    assert.equal((await store.sync())?.count ?? 0, 0);
+    assert.equal(store.left(records), 0);
+    assert.deepEqual(store.notices, []);
+  });
+}
+
+test("a partial restore explains only completed steps of the right kind; every other missing receipt stays for the team", async t => {
+  const store = await openStore(t), { s } = store, { records, file, op } = restored("purge");
+  s.commitAs(s.maint, "the page is gone", records);
+  await store.sync();
+  const one = Object.keys(records)[0], full = withState(op, "applied");
+  const items = op.items.map(item => ({ ...item, done: false }));
+  items[0] = op.items[0];
+  items[1] = { ...op.items[1], choice: "left" };
+  items[2] = { ...op.items[2], step: "flag", kind: "decision" };
+  s.write(s.bob, file, operationText(withState({ ...op, items }, "partial")));
+  for (const [n, extra] of [{ state: "planned" }, { state: "rolled-back" }, { action: "delete", restores: [] }, { schema: 2 }].entries()) {
+    const id = uuid("f", n);
+    s.write(s.bob, layout.recordAt("lifecycle", id, op.at), text({ ...full, id, ...extra }));
+  }
+  s.write(s.bob, layout.recordAt("lifecycle", full.id, at(60 * 24 * 31)), operationText(full));
+  store.remove(records);
+  assert.equal((await store.sync())?.records, 24);
+  assert.deepEqual([store.left([one]), store.left(records)], [0, 24]);
 });
 
 test("what Orbit itself takes out of the store goes out as before", async t => {

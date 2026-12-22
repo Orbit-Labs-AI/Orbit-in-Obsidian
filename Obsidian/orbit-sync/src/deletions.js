@@ -1,9 +1,9 @@
 "use strict";
 
-const { placeOf, inStore } = require("../../orbit-collab-core/store-layout");
+const { placeOf, inStore, canonicalPath } = require("../../orbit-collab-core/store-layout");
 const { packedIds } = require("../../orbit-core/collab/packed-ids");
 
-const MASS_DELETE = 100, STORE_DELETE = 20, PACK_BYTES = 16 * 1048576;
+const MASS_DELETE = 100, STORE_DELETE = 20, STORE_BLOB_BYTES = 16 * 1048576;
 const NEVER_LOOSE = new Set(["events", "packs", "historyPacks"]);
 const EXPIRING = new Set(["anchors", "index", "diagnostics", "explorer", "staging", "notices", "noticeAddresses"]);
 const PACKED_IN = new Map([["events", "packs"], ["history", "historyPacks"]]), PACKS = new Set(PACKED_IN.values());
@@ -26,7 +26,7 @@ function packBodies(paths) {
 async function recordsIn(engine, bodies, written) {
   const pairs = bodies.flatMap(p => [p, indexOf(p)]), shas = await engine.headBlobs(pairs.filter(p => !written.has(p)));
   const known = (engine.packedCache ||= new Map()), keyOf = p => [p, indexOf(p)].map(file => shas.get(file) || "").join(" ");
-  const blobs = await engine.catBlobs(bodies.filter(p => !known.has(keyOf(p))).flatMap(p => keyOf(p).split(" ")).filter(Boolean), { maxBytes: PACK_BYTES });
+  const blobs = await engine.catBlobs(bodies.filter(p => !known.has(keyOf(p))).flatMap(p => keyOf(p).split(" ")).filter(Boolean), { maxBytes: STORE_BLOB_BYTES });
   const read = p => (written.has(p) ? engine.fs.readFile(engine.workFile(p), "utf8").catch(() => "") : blobs.get(shas.get(p))?.toString("utf8") ?? "");
   const found = await Promise.all(bodies.map(async file => {
     const key = keyOf(file), ids = known.get(key) || packedIds({ file, index: await read(indexOf(file)), body: await read(file) });
@@ -34,6 +34,32 @@ async function recordsIn(engine, bodies, written) {
     return ids;
   }));
   return new Set(found.flat());
+}
+
+async function afterRestores(engine, lost, staying, fresh) {
+  const missing = new Set();
+  for (const p of lost) {
+    const key = place(p);
+    if (key === "purged" || key === "flags") missing.add(canonicalPath(p));
+  }
+  if (!missing.size) return lost;
+  const { restoredRecords } = require("../../orbit-collab-core/lifecycle-records");
+  const operation = p => p.endsWith(".json") && p.includes("/lifecycle/") && place(p) === "lifecycle";
+  const explained = new Set();
+  const check = (p, source) => {
+    let paths;
+    try { paths = restoredRecords(p, source); } catch { return; }
+    for (const key of paths.map(canonicalPath)) if (missing.has(key)) explained.add(key);
+  };
+  for (const p of fresh) if (operation(p)) check(p, await engine.fs.readFile(engine.workFile(p), "utf8").catch(() => ""));
+  if (explained.size < missing.size) {
+    const kept = staying.filter(p => !fresh.has(p) && operation(p));
+    for (let i = 0; i < kept.length && explained.size < missing.size; i += 32) {
+      const batch = kept.slice(i, i + 32), blobs = await engine.catBlobs(batch.map(p => `HEAD:${p}`), { maxBytes: STORE_BLOB_BYTES });
+      for (const p of batch) check(p, blobs.get(`HEAD:${p}`)?.toString("utf8"));
+    }
+  }
+  return lost.filter(p => !explained.has(canonicalPath(p)));
 }
 
 async function lostFiles(engine, { deleted, written, tracked }) {
@@ -45,6 +71,7 @@ async function lostFiles(engine, { deleted, written, tracked }) {
   const names = new Set(lost.filter(inStore).map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
   const twins = staying.filter(p => names.has(nameOf(p)) && inStore(p) && !fresh.has(p));
   lost = lost.filter(without((await engine.headBlobs(twins)).values()));
+  lost = await afterRestores(engine, lost, staying, fresh);
   const packs = packBodies([...staying, ...written]), isFresh = p => fresh.has(p) || fresh.has(indexOf(p));
   const compacting = new Set(packs.filter(p => fresh.has(p) && !tracked.has(p)).map(place));
   for (const bodies of [packs.filter(isFresh), packs.filter(p => !isFresh(p))]) {
