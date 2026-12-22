@@ -210,6 +210,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。
 
+## 编辑器
+
+`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。这里模拟文本和选区，不运行 CodeMirror 扩展，也不保留撤销历史。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。

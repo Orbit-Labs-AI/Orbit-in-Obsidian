@@ -210,6 +210,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it.
 
+## Editor
+
+`createEditor({ text, livePreview: true, onChange })` from `obsidian/editor.mjs` exposes the editor and `editor.cm.dispatch(spec)`. Positions count UTF-16 units after line endings become LF. A Live Preview transaction that edits inside the hidden properties can disappear in full: check `editor.getValue()` afterwards. Use `filter: false` to bypass the filter. The kit models text and selection, not CodeMirror extensions or undo history.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.
