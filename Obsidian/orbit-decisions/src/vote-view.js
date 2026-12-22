@@ -19,8 +19,7 @@ const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 const PERMISSION_LABELS = { team: "Team", participants: "Participants and editors", owner: "Owner only" };
-const REPAIR_LABELS = { status: "Status", outcome: "Outcome", closesAt: "Deadline" };
-const REPAIRABLE = Object.keys(REPAIR_LABELS);
+const FROM_VOTES = ["status", "outcome", "closesAt"];
 const MAX_TIMER_MS = 2147483647;
 const linksCache = new WeakMap();
 
@@ -29,7 +28,7 @@ const VOID_REASONS = {
   "other-disabled": "Other is no longer allowed",
   mode: "the vote is now single choice",
   eligibility: "not an eligible voter anymore",
-  deadline: "cast after the deadline",
+  deadline: "cast after voting ended",
 };
 
 const VOID_EFFECTS = {
@@ -51,9 +50,9 @@ const LINK_META = {
 const CONFLICT_LABELS = {
   title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other",
   eligible: "Eligible voters", quorum: "Quorum", closesAt: "Deadline", status: "Status",
-  outcome: "Outcome", rationale: "Outcome rationale", owner: "Owner", decisionId: "Decision reference",
-  taskId: "Task reference", choices: "Choices", otherText: "Other response", withdrawn: "Withdrawn",
-  priority: "Priority", permission: "Permission", editors: "Editors",
+  outcome: "Outcome", rationale: "Context", owner: "Owner", decisionId: "Decision reference",
+  taskId: "Linked task", choices: "Choices", otherText: "Other response", withdrawn: "Withdrawn",
+  priority: "Priority", permission: "Permission", editors: "Editors", links: "Links",
 };
 
 const safely = (fn, fb) => { try { return fn(); } catch { return fb; } };
@@ -120,6 +119,8 @@ function dateLabel(value, withTime = true) {
 
 const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
 const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
+
+const newestBallot = s => (s?.tally?.ballots || []).reduce((m, b) => (b.at > m ? b.at : m), "") || undefined;
 
 function stateLabel(s, { stale = false } = {}) {
   if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -222,7 +223,7 @@ function showConflicts(box, r, api = null) {
     el(det, "h5", "", t(CONFLICT_LABELS[k] || k));
     for (const v of list) {
       const row = el(det, "div");
-      el(row, "span", "orbit-ui-field-help", `@${personName(api, v.actor)} · ${v.at}`);
+      el(row, "span", "orbit-ui-field-help", `@${personName(api, v.by || v.actor)} · ${v.at}`);
       el(row, "pre", "", k === "decisionId" || k === "taskId" ? t("Reference differs; review the original record.") : typeof v.value === "string" ? v.value : JSON.stringify(v.value));
     }
   }
@@ -283,20 +284,27 @@ function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = 
   return pick(tied, tieExtra);
 }
 
-const repairable = d => { const f = Object.keys(d?.conflicts || {}); return f.length > 0 && f.every(k => REPAIRABLE.includes(k)) && !d.archived && !reviewShape(d.values); };
+const repairable = d => hasConflicts(d) && !d.archived && !(reviewShape(d.values) && (has(d.conflicts, "status") || has(d.conflicts, "outcome")));
+const savedVersions = (d, f) => {
+  const seen = new Map();
+  for (const e of [...(d.conflicts[f] || [])].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.event < b.event ? -1 : 1))) { const k = stable(e.value); seen.delete(k); seen.set(k, e); }
+  return [...seen.values()];
+};
+const newestVersions = d => Object.fromEntries(Object.keys(d?.conflicts || {}).filter(f => !FROM_VOTES.includes(f)).map(f => [f, savedVersions(d, f).at(-1).value]));
 
 function repairDeadline(d) {
   const list = d?.conflicts?.closesAt ? d.conflicts.closesAt.map(e => e.value) : [d?.values?.closesAt || ""];
   return list.some(v => typeof v !== "string" || !v) ? "" : list.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
 }
 
-const repairView = d => ({ ...d, conflicts: {}, values: { ...d.values, status: "open", outcome: "", closesAt: repairDeadline(d) } });
+const repairView = (d, picks = newestVersions(d)) => ({ ...d, conflicts: {}, values: { ...d.values, ...picks, status: "open", outcome: "", closesAt: repairDeadline(d) } });
 
-function repairPlan(d, state) {
+function repairPlan(d, state, picks = newestVersions(d)) {
   if (!repairable(d)) return null;
-  const v = d.values, conflicts = d.conflicts, target = { status: v.status, outcome: v.outcome, closesAt: repairDeadline(d) };
+  const v = { ...d.values, ...picks }, conflicts = d.conflicts, target = { status: v.status, outcome: v.outcome, closesAt: repairDeadline(d) };
+  const lost = v.status === "closed" && v.mode !== "multiple" && !!v.outcome && !optionIds(v).includes(v.outcome);
   let code = "deadline";
-  if (has(conflicts, "status") || has(conflicts, "outcome")) {
+  if (has(conflicts, "status") || has(conflicts, "outcome") || lost) {
     const latest = latestWith(d.history, "status");
     Object.assign(target, { status: "open", outcome: "" });
     code = latest?.parents?.length && latest.patch.status === "open" ? "reopened" : "open";
@@ -311,9 +319,13 @@ function repairPlan(d, state) {
       }
     }
   }
-  const patch = {};
-  for (const f of REPAIRABLE) if (has(conflicts, f) || (has(v, f) && v[f] !== target[f])) patch[f] = target[f];
-  return { target, patch, code };
+  return { target, patch: repairPatch(d, picks, target), code, fromVotes: lost || FROM_VOTES.some(f => has(conflicts, f)) };
+}
+
+function repairPatch(d, picks, kept) {
+  const patch = { ...picks };
+  for (const f of FROM_VOTES) if (has(d.conflicts, f) || (has(d.values, f) && d.values[f] !== kept[f])) patch[f] = kept[f];
+  return patch;
 }
 
 function outcomeRationale(d) {
@@ -474,14 +486,14 @@ function linksTo(decisions, id) {
 
 module.exports = {
   GRACE_MS, PRIORITIES, PRIORITY_ORDER, PRIORITY_RANK, PRIORITY_LABELS, PRIORITY_TONES,
-  PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, REPAIRABLE, REPAIR_LABELS,
+  PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, FROM_VOTES, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  checkTask, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, stateLabel,
+  checkTask, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, newestBallot, stateLabel,
   stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
-  tiebreakReady, nextDeadlineDelay, endPlan, repairable, repairView, repairPlan, outcomeRationale,
+  tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, newestVersions, repairView, repairPlan, repairPatch, outcomeRationale,
   assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

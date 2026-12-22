@@ -139,7 +139,7 @@ test("SLICE7-16: publishing a page that carries orbit_published removes that pro
   assert.notEqual(parsed.hash, publish.textHash(publish.prepare(initialNote).text));
 });
 
-test("SLICE7-17: orphan remote branch created during publish is deleted when putContent or createPull fails, preserved once PR exists", async () => {
+test("publication failure never deletes a remote ref by name, even after an ambiguous upload or PR response", async () => {
   const makeHarness = ({ failPut = false, failPull = false, failFrontmatter = false, failRecord = false, page = "Hello\n" } = {}) => {
     const deleted = [];
     const created = [];
@@ -175,12 +175,12 @@ test("SLICE7-17: orphan remote branch created during publish is deleted when put
   const h1 = makeHarness({ failPut: true });
   await assert.rejects(() => publish.publishPage(h1.plugin, h1.file, { target: "docs/note.md" }));
   assert.equal(h1.created.length, 1);
-  assert.deepEqual(h1.deleted, h1.created);
+  assert.deepEqual(h1.deleted, []);
 
   const h2 = makeHarness({ failPull: true });
   await assert.rejects(() => publish.publishPage(h2.plugin, h2.file, { target: "docs/note.md" }));
   assert.equal(h2.created.length, 1);
-  assert.deepEqual(h2.deleted, h2.created);
+  assert.deepEqual(h2.deleted, []);
 
   const h3 = makeHarness({ failRecord: true });
   await assert.rejects(() => publish.publishPage(h3.plugin, h3.file, { target: "docs/note.md" }));
@@ -250,7 +250,7 @@ test("B-projects-12: the publish dialog opens before GitHub answers, opens once 
   const select = modal.contentEl.querySelector('select[data-field="pull"]');
   assert.ok(select.children.some(option => option.value === "loading"));
   const again = await publish.openPublishDialog(harness.plugin, harness.file);
-  assert.equal(again, modal);
+  assert.ok(again === modal, "a second click returns the same open dialog");
   assert.equal(obsidianState.openModals.length, 1, "a second click does not open a second dialog");
   release(null);
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -267,7 +267,7 @@ test("B-projects-12: the publish dialog opens before GitHub answers, opens once 
 });
 
 test("republishing a page starts from its last publication: the same path and, while it is open, the same pull request", async () => {
-  const pull = { number: 7, title: "docs: note", head: { ref: "docs/note-20261101" }, user: { login: "alice" } };
+  const pull = { number: 7, title: "docs: note", head: { ref: "docs/note-20261101", repo: { full_name: "org/repo" } }, user: { login: "alice" } };
   const harness = dialogHarness({ pulls: [pull], frontmatter: { orbit_published: "org/repo:docs/kept/note.md@0123456789ab#7" } });
   const modal = await publish.openPublishDialog(harness.plugin, harness.file);
   await new Promise(resolve => setImmediate(resolve));
@@ -339,7 +339,7 @@ test("a refused page sends nothing to GitHub", async () => {
   const app = createMockApp({ files: { "Docs/r.md": "---\nstatus: review\n---\nHello\n" } });
   const file = app.vault.getAbstractFileByPath("Docs/r.md");
   let clients = 0;
-  const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), frontmatterOf: () => ({ status: "review" }), editRefusal: () => null, connected: () => true, client: async () => { clients++; return null; } };
+  const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), identity: () => ({ reviews: { check: async () => ({ state: "pending" }) } }), frontmatterOf: () => ({}), editRefusal: () => null, connected: () => true, client: async () => { clients++; return null; } };
   await assert.rejects(() => publish.publishPage(plugin, file, { target: "docs/r.md" }), /review/);
   assert.equal(clients, 0);
 });

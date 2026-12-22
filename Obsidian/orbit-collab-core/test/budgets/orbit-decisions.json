@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1350632,
+      "main": 1357950,
       "styles": 16097
     },
     "evaluation": {
-      "ratio": 1.6,
+      "ratio": 1.69,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -14,7 +14,7 @@
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
-      "synchronousFileCalls": 0,
+      "synchronousFileCalls": 1,
       "fileWrites": 0,
       "mermaidLoads": 0,
       "modulesEvaluated": 22

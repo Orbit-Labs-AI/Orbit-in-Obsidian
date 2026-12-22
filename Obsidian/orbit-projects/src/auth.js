@@ -120,6 +120,16 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   let activeSecretId = "";
   let failed = null;
   let generation = 0;
+  let attemptId = 0;
+  let pendingConnect = null;
+  let session = new AbortController();
+  const stale = () => coded(t("The GitHub connection changed. Check the account and try again."), "session-changed");
+  const scoped = (send, signal, valid) => async q => {
+    if (signal.aborted || !valid()) throw stale();
+    const result = await send({ ...q, signal: q.signal ? AbortSignal.any([q.signal, signal]) : signal });
+    if (signal.aborted || !valid()) throw stale();
+    return result;
+  };
   let inflight = new Map();
   const mem = new Map();
   const restoring = new Map();
@@ -128,16 +138,27 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   const getMem = a => mem.get(mk(a)) || (a ? mem.get("__default__") : null) || null;
   const setMem = (a, v) => (v ? mem.set(mk(a), v) : mem.delete(mk(a)));
   const reset = () => { token = null; login = base = source = resolvedSource = activeActor = activeSecretId = ""; inflight = new Map(); };
-  const clearAll = (dropProbes = true) => { generation++; restoring.clear(); if (dropProbes) probes.clear(); failed = null; reset(); };
+  const clearAll = (dropProbes = true) => {
+    generation++;
+    attemptId++;
+    pendingConnect?.abort();
+    pendingConnect = null;
+    session.abort();
+    session = new AbortController();
+    restoring.clear();
+    if (dropProbes) probes.clear();
+    failed = null;
+    reset();
+  };
   const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
-  const sameActor = a => !a || !activeActor || activeActor.toLowerCase() === String(a).toLowerCase();
+  const sameActor = a => activeActor.toLowerCase() === String(a || "").toLowerCase();
   const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
   const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at && now() < failed.until);
 
   function invalidate(msg = "", code = "auth") {
     if (!token && !source) return;
     const [ps, pb] = [source, base];
-    reset();
+    clearAll();
     failed = { source: ps, base: pb, at: now(), until: now() + RETRY_MS, transient: false, streak: 1, message: msg || t("GitHub rejected the token. Reconnect your account."), code };
     try { onInvalidate?.({ source: ps, base: pb, code, message: failed.message }); } catch {}
   }
@@ -208,6 +229,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   };
 
   return {
+    generation: () => generation,
     state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
     usable(w, apiBase, actor = "") {
       const at = norm(apiBase);
@@ -234,18 +256,24 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       probes.set(k, { at: now(), result });
       return result;
     },
-    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
+    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true, current = () => true }) {
       const at = norm(apiBase);
       if (!at) throw new Error(t("The GitHub API address is not valid."));
       const expected = allowAccountMismatch && LOGIN_RE.test(String(expectedActor || "").trim()) ? String(expectedActor).trim() : "";
-      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request, requireActor });
+      const id = ++attemptId;
+      pendingConnect?.abort();
+      pendingConnect = new AbortController();
+      const valid = () => id === attemptId && current();
+      const send = scoped(request || http, pendingConnect.signal, valid);
+      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request: send, requireActor });
+      if (!valid()) throw stale();
       let kept = true;
       let sid = out.secretId;
       if (w === "token") {
         kept = writeSecret(app, { base: at, token: out.value }, actor);
         setMem(actor, kept ? null : { base: at, token: out.value });
         sid = secretKeyFor(actor);
-      } else if (source === "token") {
+      } else if (source === "token" && out.resolved !== "token") {
         writeSecret(app, null, actor, activeSecretId === SECRET_ID);
         setMem(actor, null);
       }
@@ -259,13 +287,15 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (liveFor(w, at, actor, target, requireActor)) return Promise.resolve(login);
       const k = [w, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
       if (restoring.has(k)) return restoring.get(k);
+      if (token || restoring.size) clearAll(false);
       reset();
       if (!at || !w || (!force && lockedOut(w, at))) return Promise.resolve(null);
       const started = generation;
       const attempt = (async () => {
         try {
           if (requireActor && !actor) throw idReqErr();
-          const out = await authenticate(w, at, { actor, expected: expectedActor, request, requireActor });
+          const send = scoped(request || http, session.signal, () => started === generation);
+          const out = await authenticate(w, at, { actor, expected: expectedActor, request: send, requireActor });
           if (started !== generation) return liveFor(w, at, actor, target, requireActor) ? login : null;
           commit(out, w, at, actor, out.secretId);
           return login;
@@ -291,9 +321,11 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     resetSession() { clearAll(false); },
     client({ request, ...o } = {}) {
       if (!token) return null;
+      const started = generation;
+      const valid = () => generation === started;
       return createClient({
-        ...o, request: request || http, allowLoopbackHttp: allowLoopbackHttp(),
-        apiBase: base, token, inflight, onAuthError: e => invalidate(e?.message || "", "auth"),
+        ...o, request: scoped(request || http, session.signal, valid), allowLoopbackHttp: allowLoopbackHttp(),
+        apiBase: base, token, inflight, onAuthError: e => { if (valid()) invalidate(e?.message || "", "auth"); },
       });
     },
     disconnect(actor = "") {

@@ -5,6 +5,7 @@ const { sharedVault, device, disposeDevices, documentThread } = require("./comme
 const { registerHistorySource } = require("../../orbit-core/collab/history-source");
 const { createAnchorFollower, standsIn } = require("../../orbit-core/collab/anchor-follow");
 const { createGitHistorySource, parseFileLog } = require("../history-source-git");
+const { digest } = require("../markdown");
 
 afterEach(() => disposeDevices());
 
@@ -19,6 +20,9 @@ function listSource(base, later, calls = []) {
     return { base: { id: "c1", at: 1, ...(index === -1 ? { text: base } : {}) }, start: index === -1 ? null : { id: all[index].id, text: all[index].text }, versions: all.slice(from, from + limit), more: from + limit < all.length, total: all.length - 1 };
   } };
 }
+
+const spanOf = (text, needle, from = 0) => { const at = text.indexOf(needle, from); assert.ok(at >= 0, needle); return { from: at, to: at + needle.length }; };
+async function edited(node, vault, text) { vault.put("Notes/a.md", text); await node.workspace.scan(); await node.comments.refresh(); await settle(node); }
 
 async function settle(node) { await node.comments.follower?.idle(); await node.comments.refresh(); }
 
@@ -54,7 +58,7 @@ test("checkpoints stay on the device across a restart, and the walk continues fr
   assert.match(mark, /^c2:\d+$/);
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
-  assert.equal(stored.v, 1); assert.deepEqual(Object.keys(stored.items), [id]);
+  assert.equal(stored.v, 2); assert.deepEqual(Object.keys(stored.items), [id]);
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
   assert.equal(again.mark(id), "c2:0");
   calls.length = 0;
@@ -82,6 +86,70 @@ test("E4: a history that cannot be read leaves the matcher's answer and says tha
   const { node, id } = await rewritten(() => ({ versions: async () => null }));
   const location = node.comments.location(id);
   assert.equal(location.status, "detached"); assert.equal(location.follow.state, "not-followed"); assert.equal(location.follow.rule, "E4");
+});
+
+test("a formatter that strips whitespace at line ends leaves the comment on its passage, marks no change and shares no position", async () => {
+  const passage = "这一段是被评论的内容。", padded = `# 周会  \n\n第一点  \n第二点  \n\n${passage}\n\n结尾。\n`, stripped = padded.replace(/ +$/gm, "").replace("结尾。", "结尾，加了几个字。");
+  const vault = sharedVault({ "Notes/a.md": padded }), node = device(vault);
+  registerHistorySource(node.app, listSource(padded, [{ id: "c2", at: 2, text: stripped }]));
+  const from = padded.indexOf(passage), { id } = await documentThread(node, vault, { from, to: from + passage.length });
+  vault.put("Notes/a.md", stripped); await node.workspace.scan(); await node.comments.refresh(); await settle(node); await node.comments.refresh();
+  const location = node.comments.location(id);
+  assert.equal(location.quote, passage); assert.equal(location.follow.state, "unchanged"); assert.equal(location.follow.changed, false);
+  assert.equal(node.comments.hintQueue.size, 0);
+  assert.deepEqual([...vault.files.keys()].filter(file => file.includes("/anchors/")), []);
+});
+
+test("a range that another member chose is followed from the choice on: it stays through edits elsewhere and through a rewrite of the chosen passage", async () => {
+  const first = "First passage, the original selection.", second = "Second passage, the one Bob chooses.", rewritten = "Everything Bob had chosen is now said in other words.";
+  const v1 = `Intro line.\n\n${first}\n\n${second}\n\nOutro line.\n`, v2 = v1.replace("Intro line.", "Intro line, longer."), v3 = v2.replace(second, rewritten);
+  const members = [{ id: "alice" }, { id: "bob" }], vault = sharedVault({ "Notes/a.md": v1 }), alice = device(vault, { members }), bob = device(vault, { actor: "bob", members });
+  registerHistorySource(bob.app, listSource(v1, [{ id: "c2", at: 2, text: v2 }, { id: "c3", at: 3, text: v3 }]));
+  const { id } = await documentThread(alice, vault, spanOf(v1, first));
+  await bob.journal.load(); await bob.workspace.scan(); await bob.comments.refresh();
+  const anchor = await bob.comments.capture({ path: "Notes/a.md", expectedHash: digest(v1), ...spanOf(v1, second) });
+  assert.equal((await bob.comments.changeRange(id, anchor)).mode, "hint");
+  await edited(bob, vault, v2);
+  assert.equal(bob.comments.location(id).quote, second);
+  await edited(bob, vault, v3);
+  assert.equal(bob.comments.location(id).quote, rewritten);
+  assert.equal(bob.comments.location(id).follow.original, second);
+});
+
+test("after the owner moved a comment to another place with the same words, it is followed from there", async () => {
+  const v1 = "# 排期\n\n甲：待定\n\n乙：待定\n\n结尾。\n", v2 = v1.replace("结尾。", "结尾，加了一句。"), v3 = v2.replace("乙：待定", "乙：周五");
+  const vault = sharedVault({ "Notes/a.md": v1 }), node = device(vault);
+  registerHistorySource(node.app, listSource(v1, [{ id: "c2", at: 2, text: v2 }, { id: "c3", at: 3, text: v3 }]));
+  const { id } = await documentThread(node, vault, spanOf(v1, "待定"));
+  const second = spanOf(v1, "待定", v1.indexOf("乙"));
+  await node.comments.changeRange(id, await node.comments.capture({ path: "Notes/a.md", expectedHash: digest(v1), ...second }));
+  await edited(node, vault, v2);
+  assert.equal(node.comments.location(id).from, second.from);
+  await edited(node, vault, v3);
+  assert.equal(node.comments.location(id).quote, "周五");
+});
+
+test("a comment on a selection longer than its journal anchor keeps the whole selection after an edit elsewhere", async () => {
+  const long = Array.from({ length: 60 }, (_, index) => `第${index + 1}段：${"很长的选区内容，".repeat(12)}`).join("\n\n");
+  const v1 = `开头。\n\n${long}\n\n结尾。\n`, v2 = v1.replace("开头。", "开头，改过。");
+  assert.ok(long.length > 5000);
+  const vault = sharedVault({ "Notes/a.md": v1 }), node = device(vault);
+  registerHistorySource(node.app, listSource(v1, [{ id: "c2", at: 2, text: v2 }]));
+  const { id } = await documentThread(node, vault, spanOf(v1, long));
+  await edited(node, vault, v2);
+  const location = node.comments.location(id);
+  assert.equal(location.to - location.from, long.length);
+  assert.equal(location.follow.state, "unchanged");
+});
+
+test("checkpoints that an earlier build stored are not continued: every thread is walked again from its own version", async () => {
+  const { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }]));
+  node.comments.follower.dispose();
+  const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
+  node.app.saveLocalStorage("orbit-comments-anchor-follow", { ...stored, v: 1 });
+  const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
+  assert.equal((await again.follow(root, { path: "Notes/a.md", raw: AFTER, hash: "" })).state, "pending");
+  again.dispose();
 });
 
 test("the Git history source reads each commit's blob of the note from a raw log, oldest first, and marks a deletion", () => {

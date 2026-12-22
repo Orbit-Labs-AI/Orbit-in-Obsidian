@@ -18,7 +18,7 @@ export const SUITE_ROOTS = Object.freeze({
   collab: Object.freeze([
     "orbit-core", "orbit-collab-core", "orbit-identity", "orbit-board", "orbit-decisions",
     "orbit-comments", "orbit-notify", "orbit-sync", "orbit-projects", "tweet-card",
-    "split-explorer", "diagrams", "install.sh", "installer",
+    "split-explorer", "diagrams", "orbit-testkit", "install.sh", "installer",
   ]),
   personal: Object.freeze(["orbit-personal", "orbit-core"]),
 });

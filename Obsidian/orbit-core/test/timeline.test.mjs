@@ -583,6 +583,151 @@ describe("orbit-core ui/timeline: composer", () => {
     composer.dispose();
   });
 
+  const SLOW_MS = 15000;
+  const press = composer => composer.el.querySelector("button[data-action='comment']").click();
+  const statusOf = composer => composer.el.querySelector(".orbit-ui-status-line")?.textContent || "";
+  function replyBox(base, { app, draftKey, ...options }) {
+    return composerSetup({ timeline: false, pendingEntry: null, app, draftKey, ...options }, base);
+  }
+
+  it("a post is on the device as a draft before it leaves, and stays there until it is answered", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const { composer, writes } = replyBox(base, { app, draftKey: "item" });
+    typeInto(composer, "on its way", base.Event);
+    press(composer);
+    await base.clock.frame();
+    assert.equal(writes.length, 1);
+    assert.equal(draftOf("item"), "on its way");
+    await base.clock.advance(SLOW_MS * 4);
+    assert.equal(draftOf("item"), "on its way");
+    writes[0].resolve({ id: 1 });
+    await base.clock.drain();
+    assert.deepEqual([composer.value, draftOf("item"), statusOf(composer)], ["", null, ""]);
+    composer.dispose();
+  });
+
+  it("a post that takes long is still being sent, not failed: the composer says so, lets the member write on and refuses a second one", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const { composer, writes } = replyBox(base, { app, draftKey: "item" });
+    typeInto(composer, "slow network", base.Event);
+    press(composer);
+    await base.clock.advance(SLOW_MS - 1);
+    assert.equal(composer.editor.disabled, true);
+    await base.clock.advance(1);
+    assert.equal(composer.editor.disabled, false);
+    assert.equal(statusOf(composer), "仍在发送。收到结果之前，文字会留在这里。");
+    assert.equal(writes[0].signal.aborted, false);
+    assert.equal(await composer.submit(), false);
+    assert.equal(writes.length, 1);
+    typeInto(composer, "slow network, and one more thought", base.Event);
+    writes[0].resolve({ id: 1 });
+    await base.clock.advance(base.module.COMPOSER_DRAFT_SAVE_MS);
+    assert.equal(composer.value, "slow network, and one more thought", "text changed since is never erased");
+    assert.equal(statusOf(composer), "已发送。之后改动的内容留在这里。");
+    assert.equal(draftOf("item"), "slow network, and one more thought");
+    composer.dispose();
+  });
+
+  it("a panel that is rebuilt while its post is on the way knows about it, and a late success clears its editor and the saved draft", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const first = replyBox(base, { app, draftKey: "item" });
+    typeInto(first.composer, "sent before the panel was rebuilt", base.Event);
+    press(first.composer);
+    await base.clock.advance(2000);
+    first.composer.dispose();
+    const again = replyBox(base, { app, draftKey: "item" }), other = replyBox(base, { app, draftKey: "another item", value: "untouched" });
+    assert.equal(again.composer.value, "sent before the panel was rebuilt");
+    assert.equal(statusOf(again.composer), "仍在发送。收到结果之前，文字会留在这里。");
+    assert.equal(again.composer.editor.disabled, false);
+    assert.equal(await again.composer.submit(), false);
+    assert.equal(again.writes.length, 0, "the same text never leaves twice");
+    await base.clock.advance(SLOW_MS);
+    first.writes[0].resolve({ id: 1 });
+    await base.clock.drain();
+    assert.deepEqual([again.composer.value, again.composer.editor.disabled, draftOf("item"), statusOf(again.composer)], ["", false, null, ""]);
+    assert.deepEqual([other.composer.value, other.composer.editor.disabled], ["untouched", false]);
+    typeInto(again.composer, "the next one", base.Event);
+    press(again.composer);
+    await base.clock.frame();
+    assert.equal(again.writes.length, 1);
+    again.writes[0].resolve({ id: 2 });
+    await base.clock.drain();
+    again.composer.dispose();
+    other.composer.dispose();
+    assert.deepEqual(base.leftovers(), { documentListeners: 0, windowListeners: 0, observers: 0, frames: 0, timers: 0 });
+  });
+
+  it("a post that succeeds after the panel closed takes only the draft it sent, not a newer one", async () => {
+    for (const newer of [false, true]) {
+      const base = setup();
+      const { app, draftOf } = draftStorage(base);
+      const { composer, writes } = replyBox(base, { app, draftKey: "item" });
+      typeInto(composer, "closed too early", base.Event);
+      press(composer);
+      await base.clock.advance(SLOW_MS);
+      if (newer) typeInto(composer, "a newer text", base.Event);
+      composer.dispose();
+      writes[0].resolve({ id: 1 });
+      await base.clock.drain();
+      assert.equal(draftOf("item"), newer ? "a newer text" : null);
+    }
+  });
+
+  it("a post that is refused, or answered with false, keeps its text and its draft, also when the panel closed or was rebuilt meanwhile", async () => {
+    for (const rebuilt of [false, true]) for (const [settle, message] of [[write => write.reject(new Error("GitHub 拒绝了这条评论。")), "GitHub 拒绝了这条评论。"], [write => write.resolve(false), ""]]) {
+      const base = setup();
+      const { app, draftOf } = draftStorage(base);
+      const first = replyBox(base, { app, draftKey: "item" });
+      typeInto(first.composer, "please keep me", base.Event);
+      press(first.composer);
+      await base.clock.advance(SLOW_MS);
+      if (rebuilt) first.composer.dispose();
+      const shown = rebuilt ? replyBox(base, { app, draftKey: "item" }) : first;
+      settle(first.writes[0]);
+      await base.clock.drain();
+      assert.deepEqual([shown.composer.value, shown.composer.editor.disabled, draftOf("item"), statusOf(shown.composer)], ["please keep me", false, "please keep me", message]);
+      press(shown.composer);
+      await base.clock.frame();
+      assert.equal(first.writes.length + (rebuilt ? shown.writes.length : 0), 2, "it can be sent again");
+      shown.composer.dispose();
+    }
+  });
+
+  it("a post that fails with a system error says only that it was not sent, and diagnostics get the message", async () => {
+    const base = setup(), records = [];
+    base.win.app = { orbitDiagnostics: { push: record => records.push(record) } };
+    const { composer, writes } = composerSetup({ timeline: false, pendingEntry: null }, base);
+    typeInto(composer, "keep me", base.Event);
+    press(composer);
+    await base.clock.frame();
+    writes[0].reject(Object.assign(new Error("ECONNRESET: socket hang up"), { code: "ECONNRESET", errno: -54, syscall: "read" }));
+    await base.clock.drain();
+    assert.deepEqual([statusOf(composer), composer.value], ["发送失败。", "keep me"]);
+    assert.deepEqual(records.map(record => [record.event, record.data.error.message]), [["composer.send-failed", "ECONNRESET: socket hang up"]]);
+    composer.dispose();
+  });
+
+  it("text that arrives while the member confirms, such as the link of a picture still being saved, is neither sent nor erased", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base), answer = deferred();
+    const { composer, writes } = replyBox(base, { app, draftKey: "item", confirm: () => answer.promise });
+    typeInto(composer, "look at this", base.Event);
+    press(composer);
+    await base.clock.drain();
+    composer.editor.setValue("look at this\n![[Pasted image.png]]");
+    answer.resolve(true);
+    await base.clock.advance(base.module.COMPOSER_DRAFT_SAVE_MS);
+    assert.equal(writes.length, 0);
+    assert.equal(composer.value, "look at this\n![[Pasted image.png]]");
+    assert.equal(composer.editor.disabled, false);
+    assert.equal(statusOf(composer), "确认期间内容有变化，所以没有发送。请检查后重新发送。");
+    composer.dispose();
+    assert.equal(draftOf("item"), "look at this\n![[Pasted image.png]]");
+  });
+
   it("Cancel discards the draft and offers Undo in a toast, which brings the text back before whatever was typed since", async () => {
     const base = setup();
     const { app, draftOf } = draftStorage(base);

@@ -23,6 +23,7 @@ const hasAny = (n, list) => list.some(c => n?.classList?.contains(c));
 const isNode = v => Boolean(v && typeof v === "object" && v.nodeType);
 const primaryPress = e => e.pointerType !== "mouse" || e.button === 0;
 const msgOf = err => String(err?.message || (typeof err === "string" ? err : "") || "") || t("Something went wrong.");
+const DIALOG_FAILED_EVENT = "dialog.action-failed";
 const nextId = (doc, k) => { const r = doc[REG_KEY] || (doc[REG_KEY] = { serial: 0 }); return `orbit-ui-${k}-${++r.serial}`; };
 
 let stylesReady = false;
@@ -215,20 +216,34 @@ function dialog(host, { title = "", hero, size = "default", footer = true, statu
     },
     dispose,
   };
+  function failedText(err, spec) {
+    const text = require("../runtime/error-text").readableError(err);
+    if (text) return text;
+    require("../runtime/frame").reportUncaught(docOf(modal.contentEl)?.defaultView, err, DIALOG_FAILED_EVENT, { action: spec.action || "primary" });
+    return typeof err?.code === "string" && err.code
+      ? t("This did not work ({code}). Orbit's diagnostics hold the details.", { code: err.code })
+      : t("This did not work. Orbit's diagnostics hold the details.");
+  }
   async function runPrimary(btn, spec) {
     if (pressing) return;
     pressing = true;
-    const gen = openGen;
+    const gen = openGen, open = () => gen === openGen;
+    let working = "";
     handle.status?.clear?.();
+    const onSlow = () => { if (open()) handle.status?.set?.((working = t("Still working. This window closes when it is done."))); };
     let res;
     try {
-      const limits = Number(spec.deadlineMs) > 0 ? { deadlineMs: Number(spec.deadlineMs) } : undefined;
+      const limits = { ...(Number(spec.deadlineMs) > 0 ? { deadlineMs: Number(spec.deadlineMs) } : {}), onSlow };
       res = await require("./loading").runBusy(btn, ({ signal } = {}) => spec.run?.(handle, { signal }), limits);
     } catch (err) {
-      if (gen === openGen) handle.status?.set?.(msgOf(err), { tone: "error" });
+      const text = failedText(err, spec);
+      if (open() && handle.status) handle.status.set(text, { tone: "error" });
+      else if (typeof obsidian.Notice === "function") new obsidian.Notice(text);
       return;
     } finally { pressing = false; }
-    if (res !== false && gen === openGen) modal.close();
+    if (!open()) return;
+    if (res !== false) modal.close();
+    else if (working && handle.status?.el?.textContent === working) handle.status.clear();
   }
   function build() {
     if (built) return;
