@@ -36,6 +36,7 @@ async function scene({ row, records = {}, api = {}, archived = false, board = { 
   const button = action => card().querySelector('[data-action="' + action + '"]');
   const choose = action => view.menus.get(row.id).find(item => item.action === action).run();
   const line = () => card().querySelector(".orbit-notify-row-error");
+  const banner = () => view.contentEl.querySelector('[data-banner="view-error"]')?.textContent || "";
   const typeDate = value => {
     choose("due");
     const input = env.host.document.querySelector(".orbit-ui-date-picker-input");
@@ -47,7 +48,7 @@ async function scene({ row, records = {}, api = {}, archived = false, board = { 
     await view.onOpen();
     await env.advance(1000);
     assert.ok(card(), "the to-do is on screen");
-    await run({ plugin, view, people, plugins, signIn, card, marks, button, choose, line, typeDate }, env);
+    await run({ plugin, view, people, plugins, signIn, card, marks, button, choose, line, banner, typeDate }, env);
     await view.onClose();
   } finally { env.done(); }
 }
@@ -82,13 +83,14 @@ for (const [name, { start, ...shown }] of Object.entries(delayed)) {
 for (const [name, archived, press] of [
   ["Mark as read", false, s => s.choose("read")],
   ["Restore", true, s => s.button("restore").click()],
-]) test(name + " on a card that still shows the former member's to-do is refused and says why", () => scene({ row: voteRow, records: { decision: [VOTE] }, archived }, async (s, env) => {
+]) test(name + " on a card that still shows the former member's to-do is refused, and the reason stays when that list goes", () => scene({ row: voteRow, records: { decision: [VOTE] }, archived }, async (s, env) => {
   s.signIn("carol");
   const before = [s.marks("bob"), s.marks("carol")];
   press(s);
-  await env.drain();
+  await env.advance(1000);
   assert.deepEqual([s.marks("bob"), s.marks("carol")], before);
-  assert.match(s.line().textContent, /身份已改变/);
+  assert.equal(s.card(), null);
+  assert.match(s.banner(), /身份已改变/);
 }));
 
 test("marks that another plugin or an agent asks for are refused when the account changes before they are written", () => scene({ row: voteRow, records: { decision: [VOTE] } }, async s => {
@@ -172,9 +174,9 @@ test("a change that waits for the store is refused when the account or the shown
       await env.drain();
       meanwhile(s);
       gate.resolve();
-      await env.drain();
+      await env.advance(1000);
       assert.deepEqual(s.writes, []);
-      assert.match(s.line().textContent, reason);
+      assert.match(s.banner() || s.line().textContent, reason);
     });
   }
 });

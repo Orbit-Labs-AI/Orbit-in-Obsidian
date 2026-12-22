@@ -1018,23 +1018,27 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     s.openTabById?.(this.manifest.id);
   }
   failures(actor) { const b = this.delivery?.state.actors[actor]; return b ? Object.values(b.receipts).filter(e => e.status === "failed").length : 0; }
-  needSnapshot() {
+  async snapshotOf(member) {
+    const snap = await this.snapshot();
+    if (snap.actor !== member) throw refuse(ERR.changed, "CONFLICT");
+    return snap;
+  }
+  async needSnapshot(member = this.actorNow()) {
     if (!this.delivery) throw new Error(ERR.receipts);
-    return this.snapshot();
+    return this.snapshotOf(member);
   }
   async retry() {
     const { actor, api, rows } = await this.needSnapshot();
     await this.delivery.retry(actor, this.reminderRows(rows), api);
     await this.refresh();
   }
-  async markAllRead() {
-    const { actor, api, rows } = await this.needSnapshot();
+  async markAllRead(member) {
+    const { actor, api, rows } = await this.needSnapshot(member);
     const unread = this.activityEntries(actor, api, rows).flatMap(activityRows).filter(r => !r.read);
     if (unread.length) this.markActivity(unread, true, actor);
   }
-  async snooze(id, ms, member = this.actorNow()) {
-    const { actor, api, rows } = await this.needSnapshot();
-    if (actor !== member) throw new Error("Identity changed before snoozing.");
+  async snooze(id, ms, member) {
+    const { actor, api, rows } = await this.needSnapshot(member);
     await this.delivery.snooze(actor, id, ms, this.reminderRows(rows), api);
     this.accountOf(actor)?.set(`z:${id}`, Date.now() + ms);
     this.changed();
@@ -1476,8 +1480,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(activityRows).map(r => [r.id, r])); }
   async batchIds(ids, member, fn) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot();
-    if (actor !== member) throw refuse(ERR.changed, "CONFLICT");
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshotOf(member);
     return { updated: fn(list, actor, api, rows, this.activityMap(actor, api, rows)) };
   }
   markReadIds(ids, read = true, member = this.actorNow()) {
