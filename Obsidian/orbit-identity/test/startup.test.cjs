@@ -742,3 +742,16 @@ test("the API names Identity's problems for views that explain an empty state, a
   assert.equal(host.plugin.api.currentRefresh(), pending);
   await pending.catch(() => {});
 });
+
+test("the mark of an archived or deleted link that cannot be drawn is reported and leaves the rest of the page to the other plugins", async t => {
+  const host = await createIdentityHost({ files: LAYOUT_2 }), processors = [], reported = [];
+  t.after(() => host.plugin.unload());
+  host.plugin.registerMarkdownPostProcessor = processor => processors.push(processor);
+  await host.plugin.onload();
+  await host.layout();
+  host.app.orbitDiagnostics = { push: record => reported.push(record) };
+  const section = { querySelector: () => ({}), querySelectorAll() { throw new Error("The section left the page"); } };
+  assert.equal(processors.length, 1, "Identity's own processor for links");
+  assert.equal(processors[0](section, { sourcePath: "Notes/a.md" }), undefined);
+  assert.deepEqual(reported.map(record => [record.plugin, record.data.error.message]), [["orbit-identity", "The section left the page"]]);
+});

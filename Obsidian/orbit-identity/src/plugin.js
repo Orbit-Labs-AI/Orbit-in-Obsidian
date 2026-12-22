@@ -491,9 +491,9 @@ class OrbitIdentityPlugin extends Plugin {
     const { workspace } = this.app;
     this.referencesStarted = true;
     const stateOf = (target, src) => this.referencesService()?.linkState(target, src) || "live";
-    this.registerMarkdownPostProcessor((el, ctx) => {
+    this.registerMarkdownPostProcessor(require("../../orbit-core/runtime/post-processor").guardedPostProcessor(this.app, this.manifest?.id || "orbit-identity", (el, ctx) => {
       if (!this.disposed && el?.querySelector?.("a.internal-link, .internal-embed")) linkMod().decorateRendered(el, ctx?.sourcePath || "", stateOf);
-    });
+    }));
     this.linkExtensions = [];
     if (typeof this.registerEditorExtension === "function") this.registerEditorExtension(this.linkExtensions);
     this.registerEvent(workspace.on("orbit-references:changed", () => {

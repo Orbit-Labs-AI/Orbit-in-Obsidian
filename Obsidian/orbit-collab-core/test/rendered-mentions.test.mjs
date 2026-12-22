@@ -70,7 +70,9 @@ function setup(t) {
     leaves.push({ view });
     return root;
   };
-  return { t, extension, members, render, open, pass: () => t.mock.timers.tick(100) };
+  const app = plugin.app, reported = [];
+  app.orbitDiagnostics = { push: record => reported.push(record) };
+  return { extension, plugin, members, reported, render, open, pass: () => t.mock.timers.tick(100) };
 }
 
 const pills = root => root.querySelectorAll(".orbit-mention").map(node => node.textContent);
@@ -101,4 +103,13 @@ test("open editors draw their mentions again when the member list changes, and o
   members[1] = { id: "bob", label: "Robert" };
   extension.decorate();
   assert.equal(drawn, 2);
+});
+
+test("a mention that cannot be drawn is reported under Identity's name and leaves the rest of the page to the other plugins", t => {
+  const { plugin, reported, render } = setup(t), working = plugin.getMembers;
+  plugin.getMembers = () => { throw new Error("The member list is broken"); };
+  const text = render("Please look, @bob").textContent;
+  plugin.getMembers = working;
+  assert.equal(text, "Please look, @bob");
+  assert.deepEqual(reported.map(record => [record.plugin, record.level, record.data.error.message]), [["orbit-identity", "error", "The member list is broken"]]);
 });

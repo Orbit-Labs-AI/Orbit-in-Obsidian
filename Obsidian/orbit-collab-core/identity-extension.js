@@ -29,6 +29,7 @@ const L = {
   uiKit: () => mod("uiKit", () => require("../orbit-core/ui/ui-kit")),
   git: () => mod("git", () => require("../orbit-core/node/git-history")),
   startup: () => mod("startup", () => require("../orbit-core/runtime/startup")),
+  guard: () => mod("guard", () => require("../orbit-core/runtime/post-processor")),
 };
 
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
@@ -611,7 +612,7 @@ class IdentityExtension {
     if (this.editorRegistered || this.disposed) return;
     this.editorRegistered = true;
     this.plugin.registerEditorSuggest(new (L.people().MentionSuggest)(this.app));
-    this.plugin.registerMarkdownPostProcessor((el, ctx) => this.renderMentions(el, ctx));
+    this.plugin.registerMarkdownPostProcessor(L.guard().guardedPostProcessor(this.app, this.plugin.manifest?.id || "orbit-identity", (el, ctx) => this.renderMentions(el, ctx)));
     for (const ext of [liveMentionExtension(this), contributionExtension(this)]) {
       if (ext && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(ext);
     }
