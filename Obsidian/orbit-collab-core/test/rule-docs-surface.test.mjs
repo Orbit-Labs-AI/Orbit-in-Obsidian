@@ -19,12 +19,13 @@ const titles = {
 const languageOf = file => isChinese(file) ? "zh-CN" : "en";
 const bold = /\*\*([^*\n]+)\*\*/g;
 const shortName = (name, command) => command.startsWith(`${name}: `) ? command.slice(name.length + 2) : command;
+const textsIn = value => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(textsIn) : [];
 const catalogTexts = (catalog, language) => language === "en" ? Object.keys(catalog) : Object.values(catalog);
 
 function privateTexts(folder, plugin, sandbox) {
   if (folder === "diagrams") return Object.values(plugin.t());
   if (folder === "tweet-card") return Object.values(sandbox.source("tweet-card/src/strings.js").lang.T);
-  if (folder === "split-explorer") return Object.values(sandbox.source("orbit-core/split-explorer/strings-core.js").getT());
+  if (folder === "split-explorer") return textsIn(sandbox.source("orbit-core/split-explorer/strings-core.js").getT());
   return [];
 }
 
