@@ -340,11 +340,11 @@ class OrbitDecisionsPlugin extends Plugin {
 
   quickVote(source, { title = "", options = [] } = {}) {
     const actor = requireIdentity(this.app).getActor(), { cursorRect, restoreEditor } = notes();
+    const more = v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true, typed: !!(v.title || v.labels.length) }).open();
     return new (forms().QuickVote)(this.app, {
-      title, options, replace: source.replace, anchor: () => cursorRect(source.editor, source.from), owner: this,
-      onSubmit: v => this.createInPlace(source, actor, v),
-      onMore: v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true, typed: !!(v.title || v.labels.length) }).open(),
-      onCancel: () => restoreEditor(source),
+      title, options, replace: source.replace, anchor: () => cursorRect(source.editor, source.from), owner: this, actor,
+      onSubmit: v => this.createInPlace(source, actor, v), onMore: more, onCancel: () => restoreEditor(source),
+      onLeave: v => this.offerDraft(source.editor?.cm?.dom || globalThis.activeDocument || globalThis.document, [actor], () => more(v)),
     }).open();
   }
 
@@ -484,9 +484,18 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  offerDraft(target, author, reopen) {
-    if (!this.active) return;
-    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, author, reopen, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
+  unsavedVotes() { return [...this.renderers].filter(view => view.unsavedDrafts?.()).map(view => view.id); }
+
+  offerVote(target, id, drafts, reopen = null) {
+    return this.offerDraft(target, drafts.map(draft => draft.actor), async () => {
+      if (!reopen || this.unsavedVotes().includes(id) || await reopen(drafts) === false) this.openDecision(id, { editDraft: drafts });
+    });
+  }
+
+  offerDraft(target, authors, reopen, expired = null) {
+    const offer = require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, authors, reopen, expired, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
+    this.offers = [...(this.offers || []).filter(earlier => earlier.open), offer];
+    return offer;
   }
 
   async proposeFromTask(id) {
@@ -514,7 +523,9 @@ class OrbitDecisionsPlugin extends Plugin {
     return this.keptReplies.open("orbit-decisions");
   }
 
-  hasUnsavedWork() { return Boolean(this.active && this.keptReplies?.busy()); }
+  hasUnsavedWork() {
+    return Boolean(this.active && (this.keptReplies?.busy() || this.offers?.some(offer => offer.open) || this.unsavedVotes().length || [...this.modals].some(modal => modal.unsaved)));
+  }
 
   openDiscussion(id, { anchor = null } = {}) {
     const api = provider(this.app);

@@ -4,14 +4,27 @@ const { t } = require("../runtime/i18n");
 
 const UNDO_MS = 10000;
 
-function offerDraft(target, { owner, author, actor, run, reopen }) {
-  require("../ui/overlay").toast(target, {
-    owner, timeoutMs: UNDO_MS, text: t("Closed without saving your draft."),
-    action: { label: t("Undo"), onClick: () => run(() => {
-      if (author && actor() !== author) throw new Error("Reopen drafts with the account that wrote them.");
-      reopen();
-    }) },
-  });
+function offerDraft(target, offer) {
+  const { owner, authors, actor, run, reopen, expired, text = t("Closed without saving your draft."), label = t("Undo"), timeoutMs = UNDO_MS } = offer;
+  let shown = null, open = false;
+  const end = () => { open = false; expired?.(); };
+  const undo = async () => {
+    try {
+      if (!authors.includes(actor())) throw new Error("Reopen drafts with the account that wrote them.");
+      await reopen();
+      open = false;
+    } catch (error) { show(0); throw error; }
+  };
+  const show = ms => {
+    if (owner && !owner.active) { end(); return; }
+    open = true;
+    shown = require("../ui/overlay").toast(target, {
+      owner, timeoutMs: ms, text, action: { label, onClick: () => run(undo) },
+      onClose: reason => { if (reason === "withdrawn") open = false; else if (reason !== "action") end(); },
+    });
+  };
+  show(timeoutMs);
+  return { get open() { return open; }, close: () => { shown?.close("withdrawn"); } };
 }
 
 module.exports = { offerDraft };
