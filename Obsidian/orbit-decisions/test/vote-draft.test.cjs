@@ -12,6 +12,7 @@ const VOTE = {
 const begin = (name, values = VOTE) => { const draft = new VoteDraft("vote", "alice"); return { draft, section: draft.begin(name, values) }; };
 const own = (revision, choices, otherText = "", more = {}) => ({ heads: [revision], conflicts: {}, values: { choices, otherText, withdrawn: false }, ...more });
 const over = (sent, outcome, record = null) => Object.assign(sent, { over: outcome, ...(record ? { revision: ballotOf(record).ballot.revision } : {}) });
+const offering = (ids, more = {}) => ({ options: ids.filter(id => id !== "other").map(id => ({ id, label: id })), allowOther: ids.includes("other"), mode: "multiple", ...more });
 const ballotOf = record => { const { draft, section } = begin("ballot", record); return { draft, ballot: section }; };
 
 describe("what is written is what stood in the fields when Save was pressed", () => {
@@ -245,7 +246,7 @@ describe("the ballot follows the same rules", () => {
   });
 
   it("a tick that was not saved leaves with its option, and a ballot that was saved with that option stays as it was", () => {
-    const offered = new Set(["a", "c", "other"]);
+    const offered = offering(["a", "c", "other"]);
     for (const [saved, ticked, left, unsaved] of [
       [null, ["b"], [], false],
       [null, ["b", "c"], ["c"], true],
@@ -265,7 +266,7 @@ describe("the ballot follows the same rules", () => {
   });
 
   it("a tick that is being saved waits for the end of that save before it leaves with its option", () => {
-    const offered = new Set(["a"]), { ballot } = ballotOf(null);
+    const offered = offering(["a"]), { ballot } = ballotOf(null);
     ballot.answer({ choices: ["a", "b"] });
     const sent = ballot.press();
     assert.deepEqual([ballot.fit(offered), ballot.choices], [false, ["a", "b"]]);
@@ -276,7 +277,7 @@ describe("the ballot follows the same rules", () => {
   it("words written for Other stay unsaved after the vote stopped taking them, whatever else is chosen, until they are deleted", () => {
     const { draft, ballot } = ballotOf(null);
     ballot.answer({ choices: ["b", "other"], otherText: "Three lines" });
-    ballot.fit(new Set(["a"]));
+    ballot.fit(offering(["a"]));
     assert.deepEqual(ballot.choices, ["other"]);
     ballot.answer({ choices: ["a"] });
     const saved = own("r1", ["a"]);
@@ -287,11 +288,27 @@ describe("the ballot follows the same rules", () => {
     assert.deepEqual([ballot.stranded, draft.unsaved], [false, false]);
   });
 
+  it("words that could not be sent while Other was closed are the unsaved answer again once it is open, and deleted ones are not", () => {
+    for (const [mode, text, choices] of [["multiple", "Three lines", ["a", "other"]], ["single", "Three lines", ["other"]], ["multiple", "", ["a"]]]) {
+      const { draft, ballot } = ballotOf(own("r1", ["a"]));
+      ballot.answer({ choices: ["other"], otherText: "Three lines" });
+      ballot.fit(offering(["a"], { mode }));
+      ballot.answer({ choices: ["a"], otherText: text });
+      for (const round of [1, 2]) {
+        ballot.fit(offering(["a", "other"], { mode }));
+        assert.deepEqual([ballot.choices, ballot.otherText, draft.unsaved], [choices, text, !!text], `${mode}, round ${round}`);
+      }
+      ballot.answer({ choices: ["a"] });
+      ballot.fit(offering(["a", "other"], { mode }));
+      assert.deepEqual(ballot.choices, ["a"], "whoever takes the tick off while Other is open has decided");
+    }
+  });
+
   it("words that can no longer be sent also stay when the ballot returns to a written answer that was saved before", () => {
-    for (const back of [ballot => ballot.fit(new Set(["a"])), ballot => ballot.restore()]) {
+    for (const back of [ballot => ballot.fit(offering(["a"])), ballot => ballot.restore()]) {
       const { draft, ballot } = ballotOf(own("r1", ["other"], "Tea"));
       ballot.answer({ otherText: "Three lines" });
-      ballot.fit(new Set(["a", "b"]));
+      ballot.fit(offering(["a", "b"]));
       ballot.answer({ choices: ["b"] });
       back(ballot);
       assert.deepEqual([ballot.choices, ballot.otherText, ballot.stranded, draft.unsaved], [["other"], "Three lines", true, true]);

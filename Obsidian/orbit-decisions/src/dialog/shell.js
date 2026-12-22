@@ -676,7 +676,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.actor && this.writable) {
       if (ballot.meet(own)) { this.clearBallot(true); news = BALLOT_STALE; }
       if (over && !ballot.written && !ballot.saving) ballot.restore();
-      if (ballot.fit(allowed)) news ||= P.BALLOT_CHANGED;
+      if (ballot.fit(v)) news ||= P.BALLOT_CHANGED;
     }
     this.ticked = (ballot.dirty && !over ? ballot.choices : counted || ballot.base.answer.choices).filter(id => allowed.has(id));
     this.wordingChanged = ballot.dirty && !!ballot.wording && ballot.wording !== V.ballotWording(v);

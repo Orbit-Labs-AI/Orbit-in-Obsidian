@@ -1,7 +1,7 @@
 "use strict";
 
 const { stable } = require("../../orbit-core/collab/core-constants");
-const { hasConflicts, localDate, localTime, revision, wording } = require("./vote-view");
+const { hasConflicts, localDate, localTime, optionIds, revision, wording } = require("./vote-view");
 
 const words = value => String(value ?? "").trim();
 const writtenIn = ({ choices, otherText }) => (choices.includes("other") ? words(otherText) : "");
@@ -113,9 +113,11 @@ class Ballot extends Section {
   answer(change) { this.typed.answer = { choices: this.choices, otherText: this.otherText, ...change }; }
   restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) && !this.stranded ? answer : { ...answer, otherText: this.otherText }; }
 
-  fit(options) {
-    this.noOther = !options.has("other");
-    const left = this.choices.filter(id => options.has(id) || (id === "other" && this.written));
+  fit(vote) {
+    const offered = optionIds(vote), reopened = this.stranded && offered.includes("other");
+    this.noOther = !offered.includes("other");
+    if (reopened) this.answer({ choices: [...(vote.mode === "multiple" ? this.choices.filter(id => id !== "other") : []), "other"] });
+    const left = this.choices.filter(id => offered.includes(id) || (id === "other" && this.written));
     if (left.length === this.choices.length || !this.dirty || this.saving) return false;
     if (left.length) this.answer({ choices: left }); else this.restore();
     return true;

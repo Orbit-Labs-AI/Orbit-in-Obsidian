@@ -504,6 +504,24 @@ describe("a written answer that nobody has pressed Save answer for", () => {
     }
   });
 
+  it("can be sent again when the owner takes written answers again, also after another choice was saved in between, and is offered when the vote is closed", async t => {
+    for (const mode of ["multiple", "single"]) {
+      const { host, modal, child } = await openVote(t, { values: { mode } });
+      FIELDS.answer.write(host, child, "Three lines");
+      await pull(host, { allowOther: false });
+      host.click(child.optionElements.get("a").control);
+      if (mode === "multiple") host.click(child.saveAgainButton);
+      await host.settle(12);
+      assert.deepEqual(host.api.get("ballot", KEY).values.choices, ["a"]);
+      await pull(host, { allowOther: true });
+      assert.deepEqual([FIELDS.answer.read(child), child.saveButton.disabled, host.api.get("ballot", KEY).values.choices], ["Three lines", false, ["a"]]);
+      assert.ok(modal.pane.editDraft());
+      host.click(child.saveButton);
+      await host.settle(12);
+      assert.deepEqual([FIELDS.answer.saved(host), host.api.get("ballot", KEY).values.choices], ["Three lines", mode === "multiple" ? ["a", "other"] : ["other"]]);
+    }
+  });
+
   it("stays on screen when voting ends, and can be sent once voting is open again", async t => {
     const { host, child } = await openVote(t);
     FIELDS.answer.write(host, child, "Three lines");
