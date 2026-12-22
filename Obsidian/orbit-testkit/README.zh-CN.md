@@ -218,6 +218,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认只合并双方各一段且互不重叠的改动；如有重叠，请传入 `merge(base, draft, outside)`。用完调用 `view.unload()`。
 
+## 工作区与窗格
+
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。

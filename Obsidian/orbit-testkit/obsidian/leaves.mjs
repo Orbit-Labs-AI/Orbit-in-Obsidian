@@ -1,0 +1,127 @@
+import { printsAs } from "../print.mjs";
+
+export function createLeafClasses(workspace, views, { nextId, track }) {
+  class WorkspaceItem {
+    constructor(parent, containerEl, id = nextId()) {
+      Object.assign(this, { parent, workspace, containerEl, id });
+      parent?.children.push(this);
+    }
+    getRoot() { return this.parent?.getRoot() ?? this; }
+    getContainer() { return this.getRoot(); }
+    remove() {
+      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = null;
+      this.containerEl.remove();
+    }
+  }
+  printsAs(WorkspaceItem, item => item.type + " " + item.id);
+
+  class WorkspaceSplit extends WorkspaceItem {
+    children = [];
+    constructor(parent, el, state = {}) {
+      super(parent, el, state.id);
+      const { children, ...props } = state;
+      this.props = props;
+      this.type = state.type ?? "split";
+      this.currentTab = state.currentTab ?? 0;
+      this.collapsed = Boolean(state.collapsed);
+      this.win = el.ownerDocument.defaultView;
+    }
+    expand() { this.collapsed = false; this.containerEl.show(); }
+    collapse() { this.collapsed = true; this.containerEl.hide(); }
+    layout() {
+      const node = { ...this.props, id: this.id, type: this.type, children: this.children.map(child => child.layout()) };
+      if (this.type === "tabs") node.currentTab = this.currentTab;
+      if (this.collapsed || "collapsed" in node) node.collapsed = this.collapsed;
+      return node;
+    }
+  }
+
+  class Placeholder extends views.View {
+    constructor(leaf, type, state) { super(leaf); Object.assign(this, { type, state }); }
+    getViewType() { return this.type; }
+    getState() { return this.state; }
+    async setState(state) { this.state = state; }
+  }
+
+  class WorkspaceLeaf extends WorkspaceItem {
+    type = "leaf";
+    isDeferred = false;
+    #serial = Promise.resolve();
+    #detaching;
+    #state = { type: "empty" };
+    constructor(parent, id) {
+      super(parent, parent.containerEl.createDiv("workspace-leaf"), id);
+      this.view = new Placeholder(this, "empty", {});
+    }
+    layout() { return { id: this.id, type: "leaf", state: this.getViewState() }; }
+    getViewState() { return { ...this.#state, state: this.view.getState() }; }
+    getEphemeralState() { return this.view.getEphemeralState(); }
+    setEphemeralState(state) { this.view.setEphemeralState(state); }
+    updateHeader() { this.view.titleEl?.setText(this.view.getDisplayText()); }
+    #queue(work) {
+      const result = this.#serial.then(work);
+      this.#serial = result.catch(() => {});
+      return track(result);
+    }
+    async #close() {
+      const view = this.view;
+      await view.onClose();
+      view.unload();
+      view.containerEl.remove();
+    }
+    setViewState(state, { deferred = false, rebuild = false } = {}) {
+      return this.#queue(async () => {
+        if (!this.parent) throw new Error("Detached leaf");
+        const { type, state: data = {}, active, ...rest } = state;
+        if (this.view.getViewType() !== type || this.isDeferred !== deferred || rebuild) {
+          await this.#close();
+          const make = !deferred && workspace.app.viewRegistry.getViewCreatorByType(type);
+          this.isDeferred = deferred;
+          this.view = make ? make(this) : new Placeholder(this, type, data);
+          this.view.containerEl.setAttribute("data-type", type);
+          await this.view.load();
+          if (!deferred) await this.view.onOpen();
+        }
+        this.#state = { type, ...rest };
+        await this.view.setState(data, { history: false });
+        this.updateHeader();
+        if (active) workspace.setActiveLeaf(this);
+        workspace.trigger("layout-change");
+      });
+    }
+    rebuildView() { return this.setViewState(this.getViewState(), { rebuild: true, deferred: this.isDeferred }); }
+    async loadIfDeferred() {
+      if (this.isDeferred) await this.setViewState(this.getViewState());
+    }
+    async openFile(file, options = {}) {
+      await this.setViewState({ type: "markdown", state: { ...options.state, file: file.path }, active: options.active !== false });
+      if (options.eState) this.setEphemeralState(options.eState);
+    }
+    detach() {
+      return this.#detaching ??= this.#queue(async () => {
+        await this.#close();
+        const root = this.getRoot();
+        this.remove();
+        workspace.afterDetach(this, root);
+      }).catch(error => { this.#detaching = null; throw error; });
+    }
+  }
+  return { WorkspaceItem, WorkspaceSplit, WorkspaceLeaf };
+}
+
+export function createViewRegistry(workspace) {
+  const makers = new Map();
+  const rebuild = type => Promise.all(workspace.getLeavesOfType(type).map(leaf => leaf.rebuildView()));
+  return {
+    getViewCreatorByType: type => makers.get(type),
+    registerView(type, make) {
+      if (makers.has(type)) throw new Error("Attempting to register an existing view type: " + type);
+      makers.set(type, make);
+      return rebuild(type);
+    },
+    unregisterView(type) {
+      if (makers.delete(type)) return rebuild(type);
+    },
+  };
+}
