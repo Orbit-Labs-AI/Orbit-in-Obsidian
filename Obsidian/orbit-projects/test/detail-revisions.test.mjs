@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import { answer, item, projectSession, repo } from "./helpers/project-session.mjs";
-import { pullRequest } from "./helpers/fake-github.mjs";
+import { createFakeGitHub, pullRequest } from "./helpers/fake-github.mjs";
 import { createViewEnv } from "./helpers/view-env.mjs";
 
 const a = "a".repeat(40), b = "b".repeat(40);
@@ -43,6 +43,79 @@ async function fixture(t) {
   return h;
 }
 
+async function openPull(t, { pushed = false, legacy = false } = {}) {
+  const pulls = [pull(a)], files = { 1: [{ filename: "latest.js", patch: "@@ -1 +1 @@\n-old\n+new" }] }, reviewed = [];
+  const fake = createFakeGitHub({ viewer: "alice", repos: { [repo]: { pulls, files } } });
+  const request = fake.request;
+  fake.request = async q => {
+    if (q.method === "POST" && q.url.endsWith("/reviews")) reviewed.push(JSON.parse(q.body).commit_id);
+    if (q.url.endsWith("/graphql") && JSON.parse(q.body).query.includes("reviewThreads")) {
+      const { head, base } = pulls[0];
+      const node = { headRefOid: head.sha, baseRefName: base.ref, baseRefOid: base.sha, commits: { nodes: [{ commit: { oid: head.sha } }] } };
+      return answer({ data: { repository: { issueOrPullRequest: node } } });
+    }
+    return request(q);
+  };
+  let h = await createViewEnv({ fake });
+  if (legacy) {
+    h.view.openItem(1);
+    await h.settle();
+    await h.plugin.data.flush();
+    await h.close();
+    const old = h.app;
+    h = await createViewEnv({ fake, open: false, localStorage: Object.fromEntries(old._localStorage) });
+    for (const [path, text] of old._configFiles) h.app._configFiles.set(path, text.replaceAll(/("base":\{"ref":"main"),"sha":"[0-9a-f]+"/g, "$1"));
+    await h.plugin.data.preload([repo]);
+    h.view.detail = { number: 1 };
+    h.view.onOpen();
+  } else {
+    if (pushed) pulls[0] = pull(b);
+    h.view.openItem(1);
+  }
+  t.after(() => h.close());
+  await h.settle();
+  h.plugin.confirmGitHub = async () => true;
+  return { ...h, pulls, reviewed, panel: h.view.item };
+}
+
+test("a newer pull opened from an old row can be reviewed on its first visible diff", async t => {
+  const { panel, reviewed, settle, fake } = await openPull(t, { pushed: true });
+  panel.files.setOpen(true);
+  await settle();
+  assert.equal(panel.entity().head.sha, b);
+  assert.equal(panel.detail().files?.[0]?.path, "latest.js");
+  assert.equal(fake.count(q => q.path.endsWith("/files")), 1);
+  await panel.composer.submit("approve");
+  assert.deepEqual(reviewed, [b]);
+});
+
+test("a saved pull without the base commit reloads its target, commits and review before using a cached body", async t => {
+  const { panel, reviewed, pulls } = await openPull(t, { legacy: true });
+  assert.equal(panel.entity().base.sha, pulls[0].base.sha);
+  assert.equal(panel.detail().commits?.[0]?.sha, a);
+  await panel.composer.submit("approve");
+  assert.deepEqual(reviewed, [a]);
+});
+
+test("Retry can confirm a refused review on the new commit only after the reviewer refreshes it", async t => {
+  const { panel, reviewed, pulls, settle, view } = await openPull(t);
+  pulls[0] = pull(b);
+  panel.composer.set("Checked");
+  await panel.composer.submit("approve");
+  await settle();
+  const failed = () => panel.detail().failed[0];
+  assert.equal(failed().code, "pull-changed");
+  await panel.load({ quiet: true });
+  await settle();
+  await panel.retryPost(failed());
+  assert.deepEqual(reviewed, []);
+  await view.refresh(true);
+  await settle();
+  await panel.retryPost(failed());
+  assert.deepEqual(reviewed, [b]);
+  assert.equal(failed(), undefined);
+});
+
 test("merge and review pin the inspected head and never report a refused merge as successful", async t => {
   const h = await fixture(t);
   await h.approve(h.revision);
@@ -62,7 +135,9 @@ test("an absent head, a push or a new target branch cancels the confirmed review
   const h = await fixture(t);
   await assert.rejects(h.approve());
   await assert.rejects(h.mergePull());
-  for (const latest of [pull(b), { ...pull(a), base: { ref: "other" } }]) {
+  for (const latest of [pull(b), { ...pull(a), base: { ref: "other" } }, { ...pull(a), base: { ref: "main", sha: b } }]) {
+    h.pull = pull(a);
+    await h.data.loadList({ repo }, { fresh: true });
     h.pull = latest;
     await assert.rejects(h.approve(h.revision), e => e.code === "pull-changed");
     await assert.rejects(h.mergePull(h.revision), e => e.code === "pull-changed");

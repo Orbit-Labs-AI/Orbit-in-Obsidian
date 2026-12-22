@@ -1042,7 +1042,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const loadItem = async () => {
         setSec(key, "item", "loading");
         const pk = resolved === "pull" ? "pulls" : "issues";
-        const ans = await getCond(gh, repo, gh.url(`${rp}/${pk}/${number}`), { accept: HTML_TYPE, fresh });
+        const ans = await getCond(gh, repo, gh.url(`${rp}/${pk}/${number}`), { accept: HTML_TYPE, fresh: fresh || (pk === "pulls" && !known?.base?.sha) });
         if (ans.status === 200 && ans.body) {
           let raw = ans.body;
           if (pk === "issues" && raw.pull_request) {
@@ -1200,7 +1200,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return box.active.get(old.id);
     }
     if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old));
-    if (old && retryId && old.sha !== failMeta.sha) throw pullChanged();
     pending.id = old?.id || `pending-${require("node:crypto").randomUUID()}`;
     const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: true };
     box.replace(entry.id, entry);

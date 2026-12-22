@@ -163,7 +163,7 @@ class ItemPanel {
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
       const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
-      if (!quiet && force) this.inspectNext = revisionKey(res?.entity);
+      if (!quiet) this.inspectNext = revisionKey(res?.entity);
       if (!this.disposed) this.requestExtras(res?.entity, force);
       return res;
     }, { quiet, coalesce: quiet });
