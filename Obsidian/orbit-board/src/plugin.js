@@ -595,21 +595,28 @@ class OrbitBoardView extends ItemView {
     return sets.get(section) || sets.set(section, new Set(list)).get(section);
   }
 
-  markNotifyRead(section, keys) {
-    const api = pluginApi(this.app, "orbit-notify");
-    const map = notifyCountsOf(this.app)?.rows?.[section] || {};
-    const ids = [...new Set(keys.flatMap(k => map[k] || []))];
-    if (ids.length && typeof api?.markRead === "function") {
-      void Promise.resolve().then(() => api.markRead(ids, true)).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section }));
-    }
+  notifyReadAction(section, keys) {
+    const api = pluginApi(this.app, "orbit-notify"), counts = notifyCountsOf(this.app);
+    const actor = readText(() => this.plugin.provider()?.getActor());
+    if (!actor || counts?.actor !== actor || typeof api?.markRead !== "function") return null;
+    const rows = counts.rows?.[section] || {};
+    const ids = [...new Set(keys.flatMap(k => rows[k] || []))];
+    if (!ids.length) return null;
+    return () => {
+      void invoke(() => {
+        if (!this.plugin.active || this.plugin.provider()?.getActor() !== actor || pluginApi(this.app, "orbit-notify") !== api || notifyCountsOf(this.app)?.actor !== actor) return;
+        return api.markRead(ids, true);
+      }).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section }));
+    };
   }
 
-  markMentionRead(id) {
+  mentionReadAction(id) {
     const rec = this.plugin.snapshot?.()?.tasks?.find(r => r.id === id);
-    if (rec) this.markNotifyRead("mentions", notifySections().mentionKeysOf(rec));
+    return rec ? this.notifyReadAction("mentions", notifySections().mentionKeysOf(rec)) : null;
   }
 
-  markTopicRead(topic) { this.markNotifyRead("discussions", [notifySections().topicKey(topicKindOf(topic), topic.id)]); }
+  markMentionRead(id, action = this.mentionReadAction(id)) { action?.(); }
+  topicReadAction(topic) { return this.notifyReadAction("discussions", [notifySections().topicKey(topicKindOf(topic), topic.id)]); }
   mentionUnread(record, keys) { return Boolean(keys) && notifySections().mentionKeysOf(record).some(k => keys.has(k)); }
 
   notifyCount(tab, snapshot) {

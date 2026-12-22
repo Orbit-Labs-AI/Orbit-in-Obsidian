@@ -80,6 +80,54 @@ test("Propose decision marks the mention read only when a decision was created",
   assert.deepEqual(f.read, [["row-1", true]]);
 });
 
+test("The real proposal dialog marks the mention read after the journal records its decision", async t => {
+  const f = await mentionFixture(t);
+  const { dialogHost } = require("../../orbit-decisions/test/helpers/dialogs-host.cjs");
+  const host = await dialogHost();
+  host.app.plugins.plugins["orbit-identity"].api = f.identityApi;
+  host.plugin.saveReference = async () => "Notes/Ref.md";
+  host.plugin.openDecision = () => {};
+  f.app.plugins.plugins["orbit-decisions"].api.proposeFromTask = id => host.plugin.proposeFromTask(id);
+  const action = f.view.attemptMention(f.mention.id, "Propose decision", () => f.plugin.propose(f.mention.id));
+  await f.settle();
+  const [modal] = host.plugin.modals;
+  assert.ok(modal);
+  assert.deepEqual(f.read, []);
+  await modal.create();
+  await action;
+  await f.settle();
+  assert.equal(f.identity.journal.list("decision")[0]?.values.taskId, f.mention.id);
+  assert.deepEqual(f.read, [["row-1", true]]);
+});
+
+test("A delayed source open never acknowledges another login's notification", async t => {
+  const f = await mentionFixture(t);
+  const counts = f.app.plugins.plugins["orbit-notify"].api.sections();
+  let opened;
+  f.service.openSource = () => new Promise(done => { opened = done; });
+  const action = f.view.openMention(f.mention);
+  assert.equal(typeof opened, "function");
+  await f.as("bob", async () => {
+    counts.actor = "bob";
+    counts.rows.mentions[`task:${f.mention.id}`] = ["row-bob"];
+    f.app.workspace.trigger("orbit-identity:changed");
+    await f.settle();
+    opened();
+    await action;
+  });
+  assert.deepEqual(f.read, []);
+});
+
+test("A link acknowledges only the notification rows visible when the picker opened", async t => {
+  const f = await mentionFixture(t);
+  await f.press("link-to-task");
+  const counts = f.app.plugins.plugins["orbit-notify"].api.sections();
+  counts.rows.mentions[`task:${f.mention.id}`].push("row-2");
+  await f.lists[0].run(f.task.id);
+  await f.settle();
+  assert.deepEqual(f.read, [["row-1", true]]);
+});
+
 test("After a failed link the mention stays unread until its source opens successfully", async t => {
   const f = await mentionFixture(t);
   let attempts = 0;
@@ -127,9 +175,34 @@ test("A discussion is marked read once it opened; when it cannot be opened it st
   assert.match(f.view.statusText.textContent, /The note could not be opened\./);
   assert.deepEqual(read, []);
   reachable = true;
+  const reveal = comments.reveal;
+  comments.reveal = async () => { f.state.actor = "bob"; };
+  await open();
+  assert.deepEqual(read, [], "a change of login cancels the acknowledgment");
+  comments.reveal = reveal;
+  f.bumpRevision(state => { state.actor = "alice"; });
   await open();
   assert.deepEqual(read, [["row-1", true]]);
 });
+
+for (const [field, label] of [["tasks", "task"], ["decisions", "decision"]]) {
+  test(`A notice for a missing ${label} stays unread`, async t => {
+    const f = await realServiceFixture();
+    t.after(() => f.cleanup());
+    const record = { schema: 1, id: "n1", at: new Date().toISOString(), by: "bob", authors: ["bob"], to: ["alice"], title: "Please check", body: "See this item.", [field]: [COMMENT] };
+    const item = { id: "n1", kind: "notice", row: "row-1", mine: false, read: false, record };
+    const read = notifyWith(f, "notices", {}, { notices: () => ({ actor: "alice", items: [item] }), postNotice: async () => ({}) });
+    f.view.selectTab("notices", "@me");
+    await f.settle();
+    const button = f.view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "notice:n1-open");
+    assert.ok(button);
+    assert.ok(!f.identityApi.get(label, COMMENT));
+    button.click();
+    await f.settle();
+    assert.deepEqual(read, []);
+    assert.match(f.view.detailEl?.textContent || "", label === "task" ? /Task unavailable/ : /not available in this journal/);
+  });
+}
 
 test("Opening what a notice links to marks the notice read once it opened, not when that failed", async t => {
   const f = await createBoardFixture();
@@ -145,6 +218,12 @@ test("Opening what a notice links to marks the notice read once it opened, not w
   assert.match(f.view.statusText.textContent, /The note could not be opened\./);
   assert.deepEqual(read, []);
   reachable = true;
+  const openNote = f.plugin.openNote;
+  f.plugin.openNote = async () => { f.state.actor = "bob"; };
+  await open();
+  assert.deepEqual(read, [], "another login did not open this notice");
+  f.plugin.openNote = openNote;
+  f.bumpRevision(state => { state.actor = "alice"; });
   await open();
   assert.deepEqual(read, [["row-1", true]]);
 });
