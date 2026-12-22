@@ -348,22 +348,24 @@ async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
   throw new Error('No vault rename method is available.');
 }
 
-async function removeEmptyFolderOnDisk(app, f, p) {
+async function removeEmptyFolderOnDisk(app, f, p, check) {
   const a = app.vault.adapter;
   try {
     const l = await a.list(p);
     if (l.files.length || l.folders.length) return false;
     if (typeof a.fsPromises?.rmdir === 'function' && typeof a.getFullPath === 'function' && typeof a.queue === 'function' && typeof a.reconcileInternalFile === 'function') {
       await a.queue(async () => {
+        check();
         await a.fsPromises.rmdir(a.getFullPath(p));
         await a.reconcileInternalFile(p);
       });
     } else {
+      check();
       await app.vault.delete(f, true);
     }
     return true;
   } catch (e) {
-    if (e?.code !== 'ENOTEMPTY' && e?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', p, e);
+    if (e?.code !== 'ENOTEMPTY' && e?.code !== 'EEXIST') throw e;
     return false;
   }
 }
