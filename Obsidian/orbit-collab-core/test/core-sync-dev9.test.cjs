@@ -434,7 +434,7 @@ test("document-metadata, properties.parse, safe-markdown, and access caches resp
   assert.equal(container.children[1].textContent, "Second paragraph.");
 
   assert.equal(escapeHtmlOutsideCode("Fast <img src=x onerror=1> plain"), "Fast &lt;img src=x onerror=1> plain");
-  assert.equal(escapeHtmlOutsideCode("Keep `<b>` and escape <script>"), "Keep `<b>` and escape &lt;script>");
+  assert.equal(escapeHtmlOutsideCode("Keep `<b>` and escape <script>").replaceAll("\u2060", ""), "Keep `<b>` and escape &lt;script>");
 
   const parsed = access.parseAccess(JSON.stringify({
     schema: 1,

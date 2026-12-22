@@ -148,7 +148,7 @@ class OrbitModal extends typingModal(Modal || class {}) {
     this.titleEl.setText(title);
     if (typeof this.submit === "function") {
       this.contentEl.addEventListener("keydown", e => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); }
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); if (!this.problem && !this.authorOnly?.away) void this.submit(); }
       });
     }
   }
@@ -187,6 +187,7 @@ class OrbitModal extends typingModal(Modal || class {}) {
     return true;
   }
   watch(cb) { this.unsubscribe = this.plugin.subscribe(() => { if (!this.closed) cb(); }); cb(); }
+  showToAuthor() { this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => this.plugin.getActor() }); }
   focusAfterOpen(el) { void Promise.resolve().then(() => { if (!this.closed) el?.focus?.(); }); }
   async runBusy(btn, work, onUpdate = () => this.render()) {
     if (this.busy) return undefined;
@@ -200,6 +201,7 @@ class OrbitModal extends typingModal(Modal || class {}) {
   clear() { for (const end of this.ends.splice(0)) end.disconnect(); this.contentEl.empty(); }
   onClose() {
     this.closed = true;
+    this.authorOnly?.end();
     this.unsubscribe?.();
     for (const ref of this.refs.splice(0)) this.app.workspace.offref(ref);
     this.clear();

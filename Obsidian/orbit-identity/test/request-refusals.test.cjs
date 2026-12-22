@@ -7,8 +7,7 @@ const { createPageHost, page } = require("./helpers/page-host.cjs");
 const path = "Notes/Plan.md";
 
 async function host(t) {
-  const h = createPageHost({ actor: "bob", files: { [path]: page({ Owner: "alice", Author: ["alice"] }) } });
-  t.after(() => { h.extension.dispose(); h.plugin.access.dispose(); });
+  const h = await createPageHost(t, { actor: "bob", files: { [path]: page({ Owner: "alice", Author: ["alice"] }) } });
   h.load("orbit-collab-core/store-layout.js").setLayout(1);
   const { migrateStoreLayout } = h.load("orbit-identity/src/store-ops.js");
   h.plugin.migrateStore = args => migrateStoreLayout(h.plugin, args);
@@ -38,8 +37,8 @@ test("the bridge distinguishes a refusal before a write from a write whose outco
     if (code !== expected) wrong.push({ operation, expected, code });
   }
   assert.deepEqual(wrong, []);
-  assert.deepEqual(h.writes, []);
-  h.app.vault.process = async () => { throw new Error("I/O failure"); };
+  assert.deepEqual(h.writes(), []);
+  h.disk.faults.fail("writeFile", { path });
   await assert.rejects(h.request("document.author", { path, member: "bob" }), { code: "FAILED" });
 });
 
@@ -57,5 +56,18 @@ test("an unavailable account, an ongoing operation and a waiting team return act
   h.plugin.storeClaimed = false;
   h.plugin.storeReadiness = () => ({ waiting: ["bob"] });
   await assert.rejects(h.request("store.migrate"), { code: "NOT_READY" });
-  assert.deepEqual(h.writes, []);
+  assert.deepEqual(h.writes(), []);
+});
+
+test("document.update forwards the reviewed document hash and fails clearly on older workspace providers", async t => {
+  const { plugin } = await host(t), request = { operation: "document.update", path, patch: { priority: "high" }, expectedHash: "hash" };
+  await assert.rejects(plugin.request(request), /unavailable/);
+  let received;
+  plugin.workspaceService.updateDocument = (...args) => { received = args; return "saved"; };
+  assert.equal(await plugin.request(request), "saved");
+  assert.deepEqual(received, [path, request.patch, "hash"]);
+  for (const policyRevision of ["", "0123456789abcdef"]) {
+    assert.equal(await plugin.request({ ...request, policyRevision }), "saved");
+    assert.deepEqual(received, [path, request.patch, "hash", { policyRevision }]);
+  }
 });

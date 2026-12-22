@@ -82,7 +82,12 @@ class LifecycleService {
   fileAt(p) { return at(this.app, p); }
   exists(p) { return Boolean(this.fileAt(p)); }
   docLive(p) { const f = this.fileAt(p); return Boolean(f && !archivedPath(f.path, this.app)); }
-  follow(p) { return safe(() => { const n = this.plugin.moves?.resolve?.(p); return typeof n === "string" && n ? n : p; }, p); }
+  follow(p, written = null) {
+    const now = safe(() => this.plugin.moves?.resolve?.(p, written || {}), null);
+    if (typeof now === "string" && now) return now;
+    const end = written && safe(() => this.plugin.lifecycle?.status?.(p, written), null);
+    return end?.state !== "deleted" ? p : this.exists(end.path) ? "" : end.path;
+  }
   refusal(a, p, o) {
     const host = this.plugin.access;
     if (typeof host?.can !== "function") return null;
@@ -503,7 +508,7 @@ class LifecycleService {
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
-      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: (p, written) => this.follow(p, written),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
       canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
       taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
@@ -1223,7 +1228,7 @@ class LifecycleService {
       }
       if (!docs.length) continue;
       docs.forEach(p => gone.add(p));
-      const locked = !n.may.archive, v = exp.get(f.key), choice = locked ? "keep" : v === "keep" || v === "archive" ? v : "archive";
+      const locked = !n.may.archive, choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
       const cat = f.reason === "chain" ? "chain" : n.category;
       counts[cat] ||= { items: 0, keep: 0, archive: 0, delete: 0 };
       counts[cat].items++;

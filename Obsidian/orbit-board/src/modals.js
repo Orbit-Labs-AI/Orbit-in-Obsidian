@@ -150,6 +150,10 @@ class BoardModal extends typingModal(Modal) {
   setStatus(n, msg, tone) { applyStatus(n, msg, tone); }
   attempt(l, a, c) { return runHostAttempt(this, this.plugin, l, a, c); }
   watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
+  showToAuthor() {
+    this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => this.plugin.provider()?.getActor(), head: () => this.hero });
+  }
+  get draftActor() { return this.authorOnly?.author || undefined; }
   discard() { this.discarded = true; this.close(); }
   finishSave() {
     this.saving = false;
@@ -163,6 +167,7 @@ class BoardModal extends typingModal(Modal) {
   onClose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.authorOnly?.end();
     if (this.draftActor && this.plugin.active && !this.saved && !this.discarded) this.reopen = this.reopenDraft?.();
     this.unsubscribe?.();
     this.plugin.modals.delete(this);
@@ -211,6 +216,7 @@ class SaveViewModal extends BoardModal {
     this.watch(update);
     update();
     this.name.focus();
+    this.showToAuthor();
   }
   async submit() {
     const api = await this.plugin.readyProvider(true), name = this.name.value.trim();
@@ -276,6 +282,7 @@ class ScopeModal extends BoardModal {
       }, save);
     });
     watched.focus();
+    this.showToAuthor();
   }
 }
 

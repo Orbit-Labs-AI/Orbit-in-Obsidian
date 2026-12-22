@@ -73,10 +73,10 @@ class TaskEditorModal extends BoardModal {
   }
 
   onOpen() {
-    this.draftActor = this.plugin.provider()?.getActor();
     this.showError = () => this.updateLive();
     this.render();
     this.watch(() => this.updateLive());
+    this.showToAuthor();
   }
 
   supports(field) {
@@ -546,6 +546,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   showCreated(reason) {
+    this.authorOnly.end();
     for (const n of [...this.contentEl.children]) if (n !== this.hero) n.remove();
     const done = kitControls().banner(this.contentEl, {
       tone: "success",
@@ -585,7 +586,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   takeDraft(draft) {
-    if (this.saving || this.unsaved()) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
+    if (this.saving || this.unsaved() || this.authorOnly.away) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
     this.restore(draft);
   }
 

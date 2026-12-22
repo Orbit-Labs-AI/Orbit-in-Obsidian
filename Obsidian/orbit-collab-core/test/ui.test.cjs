@@ -190,7 +190,7 @@ function decisionFixture(t) {
   const api = { version: 1, workspace: { version: 1 }, getActor: () => "alice", refresh: async () => {}, errors: () => [], renderPerson,
     get: (kind, key) => kind === "decision" && key === id ? record : null,
     list: kind => kind === "ballot" ? [ballot] : [], mutate: () => { throw new Error("Rendering must not write"); } };
-  const app = { workspace: {}, plugins: { plugins: { "orbit-identity": { api, settings: { language: "en" } }, "orbit-comments": commentsPlugin() } } };
+  const app = { workspace: { on: () => ({}), offref() {} }, plugins: { plugins: { "orbit-identity": { api, settings: { language: "en" } }, "orbit-comments": commentsPlugin() } } };
   const plugin = { app, active: true, modals: new Set(), guard: action => action() };
   const child = new Decisions.DecisionRenderChild(documentFixture().createElement("div"), plugin, id);
   t.after(() => child.unload());

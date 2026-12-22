@@ -29,18 +29,14 @@ async function vaultInLayout1(t, files = FILES, { leftBehind = false, list = nul
       sync.holds = sync.holds.filter(hold => hold.operationId !== id || !hold.dead);
     },
   };
-  const host = await createIdentityHost({ login: "alice", files, plugins: { enabledPlugins: new Set(), plugins: { "orbit-sync": { api: sync.api } }, manifests: {} } });
-  t.after(() => { if (!host.plugin.disposed) host.plugin.unload(); });
-  const { files: disk } = host.vault, adapter = host.vault.adapter;
-  adapter.rename = async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); };
-  adapter.remove = async path => { disk.delete(path); };
-  adapter.rmdir = async () => {};
+  const host = await createIdentityHost(t, { login: "alice", files, plugins: { enabledPlugins: new Set(), plugins: { "orbit-sync": { api: sync.api } }, manifests: {} } });
+  const { disk, vault: { adapter } } = host;
   if (list) adapter.list = list(adapter.list);
-  await host.plugin.onload();
+  await host.plugin.load();
   await host.layout();
   host.plugin.getMembers = () => [{ id: "alice", label: "Alice" }];
   host.plugin.storeReadiness = () => ({ ready: ["alice"], waiting: [], members: [], devices: [] });
-  const moved = () => [...disk.keys()].filter(isNew);
+  const moved = () => disk.paths().filter(isNew);
   return { host, sync, calls, disk, adapter, moved, marker: () => moved().some(path => /store\.json$/.test(path)) };
 }
 
@@ -83,12 +79,11 @@ test("a reload waits while Identity moves the store, writes a record or answers 
 });
 
 test("a request that never ends does not keep updates away for good", async t => {
-  const { host } = await vaultInLayout1(t), now = Date.now;
-  t.after(() => { Date.now = now; });
+  const { host } = await vaultInLayout1(t);
   host.plugin.storeStatus = () => new Promise(() => {});
   void host.plugin.request({ operation: "store.status" });
   assert.equal(host.plugin.hasUnsavedWork(), true);
-  Date.now = () => now() + 11 * 60000;
+  host.clock.setWallClock(host.clock.now() + 11 * 60000);
   assert.equal(host.plugin.hasUnsavedWork(), false);
 });
 
@@ -142,11 +137,16 @@ test("files that cannot be moved leave the store as it was with sync running, or
 
 test("the notice that the store is moving goes away with the move, also when the disk is full before its last file", async t => {
   for (const full of [false, true]) {
-    const { host, sync, adapter, marker } = await vaultInLayout1(t), { write } = adapter;
-    adapter.write = async (file, text) => { if (full && /store\.json$/.test(file)) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); await write(file, text); };
+    const { host, sync, adapter, marker } = await vaultInLayout1(t), { write } = adapter, shown = [];
+    const lasting = () => host.notices.filter(notice => notice.timer === undefined).length;
+    adapter.write = async (file, text) => {
+      if (/store\.json$/.test(file)) shown.push(lasting());
+      if (full && /store\.json$/.test(file)) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      await write(file, text);
+    };
     const answer = await host.plugin.migrateStore().then(() => "", error => error.message);
     assert.match(answer, full ? /no space left on device\. Sync stays paused until this is finished/ : /^$/);
-    assert.deepEqual(host.state.lasting.map(notice => notice.hidden), [true]);
+    assert.deepEqual([shown, lasting()], [[1], 0]);
     assert.deepEqual([marker(), sync.holds.length], full ? [false, 1] : [true, 0]);
     host.plugin.unload();
   }

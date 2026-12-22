@@ -2,7 +2,7 @@
 
 const { loginList } = require("./mentions");
 const { documentAuthors } = require("./document-metadata");
-const { span, plan } = require("./properties");
+const { span, lineEnd, plan } = require("./properties");
 const { OPTIONS } = require("./review-options");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
@@ -35,7 +35,7 @@ function reviewersOf(fm) {
 }
 
 function bodyLead(raw) {
-  const front = span(raw), eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const front = span(raw), eol = lineEnd(raw, front);
   const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
   const start = front ? front.to + afterClose : 0, body = raw.slice(start);
   const lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
