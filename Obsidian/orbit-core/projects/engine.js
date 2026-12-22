@@ -33,6 +33,7 @@ const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
 const unanswered = e => ["offline", "rate", "not-connected"].includes(errCode(e));
+const mayPass = e => unanswered(e) || errCode(e) === "failed" || Boolean(e.graphqlErrors?.every(error => !error.type));
 const quietMiss = (e, background) => background && unanswered(e);
 
 const remember = (m, k, v, max) => {
@@ -846,7 +847,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       emit("detail", k);
       return "ready";
     } catch (e) {
-      return unanswered(e) ? "retry" : "unavailable";
+      return mayPass(e) ? "retry" : "unavailable";
     }
   }
 
