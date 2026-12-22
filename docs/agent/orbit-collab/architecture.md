@@ -21,7 +21,7 @@ Source: `Obsidian/orbit-collab-core/suite.json`, `Obsidian/orbit-collab-core/bui
 | `installer` | The one-step installer for members |
 
 1. Imports go one way. A plugin imports from `orbit-collab-core` and `orbit-core`, never from another plugin; `orbit-collab-core` imports from `orbit-core`, and `orbit-core` from neither. The test `rule-core-boundaries` refuses anything else. The folders inside `orbit-core` have an order of their own: [Structure of the code](../../../Obsidian/orbit-collab-core/docs/development.md#structure-of-the-code).
-2. Orbit in Obsidian Personal, on the branch `orbit-personal`, uses the same `orbit-core`. `scripts/sync-orbit-core.mjs` copies the folder there from `orbit-collab`.
+2. Orbit in Obsidian Personal, on the branch `orbit-personal`, uses the same `orbit-core`. `scripts/sync-orbit-core.mjs` copies the folder there from `orbit-collab`. The folder `orbit-personal` that lies on `orbit-collab` is not worked on there: the release check refuses a Team release that changes it.
 3. While they run, the plugins need only what Obsidian and Node bring along, and no npm package.
 4. Every plugin has its own version in `manifest.json`, and `suite.json` lists them all. The version of the suite is that of Orbit Identity. The build stops when a manifest and `suite.json` differ.
 
