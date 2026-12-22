@@ -61,14 +61,19 @@ const safeKey = (e, id) => {
   catch { return ""; }
 };
 
-function deletionCascade(maps, roots) {
-  const children = new Map(), covered = new Map();
+function deletionLinks(maps) {
+  const children = new Map();
   for (const records of maps) for (const [key, { kind, id, values }] of records) {
     if (kind !== "comment" && kind !== "reaction" && kind !== "ballot") continue;
     for (const parent of P.references({ entity: kind, entityId: id, patch: values })) {
       if (parent !== key) pushMap(children, parent, key);
     }
   }
+  return children;
+}
+
+function deletionCascade(children, roots) {
+  const covered = new Map();
   for (const [root, receipt] of roots) {
     const queue = [root];
     for (let i = 0; i < queue.length; i++) {
@@ -1301,7 +1306,7 @@ class Journal {
     if (this._proj.size > groups.size) for (const k of this._proj.keys()) if (!groups.has(k)) this._proj.delete(k);
     if (hiddenBy.size) {
       const roots = [...hiddenBy].sort(([, a], [, b]) => cmpTime(receipts.get(a).at, receipts.get(b).at) || a.localeCompare(b));
-      hiddenBy = deletionCascade([records, hidden], roots);
+      hiddenBy = deletionCascade(deletionLinks([records, hidden]), roots);
       purged = new Set(hiddenBy.keys());
       for (const key of purged) if (records.has(key)) {
         hidden.set(key, records.get(key));
@@ -1710,7 +1715,8 @@ class Journal {
   }
 
   purgeTargets(kind, id) {
-    return [...deletionCascade([this.records], [[`${kind}/${id}`, null]]).keys()];
+    if (this._purgeIndex?.src !== this.records) this._purgeIndex = { src: this.records, links: deletionLinks([this.records]) };
+    return [...deletionCascade(this._purgeIndex.links, [[`${kind}/${id}`, null]]).keys()];
   }
   async ensureFolder(root) {
     const parts = root.split("/");
