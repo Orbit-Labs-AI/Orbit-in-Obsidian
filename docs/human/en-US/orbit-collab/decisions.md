@@ -61,7 +61,7 @@ You can put a vote into a page that you may not edit, but you cannot turn a list
 
 ## How a vote ends
 
-A vote ends by itself at its deadline. To end it earlier, or if it has no deadline, its owner clicks **Open details** on the card, then **End voting**. The owner is the member who started the vote. This needs at least one vote, and as many as the quorum asks for.
+A vote ends by itself at its deadline. To end it earlier, or if it has no deadline, its owner (the member who started it) clicks **Open details** on the card, then **End voting**. This needs at least one vote, and as many as the quorum asks for.
 
 A vote that was cast in time counts, even if the voter was offline and it arrives later. The result can therefore still change after the deadline, until all computers have synced. What somebody changes after the end does not count.
 
