@@ -4,14 +4,13 @@ const { PROVIDED_KIND } = require("./providers");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, rowIds } = require("./common");
 
-const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const nav = () => require("../../orbit-collab-core/reminder-targets");
 const changeViews = () => require("../../orbit-core/collab/changes");
 const boardRoute = kind => (kind === "decision" ? "board.openDecision" : "board.openTask");
 
 class Navigation {
   async routeBoard(route, payload, options = {}) {
-    const router = this.app?.[SHARED_KEY]?.router;
+    const router = this.app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router;
     if (router?.has?.(route)) {
       const handled = await router.open(route, payload, options);
       if (handled !== false) return handled;

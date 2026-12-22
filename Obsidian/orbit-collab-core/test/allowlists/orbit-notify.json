@@ -70,9 +70,6 @@
     ]
   },
   "registry-key-owner": {
-    "orbit-notify/src/navigate.js": [
-      "Symbol.for(\"orbit.shared.v1\")"
-    ],
     "orbit-notify/src/stats-engine.js": [
       "Symbol.for(\"orbit.startup.v1\")"
     ]
