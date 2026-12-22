@@ -8,7 +8,10 @@ const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
 const { teamFileReader } = require("./team-file");
 const { newId, isUuid } = require("../orbit-core/runtime/ids");
-const { validLogin } = require("../orbit-core/runtime/login");
+const {
+  AC, KEYS, STATES, live, validOperation, operationText, parseOperation, operationAt, createOperation, withState,
+  validAction, createAction, actionLine, actionFile, st, chk, pick,
+} = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { isContentId, folderId, isFolderEntry, idIn, isNamed, identify } = require("./document-identity");
@@ -17,35 +20,20 @@ const { withSyncHold } = require("./sync-hold");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 
-const { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: localDay, KIND } = _;
+const { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: localDay } = _;
 const F = Object.freeze, S = s => s.split(" ");
-const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5, MAX_E = 200, RESUME_RETRY_MS = 6e4;
+const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5, RESUME_RETRY_MS = 6e4;
 const SEEN = "seen", MAX_DOCUMENTS = 5000, MAX_PAGE_CHARS = 3e6, CLOCK_SLACK_MS = 6e4;
 const HOLD_REASON = "archiving, deleting or restoring documents";
-const ACTIONS = S("archive delete restore"), STATES = S("planned partial applied rolled-back");
-const IC = S("keep archive delete left restore"), STEPS = S("fact flag field purge promote none"), AC = S("keep archive delete");
-const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
-const AK = S("registry.update operation.resume operation.revert collect");
-const AKEYS = S("schema id at device actor action target cause summary undo changes");
 const DEF_EX = ["Archive", "私有", "系统/私有"], MEMBER_MARKER = "orbit-member-folder.json";
 const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-const DEV = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, ALOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const ACT_FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/, REG_ID = /^[a-z][a-z0-9-]{0,31}$/;
-const CTL = /[\x00-\x1f\x7f]/, CTLS = /[\x00-\x1f\x7f]+/g, SCHEME = /^[A-Za-z][A-Za-z0-9+\-.]*:/;
+const SCHEME = /^[A-Za-z][A-Za-z0-9+\-.]*:/;
 const SP = /[\s\x1c-\x1f\x85]/, PUNCT = /[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/;
 const WIKI = /!?\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
 const iGraphs = new WeakMap();
 
-const live = o => o?.state === "applied" || o?.state === "partial";
-const st = (v, m) => typeof v === "string" && v.length <= m && !CTL.test(v);
-const pt = v => st(v, 1024) && v.length > 0 && v[0] !== "/" && !v.split("/").includes("..");
 const ik = i => i.kind + ":" + i.id;
-const chk = (ok, r = "invalid") => { if (!ok) throw new Error(r); };
-const keys = (v, ks) => chk(O(v) && Object.keys(v).sort().join() === [...ks].sort().join(), "unexpected keys");
-const pick = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
-const isoOk = v => ISO.test(T(v)) && Number.isFinite(Date.parse(v));
-const hdrOk = v => v.schema === 1 && st(v.device, 64) && DEV.test(v.device) && isoOk(v.at);
 const statK = s => (s?.size !== undefined && s.mtime !== undefined ? s.size + ":" + s.mtime : "");
 const lsG = (app, k, d = null) => safe(() => app.loadLocalStorage?.(k), d);
 const lsS = (app, k, v) => { try { app.saveLocalStorage?.(k, v); } catch {} };
@@ -145,49 +133,6 @@ async function load(app, { root, dirs, files, records, problems, stamps, parse, 
   return { changed: ch };
 }
 
-function validOperation(v, name = "") {
-  const hasAg = Object.hasOwn(v || {}, "agent");
-  keys(v, hasAg ? [...KEYS, "agent"] : KEYS);
-  if (hasAg) {
-    keys(v.agent, ["harness", "model"]);
-    for (const k of ["harness", "model"]) chk(st(v.agent[k], 40) && v.agent[k] && v.agent[k].trim() === v.agent[k] && !v.agent[k].includes("@"));
-  }
-  chk(hdrOk(v) && isUuid(v.id) && ACTIONS.includes(v.action) && validLogin(v.actor) && STATES.includes(v.state));
-  chk(!name || name === v.id + ".json", "file name");
-  const arr = (k, m, ks, fn) => { chk(Array.isArray(v[k]) && v[k].length <= m); for (const x of v[k]) { if (ks) keys(x, ks); fn(x); } return v[k]; };
-  chk(arr("documents", 5000, ["path", "to", "documentId"], d => {
-    chk(pt(d.path), "document path");
-    chk((!d.to || pt(d.to)) && (!d.documentId || isUuid(d.documentId)));
-  }).length > 0, "at least one document");
-  arr("items", 20000, S("kind id choice step done ref"), i =>
-    chk(KIND.test(i.kind) && st(i.id, 400) && i.id && IC.includes(i.choice) && STEPS.includes(i.step) && typeof i.done === "boolean" && st(i.ref, 400)));
-  arr("attachments", 5000, S("path to choice done"), a =>
-    chk(pt(a.path) && (!a.to || pt(a.to)) && AC.includes(a.choice) && typeof a.done === "boolean"));
-  for (const k of ["supersedes", "restores"]) arr(k, 1000, null, id => chk(isUuid(id) && id !== v.id));
-  chk(v.action === "restore" ? v.restores.length > 0 : !v.restores.length, "restore");
-  arr("errors", MAX_E, ["target", "error"], e => chk(st(e.target, 1100) && st(e.error, 300)));
-  return v;
-}
-
-const operationText = o => JSON.stringify(pick(o, Object.hasOwn(o, "agent") ? [...KEYS, "agent"] : KEYS), null, 2) + "\n";
-const parseOperation = (s, n = "") => { chk(typeof s === "string" && s.length <= 4194304, "too large"); return validOperation(JSON.parse(s), n); };
-
-function createOperation({ id, action, actor, device, at: tm, documents = [], items = [], attachments = [], supersedes = [], restores = [], agent = null }) {
-  return validOperation({
-    schema: 1, id, action, actor, device, at: tm, state: "planned",
-    documents: documents.map(({ path, to = "", documentId = "" }) => ({ path, to, documentId })),
-    items: items.map(({ kind, id: x, choice, step = "none", done, ref = "" }) => ({ kind, id: x, choice, step, done: done === true, ref })),
-    attachments: attachments.map(({ path, to = "", choice, done }) => ({ path, to, choice, done: done === true })),
-    supersedes: [...new Set(supersedes)], restores: [...new Set(restores)], errors: [],
-    ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}),
-  });
-}
-
-const withState = (o, state, errors = o.errors) => validOperation({
-  ...o, state,
-  errors: errors.slice(0, MAX_E).map(e => ({ target: String(e.target).slice(0, 1100), error: String(e.error).replace(CTLS, " ").slice(0, 300) })),
-});
-
 function returnedIn(op, named, isBack, holdsFiles) {
   const { roots, below, folders } = shapeOf(op), stuck = stuckIn(op), back = new Set();
   for (const r of roots) {
@@ -241,24 +186,6 @@ function undoDue(o, { actor = "", admin = false, now = Date.now(), firstSeen = 0
   return { due: admin && now - s >= takeoverMs, firstSeen: s };
 }
 const pendingOn = (l, d) => A(l).filter(o => o?.state === "planned" && o.device === d);
-
-function validAction(v) {
-  keys(v, AKEYS);
-  chk(hdrOk(v) && st(v.id, 64) && v.id && ALOGIN.test(T(v.actor)) && AK.includes(v.action) && st(v.target, 1100) && st(v.cause, 1100)
-    && st(v.summary, 600) && st(v.undo, 600) && Array.isArray(v.changes) && v.changes.length <= MAX_E && v.changes.every(O));
-  return v;
-}
-const createAction = ({ id, at: tm, device, actor, action, target = "", cause = "", summary = "", undo = "", changes = [] }) => validAction({
-  schema: 1, id, at: tm, device, actor, action,
-  target: String(target).slice(0, 1100), cause: String(cause).slice(0, 1100),
-  summary: String(summary).replace(CTLS, " ").slice(0, 600), undo: String(undo).replace(CTLS, " ").slice(0, 600),
-  changes: JSON.parse(JSON.stringify(A(changes).slice(0, MAX_E))),
-});
-const actionLine = a => {
-  const l = JSON.stringify(pick(a, AKEYS)) + "\n";
-  return l.length > 262144 ? JSON.stringify(pick({ ...a, changes: [{ truncated: a.changes.length }] }, AKEYS)) + "\n" : l;
-};
-const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); return `${d}/${tm.slice(0, 7)}/${dev}.actions.jsonl`; };
 
 const relOk = p => st(p, 1024) && p.length > 0 && p[0] !== "/" && !p.includes("\\") && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
 const within = (p, f) => typeof p === "string" && typeof f === "string" && Boolean(f) && sub(norm(p), norm(f));
@@ -1022,8 +949,7 @@ class LifecycleService {
       root: place("lifecycle"), dirs: fs0 => fs0.filter(f => monthFolder(base(f))),
       files: this.files, records: this.records, problems: this.problems, stamps: this.stamps, dead: () => this.disposed,
       parse: async (f, ad) => {
-        const s = await ad.read(f.path), op = parseOperation(s, base(f.path));
-        chk(recordAt("lifecycle", op.id, op.at) === f.path);
+        const s = await ad.read(f.path), op = operationAt(f.path, s);
         return { id: op.id, rec: op, changed: !this.records.has(op.id) || operationText(this.records.get(op.id)) !== s };
       },
       onTmp: async f => {
