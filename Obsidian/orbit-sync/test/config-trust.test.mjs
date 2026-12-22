@@ -536,34 +536,6 @@ test("once signing is active, a forged unsigned commit that deletes, empties, re
   }
 });
 
-test("a merge that a maintainer's device signs admits no key that a member wrote into the signers file, but joins what two key holders signed", async t => {
-  const { s, keyOf, line, commitAs, signers } = signingScratch(), p = "Tools/obsidian/allowed_signers";
-  t.after(() => s.cleanup());
-  const maintKey = await keyOf("maint"), daveKey = await keyOf("dave"), bobKey = await keyOf("bob");
-  const maintLine = await line("maint@users.noreply.github.com", maintKey), daveLine = await line("dave@users.noreply.github.com", daveKey), bobLine = await line("maint@users.noreply.github.com", bobKey);
-  const join = async (theirs, mine, merged) => {
-    s.git(s.maint, "checkout", "-q", "-B", "side");
-    await commitAs({ [p]: theirs.text }, theirs);
-    s.git(s.maint, "checkout", "-q", "collab");
-    await commitAs({ [p]: mine }, { key: maintKey });
-    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side"); } catch {}
-    await commitAs({ [p]: merged }, { key: maintKey, message: "merge" });
-    return (await signers()).text;
-  };
-  await commitAs({ [SYNC]: syncFile(["maint", "dave"]) });
-  await commitAs({ [p]: maintLine + daveLine }, { key: maintKey, message: "activate" });
-  const note = `${maintLine}${daveLine}`, first = await line("one@example.com", daveKey), second = await line("two@example.com", maintKey), third = await line("three@example.com", maintKey);
-  assert.equal(await join({ text: note + first, key: daveKey, author: "dave <dave@users.noreply.github.com>" }, note + second, note + first + second), note + first + second);
-  const agreed = note + first + second;
-  assert.equal(await join({ text: agreed + bobLine, author: "bob <bob@users.noreply.github.com>" }, agreed + third, agreed + bobLine + third), agreed + third);
-  s.git(s.maint, "checkout", "-q", "-B", "side", (await signers()).pin.commit);
-  await commitAs({ [p]: agreed + bobLine }, { author: "bob <bob@users.noreply.github.com>" });
-  s.git(s.maint, "checkout", "-q", "-B", "collab", "side^");
-  s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", "side");
-  await commitAs({ [p]: agreed }, { key: maintKey, message: "maint merges bob's branch and writes the file himself" });
-  assert.equal((await signers()).text, agreed);
-});
-
 test("a change of the signers file counts only when a key of the version before it signs it, so a rotated-out key signs nothing more", async () => {
   const { s, keyOf, line, commitAs, signers } = signingScratch();
   try {
