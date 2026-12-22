@@ -13,6 +13,8 @@ module.exports = {
   "This page is not available for review.": "这个页面不在审阅范围内。",
   "The review could not be verified. Try again when Orbit Identity is ready.": "暂时无法核实审阅状态，请等 Orbit 身份就绪后再试。",
   "This page is not under review.": "这个页面不在审阅中。",
+  "Ask {owners} or one of this page's reviewers to request a review; the page was not changed.": "请联系 {owners} 或本页审阅人申请审阅，页面未改动。",
+  "Only reviewers and people who can edit this page can request a review; the page was not changed.": "只有审阅人和有编辑权限的成员可以申请审阅，页面未改动。",
   "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
   "Your review was recorded. Orbit will retry updating the banner without replacing your edits.": "审阅意见已记录。Orbit 会重试更新提示，不会覆盖你的修改。",
   "This review step is not available now.": "现在不能执行这个审阅步骤。",
