@@ -254,6 +254,7 @@ async function openSourceById(plugin, id) {
   await api.workspace.openSource(id);
 }
 
+const asShown = ({ heads, movedLinks }) => ({ expectedHeads: heads, ...(movedLinks ? { movedLinks } : {}) });
 async function guardTaskWrite(plugin, app, id, { resolve = false, check = null, missingMsg = "The task changed since it was displayed. Review it and try again.", follow = false } = {}) {
   const api = await plugin.readyProvider(true), raw = api.get("task", id);
   const cur = follow && raw ? followTasks(api, [raw])[0] : raw;
@@ -1083,7 +1084,7 @@ class TaskEditorModal extends BoardModal {
     this.saving = true;
     try {
       const draft = this.draft();
-      let api, patch = draft, resolve = false, heads = null;
+      let api, patch = draft, options = { resolve: false };
       if (this.record) {
         const res = await guardTaskWrite(this.plugin, this.app, this.id, { resolve: true, follow: true, missingMsg: "Task unavailable. Your inputs are kept." });
         api = res.api;
@@ -1095,8 +1096,7 @@ class TaskEditorModal extends BoardModal {
         patch = changedFields(this.base, draft);
         for (const k of cKeys) patch[k] = draft[k];
         assertUnchanged(taskFields(this.record), taskFields(cur), Object.keys(patch).filter(k => !cKeys.includes(k)));
-        heads = cur.heads;
-        resolve = cKeys.length > 0;
+        options = { resolve: cKeys.length > 0, ...asShown(cur) };
         if (this.inline) for (const k of Object.keys(patch)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete patch[k];
         for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete patch[f];
       } else {
@@ -1105,7 +1105,7 @@ class TaskEditorModal extends BoardModal {
         if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
       }
       let result = null;
-      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(heads ? { expectedHeads: heads } : {}) }); }
+      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, options); }
       catch (err) {
         if ((patch.related || patch.children) && /Unsupported native task field/.test(String(err?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
         throw err;
@@ -1691,7 +1691,7 @@ class TaskDetailPane {
     return this.guardedSave(this.id, null, ({ api, current }) => {
       const list = current.values[field] || [];
       const next = [...list.filter(item => !removed.includes(item)), ...added.filter(item => !list.includes(item))];
-      if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, { expectedHeads: current.heads });
+      if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, asShown(current));
     });
   }
 
@@ -1707,7 +1707,7 @@ class TaskDetailPane {
       if (field === "labels") return this.writeItems(field, before(field), next);
       return this.guardedSave(
         this.id, c => Object.keys(patch).every(k => same(shown(c, k), before(k))),
-        ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
+        ({ api, current }) => api.mutate("task", this.id, patch, asShown(current)),
       );
     };
     const action = input ? savingControl(input, input.dataset.value ?? shown(rec, name), save) : save;

@@ -1,0 +1,110 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { realServiceFixture } = require("./helpers/real-service.cjs");
+const { PathMoves } = require("../../orbit-collab-core/path-moves.js");
+const { parsePersonalTasks } = require("../../orbit-core/collab/personal-tasks.js");
+
+const BUDGET = "Notes/预算.md", MOVED = "Notes/去年预算.md", GUIDE = "Notes/说明.md", PLAN = "Notes/计划.md";
+const PAGES = { [MOVED]: "去年的预算\n", [GUIDE]: "说明\n", [PLAN]: "计划\n" };
+const sha = n => String(n).repeat(40);
+const commit = (n, ...changes) => ({ sha: sha(n), login: "bob", email: "", at: Date.parse("2026-12-01T09:00:00Z") + n * 60000, changes });
+const written = (path, n) => ({ status: "A", path, newBlob: sha(n) }), renamed = (oldPath, path) => ({ status: "R", oldPath, path });
+const removed = (path, n) => ({ status: "D", oldPath: path, path, oldBlob: sha(n) });
+
+async function indexed(t, f, history) {
+  const git = {
+    available: async () => true, head: async () => history.at(-1).sha, isAncestor: async () => true, dispose() {},
+    changes: async base => history.slice(history.findIndex(c => c.sha === base) + 1),
+  };
+  const moves = f.identity.moves = new PathMoves({ app: f.app, git, index: null, onChange: () => f.app.workspace.trigger("orbit-moves:changed") });
+  t.after(() => moves.dispose());
+  f.service.listen();
+  await moves.start();
+  return { git, moves };
+}
+
+const editor = (f, id) => { const dialog = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(id)); dialog.open(); return dialog; };
+const details = (f, id) => { const dialog = new f.taskModalsModule.TaskDetailModal(f.plugin, id); dialog.open(); return dialog; };
+const without = (list, path) => list.filter(other => other !== path);
+const until = async isDone => { for (let turn = 0; turn < 500 && !isDone(); turn++) await new Promise(resolve => setImmediate(resolve)); };
+const WAYS = {
+  "unlinking another one in the edit dialog": async (f, id) => {
+    const dialog = editor(f, id);
+    return async () => { dialog.setField("links", without(dialog.links, GUIDE)); dialog.form.emit("submit"); await until(() => dialog.disposed || dialog.error); assert.ok(dialog.disposed, dialog.live.textContent); };
+  },
+  "unlinking another one in the task details": async (f, id) => {
+    const { pane } = details(f, id);
+    return async () => { pane.changeItems("links", [GUIDE], []); await pane.saveQueue; await f.settle(); assert.equal(pane.error, ""); };
+  },
+  "changing the order in the task details": async (f, id) => {
+    const { pane } = details(f, id), rec = f.shown(id);
+    return async () => { pane.saveField("links", [...rec.values.links].reverse(), null, rec, "Change order"); await pane.saveQueue; await f.settle(); assert.equal(pane.error, ""); };
+  },
+};
+
+for (const [way, open] of Object.entries(WAYS)) {
+  for (const when of ["while Git does not answer", "while the commits of the pull are being read"]) test(`${way} keeps the link that a task brought with a pull, ${when}`, async t => {
+    const source = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "这期的预算\n" } });
+    t.after(() => source.cleanup());
+    const { id } = await source.createTask({ title: "跟进", links: [BUDGET, GUIDE] }), note = source.memberNote("alice"), text = source.memory.texts.get(note);
+    const f = await realServiceFixture({ notes: PAGES });
+    t.after(() => f.cleanup());
+    const history = [commit(1, written(BUDGET, 1)), commit(2, renamed(BUDGET, MOVED))], { git, moves } = await indexed(t, f, history), { changes } = git;
+    assert.equal(moves.resolve(BUDGET), MOVED);
+    const read = Promise.withResolvers();
+    git.changes = async base => { if (when.startsWith("while Git")) throw new Error("git log timed out"); await read.promise; return changes(base); };
+    history.push(commit(3, written(BUDGET, 3)), commit(4, written(note, 4)), commit(5, removed(BUDGET, 3)));
+    f.memory.put(note, text);
+    f.app.workspace.trigger("orbit-sync:pulled", { added: [note], modified: [], deleted: [], before: sha(2), after: sha(5) });
+    await f.service.scan();
+    await f.settle();
+    const stored = () => parsePersonalTasks(f.memory.texts.get(note)).tasks[0].data.links;
+    assert.deepEqual(f.shown(id).values.links, [BUDGET, GUIDE], "the task names its page, not the one that had the name before");
+    const saving = (await open(f, id))();
+    await new Promise(resolve => setImmediate(resolve));
+    git.changes = changes;
+    read.resolve();
+    await saving;
+    await moves.refresh();
+    await f.settle();
+    await f.service.repairRelations();
+    assert.deepEqual(stored(), way.startsWith("changing") ? [GUIDE, BUDGET] : [BUDGET]);
+  });
+
+  for (const when of ["while the task is written", "while the save waits for its turn"]) test(`${way} keeps a link that is shown at its new place, when another page turns out to stand there ${when}`, async t => {
+    const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "预算\n" } });
+    t.after(() => f.cleanup());
+    const { id } = await f.createTask({ title: "跟进", links: [BUDGET, GUIDE] }), stored = () => parsePersonalTasks(f.memory.texts.get(f.memberNote("alice"))).tasks[0].data.links;
+    f.app.vault.adapter.remove(BUDGET);
+    const history = [commit(1, written(BUDGET, 1)), commit(2, renamed(BUDGET, MOVED))], { moves } = await indexed(t, f, history);
+    await f.settle();
+    assert.deepEqual([f.shown(id).values.links, stored()], [[MOVED, GUIDE], [BUDGET, GUIDE]]);
+    const save = await open(f, id), turn = Promise.withResolvers();
+    if (when.endsWith("turn")) void f.service.enqueue(() => turn.promise);
+    history.push(commit(3, removed(MOVED, 1)), commit(4, written(MOVED, 4)));
+    const saving = save();
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+    if (when.endsWith("turn")) await moves.refresh();
+    turn.resolve();
+    await saving;
+    assert.equal(moves.resolve(BUDGET), null);
+    assert.deepEqual(stored(), way.startsWith("changing") ? [GUIDE, BUDGET] : [BUDGET]);
+  });
+}
+
+test("a save stores the new place of a linked document that moved, and two links to one document become one", async t => {
+  const f = await realServiceFixture({ notes: { ...PAGES, [BUDGET]: "预算\n" } });
+  t.after(() => f.cleanup());
+  const { id } = await f.createTask({ title: "跟进", links: [BUDGET, GUIDE, MOVED] }), stored = () => parsePersonalTasks(f.memory.texts.get(f.memberNote("alice"))).tasks[0].data.links;
+  f.app.vault.adapter.remove(BUDGET);
+  await indexed(t, f, [commit(1, written(BUDGET, 1)), commit(2, renamed(BUDGET, MOVED))]);
+  await f.settle();
+  assert.deepEqual(f.shown(id).values.links, [MOVED, GUIDE]);
+  const dialog = editor(f, id);
+  dialog.setField("links", [...dialog.links, PLAN]);
+  dialog.form.emit("submit");
+  await f.settle();
+  assert.deepEqual([dialog.disposed, stored()], [true, [MOVED, GUIDE, PLAN]]);
+});

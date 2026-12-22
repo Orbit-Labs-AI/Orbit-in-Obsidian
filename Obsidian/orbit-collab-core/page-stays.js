@@ -19,6 +19,7 @@ const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path);
 const once = (list, key) => [...new Map(list.map(item => [key(item), item])).values()];
 const need = ok => { if (!ok) throw new Error("The saved index of moves is damaged."); };
 const whole = (value, end = Infinity) => Number.isSafeInteger(value) && value >= 0 && value < end;
+const namesIn = commits => new Set(commits.flatMap(({ changes }) => changes.flatMap(({ path, oldPath }) => [path, oldPath].filter(Boolean).map(nfc))));
 
 class PageStays {
   constructor() { Object.assign(this, { graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), turns: 0, left: 0, changes: 0 }); }
@@ -92,13 +93,14 @@ class PageStays {
     const stays = this.at(path);
     return stays.length > 0 && !stays.some(isHere);
   }
+  hasRead(sha) { return Boolean(this.graph.of(sha)); }
 
   last(path) {
     const stays = this.at(path);
     return stays.filter(stay => !stays.some(next => next !== stay && stay.left.some(exit => knows(next.came, exit.by))));
   }
-  endsOf(page) {
-    const ends = [], seen = new Set(), go = stay => {
+  endsOf(page, seen) {
+    const ends = [], go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);
       if (isHere(stay)) ends.push({ stay, exit: null });
@@ -109,13 +111,16 @@ class PageStays {
   }
   whereabouts(path, exists, since = null) {
     const pages = since === null ? this.last(path) : this.at(path).filter(stay => isHere(stay) || stay.left.some(exit => stepOf(exit).at >= since)).sort(byArrival).slice(0, 1);
-    const ends = pages.map(page => this.endsOf(page)), places = new Map();
+    const ways = pages.map(() => new Set()), ends = pages.map((page, index) => this.endsOf(page, ways[index])), places = new Map();
     const live = list => list.filter(({ stay, exit }) => !exit && exists(stay.path));
     for (const { stay } of ends.flatMap(live).sort((a, b) => byArrival(a.stay, b.stay))) places.set(nfc(stay.path), stay.path);
     const one = pages.length === 1 || (places.size === 1 && ends.every(list => live(list).length));
     const told = pages.length === 1 || ends.every(list => list.every(({ exit }) => exit)) ? ends.flat() : [];
-    const sure = one && places.size === 1;
-    return { at: (one && [...places.values()].at(-1)) || null, sure, unclear: places.size > 0 && !sure, ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })) };
+    const state = one && places.size === 1 ? "moved" : places.size ? "split" : this.at(path).length ? "gone" : "unseen";
+    return {
+      state, at: (one && [...places.values()].at(-1)) || null, names: [path, ...ways.flatMap(way => [...way].map(stay => stay.path))].map(nfc),
+      ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })),
+    };
   }
 
   placesSince(path, { since = 0, gone = null, slack = 0 } = {}) {
@@ -182,4 +187,4 @@ class PageStays {
   }
 }
 
-module.exports = { PageStays, SHA, inOrder, nfc, once, stepOf };
+module.exports = { PageStays, SHA, inOrder, namesIn, nfc, once, stepOf };
