@@ -4,6 +4,7 @@ const properties = require("../../orbit-collab-core/properties");
 const { isObj, lf } = require("./git");
 const { tokens, lines, join } = require("./text-units");
 const { matches } = require("./text-align");
+const { withoutNumber } = require("./text-numbers");
 const { mergeText } = require("./text-merge");
 
 const CONTEXT = 64, MISSING = Symbol("missing");
@@ -24,7 +25,8 @@ const extension = path => {
   return d > 0 ? n.slice(d + 1) : d === 0 ? n.slice(1) : "";
 };
 
-const syntheticBase = (ours, theirs) => { const a = lines(ours); return join(matches(a, lines(theirs)).map(([i]) => a[i])); };
+const sameLines = (a, b) => matches(a.map(withoutNumber), b.map(withoutNumber));
+const syntheticBase = (ours, theirs, pairs = matches) => { const a = lines(ours); return join(pairs(a, lines(theirs)).map(([i]) => a[i])); };
 const splitFrontMatter = text => { const m = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text); return m ? { yaml: m[1] || "", body: text.slice(m[0].length) } : null; };
 const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
 const unquote = v => v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
@@ -283,7 +285,7 @@ function locate(text, from, to) {
 const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", ...extra });
 
 function mergeNote(base, ours, theirs, { words = true } = {}) {
-  const baseText = base ?? syntheticBase(ours, theirs), fo = words && splitFrontMatter(ours), ft = words && splitFrontMatter(theirs);
+  const baseText = base ?? syntheticBase(ours, theirs, words ? sameLines : matches), fo = words && splitFrontMatter(ours), ft = words && splitFrontMatter(theirs);
   const fb = (fo || ft) && splitFrontMatter(baseText), added = !fb && Boolean(fo) !== Boolean(ft);
   const parts = fo && ft ? [fb ?? { yaml: "", body: baseText }, fo, ft] : null;
   const separate = added || parts?.every(p => plainYaml(p.yaml));
@@ -319,7 +321,7 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
     catch { return finish(trim(co), [mkConflict("json", { pointer: null, base: cb ?? "", ours: trim(co), theirs: trim(ct) })]); }
   }
   const words = !CODE.has(ext), tasks = words && [co, ct].every(s => s.includes(TASK_REGION));
-  const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches })) || mergeNote(cb, co, ct, { words });
+  const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches: sameLines })) || mergeNote(cb, co, ct, { words });
   const text = trim(m.text);
   return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
