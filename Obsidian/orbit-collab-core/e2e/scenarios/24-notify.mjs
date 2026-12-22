@@ -117,7 +117,7 @@ const grid = host => host.eval(() => {
 const theme = (host, dark) => host.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, dark);
 
 export default {
-  name: 'notify', fixture: 'teamhub', title: 'Notify 0.1.0-dev.6: quiet start, paged panes, exact clicks, open-in setting, team activity on the UI kit', devices: ['maint', 'bob1', 'bob2'], timeout: 900000,
+  name: 'notify', fixture: 'teamhub', title: 'Notify starts quietly, pages the inbox, opens linked items and filters the team activity feed', devices: ['maint', 'bob1', 'bob2'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
     const started = await until(async () => {

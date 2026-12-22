@@ -1,3 +1,8 @@
+---
+added: 2026-12-22
+updated: 2026-12-23
+---
+
 # Orbit 测试工具包
 
 [English](README.md) | 简体中文
@@ -8,7 +13,7 @@ Orbit in Obsidian Team 的测试部件。每个部件可以单独用，也可以
 node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 ```
 
-运行器用 `impact.mjs` 和 `record-inputs.mjs` [筛选受影响的测试并统计各文件耗时](../orbit-collab-core/docs/testing.md#离线测试)，测试文件不必导入这两个模块。
+运行器用 `impact.mjs` 和 `record-inputs.mjs` [筛选受影响的测试并统计各文件耗时](../orbit-collab-core/docs/testing.zh-CN.md#离线测试)，测试文件不必导入这两个模块。
 
 测试按路径导入需要的部件。下面每个例子都是完整的文件，可以直接放进某个包的 `test/` 文件夹；本包有一个测试会把它们全部跑一遍。
 
@@ -113,7 +118,7 @@ test("a write and a refresh at the same time show both what was written and what
 
 运行较慢的场景可以用 `for (const [name, run] of oneSwapCases(scenario, { runs: 8, seed: 17 })) test(name, run);` 分开注册，每个用例单独计时。同一种子下，顺序与 `explore` 设置 `swaps: 1` 时相同：先跑两种基本顺序，再跑六种单次插队的顺序。单独跑某次插队时，会先记录基准顺序。各用例只共用调度计划，请在场景内部创建设备。可选的插队次数不足时，缺少的用例会报错。
 
-失败时会打印操作顺序和一个 `replay: [...]` 选项。把它粘到 `explore()` 的选项里，测试就只跑这一种顺序，成为回归测试。如果修好的代码再也走不到这个顺序，重放会通过，返回值里 `followed` 为 `false`，所以请把探索本身也留着。
+失败时会打印操作顺序和一个 `replay: [...]` 选项。把它粘到 `explore()` 的选项里，测试就只跑这一种顺序，成为回归测试。如果修好的代码再也走不到这个顺序，重放会通过，返回值会标明 `followed: false`，所以请把探索本身也留着。
 
 场景每次运行必须做同样的事：时间、随机值和文件都要取自传给它的对象。
 
@@ -203,10 +208,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
 
-- **像人一样操作：** `click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
-- **尺寸与样式：** `<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
-- **窗口：** `openWindow()` 打开第二个窗口，它像弹出窗口一样有自己的一套类；`resize`、`setMedia({ dark: true })`、`hide` 和 `setOnline` 改变周围环境。
-- **残留：** 先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
+- 像人一样操作：`click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
+- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
+- 窗口：`openWindow()` 打开第二个窗口，它像弹出窗口一样有自己的一套类；`resize`、`setMedia({ dark: true })`、`hide` 和 `setOnline` 改变周围环境。
+- 残留：先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
 
 这个 DOM 没有的东西会直接报错：shadow 树、伪元素、`execCommand`、不认识的媒体特性和样式名。
 
