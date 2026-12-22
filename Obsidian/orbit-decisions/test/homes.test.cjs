@@ -3,7 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createObsidian } = require("../../orbit-testkit/index.mjs");
-const { blockOf } = require("./helpers/decision-host.cjs");
+const { blockOf, createNote } = require("./helpers/decision-host.cjs");
 const { gitAnswering } = require("./helpers/vote-pages.cjs");
 
 const ID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", ID_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -40,11 +40,7 @@ async function pages(t, { notes = {}, stored = null, decisions = [], deleted = [
     savedKeys: () => Object.keys(dom.localStorage),
     waitingSaves: () => clock.pending().filter(({ callback }) => String(callback).includes("saveTimer")).length,
     gitReads: () => git.calls.filter(call => call.startsWith("read")),
-    async write(path, text) {
-      const file = vault.getFileByPath(path), folder = path.slice(0, path.lastIndexOf("/"));
-      if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
-      return settled(file ? vault.modify(file, text) : vault.create(path, text));
-    },
+    write(path, text) { const file = vault.getFileByPath(path); return settled(file ? vault.modify(file, text) : createNote(vault, path, text)); },
     remove: path => settled(vault.delete(vault.getFileByPath(path))),
     rename: (path, to) => settled(host.fileManager.renameFile(vault.getFileByPath(path), to)),
   };

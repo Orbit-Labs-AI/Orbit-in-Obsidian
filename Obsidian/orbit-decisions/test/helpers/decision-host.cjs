@@ -25,6 +25,16 @@ function decisionValues(overrides = {}) {
   };
 }
 
+async function makeFolderOf(vault, path) {
+  const folder = path.slice(0, path.lastIndexOf("/"));
+  if (folder && !vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
+}
+
+async function createNote(vault, path, text) {
+  await makeFolderOf(vault, path);
+  return vault.create(path, text);
+}
+
 const blockOf = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\`\n`;
 
 function createMember(clock, login, { format, tieBreaker, admins, members }, vault = null, files = {}) {
@@ -41,11 +51,7 @@ function createMember(clock, login, { format, tieBreaker, admins, members }, vau
     workspace: {
       version: 1,
       async ensureStore() {},
-      async createDocument(path, text) {
-        const folder = path.slice(0, path.lastIndexOf("/"));
-        if (!own.getAbstractFileByPath(folder)) await own.createFolder(folder);
-        return own.create(path, text);
-      },
+      createDocument: (path, text) => createNote(own, path, text),
     },
     getActor: () => account,
     isAdmin,
@@ -117,11 +123,7 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
       if (text) dom.paste(text); else dom.press("Backspace");
     },
     leave: undo => { places.push(undo); },
-    async createNote(path, text) {
-      const { vault } = member, folder = path.slice(0, path.lastIndexOf("/"));
-      if (folder && !vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
-      return vault.create(path, text);
-    },
+    createNote: (path, text) => createNote(member.vault, path, text),
     async openNote(path, cursor = { line: 0, ch: 0 }) {
       const leaf = app.workspace.getLeaf(false);
       await leaf.openFile(member.vault.getFileByPath(path));
@@ -131,8 +133,8 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
     command: id => app.commands.executeCommandById("orbit-decisions:" + id),
     quickVote: () => doc.querySelector(".orbit-decisions-quick"),
     async movePage(from, to) {
-      const { vault } = member, folder = to.slice(0, to.lastIndexOf("/"));
-      if (folder && !vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
+      const { vault } = member;
+      await makeFolderOf(vault, to);
       await clock.until(app.fileManager.renameFile(vault.getFileByPath(from), to));
       await clock.advance(0);
     },
@@ -250,6 +252,6 @@ async function refusalOf(run) {
 }
 
 module.exports = {
-  decisionHost, voteTeam, decisionValues, blockOf, deletePageOf, holdWrites, refusalOf, deferred,
+  decisionHost, voteTeam, decisionValues, blockOf, createNote, deletePageOf, holdWrites, refusalOf, deferred,
   DECISION_ID, OTHER_DECISION_ID, THIRD_DECISION_ID, LOCKED, MINUTE, HOUR, DAY,
 };

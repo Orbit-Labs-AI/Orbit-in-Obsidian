@@ -10,7 +10,7 @@ async function markdownReceived(host, source) {
   const { renderMarkdown } = host.source("orbit-decisions/src/ui.js");
   renderMarkdown(new host.obsidian.Component(), host.place(), source, host.app);
   await host.settle();
-  return host.renders.at(-1);
+  return host.renders.at(-1).replaceAll("\u2060", "");
 }
 
 describe("decision dialog rendering", () => {
