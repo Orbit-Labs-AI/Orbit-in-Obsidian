@@ -95,7 +95,7 @@ class AccessPart {
     return found;
   }
 
-  async holdAccess(stage, candidates, tracked, entries = []) {
+  async holdAccess(stage, candidates, tracked, entries, index) {
     const pending = await this.loadPending();
     this.accessGuardNow = null;
     const guard = this.hooks.access ? await this.hooks.access() : null;
@@ -123,7 +123,7 @@ class AccessPart {
       const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { tracked, policies });
       if (refused.size) {
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
-        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies })) held.set(p, e);
+        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies, index })) held.set(p, e);
         await this.pairMoves(held, stage, actionOf, staged);
       }
     }
@@ -202,7 +202,7 @@ class AccessPart {
     await this.writePending();
   }
 
-  async judgeRefused(refused, { context, actor, guard, staged, tracked, policies }) {
+  async judgeRefused(refused, { context, actor, guard, staged, tracked, policies, index }) {
     const head = this.lastTips?.head || await revParseHead(this.git), team = await this.accessContext();
     const renames = `${this.renameVersion || 0}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
     for (const p of refused.keys()) {
@@ -212,10 +212,13 @@ class AccessPart {
     this.accessVerdicts ||= new Map();
     for (const p of [...this.accessVerdicts.keys()]) if (!refused.has(p)) this.accessVerdicts.delete(p);
     const fresh = [...refused.keys()].filter(p => this.accessVerdicts.get(p)?.key !== keys.get(p));
-    const readable = fresh.filter(p => refused.get(p).action !== "create" && TEXT.test(p));
-    let blobs = new Map(), unread = false;
+    const readable = fresh.filter(p => refused.get(p).action !== "create" && TEXT.test(p)), allowed = new Set();
+    let blobs = new Map(), now = new Map(), unread = false;
     if (readable.length) {
-      try { blobs = await this.catBlobs(readable.map(p => `${head}:${p}`)); }
+      try {
+        now = await index.take(readable.filter(p => refused.get(p).action === "edit"));
+        blobs = await this.catBlobs([...readable.map(p => `${head}:${p}`), ...[...now.values()].filter(Boolean).map(e => e.sha)]);
+      }
       catch (err) { unread = true; this._log("warn", "sync.access-read-failed", { count: readable.length, error: errName(err) }); }
     }
     const follows = fresh.some(p => refused.get(p).action === "edit")
@@ -224,14 +227,14 @@ class AccessPart {
     for (const p of fresh) {
       if (unread && readable.includes(p)) continue;
       const item = refused.get(p), before = blobs.get(`${head}:${p}`) || null;
-      const after = item.action === "edit" && before ? await this.readBounded(p) : null;
+      const after = item.action !== "edit" ? null : now.has(p) ? blobs.get(now.get(p)?.sha) || null : before;
       const verdict = this.verdictOf({ path: p, action: item.action, before, after, actor, context, follows, team, doc: policies.get(p) });
-      this.accessVerdicts.set(p, { key: keys.get(p), verdict });
+      if (verdict.held) this.accessVerdicts.set(p, { key: keys.get(p), verdict }); else allowed.add(p);
     }
     const out = new Map();
     for (const [p, item] of refused) {
-      const entry = this.accessVerdicts.get(p), v = entry?.key === keys.get(p) ? entry.verdict : null;
-      if (v?.held !== false) out.set(p, { ...item, mixed: Boolean(v?.mixed) });
+      const entry = this.accessVerdicts.get(p);
+      if (!allowed.has(p)) out.set(p, { ...item, mixed: entry?.key === keys.get(p) && Boolean(entry.verdict.mixed) });
     }
     return out;
   }

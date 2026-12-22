@@ -376,6 +376,7 @@ describe("a change that waits for its owner while a pull lands", () => {
       bob.faults.fail(op => arrived && /^git (cat-file|ls-tree|hash-object)$/.test(op) && index++ === nth && (failed = true), { code: () => gitFailure("fatal: unable to create thread: Resource temporarily unavailable\n") });
       await bob.sync("timer");
       await bob.sync("manual");
+      await bob.sync("manual");
       assert.equal(bob.text(RULED), `${OWN}${page(RULED, version)}`, `read ${nth} failed: the held note`);
       assert.equal(teamsText(team, OPEN), `${page(OPEN, version)}${typed}`, `read ${nth} failed: the open note`);
       assert.deepEqual(bob.paths().filter(name => name.includes("conflicts/")), [], `read ${nth} failed: no conflict`);

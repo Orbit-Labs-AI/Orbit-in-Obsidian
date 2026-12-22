@@ -3,7 +3,8 @@
 const nodePath = require("node:path");
 const { constants } = require("node:fs");
 const { randomUUID, randomBytes } = require("node:crypto");
-const { ensureWrite, rawChanges, revParseHead } = require("./git");
+const { ensureWrite, revParseHead } = require("./git");
+const { CommitIndex, changedGroups, entryLines } = require("./commit-index");
 const { COMMIT_TOKEN_REL } = require("./protection");
 const { SyncStop, SyncWait } = require("./engine-access");
 const { isTaken } = require("./replace-file");
@@ -24,17 +25,17 @@ function commitTitle(d, count) {
     + `${s}${pad(Math.floor(a / 60))}:${pad(a % 60)} · ${count} files`;
 }
 
-function changedGroups(groups, parent, actual) {
-  const changed = new Set();
-  for (const { head, blobs } of groups) {
-    if (head !== parent || [...blobs].some(([p, oid]) => actual.get(p) !== oid)) {
-      for (const p of blobs.keys()) changed.add(p);
+class CommitPart {
+  async withCommitIndex(work) {
+    const index = new CommitIndex({ fs: this.fs, git: this.git, source: this.gitFile("index"), file: this.gitFile(`${INDEX}${randomUUID()}`), maxBytes: this.settings.maxBytes });
+    try { return await work(index); }
+    finally {
+      const count = [...index.left.values()].filter(reason => !reason).length;
+      if (count) { this.dirty = true; this._log("info", "sync.staged-elsewhere", { count }); }
+      await index.close();
     }
   }
-  return changed;
-}
 
-class CommitPart {
   async withPrivateIndex(tree, work) {
     const index = this.gitFile(`${INDEX}${randomUUID()}`), env = { GIT_INDEX_FILE: index };
     try { await this.git.run(["read-tree", tree], { env }); return await work(env); }
@@ -62,9 +63,7 @@ class CommitPart {
   }
 
   setIndex(pairs, opts = {}) {
-    const zero = "0".repeat(this.lastTips.head.length || 40);
-    const lines = pairs.map(([p, e]) => `${e ? `${e.mode} ${e.sha}` : `0 ${zero}`}\t${p}\0`);
-    return this.git.run(["update-index", "-z", "--index-info"], { ...opts, input: Buffer.from(lines.join(""), "utf8") });
+    return this.git.run(["update-index", "-z", "--index-info"], { ...opts, input: entryLines(pairs, this.lastTips.head.length || 40) });
   }
 
   async moveBranch(repo, to, from, note) {
@@ -78,27 +77,6 @@ class CommitPart {
     const changed = changedGroups(groups, await revParseHead(this.git) === parent ? parent : "", hashes);
     if (changed.size) this.dirty = true;
     return paths.filter(p => !changed.has(p));
-  }
-
-  async stagedTree(parent, checked, groups) {
-    const base = parent || await this.git.trimmed(["hash-object", "-t", "tree", "--stdin"]);
-    const changes = async tree => ({ tree, ...rawChanges(await this.git.fields(["diff-tree", "-r", "-z", "-M", "--raw", base, tree])) });
-    const staged = await changes(await this.git.trimmed(["write-tree"]));
-    const actual = new Map();
-    if (groups?.length) {
-      for (const { path, now } of staged.entries) {
-        if (checked.get(path) === (now ? "kept" : "deleted") && (!now || /^100/.test(now.mode))) actual.set(path, now?.sha || "");
-      }
-    }
-    const changed = changedGroups(groups || [], parent, actual);
-    const foreign = staged.entries.filter(e => changed.has(e.path) || checked.get(e.path) !== (e.now ? "kept" : "deleted"));
-    if (!foreign.length) return staged;
-    this.dirty = true;
-    this._log("info", "sync.staged-elsewhere", { count: foreign.length });
-    return this.withPrivateIndex(staged.tree, async env => {
-      await this.setIndex(foreign.map(e => [e.path, e.was]), { env });
-      return changes(await this.git.trimmed(["write-tree"], { env }));
-    });
   }
 
   async commitHooks(names = COMMIT_HOOKS) {
@@ -116,44 +94,45 @@ class CommitPart {
     }
   }
 
-  async runPreCommit() {
+  async runPreCommit(index) {
     const token = randomBytes(32).toString("hex"), file = this._gitRel(COMMIT_TOKEN_REL);
     try {
       await ensureWrite(this.fs, file, `${token}\n`, { mode: 0o600 });
-      await this.runHook("pre-commit", [], { ORBIT_SYNC_COMMIT_TOKEN: token });
+      await index.lend(env => this.runHook("pre-commit", [], { ...env, ORBIT_SYNC_COMMIT_TOKEN: token }));
     } finally { await this.fs.unlink(file).catch(() => {}); }
   }
 
-  async commitTree({ tree, named }, parent, { hooks, sign }) {
+  async commitTree({ tree, named }, index, { hooks, sign }) {
     let trailer = "";
     try { trailer = String((await this.hooks.commitTrailer?.(named)) || "").trim(); } catch {}
     const title = commitTitle(new Date(this.clock.now()), named.length), texts = [title, trailer].filter(Boolean);
     const edits = hooks.filter(h => h.endsWith("commit-msg")), file = this.gitFile("COMMIT_EDITMSG");
     if (edits.length) await this.fs.writeFile(file, `${texts.join("\n\n")}\n`);
-    for (const h of edits) await this.runHook(h, h === "commit-msg" ? [file] : [file, "message"]);
+    for (const h of edits) await index.lend(env => this.runHook(h, h === "commit-msg" ? [file] : [file, "message"], env));
     const message = edits.length ? ["-F", file] : texts.flatMap(text => ["-m", text]);
-    return { title, commit: await this.git.trimmed(["commit-tree", tree, ...(parent ? ["-p", parent] : []), ...(sign ? ["-S"] : []), ...message]) };
+    return { title, commit: await this.git.trimmed(["commit-tree", tree, ...(index.parent ? ["-p", index.parent] : []), ...(sign ? ["-S"] : []), ...message]) };
   }
 
-  async commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned, groups }) {
-    const hooks = await this.commitHooks();
-    if (hooks.includes("pre-commit")) await this.runPreCommit();
-    let staged = await this.stagedTree(parent, checked, groups), made;
+  async commitChecked(repo, index, paths, { signing, needsSigning, holdUnsigned, groups }) {
+    let staged = await index.treeOf(paths, groups), made;
     if (!staged.named.length) return null;
-    let signed = signing.sign || (signing.usable && staged.named.some(p => this.hooks.signersFile?.(p) === true));
-    try { made = await this.commitTree(staged, parent, { hooks, sign: signed || (signing.wanted && !signing.ssh) }); }
+    const hooks = await this.commitHooks();
+    if (hooks.includes("pre-commit")) await this.runPreCommit(index);
+    let signed = signing.sign || (signing.usable && staged.paths.some(p => this.hooks.signersFile?.(p) === true));
+    try { made = await this.commitTree(staged, index, { hooks, sign: signed || (signing.wanted && !signing.ssh) }); }
     catch (err) {
       if (!signed || !signingFailed(err)) throw err;
       this.noteSigningFailure(err);
       signed = false;
-      const unsigned = staged.named.filter(needsSigning);
-      if (unsigned.length) { await this.git.chunked(["reset", "-q"], unsigned); holdUnsigned(unsigned, true); }
-      for (const p of unsigned) checked.delete(p);
-      staged = await this.stagedTree(parent, checked, groups);
+      const unsigned = staged.paths.filter(needsSigning);
+      if (unsigned.length) holdUnsigned(unsigned, true);
+      staged = await index.treeOf(paths.filter(p => !unsigned.includes(p)), groups);
       if (!staged.named.length) return null;
-      made = await this.commitTree(staged, parent, { hooks, sign: false });
+      made = await this.commitTree(staged, index, { hooks, sign: false });
     }
-    await this.moveBranch(repo, made.commit, parent, `commit: ${made.title}`);
+    await this.onBranch(repo);
+    await this.setIndex(staged.entries.map(e => [e.path, e.now]));
+    await this.moveBranch(repo, made.commit, index.parent, `commit: ${made.title}`);
     if (hooks.includes("post-commit")) await this.runHook("post-commit").catch(() => {});
     return { ...staged, commit: made.commit, signed };
   }
