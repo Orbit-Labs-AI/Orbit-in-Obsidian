@@ -73,21 +73,29 @@ function createGitHistorySource({ git }) {
   let lastHead = "", headSync = null, knownBytes = 0;
   const sizeOf = v => (typeof v === "string" ? v.length * 2 : 0);
 
+  const reading = new Map();
   const texts = async blobs => {
-    const wanted = [...new Set(blobs.filter(b => b && !known.has(b)))];
-    const results = wanted.length ? await git.blobs(wanted, { maxBytes: MAX_BYTES }) : new Map();
-    for (const b of wanted) {
-      const e = results.get(b), val = e && typeof e.text === "string" && !e.truncated ? e.text : undefined;
-      if (val === undefined) continue;
-      known.set(b, val);
-      knownBytes += sizeOf(val);
-    }
-    const local = new Map();
+    const local = new Map(), wanted = [], batches = new Set();
     for (const b of blobs) {
       if (!b || local.has(b)) continue;
-      const v = known.get(b);
+      local.set(b, known.get(b));
+      if (known.has(b)) continue;
+      if (reading.has(b)) batches.add(reading.get(b));
+      else wanted.push(b);
+    }
+    if (wanted.length) {
+      const batch = git.blobs(wanted, { maxBytes: MAX_BYTES }).finally(() => {
+        for (const b of wanted) reading.delete(b);
+      });
+      for (const b of wanted) reading.set(b, batch);
+      batches.add(batch);
+    }
+    for (const results of await Promise.all(batches)) {
+      for (const [b, e] of results) if (local.has(b) && typeof e?.text === "string" && !e.truncated) local.set(b, e.text);
+    }
+    for (const [b, v] of local) {
       if (v === undefined) continue;
-      local.set(b, v);
+      knownBytes += sizeOf(v) - sizeOf(known.get(b));
       known.delete(b);
       known.set(b, v);
     }

@@ -66,6 +66,32 @@ test("an uncommitted passage is searched once per note history, not once per vau
   assert.equal((await r.source.versions(file, look))?.base.id, saved);
 });
 
+test("concurrent readers share overlapping blobs without counting a text twice against the cache limit", async () => {
+  const { explore } = await import("../../orbit-testkit/schedule.mjs");
+  const ids = ["1", "2", "3", "4"].map(digit => digit.repeat(40));
+  const log = ids.map((id, i) => `\0C${id}\0${i + 1}\n:100644 100644 ${ids[i - 1] || "0".repeat(40)} ${id} M\tPlan.md`).reverse().join("\n");
+  await explore(async ({ step }) => {
+    const seen = [], body = "x".repeat(1500000);
+    const source = createGitHistorySource({ git: {
+      head: async () => ids.at(-1),
+      run: async () => ({ stdout: log }),
+      async blobs(wanted) {
+        seen.push(...wanted);
+        await step("read batch");
+        return new Map(wanted.map(id => [id, { text: body + id }]));
+      },
+    } });
+    const ask = i => source.versions("Plan.md", { blob: ids[i] }, { limit: 2 });
+    const [first, second] = await Promise.all([ask(0), ask(1)]);
+    assert.equal(first.versions[1].text.slice(-40), ids[2]);
+    assert.equal(second.versions[1].text.slice(-40), ids[3]);
+    const before = seen.length;
+    await ask(0); await ask(1);
+    assert.equal(seen.length - before, 0, "all four texts fit within the cache");
+    assert.deepEqual(seen.sort(), ids);
+  });
+});
+
 test("a temporary failure reading or inspecting a version is not a permanent miss for its anchor", async () => {
   const r = repo(), file = "Plan.md";
   r.put(file, "here"); r.commit("base");
