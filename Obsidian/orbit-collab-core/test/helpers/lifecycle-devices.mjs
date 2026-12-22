@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { createGate } from "../../../orbit-testkit/gate.mjs";
-import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
+import { describeApp, describeView, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const { createSandbox } = require("../load.cjs");
@@ -261,7 +261,7 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
         get: (kind, id) => (kind === "task" && workspace.get(id)) || journal.get(kind, id),
         list: kind => (kind === "task" ? [...workspace.list(), ...journal.list(kind).filter(record => !workspace.has(record.id))] : journal.list(kind)),
         mutate: (kind, id, patch, options = {}) => (kind === "task" && workspace.get(id) ? workspace.updateTask(id, patch, options) : journal.mutate(kind, id, patch, { ...options, expectedHeads: options.expectedHeads ?? journal.get(kind, id)?.heads ?? [] })),
-        purge: (kind, id, options) => journal.purge(kind, id, options), restore: receipt => journal.restore(receipt), archive: (kind, id, options) => journal.archive(kind, id, options), unarchive: (kind, id) => journal.unarchive(kind, id),
+        purge: (kind, id, options) => journal.purge(kind, id, options), restore: receipt => journal.restore(receipt), archive: (kind, id, options) => journal.archive(kind, id, options), unarchive: (kind, id, options) => journal.unarchive(kind, id, options),
         hidden: (kind, id) => journal.hidden(kind, id), held: (kind, id) => (kind === undefined ? journal.held() : journal.heldRecord(kind, id)), isCold: (kind, id) => journal.isCold(kind, id), thaw: spec => journal.thaw(spec),
       };
       app.plugins.plugins = { "orbit-identity": { api: plugin.api }, ...(sync ? { "orbit-sync": { api: sync } } : {}) };
@@ -314,6 +314,31 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
   return self.boot();
 }
 
+export async function startDevice(t, files, options = {}) {
+  const device = createDevice({ files, ...options });
+  t.after(() => device.dispose());
+  return device.start();
+}
+
+export async function cutAt(device, { op, path: at, stage }, run) {
+  const { gate } = device, ended = new Promise(resolve => gate.program.endings.add(() => resolve("cut")));
+  gate.cutWith(entry => (entry.op === op && entry.path === at ? stage : null));
+  const result = await Promise.race([ended, run().then(() => "done", error => error.message)]);
+  gate.cutWith(null);
+  if (result !== "cut") throw new Error("The program was to end " + stage + " " + op + " " + at + ", but the run went on: " + result);
+}
+
+export function openInEditor(device, file, text) {
+  const editor = { text, getValue: () => editor.text };
+  device.leaves.push({ view: printsAs({ file: device.file(file), editor }, describeView) });
+  return editor;
+}
+
+export function whileWaitingForSync(device, change) {
+  const { service } = device, hold = service.withSync.bind(service);
+  service.withSync = (work, options) => hold(async () => { await change(); return work(); }, options);
+}
+
 export function connect(...devices) {
   const isOwn = file => /^\.(?:obsidian|trash)(?:\/|$)/.test(file);
   const textsOf = device => new Map([...device.disk].filter(([file]) => !isOwn(file)).map(([file, entry]) => [file, entry.text]));
@@ -341,5 +366,7 @@ export function connect(...devices) {
 const HASH = "0".repeat(64);
 export const uuid = number => "00000000-0000-4000-8000-" + String(number).padStart(12, "0");
 export const pageLink = target => ({ kind: "page", target, relation: "link" });
+export const pageWithId = (number, text) => "---\norbit_document_id: " + uuid(number) + "\n---\n" + text;
+export const taskAbout = page => ({ title: "Prepare it", description: "", status: "todo", assignee: "", priority: "none", labels: [], project: "", cycle: "", due: "", note: page, decisionId: "", blockedBy: [], rank: 0, archived: false, parentId: "", permission: "team", editors: [] });
 export const decisionAbout = (page, values = {}) => ({ title: "Which one?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", links: page ? [pageLink(page)] : [], ...values });
 export const threadOn = (id, page, text = "Please check") => ({ taskId: "", text, deleted: false, decisionId: "", parentId: "", documentId: id, anchor: { kind: "document", path: page, documentKey: "", documentHash: HASH, textHash: HASH, from: 0, to: 0, quote: "", prefix: "", suffix: "" }, resolved: false });

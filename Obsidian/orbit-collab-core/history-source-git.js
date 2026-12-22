@@ -143,15 +143,24 @@ function createGitHistorySource({ git }) {
     const { stdout } = await git.run(["log", ...options, rev, "--", ...spec], { maxBuffer: 64 * 1024 * 1024 });
     return Buffer.isBuffer(stdout) ? stdout.toString("utf8") : String(stdout || "");
   };
-  const readLog = async (name, rev) => parseFileLog(await log(LOG, rev, [`:(literal)${name}`]));
-
-  const renameAt = (sha, side, name) => once([sha, side, name].join("\0"), async () => {
-    if (typeof git.diff !== "function") return null;
-    for (const parent of (await log(["-1", "--format=%P"], sha)).trim().split(/\s+/).filter(Boolean)) {
-      const found = (await git.diff(parent, sha)).find(e => e[side] === name && e.oldPath && e.path && e.oldPath !== e.path && e.newBlob);
-      if (found) return { path: found.path, oldPath: found.oldPath, newBlob: found.newBlob, parent };
+  const readLog = async (name, rev) => {
+    const spec = [`:(literal)${name}`], list = parseFileLog(await log(LOG, rev, spec));
+    if (typeof git.diff === "function" && list.some(x => x.blob && !x.isNew)) {
+      const merges = await log(["--merges", "-m", "--no-renames", "--diff-filter=A", "--format=%H %P"], rev, spec);
+      const parents = new Map(merges.trim().split("\n").map(line => { const [sha, ...ids] = line.split(" "); return [sha, ids]; }));
+      for (const item of list) if (parents.has(item.sha)) item.originalParents = parents.get(item.sha);
     }
-    return null;
+    return list;
+  };
+
+  const renamesAt = ({ sha, originalParents }, side, name) => once([sha, side, name].join("\0"), async () => {
+    if (typeof git.diff !== "function") return [];
+    const entries = [], parents = originalParents || (await log(["-1", "--format=%P"], sha)).trim().split(/\s+/).filter(Boolean);
+    for (const parent of parents) {
+      const found = (await git.diff(parent, sha)).find(e => e[side] === name && e.oldPath && e.path && e.oldPath !== e.path && e.newBlob);
+      if (found) entries.push({ oldPath: found.oldPath, newBlob: found.newBlob, parent });
+    }
+    return entries;
   });
 
   const lineage = async (path, head) => {
@@ -159,18 +168,17 @@ function createGitHistorySource({ git }) {
     for (let n = 0; n < work.length && n < NAMES_MAX; n++) {
       const { name, rev, heir } = work[n], list = await (heir ? once(rev + "\0" + name, () => readLog(name, rev)) : readLog(name, rev)), own = new Map();
       for (const found of list) if (!items.has(found.sha)) { const item = { ...found }; own.set(item.sha, item); items.set(item.sha, item); }
-      if (heir) { const inner = new Set(list.flatMap(x => x.parents)); heir.parents = [...heir.parents, ...[...own.keys()].filter(sha => !inner.has(sha))]; }
+      if (heir) { const inner = new Set(list.flatMap(x => x.parents)); heir.parents = [...heir.parents, ...list.map(x => x.sha).filter(sha => !inner.has(sha))]; }
       const stands = new Set();
       for (const item of own.values()) {
         const parents = item.parents.filter(sha => own.has(sha)), stood = parents.filter(sha => stands.has(sha));
         if (item.blob || (!item.deleted && stood.length)) stands.add(item.sha);
         if (item.deleted) {
-          const away = stood.length === parents.length ? await renameAt(item.sha, "oldPath", name) : null;
+          const [away] = stood.length === parents.length ? await renamesAt(item, "oldPath", name) : [];
           if (away) item.blob = away.newBlob;
           if (away || stood.length < parents.length) item.deleted = false;
-        } else if (item.blob && item.isNew && !stood.length) {
-          const origin = await renameAt(item.sha, "path", name);
-          if (origin) work.push({ name: origin.oldPath, rev: origin.parent, heir: item });
+        } else if (item.blob && (item.originalParents || (item.isNew && !stood.length))) {
+          for (const origin of await renamesAt(item, "path", name)) work.push({ name: origin.oldPath, rev: origin.parent, heir: item });
         }
       }
     }
