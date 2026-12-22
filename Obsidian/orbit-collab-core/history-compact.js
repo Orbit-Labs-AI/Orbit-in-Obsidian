@@ -3,6 +3,7 @@ const { createHash } = require("node:crypto");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { assertPhysicalPath } = require("./markdown");
 const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = require("./history-store");
+const { ChangeRuns } = require("./history-runs");
 
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const HOUR_MS = 36e5, READ_BATCH = 64;
@@ -71,11 +72,7 @@ const itemless = r => OBSERVATIONS.has(r.action) && Array.isArray(r.before) && A
 const byTime = (a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id);
 
 function dropDuplicates(records, counts, packed = []) {
-  const seen = new Map(), kept = [], between = [];
-  const forget = entry => {
-    if (entry.taskId) seen.delete(entry.taskId);
-    for (const id of entry.items) seen.delete(id);
-  };
+  const runs = new ChangeRuns(HOUR_MS), kept = [], between = [];
   if (records.length > 1) for (const { pack, index } of packed) {
     const entry = pack.entries[index];
     if (byTime(records[0], entry) < 0 && byTime(entry, records.at(-1)) < 0) between.push(entry);
@@ -83,14 +80,13 @@ function dropDuplicates(records, counts, packed = []) {
   between.sort(byTime);
   let nextPack = 0;
   for (const r of records) {
-    while (nextPack < between.length && byTime(between[nextPack], r) < 0) forget(between[nextPack++]);
-    if (!OBSERVATIONS.has(r.action) || !Array.isArray(r.before) || !Array.isArray(r.after)) { forget(entryOf(r)); kept.push(r); continue; }
+    while (nextPack < between.length && byTime(between[nextPack], r) < 0) runs.end(between[nextPack++]);
+    if (!OBSERVATIONS.has(r.action) || !Array.isArray(r.before) || !Array.isArray(r.after)) { runs.end(entryOf(r)); kept.push(r); continue; }
     const at = Date.parse(r.at), before = sideOf(r.before), after = sideOf(r.after);
-    if (!before || !after || !Number.isFinite(at)) { forget(entryOf(r)); kept.push(r); continue; }
+    if (!before || !after || !Number.isFinite(at)) { runs.end(entryOf(r)); kept.push(r); continue; }
     const gone = new Set();
     for (const id of new Set([...before.keys(), ...after.keys()])) {
-      const change = stable([before.get(id) ?? null, after.get(id) ?? null]), prev = seen.get(id);
-      if (prev?.change === change && at - prev.at <= HOUR_MS) gone.add(id); else seen.set(id, { change, at });
+      if (runs.repeats(id, stable([before.get(id) ?? null, after.get(id) ?? null]), at)) gone.add(id);
     }
     if (!gone.size) { kept.push(r); continue; }
     counts.duplicateItems += gone.size;

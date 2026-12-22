@@ -6,6 +6,7 @@ const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { assertPhysicalPath } = require("./markdown");
 const { place, recordAt, currentLayout, monthFolder, within } = require("./store-layout");
 const { t } = require("../orbit-core/runtime/i18n");
+const { ChangeRuns } = require("./history-runs");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
@@ -93,10 +94,9 @@ function changedPair(before, after) {
   return [left, right];
 }
 
-function sameChange(record, id, pair) {
-  const find = l => (Array.isArray(l) ? l.find(i => plain(i) && i.id === id) : undefined);
-  const b = find(record?.before), a = find(record?.after);
-  return Boolean(b && a) && stable(changedPair(observedItem(b), observedItem(a))) === stable(pair);
+function changeIn(record, id) {
+  const [before, after] = [record.before, record.after].map(list => observedItem(Array.isArray(list) ? list.find(i => i?.id === id) : null));
+  return stable(before && after ? changedPair(before, after) : [before, after]);
 }
 
 function involved(before, after, observer) {
@@ -428,27 +428,21 @@ class HistoryStore {
     }
     return out;
   }
-  latest(ids, observer) {
+  repeated(changes, observer) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
-      const wanted = new Set(ids), best = new Map();
-      const consider = (e, by, loc) => {
-        if (by !== observer || !OBSERVATION_ACTIONS.has(e.action)) return;
-        for (const id of e.items) {
-          if (!wanted.has(id)) continue;
-          const cur = best.get(id);
-          if (!cur || cmpTime(cur.entry.at, e.at) < 0 || (cur.entry.at === e.at && cmp(cur.entry.id, e.id) < 0)) best.set(id, { entry: e, location: loc });
+      const index = this.ensureItemIndex(), found = new Set();
+      for (const [id, change] of changes) {
+        const about = [...index.get(id) || []].sort((a, b) => cmpTime(a.entry.at, b.entry.at) || cmp(a.entry.id, b.entry.id)), runs = new ChangeRuns();
+        const own = about.findLastIndex(({ entry, location }) => OBSERVATION_ACTIONS.has(entry.action) && (location.pack?.observer ?? entry.observedBy) === observer);
+        if (own < 0) continue;
+        for (const { entry, location } of about.slice(own)) {
+          const record = OBSERVATION_ACTIONS.has(entry.action) ? await this.copy(location) : null;
+          if (record) runs.repeats(id, changeIn(record, id), Date.parse(entry.at)); else runs.end({ taskId: id });
         }
-      };
-      for (const e of this.loose.values()) if (e) consider(e, e.observedBy, { file: e.file });
-      for (const p of this.packs.values()) if (p) p.entries.forEach((e, index) => consider(e, p.observer, { pack: p, index }));
-      const result = new Map(), read = new Map();
-      for (const [id, { entry, location }] of best) {
-        if (!read.has(entry.id)) read.set(entry.id, await this.copy(location));
-        const rec = read.get(entry.id);
-        if (rec) result.set(id, rec);
+        if (runs.repeats(id, change, Infinity)) found.add(id);
       }
-      return result;
+      return found;
     });
   }
   removedItems() {
@@ -552,6 +546,6 @@ class HistoryStore {
   }
 }
 
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, recordedText, packChunks, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, changeIn, recordedText, packChunks, PACK_LIMITS };
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });

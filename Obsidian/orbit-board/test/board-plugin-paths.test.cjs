@@ -638,6 +638,23 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   assert.ok(empty.textContent.includes("No recorded activity yet."));
 });
 
+test("Task History lists a completion seen again after the task was reopened on the Board, and joins what several devices saw of one", async t => {
+  const f = await createBoardFixture({ snapshot: { tasks: [] } });
+  t.after(() => f.cleanup());
+  f.state.tasks = tasksOf(f.makeRecord);
+  f.bumpRevision();
+  const at = hour => new Date(Date.UTC(2026, 10, 1, hour)).toISOString();
+  const seen = (hour, observedBy) => ({ id: `o${hour}`, at: at(hour), action: "source-observation", observedBy, changes: "fields", before: [{ id: "t1", values: { status: "todo" } }], after: [{ id: "t1", values: { status: "done" } }] });
+  const onBoard = { actor: "alice", observedBy: "alice", taskId: "t1" };
+  f.workspace.history = async () => [
+    seen(1, "alice"), seen(2, "bob"), { ...onBoard, id: "i3", at: at(3), action: "source-edit-intent", patch: { status: "todo" } },
+    { ...onBoard, id: "c4", at: at(4), action: "source-edit-completed", intent: "i3" }, seen(5, "alice"), seen(6, "bob"),
+  ].reverse();
+  const list = f.doc.createElement("div");
+  await f.activityModule.renderActivity(f.plugin, f.app, "t1", list, () => true);
+  assert.deepEqual([...list.querySelectorAll(".orbit-board-activity-row")].map(row => row.classList.contains("is-observed")), [true, false, true]);
+});
+
 test("Due today, overdue badges and counts follow local midnight and a sleeping window without a task change", async t => {
   const midnight = new Date(2026, 2, 8).getTime();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: midnight - 100 });
