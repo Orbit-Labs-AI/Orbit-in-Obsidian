@@ -52,7 +52,7 @@ Ten Obsidian plugins form the Orbit in Obsidian Team suite:
 | Plugin ID | Directory | Product Name | Primary Responsibility |
 | --- | --- | --- | --- |
 | `orbit-identity` | `Obsidian/orbit-identity` | Orbit Identity | Git identity detection, team roster, access rules, event/task/comment/review store, recovery journal, and central agent router. |
-| `orbit-sync` | `Obsidian/orbit-sync` | Orbit Sync | Local-first Git pull/merge/push engine, 3-way word/YAML/JSON merge, live CM6 patching, commit-time access holds, and `私有/` sorting. |
+| `orbit-sync` | `Obsidian/orbit-sync` | Orbit Sync | Local-first Git pull/merge/push engine, 3-way merge (words only within matched lines, YAML and JSON by structure), live CM6 patching, commit-time access holds, and `私有/` sorting. |
 | `orbit-split-explorer` | `Obsidian/split-explorer` | Orbit Split View | Three-pane Human/Agent file explorer, review/log/agent filter switches, scrollable 26 px folder switcher, and context-menu pane options. |
 | `orbit-board` | `Obsidian/orbit-board` | Orbit Board | List, Table, Kanban, and Canvas Whiteboard task views, task relations, reminders, and personal board projection. |
 | `orbit-comments` | `Obsidian/orbit-comments` | Orbit Comments | Margin-anchored sticky-note comment threads, reactions, review requests, and inline Git change history rail. |
