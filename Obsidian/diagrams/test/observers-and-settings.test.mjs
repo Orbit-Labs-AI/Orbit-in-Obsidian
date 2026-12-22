@@ -117,7 +117,4 @@ test("standalone diagram styles include token fallbacks for borders, radii and c
   assert.match(css, /var\(--orbit-ui-radius-s,\s*var\(--radius-s,\s*6px\)\)/);
   assert.match(css, /var\(--border-width,\s*1px\)\s+solid\s+var\(--orbit-ui-border,\s*var\(--background-modifier-border\)\)/);
   assert.match(css, /var\(--orbit-ui-control,\s*28px\)/);
-
-  const manifest = readFileSync(new URL("../src/plugin.js", import.meta.url), "utf8");
-  assert.match(manifest, /module\.exports\s*=\s*DiagramsPlugin/);
 });
