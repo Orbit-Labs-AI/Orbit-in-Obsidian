@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { makeApp, loadPlugin, changeBus } from "./shell-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { execFile } = require("node:child_process");
 const { createGit } = require("../src/git");
 const { scratchRepos } = require("./engine-helpers.cjs");
+const { PathMoves } = require("../../orbit-collab-core/path-moves");
+const { GitHistory } = require("../../orbit-core/node/git-history");
 
 const busTurn = () => new Promise(resolve => setTimeout(resolve, 120));
 
@@ -50,6 +54,26 @@ test("The engine's pull reaches Orbit Sync's events through the plugin's hooks: 
     assert.deepEqual(bus.filter(item => item.kind === "git.head").map(item => ({ ...item.detail })), [{ before: pulls[0].detail.before, after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"], own: false }]);
     assert.equal(plugin.statusInfo().state, "synced");
   } finally { done(); }
+});
+
+test("From the moment the engine's pull begins until its commits are read, nobody is told where a page went", async () => {
+  const { s, app, engine, done } = await wiredEngine(), told = [], trigger = app.workspace.trigger;
+  const moves = new PathMoves({ app, git: new GitHistory({ root: s.bob, gitPath: "git" }), index: null }), places = () => ["notes/plan.md", "notes/list.md"].map(path => moves.resolve(path));
+  try {
+    s.commitAs(s.maint, "maint", { "notes/plan.md": "plan\n1\n2\n3\n", "notes/list.md": "list\n4\n5\n6\n" });
+    s.commitAs(s.maint, "maint", { "notes/plan.md": null, "old/plan.md": "plan\n1\n2\n3\n", "notes/list.md": null, "work/list.md": "list\n4\n5\n6\n" });
+    await engine.cycle("manual");
+    app.vault.getAbstractFileByPath = path => (existsSync(join(s.bob, path)) ? { path } : null);
+    await moves.start();
+    assert.deepEqual(places(), ["old/plan.md", "work/list.md"]);
+    s.commitAs(s.maint, "maint", { "notes/plan.md": "another plan\n" });
+    s.commitAs(s.maint, "maint", { "notes/plan.md": null });
+    app.workspace.trigger = (name, ...args) => { const out = trigger(name, ...args); if (name.startsWith("orbit-sync:pull")) told.push([name, ...places()]); return out; };
+    await engine.cycle("timer");
+    await moves.refresh();
+    assert.deepEqual(told, [["orbit-sync:pulling", null, null], ["orbit-sync:pulled", null, null]]);
+    assert.deepEqual([places(), await moves.current()], [[null, "work/list.md"], true], "the page that had the name last is gone, not the older one");
+  } finally { moves.dispose(); done(); }
 });
 
 test("A pull takes its turn in Obsidian's queues: renames wait, the pulled files land between two file operations, and Obsidian knows them before the next rename", async () => {
