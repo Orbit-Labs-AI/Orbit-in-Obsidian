@@ -209,7 +209,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
 
 - 像人一样操作：`click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
-- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
+- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、嵌套、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
 - 窗口：`openWindow()` 打开第二个窗口，它像弹出窗口一样有自己的一套类；`resize`、`setMedia({ dark: true })`、`hide` 和 `setOnline` 改变周围环境。
 - 残留：先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
 

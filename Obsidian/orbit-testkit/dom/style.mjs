@@ -36,7 +36,12 @@ const FOUR_SIDES = { margin: side => "margin-" + side, padding: side => "padding
 const PAIRS = { overflow: ["overflow-x", "overflow-y"], gap: ["row-gap", "column-gap"] };
 const PREFIXED = { cssFloat: "float", webkitLineClamp: "-webkit-line-clamp", webkitBoxOrient: "-webkit-box-orient", webkitUserSelect: "user-select", webkitAppRegion: "-webkit-app-region", webkitMaskImage: "-webkit-mask-image", webkitFontSmoothing: "-webkit-font-smoothing" };
 
-export const kebab = name => (name.startsWith("--") || name.includes("-") ? name : Object.hasOwn(PREFIXED, name) ? PREFIXED[name] : name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase()));
+const kebabs = new Map();
+export function kebab(name) {
+  let found = kebabs.get(name);
+  if (found === undefined) kebabs.set(name, found = name.startsWith("--") || name.includes("-") ? name : Object.hasOwn(PREFIXED, name) ? PREFIXED[name] : name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase()));
+  return found;
+}
 const camel = name => Object.keys(PREFIXED).find(key => PREFIXED[key] === name) ?? name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 export const isStyleName = name => NAMES.has(camel(kebab(name)));
 
