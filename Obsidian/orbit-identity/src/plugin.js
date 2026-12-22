@@ -370,6 +370,7 @@ class OrbitIdentityPlugin extends Plugin {
         restore: dryRef("restore"),
         archive: dryApply("archive"),
         delete: dryApply("delete"),
+        intercept: refAsync((s, action, files) => s?.intercept(action, files) ?? "native"),
         operations: () => this.referencesService()?.operations() || [],
         register: provider => this.referencesService().registry.register(provider),
         declarations: () => this.referencesService()?.registry.declarations() || [],

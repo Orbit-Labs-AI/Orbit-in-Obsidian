@@ -103,7 +103,13 @@ test("whatever order changes, waits and lost rights take, nothing is written wit
       await d.on(Promise.all(running));
       const recorded = (await d.history()).flatMap(entry => (entry.changes ?? []).filter(change => change.kind === "path").map(change => change.from + " > " + change.to));
       assert.deepEqual(world.refusedWrites, []);
-      assert.deepEqual([...recorded].sort(), [...world.moved].sort());
+      const left = [...world.moved];
+      const take = move => left.includes(move) && left.splice(left.indexOf(move), 1).length > 0;
+      assert.deepEqual(recorded.filter(move => !take(move)), [], "recorded, but never moved");
+      while (left.length) {
+        const move = left.shift();
+        assert.ok(take(move.split(" > ").reverse().join(" > ")), "moved, neither recorded nor taken back: " + move);
+      }
       const texts = d.paths().map(path => d.text(path) ?? "");
       assert.deepEqual([...PAGES.keys(), "me"].filter(page => !texts.some(text => text.includes("page " + page + "#"))), []);
       Object.assign(identity.state, { actor: "maint", loading: false, rules: {} });

@@ -1,6 +1,9 @@
 "use strict";
 
 module.exports = {
+  "{path} was moved, removed or replaced in the meantime, so nothing was done to it.": "{path} 刚刚被移动、删除或替换，这次没有动它。",
+  "Could not finish pasting. Your original files are safe.": "粘贴未完成，原文件仍在。",
+  "The path is invalid, so no file was created.": "路径无效，未创建文件。",
   "Skipped damaged entries in {path}; the rest of the history is still available.": "已跳过 {path} 里损坏的记录，其他历史记录仍可使用。",
   "Moved {path}, but some links could not be updated.": "已移至 {path}，但部分链接未能更新。",
   "The change stopped and its completed steps were reversed. You can try again.": "操作中断，已退回本次完成的步骤，可以重试。",
