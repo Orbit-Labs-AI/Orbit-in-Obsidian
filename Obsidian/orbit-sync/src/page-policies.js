@@ -53,25 +53,31 @@ async function allowRecordMoves(refused, stage, actionOf, { tracked, actor, engi
   for (const path of refused.keys()) if (isMarker(path)) refused.delete(path);
 }
 
+async function unreadPages(moves, pages) {
+  const wasNeverRead = moves.leftFrom?.(pages[0]) === null;
+  if (wasNeverRead || await moves.current()) return [];
+  return typeof moves.ready === "function" ? pages.filter(path => moves.ready(path) !== true) : pages;
+}
+
 class PagePolicies {
   constructor({ headBlobs, readBlobs }) {
-    Object.assign(this, { headBlobs, readBlobs, tracked: new Set(), admins: [], moves: null, files: new Map() });
+    Object.assign(this, { headBlobs, readBlobs, tracked: new Set(), wroteAsAdmin: () => false, moves: null, files: new Map() });
     this.records = createDocumentRecords({
-      exists: path => this.tracked.has(path), isAdmin: login => this.admins.includes(login),
+      exists: path => this.tracked.has(path), wroteAsAdmin: ({ actor, sign }) => this.wroteAsAdmin(actor, sign),
       moves: { trail: (path, seen) => this.moves?.trail?.(path, seen) || [path], leftFrom: () => null },
     });
   }
-  async follow({ tracked, admins, moves, pages }) {
+  async follow({ tracked, wroteAsAdmin, moves, pages }) {
     const paths = activeRecords(tracked);
     if (paths.length && moves?.current) {
-      let current;
-      try { current = (typeof moves.ready === "function" ? moves.ready() : moves.ready) === false || await moves.current(); } catch {}
-      if (!current) throw Object.assign(new Error("The rename index is not up to date."), { waitingForMoves: new Set(pages) });
+      let unread = pages;
+      try { unread = await unreadPages(moves, pages); } catch {}
+      if (unread.length) throw Object.assign(new Error("The rename index is not up to date."), { waitingForMoves: new Set(unread) });
     }
     const committed = paths.length ? await this.headBlobs(paths) : new Map();
     const news = [...committed].filter(([file, blob]) => this.files.get(file) !== blob), texts = news.length ? await this.readBlobs(news.map(([, blob]) => blob), { maxBytes: RECORDS_MAX }) : new Map();
     if (news.some(([, blob]) => !texts.has(blob))) throw new Error("The committed page permissions could not be read.");
-    Object.assign(this, { tracked, admins, moves });
+    Object.assign(this, { tracked, wroteAsAdmin, moves });
     for (const file of [...this.files.keys()]) if (!committed.has(file)) { this.records.drop(file); this.files.delete(file); }
     for (const [file, blob] of news) { this.records.setText(file, texts.get(blob).toString("utf8")); this.files.set(file, blob); }
     this.records.replace();

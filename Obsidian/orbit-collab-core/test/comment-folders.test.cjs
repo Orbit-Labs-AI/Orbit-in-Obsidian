@@ -8,6 +8,22 @@ const { host } = require("./comment-dom.cjs");
 const OBSIDIAN = path.resolve(__dirname, "../..");
 const FOLDER_NOTES = ["Archive/a.md", "Notes/archived/b.md", "归档/c.md", "Projects/私有/d.md", "private/e.md", "Team/私人/f.md"];
 
+test("a second comment edition gives back the first one's folders after the last release", () => {
+  const sandbox = createSandbox(host);
+  const folders = sandbox.require(path.join(OBSIDIAN, "orbit-core/runtime/comment-edition.js"));
+  const first = folders.useEdition({ store: "Notes" }), second = { store: "Orbit", archived: p => p === "old.md" };
+  const a = folders.useEdition(second), b = folders.useEdition(second);
+  a();
+  a();
+  assert.equal(folders.excludedIn("Orbit/data.md"), true);
+  assert.equal(folders.archivedIn("old.md"), true);
+  b();
+  assert.equal(folders.excludedIn("Orbit/data.md"), false);
+  assert.equal(folders.excludedIn("Notes/data.md"), true);
+  first();
+  assert.equal(folders.edition(), null);
+});
+
 function edition() {
   const sandbox = createSandbox(host), load = rel => sandbox.require(path.join(OBSIDIAN, rel));
   const anchors = load("orbit-core/collab/comment-anchor.js"), editions = load("orbit-core/comments/edition.js");

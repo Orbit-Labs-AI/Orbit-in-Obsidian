@@ -269,7 +269,9 @@ describe("orbit-core safe Markdown rendering", async () => {
     const env = createEnvironment();
     const { module, calls, Component } = renderer();
     const target = env.element("div");
-    await module.renderSafeMarkdown({}, "Just words.\n\nTwo paragraphs.", target, "n.md", new Component());
+    let styled = false;
+    await module.renderSafeMarkdown({}, "Just words.\n\nTwo paragraphs.", target, "n.md", new Component(), { ensureStyles: node => { styled = node === target; } });
+    assert.equal(styled, true);
     assert.equal(calls.length, 0);
     assert.deepEqual(target.children.map(node => node.textContent), ["Just words.", "Two paragraphs."]);
   });
@@ -289,7 +291,8 @@ describe("orbit-core safe Markdown rendering", async () => {
     });
     const owner = new Component();
     const target = env.element("div");
-    const live = module.liveMarkdown({}, owner, target, "n.md");
+    const docs = [];
+    const live = module.liveMarkdown({}, owner, target, "n.md", { ensureStyles: node => docs.push(node.ownerDocument) });
     await live.update("**boom**");
     assert.equal(target.textContent, "**boom**");
     const slow = live.update("**slow**");
@@ -297,6 +300,8 @@ describe("orbit-core safe Markdown rendering", async () => {
     release();
     await slow;
     assert.equal(target.textContent, "rendered:**fast**");
+    assert.equal(docs.length, 3);
+    assert.ok(docs.every(doc => doc === target.ownerDocument));
     live.dispose();
     assert.equal(owner.children.length, 0);
   });

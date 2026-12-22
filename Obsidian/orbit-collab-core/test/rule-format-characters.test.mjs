@@ -33,7 +33,8 @@ export function formatCharacterSites(rel, text) {
 }
 
 function scannedFiles() {
-  return SOURCE_ROOTS.flatMap(root => listFiles(root, { extensions: SCANNED_EXTENSIONS, skipFolders: SCANNED_SKIP_FOLDERS }));
+  return [...SOURCE_ROOTS, "../docs"].flatMap(root => listFiles(root, { extensions: SCANNED_EXTENSIONS, skipFolders: SCANNED_SKIP_FOLDERS }))
+    .filter(file => !file.startsWith("../docs/archive/"));
 }
 
 describe("invisible format characters appear only as escapes", () => {
@@ -63,7 +64,8 @@ describe("invisible format characters appear only as escapes", () => {
     for (const sample of ["orbit-core/collab/properties.js", "orbit-collab-core/test/load.cjs", "orbit-identity/test/properties-golden.json", "orbit-sync/styles.css"]) {
       assert.ok(files.includes(sample), `${sample} is scanned`);
     }
-    assert.equal(files.some(rel => rel.split("/").includes("node_modules")), false);
+    assert.ok(files.includes("../docs/README.md"));
+    assert.ok(!files.some(rel => rel.startsWith("../docs/archive/") || rel.split("/").includes("node_modules")));
   });
 
   it(FORMAT_CHARACTER_RULE, t => {

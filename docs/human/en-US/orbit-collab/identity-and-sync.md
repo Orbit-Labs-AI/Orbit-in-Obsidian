@@ -62,7 +62,7 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
 
-When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
+When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again. What a maintainer had restricted, opened or handed over also stays as it was when they hand the role on.
 
 **When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**. If somebody renames a page while a colleague deletes it under its old name, the page stays under its new name and keeps its permission and priority.
 
@@ -125,6 +125,7 @@ When a note you currently have open receives remote updates during a background 
 - **After a manual or interrupted pull**: Orbit Sync also checks themes and snippets on startup and at the next full sync. If a shallow clone lacks the history needed to verify team settings, run `git fetch --unshallow` in the vault and restart Obsidian. Separate edits do not stop Orbit Sync from restoring a team file. Only three undos of the same change in ten minutes pause that undo.
 - **Local settings**: A team update keeps local changes you just saved, such as excluded folders. After reinstalling a plugin, a maintainer's device restores missing settings from the team instead of sharing the defaults.
 - **If the vault history changes**: A device that knows the maintainers keeps its list if the new history starts with a list from someone it does not recognize. The protected folders, the edit rules and the private folder it knew stay in force meanwhile. Ask a maintainer to check the history before applying updates.
+- **If a new device cannot tell who maintains the team**, for example after a shallow clone: It follows the team's rules as they stand in the vault. Protected files, restricted folders and new top-level folders stay on the device and are not lost, and every other note syncs. The sync status says once what to do.
 
 ### Signed maintainer commits
 
