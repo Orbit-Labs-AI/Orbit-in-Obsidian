@@ -6,6 +6,7 @@ import { createAdapter } from "../../orbit-testkit/adapter.mjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createMemoryDisk, openFolderDisk } from "../../orbit-testkit/disk.mjs";
 import { createGitLab } from "../../orbit-testkit/git.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createProgram } from "../../orbit-testkit/program.mjs";
 
 const FILE = "Tools/obsidian/access.json", PROTECTION = "Tools/obsidian/protection.json", SYNC = "Tools/obsidian/sync.json";
@@ -38,13 +39,13 @@ function device(files, { actor = "maint", stored = new Map(), clock = createCloc
     TFolder, TFile: class {}, MarkdownView: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, EditorSuggest: class {}, setIcon() {}, Notice: class {},
   } });
   const adapter = createAdapter(disk, { clock });
-  const app = {
+  const app = printsAs({
     vault: {
       ...events(), configDir: ".obsidian", adapter,
       getRoot: () => ({ children: ["Tools", "Finance", "Projects"].map(name => new TFolder(name)) }), getAbstractFileByPath: () => null,
     },
     workspace: { ...events(), getLeavesOfType: () => [] }, metadataCache: { ...events(), getFileCache: () => null },
-  };
+  }, describeApp);
   const plugin = {
     app, getActor: () => actor, admins: () => ["maint"], isAdmin: login => login === "maint", getMembers: () => [], registerEvent() {},
     logger: { warn: (event, data) => warnings.push([event, data]) }, notifyError: error => told.push(error.message),
@@ -174,6 +175,19 @@ describe("Owners and permissions: the interface keeps the rules it read last", (
     await after.load();
     assert.deepEqual([after.mayEdit("Finance/a.md"), after.mayEdit("Finance/a.md", "alice"), after.mayEdit("Notes/a.md")], [false, true, true]);
     assert.match(after.issues.access, /access\.json is damaged/);
+  });
+
+  it("both rules files are read at the same time, and the private folder counts in the edit rules also when protection.json arrives last", async () => {
+    const box = device(vault(textOf({ ...RULES, "Private/": { owners: ["maint"], editors: [] } }), { [PROTECTION]: JSON.stringify({ schema: 1, privateFolder: "Private" }) }));
+    const { read } = box.app.vault.adapter, order = [];
+    box.app.vault.adapter.read = async path => {
+      order.push(`asks ${path}`);
+      if (path === PROTECTION) { await new Promise(resolve => box.clock.setTimeout(resolve, 500)); order.push(`has ${path}`); }
+      return read(path);
+    };
+    await box.load();
+    assert.deepEqual(order, [`asks ${PROTECTION}`, `asks ${FILE}`, `has ${PROTECTION}`]);
+    assert.deepEqual([Object.keys(box.host.rules()), box.host.state.errors.map(error => error.path)], [Object.keys(RULES), ["Private/"]]);
   });
 
   it("a first start that cannot read the file refuses instead of opening every folder, and reads it again by itself", async t => {

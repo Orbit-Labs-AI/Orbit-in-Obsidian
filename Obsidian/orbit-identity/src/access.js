@@ -75,7 +75,10 @@ class AccessHost {
       state: { enforce: false, rules: {}, errors: [], protection: null },
     });
     this.protectionRules = this.ruleFile("protection", parseProtection);
-    this.accessRules = this.ruleFile("access", text => parseEditRules(text, { privateFolder: this.protectionRules.last?.value?.privateFolder || "" }));
+    this.accessRules = this.ruleFile("access", async text => {
+      await this.protectionRules.turn;
+      return parseEditRules(text, { privateFolder: this.protectionRules.last?.value?.privateFolder || "" });
+    });
   }
   teamFile(name) { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), name); }
   get file() { return this.teamFile("access.json"); }
@@ -131,8 +134,9 @@ class AccessHost {
   async loadNow() {
     if (this.disposed) return;
     this.requestedFile = this.file;
-    const syncShared = this.app.vault.adapter.exists(this.teamFile("sync.json")).catch(() => false);
-    const protection = await this.protectionRules.load(), read = await this.accessRules.load(), shared = await syncShared;
+    const [protection, read, shared] = await Promise.all([
+      this.protectionRules.load(), this.accessRules.load(), this.app.vault.adapter.exists(this.teamFile("sync.json")).catch(() => false),
+    ]);
     if (this.disposed) return;
     const { enforce, rules } = read.value || { enforce: false, rules: {} }, guards = protectionInForce(protection);
     const errors = read.state === "unusable" ? read.error?.errors || [{ path: "", reason: read.text === null ? "unreadable" : "json" }] : read.value?.errors || [];
