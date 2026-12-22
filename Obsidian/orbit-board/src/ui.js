@@ -22,7 +22,10 @@ const DEFAULT_TASK = {
   title: "", description: "", status: "todo", assignee: "", priority: "none", labels: [],
   project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1024, archived: false, parentId: "", permission: "team",
 };
-const FIELD_LABELS = { parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions", assignee: "Assigned to", due: "Due date" };
+const FIELD_LABELS = {
+  parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions",
+  assignee: "Assigned to", assignees: "Assigned to", due: "Due date", links: "Related documents", related: "Related tasks",
+};
 const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, i) => [id, i])));
 const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
 const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
@@ -94,6 +97,7 @@ const richText = (r, full = false) => String((full ? r.source?.text || r.values.
 const fieldLabel = f => t(FIELD_LABELS[f] || titleCase(f));
 const emptyFilters = () => ({ assignee: "", status: "", priority: "", label: "", project: "", cycle: "", query: "" });
 const documentLinks = r => r?.source?.personal ? [...(r.values.links || [])] : (r?.values?.note && r.values.note !== r.source?.path ? [r.values.note] : []);
+const taskFields = r => ({ ...r.values, assignees: assigneesOf(r), links: documentLinks(r), related: r.values.related || [] });
 const rank = r => Number.isFinite(r.values.rank) ? r.values.rank : 0;
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const isOverdue = v => Boolean(v?.due) && v.due < localDay() && v.status !== "done" && v.status !== "canceled";
@@ -442,7 +446,7 @@ const firstRank = tasks => between(null, { values: { rank: tasks.reduce((m, r) =
 
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
-  if (changed.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: changed.map(fieldLabel).join(", ") }));
+  if (changed.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(changed.map(fieldLabel))].join(", ") }));
 }
 
 function renderConflicts(parent, record, snapshot) {
@@ -549,7 +553,7 @@ module.exports = {
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
-  documentLinks, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
+  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
   renderConflicts, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
   kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,

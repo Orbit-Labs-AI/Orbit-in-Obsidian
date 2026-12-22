@@ -27,6 +27,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Blocked by": "前置任务",
   "Blocking": "后续任务",
   "Latest saved values (your inputs below are not replaced)": "最新保存的内容（不会覆盖你在下方的输入）",
+  "Load the latest values": "载入最新内容",
+  "Fields that changed elsewhere take the saved value. Everything else you entered stays.": "别处改过的字段换成已保存的内容，你填写的其他内容都会保留。",
   "Replace inputs with latest": "用最新内容替换输入",
   "Explicitly discard this editor's unsaved inputs and load the latest saved task": "放弃未保存的输入，载入最新保存的任务",
   "Labels": "标签",

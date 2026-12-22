@@ -24,7 +24,7 @@ const {
   renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
   openTaskLocation, commentsApi, commentsPlaceholder, localDay, options, collator,
   followTasks, chip, kitControls, memberLabelMap, compareTasks, between, rank, adminState, MENTION_KINDS,
-  documentLinks, noteName, holdsRelated, plainTitleOf, taskIndexOf, memberTaskNotePath,
+  documentLinks, taskFields, noteName, holdsRelated, plainTitleOf, taskIndexOf, memberTaskNotePath,
   docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, isQuarantinedTask,
 } = require("./ui");
 const {
@@ -473,13 +473,9 @@ class TaskEditorModal extends BoardModal {
     this.latest = element(this.contentEl, "details", "orbit-board-latest");
     element(this.latest, "summary", "", "Latest saved values (your inputs below are not replaced)");
     this.latestBody = element(this.latest, "dl", "orbit-ui-props");
-    const reload = this.reload = kitButton(this.contentEl, "Replace inputs with latest", () => {
-      void this.attempt("Replace inputs with latest", async () => {
-        const latest = taskRelations(this.plugin.snapshot()).byId.get(this.id);
-        if (!latest) throw new Error("This task is no longer available.");
-        if (!this.disposed) { this.record = copy(latest); this.render(); }
-      }, reload);
-    }, { icon: "refresh-cw", mods: ["small"], title: "Explicitly discard this editor's unsaved inputs and load the latest saved task" });
+    const reload = this.reload = kitButton(this.contentEl, "Load the latest values", () => {
+      void this.attempt("Load the latest values", async () => this.loadLatest(), reload);
+    }, { icon: "refresh-cw", mods: ["small"], title: "Fields that changed elsewhere take the saved value. Everything else you entered stays." });
     reload.classList.add("orbit-board-reload");
     if (convert) { this.quote = element(this.contentEl, "section", "orbit-board-convert-quote"); this.renderQuote(); }
     const form = this.form = element(this.contentEl, "form", "orbit-board-form");
@@ -538,7 +534,9 @@ class TaskEditorModal extends BoardModal {
       renderPeople();
       this.renderAssignees = renderPeople;
     }, { field: "assignee" });
-    this.field("assignee", () => this.selectedAssignees[0] || "", v => { this.selectedAssignees = v ? [v] : []; this.renderAssignees?.(); this.updateDestination(); });
+    const showAssignees = ids => { this.selectedAssignees = ids; this.renderAssignees?.(); this.updateDestination(); };
+    this.field("assignee", () => this.selectedAssignees[0] || "", v => showAssignees(v ? [v] : []));
+    this.field("assignees", () => [...this.selectedAssignees], v => showAssignees([...v]));
     if (this.supports("priority")) {
       const priority = kitField(grid, "Priority", w => select(w, priorityEntries(), initial.priority || "none"), { field: "priority" });
       priority.classList.add("dropdown");
@@ -567,6 +565,7 @@ class TaskEditorModal extends BoardModal {
       this.wraps.links = kitBlock(grid, "Related documents", w => { this.docsBox = element(w, "div", "orbit-board-editor-docs"); }, { wide: true, field: "links" });
       this.renderDocs();
     }
+    this.field("links", () => [...this.links], v => { this.links = [...v]; this.renderDocs(); });
     this.field("note", () => this.singleDoc && this.supports("links") ? this.links[0] || "" : initial.note || "", v => { if (this.singleDoc) { this.links = v ? [v] : []; this.renderDocs(); } });
     this.destination = element(form, "p", "orbit-board-destination");
     const relSec = element(form, "section", "orbit-ui-section orbit-board-relations");
@@ -579,6 +578,7 @@ class TaskEditorModal extends BoardModal {
     ]) if (this.supports(f)) { this.wraps[f] = kitBlock(relGrid, label, w => { this[prop] = w; }, { wide, field: f }); this[draw](); }
     this.field("parentId", () => this.supports("parentId") ? this.parentValue : initial.parentId || "", v => { this.parentValue = v || ""; this.renderParent(); });
     this.field("blockedBy", () => [...this.blockedBy], v => { this.blockedBy = [...(v || [])]; this.renderBlocked(); });
+    this.field("related", () => [...this.related], v => { this.related = [...v]; this.renderRelated(); });
     relSec.hidden = !relGrid.children.length;
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
     more.dataset.field = "more";
@@ -910,7 +910,18 @@ class TaskEditorModal extends BoardModal {
     if (this.save) this.updateLive();
   }
 
-  draft() {
+  loadLatest() {
+    const latest = taskRelations(this.plugin.snapshot()).byId.get(this.id);
+    if (!latest) throw new Error("This task is no longer available.");
+    if (this.disposed) return;
+    const shown = taskFields(this.record), saved = taskFields(latest);
+    const own = Object.entries(changedFields(shown, this.inputs())).filter(([f]) => same(shown[f], saved[f]));
+    this.record = copy(latest);
+    this.render();
+    for (const [f, v] of own) this.setField(f, v);
+  }
+
+  inputs() {
     const values = {};
     for (const f of TASK_FIELDS) {
       const res = this.resolutions[f]?.value;
@@ -923,6 +934,11 @@ class TaskEditorModal extends BoardModal {
     if (this.supports("links") && (!this.record || this.record.source?.personal) && !same(this.links, this.initialLinks)) values.links = [...this.links];
     if (this.supports("related") && !same(this.related, this.initialRelated)) values.related = [...this.related];
     if (this.supports("children") && this.children.length) values.children = this.children.map(c => c.id ? { id: c.id } : { title: c.title });
+    return values;
+  }
+
+  draft() {
+    const values = this.inputs();
     if (!values.title) throw new Error("Enter a title.");
     if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks);
     if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
@@ -966,7 +982,7 @@ class TaskEditorModal extends BoardModal {
     this.saving = true;
     try {
       const draft = this.draft();
-      let api, patch = draft, resolve = false;
+      let api, patch = draft, resolve = false, heads = null;
       if (this.record) {
         const res = await guardTaskWrite(this.plugin, this.app, this.id, { resolve: true, follow: true, missingMsg: "Task unavailable. Your inputs are kept." });
         api = res.api;
@@ -977,7 +993,8 @@ class TaskEditorModal extends BoardModal {
         for (const k of cKeys) if (!this.resolutions[k]?.value) throw new Error(t("Choose a resolution for {field}.", { field: fieldLabel(k) }));
         patch = changedFields(this.base, draft);
         for (const k of cKeys) patch[k] = draft[k];
-        assertUnchanged(this.base, cur.values, Object.keys(patch).filter(k => !cKeys.includes(k) && k !== "links" && k !== "assignees"));
+        assertUnchanged(taskFields(this.record), taskFields(cur), Object.keys(patch).filter(k => !cKeys.includes(k)));
+        heads = cur.heads;
         resolve = cKeys.length > 0;
         if (this.inline) for (const k of Object.keys(patch)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete patch[k];
         for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete patch[f];
@@ -987,7 +1004,7 @@ class TaskEditorModal extends BoardModal {
         if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
       }
       let result = null;
-      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(this.record ? { expectedHeads: this.record.heads } : {}) }); }
+      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(heads ? { expectedHeads: heads } : {}) }); }
       catch (err) {
         if ((patch.related || patch.children) && /Unsupported native task field/.test(String(err?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
         throw err;
