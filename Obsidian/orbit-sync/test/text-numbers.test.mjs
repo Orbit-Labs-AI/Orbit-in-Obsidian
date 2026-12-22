@@ -78,22 +78,33 @@ function twoEdits(random) {
   return mark => versions.map(items => [...(title ? ["## 清单", ""] : []), ...listOf(items, mark).map(({ depth, line }) => lead + (depth ? indent : "") + line)]);
 }
 const unnumbered = line => line.replace(/^([>\s]*)\d+\./, "$1-");
+function countsFromOne(rows) {
+  const counts = [];
+  for (const row of rows) {
+    const [, , nested, number] = /^(> )?(\s*)(\d+)\. /.exec(row) || [];
+    if (number === undefined) { counts.length = 0; continue; }
+    const depth = nested ? 1 : 0;
+    counts.length = Math.min(counts.length, depth + 1);
+    counts[depth] = (counts[depth] || 0) + 1;
+    if (Number(number) !== counts[depth]) return false;
+  }
+  return true;
+}
 
-test("a numbered list merges exactly as the same list with bullets does, and every list in the result counts from one", async () => {
+test("a numbered list merges exactly as the same list with bullets does, also without a common version and on a retry, and every list in the result counts from one", async () => {
   await forAll({
     name: "numbers and bullets", trials: TRIALS, seed: SEED, gen: twoEdits,
     check: write => {
-      const byNumber = merge(...write(n => `${n}.`)), byBullet = merge(...write(() => "-"));
-      assert.deepEqual(byNumber.rows.map(unnumbered), byBullet.rows);
-      assert.equal(byNumber.conflicts.length, byBullet.conflicts.length);
-      const counts = [];
-      for (const row of byNumber.rows) {
-        const [, , nested, number] = /^(> )?(\s*)(\d+)\. /.exec(row) || [];
-        if (number === undefined) { counts.length = 0; continue; }
-        const depth = nested ? 1 : 0;
-        counts.length = Math.min(counts.length, depth + 1);
-        counts[depth] = (counts[depth] || 0) + 1;
-        assert.equal(Number(number), counts[depth], byNumber.rows.join("\n"));
+      for (const known of [true, false]) {
+        const [byNumber, byBullet] = [n => `${n}.`, () => "-"].map(mark => {
+          const [common, ours, theirs] = write(mark), base = known ? common : null, once = merge(base, ours, theirs);
+          return [once, merge(base, once.rows, theirs)];
+        });
+        byNumber.forEach(({ rows, conflicts }, n) => {
+          assert.deepEqual(rows.map(unnumbered), byBullet[n].rows);
+          assert.equal(conflicts.length, byBullet[n].conflicts.length);
+          assert.ok(countsFromOne(rows), rows.join("\n"));
+        });
       }
     },
   });
@@ -152,12 +163,32 @@ test("a conflict in a numbered list records each side as it was written and find
   assert.deepEqual([ours, quote, text(rows).slice(start, to)], Array(3).fill(`3. ${mine}\n`));
 });
 
-test("numbers inside a code block, in a heading and in a file of code are text", () => {
+test("numbered lines in a code block still merge by whole lines, and the number of a heading and of a line in a file of code is text", () => {
   const block = (...items) => ["~~~text", ...items, "~~~"];
   asks(block("1. a", "2. b"), block("1. b"), block("1. a", "2. c"));
+  asks(block("1. a", "2. b"), block("1. a", "7. b"), block("1. a", "9. b"));
   asks(["## 1. 目标", ""], ["## 2. 目标", ""], ["## 3. 目标", ""]);
   const { conflicts } = merge(["1. a", "2. b"], ["1. b"], ["1. a", "2. c"], "Scripts/a.sh");
   assert.equal(conflicts.length, 1);
+});
+
+test("a code block that one member opens above a numbered list, finished or not, is no edit of the items below it", () => {
+  const base = ["正文", "", ...numbered(NEEDS, DRAFT, OFFERS)], ours = ["正文", "", ...numbered(NEEDS, OFFERS, CONTRACT)];
+  for (const fence of [["~~~"], ["~~~", "x", "~~~"]]) clean(base, ours, ["正文", ...fence, "", ...base.slice(2)], ["正文", ...fence, "", ...ours.slice(2)]);
+});
+
+test("two members who fill different empty items of a numbered template each fill the item they chose", () => {
+  const slots = ["1. ", "2. ", "3. ", "4. "];
+  for (let mine = 0; mine < slots.length; mine += 1) {
+    for (let other = 0; other < slots.length; other += 1) if (other !== mine) clean(slots, slots.with(mine, slots[mine] + VISIT), slots.with(other, slots[other] + ROOM), slots.with(mine, slots[mine] + VISIT).with(other, slots[other] + ROOM));
+  }
+});
+
+test("a finished merge that meets the same side again stays as it is, numbers included", () => {
+  const base = numbered(NEEDS, DRAFT, OFFERS), theirs = [...numbered(NEEDS, OFFERS), "7. " + ROOM], once = merge(base, numbered(VISIT, NEEDS, DRAFT, OFFERS), theirs);
+  assert.deepEqual(once.rows, [...numbered(VISIT, NEEDS, OFFERS), "7. " + ROOM]);
+  assert.deepEqual(merge(base, once.rows, theirs).rows, once.rows);
+  assert.equal(once.conflicts.length, 0);
 });
 
 test("a note that both members created with the same numbered items holds each of them once", () => {
