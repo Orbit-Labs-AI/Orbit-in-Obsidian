@@ -121,7 +121,7 @@ If the page for a vote or review is deleted, its discussion leaves **Posts** and
 
 ### Page Review Requests and Revision Rounds
 
-The `Reviewer` property names the people reviewing a page. The review line is red while it waits, orange when changes are requested, blue after a revision and green after approval. **A copy needs its own review**, even if you copied the green line and later removed it from the original. A renamed page keeps its approval. Another page that takes its old name does not get it, and neither does a new version you write after deleting the approved page. Check **Reviews** on the Board rather than relying on the color.
+The `Reviewer` property names the people reviewing a page. The review line is red while it waits, orange when changes are requested, blue after a revision and green after approval. **A copy needs its own review**, even if you copied the green line and later removed it from the original. A renamed page keeps its approval. Another page that takes its old name does not get it, and neither does a new version you write after deleting the approved page. A review that is still open goes on with the new version if it has the same name. Check **Reviews** on the Board rather than relying on the color.
 
 1. The review starts when the agent asks for it (the bridge request `review.request`) or with a reviewer's first verdict. The page then waits under **Reviews** in each reviewer's Orbit Notify to-dos and on the Board's **Reviews** tab.
 2. A reviewer reads the page and its comments, then chooses **Approve** or **Request changes** on the Notify card, or by pointing at the page's row on the Board.
