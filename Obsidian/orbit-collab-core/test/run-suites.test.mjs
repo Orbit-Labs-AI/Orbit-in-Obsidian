@@ -93,6 +93,21 @@ describe("one runner for every Collab test folder", () => {
     assert.throws(() => parseRunnerArguments(["orbit-personal"]), /Unknown test folder orbit-personal/);
   });
 
+  it("keeps optional selector values distinct from folders and never passes suite flags to Node", () => {
+    const options = parseRunnerArguments(["--changed", "main", "--module", "a folder", "--alone", "--shuffle", "0", "--slowest", "2", "orbit-board", "--test-reporter=tap"]);
+    assert.deepEqual(options, {
+      folders: ["orbit-board"], list: false, lowerRatchets: false, passThrough: ["--test-reporter=tap"],
+      changed: "main", modules: ["a folder"], alone: true, shuffle: 0, slowest: 2,
+    });
+    const defaults = parseRunnerArguments(["--changed", "orbit-sync", "--slowest", "--shuffle"]);
+    assert.deepEqual(defaults.folders, ["orbit-sync"]);
+    assert.equal(defaults.changed, "HEAD");
+    assert.ok(defaults.slowest > 0 && Number.isInteger(defaults.shuffle));
+    assert.throws(() => parseRunnerArguments(["--module", "--alone"]), /--module/);
+    assert.throws(() => parseRunnerArguments(["--slowest", "0"]), /--slowest/);
+    assert.throws(() => parseRunnerArguments(["--shuffle", "-1"]), /--shuffle/);
+  });
+
   it("runs the longest test files first, so the slowest file starts at once", () => {
     const sizes = suiteTestFiles().map(file => readFileSync(file).length);
     assert.deepEqual(sizes, [...sizes].sort((left, right) => right - left));
