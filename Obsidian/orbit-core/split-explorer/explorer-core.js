@@ -3027,7 +3027,7 @@ class SplitExplorerCorePlugin extends Plugin {
     walkNotes(item, (f) => {
       if (notes.has(f)) return;
       const cache = this.app.metadataCache?.getFileCache?.(f);
-      if (cache && ![...(cache.links ?? []), ...(cache.embeds ?? [])].some((e) => typeof e?.original === 'string' && /^!?\[(?!\[)/.test(e.original) && e.original.includes(']('))) return;
+      if (cache && ![...(cache.links ?? []), ...(cache.embeds ?? [])].some((e) => typeof e?.original === 'string' && (/^!?\[\[\.\.?\//.test(e.original) || (/^!?\[(?!\[)/.test(e.original) && e.original.includes(']('))))) return;
       files.push(f);
     });
     await runBounded(files, BULK_CONCURRENCY, async (f) => {
@@ -3063,7 +3063,7 @@ class SplitExplorerCorePlugin extends Plugin {
     for (const [p, before] of notes) {
       const file = this.vaultItem(p);
       const sources = ch.linkSources?.get(file);
-      if (!sources?.length || parentOf(p) === parentOf(before) || (undo && !undo.has(before))) continue;
+      if (!sources?.size || parentOf(p) === parentOf(before) || (undo && !undo.has(before))) continue;
       if (nowMs() - slice > YIELD_MS) {
         await new Promise((r) => scheduleTimeout(r, 0));
         slice = nowMs();
