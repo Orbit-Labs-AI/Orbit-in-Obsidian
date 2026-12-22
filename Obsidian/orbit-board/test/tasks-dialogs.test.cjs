@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { fire } = require("./helpers/board-test-env.cjs");
-const { syntheticTasks, countingTasks, settle, tasksFixture } = require("./helpers/tasks-fixture.cjs");
+const { syntheticTasks, countingTasks, tasksFixture } = require("./helpers/tasks-fixture.cjs");
 
 const TASK_COUNT = 3000;
 const READS_PER_TASK_LIMIT = 8;
@@ -171,6 +171,17 @@ test("Copy link in task details writes through the clipboard of the dialog's own
   assert.equal(writes.length, 1);
   assert.match(writes[0], /Notes\/copy/);
   modal.close();
+});
+
+test("Copy link of a to-do in a quote copies the ID that Obsidian knows the quote by, not a link to the whole note", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  f.state.tasks = [f.makeRecord("task", "t1", { title: "Pack", status: "todo", owner: "alice", note: "Notes/copy.md" }, { heads: ["h1"], nativeKind: "todo", source: { path: "Notes/copy.md", text: "> - [ ] Pack", line: 1, blockId: "", linkId: "numbers" } })];
+  f.bumpRevision();
+  const modal = openDetails(f, "t1");
+  await modal.copyLink(f.plugin.snapshot().tasks[0], null);
+  modal.close();
+  assert.match(f.dom.clipboard.text, /Notes\/copy(?:\.md)?#\^numbers/);
 });
 
 test("Converting one mention twice opens one dialog, and its details keep Create personal task off while that dialog is open", async t => {

@@ -127,3 +127,26 @@ test("a task that another plugin asks for is created for nobody when the account
   await f.as("bob", async () => { loading = false; open(); assert.match(await created, /account changed/); });
   assert.equal(f.service.list().length, before);
 });
+
+test("a task change with the values its caller showed is saved in every kind of task, also where it is written in two parts", async t => {
+  const id = "11111111-1111-4111-8111-111111111111", managed = JSON.stringify({ orbit_kind: "task", orbit_id: id, orbit_author: "alice", orbit_title: "Managed", orbit_status: "todo", orbit_assignees: ["alice"] });
+  const f = await realServiceFixture({ notes: {
+    "Notes/行内.md": "# 行内\r\n\r\n- [ ] 检查报告 @alice\r\n",
+    "Notes/Weekly.md": "- [ ] Send 🔁 every week 📅 2026-12-24 @alice\n",
+    ["Notes/Tasks/" + id + ".md"]: "---\n" + managed + "\n---\n\n- [ ] Managed ^orbit-" + id + "\n",
+    "Notes/文档任务.md": "---\norbit_kind: document-task\norbit_document_id: 22222222-2222-4222-8222-222222222222\norbit_author: alice\norbit_assignees: [alice]\n---\n# 计划\n",
+  } });
+  t.after(() => f.cleanup());
+  f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => (line.includes("🔁") ? line.replace("[ ]", "[x]") + "\n" + line : line.replace("[ ]", "[x]")) } };
+  await f.createTask({ title: "成员任务", assignees: ["alice"] });
+  const save = (task, patch, shown) => f.plugin.api.updateTask(task.id, patch, { actor: "alice", shown, expectedHeads: task.heads });
+  const page = f.service.list().find(task => task.source.documentTask);
+  await save(page, { priority: "high", due: "2026-12-30" }, { priority: "none", due: "" });
+  assert.deepEqual([f.stored(page.id).values.priority, f.stored(page.id).values.due], ["high", "2026-12-30"]);
+  const tasks = f.service.list();
+  assert.equal(tasks.length, 5);
+  for (const task of tasks) {
+    await save(task, { status: "done" }, { status: task.values.status });
+    assert.equal(f.stored(task.id).values.status, "done", task.source.path);
+  }
+});

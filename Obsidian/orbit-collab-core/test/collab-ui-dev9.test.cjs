@@ -277,7 +277,7 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
         errors: () => [],
         getMembers: () => [{ login: "alice" }, { login: "bob" }],
       };
-      const app = { plugins: { plugins: { "orbit-identity": { api } } }, workspace: { on: () => () => {} } };
+      const app = { plugins: { plugins: { "orbit-identity": { api } } }, workspace: { on: () => ({}), offref() {} } };
       const plugin = { app, modals: new Set(), renderers: new Set(), registerEvent() {}, openDecision() {}, resolve() {} };
 
       const cardEl = createMockDocument().createElement("div");

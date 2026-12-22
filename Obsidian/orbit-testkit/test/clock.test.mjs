@@ -252,6 +252,38 @@ describe("handing the clock to code", () => {
     assert.deepEqual([globalThis.setTimeout, globalThis.Date, Object.hasOwn(globalThis, "requestAnimationFrame")], before);
   });
 
+  it("a fixture and its helper can install the same clock without leaking it out of the child test", async t => {
+    const clock = createClock();
+    const before = { Date, setTimeout };
+    await t.test("the child installs twice", child => {
+      clock.install(child);
+      clock.install(child);
+      assert.equal(Date.now(), clock.now());
+    });
+    assert.ok(Date === before.Date, "the child's Date escaped");
+    assert.ok(setTimeout === before.setTimeout, "the child's timer escaped");
+  });
+
+  it("an early restore leaves the inner clock active and a later restore skips the ended clock", t => {
+    const before = { Date, setTimeout };
+    const outer = createClock(), inner = createClock({ now: 123 });
+    const restoreOuter = outer.install(t);
+    const restoreInner = inner.install(t);
+    restoreOuter();
+    assert.equal(Date.now(), 123);
+    assert.ok(setTimeout === inner.setTimeout, "the inner timer is still active");
+    restoreInner();
+    restoreOuter();
+    assert.ok(Date === before.Date && setTimeout === before.setTimeout, "both layers ended");
+  });
+
+  it("a failed cleanup registration leaves the process clock untouched", () => {
+    const before = { Date, setTimeout };
+    const clock = createClock();
+    assert.throws(() => clock.install({ after() { throw new Error("test already ended"); } }), /test already ended/);
+    assert.ok(Date === before.Date && setTimeout === before.setTimeout, "the unregistered clock escaped");
+  });
+
   it("an installed clock runs queued microtasks in promise order without advancing time", async t => {
     const clock = createClock();
     clock.install(t);

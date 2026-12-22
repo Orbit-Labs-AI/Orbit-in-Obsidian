@@ -14,14 +14,18 @@ const went = (from, to, hours, commit) => ({ event: "moved", path: from, to, at:
 
 function vault(live, events = [], { isRead = true, reviews = {} } = {}) {
   const at = path => events.filter(event => [event.path, event.to].includes(path)), moves = events.filter(event => event.to).map(({ path, to, at: time, commit }) => ({ from: path, to, at: time, sha: commit }));
-  const stepsTo = path => { const last = moves.findLast(move => move.to === path); return last ? [...stepsTo(last.from), last] : []; };
-  const follow = (path, since) => { const next = moves.find(move => move.from === path && move.at >= since); return next ? follow(next.to, next.at + 1) : path; };
+  const stepsTo = (path, until = events.length) => {
+    const at = events.slice(0, until).findLastIndex(event => event.event !== "deleted" && (event.to || event.path) === path), last = events[at];
+    return last?.to ? [...stepsTo(last.path, at), { from: last.path, to: last.to, at: last.at, sha: last.commit }] : [];
+  };
+  const follow = (path, since) => { const next = events.find(event => event.path === path && event.at >= since && (event.to || event.event === "deleted")); return next?.to ? follow(next.to, next.at + 1) : path; };
   return {
     moves: { ready: () => isRead, trail: (path, { since }) => [follow(path, since)], history: stepsTo, list: () => moves },
     lifecycle: { history: at, deletionsAt: (path, since = 0) => at(path).filter(event => event.event === "deleted" && event.at >= since) },
     locate: path => (live.includes(path) ? path : ""), reviewAt: path => reviews[path] || null,
   };
 }
+const placeOf = (...question) => { const { page, isSure } = pageOfReview(...question); return { page, isSure }; };
 const pageOf = (review, holders, ...world) => pageOfReview(review, holders, vault(...world)).page;
 
 describe("the page that a review belongs to", () => {
@@ -36,7 +40,7 @@ describe("the page that a review belongs to", () => {
     assert.equal(pageOf(reviewOf("a.md"), ["a.md"], ["older.md", "a.md"], events), "", "a page that is gone leaves its review to nobody");
   });
 
-  it("is nobody's once the page was deleted: not that of a page written or moved to its place, nor of a copy", () => {
+  it("is nobody's once the page was deleted after its approval: not that of a page written or moved to its place, nor of a copy", () => {
     const deleted = [born("a.md", -9, "c1"), born("copy.md", 1, "c2"), died("a.md", 3, "c3")];
     assert.equal(pageOf(reviewOf("a.md"), ["copy.md"], ["copy.md"], deleted), "");
     assert.equal(pageOf(reviewOf("a.md"), ["a.md"], ["a.md"], [...deleted, born("a.md", 4, "c4")]), "");
@@ -45,9 +49,31 @@ describe("the page that a review belongs to", () => {
 
   it("is still the page at its name when a merge kept it although a commit deleted it, for sure once the review went on after that", () => {
     const kept = vault(["a.md"], [born("a.md", -9, "c1"), died("a.md", 3, "c3")]);
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], kept) }, { page: "a.md", isSure: false });
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], { ...kept, lastStepAt: () => after(4) }) }, { page: "a.md", isSure: true });
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["b.md"], { ...kept, locate: path => path, lastStepAt: () => after(4) }) }, { page: "b.md", isSure: false }, "not a page at the name without the line");
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["a.md"], kept), { page: "a.md", isSure: false });
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["a.md"], { ...kept, lastStepAt: () => after(4) }), { page: "a.md", isSure: true });
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["b.md"], { ...kept, locate: path => path, lastStepAt: () => after(4) }), { page: "b.md", isSure: false }, "not a page at the name without the line");
+  });
+
+  it("goes on while it is open, or once a step was taken after the deletion, with the next page at the name and its renames, and no longer once that page is deleted after its approval", () => {
+    const events = [born("a.md", -9, "c1"), born("copy.md", 1, "c2"), went("a.md", "b.md", 2, "c3"), died("b.md", 3, "c4"), born("b.md", 4, "c5"), went("b.md", "c.md", 5, "c6")], later = [...events, died("c.md", 7, "c7"), born("c.md", 8, "c8")];
+    const found = (known, holders, answers, live = ["b.md", "c.md", "copy.md"]) => { const { page, isSure, began } = pageOfReview(reviewOf("a.md"), holders, { ...vault(live, known), ...answers }); return [page, isSure, began]; };
+    const open = { isApproved: () => false }, approved = hours => ({ lastStepAt: () => after(hours) }), from = hours => after(hours) + 1000;
+    assert.deepEqual(found(events.slice(0, 5), ["b.md"], open), ["b.md", true, from(3)]);
+    assert.deepEqual(found(events.slice(0, 5), [], open), ["b.md", true, from(3)], "the next page has a line of its own");
+    assert.deepEqual(found(events, ["c.md"], open), ["c.md", true, from(3)]);
+    assert.deepEqual(found(later, ["c.md"], open), ["c.md", true, from(7)]);
+    assert.deepEqual(found(events, ["c.md"], approved(6)), ["c.md", true, from(3)], "approved after it went on");
+    assert.deepEqual(found(events, ["c.md"], approved(2.5)), ["", true, BEGAN], "approved before the page was deleted");
+    assert.deepEqual(found(later, ["c.md", "copy.md"], approved(6)), ["", true, BEGAN], "approved, and then this page was deleted as well");
+  });
+
+  it("does not go on with the next page at the name while another page carries its line, nor with a page of another name", () => {
+    const events = [born("a.md", -9, "c1"), born("copy.md", 1, "c2"), died("a.md", 3, "c3"), born("a.md", 4, "c4")], open = { isApproved: () => false };
+    const found = (live, holders, known) => placeOf(reviewOf("a.md"), holders, { ...vault(live, known), ...open });
+    assert.deepEqual(found(["a.md", "copy.md"], ["copy.md"], events), { page: "", isSure: true });
+    assert.deepEqual(found(["a.md", "copy.md"], ["copy.md", "a.md"], events), { page: "a.md", isSure: true });
+    assert.deepEqual(found(["a.md", "b.md"], ["a.md", "b.md"], [...events, born("b.md", 3, "c3")]), { page: "b.md", isSure: true }, "Git missed the rename to b.md");
+    for (const known of [events.slice(0, 3), [...events.slice(0, 3), born("new.md", 4, "c4")]]) assert.deepEqual(found(["new.md"], ["new.md"], known), { page: "", isSure: true });
   });
 
   it("goes on in the page that began in the very commit that removed the named one, since Git misses a rename with many edits", () => {
@@ -79,15 +105,15 @@ describe("the page that a review belongs to", () => {
 
   it("is found through its rename when the clock of whoever asked was ahead of the commit", () => {
     const events = [born("a.md", -9, "c1"), born("copy.md", -2, "c2"), went("a.md", "b.md", -1, "c3")];
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["copy.md", "b.md"], vault(["copy.md", "b.md"], events)) }, { page: "b.md", isSure: true });
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["copy.md", "b.md"], vault(["copy.md", "b.md"], events)), { page: "b.md", isSure: true });
     assert.equal(pageOf(reviewOf("a.md"), ["copy.md"], ["copy.md", "b.md"], events), "");
   });
 
   it("is only a guess while the history is unread or a change is not committed, and then never one between two pages", () => {
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["b.md"], vault(["b.md"], [], { isRead: false })) }, { page: "b.md", isSure: false });
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["b.md"], vault(["b.md"], [born("a.md", -9, "c1")])) }, { page: "b.md", isSure: false });
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["b.md"], vault(["b.md"], [], { isRead: false })), { page: "b.md", isSure: false });
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["b.md"], vault(["b.md"], [born("a.md", -9, "c1")])), { page: "b.md", isSure: false });
     assert.equal(pageOf(reviewOf("a.md"), ["b.md", "c.md"], ["b.md", "c.md"], [born("a.md", -9, "c1")]), "");
-    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], vault(["a.md"], [], { isRead: false })) }, { page: "a.md", isSure: false });
+    assert.deepEqual(placeOf(reviewOf("a.md"), ["a.md"], vault(["a.md"], [], { isRead: false })), { page: "a.md", isSure: false });
   });
 
   it("a review of a page can begin only after the pages that had its name before", () => {

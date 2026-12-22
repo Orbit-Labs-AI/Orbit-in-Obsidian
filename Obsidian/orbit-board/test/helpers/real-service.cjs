@@ -14,7 +14,7 @@ async function realServiceFixture({ actor = "alice", members = ["alice", "bob", 
   });
   const { app, clock, disk, host, identityApi, moduleOf, plugin, settle, view } = fixture;
   const { WorkspaceService } = moduleOf("orbit-collab-core/workspace.js");
-  const { Journal } = moduleOf("orbit-collab-core/core.js");
+  const { Journal } = moduleOf("orbit-core/collab/journal.js");
   const { openTaskStore, taskStoreOf } = moduleOf("orbit-core/collab/document-store.js");
   const markdown = moduleOf("orbit-collab-core/markdown.js");
   const getMembers = () => members.map(id => ({ id, label: LABELS[id] || id }));

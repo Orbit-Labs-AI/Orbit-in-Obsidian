@@ -191,7 +191,7 @@ describe("the quick vote", () => {
   it("closed with words in it, or by a change of account, offers them to their author in the full dialog; a sent, handed over or untouched one offers nothing", async () => {
     const ways = {
       "Escape": ({ vote }) => vote.close("escape"),
-      "another account": ({ host }) => { host.device.as("bob"); host.app.workspace.trigger("orbit-identity:changed"); },
+      "another account": ({ host }) => { host.device.as("bob"); host.app.workspace.trigger("orbit-identity:changed"); host.env.flushFrames(); host.env.tick(60000); },
       "a save that fails after it was closed": async ({ host, vote }) => { const gate = host.device.holdNextWrite(); void vote.submit(); await host.settle(); vote.close("escape"); gate.reject(new Error("EBUSY")); await host.settle(12); },
       "sent": async ({ host, vote }) => { void vote.submit(); await host.settle(12); },
       "handed over": ({ host, vote }) => { vote.more(); for (const modal of [...host.plugin.modals]) { modal.discarded = true; modal.close(); } },
