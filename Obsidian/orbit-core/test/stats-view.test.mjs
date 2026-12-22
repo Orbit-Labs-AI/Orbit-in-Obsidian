@@ -288,6 +288,34 @@ describe("statistics board: requests", () => {
     board.destroy();
   });
 
+  it("the heatmap's active days, runs and busiest day are those of the result on screen, also after a partial result and a quiet read", async () => {
+    const withHeat = (label, heatDays, activeDays) => {
+      const base = result({ label }), active = new Set(Array.from({ length: activeDays }, (_, back) => dayKeyOf(back)));
+      const inHeat = Array.from({ length: heatDays }, (_, index) => dayKeyOf(heatDays - 1 - index));
+      return { ...base, heat: inHeat.map(day => ({ day, total: active.has(day) ? 40 : 0, series: {}, active: { total: active.has(day), series: {} } })) };
+    };
+    const job = deferred();
+    let report = null, next = () => job.promise;
+    const extra = [{ id: "heatmap", title: "Heatmap", sizes: ["6x2"], metrics: ["score", "words"] }];
+    const { env, board, host } = setup({ load: ({ onProgress }) => { report = onProgress; return next(); }, extra, tiles: 0, texts: { score: "Score" } });
+    const facts = () => ["active", "longest", "current"].map(id => host.querySelector(`[data-metric="${id}"]`).textContent.replace(/^\D+/, ""));
+    void board.read();
+    await env.settle();
+    report({ phase: "days", done: 1, total: 7, partial: withHeat("partial", 7, 0) });
+    await env.settle();
+    assert.deepEqual(facts(), ["0 / 7", "0 days", "0 days"]);
+    const chart = host.querySelector(".orbit-ui-chart");
+    job.resolve(withHeat("final", 14, 3));
+    await env.settle();
+    assert.deepEqual(facts(), ["3 / 7", "3 days", "3 days"]);
+    next = async () => withHeat("filled in", 60, 40);
+    await board.read({ quiet: true });
+    await env.settle();
+    assert.deepEqual(facts(), ["7 / 7", "40 days", "40 days"]);
+    assert.ok(host.querySelector(".orbit-ui-chart") === chart, "the tile is updated in place");
+    board.destroy();
+  });
+
   it("a refresh keeps the numbers on screen with a progress line and asks the host to count again", async () => {
     const calls = [];
     const job = deferred();
