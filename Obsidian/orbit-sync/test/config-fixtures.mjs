@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 export const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -140,6 +141,7 @@ export function configSyncFor(dir, { git, login = "", members = [], plugins = pl
     plugins,
     internalPlugins: { config: {}, getPluginById: () => null },
   };
+  printsAs(app, describeApp);
   if (identity) plugins.plugins["orbit-identity"] ||= { api };
   const plugin = { app, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, engine: engine || { git }, local: { enabled: true }, render() {}, log: { info() {}, warn() {}, error() {} } };
   const config = new ConfigSync(plugin);

@@ -341,6 +341,20 @@ function causalAncestors(ev, byIdMap) {
   }
   return seen;
 }
+function standingWriters(events, field) {
+  const replaced = new Set(), standing = [];
+  for (const ev of causalOrder(events).reverse()) {
+    const writes = has(ev.patch || {}, field);
+    if (writes && !replaced.has(ev.id)) standing.push(ev);
+    if (writes || replaced.has(ev.id)) for (const pid of ev.parents) replaced.add(pid);
+  }
+  return standing;
+}
+function snapshotOf(kind, events) {
+  const children = new Map();
+  for (const ev of events) for (const pid of ev.parents) children.set(pid, [...(children.get(pid) || []), ev]);
+  return reduceSnapshot(kind, causalOrder(events), children, null);
+}
 function reduceSnapshot(kind, ordered, children, include) {
   const below = new Map();
   for (let i = ordered.length - 1; i >= 0; i--) {
@@ -428,8 +442,7 @@ function project(kind, id, events) {
   const heads = events.filter(e => !allParents.has(e.id)).map(e => e.id).sort();
   const { values, conflicts } = reduceSnapshot(kind, order, children, null);
   if (kind === "decision" && !Object.keys(conflicts).length && !outcomeStands(values)) {
-    const writers = events.filter(e => has(e.patch, "outcome")), replaced = new Set(writers.flatMap(e => [...causalAncestors(e, byIdMap)]));
-    conflicts.outcome = writers.filter(e => !replaced.has(e)).sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: e.patch.outcome, event: e.id, actor: e.actor, at: e.at }));
+    conflicts.outcome = standingWriters(events, "outcome").sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: e.patch.outcome, event: e.id, actor: e.actor, at: e.at }));
     delete values.outcome;
   }
   if (!Object.keys(conflicts).length) {
@@ -484,4 +497,5 @@ module.exports = {
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
   TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
   REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+  causalAncestors, standingWriters, snapshotOf, outcomeStands,
 };

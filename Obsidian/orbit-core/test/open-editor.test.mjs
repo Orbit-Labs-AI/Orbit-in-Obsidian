@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 const { saveOpenNote } = createRequire(import.meta.url)("../storage/open-editor.js");
 
@@ -18,7 +19,7 @@ function open(disk, ...panes) {
   }));
   at.views = panes.map(({ shown = disk, saved = disk, dirty = false, ...rest }) => ({ file, lastSavedData: saved, dirty, saving: false, savePromise: null, text: shown, getViewData() { return this.text; }, ...rest }));
   [at.view] = at.views;
-  at.app = { vault: { process }, workspace: { getLeavesOfType: () => [...at.views.map(view => ({ view })), { view: { file: { path: "other.md" } } }, { view: null }] } };
+  at.app = printsAs({ vault: { process }, workspace: { getLeavesOfType: () => [...at.views.map(view => ({ view })), { view: { file: { path: "other.md" } } }, { view: null }] } }, describeApp);
   at.save = () => saveOpenNote(at.app, file);
   return at;
 }

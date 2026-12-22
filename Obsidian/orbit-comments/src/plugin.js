@@ -13,7 +13,6 @@ const gitHistory = () => require("../../orbit-collab-core/git-history");
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "A new document thread cannot have a parent.": "新的文档讨论不能有上级评论。",
   "Cancel reply": "取消回复",
-  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
   "Comment changed. Refresh and review before saving.": "评论已改变。请刷新并查看后再保存。",
   "Comment edits support text and deleted only.": "编辑评论只能修改正文或删除状态。",
   "Comment has conflicting versions.": "评论存在冲突版本。",

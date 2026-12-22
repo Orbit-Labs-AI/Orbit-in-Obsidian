@@ -172,6 +172,13 @@ function foldScene() {
   return { doc, box, foldQuote };
 }
 
+test("a thread that is no longer followed names the reason: removed, replaced with its surroundings, or found more than once", () => {
+  const ended = reason => quotes.followStatus({ state: "ended", endedAt: "0123456789", rule: "E1", reason }).detail;
+  assert.match(ended("removed"), /Its text was removed\./);
+  assert.match(ended("replaced"), /It was replaced together with the text around it\./);
+  assert.match(ended("ambiguous"), /This passage appears more than once in the document\./);
+});
+
 test("a quote taller than its clamp becomes foldable; a click on it opens it in place and a second click folds it, and each change is reported", async () => {
   const { box, foldQuote } = foldScene();
   box.scrollHeight = 300; box.clientHeight = 100;

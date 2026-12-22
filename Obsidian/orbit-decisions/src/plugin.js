@@ -33,6 +33,8 @@ const dialogs = () => require("./dialog/shell");
 const notes = () => require("./blocks");
 const views = () => require("./vote-view");
 const ui = () => require("./ui");
+const gates = () => require("./owner-gate");
+const repairs = () => require("./conflict-repair");
 const blockedAtLine = (...a) => require("../../orbit-core/collab/placement").blockedAtLine(...a);
 const reviewsOf = app => require("../../orbit-core/collab/trajectory").reviewsByDecision(app);
 
@@ -239,10 +241,11 @@ class OrbitDecisionsPlugin extends Plugin {
       const actor = provider(this.app)?.getActor?.() || "", api = requireIdentity(this.app, actor);
       must(this.active, P.CLOSED_BALLOT);
       if (typeof id === "string" && id) await this.thawDecision(api, id);
-      const { hasConflicts, pageDeleted, voteState, isReviewDecision } = views();
+      const { hasConflicts, voteState, isReviewDecision } = views();
       const d = typeof id === "string" && id ? api.get("decision", id) : null;
       must(d && !hasConflicts(d), P.MISSING_CONFLICT);
-      must(!d.archived && !pageDeleted(this.app, d), "This decision is archived. Unarchive it to vote again.");
+      const live = () => gates().needLive(this.app, api.get("decision", id), P.ARCHIVED_VOTE);
+      live();
       must(!isReviewDecision(this.app, d), "Answer a review on its page: approve it or request changes.");
       const v = d.values, vote = voteState(api, d);
       must(vote?.phase === "voting", vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
@@ -254,7 +257,7 @@ class OrbitDecisionsPlugin extends Plugin {
       must(v.mode === "multiple" || list.length === 1, "Choose the required number of options.");
       const own = api.get("ballot", `${id}--${actor}`);
       must(!hasConflicts(own), "Your ballot has conflicts. Review More before saving.");
-      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [] });
+      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [], beforeWrite: live });
       this.refreshViews();
       return { decisionId: id, choices: list };
     } catch (e) { throw new Error(errorMessage(e)); }
@@ -268,39 +271,47 @@ class OrbitDecisionsPlugin extends Plugin {
     const d = api.get("decision", id), me = api.getActor();
     need(d, "not-found", "Decision unavailable.");
     need(manages(api, d, me), "not-owner", ownerErr);
-    need(views().sameHeads(expectedHeads, d.heads), "stale", "The decision changed during this action. Review the refreshed record and try again.");
+    need(views().sameHeads(expectedHeads, d.heads), "stale", P.STALE_DECISION);
     return { api, d, me };
   }
 
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
-      const { effective, voteState, newestBallot, teamOf, endPlan, tieBreakerOf } = views(), now = Date.now(), state = voteState(api, d, now);
-      const plan = endPlan(effective(this.app, d), state, {
-        actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
-        stopTie: teamOf(api).decisionFormat >= 2, admin: d.values.owner !== me, now,
+      const { effective, voteState, teamOf, endPlan, tieBreakerOf, stable } = views();
+      const planned = () => {
+        must(this.active && requireIdentity(this.app, me) === api, "Orbit Identity reloaded during this action. Review and try again.");
+        const now = Date.now(), cur = api.get("decision", id), state = voteState(api, cur, now);
+        const plan = endPlan(effective(this.app, cur), state, {
+          actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
+          stopTie: teamOf(api).decisionFormat >= 2, admin: manages(api, cur, me), now,
+        });
+        if (!plan.ok) throw P.endRefusal(plan, api);
+        need(!choice || plan.choice, "stale", P.VOTES_CHANGED);
+        return { patch: plan.patch, cur, state, now };
+      };
+      const { patch } = planned();
+      let pending;
+      return api.mutate("decision", id, patch, {
+        expectedHeads: d.heads,
+        onPending: record => { pending = record; },
+        beforeWrite: () => {
+          const { patch: current, cur, state, now } = planned();
+          need(current.status === patch.status && current.outcome === patch.outcome, "stale", P.VOTES_CHANGED);
+          if (patch.status !== "closed") return;
+          const closed = pending && voteState(api, { ...cur, ...pending }, now);
+          need(closed && stable(state.tally.ballots) === stable(closed.tally.ballots), "stale", "Voting stays open because the closing time would change which ballots count. Check the device clocks and try again.");
+        },
       });
-      if (!plan.ok) throw P.endRefusal(plan, api);
-      need(!choice || plan.choice, "stale", "The votes changed while you chose. Review them and end the vote again.");
-      return api.mutate("decision", id, plan.patch, { expectedHeads: d.heads, notBefore: newestBallot(state) });
     });
   }
 
-  repairVote(id, { expectedHeads, actor, patch } = {}) {
+  repairVote(id, { expectedHeads, actor, patch, proposal = null } = {}) {
     return this.enqueue(async () => {
-      const { api, d } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can resolve its conflict." });
-      const { repairable, savedVersions, stable, FROM_VOTES, optionIds, checkQuorum, repairView, voteState, newestBallot } = views();
-      need(repairable(d), "conflict", "This conflict cannot be resolved here.");
-      const fields = Object.keys(patch || {}), saved = f => savedVersions(d, f).some(e => stable(e.value) === stable(patch[f]));
-      need(
-        !fields.some(f => !FROM_VOTES.includes(f) && !saved(f)) && !Object.keys(d.conflicts).some(f => !fields.includes(f)),
-        "invalid", "Choose a value for every conflicting field: {fields}.", { fields: Object.keys(d.conflicts).join(", ") },
-      );
-      const kept = { ...d.values, ...patch }, ids = optionIds(kept);
-      if (fields.includes("quorum") || fields.includes("eligible")) checkQuorum(api, kept.quorum, kept.eligible);
-      need(kept.status !== "closed" || kept.mode === "multiple" || ids.includes(kept.outcome), "invalid", "Choose a result for a closed vote.");
-      need(kept.status === "closed" || !kept.outcome, "invalid", "An open vote has no result: choose Closed, or no result.");
-      return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true, notBefore: newestBallot(voteState(api, repairView(d))) });
+      const notOwner = "Only the decision owner can resolve its conflict.", { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: notOwner });
+      const gate = gates().ownerGate(this, api, id, me, { conflicted: true, reviewed: true, notOwner }), check = () => repairs().checkRepair(api, gate(), patch, proposal);
+      check();
+      return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true, beforeWrite: check });
     });
   }
 
@@ -337,9 +348,9 @@ class OrbitDecisionsPlugin extends Plugin {
   notify(text, tone = "neutral") { return ui().showToast({ text, tone, owner: this }); }
 
   async undoStart(id, placement) {
-    const d = requireIdentity(this.app).get("decision", id);
+    const api = requireIdentity(this.app), actor = api.getActor(), d = api.get("decision", id);
     must(d, "This vote is no longer available.");
-    await this.enqueue(() => this.deleteDecision(id, d.heads, { notice: false }));
+    await this.enqueue(() => this.deleteDecision(id, d.heads, { api, actor, notice: false }));
     try { await notes().removePlacement(this.app, placement); this.notify(t("Vote removed.")); }
     catch (e) { this.notify(t("The vote was deleted, but its block could not be taken out of the note: {message}", { message: errorMessage(e) }), "warning"); }
   }
@@ -422,10 +433,11 @@ class OrbitDecisionsPlugin extends Plugin {
     return !!f && this.openFile(f.path, f.line > 0 ? { eState: { line: f.line } } : {});
   }
 
-  async deleteDecision(id, expectedHeads, { notice = true } = {}) {
-    const api = requireIdentity(this.app);
+  async deleteDecision(id, expectedHeads, { api, actor, notice = true }) {
+    const gate = gates().ownerGate(this, api, id, actor, { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
     must(typeof api.purge === "function", "Update Orbit Identity to delete decisions.");
-    const keys = await api.purge("decision", id, { expectedHeads });
+    gate();
+    const keys = await api.purge("decision", id, { expectedHeads, beforeWrite: gate });
     const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
       try { if (notes().generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
@@ -454,10 +466,11 @@ class OrbitDecisionsPlugin extends Plugin {
       try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
       catch (e) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(e) }); }
     }
-    new (forms().CreateDecisionModal)(this, null, api.getActor(), {
+    if (!this.active) return null;
+    return new Promise(done => new (forms().CreateDecisionModal)(this, null, api.getActor(), {
       title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []),
       draft: true, priority: priorityOf(task.values), note,
-    }).open();
+    }, done).open());
   }
 
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
@@ -497,7 +510,7 @@ class OrbitDecisionsPlugin extends Plugin {
   async guard(action, feedback = null) {
     if (feedback) ui().report(feedback, "");
     try { return await action(); } catch (e) {
-      this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
+      this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: (e?.cause || e)?.message || String(e) });
       if (feedback && feedback.isConnected !== false) ui().report(feedback, errorMessage(e), "error"); else P.notifyError(e);
       return false;
     }

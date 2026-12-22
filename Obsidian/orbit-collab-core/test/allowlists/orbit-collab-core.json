@@ -21,5 +21,103 @@
     "orbit-collab-core/reminders.js": [
       "orbit-ui-toolbar"
     ]
+  },
+  "stand-in-printing": {
+    "orbit-collab-core/test/adapters.test.cjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/board-upgrade.test.cjs": [
+      "app app",
+      "element Node",
+      "view ItemView"
+    ],
+    "orbit-collab-core/test/changes-view.test.mjs": [
+      "app app",
+      "app without a name",
+      "view ItemView"
+    ],
+    "orbit-collab-core/test/collab-ui-dev9.test.cjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/comment-ui.test.cjs": [
+      "host without a name"
+    ],
+    "orbit-collab-core/test/comments-discussion.test.mjs": [
+      "app plugin.app",
+      "host without a name"
+    ],
+    "orbit-collab-core/test/comments.test.cjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/core-sync-dev9.test.cjs": [
+      "app app",
+      "document doc"
+    ],
+    "orbit-collab-core/test/discussion-threads.test.cjs": [
+      "host without a name"
+    ],
+    "orbit-collab-core/test/document-lifecycle.test.mjs": [
+      "app without a name"
+    ],
+    "orbit-collab-core/test/identity-access-review.test.mjs": [
+      "app without a name",
+      "document ownerDocument",
+      "element el"
+    ],
+    "orbit-collab-core/test/identity-decorations.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/identity-start.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/lifecycle-compat.test.mjs": [
+      "app without a name"
+    ],
+    "orbit-collab-core/test/lifecycle-monitor.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/mention-rescan.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/native.test.cjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/notify-stats.test.mjs": [
+      "document document",
+      "element Element",
+      "element Fragment",
+      "view ItemView"
+    ],
+    "orbit-collab-core/test/path-moves.test.mjs": [
+      "app without a name"
+    ],
+    "orbit-collab-core/test/personal.test.cjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/reminders.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/rendered-mentions.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/restarts.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/review.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/store-catalog.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/store-tasks-upgrade.test.mjs": [
+      "app app"
+    ],
+    "orbit-collab-core/test/ui.test.cjs": [
+      "element Node",
+      "view ItemView"
+    ],
+    "orbit-collab-core/test/workspace-service.test.mjs": [
+      "app app"
+    ]
   }
 }

@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { mergeFile } = require("../src/merge");
+const { describeApp, describeHost, describeView, printsAs } = require("../../orbit-testkit/print.mjs");
 
 const INTERNAL_CHANGE_MS = 10;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -158,10 +159,10 @@ class NoteHost {
       modify: (file, text) => this.modify(file, text),
       process: (file, change) => adapter.queue(async () => { const before = await disk(file.path), after = change(before); if (after !== before) await written(file.path, after); return after; }),
     };
-    this.app = {
+    this.app = printsAs({
       vault: this.vault,
       workspace: { activeLeaf: null, getLeavesOfType: () => host.views.map(view => view.leaf), iterateAllLeaves: visit => { for (const view of host.views) visit(view.leaf); } },
-    };
+    }, describeApp);
   }
   file(p) { if (!this.files.has(p)) this.files.set(p, { path: p, extension: "md", deleted: false }); return this.files.get(p); }
   read(file) { return this.vault.read(file); }
@@ -206,5 +207,8 @@ class NoteHost {
     return plugin;
   }
 }
+
+printsAs(NoteView, describeView);
+printsAs(NoteHost, describeHost);
 
 module.exports = { NoteHost, NoteView, INTERNAL_CHANGE_MS, wait };
