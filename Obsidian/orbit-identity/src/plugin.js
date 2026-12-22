@@ -2,7 +2,6 @@
 
 const { Plugin, Notice, TFolder, setIcon } = require("obsidian");
 const { Journal, readIdentity } = require("../../orbit-core/collab/journal");
-const { enhanceJournal } = require("../../orbit-collab-core/core");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, isReviewDecision } = require("../../orbit-core/collab/core-constants");
 const { inStore, place, placeOf, currentLayout, setLayout, layoutOf, watchLayout } = require("../../orbit-collab-core/store-layout");
@@ -250,7 +249,6 @@ class OrbitIdentityPlugin extends Plugin {
       actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
       onRemoved: (path, source) => this.emit("orbit-store:removed", { path, source }),
     });
-    enhanceJournal(this.journal);
     this._reminderService = null;
     this._reviewService = null;
     this._guide = null;

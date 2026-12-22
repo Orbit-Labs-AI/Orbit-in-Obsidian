@@ -553,3 +553,20 @@ test("a device whose Identity does not run takes the release that repairs it, an
   await bob.cycle();
   assert.deepEqual([builds(bob), keptAside(bob)], [["v2", "v2", "v2"], []]);
 }));
+
+for (const [when, step] of [["between its unload and its load", "loadManifests"], ["while its files are being checked", "attempt"]]) {
+  test(`a plugin whose reload has begun runs again when Orbit Sync and its engine stop ${when}`, () => withTeam(noStyles, async team => {
+    const bob = await team.device("bob", { enabled: ["tasks"] }).start(), reached = Promise.withResolvers(), go = Promise.withResolvers();
+    const target = step === "attempt" ? bob.config.heldFiles : bob.plugins, run = target[step].bind(target);
+    bob.plugin.unloading = new AbortController();
+    target[step] = async (...args) => { reached.resolve(); await go.promise; return run(...args); };
+    bob.config.reloads.set("tasks", { settings: false });
+    const work = bob.config.runReloads();
+    await reached.promise;
+    bob.plugin.unloading.abort();
+    bob.close();
+    go.resolve();
+    await work;
+    assert.equal(bob.plugins.plugins.tasks?.started, true);
+  }));
+}
