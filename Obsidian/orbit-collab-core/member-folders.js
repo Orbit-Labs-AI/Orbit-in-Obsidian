@@ -243,13 +243,14 @@ class MemberFolders {
     for (const view of eds()) {
       const file = view.file;
       try { this.guard(a, file.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
-      if (view.dirty || view.saving) {
+      let raw = plain(await v.read(file));
+      if (view.saving || text(view) !== raw) {
         if (!ws.getLeavesOfType) die(E.unsaved());
         const result = await saveOpenNote(this.app, file);
         if (result === "changed") die(t(OPEN_NOTE_CHANGED));
         if (result === "saved") saved = true;
+        raw = plain(await v.read(file));
       }
-      const raw = plain(await v.read(file));
       if (text(view) !== raw) die(E.unsaved());
       sn.set(file, raw);
     }
