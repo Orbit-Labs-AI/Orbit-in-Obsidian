@@ -17,18 +17,16 @@ async function world(t, { scanned = true } = {}) {
     metadataCache: { getFileCache: () => ({ sections: [{ type: "code" }] }) }, plugins: { plugins: { "orbit-identity": { api } } },
   };
   const commits = [];
+  let head = "";
+  const moves = new PathMoves({ app, index: null, git: { available: async () => true, head: async () => head, isAncestor: async () => true, changes: async () => commits.splice(0), blobs: async () => new Map(), dispose() {} } });
+  const lifecycle = new DocumentLifecycle({ app, moves });
+  api.documentLifecycle = { version: 1, status: p => lifecycle.status(p), deletedPaths: () => lifecycle.deletedPaths() };
   class Git {
     async available() { return true; }
-    async head() { return commits.at(-1)?.sha; }
-    async isAncestor() { return true; }
-    async changes(base) { return commits.slice(commits.findIndex(c => c.sha === base) + 1); }
     async fileLog(p) { return inGit.has(p) ? [{ sha: "1", path: p }] : []; }
     async blobs(specs) { return new Map(specs.map(s => [s, { text: inGit.get(s.slice(2)) }])); }
     dispose() {}
   }
-  const moves = new PathMoves({ app, git: new Git(), index: null });
-  const lifecycle = new DocumentLifecycle({ app, moves });
-  api.documentLifecycle = { version: 1, status: p => lifecycle.status(p), deletedPaths: () => lifecycle.deletedPaths() };
   const { DecisionHomes } = loadDecisionModule("homes.js", obsidian, { "../../orbit-core/node/git-history": { GitHistory: Git, gitBinary: async () => "git" } });
   const homes = new DecisionHomes({ app });
   t.after(() => { homes.dispose(); lifecycle.dispose(); moves.dispose(); });
@@ -40,8 +38,8 @@ async function world(t, { scanned = true } = {}) {
     drop(p) { const { file } = files.get(p); files.delete(p); homes.remove(file); },
     async commit(...changes) {
       for (const c of changes) if (c.path) inGit.set(c.path, BLOCK);
-      const sha = String(++n).padStart(40, "0");
-      commits.push({ sha, login: "bob", at: n * 1000, changes });
+      head = String(++n).padStart(40, "0");
+      commits.push({ sha: head, login: "bob", email: "", at: n * 1000, changes });
       await moves.refresh();
       await homes.fromGit();
     },
