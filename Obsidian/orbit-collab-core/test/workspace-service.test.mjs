@@ -757,6 +757,24 @@ test("a note renamed to a name that is not Markdown leaves the index", async () 
   f.service.dispose();
 });
 
+test("a whiteboard save cannot change accounts in the queue or while creating the layout folder", async t => {
+  const f = workspaceFixture();
+  t.after(() => f.service.dispose());
+  const nodes = [{ id: core.newId(), x: 32, y: 96, at: new Date().toISOString() }];
+  const gate = deferred();
+  f.service.boardQueue = gate.promise;
+  const write = f.service.setBoardLayout({ nodes });
+  f.as("bob");
+  gate.resolve();
+  await assert.rejects(write, /Identity changed/);
+  assert.equal(f.writes.length, 0);
+  f.as("alice");
+  const ensure = f.service.ensureFolder.bind(f.service);
+  f.service.ensureFolder = async p => { await ensure(p); f.as("bob"); };
+  await assert.rejects(f.service.setBoardLayout({ nodes }), /Identity changed/);
+  assert.equal(f.writes.length, 0);
+});
+
 test("the whiteboard layout reads each device file once until it changes, and a save folds without reading the peers again", async () => {
   const boardLayout = require("../board-layout");
   const f = workspaceFixture();

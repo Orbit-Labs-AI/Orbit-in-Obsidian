@@ -809,14 +809,13 @@ const viewOptions = {
       },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", disabled: !this.plugin.provider()?.workspace, action: () => new (require("./modals").ScopeModal)(this.plugin).open() },
-      this.mode === "tasks" && { title: "Migrate personal tasks to database", icon: "database", disabled: !snap.canWrite, action: () => this.plugin.migrateTasksCommand?.(this) },
       "separator",
       ...snap.views.map(v => ({
         title: "Apply shared view", label: friendly(v.values.name) || t("Unnamed view"), icon: "bookmark",
         checked: v.id === this.selectedViewId, disabled: conflicted(v), action: () => this.applySavedView(v.id),
       })),
       { title: "Save current view…", icon: "bookmark-plus", disabled: !snap.canWrite, action: () => this.openSaveView() },
-    ].filter(Boolean), event, anchor, this);
+    ], event, anchor, this);
   },
 };
 
