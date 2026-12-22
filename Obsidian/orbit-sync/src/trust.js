@@ -483,7 +483,7 @@ async function principalsBatch(git, shas, signers, ctx = null, file = null) {
   if (!todo.length) return out;
   const verify = async (f, list) => {
     const r = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${f}`, "verify-commit", ...list], { ok: [0, 1] });
-    if (/^(?:fatal:|error: (?:cannot (?:exec|spawn|run|fork)\b|gpg\.ssh\.allowedSignersFile\b))/m.test(r.stderr || "")) throw new Error("Git could not run the SSH signature check");
+    if (/^(?:fatal|error):/m.test(r.stderr || "")) throw new Error("Git could not run the SSH signature check");
     return r.code === 0 ? signaturePrincipals(`${r.stderr || ""}\n${r.stdout || ""}`) : [];
   };
   const run = async f => {

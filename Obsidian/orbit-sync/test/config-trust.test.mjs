@@ -364,6 +364,17 @@ function signingScratch() {
   return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
 }
 
+test("a failure to create Git's temporary signature file is retried for the same commit", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com";
+  const signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  const verify = env => trust.verifyCommitSignature(countingGit(s.maint, env).git, sha, signers, null, null, { email });
+  await assert.rejects(verify({ ...s.env, TMPDIR: `${s.root}/missing` }));
+  assert.equal(await verify(s.env), true);
+});
+
 test("a missing SSH verifier is not an unsigned commit, even when Git returns the same exit code", async t => {
   const { s, keyOf, line, commitAs } = signingScratch();
   t.after(s.cleanup);
