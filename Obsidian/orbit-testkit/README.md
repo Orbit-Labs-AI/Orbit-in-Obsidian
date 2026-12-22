@@ -243,7 +243,7 @@ To quit and start again, give the host the clock of a device: `createObsidian({ 
 
 ## File explorer
 
-`fileExplorer: true` adds Obsidian's file list and drag and drop. It sorts, filters and draws rows, creates and renames items, handles the clipboard, opens the menu of a row and takes files from the system. A plugin can patch it as it patches Obsidian's. `sidebarWith(...types)` makes a saved layout with these views below each other in the left sidebar. All rows of an open folder are drawn, not only those in sight.
+`fileExplorer: true` adds Obsidian's file list and drag and drop. It sorts, filters and draws rows, creates and renames items, handles the clipboard, opens the menu of a row and takes files from the system. A plugin can patch it as it patches Obsidian's. `sidebarWith(...panes)` makes a saved layout with these views below each other in the left sidebar; a pane is a view type or `[type, share]`. All rows of an open folder are drawn, not only those in sight.
 
 ```js
 import { test } from "node:test";
