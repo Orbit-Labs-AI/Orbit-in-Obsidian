@@ -397,6 +397,13 @@ test("a thread goes with its page in this session although a colleague's clock s
   assert.deepEqual(await threadOf(scene), ["attached", ASIDE, 0, 1]);
 });
 
+test("a thread goes with its page after a restart too when its writer was offline while the page moved", async t => {
+  const scene = await commentedPage(t, LAST), [{ heads: [event] }] = scene.journal.list("comment"), record = scene.vault.getFiles().find(file => file.name === `${event}.json`).path, hour = scene.clock.now() - minutes(60);
+  scene.history.commit([["A", record, "{}"]], "alice", scene.clock.now());
+  await scene.pull([MOVED_ASIDE, NEW_PLAN], { time: hour });
+  assert.deepEqual(await threadOf(await restarted(t, scene)), ["attached", ASIDE, 0, 1]);
+});
+
 test("a thread stays where it is while a pull has written the new page and its commits are not read yet, and goes with its page once they are", async t => {
   const scene = await commentedPage(t, LAST), pulled = [MOVED_ASIDE, NEW_PLAN];
   await scene.pull(pulled, { read: false });

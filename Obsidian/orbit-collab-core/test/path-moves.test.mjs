@@ -632,6 +632,20 @@ describe("a history that several members wrote at once", () => {
     for (const answer of answers) assert.deepEqual(answer, [null, null, "unknown", [P], 1]);
   });
 
+  it("leads a record to the page that its writer knew by that name, told by the commit that brought the record and not by a clock", async t => {
+    const [offline, late, together] = [7, 8, 9].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`), minute = n => T0 + n * 60000, brings = id => add(`Collaboration/log/events/2026-11/${id}.json`, 50);
+    const history = [
+      on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1), brings(together)], { login: "bob" })), on([2], commit(3, [add(P, 2)], { login: "bob" })),
+      on([1], commit(4, [brings(offline)])), on([3, 4], commit(5, [])), on([5], commit(6, [brings(late)])),
+    ], index = memoryIndex();
+    for (const start of ["first", "next"]) {
+      const git = branchedGit(history, { head: sha(6) }), { moves } = await opened(t, git, [P, OLD], index), place = (event, at) => moves.resolve(P, { since: minute(at), event });
+      assert.deepEqual([place(offline, 30), place(late, 0), place(together, 30)], [OLD, P, OLD], start);
+      assert.deepEqual([place("", 30), place("", 0), place("another record", 30)], [P, OLD, P], "by the time while Git has not seen the record");
+      assert.equal(git.reads, start === "first" ? 1 : 0, "the next start has it from the saved index");
+    }
+  });
+
   it("finds a page that two members renamed at once, but is sure of its place only when one copy is left", async t => {
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1)])), on([1], commit(3, [rename(P, NEW, 1)], { login: "bob" })), on([2, 3], commit(4, [])), on([4], commit(5, [remove(OLD, 1)]))];
     const git = branchedGit(history, { head: sha(4) }), { app, moves } = await opened(t, git, [OLD, NEW]);

@@ -1,23 +1,25 @@
 "use strict";
 
 const pagesIn = links => (Array.isArray(links) ? links.filter(link => link?.kind === "page").map(link => link.target) : []);
+const stepOf = ({ id, at }) => ({ since: Date.parse(at), event: id });
 
-function linkedSince(record, target) {
-  let since = null;
-  for (const { at, patch } of record?.history || []) if (Array.isArray(patch?.links)) since = pagesIn(patch.links).includes(target) ? since ?? Date.parse(at) : null;
-  return since;
+function whenWritten(record, field) {
+  const step = (record?.history || []).findLast(({ patch }) => patch?.[field]);
+  return step ? stepOf(step) : null;
 }
 
-function anchoredSince(record) {
-  return Date.parse((record?.history || []).findLast(({ patch }) => patch?.anchor)?.at) || null;
+function whenLinked(record, target) {
+  let first = null;
+  for (const step of record?.history || []) if (Array.isArray(step.patch?.links)) first = pagesIn(step.patch.links).includes(target) ? first || step : null;
+  return first && stepOf(first);
 }
 
 function linkedPages(record, placeOf) {
   const targets = pagesIn(record?.values?.links);
   return new Map(targets.map(target => {
-    const place = placeOf(target, linkedSince(record, target));
+    const place = placeOf(target, whenLinked(record, target));
     return [target, place !== target && targets.includes(place) ? placeOf(target, null) : place];
   }));
 }
 
-module.exports = { anchoredSince, linkedPages, linkedSince };
+module.exports = { linkedPages, whenLinked, whenWritten };

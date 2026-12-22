@@ -10,7 +10,7 @@ const { CommentThreads, err, safe, sameArr } = require("./comment-threads");
 const { CommentWrites, HOUR, conflict, equal } = require("./comment-writes");
 const { place } = require("./store-layout");
 const { deviceIdOf } = require("./account-state");
-const { anchoredSince } = require("../orbit-core/collab/page-links");
+const { whenWritten } = require("../orbit-core/collab/page-links");
 const { createLogger } = require("./diagnostics");
 const { discussionTopics, adminAccess, UNDO_MS } = require("../orbit-core/comments/comment-topics");
 
@@ -239,8 +239,8 @@ class CommentsService {
   pageOf(id, anchor = this.comment(id)?.values.anchor, sig = anchorIdentity(anchor)) {
     if (!anchor?.path) return null;
     const bound = this.bindings.get(id), root = this.comment(id), isBound = bound?.signature === sig && typeof bound.gone === "string";
-    const since = isBound ? bound.since : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? anchoredSince(root) : null;
-    const page = since === null ? null : this.lifecycleStatus(isBound ? bound.path : anchor.path, isBound ? { since, gone: bound.gone } : { since });
+    const written = isBound ? { since: bound.since, gone: bound.gone } : root && (root.values.anchor === anchor || anchorIdentity(root.values.anchor) === sig) ? whenWritten(root, "anchor") : null;
+    const page = written && this.lifecycleStatus(isBound ? bound.path : anchor.path, written);
     if (!page || page.state === "unknown") return null;
     return page.state === "deleted" && this.app.vault.getAbstractFileByPath(page.path) ? { ...page, path: "" } : page;
   }
@@ -672,7 +672,7 @@ class CommentsService {
         const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
         if (undoable && Number.isFinite(hiddenAt)) recheckAt = Math.min(recheckAt, hiddenAt + UNDO_MS + 1);
-        const revAt = anchoredSince(root);
+        const revAt = whenWritten(root, "anchor")?.since;
         const resAt = root?.values.resolved ? lastChangeOf(root, "resolved") : NaN;
         for (const h of hints) {
           if (h.source === "selected" && (cold || (h.anchorHash === rev && (!chosen || h.at >= chosen)))) continue;

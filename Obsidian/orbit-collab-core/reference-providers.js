@@ -1,11 +1,11 @@
 "use strict";
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
-const { anchoredSince, linkedPages } = require("../orbit-core/collab/page-links");
+const { linkedPages, whenWritten } = require("../orbit-core/collab/page-links");
 const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { KIND, T, O, A } = require("./lifecycle-records");
-const { linkedPath, startedAt } = require("./review-pages");
+const { linkedPath } = require("./review-pages");
 
 const F = Object.freeze;
 const S = s => s.split(" ");
@@ -252,7 +252,7 @@ function scan(g, { facts = {} } = {}) {
 }
 
 const done = s => s === "done" || s === "canceled";
-const fol = (c, p, since = null) => (typeof p === "string" && p ? safe(() => c.resolve?.(p, since) ?? p, p) : "");
+const fol = (c, p, written = null) => (typeof p === "string" && p ? safe(() => c.resolve?.(p, written) ?? p, p) : "");
 const nat = c => A(c.native).filter(r => r && typeof r.id === "string");
 const nk = r => (r.nativeKind === "mention" || r.nativeKind === "request" ? "mention" : "task");
 const J = (c, k) => A(c.journal?.[k]);
@@ -336,7 +336,7 @@ function builtInProviders() {
         return {
           id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
           state: r.archived ? "archived" : "active", status: v.status,
-          refs: [fol(c, pg, Date.parse(startedAt(r)) || null), ...linkedPages(r, (p, since) => fol(c, p, since)).values(), ...[...(hooks.get(r.id) || []), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x))],
+          refs: [fol(c, pg, whenWritten(r, "rationale")), ...linkedPages(r, (p, written) => fol(c, p, written)).values(), ...[...(hooks.get(r.id) || []), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x))],
           chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
           may: { keep: !pg, archive: ok, delete: ok }, incharge: own,
         };
@@ -348,7 +348,7 @@ function builtInProviders() {
     }))),
     def("comment", "comments", "person", c => J(c, "comment").map(r => {
       const v = r.values || {}, own = T(v.owner || r.owner), rt = !v.parentId, dr = rt && v.documentId === r.id;
-      const p = dr ? fol(c, T(v.anchor?.path), anchoredSince(r)) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
+      const p = dr ? fol(c, T(v.anchor?.path), whenWritten(r, "anchor")) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
       return {
         id: r.id, title: [cut(v.text, 60), q ? `· 「${q}」` : ""].join(" ").trim(), owner: own, people: own ? [own] : [],
         state: v.deleted === true || r.hidden ? "hidden" : "active", status: v.resolved ? "resolved" : "open",

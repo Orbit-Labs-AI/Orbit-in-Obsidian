@@ -172,10 +172,10 @@ class PathMoves {
     return isUnread;
   }
   isReused(p) { return this.isUnread(names => names.has(nfc(p))) || this.pages.departures(p).length > 0; }
-  whereabouts(p, { since = null, gone = null } = {}) {
+  whereabouts(p, { since = null, gone = null, event = "" } = {}) {
     const file = at(this.app, p), here = file && { state: "here", at: file.path || p, ends: [] }, isDated = since !== null || gone !== null;
     if (here && !isDated) return here;
-    const page = isDated ? this.pages.pageFor(p, { since: since ?? 0, gone }) : null, { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), page), isSeen = !this.ready && !this.unread && found.state === "moved";
+    const page = isDated ? this.pages.pageFor(p, { since: since ?? 0, gone, event }) : null, { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), page), isSeen = !this.ready && !this.unread && found.state === "moved";
     if (!isSeen && this.isUnread(touches)) return { ...found, state: "unread", at: null, last: found.at };
     if (here && (!page || nfc(found.at) === nfc(p))) return here;
     return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
