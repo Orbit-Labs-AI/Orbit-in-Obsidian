@@ -5,7 +5,7 @@ const {
   validateFields, adminReceiptEnvelope, envelope, LEGACY_ROOT, RECHECK_FIELDS,
   ADMIN_KINDS, MAX_BYTES, has, plain, stable, isReviewDecision,
 } = require("./core-constants");
-const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
+const { storePath, recordPath, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
 const { digest, safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { voteFenceLine } = require("./mentions");
 const { documentAuthors, documentOwner, agentAuthored } = require("./document-metadata");
@@ -111,7 +111,7 @@ async function planBatch({ git, cursor }) {
 
 async function analyzeBatch({
   git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null,
-  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [],
+  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [], final = false,
 }) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
@@ -125,7 +125,11 @@ async function analyzeBatch({
   const changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
   const authorKey = a => (a?.login ? a.login : `email:${String(a?.email || "").toLowerCase()}`);
   const fromChange = a => !only || !only.sender || authorKey(a) === only.sender;
-  const rows = new Map(), notices = new Map(), touched = new Map();
+  const rows = new Map(), notices = new Map(), touched = new Map(), failed = new Map();
+  const fails = (p, error, more = {}) => {
+    if (fatal(error)) throw error;
+    if (!failed.has(p)) failed.set(p, { path: p, error, ...more });
+  };
   for (const c of commits) {
     for (const entry of c.paths || []) {
       for (const p of new Set([entry.path, entry.oldPath].filter(Boolean))) {
@@ -187,7 +191,7 @@ async function analyzeBatch({
     const who = touchers(ch);
     if (who.every(e => e.login === actor)) continue;
     if (ch.status === "A" && EVENT.test(ch.path) && REGULAR.test(ch.newMode || "100644")) {
-      if (wantEvents) eventFiles.push({ change: ch, who });
+      if (wantEvents && (!scope?.eventPaths || scope.eventPaths.includes(ch.path))) eventFiles.push({ change: ch, who });
       continue;
     }
     if (!wantPages) continue;
@@ -202,7 +206,7 @@ async function analyzeBatch({
   let chain;
   const split = async () => {
     if (chain === undefined) chain = typeof git.ancestry === "function" ? await git.ancestry(base, head) : [...new Set([...commits.map(c => c.sha), head])];
-    return chain.length > 1 ? { rows: [], notices: [], tooLarge: { commits: [...chain] } } : null;
+    return chain.length > 1 ? { rows: [], notices: [], failed: [], tooLarge: { commits: [...chain] } } : null;
   };
   const overBudget = () => Date.now() - started > budget;
   if (eventFiles.length + pages.length + taskFiles.length > maxPaths) {
@@ -297,7 +301,8 @@ async function analyzeBatch({
   const frontmatter = raw => { try { const v = splitFrontmatter(raw, parseYaml).properties; return plain(v) ? v : {}; } catch { return {}; } };
   const ownsPage = fm => documentAuthors(fm).includes(actor) || documentOwner(fm) === actor;
 
-  const loaded = [];
+  const loaded = [], paths = new Map();
+  const eventFails = (ev, error) => fails(paths.get(ev.id), error, { eventId: ev.id, commentId: ev.entity === "comment" ? ev.entityId : "" });
   if (eventFiles.length) {
     const name = ch => ch.path.slice(ch.path.lastIndexOf("/") + 1);
     const specs = ch => [`${base}:${LEGACY_ROOT}/${name(ch)}`, ...(layout2Event(ch.path) ? [`${base}:${storePath(1, "events")}/${name(ch)}`] : [])];
@@ -305,23 +310,26 @@ async function analyzeBatch({
     const fresh = eventFiles.filter(({ change }) => specs(change).every(s => { const f = mirrors.get(s); return !f || f.missing; }));
     const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
     const token = {};
-    const packedOf = async (ev, key) => { try { const copy = await journal?.packedEvent?.(ev.id, key, token); return Boolean(copy) && stable(copy) === stable(ev); } catch { return false; } };
-    const paths = new Map();
+    const packedOf = async (ev, key) => {
+      try { const copy = await journal?.packedEvent?.(ev.id, key, token); return Boolean(copy) && stable(copy) === stable(ev); }
+      catch (err) { if (!final) eventFails(ev, err); return false; }
+    };
     for (const { change } of fresh) {
       const ev = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
       if (!ev) { notice("event-unreadable", change.path); continue; }
       const key = `${ev.entity}/${ev.entityId}`;
+      paths.set(ev.id, change.path);
       pushMap(batch, key, ev);
       if (!await packedOf(ev, key)) {
         loaded.push(ev);
-        paths.set(ev.id, change.path);
         eventWho.set(ev.id, touched.get(change.path) || []);
       }
     }
     const candidates = loaded.filter(e => e.parents.length && e.admin !== true && ADMIN_KINDS.includes(e.entity));
     if (candidates.length) {
       let receipts = new Map();
-      try { receipts = await git.blobs(candidates.map(e => `${head}:${receiptHome(paths.get(e.id), e)}`)); } catch (err) { if (fatal(err)) throw err; }
+      try { receipts = await git.blobs(candidates.map(e => `${head}:${receiptHome(paths.get(e.id), e)}`)); }
+      catch (err) { if (fatal(err)) throw err; if (!final) for (const e of candidates) eventFails(e, err); }
       for (const e of candidates) {
         const blob = receipts.get(`${head}:${receiptHome(paths.get(e.id), e)}`);
         if (typeof blob?.text !== "string") continue;
@@ -333,17 +341,24 @@ async function analyzeBatch({
       }
     }
     if (loaded.length && typeof journal?.thaw === "function") {
-      const keys = new Set();
+      const users = new Map();
       for (const e of loaded) {
         const p = e.patch;
-        keys.add(`${e.entity}/${e.entityId}`);
-        if (p.decisionId) keys.add(`decision/${p.decisionId}`);
-        if (p.documentId) keys.add(`comment/${p.documentId}`);
-        if (p.commentId) keys.add(`comment/${p.commentId}`);
-        if (p.parentId) keys.add(`${e.entity === "task" ? "task" : "comment"}/${p.parentId}`);
+        for (const k of new Set([
+          `${e.entity}/${e.entityId}`, ...(p.decisionId ? [`decision/${p.decisionId}`] : []), ...(p.documentId ? [`comment/${p.documentId}`] : []),
+          ...(p.commentId ? [`comment/${p.commentId}`] : []), ...(p.parentId ? [`${e.entity === "task" ? "task" : "comment"}/${p.parentId}`] : []),
+        ])) pushMap(users, k, e);
       }
-      const list = [...keys];
-      for (let at = 0; at < list.length; at += 1000) try { await journal.thaw({ keys: list.slice(at, at + 1000) }); } catch {}
+      const cold = k => typeof journal.isCold !== "function" || journal.isCold(k.slice(0, k.indexOf("/")), k.slice(k.indexOf("/") + 1)) === true;
+      const thaw = async keys => {
+        try { await journal.thaw({ keys }); }
+        catch (err) {
+          if (keys.length > 1) for (const k of keys.filter(cold)) await thaw([k]);
+          else if (err?.code === "ORBIT_PACK" && !final) for (const e of users.get(keys[0])) eventFails(e, err);
+        }
+      };
+      const list = [...users.keys()];
+      for (let at = 0; at < list.length; at += 1000) await thaw(list.slice(at, at + 1000));
     }
     records.clear();
     histories.clear();
@@ -401,7 +416,7 @@ async function analyzeBatch({
   };
 
   for (const ev of loaded.sort(byTime)) {
-    if (senderOf(ev) === actor) continue;
+    if (failed.has(paths.get(ev.id)) || senderOf(ev) === actor) continue;
     try {
       if (ev.entity === "comment") {
         const id = ev.entityId, creation = !ev.parents.length, values = creation ? { ...ev.patch, owner: ev.actor } : valuesOf("comment", id);
@@ -485,7 +500,7 @@ async function analyzeBatch({
           topicKind: "task", topicId: id, agent: agentOf(ev), at: Date.parse(ev.at),
         });
       }
-    } catch (err) { if (fatal(err)) throw err; notice("git-failed", recordAt("events", ev.id, ev.at), head); }
+    } catch (err) { eventFails(ev, err); }
   }
 
   const self = roster.find(m => String(m?.id || m?.login || "").toLowerCase() === actor) || {};
@@ -531,7 +546,7 @@ async function analyzeBatch({
   const versions = (ch, blobs) => {
     const spec = specsOf(ch), o = spec.old ? blobs.get(spec.old) : null, n = spec.next ? blobs.get(spec.next) : null;
     if (o?.tooLarge || n?.tooLarge) { notice("file-too-large", ch.path, ch.newBlob || ch.oldBlob || head); return null; }
-    if ((spec.old && typeof o?.text !== "string") || (spec.next && typeof n?.text !== "string")) { notice("git-failed", ch.path, head); return null; }
+    if ((spec.old && typeof o?.text !== "string") || (spec.next && typeof n?.text !== "string")) { fails(ch.path, new Error("Git has no text for this page.")); return null; }
     return { old: spec.old ? o.text : null, next: spec.next ? n.text : null };
   };
 
@@ -718,7 +733,7 @@ async function analyzeBatch({
     return null;
   };
   const cutPages = await runChunks(pages, async (item, blobs) => {
-    try { await page(item, blobs); } catch (err) { if (fatal(err)) throw err; notice("git-failed", item.change.path, head); }
+    try { await page(item, blobs); } catch (err) { fails(item.change.path, err); }
   });
   if (cutPages) return cutPages;
   const cutTasks = await runChunks(taskFiles, (item, blobs) => {
@@ -764,7 +779,7 @@ async function analyzeBatch({
           line: lines[0], topicKind: "task", topicId: task.data.id, agent: assistedBy(who, author), at: only?.at || latestAt(who, author),
         });
       }
-    } catch (err) { if (fatal(err)) throw err; notice("git-failed", change.path, head); }
+    } catch (err) { fails(change.path, err); }
   }
 
   const changedBy = new Map();
@@ -787,7 +802,7 @@ async function analyzeBatch({
       at: Math.max(...own.map(r => r.at)), count: files.size,
     });
   }
-  return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
+  return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], failed: [...failed.values()], tooLarge: null };
 }
 
 function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
