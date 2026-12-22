@@ -164,6 +164,7 @@ class VaultFiles {
 
   async landOne(id, f, { cut, folders, lent }) {
     if (f.from) await this.respell(f.from, f.path);
+    if (!f.now && await this.inPlaceOfFolder(f.path, folders)) return DONE;
     const { path: p, was, now } = f, { file, fresh, claim } = await this.placesOf(id, p), versions = versionsOf(f), there = await this.look(file, p, versions);
     if (there.folder) {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;

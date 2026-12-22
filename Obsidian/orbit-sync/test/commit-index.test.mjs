@@ -8,7 +8,7 @@ import path from "node:path";
 import { createGitLab } from "../../orbit-testkit/git.mjs";
 
 const require = createRequire(import.meta.url);
-const { CommitIndex, IS_LINK, TOO_LARGE } = require("../src/commit-index.js");
+const { CommitIndex, BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE } = require("../src/commit-index.js");
 const { createGit } = require("../src/git.js");
 const FILES = { "README.md": "init\n", "a.md": "a\n", "b.md": "b\n", "folder/c.md": "c\n" }, LIMIT = 100;
 
@@ -16,7 +16,7 @@ function open(t, begin = {}, prepare = () => {}) {
   const lab = createGitLab(t, { files: FILES }), folder = lab.clone("bob"), at = name => path.join(folder, ...name.split("/"));
   prepare((...args) => lab.git(folder, ...args), lab.head(folder));
   const git = createGit({ execFile, cwd: folder, binary: "git", env: lab.env });
-  const index = new CommitIndex({ fs: fs.promises, git, source: at(".git/index"), file: at(".git/orbit-sync-index-test"), maxBytes: LIMIT });
+  const index = new CommitIndex({ fs: fs.promises, git, root: folder, source: at(".git/index"), file: at(".git/orbit-sync-index-test"), maxBytes: LIMIT });
   index.begin({ parent: lab.head(folder), ...begin });
   const write = (name, text) => { fs.mkdirSync(path.dirname(at(name)), { recursive: true }); fs.writeFileSync(at(name), text); };
   const byHand = (...args) => lab.git(folder, ...args);
@@ -121,6 +121,36 @@ describe("the index of one commit", () => {
     const made = await index.treeOf(["a.md/inside.md", "b.md"]);
     assert.equal(textIn(made.tree, "a.md"), "a\n");
     assert.deepEqual(changesOf(made), { "b.md": "100644" });
+  });
+
+  it("does so also when only what lies in the folder was read", async t => {
+    const { index, write, remove, textIn } = open(t, { deleted: new Set(["a.md"]) });
+    remove("a.md");
+    write("a.md/inside.md", "inside\n");
+    write("b.md", "fine\n");
+    await index.take(["a.md/inside.md", "b.md"]);
+    const made = await index.treeOf(["a.md/inside.md", "b.md"]);
+    assert.equal(textIn(made.tree, "a.md"), "a\n");
+    assert.deepEqual(changesOf(made), { "b.md": "100644" });
+  });
+
+  it("goes on without the files that cannot be read and those behind a link, and names the reason", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+    const { index, write, remove, at } = open(t, { deleted: new Set(["folder/c.md"]) });
+    for (const name of ["a.md", "b.md", "locked.bin"]) write(name, `${name} changed\n`);
+    fs.chmodSync(at("locked.bin"), 0o000);
+    remove("folder");
+    fs.symlinkSync("..", at("folder"));
+    assert.deepEqual([...(await index.take(["a.md", "locked.bin", "folder/c.md", "b.md"])).keys()], ["a.md", "b.md"]);
+    assert.deepEqual(Object.fromEntries(index.left), { "locked.bin": UNREADABLE, "folder/c.md": BEHIND_LINK });
+    assert.deepEqual(changesOf(await index.treeOf(["a.md", "locked.bin", "folder/c.md", "b.md"])), { "a.md": "100644", "b.md": "100644" });
+  });
+
+  it("does not blame a file for an error that is not its own", async t => {
+    const { index, write } = open(t), { run } = index.git;
+    write("a.md", "changed\n");
+    index.git.run = (args, options) => (args[0] === "update-index" ? Promise.reject(new Error("No space left on device")) : run(args, options));
+    await assert.rejects(index.take(["a.md"]), /No space left/);
+    assert.equal(index.left.size, 0);
   });
 
   it("does not sweep a submodule along that Git is told to ignore", async t => {

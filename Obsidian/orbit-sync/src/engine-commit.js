@@ -27,7 +27,7 @@ function commitTitle(d, count) {
 
 class CommitPart {
   async withCommitIndex(work) {
-    const index = new CommitIndex({ fs: this.fs, git: this.git, source: this.gitFile("index"), file: this.gitFile(`${INDEX}${randomUUID()}`), maxBytes: this.settings.maxBytes });
+    const index = new CommitIndex({ fs: this.fs, git: this.git, root: this.root, source: this.gitFile("index"), file: this.gitFile(`${INDEX}${randomUUID()}`), maxBytes: this.settings.maxBytes });
     try { return await work(index); }
     finally {
       const count = [...index.left.values()].filter(reason => !reason).length;

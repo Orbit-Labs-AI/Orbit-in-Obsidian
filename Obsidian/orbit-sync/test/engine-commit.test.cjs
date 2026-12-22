@@ -284,6 +284,25 @@ test("a link that this device keeps as a text file is listed as not synced and d
   assert.deepEqual([s.remoteText(NOTE), s.remoteText(link)], ["a\nbob\n", "a.md"]);
 });
 
+test("a file that cannot be read waits by itself, is listed with the reason, and goes out once it can be read", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+  const s = scratchRepos(), locked = "notes/recording.mp4", file = path.join(s.bob, locked);
+  t.after(() => { fs.chmodSync(file, 0o644); s.cleanup(); });
+  const bob = device(s);
+  t.after(() => bob.engine.stop());
+  await bob.commit();
+  bob.edit("still recording\n", locked);
+  fs.chmodSync(file, 0o000);
+  bob.edit("a\nbob\n");
+  s.commitAs(s.maint, "the team goes on", { "README.md": "by the team\n" });
+  const status = await bob.commit();
+  assert.equal(status.state, "synced", status.detail);
+  assert.deepEqual(status.skipped, [{ path: locked, reason: "cannot be read: another program has the file open, or this device may not read it; Orbit Sync tries again by itself" }]);
+  assert.deepEqual([s.remoteText(NOTE), s.read(s.bob, "README.md"), s.remoteText(locked)], ["a\nbob\n", "by the team\n", null]);
+  fs.chmodSync(file, 0o644);
+  assert.deepEqual((await (bob.engine.touch(locked), bob.commit())).skipped, []);
+  assert.equal(s.remoteText(locked), "still recording\n");
+});
+
 test("temporary store files stay local even if staged, while a member's own .tmp and completed records go out", async t => {
   const s = scratchRepos();
   t.after(s.cleanup);

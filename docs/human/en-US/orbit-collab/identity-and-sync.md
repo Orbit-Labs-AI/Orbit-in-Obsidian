@@ -157,7 +157,9 @@ Accidental folder drags or misfired external scripts can delete dozens of files 
 
 If Obsidian quits or the disk fills up during a pull, the next sync finishes the pull by itself. No page is ever half written, and nothing of the pull goes out as your own edit.
 
-A file that another program keeps open, such as a Word document, does not hold up the sync. The sync status lists it under **Not synced**, and it takes the team's version once you close it. If you saved it in the meantime, a text file is merged, and for any other file both versions stay.
+A file that another program keeps open, such as a Word document, does not hold up the sync. The sync status lists it under **Not synced**, and it takes the team's version once you close it. If you saved it in the meantime, a text file is merged, and for any other file both versions stay. A file that Orbit Sync cannot read, for example because a program is still recording into it, waits by itself in the same list.
+
+If you move a synced folder to another disk and put a link in its place, the team keeps the folder and all its files. Your device lists them under **Not synced** and syncs everything else. Put the folder back to take part in it again.
 
 Orbit Sync sends exactly what it has checked. What you save, or stage with Git, at the same moment waits for the next sync and the same checks.
 

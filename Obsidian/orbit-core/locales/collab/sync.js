@@ -181,6 +181,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Orbit Sync cannot read yet which changes are still to be merged, so it commits nothing until it can. Your files stay as they are.": "Orbit 同步暂时读不到哪些修改还等着合并，读到之前不会提交任何内容。你的文件保持原样。",
   "the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself": "团队的新版还没能存到这台设备上：文件正被别的程序打开，或者这台设备无法创建它；Orbit 同步会自动重试",
   "symbolic link": "符号链接，不会同步",
+  "in a folder that is a link on this device; the team keeps it": "所在的文件夹在这台设备上是链接；团队那边仍保留这些文件",
+  "cannot be read: another program has the file open, or this device may not read it; Orbit Sync tries again by itself": "读不了这个文件：它正被别的程序占用，或者这台设备没有读取权限；Orbit 同步会自动重试",
   "signing is unavailable on this device, so this maintainer change stays here until Git can sign it": "这台设备暂时无法签名，这项维护者更改先留在本设备上，等 Git 能签名后再同步",
   "Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.": "Git 无法在这台设备上签名（{error}），所以对团队设置和插件的更改先留在本设备上，等能签名后再同步。",
   "The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.":
