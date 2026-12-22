@@ -220,7 +220,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 编辑器
 
-`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。这里模拟文本和选区，不运行 CodeMirror 扩展，也不保留撤销历史。
+`obsidian/editor.mjs` 的 `createEditor({ text, livePreview: true, onChange })` 提供编辑器和 `editor.cm.dispatch(spec)`。换行统一成 LF 后按 UTF-16 码元计数。实时预览中，改动隐藏属性的事务可能整笔被丢弃，之后要检查 `editor.getValue()`。设 `filter: false` 可绕过过滤。`editor.undo()` 和 `editor.redo()` 每次撤销或重做一个事务，与 CodeMirror 中两次编辑相隔半秒以上时一致。带 `annotations: [cm.Transaction.addToHistory.of(false)]` 的事务不算一步：它会留下，前后的步骤随之移位。视图用 `setViewData(text, false)` 写入的内容算一步；打开另一个文件时历史从头开始。这里不运行 CodeMirror 扩展。
 
 ## Markdown 视图
 
