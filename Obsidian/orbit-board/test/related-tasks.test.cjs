@@ -74,16 +74,34 @@ test("a relation that the other task holds already is not stored a second time",
   assert.ok(f.noteOf("alice") + f.noteOf("bob") === before, "neither note is written");
 });
 
+async function removeInEditor(f) {
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(f.mine));
+  editor.open();
+  editor.setField("related", []);
+  editor.form.emit("submit");
+  await f.settle();
+  assert.ok(editor.disposed, editor.live.textContent);
+}
+
+test("the edit dialog reports a second copy it cannot remove while the other task note has unsaved text", async t => {
+  const f = await twoMembers(t);
+  await f.heldTwice();
+  const note = f.noteOf("bob"), file = f.app.vault.getAbstractFileByPath(f.memberNote("bob")), said = [];
+  const leaves = f.app.workspace.getLeavesOfType;
+  f.app.workspace.getLeavesOfType = type => type === "markdown" ? [{ view: { file, getViewData: () => note + "未保存的文字\n" } }] : leaves(type);
+  f.view.showStatus = text => said.push(text);
+  await removeInEditor(f);
+  assert.ok(f.noteOf("bob") === note, "the open note is not rewritten");
+  assert.deepEqual([f.holds(f.mine), f.holds(f.theirs), f.shows(f.mine)], [[], [f.mine], [f.theirs]]);
+  assert.match([...said, ...f.host.Notice.messages].join(" "), /unsaved or newer text/);
+  f.app.workspace.getLeavesOfType = leaves;
+  await f.unrelate(f.mine, f.theirs);
+  assert.deepEqual(f.shows(f.mine), []);
+});
+
 for (const [way, remove] of [
   ["the task's details", f => f.unrelate(f.mine, f.theirs)],
-  ["the edit dialog", async f => {
-    const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(f.mine));
-    editor.open();
-    editor.setField("related", []);
-    editor.form.emit("submit");
-    await f.settle();
-    assert.ok(editor.disposed, editor.live.textContent);
-  }],
+  ["the edit dialog", removeInEditor],
 ]) {
   test(`a relation that an earlier build stored on both tasks goes from both when it is removed in ${way}`, async t => {
     const f = await twoMembers(t);
