@@ -58,6 +58,10 @@ class CardWidget extends WidgetType {
     return host;
   }
 
+  destroy(dom) {
+    if (this.ref.provider.id === 'github') this.plugin.unwatch(dom);
+  }
+
   updateDOM(dom, view) {
     const card = dom.orbitCard;
     if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;

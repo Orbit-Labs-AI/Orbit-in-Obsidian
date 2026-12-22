@@ -63,7 +63,7 @@ class TweetCardPlugin extends Plugin {
       }],
       ['orbit-projects:changed', (d) => this.projectsChanged(d)],
       ['orbit-access:changed', () => this.refreshControls()],
-      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged()]),
+      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged(ev)]),
     ];
     for (const [ev, fn] of events) this.registerEvent(this.app.workspace.on(ev, fn));
     this.api = { request: (input) => this.agentRequest(input) };
@@ -115,11 +115,12 @@ class TweetCardPlugin extends Plugin {
     if (this.unloaded) return;
     this.settings = sanitizeSettings(saved.data.settings);
     this.settingsUnreadable = saved.failed;
-    this.store.hydrate(cache);
+    const purge = this.store.hydrate(cache);
     this.projectsConnection = this.projectsConnected();
     this.hydrated = true;
     this.syncUi(this.renderedBeforeReady ? 'detect' : null);
-    if (this.store.savedCount > this.store.limit) this.saveCache();
+    if (purge) void this.writeCache();
+    else if (this.store.savedCount > this.store.limit) this.saveCache();
     void this.probeManagedVault();
   }
 
@@ -170,8 +171,9 @@ class TweetCardPlugin extends Plugin {
 
   redrawSettings() { if (this.settingTab?.containerEl?.isConnected) this.settingTab.display(); }
 
-  suiteChanged() {
+  suiteChanged(ev) {
     if (this.unloaded || !this.hydrated) return;
+    if (ev === 'identity:changed') this.projectsChanged({ reason: 'connection' });
     const prev = lang.locale;
     this.applySettings();
     if (lang.locale !== prev) this.refreshViews('content');
@@ -215,6 +217,7 @@ class TweetCardPlugin extends Plugin {
       void this.writeCache();
     }
     this.store?.dispose();
+    for (const h of this.hosts || []) this.unwatch(h);
     for (const t of this.timers || []) clearTimeout(t);
     for (const o of this.nearObservers?.values() || []) o.disconnect();
     for (const d of this.listening?.values() || []) d();
@@ -270,6 +273,10 @@ class TweetCardPlugin extends Plugin {
     for (const o of this.nearObservers.values()) o.unobserve(host);
     this.waiting.delete(host);
     this.hosts.delete(host);
+    if (host.orbitCard?.ref.provider.id === 'github') {
+      host.textContent = host.orbitCard.ref.url;
+      delete host.orbitCard;
+    }
   }
 
   mount(host, ref, onChange, where, width = null, opts = {}) {
@@ -277,7 +284,7 @@ class TweetCardPlugin extends Plugin {
     host.orbitCard = card;
     this.waiting.delete(host);
     setCardWidth(host, width, ref.provider.minWidth);
-    if (!where?.view) this.hosts.add(host);
+    if (!where?.view || ref.provider.id === 'github') this.hosts.add(host);
     const force = Boolean(opts?.force);
     const { provider } = ref;
     const current = () => host.orbitCard === card && !this.unloaded;
@@ -384,6 +391,7 @@ class TweetCardPlugin extends Plugin {
   refreshControls() { if (!this.unloaded) for (const h of this.mountedHosts()) addControls(this, h); }
 
   refreshViews(scope = 'content', providerId = null) {
+    const previous = scope === 'detect' ? [...this.hosts] : null;
     for (const id of Object.keys(this.epochs)) {
       if (!providerId || id === providerId) this.epochs[id] += 1;
     }
@@ -393,8 +401,8 @@ class TweetCardPlugin extends Plugin {
       v.editor?.cm?.dispatch({ effects: refreshCards.of(null) });
       if (scope === 'detect') v.previewMode?.rerender(true);
     });
-    if (scope === 'detect') {
-      for (const h of [...this.hosts, ...this.waiting.keys()]) this.unwatch(h);
+    if (previous) {
+      for (const h of previous) if (!h.orbitCard?.where?.view) this.unwatch(h);
       return;
     }
     for (const h of [...this.hosts]) {
@@ -411,9 +419,7 @@ class TweetCardPlugin extends Plugin {
     const flipped = connected !== this.projectsConnection;
     this.projectsConnection = connected;
     if (reason === 'connection' || (!reason && flipped)) {
-      for (const id of [...this.store.failures.keys()]) {
-        if (id.startsWith('github:')) this.store.failures.delete(id);
-      }
+      this.store.invalidateRequests('github');
       return this.refreshViews('content', 'github');
     }
     if (reason && !PROJECTS_REASONS.has(reason)) return;

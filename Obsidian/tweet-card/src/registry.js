@@ -133,7 +133,7 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
   if (res.status === 403 && suggest) return { state: 'connect' };
   const json = res.status === 200 ? jsonOf(res) : null;
   if (!json || typeof json !== 'object') throw new Error(`HTTP ${res.status}`);
-  return { state: 'ok', data: ghItem(t, json, true), etag: head.etag || undefined };
+  return { state: 'ok', data: ghItem(t, json, true), public: true, etag: head.etag || undefined };
 }
 
 const ghTtl = (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR);
@@ -160,7 +160,8 @@ const githubProvider = linkProvider({
   },
   local(ref, app) {
     const { enabled, api } = ghProjects(app);
-    const hit = enabled && api && tryGet(() => api.lookup(ref.url));
+    const hit = enabled && api && (!api.connected || tryGet(() => api.connected()) === true)
+      && tryGet(() => api.lookup(ref.url));
     if (!hit || typeof hit !== 'object') return null;
     const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
     const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ghTtl(ref.key));
