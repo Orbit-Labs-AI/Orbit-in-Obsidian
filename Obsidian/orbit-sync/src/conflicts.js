@@ -26,8 +26,7 @@ const CHANGED_SINCE = "This file changed after the conflict, so nothing was repl
 const NOT_KNOWN_YET = "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.";
 const choiceKey = rec => `orbit-sync-choice:${rec.id}`;
 const fingerprint = value => createHash("sha256").update(typeof value === "string" || ArrayBuffer.isView(value) ? value : new Uint8Array(value)).digest("hex");
-const TASK_FIELDS = Object.freeze({ title: "Title", status: "Status", priority: "Priority", due: "Due date", project: "", cycle: "" });
-const TASKS = "<!-- orbit-tasks:", taskConflicts = () => require("./task-conflicts");
+const TASKS = "<!-- orbit-tasks:", MANAGED = /<!-- orbit-/, taskConflicts = () => require("./task-conflicts");
 const leadBom = s => (s.charCodeAt(0) === 0xfeff ? 1 : 0);
 const str = v => (typeof v === "string" ? v : "");
 const fileName = p => String(p || "").split("/").pop();
@@ -45,8 +44,11 @@ function validRecord(v) {
   };
 }
 
-function atItsPlace(text, at, { kind, quote, prefix, suffix }) {
-  if (kind === "frontmatter") return at < (PROPERTIES.exec(text)?.[0].length ?? 0);
+const isProperty = ({ kind, pointer, quote, theirs }) => kind === "frontmatter" && !pointer && !MANAGED.test(quote + theirs);
+
+function atItsPlace(text, at, rec) {
+  const { quote, prefix, suffix } = rec;
+  if (isProperty(rec)) return at < (PROPERTIES.exec(text)?.[0].length ?? 0);
   const before = prefix.slice(-NEIGHBOUR), after = suffix.slice(0, NEIGHBOUR);
   const end = at + quote.length;
   if (!(before || after) || (before && text.slice(0, at).endsWith(before)) || (after && text.startsWith(after, end))) return true;
@@ -60,9 +62,9 @@ function matchesPosition(text, pos) {
     && text.startsWith(prefix + quote + suffix, from - prefix.length) && atItsPlace(text, from, pos);
 }
 
-function locatePassage(raw, rec) {
-  const text = normalized(raw);
-  if (matchesPosition(text, rec)) return { from: rec.from, to: rec.to };
+function locatePassage(raw, rec, { from: start, to: end }) {
+  const text = normalized(raw), within = ({ from, to }) => start <= from && to <= end;
+  if (within(rec) && matchesPosition(text, rec)) return { from: rec.from, to: rec.to };
   if (rec.quote.trim() && rec.quote.length <= 4000) {
     try {
       const anchor = {
@@ -70,13 +72,21 @@ function locatePassage(raw, rec) {
         from: rec.from, to: rec.to, quote: rec.quote, prefix: rec.prefix.slice(-64), suffix: rec.suffix.slice(0, 64),
       };
       const found = resolveAnchor(anchor, raw, [], { strict: true });
-      if (found.status === "attached") return { from: found.from, to: found.to };
+      if (found.status === "attached" && within(found)) return { from: found.from, to: found.to };
     } catch {}
   }
-  const unique = n => { const at = text.indexOf(n); return at >= 0 && text.indexOf(n, at + 1) < 0 ? at : -1; };
-  if (rec.quote) { const at = unique(rec.quote); return at >= 0 && atItsPlace(text, at, rec) ? { from: at, to: at + rec.quote.length } : null; }
-  if (rec.prefix || rec.suffix) { const at = unique(rec.prefix + rec.suffix); return at >= 0 ? { from: at + rec.prefix.length, to: at + rec.prefix.length } : null; }
-  return null;
+  const only = (words, lead) => {
+    let found = null;
+    for (let at = text.indexOf(words, Math.max(0, start - lead)); at >= 0 && at + lead <= end; at = text.indexOf(words, at + 1)) {
+      const place = { from: at + lead, to: at + lead + rec.quote.length };
+      if (!within(place)) continue;
+      if (found) return null;
+      found = place;
+    }
+    return found;
+  };
+  if (rec.quote) { const place = only(rec.quote, 0); return place && atItsPlace(text, place.from, rec) ? place : null; }
+  return rec.prefix || rec.suffix ? only(rec.prefix + rec.suffix, rec.prefix.length) : null;
 }
 
 const spliced = (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to);
@@ -197,15 +207,17 @@ class ConflictStore {
     try { verdict = this.identity?.access?.can(action, rec.path); } catch {}
     return editRefusal(verdict, { managed }) || await this.plugin.engine?.refusalAt?.(rec.path, action) || await this.taskRefusal(rec);
   }
+  recordOf(kind, id) { try { return this.identity?.get?.(kind, id) || null; } catch { return null; } }
+  titleOf(id) { return String((this.recordOf("task", id) || this.recordOf("decision", id))?.values?.title || ""); }
   async taskRefusal(rec) {
-    if (!["text", "frontmatter"].includes(rec.kind) || !this.app.vault.getAbstractFileByPath(rec.path)) return null;
-    const raw = await this.app.vault.adapter.read(rec.path), text = normalized(raw);
-    if (!text.includes(TASKS)) return null;
-    const edit = rec.theirs || !rec.copyPath ? this.editFor(rec, "theirs", text, raw) : null;
-    return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), ...this.who });
+    if (!["text", "frontmatter"].includes(rec.kind)) return null;
+    const raw = this.app.vault.getAbstractFileByPath(rec.path) ? await this.app.vault.adapter.read(rec.path) : "", text = normalized(raw);
+    if (!text.includes(TASKS) && !rec.pointer) return null;
+    const edit = text && (rec.theirs || !rec.copyPath) ? this.editFor(rec, "theirs", text, raw) : null;
+    return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), find: id => this.recordOf("task", id), ...this.who });
   }
   assertTaskEdits(rec, text, edit, next) {
-    const { readableTaskNote, writableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, ...this.who });
+    const { readableTaskNote, writableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, find: id => this.recordOf("task", id), ...this.who });
     if (refused) throw new Error(refusalText(refused));
     if (readableTaskNote(text) && !writableTaskNote(text, next)) throw new Error(t("This version would break the task list of the note, so nothing was changed. Open the note and edit it by hand."));
     try { assertRelationsKept(text, next, { ...this.who, others: () => this.identity?.list?.("task") || [] }); }
@@ -381,10 +393,13 @@ class ConflictStore {
     }
   }
   editFor(rec, choice, text, raw) {
-    const task = rec.kind === "frontmatter" && text.includes(TASKS) ? taskConflicts().recordedTask(rec) : null, by = this.actor;
-    if (!task) return passageEdit(text, locatePassage(raw, this.positions.get(rec) || rec), rec.theirs, choice);
+    const dispute = text.includes(TASKS) ? taskConflicts().disputeOf(rec) : null, by = this.actor;
+    if (!dispute?.choose) {
+      const place = dispute ? dispute.placeIn(text) : { from: 0, to: text.length };
+      return place && passageEdit(text, locatePassage(raw, this.positions.get(rec) || rec, place), rec.theirs, choice);
+    }
     try {
-      const next = task.choose(text, { path: rec.path, stamp: by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {} });
+      const next = dispute.choose(text, { path: rec.path, stamp: by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {} });
       return next === null ? null : { from: 0, to: text.length, insert: next };
     } catch { return null; }
   }
@@ -445,11 +460,6 @@ function diffSegments(a, b) {
   return out;
 }
 
-function plainValue(text) {
-  try { const v = JSON.parse(text); return v === null ? "" : ["string", "number", "boolean"].includes(typeof v) ? String(v) : null; }
-  catch { return String(text || ""); }
-}
-
 function perspective(rec, viewer) {
   const ours = rec.oursLogin || "", theirs = rec.theirsLogin || "";
   const side = sameLogin(ours, theirs) && (!viewer || sameLogin(viewer, ours)) ? "self"
@@ -507,7 +517,34 @@ function fileWords(rec, { side, ours, theirs }) {
   return null;
 }
 
-function renderConflictCard(container, rec, { compact = false, viewer = "", refusal, onResolve, onOpen, onOpenCopy, onDone } = {}) {
+function drawVersions(card, { kept, other, before, after }, { words, third, compact }) {
+  const el = kit.el, [a, b] = diffSegments(kept, other), compare = el(card, "div", "orbit-sync-card-compare");
+  for (const [label, segs, mine] of [[words.kept, a, !words.swap && !third], [words.other, b, Boolean(words.swap)]]) {
+    const pane = el(compare, "section", `orbit-sync-pane${mine ? " is-mine" : ""}`);
+    el(pane, "div", "orbit-sync-pane-label", label);
+    const text = el(pane, "div", "orbit-sync-pane-text");
+    if (before) el(text, "span", "orbit-sync-pane-context", `${before}\n`);
+    if (!segs.some(x => x.text.trim())) el(text, "span", "orbit-sync-pane-empty", t("(removed in this version)"));
+    else for (const x of segs) if (x.changed) el(text, "mark", "orbit-sync-diff", x.text); else text.appendChild(card.ownerDocument.createTextNode(x.text));
+    if (after) el(text, "span", "orbit-sync-pane-context", `\n${after}`);
+  }
+  if (!compact || ![kept, other].some(v => v.length > LONG_TEXT || v.split("\n").length > LINES_COMPACT)) return;
+  compare.classList.add("is-collapsed");
+  const toggle = kit.button(card, {
+    label: t("Show more"), variant: "quiet", size: "small",
+    onClick: e => {
+      e.stopPropagation();
+      const open = !compare.classList.toggle("is-collapsed");
+      toggle.firstElementChild.textContent = t(open ? "Show less" : "Show more");
+      toggle.setAttribute("aria-expanded", String(open));
+    },
+  });
+  toggle.classList.add("mod-flush", "orbit-sync-card-more");
+  toggle.dataset.action = "show-more";
+  toggle.setAttribute("aria-expanded", "false");
+}
+
+function renderConflictCard(container, rec, { compact = false, viewer = "", refusal, titleOf, onResolve, onOpen, onOpenCopy, onDone } = {}) {
   const { chip, liveTime } = require("../../orbit-core/ui/controls"), el = kit.el;
   const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
   card.dataset.conflict = rec.id;
@@ -569,7 +606,8 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", refu
     openBtn(bar);
     return finish();
   }
-  const words = passageWords(view);
+  const words = passageWords(view), labels = { keep: words.keep, theirs: words.use, both: t("Keep both") };
+  let offered = ["keep", "theirs"], copy = false;
   if (rec.kind === "binary") {
     metaText.textContent = view.side === "self" ? t("You changed this file on two devices at the same time")
       : view.side === "third" ? t("@{a} and @{b} changed this file at the same time", { a: view.ours, b: view.theirs })
@@ -581,60 +619,17 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", refu
       el(pane, "div", "orbit-sync-pane-text", name || t("(removed in this version)"));
     }
   } else {
+    const told = require("./conflict-description").describeConflict(rec, { titleOf });
     metaText.textContent = words.meta;
-    let kept = rec.quote, other = rec.theirs, note = "";
-    const field = require("../../orbit-core/collab/task-note-merge").taskFieldOf(rec);
-    if (field) {
-      const label = TASK_FIELDS[field.key];
-      el(card, "div", "orbit-ui-meta orbit-sync-card-field", [t("Task"), field.title, label && t(label)].filter(Boolean).join(" · "));
-      [kept, other] = [field.ours, field.theirs].map(value => (label === undefined ? null : ["status", "priority"].includes(field.key) ? t(String(value ?? "")) : String(value ?? "")));
-    } else if (rec.kind === "json") [kept, other] = [rec.ours || rec.quote, rec.theirs].map(plainValue);
-    else if (rec.kind === "frontmatter" && /<!-- orbit-/.test(kept + other)) kept = null;
-    if (kept === null || other === null) note = t("A structured value differs; open the file to compare.");
-    if (note) el(card, "p", "orbit-sync-card-note", note);
-    else {
-      const [a, b] = diffSegments(kept || "", other || ""), compare = el(card, "div", "orbit-sync-card-compare");
-      const plain = l => (l || "").replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s?)/, "");
-      const before = plain((rec.prefix || "").split("\n").filter(Boolean).at(-1));
-      const after = plain((rec.suffix || "").split("\n").filter(Boolean)[0]);
-      for (const [label, segs, mine] of [[words.kept, a, !words.swap && view.side !== "third"], [words.other, b, Boolean(words.swap)]]) {
-        const pane = el(compare, "section", `orbit-sync-pane${mine ? " is-mine" : ""}`);
-        el(pane, "div", "orbit-sync-pane-label", label);
-        const text = el(pane, "div", "orbit-sync-pane-text");
-        if (rec.kind === "text" && before) el(text, "span", "orbit-sync-pane-context", `${before}\n`);
-        if (!segs.some(x => x.text.trim())) el(text, "span", "orbit-sync-pane-empty", t("(removed in this version)"));
-        else for (const x of segs) if (x.changed) el(text, "mark", "orbit-sync-diff", x.text); else text.appendChild(card.ownerDocument.createTextNode(x.text));
-        if (rec.kind === "text" && after) el(text, "span", "orbit-sync-pane-context", `\n${after}`);
-      }
-      if (rec.copyPath && !rec.theirs) el(card, "p", "orbit-sync-card-note", t("The other version is long; it was saved as a copy next to the note."));
-      if (compact && [kept || "", other || ""].some(v => v.length > LONG_TEXT || v.split("\n").length > LINES_COMPACT)) {
-        compare.classList.add("is-collapsed");
-        const toggle = kit.button(card, {
-          label: t("Show more"), variant: "quiet", size: "small",
-          onClick: e => {
-            e.stopPropagation();
-            const open = !compare.classList.toggle("is-collapsed");
-            toggle.firstElementChild.textContent = t(open ? "Show less" : "Show more");
-            toggle.setAttribute("aria-expanded", String(open));
-          },
-        });
-        toggle.classList.add("mod-flush", "orbit-sync-card-more");
-        toggle.dataset.action = "show-more";
-        toggle.setAttribute("aria-expanded", "false");
-      }
-    }
+    if (told.about) el(card, "div", "orbit-ui-meta orbit-sync-card-field", told.about);
+    if (told.kept !== null && told.other !== null) drawVersions(card, told, { words, third: view.side === "third", compact });
+    if (told.note) el(card, "p", "orbit-sync-card-note", told.note);
+    if (told.effect) el(card, "div", "orbit-ui-meta orbit-sync-card-effect", told.effect);
+    ({ choices: offered, copy } = told);
   }
-  const keepFirst = !words.swap, tooLarge = rec.kind !== "binary" && !rec.theirs && Boolean(rec.copyPath), list = [];
-  if (tooLarge) list.push(["keep", words.keep, "primary"]);
-  else {
-    const keep = ["keep", words.keep, keepFirst ? "primary" : ""], use = ["theirs", words.use, keepFirst ? "" : "primary"];
-    if (rec.kind === "binary" || rec.kind !== "json" || rec.pointer) list.push(...(keepFirst ? [keep, use] : [use, keep]));
-    else list.push(keep);
-    if (rec.kind === "text" && rec.theirs) list.push(["both", t("Keep both"), ""]);
-  }
-  const bar = el(card, "div", "orbit-sync-card-actions");
-  addButtons(bar, list);
-  if (tooLarge) opener(bar, "open-copy", t("Open full copy to compare"), "", () => (onOpenCopy ? onOpenCopy() : onOpen?.({ copy: true })));
+  const first = words.swap && offered.includes("theirs") ? "theirs" : "keep", bar = el(card, "div", "orbit-sync-card-actions");
+  addButtons(bar, [first, ...offered.filter(choice => choice !== first)].map(choice => [choice, labels[choice], choice === first ? "primary" : ""]));
+  if (copy) opener(bar, "open-copy", t("Open full copy to compare"), "", () => (onOpenCopy ? onOpenCopy() : onOpen?.({ copy: true })));
   openBtn(bar);
   return finish();
 }
