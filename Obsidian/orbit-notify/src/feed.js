@@ -36,9 +36,9 @@ class ActivityFeed {
     });
     this.memory = this.fresh("");
   }
-  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null, held: new Set(), retries: new FeedRetries(() => this.clock()) }; }
+  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), early: false, eventsTo: "", backfill: null, window: null, held: new Set(), retries: new FeedRetries(() => this.clock()) }; }
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
-  hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
+  hasHeld(actor) { return this.memory.actor === actor && (this.memory.early || this.memory.held.size > 0); }
   awaits(actor, { path = "", commentId = "" } = {}) {
     if (this.status.actor === actor && this.status.failures > 0 && this.status.failures <= QUIET_FAILURES) return true;
     if (this.memory.actor !== actor) return false;
@@ -114,7 +114,7 @@ class ActivityFeed {
         await this.ingest(actor, api, { notices: [notice], cursor: { head: plan.head, at: this.clock() } });
       } else if (plan.action === "window") result = await this.window(actor, api, git, mods, plan, force);
       else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
-      if (plan.action !== "window") this.memory.held = new Set();
+      if (plan.action !== "window") { this.memory.held = new Set(); this.memory.early = false; }
       const freshUntil = plan.action === "settle" || plan.action === "rewritten" ? this.clock() + 120000 : this.status.freshUntil || 0;
       this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) };
       this.retryAt = 0;
@@ -162,7 +162,7 @@ class ActivityFeed {
       bulk: c => (c.paths || []).filter(e => /\.md$/i.test(e.path) && rel(e.path)).length > 20,
       relevant: (p, prev) => rel(p) || Boolean(prev && rel(prev)),
     });
-    const doneKey = u => `${u.key}\0${u.type === "bulk" ? u.commit.sha : `${u.paths[0]}\0${u.last}`}`;
+    const doneKey = u => `${u.key}\0${u.type === "bulk" ? u.commit.sha : `${u.paths[0]}\0${u.last}${u.early ? "\0early" : ""}`}`;
     const liveKeys = new Set(units.map(doneKey));
     for (const k of mem.done) if (!liveKeys.has(k)) mem.done.delete(k);
     mem.retries.keep((k, event) => event || liveKeys.has(k));
@@ -199,7 +199,8 @@ class ActivityFeed {
     }
     await this.eventsAgain(actor, api, analyze, force);
     const lanesOf = u => (u.type === "change" ? u.paths.map(p => `${u.sender}\0${p}`) : []), stopped = new Set();
-    const waiting = units.filter(u => u.finished && u.sender !== actor && !mem.done.has(doneKey(u)));
+    mem.early = units.some(u => u.early && u.sender !== actor);
+    const waiting = units.filter(u => (u.finished || u.early) && u.sender !== actor && !mem.done.has(doneKey(u)));
     const mayRead = u => {
       const wait = lanesOf(u).some(k => stopped.has(k)) || (!force && mem.retries.waits(doneKey(u)));
       if (wait) for (const k of lanesOf(u)) stopped.add(k);
@@ -239,6 +240,7 @@ class ActivityFeed {
       const scope = { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false,
         mentionRead: id => read({ kind: "mention", id, path: unit.path, at: unit.at }) };
       const part = await analyze(unit.base, unit.last, { scope, commits: span, limits: UNLIMITED });
+      if (unit.early) part.rows = part.rows.filter(r => r.kind === "mention" || r.kind === "assignment");
       const alone = { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       if (alone.failed.length) return alone;
       try { return await joined(unit, part, scope, pending); } catch (error) { return { ...alone, failed: [{ path: unit.path, error }] }; }
@@ -272,6 +274,7 @@ class ActivityFeed {
       const inbox = this.delivery.state.actors[actor]?.inbox || [];
       const other = part.rows.filter(r => r.kind !== "edit" && r.kind !== "mention");
       other.push(...await resumedMentions(unit, part, scope, inbox));
+      if (unit.early) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
       const own = unit.paths.map(p => rowId(actor, "edit", p, unit.sender, unit.key));
       const previous = inbox.find(r => r.kind === "edit" && r.parts?.some(id => own.includes(id)));
       if (previous && unit.at <= previous.at) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
@@ -317,7 +320,7 @@ class ActivityFeed {
         }
         notices.push(...failed.slice(0, NAMED_FAILURES).map(f => unread(u, f.path)));
         pendingDone.push(doneKey(u));
-        if (u.type === "change" && u.base) {
+        if (u.type === "change" && u.base && u.finished) {
           const k = idOf(u);
           pendingRemembered.delete(k);
           pendingRemembered.set(k, { key: u.key, sender: u.sender, paths: u.paths.slice(0, 8), base: u.base, at: u.at, firstAt: u.firstAt || u.at, session: u.session || "" });
@@ -330,7 +333,7 @@ class ActivityFeed {
     holdPages();
     if (quiet && (more || mem.retries.size)) return { more, ...this.retryIn() };
     const events = mem.retries.items().map(([, e]) => commits.find(c => (c.paths || []).some(p => p.path === e.path))?.sha || "");
-    const open = [...units.filter(u => u.sender !== actor && !mem.done.has(doneKey(u))).map(u => (u.type === "bulk" ? u.commit.sha : u.first)), ...events];
+    const open = [...units.filter(u => u.sender !== actor && (u.early || !mem.done.has(doneKey(u)))).map(u => (u.type === "bulk" ? u.commit.sha : u.first)), ...events];
     const settled = events.includes("") ? null : this.settle(mem.window, open), cursor = this.delivery.cursor(actor);
     if (settled && settled !== cursor?.head && (settled !== base || !cursor)) await this.ingest(actor, api, { cursor: { head: settled, at: this.clock() } });
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
@@ -435,6 +438,7 @@ class ActivityFeed {
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
     this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
     this.memory.held = new Set();
+    this.memory.early = false;
     this.retryAt = now + backoff(failures);
     if (failures !== 3 || this.disposed) return;
     try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); } catch {}

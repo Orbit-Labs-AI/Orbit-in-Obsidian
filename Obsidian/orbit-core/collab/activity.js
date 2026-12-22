@@ -881,6 +881,7 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
     if (u.type !== "change") continue;
     const age = now - (Number(arrived(u.last)) || now), hold = u.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
     u.finished = Boolean(u.closed) || now - u.at >= STALE_MS || age >= hold;
+    if (!u.finished && now - (Number(arrived(u.first)) || now) >= GROUP_GAP_MS) u.early = true;
     if (!u.firstAt) u.firstAt = commits[u.index]?.at || u.at;
     delete u.closed;
     delete u.pushed;

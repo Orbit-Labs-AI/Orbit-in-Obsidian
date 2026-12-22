@@ -54,6 +54,30 @@ describe("the devices of a member that these tests drive", () => {
     assert.deepEqual(bob.unread().map(row => row.kind).sort(), ["edit", "mention"]);
   });
 
+  it("continuous typing releases a mention after five minutes without closing the edit or hiding later changes", async t => {
+    for (const [session, interval] of [[SESSION, 45000], ["", 2 * MINUTE]]) {
+      const team = createTeam(t, { files: plan() });
+      const bob = await team.ready("bob"), start = bob.cursor();
+      for (let i = 0; i * interval <= 6 * MINUTE; i++) {
+        if (i) await team.clock.advance(interval);
+        team.commit("alice", plan("@小鲍 stop the release.", "Word ".repeat(i + 1)), { session });
+        await bob.pulled();
+        if (i * interval < 4 * MINUTE) assert.equal(bob.rows().length, 0);
+      }
+      assert.deepEqual(bob.rows().map(r => r.kind), ["mention"]);
+      assert.equal(bob.banners.length, 1);
+      assert.deepEqual(bob.plugin.feed.heldPaths("bob"), []);
+      assert.equal(bob.cursor(), start);
+      bob.read(bob.rows()[0].id);
+      team.commit("alice", plan("@小鲍 stop the release.", "Final text.", "The new price."), { session });
+      await bob.pulled();
+      await team.clock.advance(6 * MINUTE);
+      assert.deepEqual(bob.unread().map(r => [r.kind, r.added]), [["edit", 3]]);
+      assert.equal(bob.rows().filter(r => r.kind === "mention").length, 1);
+      assert.equal(bob.cursor(), bob.head());
+    }
+  });
+
   it("a Git command that a test plans to fail is met once and answers like a timeout", async t => {
     const team = createTeam(t, { files: plan() });
     const bob = await team.ready("bob");
