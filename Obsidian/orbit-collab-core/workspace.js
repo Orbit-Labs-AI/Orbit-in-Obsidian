@@ -2,7 +2,7 @@
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { safeNotePath } = require("../orbit-core/storage/vault-paths");
+const { atomicWriteFile, safeNotePath } = require("../orbit-core/storage/vault-paths");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
@@ -29,8 +29,6 @@ const compactMod = () => require("./history-compact");
 const taskGraphMod = () => require("./task-graph");
 const stable = v => historyMod().stable(v);
 
-let _unified = null;
-const unifiedStore = () => (_unified ||= require("../orbit-core/storage/unified-store"));
 const ORDER_RANK = new Map(ORDER.map((k, i) => [k, i]));
 const propertyRank = k => ORDER_RANK.get(k) ?? ORDER.length;
 const fail = msg => { throw new Error(msg); };
@@ -1354,7 +1352,7 @@ class WorkspaceService {
   }
   writeBaselineDisk(snapshot) {
     const p = this.localIndexPath(snapshot.observer);
-    return unifiedStore().atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
+    return atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
       queueKey: `baseline:${p}`, allowHiddenRoots: this.localHiddenRoots(),
     });
   }
@@ -1594,7 +1592,7 @@ class WorkspaceService {
       }
       const text = `${JSON.stringify({ schema: 1, identity: this.sourceCacheIdentity(layout), context, entries })}\n`;
       if (Buffer.byteLength(text, "utf8") > 16777216) { this.warn("workspace.source-cache-too-large", { notes: entries.length }); return; }
-      await unifiedStore().atomicWriteFile(this.adapter, p, text, {
+      await atomicWriteFile(this.adapter, p, text, {
         queueKey: `source-cache:${p}`, allowHiddenRoots: this.localHiddenRoots(),
       });
     }).catch(e => { this.sourceCacheDirty = true; this.warn("workspace.source-cache-failed", { error: errName(e) }); });
@@ -2494,7 +2492,7 @@ class WorkspaceService {
     await this.rolledAt(actor);
     this.rollTimes[actor] = now;
     try {
-      await unifiedStore().atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
+      await atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
         allowHiddenRoots: this.localHiddenRoots(),
       });
     } catch {}
