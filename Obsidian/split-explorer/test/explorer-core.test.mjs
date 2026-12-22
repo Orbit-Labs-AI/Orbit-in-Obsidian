@@ -281,6 +281,11 @@ function memoryAdapter(initial = {}) {
       if (!files.has(path)) throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
       return files.get(path);
     },
+    async process(path, change) {
+      const text = change(await this.read(path));
+      await this.write(path, text);
+      return text;
+    },
     async write(path, text) {
       calls.write += 1;
       files.set(path, text);
