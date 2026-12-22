@@ -202,6 +202,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 这个 DOM 没有的东西会直接报错：shadow 树、伪元素、`execCommand`、不认识的媒体特性和样式名。
 
+## 元数据
+
+`await vault.load()` 后，用 `obsidian/metadata.mjs` 的 `const cache = createMetadataCache(vault, { delay: 20 })` 创建缓存。`await cache.initialize()` 注册监听并发出 `finished`，此时还没有 `changed`。在 `await vault.clock.advance(20)` 或 `await cache.flush()` 之前，读到的仍是上次解析的结果；解析完才更新链接。大小和修改时间都没变时，索引可能漏掉编辑。改名会移动缓存条目，不发 `changed`。用完调用 `await cache.dispose()`。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。

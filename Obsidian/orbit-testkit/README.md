@@ -202,6 +202,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 What the DOM lacks fails loudly: shadow trees, pseudo-elements, `execCommand`, unknown media features and unknown style names.
 
+## Metadata
+
+Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/metadata.mjs` after `await vault.load()`. `await cache.initialize()` installs the listeners and fires `finished`, not `changed`. A previous parse stays visible until `await vault.clock.advance(20)` or `await cache.flush()`. Link resolution follows parsing. If size and modification time both match the cached entry, the index can miss an edit. Renames move the entry without a `changed` event. Use `await cache.dispose()` at teardown.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.
