@@ -1,11 +1,11 @@
 "use strict";
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 
-const { loadLocal } = require("./load.cjs");
+const { createFolderDisk } = require("../../orbit-testkit/disk.mjs");
+const { createSandbox } = require("../../orbit-testkit/loader.cjs");
+const { createObsidian } = require("../../orbit-testkit/obsidian.mjs");
 
 const COLLAB_CORE = path.resolve(__dirname, "..");
 const BARREL_FILES = Object.freeze([path.join(COLLAB_CORE, "core.js"), path.join(COLLAB_CORE, "i18n.js")]);
@@ -20,24 +20,21 @@ const LEAF_MODULES = Object.freeze([
   "reminders.js",
 ]);
 
-const stubHost = new Proxy({ Platform: { isDesktop: true, isMobile: false } }, {
-  get(target, name) {
-    if (Object.hasOwn(target, name)) return target[name];
-    if (typeof name !== "string") return undefined;
-    return /^[A-Z]/.test(name) ? class {} : () => undefined;
-  },
-});
-
-function barrelsPulledBy(file) {
-  const loaded = new Set();
-  loadLocal(file, stubHost, { onModule: filename => loaded.add(filename) });
-  return BARREL_FILES.filter(barrel => loaded.has(barrel)).map(barrel => path.relative(COLLAB_CORE, barrel));
+function leafProbe(t) {
+  const host = createObsidian();
+  t.after(() => host.dispose());
+  return file => {
+    const loaded = new Set();
+    const sandbox = createSandbox(host.obsidian, { globals: host.dom.globals(), onModule: filename => loaded.add(filename) });
+    sandbox.require(file);
+    return BARREL_FILES.filter(barrel => loaded.has(barrel)).map(barrel => path.relative(COLLAB_CORE, barrel));
+  };
 }
 
-describe("leaf modules of orbit-collab-core never pull the barrels core.js and i18n.js (PERF-03)", () => {
+describe("leaf modules load without evaluating the core.js and i18n.js barrels", () => {
   it("the check finds a barrel that a module pulls in, however the require names it", t => {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-barrels-"));
-    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    const barrelsPulledBy = leafProbe(t);
+    const { base: folder, fs } = createFolderDisk(t);
     const planted = path.join(folder, "planted.js");
     const viaFolder = path.relative(folder, path.join(COLLAB_CORE, "i18n"));
     fs.writeFileSync(planted, `module.exports = require(${JSON.stringify(viaFolder)});\n`);
@@ -48,7 +45,8 @@ describe("leaf modules of orbit-collab-core never pull the barrels core.js and i
   });
 
   for (const leaf of LEAF_MODULES) {
-    it(`${leaf} loads without evaluating core.js or i18n.js`, () => {
+    it(`${leaf} loads without evaluating core.js or i18n.js`, t => {
+      const barrelsPulledBy = leafProbe(t);
       assert.deepEqual(barrelsPulledBy(path.join(COLLAB_CORE, leaf)), []);
     });
   }
