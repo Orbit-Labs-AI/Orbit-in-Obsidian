@@ -1242,8 +1242,7 @@ class IdentityExtension {
     }
   }
   unsaved(file, text) {
-    const want = normLF(text);
-    return this.mdLeaves().some(l => l.view?.file === file && typeof l.view.editor?.getValue === "function" && normLF(l.view.editor.getValue()) !== want);
+    return L.openNote().hasUnsavedText(this.mdLeaves(), file, text);
   }
   queueDecorate(p) {
     if (this.disposed) return;

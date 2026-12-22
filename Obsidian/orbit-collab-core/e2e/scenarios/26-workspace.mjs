@@ -154,7 +154,7 @@ export default {
     for (const host of [maint, bob]) await syncNow(host);
     if (!(await watch(maint)) || !(await watch(bob))) throw new Blocked('the Board view has no renderBody to count list draws with');
     const sources = host => host.eval(() => { try { return window.app.plugins.plugins['orbit-board']?.revisions?.() || null; } catch { return null; } });
-    const lastMoves = host => host.eval(() => { try { const list = window.app.plugins.plugins['orbit-identity']?.moves?.moves || []; return { count: list.length, last: list.slice(-4).map(move => `${move.sha ? move.sha.slice(0, 7) : 'session'} ${move.from} -> ${move.to}`) }; } catch { return null; } });
+    const lastMoves = host => host.eval(() => { try { const list = window.app.plugins.plugins['orbit-identity']?.moves?.list?.() || []; return { count: list.length, last: list.slice(-4).map(move => `${move.sha ? move.sha.slice(0, 7) : 'session'} ${move.from} -> ${move.to}`) }; } catch { return null; } });
     const sourcesBefore = { maint: await sources(maint), bob: await sources(bob) };
     const before = { maint: (await state(maint)).revision, bob: (await state(bob)).revision };
     for (let cycle = 0; cycle < 6; cycle++) {

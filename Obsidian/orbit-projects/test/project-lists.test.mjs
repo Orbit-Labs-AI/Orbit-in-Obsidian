@@ -1,8 +1,54 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { click, createViewEnv, shownRows } from "./helpers/view-env.mjs";
-import { issue, pullRequest } from "./helpers/fake-github.mjs";
+import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
 import { answer, item, projectModules, projectSession, repo, turn } from "./helpers/project-session.mjs";
+
+for (const action of ["window focus", "Refresh projects"]) test(action + " checks the new default branch head after a clock correction", async t => {
+  const clock = createClock();
+  t.mock.method(Date, "now", clock.now);
+  const previous = "a".repeat(40), next = "b".repeat(40);
+  const build = conclusion => [{ id: 1, status: "completed", conclusion, name: "build" }];
+  const fake = createFakeGitHub({ repos: { [repo]: { runs: { [previous]: build("success"), [next]: build("failure") } } } });
+  fake.state.refs.set(repo + ":main", previous);
+  const h = await createViewEnv({ fake });
+  t.after(() => h.close());
+  h.plugin.openViews = () => [h.view];
+  const checks = () => h.plugin.repoState(h.view.current()).head.checks.state;
+  assert.equal(checks(), "success");
+  fake.reset();
+  fake.state.refs.set(repo + ":main", next);
+  clock.shiftWallClock(-3600_000);
+  clock.advanceSync(180_000);
+  if (action === "window focus") h.plugin.onWindowFocus();
+  else await h.plugin.refreshAll();
+  await h.settle();
+  assert.equal(checks(), "failure");
+  h.plugin.onWindowFocus();
+  await h.settle();
+  assert.equal(fake.count(q => q.path.endsWith("/branches/main")), 1);
+});
+
+for (const action of ["focus", "back", "state change"]) test("a clock correction does not keep an old list fresh on " + action, async t => {
+  const clock = createClock();
+  t.mock.method(Date, "now", clock.now);
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  t.after(() => h.close());
+  if (action === "back") h.view.openItem(1);
+  if (action === "state change") h.view.pick({ state: "closed" });
+  await h.settle();
+  h.fake.reset();
+  clock.shiftWallClock(-3600_000);
+  if (action === "focus") {
+    h.view.draw();
+    assert.equal(h.view.headerEl.querySelector('[data-action="refresh"]').dataset.state, "stale");
+    h.view.onWindowFocus();
+  } else if (action === "back") h.view.closeDetail();
+  else h.view.pick({ state: "open" });
+  await h.settle();
+  assert.equal(h.fake.count(q => q.path === "/repos/o/r/issues"), 1);
+});
 
 test("focus and reconnection defer list and branch checks until the Project tab is visible", async t => {
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
@@ -101,7 +147,7 @@ test("Request review sends every distinct login or makes no change, including on
   assert.deepEqual(h.calls.at(-1).body.variables.users, ["bob", "carol"]);
 });
 
-function boardLinks() {
+function boardLinks(now) {
   const h = { actor: "alice", rows: [], writes: [], reads: 0 };
   const request = async q => {
     if (q.operation === "workspace.query") {
@@ -113,8 +159,8 @@ function boardLinks() {
     const id = "task" + h.writes.push(q);
     return { id, nativeKind: "task", values: q.values };
   };
-  const plugin = { actor: () => h.actor, identity: () => ({ request }), canCreateTask: () => true };
-  h.links = projectModules()("orbit-core/projects/smart-bind").createLinks({ plugin });
+  const plugin = { actor: () => h.actor, identity: () => ({ request, workspace: h.workspace }), canCreateTask: () => true };
+  h.links = projectModules()("orbit-core/projects/smart-bind").createLinks({ plugin, now });
   h.create = (number = 1) => h.links.createTask({ repo, name: "Demo" }, { number, kind: "issue" });
   return h;
 }
@@ -147,6 +193,39 @@ test("two panes share one task creation and reuse it while the workspace index c
   assert.equal((await h.create()).created, false);
   h.rows = [];
   assert.equal((await h.create()).task.id, "task2");
+});
+
+test("a redraw tracks a new task until the index sees it and permits recreation after deletion", async () => {
+  const h = boardLinks();
+  const first = await h.create();
+  assert.equal((await h.links.tasksFor(repo, 1))[0].id, first.task.id);
+  h.rows = [first.task];
+  assert.equal((await h.links.tasksFor(repo, 1))[0].id, first.task.id);
+  h.rows = [];
+  assert.equal((await h.create()).task.id, "task2");
+});
+
+test("a task indexed when created from a list can be deleted and recreated without opening the item", async () => {
+  const h = boardLinks();
+  h.workspace = { has: id => id === "task1" };
+  assert.equal((await h.create()).task.id, "task1");
+  h.workspace.has = () => false;
+  assert.equal((await h.create()).task.id, "task2");
+});
+
+test("a clock correction rechecks indexed tasks without duplicating a task not yet indexed", async () => {
+  const clock = createClock(), h = boardLinks(clock.now);
+  const first = await h.create();
+  h.rows = [first.task];
+  assert.equal((await h.links.tasksFor(repo, 1))[0].id, "task1");
+  h.rows = [];
+  clock.shiftWallClock(-3600_000);
+  assert.equal((await h.links.tasksFor(repo, 1)).length, 0);
+  const next = await h.create();
+  clock.shiftWallClock(-3600_000);
+  assert.equal((await h.create()).task.id, next.task.id);
+  clock.advanceSync(60_000);
+  assert.equal((await h.create()).created, true);
 });
 
 test("a task lookup cannot create for a replacement actor or leave a failed item locked", async () => {
@@ -258,6 +337,56 @@ test("Published scans only notes owned by the selected binding and follows neste
   h.view.pick({ project: "child" });
   await h.settle();
   assert.equal(paths(), "Projects/Demo/Sub/Child.md");
+});
+
+async function publishedPair(t) {
+  const parent = "Projects/Demo/Guide.md", child = "Projects/Demo/Sub/Child.md";
+  const h = await createViewEnv({
+    tab: "published", bindings: nested, open: false, repos: { [repo]: {}, "o/s": {} },
+    files: { [parent]: publishedNote(), [child]: publishedNote("o/s") },
+  });
+  t.after(() => h.close());
+  h.view.view.project = "demo";
+  h.view.onOpen();
+  await h.settle();
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [parent]);
+  return { h, parent, child };
+}
+
+test("Published shows the selected project's rows and count on a quick switch back", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { h, parent, child } = await publishedPair(t);
+  h.view.pick({ project: "child" });
+  await h.settle();
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [child]);
+  now += 5000;
+  h.view.pick({ project: "demo" });
+  await h.settle();
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [parent]);
+  assert.equal(h.view.countFor("published", h.view.current()), 1);
+  assert.equal(h.view.panels.get("published").surface.content.hidden, false);
+});
+
+test("a late Published scan cannot displace the project reopened while it was reading", async t => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { h, parent, child } = await publishedPair(t);
+  const gate = Promise.withResolvers(), read = h.app.vault.cachedRead;
+  let reading = false;
+  h.app.vault.cachedRead = async file => {
+    if (file.path === child) { reading = true; await gate.promise; }
+    return read(file);
+  };
+  h.view.show({ project: "child" });
+  await h.settle();
+  assert.equal(reading, true);
+  h.view.show({ project: "demo" });
+  await h.settle();
+  gate.resolve();
+  await h.settle();
+  assert.equal(h.view.countFor("published", h.view.current()), 1);
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [parent]);
 });
 
 test("identical issue rows keep copy, open and task actions in the displayed repository", async t => {

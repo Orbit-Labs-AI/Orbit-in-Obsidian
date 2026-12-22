@@ -390,7 +390,7 @@ function plainText(markdown, limit = 160) {
     .replace(/\r\n?/g, "\n")
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/%%[\s\S]*?(?:%%|$)/g, " ")
-    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
+    .replace(/(^|\n)(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
     .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => keep(c))
     .replace(/\\\$/g, () => keep("$"))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, x) => keep(x))
@@ -667,15 +667,18 @@ class NotificationDelivery {
         reserve(row.group);
         if (row.kind === "agent") for (const p of row.paths || []) reserve(`review:${p}`);
       }
-      const docWin = st.foldMinutes * MINUTE;
+      const docWin = st.foldMinutes * MINUTE, wake = {};
       for (const r of rows) {
-        const e = b.receipts[r.id];
+        let e = b.receipts[r.id];
         if (r.kind === "page" && !r.acknowledged && !e && !this.recent(st, b, `review:${r.targetId}`, now)) {
-          b.setReceipt(r.id, receipt("pending", now, now + PAGE_GRACE));
-          continue;
+          e = receipt("pending", now, now + PAGE_GRACE);
+          b.setReceipt(r.id, e);
         }
         const waiting = r.kind === "page" && e?.status === "pending";
-        if (waiting && e.until > now) continue;
+        if (waiting && e.until > now) {
+          if (!r.acknowledged) wake.wakeAt = Math.min(wake.wakeAt ?? Infinity, e.until);
+          continue;
+        }
         if (r.acknowledged || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
         const kind = r.kind === "page" ? "review" : REMINDER_KIND[r.category] || "";
         const task = r.kind === "task" && TASK_REMINDERS.has(r.category), who = QUIET.has(r.category) ? teller(r) : "reminder";
@@ -699,7 +702,7 @@ class NotificationDelivery {
       for (const { row } of quiet) b.setReceipt(row.id, receipt("folded", now));
       if (!banner.length) {
         if (b.changed) await this.persist(actor, b);
-        return { status: baseline ? "baseline" : "unchanged", count: 0 };
+        return { status: baseline ? "baseline" : "unchanged", count: 0, ...wake };
       }
       const lead = banner[0];
       let facts = {}, excerpt = "", item = "";
@@ -736,7 +739,7 @@ class NotificationDelivery {
         await fail();
         this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
       }
-      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
+      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id), ...wake };
     });
   }
   line({ activity, row }, st, ctx, facts = {}, excerpt = "") {
