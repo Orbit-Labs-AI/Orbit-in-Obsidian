@@ -259,7 +259,7 @@ class HeldFiles {
 
   async checkPulled(paths, before, here = new Map()) {
     await this.held.refresh();
-    const context = this.config._newCtx(), plans = [], taken = [], behind = new Set(), own = this.ownDevice();
+    const context = this.config._newCtx(), plans = [], taken = [], behind = new Set(), switched = new Set(), own = this.ownDevice();
     let heads, earlier = new Map(), again = false;
     try {
       heads = await this.headBlobs(paths);
@@ -292,6 +292,7 @@ class HeldFiles {
         .catch(() => ({ path: p, entry: { head, disk: state.disk, reason: "unverified", found: true }, write: false }));
       if (!plan) { taken.push(p); continue; }
       plans.push(plan);
+      if (id && plan.write && plan.entry.disk && !ran.includes(plan.entry.disk) && this.runs(id)) switched.add(id);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
     const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
@@ -302,7 +303,7 @@ class HeldFiles {
       else taken.push(p);
     }
     if (this.held.unsaved) await this.held.save();
-    await this.keepVersions(plans);
+    if (await this.keepVersions(plans)) for (const id of switched) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
     for (const p of taken) this.clearTold(p);
     const late = taken.filter(p => this.held.has(p) || behind.has(p));
     if (late.length) await this.takeHead(late, await this.headBlobs(late));
