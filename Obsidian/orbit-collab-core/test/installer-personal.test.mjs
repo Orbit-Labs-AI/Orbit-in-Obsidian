@@ -21,7 +21,7 @@ const LABEL = "0.1.0";
 const supported = process.platform !== "win32";
 const BASH = supported ? (await run("bash", ["-c", "command -v bash"])).stdout.trim() : "";
 const root = mkdtempSync(path.join(os.tmpdir(), "orbit-one-step-personal-"));
-let release = "";
+let release = "", teamRelease = "";
 
 function tree(folder) {
   if (!existsSync(folder)) return null;
@@ -70,6 +70,7 @@ async function install(args, { script = INSTALL } = {}) {
 }
 
 before(() => {
+  teamRelease = packageRelease({ out: path.join(root, "team-release"), label: LABEL, from: builds(path.join(root, "team-builds"), LABEL, EDITIONS.team.plugins), edition: "team" }).out;
   release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: builds(path.join(root, "builds"), LABEL, PERSONAL.plugins), edition: "personal" }).out;
 });
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -88,15 +89,38 @@ describe("switching editions in a standalone vault", () => {
       const args = ["--vault", target, "--yes"];
       const removed = await install([...args, "--edition", other, "--uninstall"]);
       assert.equal(removed.code, 0, removed.out);
-      const folder = edition === "personal" ? release : packageRelease({
-        out: path.join(root, "team-release"), label: LABEL, from: builds(path.join(root, "team-builds"), LABEL, plugins), edition,
-      }).out;
+      const folder = edition === "personal" ? release : teamRelease;
       const added = await install([...args, "--edition", edition, "--offline", folder]);
       assert.equal(added.code, 0, added.out);
       const config = tree(path.join(target, ".obsidian"));
       assert.deepEqual(config.plugins[previous], { "data.json": "kept" });
       assert.equal(config.plugins["orbit-board"]["data.json"], "also kept");
       assert.deepEqual(JSON.parse(config["community-plugins.json"]), ["other", ...(EDITIONS[edition].defaultPlugins ?? plugins)]);
+    });
+
+    it("updates and uninstalls " + edition + " even when a missing plugin of " + other + " is still enabled", async () => {
+      const own = EDITIONS[other].refuses[0], stale = refuses.at(-1);
+      const target = vault("stale ID in " + edition, { plugins: ["other", own, stale], files: {
+        [`plugins/${own}/main.js`]: "old",
+        [`plugins/${own}/manifest.json`]: JSON.stringify({ id: own, version: "0.0.1" }),
+        [`plugins/${own}/data.json`]: "kept",
+      } });
+      const args = ["--vault", target, "--yes"];
+      const folder = edition === "personal" ? release : teamRelease;
+      const update = await install([...args, "--edition", edition, "--offline", folder]);
+      assert.equal(update.code, 0, update.out);
+      const config = path.join(target, ".obsidian");
+      const updated = tree(config);
+      assert.equal(JSON.parse(updated.plugins[own]["manifest.json"]).version, LABEL);
+      assert.equal(updated.plugins[stale], undefined);
+      const wrong = await install([...args, "--edition", other, "--uninstall"]);
+      assert.notEqual(wrong.code, 0, wrong.out);
+      assert.deepEqual(tree(config), updated);
+      const removed = await install([...args, "--edition", edition, "--uninstall"]);
+      assert.equal(removed.code, 0, removed.out);
+      const remaining = tree(config);
+      assert.deepEqual(JSON.parse(remaining["community-plugins.json"]), ["other", stale]);
+      assert.deepEqual(remaining.plugins, { [own]: { "data.json": "kept" } });
     });
   }
 
