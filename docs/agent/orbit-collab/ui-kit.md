@@ -95,7 +95,7 @@ The kit has no list whose rows can be dragged; Orbit Board has one, `sortableLis
 | `dialog(app, { title, size, primary, cancel })` | `structures.js` | A window with one main action. It closes when the action is done, unless that fails or gives `false` | Calls `open()`; returns the promise of the work from `primary.run(handle)`. `load(run, { render })` fills the body |
 | `props(parent, rows)`, `disclosure(parent, { title, note, build })`, `meta(parent, items)` | `structures.js` | Names with values; details that fold; a line of facts | `set(rows)`; `dispose()`; `update(items)` |
 | `confirm(anchor, { title, text, confirmLabel })` | `overlay.js` | A question before an action | Waits for `true` or `false` |
-| `toast(target, { text, action })` | `overlay.js` | News that goes by itself, or stays with `timeoutMs: 0`; at most one action, such as **Undo** | |
+| `toast(target, { text, action })` | `overlay.js` | News that goes by itself, or stays with `timeoutMs: 0` and is then never pushed out by a newer one; at most one action, such as **Undo**; `onClose(reason)` tells why it went | |
 | `floating(anchor, build, { kind, placement, dismiss })` | `floating.js` | Every other overlay; popovers, menus and `confirm` are built on it | |
 
 1. A new overlay closes the others in its window, except those that hold its anchor or do not close on every click outside. A tooltip closes only tooltips.
