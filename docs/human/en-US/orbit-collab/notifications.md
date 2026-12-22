@@ -127,7 +127,7 @@ If somebody has missed a mention, open the page and run **Send this page's menti
 | A banner, although the card is there | See [Banners](#banners). Focus on a Mac and Do not disturb on Windows hide banners as well |
 | **Waiting for Orbit Identity. The list updates when it is ready.** | Normal for a moment after a start. If it stays, run **Open identity and collaboration status** to see what is wrong |
 | **Git activity is unavailable. Reminders still arrive.** | Orbit cannot read the history of the vault. To-dos and mentions still come, edits and answers do not. Orbit tries again by itself; **Retry** does it at once |
-| **{count} banners could not be sent. The notifications are still here.** | Your system refused them. Allow Obsidian to send notifications in its settings |
+| **{count} banners could not be sent. The notifications are still here.** | Your system refused them. Allow Obsidian to send notifications in its settings, then click **Retry** |
 | A message that the notification state could not be loaded | Another program holds a file of Orbit Notify, or it is damaged. Delete nothing and restart Obsidian. If it comes back, ask a maintainer |
 
 ## Commands
@@ -139,7 +139,7 @@ If somebody has missed a mention, open the page and run **Send this page's menti
 | **Send this page's mentions again** | [Reminds](#send-mentions-again) everybody whom the page in front mentions |
 | **Enable system notifications** | Asks your system to allow banners, if it has not been asked yet |
 | **Send test banner** | Shows a banner as a check |
-| **Retry failed banners** | For banners that your system refused. The inbox has the items in any case |
+| **Retry failed banners** | Shows the banners that your system refused, once it allows them. The inbox has the items in any case |
 | **Open team activity** | Opens [Team activity](activity.md) |
 
 ## Settings

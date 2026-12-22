@@ -175,7 +175,7 @@ A card can stand for several rows:
 7. A page that waits for a review is announced after 2 minutes. If an agent's report on the page comes meanwhile, that is the only banner.
 8. With `previews` a banner also shows up to 120 characters of the text. Without it, a notice that has no title is still named after the start of its text.
 9. A click on a banner opens its item, or the inbox when it stands for several.
-10. A banner counts as announced before the system gets it, so a crash in between loses the banner, but not the item. If the system refuses it, the receipt says `failed`, and the inbox tells how many failed.
+10. This device notes a banner before the system gets it, so a crash in between loses the banner, but not the item. The account's other devices hear of it (`b:<id>`) once the system has taken it. If the system refuses it, the receipt says `failed`, and the inbox tells how many failed; **Retry** raises them, unless another device has done so meanwhile.
 11. Orbit cannot find out whether the system really shows its banners. The test asks the member and keeps the answer in `check`.
 
 | Switch in `kinds` | Covers |
