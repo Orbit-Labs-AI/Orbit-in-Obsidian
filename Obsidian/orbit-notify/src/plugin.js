@@ -33,7 +33,7 @@ const FOCUS_REFRESH_AFTER_MS = 30000, HELD_RECHECK_MS = 15000, SNOOZE_TIMER_MAX_
 const BALLOTS_MAX_AGE_MS = 1000;
 
 const mdMod = () => require("../../orbit-core/collab/markdown");
-const ptMod = () => require("../../orbit-core/collab/personal-tasks");
+const ptMod = () => require("../../orbit-core/collab/task-note-format");
 const actMod = () => require("../../orbit-core/collab/activity");
 const reqErr = () => require("../../orbit-core/runtime/request-errors");
 const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
@@ -1517,17 +1517,25 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!recipients) throw refuse(I.INVALID_IDENTITY);
     const members = new Set(memberList(api).map(m => m.id));
     for (const { login } of recipients) if (login !== "*" && !members.has(login)) throw refuse(`Not a member of the team: ${login}`);
+    const skipped = [];
     if (review) {
       if (input.with !== undefined) throw refuse("notify.review names no co-senders; use notify.notice.");
-      for (const p of paths) try { const pg = this.review(api, p); if (pg && pg.state !== "approved") await api.reviews?.ensureDecision?.(p); } catch {}
+      for (const path of paths) {
+        try {
+          const pg = api.reviews?.check ? await api.reviews.check(path) : this.review(api, path);
+          if (pg && pg.state !== "none" && pg.state !== "approved") await api.reviews?.ensureDecision?.(path);
+        } catch (error) { skipped.push({ path, reason: error.message }); }
+      }
     }
     const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
-    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    const included = paths.filter(p => !skipped.some(item => item.path === p));
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths: included, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients
       ? { recipients: posted.recipients.map(i => I.identityKey(i)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(i => I.identityKey(i)) } : {}) }
       : {};
+    if (skipped.length) addressed.skipped = skipped;
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
     const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
     if (ingested.status === "unavailable") throw refuse("Identity changed while recording the notice.", "CONFLICT");
