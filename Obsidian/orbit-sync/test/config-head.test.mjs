@@ -72,6 +72,17 @@ test("a cold check of unchanged sibling files does not release a build that fail
   assert.equal(device.record().paths[p].reason, "load-failed");
 });
 
+test("a cold check does not move installed builds when the maintainer history is ambiguous", async t => {
+  const team = createTeam({ ...base, ...build("alpha", "v1").files });
+  t.after(() => team.cleanup());
+  const device = team.device("carol");
+  device.write(".obsidian/plugins/orbit-sync/config-state.json", JSON.stringify({ schema: 1, maintainers: ["previous"] }));
+  await device.config.start();
+  assert.ok(device.config.problems.has("maintainer-history"));
+  assert.equal(device.read(file("alpha")), "alpha v1\n");
+  assert.equal(device.config.memo.checked, "");
+});
+
 test("checking the committed files at startup leaves uncommitted maintainer edits alone", async t => {
   const team = checkDevice(t), device = team.device("second", { login: "maint" });
   team.push("another member changes the snippet", { [SNIPPET]: changed[SNIPPET] }, "bob");

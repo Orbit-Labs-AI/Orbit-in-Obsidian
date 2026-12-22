@@ -1100,6 +1100,8 @@ class ConfigSync {
       await this.held.refresh();
       const paths = [...files].filter(p => this.needsTrust(p) && !this.held.has(p)), clean = [];
       if (paths.length) {
+        const authority = await this.trustAuthority(context);
+        if (authority.error || authority.ambiguous || !authority.maintainers.length) return;
         const heads = await this.headBlobs(paths);
         for (const p of paths) if ((await this.diskState(p, heads.get(p))).atHead) clean.push(p);
       }
