@@ -85,6 +85,25 @@ test("the rows of an unfinished first load say that they are only part, outlast 
   assert.equal(banner(), "");
 });
 
+test("going back to a tab reads its list again when it is older than 30 seconds, and not before", async t => {
+  const now = Date.now;
+  t.after(() => { Date.now = now; });
+  const pulls = [pullRequest("o/r", 9, { author: "alice" })];
+  const h = await createViewEnv({ repos: { "o/r": { pulls } } });
+  t.after(() => h.close());
+  const back = async () => {
+    h.view.pick({ tab: "issues" });
+    await h.settle();
+    pulls.unshift(pullRequest("o/r", 10 + pulls.length, { author: "alice" }));
+    h.view.pick({ tab: "pulls" });
+    await h.settle();
+    return shownRows(h.view, "pulls").length;
+  };
+  assert.equal(await back(), 1);
+  Date.now = () => now() + 31_000;
+  assert.equal(await back(), 3);
+});
+
 test("closing a pull request updates the item and the open rows even when the remaining requests are reserved for the member", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pull, pullRequest("o/r", 8, { author: "alice" })] } } });
@@ -119,6 +138,7 @@ test("a list that had loaded only in part is read again after the member's own a
 for (const [name, refusal] of [
   ["GraphQL", { status: 200, text: JSON.stringify({ data: { repository: null }, errors: [{ type: "FORBIDDEN" }] }) }],
   ["HTTP", { status: 403, text: '{"message":"Resource not accessible"}' }],
+  ["a server that does not know them", { status: 200, text: JSON.stringify({ errors: [{ extensions: { code: "undefinedField" } }] }) }],
 ]) test("quiet checks do not repeat a request for reactions refused by " + name + ", but Refresh tries again", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const fake = createFakeGitHub({ repos: { "o/r": { pulls: [pull] } } }), send = fake.request;
@@ -142,15 +162,21 @@ for (const [name, refusal] of [
   assert.equal(asked, 2);
 });
 
-test("reactions whose request was lost arrive with the next quiet check and are not asked for again", async t => {
+for (const [name, failure] of [
+  ["was lost", null],
+  ["met a server error", { status: 502, text: "" }],
+  ["timed out inside GitHub", { status: 200, text: JSON.stringify({ data: null, errors: [{ message: "Something went wrong while executing your query." }] }) }],
+]) test("reactions and review threads whose request " + name + " arrive with the next quiet check and are not asked for again", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const fake = createFakeGitHub({ repos: { "o/r": { pulls: [pull] } } }), send = fake.request;
-  const found = { id: "PR_9", headRefOid: pull.head.sha, reactionGroups: [{ content: "HEART", viewerHasReacted: false, reactors: { totalCount: 3 } }] };
-  let lost = true, asked = 0;
+  const thread = { id: "T1", isResolved: false, path: "a.js", line: 3, comments: { totalCount: 1, nodes: [{ id: "C1", body: "Please change", author: { login: "bob" } }] } };
+  const found = { id: "PR_9", headRefOid: pull.head.sha, reactionGroups: [{ content: "HEART", viewerHasReacted: false, reactors: { totalCount: 3 } }], reviewThreads: { nodes: [thread] } };
+  let asked = 0;
   fake.request = async q => {
     if (!q.body?.includes("issueOrPullRequest")) return send(q);
     asked++;
-    if (lost) throw new Error("socket hang up");
+    if (asked === 1 && failure) return { headers: {}, ...failure };
+    if (asked === 1) throw new Error("socket hang up");
     return { status: 200, headers: {}, text: JSON.stringify({ data: { repository: { issueOrPullRequest: found } } }) };
   };
   const h = await createViewEnv({ fake });
@@ -158,10 +184,9 @@ test("reactions whose request was lost arrive with the next quiet check and are 
   h.view.openItem(9);
   await h.settle();
   assert.equal(h.view.item.detail().reactions, null);
-  lost = false;
-  h.plugin.data.setOnline(true);
   for (let i = 0; i < 3; i++) { await h.view.revalidate({ quiet: true }); await h.settle(); }
   assert.equal(h.view.item.detail().reactions?.[0].count, 3);
+  assert.equal(h.view.item.detail().threads?.length, 1);
   assert.equal(asked, 2);
 });
 
