@@ -10,6 +10,27 @@ export function topicOf(id, { line = 1, resolved = false, owner = "alice", kind 
   };
 }
 
+function placeMargin({ doc, dom }, { width = 1400, contentRight = 800, ...rest }) {
+  const root = doc.body.createDiv(), scroller = root.createDiv(), content = scroller.createDiv();
+  dom.place(scroller, { left: 0, top: 0, width, height: 700 });
+  dom.place(content, { left: 100, top: 0, width: contentRight - 100, height: 600 });
+  const adapter = {
+    kind: "editor", scroller, root, content: () => content, extent: () => content, scale: () => [1, 1], ref: () => 40, draftRef: () => 40,
+    setDraft() {}, highlight() {}, focus() {}, request() {}, provisional() {}, anchors: items => new Map(items.map(item => [item.id, 40])), ...rest,
+  };
+  return { root, scroller, adapter };
+}
+
+export function openMargin({ host, plugin }, view, options = {}) {
+  const { MarginRail } = host.core("margin.js"), { adapter } = placeMargin(host, { path: () => view.file.path, source: () => view, ...options });
+  const rail = new MarginRail(plugin, adapter);
+  host.cleanup.push(() => rail.destroy());
+  rail.setHandedOff(false);
+  rail.sync();
+  rail.write(rail.read());
+  return rail;
+}
+
 export function railScene(t, { topics = [], settings = {}, width = 1400, contentRight = 800, posted = null, file = { path: "a.md" } } = {}) {
   const host = commentsHost(t), { app, doc, win, dom, clock, editors } = host;
   const { ComposeDrafts } = host.core("drafts.js");
@@ -29,13 +50,9 @@ export function railScene(t, { topics = [], settings = {}, width = 1400, content
     postCapture: (capture, text) => { plugin.posts.push({ capture, text }); return posted ? posted(capture, text) : Promise.resolve({ id: "new-thread" }); },
     railChanged() {},
   };
-  const root = doc.body.createDiv(), scroller = root.createDiv(), content = scroller.createDiv();
-  dom.place(scroller, { left: 0, top: 0, width, height: 700 });
-  dom.place(content, { left: 100, top: 0, width: contentRight - 100, height: 600 });
-  const adapter = {
-    kind: "editor", scroller, root, path: () => state.path, source: () => ({ file: state.file }), content: () => content, extent: () => content, scale: () => [1, 1],
-    ref: () => 40, draftRef: () => 40, setDraft() {}, anchors: items => new Map(items.map(item => [item.id, 40])),
+  const { root, scroller, adapter } = placeMargin(host, {
+    width, contentRight, path: () => state.path, source: () => ({ file: state.file }),
     request() { state.measures++; }, provisional: (id, anchor) => { state.provisional = { id, anchor }; },
-  };
+  });
   return { host, margin, doc, win, dom, clock, editors, plugin, api, state, scroller, root, adapter };
 }

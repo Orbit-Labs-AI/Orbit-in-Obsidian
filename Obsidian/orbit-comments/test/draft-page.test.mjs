@@ -1,120 +1,119 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
-const { DraftPages, PAGE_GONE } = require("../../orbit-core/comments/draft-page.js");
-const { digest } = require("../../orbit-core/markdown/markdown.js");
-const { PathMoves } = require("../../orbit-collab-core/path-moves.js");
+import { commentsHost } from "./helpers-host.mjs";
+import { createHistory } from "./helpers-service.mjs";
 
 const A = "Notes/Plan.md", B = "Notes/Old plan.md", C = "Archive/Plan.md";
-const rename = (from, to) => ["R", to, from], add = path => ["A", path], remove = path => ["D", path];
+const GONE = "The page you wrote this for was moved, replaced or deleted. Nothing was sent; your text is kept.";
+const rename = (from, to) => ["R", to, "", from], add = path => ["A", path], remove = path => ["D", path];
 
-async function desk({ files = { [A]: "plan" }, keys = {}, indexed = true } = {}) {
-  const vault = new Map(Object.entries(files).map(([path, text]) => [path, { path, text }])), commits = [], state = { scans: 0, healthy: true };
-  const fileAt = path => vault.get(path) || null, shaOf = count => count.toString(16).padStart(40, "a");
-  const commit = (...changes) => commits.push({ sha: shaOf(commits.length + 1), login: "bob", email: "", at: 0, changes: changes.map(([status, path, oldPath = path]) => ({ status, path, oldPath, oldBlob: shaOf(9), newBlob: shaOf(9) })) });
-  const at = sha => commits.findIndex(item => item.sha === sha);
-  const git = { available: async () => true, head: async () => commits.at(-1).sha, isAncestor: async () => true, changes: async (base, head) => commits.slice(at(base) + 1, at(head) + 1), dispose() {} };
-  commit(...Object.keys(files).map(add));
-  const moves = new PathMoves({ app: { vault: { getAbstractFileByPath: fileAt } }, git, index: null });
+async function desk(t, { files = { [A]: "plan" }, keys = {}, indexed = true } = {}) {
+  const host = commentsHost(t, { files: { ...files, "Archive/": "" } }), { app, vault, box } = host;
+  await host.start();
+  const { DraftPages } = host.core("draft-page.js"), { digest } = box.source("orbit-core/markdown/markdown.js"), { PathMoves } = box.source("orbit-collab-core/path-moves.js");
+  const history = createHistory(files), moves = new PathMoves({ app, git: history.git(), index: null }), state = { scans: 0, healthy: true };
   if (indexed) await moves.start();
-  let docs = [];
-  const scan = () => { docs = [...vault.values()].map(({ path, text }) => ({ path, documentHash: digest(text), documentKey: keys[path] || "" })); };
-  scan();
-  const comments = { documents: () => docs, document: path => docs.find(doc => doc.path === path) || null, healthy: () => state.healthy, refresh: async () => { state.scans++; scan(); } };
+  host.cleanup.push(() => moves.dispose());
+  const read = file => vault.read(file), fileAt = path => vault.getAbstractFileByPath(path);
+  let docs = [], bound = null;
+  const scan = async () => { docs = await Promise.all(vault.getMarkdownFiles().map(async file => ({ path: file.path, documentHash: digest(await read(file)), documentKey: keys[file.path] || "" }))); };
+  await scan();
+  const comments = { documents: () => docs, document: path => docs.find(doc => doc.path === path) || null, healthy: () => state.healthy, refresh: () => { state.scans++; return scan(); } };
   const pages = new DraftPages({ comments, fileAt, moves: { ready: () => moves.ready, trail: (path, seen) => moves.trail(path, seen), leftFrom: path => moves.leftFrom(path), current: () => moves.current() } });
+  vault.on("rename", (file, from) => { if (bound) pages.follow(bound, from, file.path); });
   return {
-    pages, moves, keys, scan, state,
-    put: (path, text) => { const file = vault.get(path); if (file) file.text = text; else vault.set(path, { path, text }); },
-    drop: path => vault.delete(path),
-    move(from, to) { const file = vault.get(from); vault.delete(from); vault.set(to, Object.assign(file, { path: to })); moves.noteRename(from, to); pages.follow(this.bound, from, to); },
-    async commit(...changes) { commit(...changes); await moves.refresh(); },
-    bind(path = A) { return (this.bound = pages.bind({ path, documentKey: keys[path] || "" }, "alice")); },
-    find: (bound, seen = "plan") => pages.find(bound, digest(seen), async file => file.text),
+    pages, keys, scan, state, DraftPages,
+    put: (path, text) => { const file = vault.getFileByPath(path); return file ? vault.modify(file, text) : vault.create(path, text); },
+    drop: path => vault.delete(vault.getFileByPath(path)),
+    move: (from, to) => vault.rename(vault.getFileByPath(from), to),
+    async commit(...changes) { history.commit(changes); await moves.refresh(); },
+    bind(path = A) { return (bound = pages.bind({ path, documentKey: keys[path] || "" }, "alice")); },
+    find: (page, seen = "plan") => pages.find(page, digest(seen), read),
   };
 }
 
 describe("where the page is that a comment was begun on", () => {
-  it("is where the team's commits took it, and not the page that has its name now", async () => {
-    const d = await desk(), bound = d.bind();
-    d.put(A, "new plan"); d.put(B, "plan");
+  it("is where the team's commits took it, and not the page that has its name now", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.put(A, "new plan"); await d.put(B, "plan");
     await d.commit(rename(A, B));
     await d.commit(add(A));
     assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, B), d.pages.isAt(bound, A)], [B, true, false]);
     assert.equal(d.pages.placeOf(d.bind()), A);
   });
 
-  it("is nowhere for certain once it was deleted, also when another page has its name", async () => {
-    const d = await desk(), bound = d.bind();
-    d.put(A, "new plan");
+  it("is nowhere for certain once it was deleted, also when another page has its name", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.put(A, "new plan");
     await d.commit(remove(A));
     await d.commit(add(A));
     assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), d.pages.isAt(bound, B)], ["", null, false]);
-    await assert.rejects(d.find(bound), { message: PAGE_GONE });
+    await assert.rejects(d.find(bound), { message: GONE });
   });
 
-  it("follows a rename in this app at once, and further when a colleague's commit takes the page on", async () => {
-    const d = await desk(), bound = d.bind();
-    d.move(A, B);
-    d.put(A, "new plan");
+  it("follows a rename in this app at once, and further when a colleague's commit takes the page on", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.move(A, B);
+    await d.put(A, "new plan");
     assert.equal(d.pages.placeOf(bound), B);
     await d.commit(rename(A, B), add(A));
     assert.equal(d.pages.placeOf(bound), B);
-    d.drop(B); d.put(C, "plan");
+    await d.drop(B); await d.put(C, "plan");
     await d.commit(rename(B, C));
     assert.equal(d.pages.placeOf(bound), C);
   });
 
-  it("is not carried along when the page that took its name is renamed in this app", async () => {
-    const d = await desk(), bound = d.bind();
-    d.put(A, "new plan"); d.put(B, "plan");
+  it("is not carried along when the page that took its name is renamed in this app", async t => {
+    const d = await desk(t), bound = d.bind();
+    await d.put(A, "new plan"); await d.put(B, "plan");
     await d.commit(rename(A, B));
     await d.commit(add(A));
-    d.move(A, C);
+    await d.move(A, C);
     assert.equal(d.pages.placeOf(bound), B);
   });
 
-  it("is the page itself while nothing tells of moves: the same file, or a new one with the same bytes", async () => {
-    const d = await desk({ indexed: false }), bound = d.bind();
+  it("is the page itself while nothing tells of moves: the same file, or a new one with the same bytes", async t => {
+    const d = await desk(t, { indexed: false }), bound = d.bind();
     assert.equal(d.pages.placeOf(bound), A);
-    d.put(A, "edited"); d.scan();
+    await d.put(A, "edited"); await d.scan();
     assert.equal((await d.find(bound)).raw, "edited");
-    d.drop(A); d.put(A, "plan");
+    await d.drop(A); await d.put(A, "plan");
     assert.equal(d.pages.isAt(bound, A), null);
     assert.equal((await d.find(bound)).path, A);
-    d.drop(A); d.put(A, "another page");
-    await assert.rejects(d.find(bound), { message: PAGE_GONE });
+    await d.drop(A); await d.put(A, "another page");
+    await assert.rejects(d.find(bound), { message: GONE });
   });
 
-  it("is told by the ID alone where there is one: the one page that has it, the first of two copies, or none", async () => {
-    const d = await desk({ files: { [A]: "plan" }, keys: { [A]: "id-1" } }), bound = d.bind();
-    d.put(B, "plan"); d.keys[B] = "id-1"; d.scan();
+  it("is told by the ID alone where there is one: the one page that has it, the first of two copies, or none", async t => {
+    const d = await desk(t, { files: { [A]: "plan" }, keys: { [A]: "id-1" } }), bound = d.bind();
+    await d.put(B, "plan"); d.keys[B] = "id-1"; await d.scan();
     assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, B)], [A, false]);
-    d.keys[A] = "id-2"; d.scan();
+    d.keys[A] = "id-2"; await d.scan();
     assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A)], [B, false]);
-    delete d.keys[B]; d.scan();
+    delete d.keys[B]; await d.scan();
     assert.deepEqual([d.pages.placeOf(bound), d.pages.isAt(bound, A), d.pages.isAt(bound, B)], ["", null, false]);
-    await assert.rejects(d.find(bound), { message: PAGE_GONE });
+    await assert.rejects(d.find(bound), { message: GONE });
   });
 
-  it("is looked up again after a scan when the note has changed on disk since the last one", async () => {
-    const d = await desk({ files: { [A]: "plan" }, keys: { [A]: "id-1" } }), bound = d.bind();
-    d.put(A, "new plan"); d.put(B, "plan");
+  it("is looked up again after a scan when the note has changed on disk since the last one", async t => {
+    const d = await desk(t, { files: { [A]: "plan" }, keys: { [A]: "id-1" } }), bound = d.bind();
+    await d.put(A, "new plan"); await d.put(B, "plan");
     Object.assign(d.keys, { [A]: "id-2", [B]: "id-1" });
     assert.deepEqual([(await d.find(bound)).path, d.state.scans], [B, 1]);
   });
 
-  it("is the same page under another Unicode spelling of its name", async () => {
-    const composed = "Notes/Caf\u00e9.md", bound = path => desk({ files: { [path]: "plan" } }).then(d => [d, d.bind(path)]);
-    const [d, page] = await bound(composed);
-    d.drop(composed); d.put("Notes/Cafe\u0301.md", "plan");
-    assert.equal(d.pages.placeOf({ ...page, file: null }), "Notes/Cafe\u0301.md");
+  it("is the same page under another Unicode spelling of its name", async t => {
+    const composed = "Notes/Caf\u00e9.md", decomposed = "Notes/Cafe\u0301.md", d = await desk(t), bound = d.bind();
+    await d.drop(A); await d.put(composed, "plan");
+    await d.commit(rename(A, decomposed));
+    assert.equal(d.pages.placeOf(bound), composed);
+    const elsewhere = new d.DraftPages({ fileAt: path => (path === decomposed ? { path } : null) });
+    assert.equal(elsewhere.placeOf({ path: composed, documentKey: "", file: null }), decomposed);
   });
 
-  it("is not called gone while the comments cannot be read", async () => {
-    const d = await desk({ keys: { [A]: "id-1" } }), bound = d.bind();
-    delete d.keys[A]; d.scan();
+  it("is not called gone while the comments cannot be read", async t => {
+    const d = await desk(t, { keys: { [A]: "id-1" } }), bound = d.bind();
+    delete d.keys[A]; await d.scan();
     d.state.healthy = false;
     await assert.rejects(d.find(bound), error => error.message === "");
   });
