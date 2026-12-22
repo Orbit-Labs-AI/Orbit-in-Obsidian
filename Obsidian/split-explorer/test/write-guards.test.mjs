@@ -108,7 +108,7 @@ test("an Undo that cannot save the rules leaves the files where they are", async
   const { d } = await team(t, { identity: identityWith({ actor: "maint" }), files: { ".split-explorer": "/Work/Specs\n", "Work/Specs/s.md": "s" } });
   await d.on(d.plugin.moveToFolder(d.items("Work/Specs"), d.item("Other")));
   const [drop] = await d.history();
-  d.faults.fail("writeFile", { path: /\.split-explorer$/ });
+  d.faults.fail("writeFile", { path: /^\.split-explorer\..*\.tmp$/ });
   await d.on(d.plugin.undo(drop));
   await d.settle();
   d.faults.assertUsed();
@@ -161,21 +161,18 @@ test("a rules save checks rights after the disk probe and again inside the adapt
   for (const phase of ["probe", "queue"]) {
     const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }), files: { [path]: initial } });
     const { adapter } = d.app.vault;
-    const { exists, process } = adapter;
+    const { exists, queue } = adapter;
     let queued = 0;
     adapter.exists = async name => {
       const found = await exists(name);
       if (name === path && phase === "probe") identity.state.loading = true;
       return found;
     };
-    adapter.process = (name, change) => {
-      if (name !== path) return process(name, change);
+    adapter.queue = work => queue(() => {
       queued++;
-      return process(name, current => {
-        identity.state.loading = true;
-        return change(current);
-      });
-    };
+      identity.state.loading = true;
+      return work();
+    });
     assert.equal(await d.on(d.plugin.saveRulesEdit("vault", "/Other", initial)), false, phase);
     assert.equal(d.text(path), initial, phase);
     assert.equal(queued, phase === "probe" ? 0 : 1, phase);

@@ -34,7 +34,7 @@ const {
 } = require('./classifier');
 const {
   adapterSupported, attachIconicPlugin, expandAllNonBlocking, folderPicker, installHiddenAdapter,
-  moveVaultItem, nudgeGitPlugin, observeIconicView, paintIconicView, patchCoreRevealCommand,
+  moveVaultItem, nudgeGitPlugin, observeIconicView, paintIconicView, patchCoreRevealCommand, processVaultRules,
   patchExplorerPrototype, reconcileHiddenOnAdapter, removeEmptyFolderOnDisk, restoreHiddenOnUnload,
   watchFileManagerCreation, watchPluginEnable, watchTreeSearch, wrapMethod,
 } = require('./obsidian-hooks');
@@ -3280,23 +3280,17 @@ class SplitExplorerCorePlugin extends Plugin {
       try {
         await this._waitForRulesPull();
         const turn = this.pullVersion;
-        const check = () => {
+        const check = (exists = true) => {
           if (this.unloading || this.pullVersion !== turn || this.pulls.some((p) => !p.landedAt)) throw new StaleRulesPull();
           this._checkRuleWrite(notes);
+          if (!exists && expected) throw new Error('The vault rules were removed.');
         };
-        const adapter = this.app.vault.adapter;
-        const exists = await adapter.exists(VAULT_RULES_FILE);
-        if (!exists) {
-          check();
-          if (expected) throw new Error('The vault rules were removed.');
-          await adapter.append(VAULT_RULES_FILE, '');
-        }
-        check();
         let disk;
         let out = text;
-        await adapter.process(VAULT_RULES_FILE, (current) => {
-          check();
-          disk = !exists && !current ? null : current;
+        await processVaultRules(this.app.vault.adapter, (saved) => {
+          check(saved !== null);
+          disk = saved;
+          const current = saved ?? '';
           if (expected !== undefined && current !== (expected ?? '')) {
             if (!allowMerge) throw new Error('The vault rules changed on disk. Reload before saving.');
             const m = mergeRuleText(expected ?? '', text ?? '', current);
@@ -3304,7 +3298,7 @@ class SplitExplorerCorePlugin extends Plugin {
             out = m.text;
           }
           return out;
-        });
+        }, check);
         if (this.vaultText === text && out !== text) this._setVaultRules(out);
         if (change) Object.assign(change, { before: disk, after: out });
         this.persistedVaultText = out;
@@ -3315,7 +3309,7 @@ class SplitExplorerCorePlugin extends Plugin {
           new Notice(translate('Sync interrupted the save. The shared rules are unchanged; try again after syncing.'));
         } else if (!this._blockedWrite(err)) {
           console.error('Orbit Split View: could not write .split-explorer', err);
-          new Notice(getT().vaultWriteFailed);
+          new Notice(translate('Split View could not save the section rules and left the file on disk unchanged.'));
         }
         if (this.vaultText === text) {
           this._setVaultRules(await this.readVaultRules());

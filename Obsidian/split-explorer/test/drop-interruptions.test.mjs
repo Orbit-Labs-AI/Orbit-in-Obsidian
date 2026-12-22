@@ -57,7 +57,7 @@ for (const [what, event, unknown, known] of [
 
 test("recovery keeps the interrupted drop for another try if the rule could not be saved", async t => {
   const { d } = await interrupted(t);
-  d.faults.fail("writeFile", { path: ".split-explorer", code: "EBUSY" });
+  d.faults.fail("writeFile", { path: /^\.split-explorer\..*\.tmp$/, code: "EBUSY" });
   await d.restart();
   d.faults.assertUsed();
   assert.ok(pending(d));
@@ -68,6 +68,25 @@ test("recovery keeps the interrupted drop for another try if the rule could not 
   assert.equal((await d.history()).filter(e => e.type === "drop").length, 1);
   await d.on(d.plugin.undoLast());
   assert.equal(d.text(".split-explorer"), RULES);
+});
+
+test("a quit during the rule write leaves only complete rules, including unrelated sections", async t => {
+  const before = RULES + "/Lab\n";
+  const { d } = await open(t, { files: { ".split-explorer": before } });
+  let cut = false;
+  d.disk.gate.cutWith(entry => {
+    if (cut || entry.op !== "writeFile" || !entry.label.includes(".split-explorer")) return null;
+    cut = true;
+    return "inside";
+  });
+  void drop(d).catch(() => {});
+  await d.clock.advance(3000);
+  assert.ok(cut);
+  assert.equal(d.text(".split-explorer"), before);
+  await d.restart();
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n/Lab\n");
+  await d.on(d.plugin.undoLast());
+  assert.equal(d.text(".split-explorer"), before);
 });
 
 test("a crash between a move and the note that it is done still brings the rule along and leaves one Undo", async t => {
@@ -112,7 +131,7 @@ test("an Undo whose rules cannot be saved moves nothing and works on the next tr
   const { d } = await open(t);
   await d.on(drop(d));
   await d.settle();
-  d.faults.fail("writeFile", { path: ".split-explorer", code: "EBUSY" });
+  d.faults.fail("writeFile", { path: /^\.split-explorer\..*\.tmp$/, code: "EBUSY" });
   await d.on(d.plugin.undoLast());
   await d.settle();
   d.faults.assertUsed();
