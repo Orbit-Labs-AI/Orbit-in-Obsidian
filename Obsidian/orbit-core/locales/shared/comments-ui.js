@@ -3,6 +3,9 @@
 module.exports = {
   "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "无法保存评论；草稿已保留。请检查主题和诊断后重试。",
   "Obsidian closed before this reply was saved.": "这条回复还没保存，Obsidian 就关闭了。",
+  "This comment changed while you were editing it. Compare your text with the latest version, then save again.": "你编辑期间，这条评论有了改动。请对照下面的最新版本，再保存一次。",
+  "The latest version of this comment:": "这条评论的最新版本：",
+  "Draft discarded.": "草稿已丢弃。",
   "Enter a comment first.": "请先输入评论。",
   "The reply target is unavailable or conflicted. Your draft is kept.": "要回复的评论不可用或有冲突；草稿已保留。",
   "Resolve all comment conflicts with my text": "用我的文字解决所有评论冲突",

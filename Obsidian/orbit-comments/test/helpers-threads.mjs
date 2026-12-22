@@ -5,9 +5,25 @@ import { cm, Component, coreDir, documentFixture, host, srcDir, storageApp, tick
 
 const require = createRequire(import.meta.url);
 const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
+const { Element } = require("../../orbit-collab-core/test/comment-dom.cjs");
+
+if (!("insertBefore" in Element.prototype)) {
+  Object.defineProperties(Element.prototype, {
+    insertBefore: { value(child, before) {
+      if (!before) return this.appendChild(child);
+      child.remove();
+      this.children.splice(this.children.indexOf(before), 0, child);
+      child.parentNode = this;
+      return child;
+    } },
+    firstChild: { get() { return this.children[0] || null; } },
+    nextSibling: { get() { const siblings = this.parentNode?.children || []; return siblings[siblings.indexOf(this) + 1] || null; } },
+  });
+}
 
 export const THREAD_KEY = "document:t1";
 export const STORED_DRAFTS = "orbit-comments-drafts:alice";
+export const nextFrame = () => new Promise(resolve => setTimeout(resolve, 0));
 export const settle = async (turns = 12) => { for (let turn = 0; turn < turns; turn++) await tick(); };
 
 export function threadEditors() {
@@ -75,7 +91,7 @@ export function threadService(records, { add = null, edit = null, refresh = asyn
       revision: () => ({ expectedTopicHeads: records[0]?.heads || [] }),
       reactions: () => ({ like: 0, dislike: 0, own: "neutral" }),
       add: async options => { state.calls.push(["add", options]); return add ? add(options, create) : create(options); },
-      edit: async (id, patch, options) => { state.calls.push(["edit", id, patch, options]); return edit ? edit(id, patch, save) : save(id, patch); },
+      edit: async (id, patch, options) => { state.calls.push(["edit", id, patch, options]); return edit ? edit(id, patch, save, options) : save(id, patch); },
       ...comments,
     },
   };
@@ -112,5 +128,6 @@ export function threadScene(options = {}) {
 
 export const buttonsOf = (thread, label) => [...thread.root.querySelectorAll("button")].filter(button => button.getAttribute("aria-label") === label || button.textContent === label);
 export const press = (thread, label) => { const button = buttonsOf(thread, label).at(-1); if (!button) throw new Error(`No button "${label}"`); button.emit("click"); };
+export const toastAction = doc => doc.body.querySelectorAll(".orbit-ui-toast").flatMap(toast => toast.querySelectorAll("button")).find(button => button.getAttribute("data-action") === "toast-action");
 export const failedRows = thread => [...thread.root.querySelectorAll(".orbit-discussion-comment")].filter(row => row.querySelector(".orbit-ui-mark-failed"));
 export const errorsOf = thread => [...thread.root.querySelectorAll(".orbit-discussion-error")].filter(line => !line.hidden).map(line => line.textContent).filter(Boolean);

@@ -31,6 +31,7 @@ const POST_FIELDS = Object.freeze(["token", "text", "parentId", "parentHeads", "
 const filled = s => typeof s === "string" && s.trim().length > 0;
 const pick = (src, fields) => Object.fromEntries(fields.filter(f => src[f] !== undefined).map(f => [f, src[f]]));
 const unsavedPosts = d => (Array.isArray(d?.pendingPosts) ? d.pendingPosts : []).filter(p => filled(p?.text) && (p.state === "pending" || p.state === "failed"));
+const unsavedEdits = d => Object.entries(d?.editDrafts || {}).filter(([, e]) => filled(e?.text));
 const showResolvedKey = (login, key = SHOW_RESOLVED) => (login ? `${key}:${login}` : key);
 
 function settingsFrom(data) {
@@ -65,10 +66,17 @@ class KeptDrafts extends Map {
 }
 
 function keptReply(d) {
-  const posts = unsavedPosts(d).map(p => ({ ...pick(p, POST_FIELDS), state: "failed" }));
-  if (!filled(d?.text) && !posts.length) return null;
-  const kept = JSON.parse(JSON.stringify({ ...pick(d, REPLY_FIELDS), ...(posts.length ? { pendingPosts: posts } : {}) }));
-  return { kept, size: [d, ...posts].reduce((sum, x) => sum + (x.text || "").length, 0) };
+  const posts = unsavedPosts(d).map(p => ({ ...pick(p, POST_FIELDS), state: "failed" })), edits = unsavedEdits(d);
+  if (!filled(d?.text) && !posts.length && !edits.length) return null;
+  const extra = { ...(posts.length ? { pendingPosts: posts } : {}), ...(edits.length ? { edits: Object.fromEntries(edits) } : {}) };
+  const words = [d.text, ...posts.map(p => p.text), ...edits.flatMap(([, e]) => [e.text, e.original])];
+  return { kept: JSON.parse(JSON.stringify({ ...pick(d, REPLY_FIELDS), ...extra })), size: words.reduce((sum, text) => sum + String(text || "").length, 0) };
+}
+
+function storedReply(d) {
+  if (!d || typeof d !== "object") return null;
+  const { edits, ...rest } = d, reply = { text: "", ...rest, editDrafts: Object.fromEntries(unsavedEdits({ editDrafts: edits })) };
+  return keptReply(reply) ? reply : null;
 }
 
 function draftsSnapshot(compose, replies) {
@@ -101,7 +109,7 @@ function draftKeeper(app, { compose, replies, setTimer = (fn, ms) => setTimeout(
     if (typeof stored === "string") stored = safe(() => JSON.parse(stored));
     if (!stored || typeof stored !== "object" || stored.version !== DRAFTS_VERSION) return;
     for (const [k, text] of Object.entries(stored.compose || {})) if (filled(text)) compose.restore(k, text);
-    for (const [k, d] of Object.entries(stored.replies || {})) if (filled(d?.text) || unsavedPosts(d).length) replies.restore(k, { text: "", ...d });
+    for (const [k, d] of Object.entries(stored.replies || {})) { const reply = safe(() => storedReply(d)); if (reply) replies.restore(k, reply); }
   };
   return {
     get account() { return login; },

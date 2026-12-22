@@ -22,6 +22,7 @@ const FOLD_STYLES = ["summary", "link", "none"];
 const UNAVAILABLE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
 const ID_CHANGED = "Identity or view changed. Your draft is kept; retry after review.";
 const CLOSED_BEFORE_SAVED = "Obsidian closed before this reply was saved.";
+const EDIT_CHANGED = "This comment changed while you were editing it. Compare your text with the latest version, then save again.";
 
 const conflicted = r => Object.keys(r?.conflicts || {}).length > 0;
 const revision = r => JSON.stringify(r?.heads || []);
@@ -226,7 +227,15 @@ function renderDiscussion(parent, options = {}) {
   const release = child => { if (child) component.removeChild(child); };
   const hasDraftText = () => Boolean((draft.text || "").trim());
   const openReplies = id => { draft.replies = [...new Set([...(draft.replies || []), id])]; };
-  const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; };
+  const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; touchDraft(); };
+  const keepEdit = (id, text, original) => {
+    draft.editText = text;
+    draft.editOriginal = original;
+    draft.editDrafts ||= {};
+    if (text === original) delete draft.editDrafts[id];
+    else draft.editDrafts[id] = { text, original };
+    touchDraft();
+  };
   const resetReply = () => { draft.parentId = ""; draft.parentHeads = undefined; };
   const renderPath = () => safe(() => {
     const api = provider();
@@ -565,7 +574,7 @@ function renderDiscussion(parent, options = {}) {
   const formKeyOf = id => `${draft.editId === id ? "edit" : ""}:${draft.confirm?.id === id ? "confirm" : ""}:${draft.parentId === id ? "reply" : ""}`;
 
   function rowFrozen(st) {
-    if (!st?.el || st.formKey !== formKeyOf(st.id)) return false;
+    if (!st?.el || st.stale || st.formKey !== formKeyOf(st.id)) return false;
     const active = doc.activeElement;
     if (st.edit && draft.editId === st.id && S.editForm === st.edit.form && S.editForm.isConnected !== false) return true;
     if (st.confirm && draft.confirm?.id === st.id && st.confirm.contains(active)) return true;
@@ -573,46 +582,78 @@ function renderDiscussion(parent, options = {}) {
       && (S.ui.editorBox.contains(active) || S.composer?.hasFocus() || S.composer?.composing || (draft.text || "").trim()));
   }
 
+  function beginEdit(record) {
+    const text = record.values.text || "", kept = draft.editDrafts?.[record.id] || { text, original: text };
+    Object.assign(draft, {
+      editId: record.id, editOriginal: kept.original, editText: kept.text, editHeads: revision(record), resolve: false, editActor: provider()?.getActor(),
+    });
+    S.actionError = "";
+    refresh();
+    S.editEditor?.focus();
+  }
+
+  function offerEditBack(id, kept) {
+    const undo = () => {
+      (draft.editDrafts ||= {})[id] = kept;
+      touchDraft();
+      const record = S.alive && records(provider()).find(r => r.id === id);
+      if (record) beginEdit(record);
+    };
+    require("../ui/overlay").toast(doc.body, { text: t("Draft discarded."), timeoutMs: 10000, action: { label: t("Undo"), onClick: undo } });
+  }
+
   function editComment(state, record, base) {
     const form = S.editForm = dNode(state.main, "div", "edit");
-    const formOwner = component.addChild(new Component());
+    const formOwner = component.addChild(new Component()), latest = record.values.text || "";
     const conflictFields = Object.keys(record.conflicts || {}), supported = conflictFields.every(f => f === "text" || f === "deleted");
-    const cancelEdit = () => { resetEdit(record.id); S.actionError = ""; refresh(); };
+    const showVersion = text => { void liveMarkdown(app, formOwner, dNode(form, "div", "version orbit-ui-markdown"), renderPath).update(text); };
+    const cancelEdit = () => {
+      const kept = draft.editDrafts?.[record.id];
+      resetEdit(record.id);
+      S.actionError = "";
+      refresh();
+      if (kept) offerEditBack(record.id, kept);
+    };
     const save = () => {
       if (saveBtn.disabled) return;
       void write(async (live, actor) => {
         const cur = live.get("comment", record.id);
         if (!cur || cur.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
-        if (revision(cur) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
+        const sameWords = !conflicted(cur) && !cur.values.deleted && (cur.values.text || "") === draft.editOriginal;
+        if (revision(cur) !== draft.editHeads && !sameWords) {
+          draft.editHeads = revision(cur);
+          Object.assign(state, { stale: true, sig: "" });
+          throw new Error(EDIT_CHANGED);
+        }
         if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
         const saved = draft.editText;
         if (!saved?.trim()) throw new Error("Enter comment text.");
         if (draft.editActor && actor !== draft.editActor) throw new Error(ID_CHANGED);
-        const opts = { ...reviewedRevision(live, draft.editContext), expectedHeads: cur.heads, resolve: conflictFields.length > 0 };
-        if (live.comments) await live.comments.edit(cur.id, { text: saved, deleted: false }, opts);
-        else await live.mutate("comment", cur.id, { text: saved, deleted: false }, opts);
-        if (draft.editText === saved) resetEdit(record.id);
-      }, "", { control: saveBtn });
+        const opts = { ...safe(() => topicRevision(live), {}), expectedHeads: cur.heads, resolve: conflictFields.length > 0 };
+        const patch = { text: saved, deleted: false };
+        const done = live.comments ? await live.comments.edit(cur.id, patch, opts) : await live.mutate("comment", cur.id, patch, opts);
+        if (draft.editText === saved) { resetEdit(record.id); return; }
+        draft.editHeads = revision(done?.heads ? done : live.get("comment", record.id));
+        keepEdit(record.id, draft.editText, saved);
+      }, "", { control: saveBtn }).then(ok => { if (!ok && draft.editId === record.id) S.editEditor?.focus(); });
     };
     S.editEditor = createLiveEditor(app, form, {
       owner: formOwner, value: draft.editText || "", sourcePath: renderPath,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => {
-        draft.editText = text;
-        draft.editDrafts ||= {};
-        if (text !== (draft.editOriginal ?? "")) draft.editDrafts[record.id] = text;
-        else delete draft.editDrafts[record.id];
-      },
+      onChange: text => keepEdit(record.id, text, draft.editOriginal),
       onSubmit: save, onEscape: cancelEdit,
     });
     if (conflictFields.length) {
       dNode(form, "p", "note", "Review every version, then explicitly resolve with your text. History is retained.");
-      for (const c of record.conflicts.text || []) void liveMarkdown(app, formOwner, dNode(form, "div", "version orbit-ui-markdown"), renderPath).update(c.value);
+      for (const c of record.conflicts.text || []) showVersion(c.value);
       const label = dNode(form, "label", "note");
       const cb = node(label, "input", "", { type: "checkbox" });
       cb.checked = Boolean(draft.resolve);
       node(label, "span", "", "Resolve all comment conflicts with my text");
       cb.addEventListener("change", () => { draft.resolve = cb.checked; });
+    } else if (latest !== draft.editOriginal) {
+      dNode(form, "p", "note", "The latest version of this comment:");
+      showVersion(latest);
     }
     const btns = dNode(form, "div", "submit");
     kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: cancelEdit });
@@ -1041,18 +1082,7 @@ function renderDiscussion(parent, options = {}) {
     ];
     if (tools && (row.own || row.manage)) {
       if (row.own) {
-        const edit = action(tools, "pencil", "Edit", () => {
-          if (draft.editId === id) { S.editEditor?.focus(); return; }
-          if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) draft.editDrafts = { ...draft.editDrafts, [draft.editId]: draft.editText };
-          const orig = record.values.text || "", saved = draft.editDrafts?.[id];
-          Object.assign(draft, {
-            editId: id, editOriginal: orig, editText: saved !== undefined ? saved : orig,
-            editHeads: revision(record), resolve: false, editActor: api.getActor(), editContext: safe(() => topicRevision(api), {}),
-          });
-          S.actionError = "";
-          refresh();
-          S.editEditor?.focus();
-        });
+        const edit = action(tools, "pencil", "Edit", () => (draft.editId === id ? S.editEditor?.focus() : beginEdit(record)));
         state.controls.push([edit, !base.writable || row.cut]);
       }
       if (!record.values.parentId && (row.own || typeof api?.comments?.resolve === "function")) {
