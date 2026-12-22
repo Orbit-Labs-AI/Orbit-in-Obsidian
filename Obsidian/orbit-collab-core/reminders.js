@@ -189,7 +189,7 @@ function computeReminders({
     if (!clean(topic) || (dec && bound(dec))) continue;
     add(dec ? "decision" : doc ? "document" : "task", topic, "Mentioned in a comment", [rec.id, "comment-mention"], "comment-mention", topic.values.title, { sender: rec.values.owner, commentId: rec.id });
   }
-  const reqOf = info => { const r = info.decisionId ? decsById.get(info.decisionId) || null : null; return clean(r) ? reviewRequester(info, r, ballotsById.get(`${r.id}--${r.values.owner}`)) : ""; };
+  const reqOf = info => { const r = info.decisionId ? decsById.get(info.decisionId) || null : null; return r ? reviewRequester(info, r, ballotsById.get(`${r.id}--${r.values.owner}`)) : ""; };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, "");
     const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(info.round > 1 && info.since ? { since: info.since } : {}) };

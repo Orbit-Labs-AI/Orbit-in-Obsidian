@@ -3,8 +3,6 @@
 const { loginList } = require("./mentions");
 const { documentAuthors } = require("./document-metadata");
 const { span } = require("./properties");
-let _docAst = null;
-const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -24,7 +22,8 @@ const MOVES = Object.freeze({
   "changes-requested": ["revised", "approved"], approved: ["pending"],
 });
 const VERDICTS = ["approved", "changes-requested", "pending"];
-const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
+const replay = (...a) => require("./review-replay").replay(...a);
+const roundAt = (...a) => require("./review-replay").roundAt(...a);
 
 const legacyReview = fm => Boolean(fm) && fm.origin === "agent" && Object.hasOwn(fm, "orbit_reviewers");
 const calloutHeader = (state, id) =>
@@ -75,42 +74,6 @@ function calloutRow(raw) {
   return found ? raw.slice(0, found.at).split("\n").length - 1 : undefined;
 }
 
-function replay(decision, ballots = []) {
-  const steps = [];
-  for (const e of decision?.history || []) {
-    const p = e.patch || {};
-    if (!e.parents?.length) steps.push({ at: e.at, kind: "created" });
-    else if (p.status === "closed") steps.push({ at: e.at, kind: "closed", outcome: p.outcome || "" });
-    else if (p.status === "open") steps.push({ at: e.at, kind: "opened" });
-  }
-  for (const b of ballots) for (const e of b.history || []) {
-    if (!Object.hasOwn(e.patch || {}, "choices")) continue;
-    const choice = (e.patch.choices || [])[0] || "";
-    if (choice) steps.push({ at: e.at, kind: "ballot", choice });
-  }
-  steps.sort((a, b) => compareIsoTime(a.at, b.at));
-  let state = "pending", round = 1, start = "pending", since = "";
-  for (const s of steps) {
-    if (s.kind === "ballot" && s.choice === "revise" && state !== "approved") state = "changes-requested";
-    else if (s.kind === "closed") state = CLOSED_STATES[s.outcome] || state;
-    else if (s.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; since = s.at; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; since = s.at; }
-      start = state;
-    }
-  }
-  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start, since };
-}
-
-function roundAt(decision, ballots = [], at = Infinity) {
-  const limit = typeof at === "number" ? at : Date.parse(at);
-  const early = e => !(Date.parse(e?.at) > limit);
-  const d = { ...decision, values: {}, history: (decision?.history || []).filter(early) };
-  const bs = (ballots || []).map(b => ({ ...b, history: (b?.history || []).filter(early) }));
-  return replay(d, bs).round;
-}
-
 function reviewState(fm, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
   if (!fm) return null;
   const reviewers = reviewersOf(fm);
@@ -125,22 +88,22 @@ function reviewState(fm, { decision = null, ballots = [], callout = null, held =
     return { state, reviewers, decisionId, round, authors };
   }
   if (decision) {
-    const { state, round, start, since } = replay(decision, ballots);
+    const { state, round, start, since, by } = replay(decision, ballots);
     const begun = round > 1 && typeof since === "string" && since ? { since } : {};
     const base = { reviewers, decisionId: decision.id, round, ...begun, authors };
-    return held > 0 ? { state: start, ...base, incomplete: true, held } : { state, ...base };
+    return held > 0 ? { state: start, ...base, incomplete: true, held } : { state, ...base, by };
   }
   return callout?.state ? { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors } : null;
 }
 
 function reviewRequester(info, decision, ballot) {
-  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  if (!info || !decision?.values || decision.archived) return "";
   const owner = decision.values.owner;
   if (typeof owner !== "string" || !owner) return "";
   const tagged = /\s·\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
   if ((tagged && tagged === owner) || !info.reviewers.includes(owner)) return owner;
   const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : tagged;
 }
 
 const waitsFor = (info, actor, requester = "") => require("./review-waits").waitsFor(info, actor, requester);
