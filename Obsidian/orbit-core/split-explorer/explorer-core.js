@@ -3354,7 +3354,7 @@ class SplitExplorerCorePlugin extends Plugin {
     return true;
   }
 
-  saveRuleChanges(ch, { vault = false, device = false, allowMerge = true, notes, replacing } = {}, items = null) {
+  saveRuleChanges(ch, { vault = false, device = false, allowMerge = true, notes, recover } = {}, items = null) {
     if ((vault || device) && !this.mayWriteRules()) {
       this.vaultText = ch.vault;
       this.settings.rules = [...ch.device];
@@ -3371,7 +3371,7 @@ class SplitExplorerCorePlugin extends Plugin {
       changed = true;
     }
     if (device && !sameLines(ch.device, this.settings.rules)) {
-      ch.rules.push({ change: { kind: 'device', before: ch.device, after: [...this.settings.rules] }, saved: this.persistSettings({ prereq: dest, notes, replacing }) });
+      ch.rules.push({ change: { kind: 'device', before: ch.device, after: [...this.settings.rules] }, saved: this.persistSettings({ prereq: dest, notes, recover }) });
       changed = true;
     }
     if (!changed) return;
@@ -3380,7 +3380,7 @@ class SplitExplorerCorePlugin extends Plugin {
     else this.refresh();
   }
 
-  persistSettings({ prereq = Promise.resolve(true), notes, replacing } = {}) {
+  persistSettings({ prereq = Promise.resolve(true), notes, recover } = {}) {
     const saved = this.sanitize(this.settings);
     const dep = this.settingsPending === true;
     this.settingsPending = true;
@@ -3388,13 +3388,12 @@ class SplitExplorerCorePlugin extends Plugin {
       try {
         if (dep && !prev) throw new Error('An earlier settings save failed. Retry the change.');
         if (!(await prereq)) throw new Error('The destination rules were not saved.');
-        if (this.settingsUnreadable && !replacing) throw new Error('The settings have not been read yet.');
+        if (this.settingsUnreadable && !recover) throw new Error('The settings have not been read yet.');
         const check = () => {
-          if (replacing) requireChange((this.suite?.settingsRecovery?.() ?? 'local') !== 'local' && 'loading');
           if (!sameLines(saved.rules, this.savedSettings?.rules)) this._checkRuleWrite(notes);
           if (!sameLines(saved.hidden, this.savedSettings?.hidden)) requireChange(this.suite?.mayWriteSetting?.('hidden') === false && 'protected');
         };
-        if (await require('../runtime/plugin-data').savePluginData(this, saved, { replacing, check }) === 'changed') {
+        if (await require('../runtime/plugin-data').savePluginData(this, saved, { recover, check }) === 'changed') {
           await this._reloadSettings();
           return this._stale();
         }
@@ -3418,42 +3417,15 @@ class SplitExplorerCorePlugin extends Plugin {
     return (this.settingsWrite = write);
   }
 
-  async _settingsForEdit() {
-    const { readPluginData, setAsideUnreadableData } = require('../runtime/plugin-data');
-    const read = await readPluginData(this);
-    const { state, copy } = read;
-    if (this.unloading) return false;
-    if (state === 'ok' || !this.settingsUnreadable) {
-      await this._reloadSettings();
-      return this._stale();
-    }
-    const mode = this.suite?.settingsRecovery?.();
-    if (mode === 'wait') {
-      this.noticeRefusal('loading');
-      return false;
-    }
-    if (state === 'unreadable' && !copy) return false;
-    if (mode !== 'sync') return read;
-    try {
-      if (copy && await setAsideUnreadableData(this, copy) === 'changed') {
-        await this._reloadSettings();
-        return this._stale();
-      }
-      new Notice(translate('The damaged file is safe. Try again after Sync restores the team settings.'), 10e3);
-    } catch (err) {
-      this.fail('settings.recovery', 'could not set aside damaged settings', err);
-      new Notice(getT().settingsWriteFailed);
-    }
-    return false;
+  _settingsForEdit() {
+    if (this.settingsUnreadable) return () => this.unloading ? 'wait' : this.suite?.settingsRecovery?.() ?? 'local';
   }
 
   async updateSettings(patch) {
-    const replacing = this.settingsUnreadable ? await this._settingsForEdit() : null;
-    if (replacing === false) return false;
     const prev = this.settings;
     this.settings = this.sanitize({ ...prev, ...patch });
     this.applySettingsReset();
-    const saved = await this.persistSettings({ replacing });
+    const saved = await this.persistSettings({ recover: this._settingsForEdit() });
     await this._applySettingsChange(prev);
     return saved;
   }
@@ -3470,8 +3442,6 @@ class SplitExplorerCorePlugin extends Plugin {
   async saveHiddenEdit(v, exp) { return sameLines(this.settings.hidden, exp) ? this.updateSettings({ hidden: cleanLines(v.split('\n')) }) : this._stale(); }
 
   async saveRulesEdit(scope, val, exp) {
-    const replacing = scope === 'device' && this.settingsUnreadable ? await this._settingsForEdit() : null;
-    if (replacing === false) return false;
     if (!sameValue(this.rulesOf(scope), exp)) return this._stale();
     const ch = this.beginChange();
     if (scope === 'vault') {
@@ -3481,7 +3451,7 @@ class SplitExplorerCorePlugin extends Plugin {
     } else {
       this.settings.rules = cleanLines(val.split('\n'));
     }
-    this.saveRuleChanges(ch, { [scope]: true, allowMerge: false, replacing });
+    this.saveRuleChanges(ch, { [scope]: true, allowMerge: false, recover: this._settingsForEdit() });
     await this.endChange(ch, { type: 'rules' });
     return !ch.failed;
   }

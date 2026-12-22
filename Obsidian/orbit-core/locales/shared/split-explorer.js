@@ -17,7 +17,6 @@ module.exports = {
   "Split View kept the move record and will finish recovery when permissions are known.": "分区视图已保留移动记录，确认权限后会继续恢复。",
   "The completed moves are safe, but you do not have permission to update the section rules.": "已移动的项目都在，但你没有权限更新分区规则。",
   "Split View kept the damaged move record at {path} and moved no files during recovery.": "分区视图已将损坏的移动记录保留在 {path}，恢复时没有移动任何文件。",
-  "The damaged file is safe. Try again after Sync restores the team settings.": "已保留损坏的文件，请等同步恢复团队设置后再试。",
   "No move could be verified after the interruption. No files were moved on restart.": "上次移动中断，无法确认哪些项目已移动，本次启动没有移动任何文件。",
   "Split View recovered the completed moves. The remaining items were not moved.": "已补记上次中断前完成的移动，其余项目仍留在原处。",
 };

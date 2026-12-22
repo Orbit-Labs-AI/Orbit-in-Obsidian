@@ -101,11 +101,33 @@ async function setAsideUnreadableData(plugin, copy) {
   return "kept";
 }
 
-async function save(plugin, data, text, { replacing, check } = {}) {
+const pending = plugin => notSaved(plugin, "The settings were not saved: permissions are not ready yet. Your file is safe.", { state: "waiting" });
+
+async function replacement(plugin, recover) {
+  const read = await readPluginData(plugin);
+  if (read.state === "ok") return null;
+  if (read.state === "unreadable" && !read.copy) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {});
+  }
+  const policy = recover();
+  if (policy === "local") return read;
+  if (policy !== "sync") throw pending(plugin);
+  try {
+    if (read.copy && await setAsideUnreadableData(plugin, read.copy) === "changed") return null;
+  } catch (error) {
+    throw notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state: "recovery" }, error);
+  }
+  throw notSaved(plugin, "The damaged file is safe. Try again after Sync restores the team settings.", { state: "restoring" });
+}
+
+async function save(plugin, data, text, { recover, check } = {}) {
   const refused = (state, cause) => notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state }, cause);
+  const replacing = recover && await replacement(plugin, recover);
+  if (recover && !replacing) return "changed";
   const expected = replacing?.copy ? await plugin.app.vault.adapter.read(replacing.copy) : null;
   const former = await formerText(plugin), wanted = canonical(text);
   if (replacing && (former !== expected || (former !== null && canonical(former) !== null))) return "changed";
+  if (recover && recover() !== "local") throw pending(plugin);
   check?.();
   await plugin.saveData(data);
   let now;
@@ -125,4 +147,4 @@ async function savePluginData(plugin, data, options) {
   return run;
 }
 
-module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, readPluginData, savePluginData, hasUnreadableData, setAsideUnreadableData };
+module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, readPluginData, savePluginData, hasUnreadableData };
