@@ -23,6 +23,7 @@ for (const [title, rename] of [
     s.git(s.maint, "commit", "-q", "-m", "anna");
     s.git(s.maint, "push", "-q", "origin", "collab");
     const engine = engineFor(s, s.bob);
+    engine.noteRenames([["notes/Plan.md", "notes/Plan 2027.md"]]);
     t.after(() => engine.stop());
     await engine.cycle("manual");
     assert.equal(engine.status().state, "synced", engine.status().detail);
