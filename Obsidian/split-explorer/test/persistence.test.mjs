@@ -16,7 +16,10 @@ function fixture({ paths = ["a.md", "X/"], frontmatter = {}, rules = [], history
   const adapter = {
     exists: async (path) => files.has(path) || folders.has(path),
     stat: async (path) => files.has(path) ? { type: "file" } : null,
-    read: async (path) => files.get(path),
+    read: async (path) => {
+      if (!files.has(path)) throw Object.assign(new Error("Not found"), { code: "ENOENT" });
+      return files.get(path);
+    },
     write: async (path, text) => { files.set(path, text); },
     mkdir: async (path) => { folders.add(path); },
     append: async (path, text) => { files.set(path, (files.get(path) ?? "") + text); },
@@ -53,7 +56,8 @@ function fixture({ paths = ["a.md", "X/"], frontmatter = {}, rules = [], history
     watchWindow() {}, redrawSettings() {},
     notifyGit() { this.gitNotices++; },
     historyChanged() { this.historyCache = null; },
-    saveData: async (settings) => { files.set("data.json", JSON.stringify(settings)); },
+    manifest: { dir: ".obsidian/plugins/orbit-split-explorer" },
+    saveData: async (settings) => { files.set(`${plugin.manifest.dir}/data.json`, JSON.stringify(settings)); },
     refresh() { this.classifier.invalidate(); },
     relist() { this.classifier.invalidate(); },
     setPending(file, section, expect, value) { this.classifier.pending.set(file, { section, expect, value }); this.classifier.invalidate(); },
@@ -121,7 +125,7 @@ test("a failed shared-rules write retains device rules, including with history o
   const result = await mutedErrors(() => plugin.shareDeviceRules());
   assert.equal(result, false);
   assert.deepEqual(plugin.settings.rules, ["/X"]);
-  assert.deepEqual(JSON.parse(files.get("data.json")).rules, ["/X"]);
+  assert.deepEqual(JSON.parse(files.get(`${plugin.manifest.dir}/data.json`)).rules, ["/X"]);
   assert.equal(plugin.vaultText, null);
   assert.equal(plugin.gitNotices, 0);
 });
@@ -132,7 +136,7 @@ test("a failed folder move does not discard its old device override or invent hi
   adapter.write = async () => { throw new Error("disk full"); };
   await mutedErrors(() => plugin.moveItems([tree.get("X")], "agent"));
   assert.deepEqual(plugin.settings.rules, ["!/X"]);
-  assert.deepEqual(JSON.parse(files.get("data.json")).rules, ["!/X"]);
+  assert.deepEqual(JSON.parse(files.get(`${plugin.manifest.dir}/data.json`)).rules, ["!/X"]);
   assert.equal(plugin.classifier.sectionOf(tree.get("X")), "human");
   assert.deepEqual(await plugin.loadHistory(), []);
 });
@@ -150,13 +154,13 @@ test("queued settings cannot persist a failed move's rule removal, and can be re
     assert.equal(await settings, false, "a queued snapshot depending on the failed move must also fail");
   });
   assert.deepEqual(plugin.settings.rules, ["!/X"]);
-  assert.deepEqual(JSON.parse(files.get("data.json")).rules, ["!/X"]);
+  assert.deepEqual(JSON.parse(files.get(`${plugin.manifest.dir}/data.json`)).rules, ["!/X"]);
   assert.equal(plugin.settings.labels, true);
   assert.equal(plugin.classifier.sectionOf(tree.get("X")), "human");
   assert.deepEqual(await plugin.loadHistory(), []);
   assert.equal(await plugin.updateSettings({ labels: false }), true, "fresh saves work after the failed queue drains");
-  assert.deepEqual(JSON.parse(files.get("data.json")).rules, ["!/X"]);
-  assert.equal(JSON.parse(files.get("data.json")).labels, false);
+  assert.deepEqual(JSON.parse(files.get(`${plugin.manifest.dir}/data.json`)).rules, ["!/X"]);
+  assert.equal(JSON.parse(files.get(`${plugin.manifest.dir}/data.json`)).labels, false);
 });
 
 test("overlapping note and folder moves own separate deltas and share the true initial snapshot", async () => {

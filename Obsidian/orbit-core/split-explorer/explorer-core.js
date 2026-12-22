@@ -217,8 +217,9 @@ class SplitExplorerCorePlugin extends Plugin {
     this.registerView(AGENT_VIEW, (l) => this.createPaneView(l, AGENT));
     this.registerView(MIDDLE_VIEW, (l) => this.createPaneView(l, 'middle'));
     this.registerCommands();
-    const [saved, vaultText, store] = await Promise.all([this.loadData(), this.readVaultRules(), this.findStore()]);
+    const [{ data: saved, state }, vaultText, store] = await Promise.all([require('../runtime/plugin-data').readPluginData(this), this.readVaultRules(), this.findStore()]);
     if (this.unloading || this.lifetime.signal.aborted) return;
+    this.settingsUnreadable = state === 'unreadable';
     this.setUpAwaitsTeamSettings = Boolean(this.firstRun) && saved == null;
     this.settings = this.sanitize(saved);
     this.savedSettings = this.sanitize(this.settings);
@@ -1358,9 +1359,13 @@ class SplitExplorerCorePlugin extends Plugin {
 
   async onExternalSettingsChange() {
     await this.settingsWrite;
-    let data;
-    try { data = await this.loadData(); }
-    catch (e) { console.error('Orbit Split View: could not read the settings', e); return; }
+    return this._reloadSettings();
+  }
+
+  async _reloadSettings() {
+    const { data, state } = await require('../runtime/plugin-data').readPluginData(this);
+    if (state === 'unreadable' || this.unloading) return;
+    this.settingsUnreadable = false;
     const next = this.sanitize(data);
     const fin = async () => {
       if (!this.setUpAwaitsTeamSettings) return;
@@ -3091,13 +3096,17 @@ class SplitExplorerCorePlugin extends Plugin {
         if (dep && !prev) throw new Error('An earlier settings save failed. Retry the change.');
         if (!(await prereq)) throw new Error('The destination rules were not saved.');
         if (!sameLines(saved.rules, this.savedSettings?.rules)) requireChange(!this.mayWriteRules() && 'protected');
-        await this.saveData(saved);
+        if (this.settingsUnreadable) throw new Error('The settings have not been read yet.');
+        if (await require('../runtime/plugin-data').savePluginData(this, saved) === 'changed') {
+          await this._reloadSettings();
+          return this._stale();
+        }
         this.savedSettings = saved;
         return true;
       } catch (err) {
         if (!this._blockedWrite(err)) {
           console.error('Orbit Split View: could not save settings', err);
-          new Notice(getT().settingsWriteFailed);
+          new Notice(err?.code === 'ORBIT_SETTINGS_NOT_SAVED' ? translate(err.message) : getT().settingsWriteFailed);
         }
         if (sameValue(this.settings, saved)) {
           this.settings = this.sanitize(this.savedSettings);
