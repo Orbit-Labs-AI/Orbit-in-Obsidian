@@ -13,7 +13,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
-  PENDING_CALLOUT, reviewAttachment, staleBanner, unboundReview, canRequestReview, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+  PENDING_CALLOUT, reviewAttachment, staleBanner, unboundReview, canRequestReview, waitsFor, canStepReview, bannerLine, planReview, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
@@ -316,9 +316,8 @@ class ReviewService {
     const info = await this.ensureDecision(p, { propose: true });
     return info.state === "approved" ? this.transition(p, "pending", { expected: "approved", request: true }) : info;
   }
-  planOptions(p) { const ext = this.plugin.extension; return { path: p, section: ext?.sectionOf?.(p) ?? null, location: ext?.locationOf?.(p) ?? null }; }
   refusedProperties(file, raw, patch = null) {
-    const preview = props.plan(raw, { ...this.planOptions(file.path), ...(patch ? { patch } : {}) });
+    const preview = planReview(raw, file.path, { patch });
     if (preview.refused) throw propsRefusal(file.path, preview.refused);
   }
 
@@ -413,15 +412,15 @@ class ReviewService {
     const p = file.path;
     if (this.app.workspace?.getLeavesOfType && await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED));
     await this.settleEditors(file, expectedRaw);
-    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw), opts = this.planOptions(file.path);
+    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
     let written = "", replaced = "";
     await this.app.vault.process(file, raw => {
       replaced = raw;
       if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
-      const read = props.parse(raw), { banner, patch = null } = read.refused ? {} : change(read.frontmatter);
-      const res = read.refused ? read : props.plan(raw, { ...opts, patch });
+      const read = props.parse(raw);
+      const res = read.refused ? read : planReview(raw, p, change(read.frontmatter));
       if (res.refused) throw propsRefusal(file.path, res.refused);
-      written = banner !== undefined ? withBanner(res.text, banner) : res.text;
+      written = res.text;
       return written;
     });
     this.rememberWrite(file, replaced, written);
