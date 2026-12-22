@@ -407,7 +407,13 @@ function fileWords(rec, { side, ours, theirs }) {
     return { meta, actions: [["keep", t("Keep the file"), ""], ["theirs", t("Delete the file"), "danger"]] };
   }
   if (rec.kind === "moved") return { meta: t("@{login} made this file's name a folder; your file was saved as a copy.", { login: theirs }), actions: [["keep", t("Got it"), ""]] };
-  if (rec.kind === "special") return { meta: t("The link or submodule changed on both sides; this version stays."), actions: [["keep", t("Got it"), ""]] };
+  if (rec.kind === "special") {
+    const renamed = rec.base && rec.ours === rec.path && rec.theirs && rec.theirs !== rec.ours;
+    const label = fileName(rec.ours) === fileName(rec.theirs) ? path => path.split("/").join(" › ") : fileName;
+    const meta = renamed ? t("The same file was renamed to “{ours}” and “{theirs}”. Compare both saved versions before choosing a name.", { ours: label(rec.ours), theirs: label(rec.theirs) })
+      : t("The link or submodule changed on both sides; this version stays.");
+    return { meta, actions: [["keep", t("Got it"), ""]] };
+  }
   return null;
 }
 

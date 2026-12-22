@@ -74,7 +74,7 @@ At the top sit the ten installable Obsidian plugins. Every plugin compiles from 
 
 ### Capability Registry Instead of Hard Imports
 
-No Orbit plugin ever imports internal source files from another plugin's folder. Instead, plugins discover each other at runtime through a frozen capability registry attached to the Obsidian app instance (`app.orbit`):
+Orbit plugins use public interfaces rather than importing each other's source files. During an update, a plugin can still use the previous interface if the other plugin has not reloaded yet. Obsidian also keeps a read-only registry of shared capabilities (`app.orbit`):
 
 - **Explicit provider ownership**: When **Orbit Identity** or **Orbit Comments** loads, it registers its versioned domain API and releases it cleanly when unloaded. Another plugin cannot silently overwrite an active provider.
 - **Honest absence instead of fake stubs**: When an optional plugin is disabled, querying its capability returns empty immediately rather than a silent no-op stub. Peer plugins can hide optional buttons or show a clear read-only banner without crashing.

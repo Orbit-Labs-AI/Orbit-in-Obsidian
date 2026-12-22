@@ -16,6 +16,8 @@ Three-pane file explorer for desktop Obsidian (`1.14.0+`) built over [`Obsidian/
 
 Team classification rules in `.split-explorer` and shared plugin settings sync across devices through Orbit Sync, while per-device pane heights, fold states, and local history stay on each device.
 
+Other plugins can tell whether Split View is active in either layout and which section a note would inherit without its own **workspace** setting.
+
 ## Build and install
 
 ```sh

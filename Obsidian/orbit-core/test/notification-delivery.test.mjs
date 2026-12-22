@@ -71,6 +71,31 @@ describe("notification delivery state", () => {
     assert.equal(h.saves.length, saved);
   });
 
+  it("a read or disabled row cannot silence an eligible mention in the same arrival group", async () => {
+    for (const reason of ["read", "disabled"]) {
+      const first = activityRow("one"), next = activityRow("two", { group: first.group, kind: "mention", reason: "mention", at: START_MS + 1 });
+      const h = harness({ shared: { read: r => reason === "read" && r.id === first.id } });
+      if (reason === "disabled") await h.delivery.settings({ kinds: { edit: false } });
+      await h.delivery.ingest("alice", { rows: [first, next] });
+      const result = await h.delivery.refresh("alice", []);
+      assert.deepEqual(result.ids, [next.id]);
+      assert.equal(h.banners.length, 1);
+      assert.equal(h.delivery.receipt("alice", first.id).status, "folded");
+    }
+  });
+
+  it("the most specific eligible update leads a group even when its rows came in separate batches before refresh", async () => {
+    const h = harness(), first = activityRow("one");
+    const mention = activityRow("two", { group: first.group, kind: "mention", reason: "mention", at: START_MS - 1 });
+    await h.delivery.ingest("alice", { rows: [first] });
+    await h.delivery.ingest("alice", { rows: [mention] });
+    assert.deepEqual((await h.delivery.refresh("alice", [])).ids, [mention.id]);
+    assert.equal(h.delivery.receipt("alice", first.id).status, "folded");
+    const next = activityRow("three", { group: first.group, kind: "mention", reason: "mention" });
+    await h.delivery.ingest("alice", { rows: [next] });
+    assert.equal(h.delivery.receipt("alice", next.id).status, "folded");
+  });
+
   it("a cursor-only batch saves the cursor part alone and shares everything else with the previous state", async () => {
     const state = initialState();
     state.actors.alice = bucket({ receipts: { [hash(1)]: { status: "baseline", at: START_MS, until: 0 } } });
