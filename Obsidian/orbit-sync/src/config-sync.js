@@ -1384,16 +1384,21 @@ class ConfigSync {
     const local = await readJson(this.adapter, localPath);
     if (shared === undefined) return { error: t("{path} is not valid JSON; the shared settings of {plugin} are not applied.", { path: sharedPath, plugin: id }) };
     if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
+    if (local === null) delete this.state.base[id];
+    const plan = value => this.mergeSettings(id, entry, value, shared);
+    return { sharedPath, localPath, plan, ...plan(local) };
+  }
+  mergeSettings(id, entry, local, shared) {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
     let agreed = remoteView, sharedNext = null, removed = [];
     if (this.role === "maintainer" && entry.policy !== "local") {
-      ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(this.state.base[id], localView, remoteView, true) : localView));
+      ({ value: agreed, removed } = policy.scrub(remoteView ? policy.threeWay(local && this.state.base[id], localView, remoteView, true) : localView));
       if (Object.keys(agreed).length && !policy.same(agreed, remoteView)) {
         sharedNext = { ...Object.fromEntries(Object.entries(shared || {}).filter(([k]) => !(k in (remoteView || {})))), ...agreed };
       }
     } else if (remoteView && entry.policy !== "local") ({ value: agreed, removed } = policy.scrub(remoteView));
     const merged = this.guardObsidianGit(id, agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry) : local);
-    return { entry, sharedPath, localPath, local, localView, agreed, sharedNext, merged, removed };
+    return { local, localView, agreed, sharedNext, merged, removed, changed: !!merged && !policy.same(merged, local || {}) };
   }
   guardObsidianGit(id, merged) {
     if (id !== GIT_PLUGIN || !isObj(merged) || !this.plugin.syncsDevice?.()) return merged;
@@ -1409,26 +1414,31 @@ class ConfigSync {
     const res = await this.settingsFor(id);
     if (res.error) { this.problems.set(`settings-${id}`, res.error); return; }
     this.problems.delete(`settings-${id}`);
-    this._setProblem(`unsafe-${id}`, res.removed.length && t("Not shared from {plugin}: {keys} look like a device path or a secret.", { plugin: id, keys: res.removed.join(", ") }));
-    if (res.sharedNext) await this.writeJson(res.sharedPath, res.sharedNext);
-    const base = this.state.base[id];
-    if (res.agreed) this.state.base[id] = res.agreed;
-    if (!res.merged || policy.same(res.merged, res.local || {})) { this.attempts.delete(id); this.problems.delete(`converge-${id}`); return; }
-    const tries = (this.attempts.get(id) || 0) + 1;
-    this.attempts.set(id, tries);
-    if (tries > MAX_ATTEMPTS) {
-      this.reloads.delete(id);
-      this.problems.set(`converge-${id}`, t("{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.", { plugin: id }));
-      return;
+    const base = this.state.base[id], plugin = this.app.plugins?.plugins?.[id];
+    if (res.changed) {
+      const tries = (this.attempts.get(id) || 0) + 1;
+      this.attempts.set(id, tries);
+      if (tries > MAX_ATTEMPTS) {
+        this.reloads.delete(id);
+        this.problems.set(`converge-${id}`, t("{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.", { plugin: id }));
+        return;
+      }
+    } else {
+      this.attempts.delete(id);
+      this.problems.delete(`converge-${id}`);
     }
-    const drifted = this.role === "member" && base && !policy.same(res.localView, base) && !policy.same(res.localView, res.agreed);
-    const plugin = this.app.plugins?.plugins?.[id];
-    if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
+    if (res.changed && plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
     else {
-      await this.writeJson(res.localPath, res.merged);
+      try { await this.writeMergedSettings(id, res); }
+      catch (e) {
+        this.problems.set(`settings-${id}`, t("Could not update {path}: {error}", { path: res.localPath, error: this._scrubErr(e) }));
+        return;
+      }
+      if (!res.changed) return;
       if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (e) { console.error("Orbit Sync: plugin settings", id, e); } }
       if (id === GIT_PLUGIN) await this.retakeObsidianGit();
     }
+    const drifted = this.role === "member" && base && !policy.same(res.localView, base) && !policy.same(res.localView, res.agreed);
     if (drifted && !reverted) {
       this._notice(`settings:${id}`, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: id }), 8000);
     }
@@ -1503,7 +1513,8 @@ class ConfigSync {
         const tell = text => { this.problems.set(`reload-${id}`, text); this._notice(`reload:${id}:${text}`, text); };
         let res;
         try {
-          res = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null, {
+          const apply = async () => { await this.writeMergedSettings(id, await this.settingsFor(id)); await this.saveState(); };
+          res = await reloadPlugin(this.app, id, job.settings ? apply : null, {
             busy: () => !this.idle(id), rollback: () => this.rollbackBuild(id), undo: () => this.undoRollback(id),
           });
         } catch (e) { res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) }; }
@@ -1522,9 +1533,32 @@ class ConfigSync {
     } finally { this.reloadingNow = false; this.reloadSettledAt = Date.now(); }
     this.scheduleReloads();
   }
-  async writeMergedSettings(id) {
-    const res = await this.settingsFor(id);
-    if (!res.error && res.merged && !policy.same(res.merged, res.local || {})) await this.writeJson(res.localPath, res.merged);
+  async writeMergedSettings(id, res) {
+    if (res.error) throw new Error(res.error);
+    const { localPath, sharedPath } = res;
+    if (res.changed) {
+      const adapter = this.adapter;
+      const update = text => {
+        let local;
+        try { local = !text && res.local === null ? null : JSON.parse(text); }
+        catch { throw new Error(t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id })); }
+        if (!policy.same(local, res.local)) Object.assign(res, res.plan(local));
+        return res.changed ? policy.formatJson(res.merged, false) : text;
+      };
+      if (res.local === null) await this._ensureDir(localPath);
+      if (adapter.process) {
+        if (res.local === null) await adapter.append(localPath, "");
+        await adapter.process(localPath, update);
+      } else {
+        const current = await adapter.exists(localPath) ? await adapter.read(localPath) : "";
+        const next = update(current);
+        if (next !== current) await adapter.write(localPath, next);
+      }
+      if (res.changed) this.selfWritten.set(localPath, policy.formatJson(res.merged, false));
+    }
+    this._setProblem(`unsafe-${id}`, res.removed.length && t("Not shared from {plugin}: {keys} look like a device path or a secret.", { plugin: id, keys: res.removed.join(", ") }));
+    if (res.sharedNext) await this.writeJson(sharedPath, res.sharedNext);
+    if (res.agreed) this.state.base[id] = res.agreed;
   }
   reloadSelf() {
     const app = this.app, id = this.selfId;
@@ -1661,7 +1695,6 @@ class ConfigSync {
     try { if (await this.adapter.exists(p) && await this.adapter.read(p) === text) return; } catch {}
     await this._ensureDir(p);
     await this.adapter.write(p, text);
-    if (p.endsWith("/data.json")) this.selfWritten.set(p, text);
   }
   async ownWrite(p) {
     const text = this.selfWritten.get(p);
