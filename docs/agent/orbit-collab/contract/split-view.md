@@ -100,7 +100,7 @@ The first row that says something decides.
 
 ## New items
 
-1. From a pane, a new note or folder goes to the folder last chosen there, else to the one folder that the pane shows; otherwise Split View asks. From a note, Obsidian's own place for new notes counts. In a pane, a person who may not write rules needs a folder that has the section of the list.
+1. From a pane, a new note or folder goes to the folder last chosen there, else to the one folder that the pane shows; otherwise Split View asks. It gets the section of the list; if the folder has the other one, this takes a line, and a person who may not write rules is refused. From a note, Obsidian's own place for new notes counts.
 2. A name with a folder in it, as in a link to `Work/Meetings/retro`, goes exactly there. Missing folders are made.
 3. A name without a folder that would land where the person may not write goes to the folder of the upper pane, else into the person's own folder below **Member root**, else it is refused.
 4. While Identity is loading, a new item waits up to 5 seconds and is then refused.

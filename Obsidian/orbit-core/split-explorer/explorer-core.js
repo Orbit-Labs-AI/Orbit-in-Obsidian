@@ -86,7 +86,7 @@ class SplitExplorerCorePlugin extends Plugin {
     for (const k of [
       'suite', 'historyStore',
       'sectionLayout', 'contextView', 'contextTimer', 'splitSignature',
-      'dragSection', 'headerClick', 'relistTimer', 'paneCache', 'hover', '_hiddenExtList', '_hiddenExtSet',
+      'dragSection', 'headerClick', 'creatingView', 'relistTimer', 'paneCache', 'hover', '_hiddenExtList', '_hiddenExtSet',
     ]) this[k] = null;
     for (const k of 'writes viewHooks rows modeButtons rowObservers iconicWatches switcherMeasures dirtyFolders'.split(' ')) this[k] = new Map();
     for (const k of 'historyViews markedPaneGroups reveals relisting'.split(' ')) this[k] = new Set();
