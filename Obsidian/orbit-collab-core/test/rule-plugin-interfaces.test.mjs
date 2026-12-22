@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { plantedTree, sourceTree } from "./helpers/import-graph.mjs";
 import { checkSites, expressionEnd, isMemberName, isName, isPunct, literalText, placeOf, rootOf } from "./helpers/source-walk.mjs";
-import { bindingOf, callsOf, chainStart, itemsOf, readerOf, returnedBy, traceAcross } from "./helpers/value-trace.mjs";
+import { bindingOf, callsOf, chainStart, expressionStart, itemsOf, readerOf, returnedBy, traceAcross } from "./helpers/value-trace.mjs";
 import { PLUGIN_FOLDERS, PLUGIN_IDS } from "../plugins.mjs";
 
 const SHARED_MEMBERS = Object.freeze(["manifest", "onExternalSettingsChange", "hasUnsavedWork"]);
@@ -11,19 +11,26 @@ const PUBLIC_MEMBERS = new Set(["api", ...SHARED_MEMBERS]);
 const ORBIT_PLUGIN_IDS = new Set([...PLUGIN_IDS, "orbit-personal", "orbit-pdf"]);
 const PRIVATE_READ_RULE = `A plugin reads only the api of another Orbit plugin, and what Obsidian and the contract give every plugin (${SHARED_MEMBERS.join(", ")}): any other field can move in any build, so what another plugin needs becomes a function of the owner's api.`;
 const CORE_NAMES_RULE = "orbit-core names no plugin: the plugin or the edition that uses the module hands in the api it needs, or registers it as a capability (runtime/capabilities.js).";
-const FALLBACKS = new Set(["||", "??"]);
+const VALUE_FOLLOWS = new Set(["||", "??", "&&", "?", ":"]);
+const VALUE_STAYS = new Set(["||", "??", ":"]);
+const VALUE_ENDS = new Set([";", ",", ")", "]", "}"]);
 
-const isFallback = token => isPunct(token) && FALLBACKS.has(token.value);
+function holdsPlugins(model, index) {
+  const { tokens } = model;
+  if (isMemberName(model, index)) return isName(tokens[index], "plugins") && isName(tokens[index - 2], "plugins");
+  const binding = isName(tokens[index]) ? bindingOf(model, index) : null;
+  if (binding?.kind !== "value") return false;
+  return binding.path.length ? binding.path.join() === "plugins" && isName(tokens[binding.range.end], "plugins") : binding.range.end !== index && holdsPlugins(model, binding.range.end);
+}
 
 function lookupsOf(model) {
   const { tokens, partner } = model;
   return tokens.flatMap((token, index) => {
-    if (!isName(token) || !isMemberName(model, index)) return [];
+    if (!isName(token)) return [];
     const open = isPunct(tokens[index + 1], "?.") ? index + 2 : index + 1;
     const range = { start: chainStart(model, index), end: partner[open] };
-    if (token.value === "getPlugin" && isPunct(tokens[open], "(")) return [{ range, id: itemsOf(model, open)[0] }];
-    if (token.value === "plugins" && isName(tokens[index - 2], "plugins") && isPunct(tokens[open], "[")) return [{ range, id: { start: open + 1, end: partner[open] - 1 } }];
-    return [];
+    if (token.value === "getPlugin" && isMemberName(model, index) && isPunct(tokens[open], "(")) return [{ range, id: itemsOf(model, open)[0] }];
+    return isPunct(tokens[open], "[") && holdsPlugins(model, index) ? [{ range, id: { start: open + 1, end: partner[open] - 1 } }] : [];
   });
 }
 
@@ -31,12 +38,21 @@ function wholeValue(model, range) {
   const { tokens, partner } = model;
   let { start, end } = range;
   for (;;) {
-    while (isFallback(tokens[start - 1])) start = chainStart(model, start - 2);
-    if (isFallback(tokens[end + 1])) end = expressionEnd(tokens, partner, end + 1);
+    const before = isPunct(tokens[start - 1]) && VALUE_FOLLOWS.has(tokens[start - 1].value);
+    const after = isPunct(tokens[end + 1]) && VALUE_STAYS.has(tokens[end + 1].value);
+    if (after) end = expressionEnd(tokens, partner, end + 1);
+    if (before) start = expressionStart(model, start);
     if (!isPunct(tokens[end + 1], ")") || partner[end + 1] !== start - 1 || chainStart(model, end + 1) !== start - 1) return { start, end };
     start -= 1;
     end += 1;
   }
+}
+
+function memberAfter(model, end) {
+  const { tokens } = model;
+  if (isName(tokens[end + 2]) && isMemberName(model, end + 2)) return end + 2;
+  const open = isPunct(tokens[end + 1], "?.") ? end + 2 : end + 1;
+  return isPunct(tokens[open], "[") ? open + 1 : 0;
 }
 
 class PrivateReads {
@@ -56,17 +72,28 @@ class PrivateReads {
     const { start, end } = wholeValue(model, range);
     if (seen.has(start)) return;
     const inside = new Set(seen).add(start);
-    if (isMemberName(model, end + 2) && isName(tokens[end + 2])) {
-      this.note(end + 2, ids);
-      return;
+    const member = memberAfter(model, end);
+    const maker = member ? null : functions.find(fn => returnedBy(model, fn).some(result => result.start === start && result.end === end));
+    if (member) this.note(member, ids);
+    else if (maker) this.followResult(maker, ids, inside);
+    else if (isPunct(tokens[start - 1], "=") && VALUE_ENDS.has(tokens[end + 1]?.value)) {
+      const target = start - 2;
+      if (isPunct(tokens[target], "}")) for (const item of itemsOf(model, partner[target])) this.note(item.start, ids);
+      else if (isMemberName(model, target)) this.followField(target, ids, inside);
+      else {
+        const held = bindingOf(model, target);
+        this.followName(tokens[target].value, binding => binding === held, target, ids, inside);
+      }
     }
-    const maker = functions.find(fn => returnedBy(model, fn).some(result => result.start === start && result.end === end));
-    if (maker) this.followResult(maker, ids, inside);
-    else if (isPunct(tokens[start - 1], "=") && isPunct(tokens[start - 2], "}")) {
-      for (const item of itemsOf(model, partner[start - 2])) this.note(item.start, ids);
-    } else if (isPunct(tokens[start - 1], "=") && isName(tokens[start - 2]) && !isMemberName(model, start - 2)) {
-      const held = bindingOf(model, start - 2);
-      this.followName(tokens[start - 2].value, binding => binding === held, start - 2, ids, inside);
+  }
+
+  followField(target, ids, seen) {
+    const { tokens, classes } = this.model;
+    const owner = classes.find(cls => target > cls.bodyStart && target < cls.bodyEnd);
+    if (!owner || !isName(tokens[target - 2], "this")) return;
+    for (let index = owner.bodyStart; index < owner.bodyEnd; index += 1) {
+      const reads = index !== target && isName(tokens[index], tokens[target].value) && isMemberName(this.model, index) && isName(tokens[index - 2], "this");
+      if (reads) this.follow({ start: index - 2, end: index }, ids, seen);
     }
   }
 
@@ -93,7 +120,8 @@ class PrivateReads {
 
   note(index, ids) {
     const { model, sites } = this;
-    const member = literalText(model.tokens[index]) ?? model.tokens[index].value;
+    const { value } = model.tokens[index];
+    const member = literalText(model.tokens[index]) ?? (isPunct(model.tokens[index - 1], "[") ? `[${value}]` : value);
     const texts = ids.flatMap(id => (id.kind === "text" ? [id.text] : []));
     const others = texts.filter(id => ORBIT_PLUGIN_IDS.has(id) && PLUGIN_FOLDERS[id] !== rootOf(model.rel));
     const known = ids.length > 0 && texts.length === ids.length;
@@ -140,6 +168,8 @@ describe("what one plugin knows of another", () => {
         "}",
         "const ribbon = id => app => app.plugins?.plugins?.[id]?.ribbon || null;",
         "const awake = app => [\"orbit-comments\", \"orbit-decisions\"].map(id => app.plugins.plugins[id]).find(plugin => plugin && plugin.active);",
+        "class Kept { start(on) { this.sync = on ? this.app.plugins.plugins[\"orbit-sync\"] : null; } state() { return this.sync?.[\"engine\"]; } }",
+        "const table = app => { const { plugins } = app.plugins, all = app.plugins.plugins; return [plugins[\"orbit-sync\"].queue, all[\"orbit-notify\"].rows]; };",
       ],
       "orbit-board/src/names.js": "const HOST = \"orbit-identity\";\nmodule.exports = { HOST };",
     }));
@@ -152,6 +182,9 @@ describe("what one plugin knows of another", () => {
       "9 reads feed of orbit-notify",
       "11 reads ribbon of [id]",
       "12 reads active of orbit-comments, orbit-decisions",
+      "13 reads engine of orbit-sync",
+      "14 reads queue of orbit-sync",
+      "14 reads rows of orbit-notify",
     ]);
   });
 
@@ -159,6 +192,7 @@ describe("what one plugin knows of another", () => {
     assert.deepEqual(keysOf(privateReadSites(plantedTree({ "orbit-board/src/planted.js": [
       "const pluginApi = (app, id) => { try { return app?.plugins?.plugins?.[id]?.api || null; } catch { return null; } };",
       "const there = app => Boolean(app.plugins.plugins[\"orbit-sync\"] || app.plugins.manifests?.[\"orbit-sync\"]);",
+      "const mode = app => { const on = app.plugins.plugins[\"orbit-sync\"] ? { kind: 1 } : null; return on.kind; };",
       "const version = (app, id) => app.plugins.plugins[id]?.manifest?.version;",
       "const git = app => app.plugins.plugins[\"obsidian-git\"]?.settings;",
       "const own = app => app.plugins.plugins[\"orbit-board\"]?.reportOnce(\"x\");",

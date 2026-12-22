@@ -255,16 +255,10 @@
     "orbit-collab-core/person-style.js": [
       "no plugin loads it"
     ],
-    "orbit-collab-core/review-pages.js": [
-      "no plugin loads it"
-    ],
     "orbit-collab-core/stats.js": [
       "no plugin loads it"
     ],
     "orbit-collab-core/structure.js": [
-      "no plugin loads it"
-    ],
-    "orbit-collab-core/sync-hold.js": [
       "no plugin loads it"
     ],
     "orbit-collab-core/ui-widgets.js": [

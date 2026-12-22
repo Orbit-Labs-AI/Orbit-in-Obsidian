@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { plantedTree, sourceTree } from "./helpers/import-graph.mjs";
 import { checkSites, isMemberName, isPunct, literalText } from "./helpers/source-walk.mjs";
-import { callsOf, itemsOf, traceAcross } from "./helpers/value-trace.mjs";
+import { callsOf, chainStart, itemsOf, traceAcross } from "./helpers/value-trace.mjs";
 
 const SENDER_RULE = "An Orbit event that somebody waits for has a sender in the suite: a name that nobody triggers, or that its sender no longer uses, leaves the waiting code asleep for good.";
 const EVENT_NAME = /^orbit-[a-z-]+:[a-z-]+$/;
@@ -11,9 +11,11 @@ const EVENT_NAME = /^orbit-[a-z-]+:[a-z-]+$/;
 function namesGivenTo(tree, verb) {
   const names = [];
   const followed = new Set();
-  const callersOf = (model, fn) => (fn.kind === "method" ? tree.files.map(tree.modelOf) : [model])
-    .flatMap(caller => callsOf(caller, fn.name).filter(call => isMemberName(caller, call.index) === (fn.kind === "method")).map(call => ({ caller, call })));
-  const waiting = tree.files.map(tree.modelOf).flatMap(model => callsOf(model, verb).filter(call => isMemberName(model, call.index)).map(call => ({ model, item: call.items[0], path: [] })));
+  const models = tree.files.map(tree.modelOf);
+  const calls = (caller, fn, { index }) => (fn.kind === "method"
+    ? isMemberName(caller, index)
+    : traceAcross(tree, caller, { start: chainStart(caller, index), end: index }).some(leaf => leaf.fn === fn && leaf.kind === "function"));
+  const waiting = models.flatMap(model => callsOf(model, verb).filter(call => isMemberName(model, call.index)).map(call => ({ model, item: call.items[0], path: [] })));
   for (const { model, item, path } of waiting) {
     if (!item) continue;
     const spread = isPunct(model.tokens[item.start], "...");
@@ -22,7 +24,9 @@ function namesGivenTo(tree, verb) {
       const step = leaf.kind === "parameter" && leaf.fn.name ? `${leaf.model.rel}:${leaf.fn.bodyStart}:${leaf.position}:${leaf.path.map(String)}` : "";
       if (!step || followed.has(step)) continue;
       followed.add(step);
-      for (const { caller, call } of callersOf(leaf.model, leaf.fn)) waiting.push({ model: caller, item: call.items[leaf.position], path: leaf.path });
+      for (const caller of models) {
+        for (const call of callsOf(caller, leaf.fn.name)) if (calls(caller, leaf.fn, call)) waiting.push({ model: caller, item: call.items[leaf.position], path: leaf.path });
+      }
     }
   }
   return names;
@@ -48,10 +52,10 @@ function senderlessSites(tree) {
 }
 
 describe("events and their senders", () => {
-  it("the check finds planted waits without a sender: at once, in a loop, in pairs, behind a constant, a prefix, a helper of the module, a method, and in a list beside a known event", () => {
+  it("the check finds planted waits without a sender: at once, in a loop, in pairs, behind a constant, a prefix, a helper of this or another module, a method, and in a list beside a known event", () => {
     const sites = senderlessSites(plantedTree({
       "orbit-board/src/planted.js": [
-        "const { GONE } = require(\"./names\");",
+        "const { GONE, listen } = require(\"./names\");",
         "const LATE = Object.freeze([\"orbit-planted:late\", \"file-open\"]);",
         "const TOPICS = [\"planted:topic\", \"known:changed\"];",
         "class View {",
@@ -63,19 +67,20 @@ describe("events and their senders", () => {
         "    for (const topic of TOPICS) ws.on(`orbit-${topic}`, () => {});",
         "    const on = (source, name, act) => source?.on?.(name, act);",
         "    on(ws, \"orbit-planted:helper\", () => {});",
-        "    this.watch([[ws, \"orbit-planted:method\", () => {}]]);",
+        "    this.watch([[ws, \"orbit-planted:method\", () => {}]]); listen(ws, \"orbit-planted:shared-helper\");",
         "  }",
         "  watch(pairs) { this.refs = pairs.map(([source, name, act]) => source?.on?.(name, act)); }",
         "}",
         "const wanted = { thread: [\"orbit-known:changed\", \"orbit-planted:listed\"] };",
       ],
-      "orbit-board/src/names.js": "const GONE = \"orbit-planted:constant\";\nmodule.exports = { GONE };",
+      "orbit-board/src/names.js": "const GONE = \"orbit-planted:constant\";\nfunction listen(ws, name) { ws.on(name, () => {}); }\nmodule.exports = { GONE, listen };",
       "orbit-sync/src/planted.js": "class Sync { emit(...args) { this.ws.trigger(...args); } go() { this.emit(\"orbit-known:changed\", 1); } }",
     }));
     assert.deepEqual(sites.map(site => `${site.line} ${site.key}`).sort(), [
       "1 waits for orbit-planted:constant",
       "12 waits for orbit-planted:helper",
       "13 waits for orbit-planted:method",
+      "13 waits for orbit-planted:shared-helper",
       "17 waits for orbit-planted:listed",
       "2 waits for orbit-planted:late",
       "3 waits for orbit-planted:topic",

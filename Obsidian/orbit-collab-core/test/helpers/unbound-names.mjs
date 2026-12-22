@@ -56,7 +56,7 @@ function unboundNames(program, host) {
       visitAll([...node.params, node.body], [...own, ...node.params.flatMap(namesIn), ...hoistedNames(node.body)]);
     } else if (CLASSES.has(node.type)) visitAll([node.superClass, node.body], [node.id?.name]);
     else if (node.type === "CatchClause") visitAll([node.param, node.body], namesIn(node.param));
-    else if (BLOCKS.has(node.type)) visitAll(childrenOf(node), [...blockNames(node), ...(node.type === "Program" || node.type === "StaticBlock" ? hoistedNames({ ...node, type: "" }) : [])]);
+    else if (BLOCKS.has(node.type)) visitAll(childrenOf(node), [...blockNames(node), ...(node.type === "Program" || node.type === "StaticBlock" ? hoistedNames(node) : [])]);
     else if (!WITHOUT_NAMES.has(node.type)) visitAll(childrenOf(node));
   };
   visit(program, [host]);

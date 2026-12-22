@@ -9,6 +9,7 @@ const LOOP_KEYWORDS = new Set(["if", "for", "while"]);
 const PREFIX_KEYWORDS = new Set(["return", "await", "of", "in", "typeof", "void", "delete", "new", "throw", "case", "yield", "else", "if", "for", "while", "switch", "instanceof"]);
 const ELEMENT_READERS = new Set(["map", "flatMap", "forEach", "filter", "some", "every", "find"]);
 const SAME_ELEMENTS = new Set(["filter", "slice", "sort", "reverse", "concat"]);
+const EXPRESSION_OPENERS = new Set(["(", "[", "{", ",", ";", "=", "=>", "||=", "??="]);
 const ALTERNATIVES = new Set(["||", "??", "&&", "?", ":", "=", "||=", "??="]);
 const declarations = new WeakMap();
 const functionStarts = new WeakMap();
@@ -49,6 +50,17 @@ export function chainStart(model, end) {
     } else if (isMemberName(model, index)) index -= 2;
     else return index;
   }
+}
+
+export function expressionStart(model, index) {
+  const { tokens, partner } = model;
+  let start = index;
+  while (start > 0) {
+    const before = tokens[start - 1];
+    if (isName(before, "return") || (isPunct(before) && EXPRESSION_OPENERS.has(before.value))) break;
+    start = partner[start - 1] >= 0 && partner[start - 1] < start - 1 ? partner[start - 1] : start - 1;
+  }
+  return start;
 }
 
 function statementEnd(model, start) {
@@ -105,7 +117,7 @@ function declarationsOf(model) {
         end = partner[open] - 1;
         source = { kind: "each", range: { start: after + 1, end } };
       }
-      for (const { name, path } of boundNames(model, start)) add(name, from, to, { ...source, path, pattern: start });
+      for (const { name, path } of boundNames(model, start)) add(name, from, to, { ...source, path });
       if (!isPunct(tokens[end + 1], ",")) break;
       start = end + 2;
     }
@@ -203,10 +215,15 @@ function traceCall(model, range, path, seen) {
   const name = tokens[callee]?.value;
   if (name === "require" && callee === range.start) return first ? [{ kind: "import", specifier: literalText(tokens[first.start]), path, index: callee }] : [];
   if (name === "freeze" || (name === "Set" && isName(tokens[range.start], "new"))) return first ? trace(model, first, path, seen) : [];
+  if (isName(tokens[callee - 2], "Object")) {
+    if (name === "values" && path[0] === EACH) return trace(model, first, [ANY, ...path.slice(1)], seen);
+    return name === "entries" && path[0] === EACH && path[1] === 1 ? trace(model, first, [ANY, ...path.slice(2)], seen) : [];
+  }
   if (isMemberName(model, callee)) {
     const receiver = { start: range.start, end: callee - 2 };
     if (SAME_ELEMENTS.has(name)) return trace(model, receiver, path, seen);
-    const made = first && ELEMENT_READERS.has(name) && path[0] === EACH ? functionAt(model, first.start) : null;
+    if (name === "find") return trace(model, receiver, [EACH, ...path], seen);
+    const made = first && name === "map" && path[0] === EACH ? functionAt(model, first.start) : null;
     return made ? returnedBy(model, made).flatMap(result => trace(model, result, path.slice(1), seen)) : [];
   }
   return callee === range.start ? trace(model, { start: callee, end: callee }, [CALL, ...path], seen) : [];

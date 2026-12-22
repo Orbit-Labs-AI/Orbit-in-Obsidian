@@ -10,11 +10,11 @@ const BORROWING_CALLS = new Set(["call", "apply", "bind"]);
 const PROTOTYPE_WRITERS = new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf"]);
 
 function donorsOf(model, { start, end }) {
-  const leaves = trace(model, { start, end });
-  if (!leaves.length || !leaves.every(leaf => leaf.kind === "import" && leaf.specifier?.startsWith("."))) return [];
+  const given = trace(model, { start, end }).filter(leaf => leaf.kind === "import" && leaf.specifier?.startsWith("."));
+  if (!given.length) return [];
   const chosen = isPunct(model.tokens[end], "]") ? trace(model, { start: model.partner[end] + 1, end: end - 1 }) : [];
   const names = chosen.flatMap(leaf => (leaf.kind === "text" ? [leaf.text] : []));
-  return names.length ? names : leaves.map(leaf => leaf.path.filter(step => typeof step === "string").at(-1) ?? leaf.specifier);
+  return names.length ? names : given.map(leaf => leaf.path.filter(step => typeof step === "string").at(-1) ?? leaf.specifier);
 }
 
 function writtenValues(model, prototypeIndex) {
@@ -37,6 +37,7 @@ function spreadsOf(model, item) {
 
 export function foreignMethodSites(model) {
   const { tokens } = model;
+  const throughPrototype = ({ start, end }) => tokens.slice(start, end + 1).some(part => isName(part, "prototype"));
   const sites = new Map();
   const add = (index, names) => {
     for (const name of names) if (!sites.has(name)) sites.set(name, { file: model.rel, line: model.lineOf(index), key: `runs methods of ${name}` });
@@ -47,10 +48,10 @@ export function foreignMethodSites(model) {
     if (isName(token, "prototype")) {
       const donors = donorsOf(model, object);
       add(index, donors);
-      if (!donors.length) for (const value of writtenValues(model, index).flatMap(item => spreadsOf(model, item))) add(value.start, donorsOf(model, value));
+      const values = donors.length ? [] : writtenValues(model, index).flatMap(item => spreadsOf(model, item));
+      for (const value of values.filter(range => !throughPrototype(range))) add(value.start, donorsOf(model, value));
     } else if (isName(token) && BORROWING_CALLS.has(token.value) && isPunct(tokens[index + 1], "(") && isName(tokens[index + 2], "this") && !isMemberName(model, index + 2)) {
-      const throughPrototype = tokens.slice(object.start, object.end).some(part => isName(part, "prototype"));
-      if (!throughPrototype) add(index, donorsOf(model, object));
+      if (!throughPrototype(object)) add(index, donorsOf(model, object));
     }
   });
   return [...sites.values()];
@@ -68,12 +69,17 @@ describe("a class and the methods it runs", () => {
       "const { helper } = require(\"./helper\");",
       "class Engine {}",
       "for (const name of Object.getOwnPropertyNames(PullPart.prototype)) Object.defineProperty(Engine.prototype, name, Object.getOwnPropertyDescriptor(PullPart.prototype, name));",
-      "for (const part of [Commits, AccessPart]) {",
+      "for (const part of [Commits, class Own {}, AccessPart]) {",
       "  for (const [name, value] of Object.entries(Object.getOwnPropertyDescriptors(part.prototype))) Object.defineProperty(Engine.prototype, name, value);",
       "}",
       "function install() { const p = panels(); Object.assign(Engine.prototype, p.taskPanel, require(\"./notes\").notePanel, { ...p.votePanel, own() {} }); }",
       "Engine.prototype.help = helper;",
-    ]), ["7 runs methods of PullPart", "9 runs methods of CommitPart", "9 runs methods of AccessPart", "11 runs methods of taskPanel", "11 runs methods of notePanel", "11 runs methods of votePanel", "12 runs methods of helper"]);
+      "for (const [name, method] of Object.entries(require(\"./rows\").rowPanel)) Engine.prototype[name] = method;",
+      "Engine.prototype.move = require(\"./moves\").Moves.prototype.move;",
+    ]), [
+      "7 runs methods of PullPart", "9 runs methods of CommitPart", "9 runs methods of AccessPart", "11 runs methods of taskPanel", "11 runs methods of notePanel",
+      "11 runs methods of votePanel", "12 runs methods of helper", "13 runs methods of rowPanel", "14 runs methods of Moves",
+    ]);
   });
 
   it("the check finds planted methods of another file that run with the class's own this", () => {
