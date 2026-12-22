@@ -229,11 +229,12 @@ function liveMentionExtension(extension) {
   const refresh = StateEffect.define(), rescan = StateEffect.define();
   const LITERAL_NODE = /code|fence|frontmatter|yaml|comment|link|url|math|html/i, RANGE_MAX_EXTEND = 65536;
 
+  let drawnFor = "";
   extension.mentionViews = new Set();
   extension.refreshMentions = () => {
     const rev = JSON.stringify([extension.plugin.getMembers().map(m => [m.id, m.label, m.aliases]), extension.plugin.settings?.excludedFolders, extension.disposed, language()]);
-    if (rev === extension.mentionRevision) return;
-    extension.mentionRevision = rev;
+    if (rev === drawnFor) return;
+    drawnFor = rev;
     for (const v of extension.mentionViews) v.dispatch({ effects: refresh.of(null) });
   };
   const makePill = (view, cls, text, label, onClick, extra) => {

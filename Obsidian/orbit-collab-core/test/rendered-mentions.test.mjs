@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
+
+const require = createRequire(import.meta.url);
+const collabDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const { loadLocal } = require("./load.cjs");
+
+const effect = { define() { const type = { of: value => ({ value, is: other => other === type }) }; return type; } };
+const codemirror = {
+  "@codemirror/view": {
+    ViewPlugin: { fromClass: Class => Class }, WidgetType: class {}, Decoration: { none: {} },
+    EditorView: { updateListener: { of: listener => listener } },
+  },
+  "@codemirror/state": { StateEffect: effect, RangeSet: {} },
+  "@codemirror/language": { syntaxTree: () => ({ resolveInner: () => null }) },
+};
+
+function textWalker(root) {
+  const texts = [];
+  const visit = node => { for (const child of node.childNodes || []) if (child.nodeType === 3) texts.push(child); else visit(child); };
+  visit(root);
+  for (const text of texts) {
+    text.replaceWith = next => { for (const node of [...next.childNodes]) text.parentNode.insertBefore(node, text); text.parentNode.removeChild(text); };
+  }
+  return { nextNode: () => texts.shift() || null };
+}
+
+function setup(t) {
+  const env = renderEnv(), previous = globalThis.MutationObserver;
+  globalThis.MutationObserver = env.win.MutationObserver;
+  t.after(() => { globalThis.MutationObserver = previous; });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  env.doc.createTreeWalker = textWalker;
+  class MarkdownView {}
+  const obsidian = {
+    MarkdownView, Modal: class {}, Notice: class {}, FuzzySuggestModal: class {}, EditorSuggest: class { constructor(app) { this.app = app; } },
+    setIcon() {}, editorLivePreviewField: "live", editorInfoField: "info",
+  };
+  const { IdentityExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides: codemirror });
+  const members = [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }], processors = [], editorExtensions = [], leaves = [];
+  const plugin = {
+    app: {
+      workspace: { on: () => ({}), offref() {}, getLeavesOfType: type => (type === "markdown" ? leaves : []), getActiveViewOfType: () => null },
+      metadataCache: { on: () => ({}), getFileCache: () => null }, vault: { on: () => ({}), offref() {}, getAbstractFileByPath: () => null },
+      plugins: { plugins: {}, enabledPlugins: new Set() },
+    },
+    settings: {}, api: { getMembers: () => members }, getMembers: () => members, getActor: () => "alice", isAdmin: () => false,
+    validateNotePath: notePath => notePath, registerEvent() {}, registerEditorSuggest() {}, notifyError(error) { throw error; },
+    registerMarkdownPostProcessor: processor => processors.push(processor), registerEditorExtension: extension => editorExtensions.push(extension),
+    workspaceService: { dispose() {} },
+  };
+  const extension = new IdentityExtension(plugin);
+  extension.registerEditor();
+  t.after(() => extension.dispose());
+  assert.equal(editorExtensions.length, 2, "the mention editor is built, as in Obsidian");
+  const render = text => {
+    const section = env.element("div", { parent: env.doc.body });
+    section.appendChild(env.doc.createTextNode(text));
+    processors[0](section, { sourcePath: "Notes/a.md" });
+    return section;
+  };
+  const open = notePath => {
+    const root = env.element("div", { parent: env.doc.body });
+    env.element("div", { className: "view-header-title-container", parent: root });
+    const view = Object.assign(new MarkdownView(), { file: { path: notePath, extension: "md" }, containerEl: root, getViewData: () => "---\nAuthor:\n  - alice\n---\nText\n" });
+    leaves.push({ view });
+    return root;
+  };
+  return { t, extension, members, render, open, pass: () => t.mock.timers.tick(100) };
+}
+
+const pills = root => root.querySelectorAll(".orbit-mention").map(node => node.textContent);
+
+test("a page rendered after Identity decorated the open pages shows its mentions", t => {
+  const { render, pass } = setup(t);
+  pass();
+  assert.deepEqual(pills(render("Please look, @bob")), ["@Bob"]);
+});
+
+test("a rendered mention on one open page keeps no other open page from getting its people fields", t => {
+  const { extension, render, open, pass } = setup(t);
+  pass();
+  const first = open("Notes/first.md"), second = open("Notes/second.md");
+  first.appendChild(render("Please look, @bob"));
+  extension.decorate();
+  assert.equal(second.querySelectorAll(".orbit-author-control").length, 1);
+});
+
+test("open editors draw their mentions again when the member list changes, and only then", t => {
+  const { extension, members, pass } = setup(t);
+  let drawn = 0;
+  extension.mentionViews.add({ dispatch() { drawn += 1; } });
+  pass();
+  assert.equal(drawn, 1);
+  extension.decorate();
+  assert.equal(drawn, 1);
+  members[1] = { id: "bob", label: "Robert" };
+  extension.decorate();
+  assert.equal(drawn, 2);
+});
