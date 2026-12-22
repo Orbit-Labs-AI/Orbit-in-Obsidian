@@ -34,8 +34,8 @@ const OFFLINE_RE = new RegExp(
   "i",
 );
 const NO_COMMIT_YET = /^fatal: Not a valid object name HEAD$/m;
-const LOCK_RE = /Unable to create '[^'\n]*\.lock'/i;
-const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i;
+const FILE_ERROR_RE = /^(?:fatal|error): (?:(?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|(?:write|read|create) (?:file|directory|symlink|leading directories))\b|(?:open|l?stat|unlink)\()/i;
+const LOCK_RE = /Unable to create '(.+\.lock)': File exists\b/i;
 
 const pathKey = v => String(v).normalize("NFC").toLowerCase();
 const blobOid = (data, length) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
@@ -68,16 +68,18 @@ class GitError extends Error {
 
 function classify(text) {
   const lines = String(text || "").split(/\r?\n/).filter(l => ERR_LINE.test(l));
+  if (lines.some(l => FILE_ERROR_RE.test(l))) return "";
   const v = lines.join("\n");
   if (/hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(v)) return "";
   if (/^Git timed out/m.test(v)) return "timeout";
   if (/Host key verification failed/i.test(v)) return "hostkey";
   if (AUTH_RE.test(v)) return "auth";
   const local = lines.filter(l => !/^ ?remote: /.test(l)).join("\n");
-  if (LOCK_RE.test(local)) return IDX_LOCK_RE.test(local) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
+  const lock = LOCK_RE.exec(local);
+  if (lock) return /[\\/]index\.lock$/i.test(lock[1]) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
   if (REJECTED_RE.test(v)) return "rejected";
   if (OFFLINE_RE.test(v)) return "offline";
-  if (/index\.lock|another git process/i.test(v)) return "locked";
+  if (/^(?:fatal|error): another git process\b/im.test(local)) return "locked";
   if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(v)) return "dirty";
   return "";
 }

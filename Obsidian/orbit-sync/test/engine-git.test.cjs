@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const os = require("node:os");
 const { EventEmitter } = require("node:events");
 const { execFile } = require("node:child_process");
-const { createGit, classify, MUTATING_TIMEOUT_MS } = require("../src/git");
+const { createGit, classify, GitError, MUTATING_TIMEOUT_MS } = require("../src/git");
 const { fakeClock, settle, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
 test("a shell's Git repository never receives vault edits even when its branch and upstream names match", async t => {
@@ -35,6 +35,36 @@ test("repository variables are stripped case-insensitively before setting a priv
     assert.equal(Object.values(env).includes("outside"), false);
   }
   assert.equal(calls[1].GIT_INDEX_FILE, "private");
+});
+
+test("a local file error cannot impersonate a lock, an overwrite or a transport error through its path", () => {
+  for (const message of [
+    "error: unable to unlink old 'notes/TLS guide.md': Permission denied",
+    "error: unable to create file notes/SSL_certificates.md: Permission denied",
+    "error: unable to create file notes/why it timed out.md: No space left on device",
+    "error: unable to unlink old 'notes/index.lock explained.md': Permission denied",
+    "error: unable to create file index.lock: No space left on device",
+    "error: unable to write file notes/would be overwritten by merge.md",
+    "error: unable to unlink old 'notes/Bob's index.lock': Permission denied",
+    "fatal: cannot open 'notes/TLS guide.md': No such file or directory",
+    "fatal: Unable to create '/v/.git/index.lock': Permission denied",
+  ]) assert.equal(classify(message), "", message);
+  assert.equal(classify("fatal: Unable to create 'C:\\Bob's TLS notes\\.git\\index.lock': File exists."), "locked");
+  assert.equal(classify("fatal: Unable to create '/v/.git/refs/heads/main.lock': File exists."), "reflock");
+  assert.equal(classify("error: The following untracked working tree files would be overwritten by merge:\n\tTLS guide.md"), "dirty");
+});
+
+test("only a Git launch failure reports Git unavailable, not a missing local file", async t => {
+  const s = scratchRepos();
+  t.after(s.cleanup);
+  const engine = engineFor(s, s.bob);
+  t.after(() => engine.stop());
+  const delay = await engine.fail(Object.assign(new Error("unlink notes/index.lock explained.md"), { code: "ENOENT" }));
+  assert.equal(engine.status().state, "error");
+  assert.match(engine.status().detail, /notes\/index.lock/);
+  const unavailable = await engine.fail(new GitError("Git is not installed or not found", { code: "ENOENT" }));
+  assert.equal(engine.status().state, "unavailable");
+  assert.ok(delay < unavailable);
 });
 
 const PRODUCTION_OFFLINE = [

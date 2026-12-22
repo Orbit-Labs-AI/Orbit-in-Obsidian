@@ -9,6 +9,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Sync paused": "同步已暂停",
   "Paused": "已暂停",
   "Sign in to GitHub again": "请重新登录 GitHub",
+  "Orbit Sync could not find a local file and will retry.": "Orbit 同步找不到一个本地文件，稍后会重试。",
   "Git unavailable": "Git 不可用",
   "Sync stopped": "同步已停止",
   "Sync failed": "同步失败",

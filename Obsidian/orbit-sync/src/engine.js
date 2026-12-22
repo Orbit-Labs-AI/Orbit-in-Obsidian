@@ -4,7 +4,7 @@ const nodePath = require("node:path");
 const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const {
-  classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
+  classify, GitError, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
   chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
   isAncestor, revParseHead, loginOf, lf, pathKey, blobOid, bytesForBlob,
 } = require("./git");
@@ -71,6 +71,7 @@ const STOPS = [
 const FAIL_MAP = {
   auth: ["auth", "Sign in to GitHub again", AUTH_RETRY],
   unavailable: ["unavailable", "Git unavailable", AUTH_RETRY],
+  missing: ["error", "Orbit Sync could not find a local file and will retry.", ERROR_RETRY],
   locked: ["waiting", "Waiting for another Git process", 2000],
   reflock: ["waiting", "Waiting for another Git process", 2000],
   hostkey: ["auth", "The Git server's SSH host key could not be verified", AUTH_RETRY],
@@ -748,7 +749,7 @@ class SyncEngine {
       return err.state === "paused" ? this.pauseDelay() : ERROR_RETRY;
     }
     this.lastFailureAt = this.clock.now();
-    let kind = err?.code === "ENOENT" ? "unavailable" : classify(err?.stderr || err?.message);
+    let kind = err?.code === "ENOENT" ? (err instanceof GitError ? "unavailable" : "missing") : classify(err?.stderr || err?.message);
     if (err?.code === "TIMEOUT") kind = ["fetch", "push", "ls-remote"].includes(err.args?.[0]) ? "offline" : "timeout";
     const detail = String(err?.message || err).slice(0, 2000);
     this.stats.errors++;
