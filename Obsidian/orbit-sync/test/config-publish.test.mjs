@@ -68,6 +68,20 @@ test("a manifest changing a waiting plugin's listing cannot go out with just the
   for (const p of Object.keys(original)) assert.equal(remote(p), original[p]);
 });
 
+test("an update listed in the second manifest file waits for its own listing and does not hold back a release of the first", async t => {
+  const listed = version => ({ [SECOND]: listOf({ other: version })[MANIFEST] }), other = file("other");
+  const { write, cycle, remote } = setup(t, { ...build("other", "v1").files, ...listed("v1") });
+  write(build("other", "v2").files);
+  await cycle();
+  write({ ...files("v2"), [MANIFEST]: manifest("v2") });
+  await cycle();
+  for (const p of paths) assert.equal(remote(p), files("v2")[p]);
+  assert.equal(remote(other), "other v1\n");
+  write(listed("v2"));
+  await cycle();
+  assert.equal(remote(other), "other v2\n");
+});
+
 test("a maintainer's pending update survives plugin verification before the first commit", async t => {
   const { read, config, write } = setup(t);
   write(files("v2"));
