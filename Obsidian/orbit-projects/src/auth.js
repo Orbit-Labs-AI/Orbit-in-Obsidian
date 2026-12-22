@@ -317,6 +317,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     noteOnline() { if (failed?.transient) failed.until = 0; },
     invalidate,
     resetSession() { clearAll(false); },
+    forgetReads() { inflight = new Map(); },
     client({ request, ...o } = {}) {
       if (!token) return null;
       const started = generation;

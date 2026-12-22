@@ -49,7 +49,7 @@ const remember = (m, k, v, max) => {
 };
 const dedupe = (m, k, fn) => {
   if (m.has(k)) return m.get(k);
-  const p = Promise.resolve().then(fn).finally(() => {
+  const p = Promise.resolve().then(() => fn(() => m.get(k) === p)).finally(() => {
     if (m.get(k) === p) m.delete(k);
   });
   m.set(k, p);
@@ -240,9 +240,12 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     },
     ready: repo => loadOnce(rp(repo), (p, d) => {
       hydrate(p.entities, d.entities, posInt, Boolean);
-      for (const [n, row] of p.entities) if (row.checks) p.entities.set(n, mergeEntity(null, row));
       hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
       hydrate(p.details, d.details, posInt, Boolean);
+      for (const [n, row] of p.entities) {
+        const reviews = p.details.get(n)?.reviews;
+        if (row.checks || reviews) p.entities.set(n, mergeEntity(null, row, reviews));
+      }
       hydrate(p.validators, d.validators, k => k, v => typeof v?.etag === "string");
     }),
     cardsReady: () => loadOnce(cp(), (p, d) => hydrate(p.cards, d.cards, k => k, Boolean)),
@@ -258,7 +261,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       for (const inc of list) {
         if (!Number.isInteger(inc?.number)) continue;
         const prev = p.entities.get(inc.number);
-        const merged = mergeEntity(prev, inc);
+        const merged = mergeEntity(prev, inc, p.details.get(inc.number)?.reviews);
         const unchanged = prev && sameValue(prev, merged);
         p.checkedAt.set(unchanged ? prev : merged, now());
         if (unchanged) continue;
@@ -749,6 +752,25 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     db.dropValidators(repo, (url, v) => v.number === number && v.section === section && !urls.has(url));
   }
 
+  function invalidateItem(repo, number, kind) {
+    connection.forgetReads?.();
+    const key = itemKey(repo, number);
+    running.delete(`D:${key}|main`);
+    db.dropValidators(repo, (_, v) => v.number === number);
+    const prefix = `S:${repoKey(repo)}|`;
+    for (const k of running.keys()) {
+      if (k.startsWith(prefix) && k.slice(prefix.length).split(",").includes(String(number))) running.delete(k);
+    }
+    return LIST_STATES.filter(state => {
+      const lk = listKey(repo, kind, state);
+      const loading = running.delete(`L:${lk}`);
+      const partial = previews.delete(lk);
+      const stored = queryOf(repo, kind, state);
+      if (stored) db.putQuery(repo, kind, state, { ...stored, fetchedAt: 0, pages: stored.pages.map(page => ({ ...page, etag: "" })) });
+      return stored || loading || partial;
+    });
+  }
+
   function list({ repo, kind = "pulls", state = "open" } = {}) {
     syncAccount();
     if (!REPO_RE.test(String(repo || "")) || !LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) {
@@ -761,7 +783,10 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const error = listErrors.get(lk) || null;
     if (!stored) return { items: previews.get(lk) || null, partial: previews.has(lk), fetchedAt: 0, complete: false, loading, error };
     const all = stored.pages.flatMap(p => p.ids || []);
-    const ids = [...new Set(all)];
+    const ids = [...new Set(all)].filter(id => {
+      const e = entityOf(repo, id);
+      return e && (state === "all" || (e.state === "open") === (state === "open"));
+    });
     const memo = listMemo.get(lk);
     let items = memo?.stored === stored && memo.len === ids.length
       && ids.every((id, i) => memo.items[i] === overlay(entityOf(repo, id)))
@@ -779,9 +804,10 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
     const lk = listKey(repo, kind, state);
-    return dedupe(running, `L:${lk}`, async () => {
+    return dedupe(running, `L:${lk}`, async current => {
       try {
         const gh = await readyClient(repo, { background, group: `list:${repo}` });
+        if (!current()) return list({ repo, kind, state });
         const stored = queryOf(repo, kind, state);
         const previous = new Map();
         for (const p of stored?.pages || []) {
@@ -796,6 +822,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           previous: u => previous.get(u), fresh: fresh || listErrors.get(lk)?.code === "incomplete",
           slim: r => entities.slimItem(r, repo), key: r => r.number, include: r => kind !== "issues" || r.kind === "issue",
           onChunk(rows, progress) {
+            if (!current()) return;
             const chunk = rows.map(overlay);
             if (!stored) {
               const shown = new Map((previews.get(lk) || []).map(row => [row.number, row]));
@@ -807,6 +834,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           },
         });
         assertCurrent();
+        if (!current()) return list({ repo, kind, state });
         const changedCards = [];
         let budget = MAX_LIST_ITEMS;
         const pages = result.pages.map(p => {
@@ -823,6 +851,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
         return list({ repo, kind, state });
       } catch (e) {
+        if (!current()) return list({ repo, kind, state });
         if (!unanswered(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
           listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
@@ -866,7 +895,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     syncAccount();
     const allWanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0);
     if (!allWanted.length) return Promise.resolve(new Map());
-    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async () => {
+    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async current => {
       await db.ready(repo);
       const group = `states:${repo}`;
       const gh = await client({ background, group });
@@ -928,6 +957,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
             });
           });
         }
+        if (!current()) return combined;
         applyStates(repo, batchStates, revisions);
         for (const [k, v] of batchStates) combined.set(k, v);
       }
@@ -1004,7 +1034,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     };
   }
 
-  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, background, onData, onDone, revision } = {}) {
+  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, background, onData, onDone, revision, current = () => true } = {}) {
     const key = itemKey(repo, number);
     if (!background) setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
@@ -1014,6 +1044,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         maxPages, truncate: true, slim: slimFn, key: r => r.id ?? `${r.status} ${r.path}`, accept, fresh,
         previous: cachedPages(repo, number, sec, detailOf(repo, number)?.[sec]),
       });
+      if (!current()) return [];
       if (revision) await verifyPull(gh, repo, number, revision);
       const truncated = (detailOf(repo, number)?.truncated || []).filter(name => name !== sec);
       if (!complete) truncated.push(sec);
@@ -1025,6 +1056,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       onDone?.(sec);
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
+      if (!current()) return [];
       if (!unanswered(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
@@ -1035,9 +1067,10 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     checkItem(repo, number);
     syncAccount();
     const key = itemKey(repo, number);
-    return dedupe(running, `D:${key}|main`, async () => {
+    return dedupe(running, `D:${key}|main`, async current => {
       const group = `detail:${repo}`;
       const gh = await readyClient(repo, { background, group });
+      if (!current()) return detail({ repo, number });
       if (background) gate("core", { background, group });
       const known = entityOf(repo, number);
       const rp = gh.repoPath(repo);
@@ -1065,6 +1098,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           url = gh.url(`${rp}/pulls/${number}`);
           ans = await conditional(gh.conditional, url, null, { accept: HTML_TYPE, fresh });
         }
+        if (!current()) return null;
         if (ans.status === 304) {
           if (!entityOf(repo, number)) db.putEntities(repo, [known]);
           db.rp(repo).checkedAt.set(known, now());
@@ -1088,7 +1122,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         accept: HTML_TYPE,
         fresh,
         background,
-        onDone: onSection,
+        current, onDone: onSection,
         onData: revs => db.patchEntity(repo, number, e => ({
           ...e,
           review: entities.reviewSummary(revs, { requested: e.requested || [], requestedTeams: e.requestedTeams || [], at: now() }),
@@ -1103,7 +1137,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           const { runs, pages } = await readChecks(gh, repo, sha, {
             fresh, previous: cachedPages(repo, number, "checks", prevChecks?.sha === sha ? prevChecks.runs : null),
           });
-          if (sha !== entityOf(repo, number)?.head?.sha) return;
+          if (!current() || sha !== entityOf(repo, number)?.head?.sha) return;
           const summary = entities.checksSummary(runs, sha, now());
           db.putDetail(repo, number, { checks: { sha, summary, runs } });
           savePages(repo, number, "checks", pages);
@@ -1111,7 +1145,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           emit("items", key);
           done("checks");
         } catch (e) {
-          if (sha === entityOf(repo, number)?.head?.sha) {
+          if (current() && sha === entityOf(repo, number)?.head?.sha) {
             if (e?.code === "incomplete") {
               db.putDetail(repo, number, { checks: null });
               db.patchEntity(repo, number, row => ({ ...row, checks: null }));
@@ -1127,12 +1161,13 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const itemP = loadItem();
       const tasks = [
         itemP,
-        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, background, onDone: onSection }),
+        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, background, current, onDone: onSection }),
       ];
       const checked = startedAsPull && known?.head?.sha;
       if (startedAsPull) tasks.push(loadReviews());
       if (checked) tasks.push(loadChecks(checked));
       const outcomes = await Promise.allSettled(tasks);
+      if (!current()) return detail({ repo, number });
       const latest = entityOf(repo, number);
       if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
         await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
@@ -1396,7 +1431,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     loadDetail,
     loadFiles,
     loadExtras,
-    invalidateItem: (repo, n) => db.dropValidators(repo, u => u.includes(`/${n}`) || u.endsWith("/pulls") || u.endsWith("/issues")),
+    invalidateItem,
     async comment({ repo, number, body, retryId }) {
       checkItem(repo, number);
       const text = String(body || "");
@@ -1459,7 +1494,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           requested: req,
           review: entities.reviewSummary(
             Object.entries(latest).map(([author, v]) => ({ author, state: v })),
-            { requested: req, requestedTeams: e?.requestedTeams || [], at: now() }
+            { requested: req, requestedTeams: e?.requestedTeams || [], at: now(), participants: [...(e?.review?.reviewedBy || []), login] }
           ),
         };
       };

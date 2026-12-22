@@ -61,6 +61,7 @@ const closingFence = (l, m) => {
   const h = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(l);
   return Boolean(h) && h[1][0] === m[0] && h[1].length >= m.length;
 };
+const isProse = kind => kind === "paragraph" || kind === "item" || kind === "quote";
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const endOf = (src, line) => src.starts[line] + src.lines[line].length;
 const extentOf = b => ({
@@ -365,6 +366,6 @@ function resolveStructure(anchor, text, { structure = null, key = "" } = {}) {
 }
 
 module.exports = {
-  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, blockAt, headingsAt,
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, isProse, blockAt, headingsAt,
   extentOf, blockText, fingerprint, signatureOf, similarity, structureAnchor, resolveStructure, fallbackFor,
 };

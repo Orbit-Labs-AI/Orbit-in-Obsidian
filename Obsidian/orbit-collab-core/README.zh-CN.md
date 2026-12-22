@@ -30,4 +30,6 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs
 node --test scripts/release-policy.test.mjs
 ```
 
+日常开发可以[只跑受影响的测试、逐文件隔离或重放随机顺序](docs/testing.md#离线测试)。发布前请按上面的命令跑全套。
+
 开发规范、测试指南与发布流程详见 [docs/development.md](docs/development.md)、[docs/testing.md](docs/testing.md) 与 [发布流程](../../docs/releases.md)。

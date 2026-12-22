@@ -6,6 +6,7 @@ const { safePath, archivedPath } = require("../../orbit-core/storage/vault-paths
 const { DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, RECORD_TITLE_MAX_CHARS } = require("../../orbit-core/collab/core-constants");
 const { parseDecisionBlock, isDecisionFence } = require("../../orbit-core/collab/decisions-tally");
 const { fenceOpener: coreOpener, fencedBlocks } = require("../../orbit-core/markdown/fences");
+const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
 const { blockedAtLine } = require("../../orbit-core/collab/placement");
 const { el, chip } = require("./ui");
 const { provider, coded, must } = require("./providers");
@@ -146,31 +147,36 @@ function lineInsertPrefix(lineText, editor = null, line = 0) {
   return "";
 }
 
-function editRefusal(app, path) {
-  let v = null;
-  try { v = provider(app)?.access?.can?.("edit", path) ?? null; } catch { return null; }
-  if (!v || v.ok !== false || v.enforced !== true || v.reason === "unknown") return null;
-  if (v.reason === "loading") return coded("access", "Access rules are still loading. Wait a moment and try again.");
-  const owners = (Array.isArray(v.owners) ? v.owners : []).filter(l => typeof l === "string" && l).map(l => `@${l}`).join(language() === "en" ? ", " : "、");
-  return owners ? coded("access", "{owners} in charge · you cannot edit this note", { owners }, { owners: v.owners }) : coded("access", "You cannot edit this note");
+const NOTE_CHANGED = "The original note or editor changed. Nothing was inserted into another note.";
+
+function checkPlacement(app, path, { exempt = false } = {}) {
+  const access = provider(app)?.access;
+  if (!access) return;
+  let verdict;
+  try { verdict = access.can("edit", path); } catch {}
+  const refusal = editRefusal(verdict, { managed: true });
+  if (!refusal || (exempt && ["folder", "document"].includes(refusal.reason))) return;
+  if (refusal.pending) throw coded("access", "Access rules are still loading. Wait a moment and try again.");
+  const owners = refusal.owners.map(l => `@${l}`).join(language() === "en" ? ", " : "、");
+  throw owners ? coded("access", "{owners} in charge · you cannot edit this note", { owners }, { owners: refusal.owners }) : coded("access", "You cannot edit this note");
 }
 
 function captureSource(app, editor, context, { range = null, replace = false, prefix = "", replaceEmptyLine = false } = {}) {
   const file = context.file;
   must(!file || (safePath(file.path) && !archivedPath(file.path, app)), "Protected or unsafe note paths cannot receive collaboration blocks.");
   must(file && file.extension === "md", "Open a Markdown note before inserting a decision.");
-  const refusal = replace ? editRefusal(app, file.path) : null;
-  if (refusal) throw refusal;
+  const check = () => checkPlacement(app, file.path, { exempt: !replace });
+  check();
   const source = {
     editor, context, file, path: file.path, text: editor.getValue(), replace, prefix, replaceEmptyLine,
     from: { ...(range?.from || editor.getCursor("from")) }, to: { ...(range?.to || editor.getCursor("to")) },
   };
-  source.assertCurrent = () => must(
-    context.file === file && file.path === source.path && context.editor === editor
+  source.assertCurrent = () => {
+    must(context.file === file && file.path === source.path && context.editor === editor
       && app.vault.getAbstractFileByPath(source.path) === file && editor.getValue() === source.text
-      && app.workspace.getLeavesOfType("markdown").some(l => l.view.editor === editor && l.view.file === file),
-    "The original note or editor changed. Nothing was inserted into another note.",
-  );
+      && app.workspace.getLeavesOfType("markdown").some(l => l.view.editor === editor && l.view.file === file), NOTE_CHANGED);
+    check();
+  };
   return source;
 }
 
@@ -244,6 +250,6 @@ module.exports = {
   MAX_SCAN_LINE, REFERENCE_HEADING, VOTE_OPTIONS_MAX: DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS,
   QUESTION_MAX_CHARS: RECORD_TITLE_MAX_CHARS, unquote, splitLinePrefix, fenceOpener, listItem,
   cleanQuestion, parseListSelection, optionLines, checkVote, blockId, referenceId, decisionBlock,
-  generatedReference, renderArchivedBlock, lineInsertPrefix, editRefusal, captureSource,
+  generatedReference, renderArchivedBlock, lineInsertPrefix, checkPlacement, NOTE_CHANGED, captureSource,
   commandSource, insertBlock, removePlacement, restoreEditor, cursorRect,
 };

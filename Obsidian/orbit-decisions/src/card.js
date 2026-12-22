@@ -77,8 +77,8 @@ class DecisionCardChild extends MarkdownRenderChild {
         language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker,
         raw?.heads || null, rec?.archived || null, names, Object.keys(rec?.conflicts || {}),
         rec?.tiebreak || null, raw ? boundDecision(this.app, raw) : null,
-        vote ? [vote.phase, !!vote.counting, vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
-        decisionRecords(api, "ballot", this.id).map(b => [b.id, b.heads]), sup, V.coldDecision(api, this.id), this.coldPhase(),
+        vote ? [vote.phase, !!vote.counting, vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || "", vote.tally?.held > 0] : null,
+        decisionRecords(api, "ballot", this.id).map(b => [b.id, b.heads]), sup, raw ? null : V.missingDecision(this.plugin, api, this.id), this.coldPhase(),
       ]);
     } catch { return null; }
   }
@@ -130,7 +130,8 @@ class DecisionCardChild extends MarkdownRenderChild {
   }
 
   showMissing(api) {
-    if (api && !api.errors().length && V.coldDecision(api, this.id)) {
+    const missing = V.missingDecision(this.plugin, api, this.id);
+    if (missing.state === "cold") {
       this.missingEl.hidden = true;
       this.coldEl.hidden = false;
       if (!this.cold) {
@@ -143,13 +144,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     }
     this.endColdLoad();
     this.missingEl.hidden = false;
-    const held = api?.held?.("decision", this.id) || null;
-    this.missingEl.textContent = t(
-      !api ? "Enable Orbit Identity to show this decision."
-        : api.errors().length ? "Decision unavailable"
-        : held ? (held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it." : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.")
-        : "This decision was deleted.",
-    );
+    this.missingEl.textContent = t(missing.message);
   }
 
   refresh(key = this.cardKey()) {

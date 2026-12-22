@@ -81,6 +81,21 @@ function createWorld({ notes = {}, access = null } = {}) {
 }
 
 describe("Orbit Decisions plugin (plugin.js)", () => {
+  it("selecting a slash suggestion never erases text synced over the original command", () => {
+    const { app, plugin, obsidian } = createWorld();
+    let suggest;
+    plugin.registerEditorSuggest = value => { suggest = value; };
+    plugin.onload();
+    const file = new obsidian.TFile("Notes/Test.md"), editor = createEditor("/vote");
+    app.workspace.getActiveViewOfType = () => ({ editor, file });
+    editor.setCursor({ line: 0, ch: 5 });
+    suggest.context = { file, editor, ...suggest.onTrigger(editor.getCursor(), editor, file) };
+    editor.replaceRange("New text\n", { line: 0, ch: 0 });
+    suggest.selectSuggestion({ id: "vote" });
+    assert.equal(editor.getValue(), "New text\n/vote");
+    plugin.onunload();
+  });
+
   it("onload schedules the block index at idle through the startup scheduler and never waits for layout-ready itself", () => {
     const world = createWorld();
     world.plugin.onload();
@@ -98,6 +113,31 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
     for (const lazy of ["dialog/shell.js", "modals.js", "agent.js", "blocks.js", "card.js", "ui.js", "vote-view.js"]) {
       assert.equal(world.trace.has(`orbit-decisions/src/${lazy}`), false, `${lazy} waits for its first use`);
     }
+  });
+
+  it("a held decision is counted, disambiguated and refused as not ready, including after a thaw", async () => {
+    const { plugin, api, records, calls } = createWorld();
+    plugin.onload();
+    const held = { id: ID, kind: "decision", hold: "newer" }, other = ID.replace("1111-4", "1112-4");
+    const entry = decisionRecord({ id: other });
+    records.set(`decision/${other}`, entry);
+    let heldNow = true;
+    api.held = (kind, id) => kind ? heldNow && kind === "decision" && id === ID ? held : null : { records: heldNow ? [held, { kind: "ballot", id: `${other}--bob` }] : [] };
+    const query = await plugin.request({ operation: "decision.query" });
+    assert.deepEqual([query.count, query.held], [1, 1]);
+    await assert.rejects(plugin.request({ operation: "decision.get", id: ID.slice(0, 8) }), { detail: "ambiguous" });
+    const reason = { code: "NOT_READY", detail: "held", message: /newer Orbit build/ };
+    for (const id of [ID, ID.slice(0, 16)]) {
+      await assert.rejects(plugin.request({ operation: "decision.get", id }), reason);
+      await assert.rejects(plugin.request({ operation: "decision.end", id, expectedHeads: [] }), reason);
+    }
+    await assert.rejects(plugin.vote(ID, ["a"]), /newer Orbit build/);
+    heldNow = false;
+    api.isCold = (_, id) => !heldNow && id === ID;
+    api.thaw = async () => { heldNow = true; };
+    await assert.rejects(plugin.request({ operation: "decision.get", id: ID }), reason);
+    assert.equal(calls.mutate.length, 0);
+    plugin.onunload();
   });
 
   it("a one-click ballot on a decision shaped as a review is refused, also while Identity lists no review row for it", async () => {
@@ -285,7 +325,9 @@ describe("where a vote's block may go (blocks.js)", () => {
     const loading = { can: () => ({ ok: false, enforced: true, reason: "loading", owners: ["carol"] }) };
     const editor = createEditor("Intro\n");
     editor.setCursor({ line: 1, ch: 0 });
-    assert.equal(blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }).path, "Team/Rules.md", "rules that still load never hold a block back");
+    assert.throws(() => blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }), /still loading/);
+    const protectedPage = { can: () => ({ ok: false, reason: "protected", enforced: true }) };
+    assert.throws(() => blocks.commandSource(appFor(file, editor, protectedPage), editor, { file, editor }), e => e.code === "access");
   });
 
   it("turning a list into a vote takes the list out of the note, so a note whose folder rules refuse the member refuses it and names the people in charge", () => {
@@ -320,6 +362,7 @@ describe("where a vote's block may go (blocks.js)", () => {
         mutate: async (kind, id, values) => { records.set(id, { id, kind, values: { ...values, owner: "alice" }, heads: ["h1"] }); return records.get(id); }, access,
       };
       const host = new DecisionRequests();
+      host.active = true;
       host.app = {
         vault: { configDir: ".obsidian", getAbstractFileByPath: filePath => (filePath === file.path ? file : null), read: async () => text, process: async (target, edit) => { text = edit(text); return text; } },
         metadataCache: { isUserIgnored: () => false }, workspace: { getLeavesOfType: () => [] }, plugins: { plugins: { "orbit-identity": { api } } },
@@ -341,6 +384,10 @@ describe("where a vote's block may go (blocks.js)", () => {
       assert.match(result.error.message, /in charge · you cannot edit this note$/);
       assert.deepEqual([result.writes, result.text], [0, NOTE], "nothing was written");
       assert.equal(judgedBySync(NOTE, result.wanted).exempt, false, result.wanted);
+    }
+    for (const reason of ["protected", "loading"]) {
+      const result = await create({ path: "Team/Rules.md" }, undefined, { can: () => ({ ok: false, enforced: true, reason }) });
+      assert.deepEqual([result.error?.code, result.writes, result.text], ["access", 0, NOTE], reason);
     }
     const open = await create({ path: "Team/Rules.md" }, ["carol"], { can: () => ({ ok: true }) });
     assert.equal(open.error, undefined, "where the member may edit, any @ line goes in");
