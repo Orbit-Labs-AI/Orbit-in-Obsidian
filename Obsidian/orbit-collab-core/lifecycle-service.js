@@ -1334,7 +1334,7 @@ class LifecycleService {
       const p = T(raw).replace(/^\/+|\/+$/g, ""), f = this.fileAt(p);
       const path = f?.path || p;
       if (!path || inStore(path) || hiddenPath(path) || archivedPath(path, this.app) || (sWithin(LEGACY_ROOT, path) && await this.onDisk(LEGACY_ROOT))) {
-        throw refused(t("{path} is not a live document or folder outside Orbit's store. Nothing was changed.", { path: path || "/" }), "INVALID_INPUT");
+        throw refused(t("{path} is not a live document or folder outside Orbit's store. Nothing was changed.", { path: path || "/" }), "INVALID_ARGUMENT");
       }
       f ? given.push(f) : miss.push(p);
     }
@@ -1547,8 +1547,9 @@ class LifecycleService {
   }
   async apply({ action, paths, choices = {}, to = "", dryRun = false, agent = null, shown = null } = {}) {
     chk(typeof dryRun === "boolean", t("dryRun is true or false."));
-    if (to !== "") chk(action === "archive" && paths?.length === 1 && safePath(to, "", { excludeSpecialFolders: false }) && !inStore(to) && archivedPath(dir(to), this.app),
-      t("Choose one document or folder and a destination inside the archive. Nothing was changed."));
+    if (to !== "" && (action !== "archive" || paths?.length !== 1 || !safePath(to, "", { excludeSpecialFolders: false }) || inStore(to) || !archivedPath(dir(to), this.app))) {
+      throw refused(t("Choose one document or folder and a destination inside the archive. Nothing was changed."), "INVALID_ARGUMENT");
+    }
     const ask = () => this.choose({ action, paths, choices, to }), first = await ask(), tgt = iGraphs.get(shown)?.tgt;
     const confirmed = tgt ? { ...tgt, impact: shown } : first;
     return this.commitOp({ action, agent, dryRun, actor: confirmed.actor, first, again: async () => { const now = await ask(); this.assertShown(confirmed, now); return now; } });
