@@ -1123,8 +1123,10 @@ class ConfigSync {
       if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) await this.readSync();
       if (this.syncError?.error !== "missing") kept = await this.checkPulled(checked, before);
     }
-    if (before && before === this.memo.checked && this.syncError?.error !== "missing") this.noteChecked(head);
-    this.verifiedPull = { head, paths: new Set(paths) };
+    const covered = new Set(paths), delta = this.trustDelta;
+    if (before && before === this.memo.checked && delta?.from === before && delta.head === head && delta.changed
+      && this.syncError?.error !== "missing" && [...delta.changed].every(p => !this.needsTrust(p) || covered.has(p))) this.noteChecked(head);
+    this.verifiedPull = { head, paths: covered };
     return kept;
   }
   pullVerified(paths) { const last = this.verifiedPull; return Boolean(last) && last.head === this.currentHead() && paths.every(p => last.paths.has(p)); }

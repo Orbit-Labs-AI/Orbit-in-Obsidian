@@ -48,6 +48,18 @@ test("a full sync checks a clean external fast-forward without waiting for anoth
   assert.equal(device.record().paths[SNIPPET], undefined);
 });
 
+test("a pull overtaken before its check cannot mark a second external change as checked", async t => {
+  const team = checkDevice(t), device = await team.device("carol").start();
+  team.push("maintainer changes app settings", { [APP]: changed[APP] });
+  const pull = device.pullOnly();
+  team.push("another member changes a snippet", { [SNIPPET]: changed[SNIPPET] }, "bob");
+  device.pullOnly();
+  await device.engine.exclusive(() => device.config.verifyPulledObsidian(pull.changed, pull.before));
+  await device.cycle();
+  assert.equal(device.read(SNIPPET), base[SNIPPET]);
+  assert.equal(device.read(APP), changed[APP]);
+});
+
 test("a cached HEAD read is not proof that a pull finished checking the team files before quitting", async t => {
   const team = checkDevice(t), device = await team.device("carol").start();
   team.push("another member changes the team files", changed, "bob");
