@@ -1174,7 +1174,7 @@ test("a whiteboard save cannot change accounts in the queue or while creating th
   t.after(() => f.service.dispose());
   const nodes = [{ id: core.newId(), x: 32, y: 96, at: new Date().toISOString() }];
   const gate = deferred();
-  f.service.boardQueue = gate.promise;
+  f.service.boards.boardQueue = gate.promise;
   const write = f.service.setBoardLayout({ nodes });
   f.as("bob");
   gate.resolve();
@@ -1190,7 +1190,7 @@ test("a whiteboard save cannot change accounts in the queue or while creating th
 test("a whiteboard move waits for an unreadable device instead of treating it as an empty layout", async t => {
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
-  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
   const id = core.newId(), at = new Date().toISOString();
   f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
   f.failures.read.set(peer, new Error("Busy layout"));
@@ -1206,13 +1206,13 @@ test("a whiteboard move waits for an unreadable device instead of treating it as
 test("a whiteboard save checks the team's positions after preparing the layout folder", async t => {
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
-  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const peer = f.service.boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
   const id = core.newId(), at = new Date().toISOString();
   const ensure = f.service.ensureFolder.bind(f.service);
   f.service.ensureFolder = async p => {
     await ensure(p);
     f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
-    f.service.boardFileChanged(peer);
+    f.service.boards.boardFileChanged(peer);
   };
   await f.service.setBoardLayout({ nodes: [{ id, x: 200, y: 96, at, base: null }] });
   assert.equal(f.writes.length, 0);

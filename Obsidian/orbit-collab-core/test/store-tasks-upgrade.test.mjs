@@ -891,7 +891,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(f.service.quarantined().length, 1);
   assert.equal(f.service.hasQuarantinedTaskSource(), false);
 
-  const boardFile = `${f.service.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
+  const boardFile = `${f.service.boards.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
   f.put(boardFile, boardLayout.serialize([
     { id: t1, x: 100, y: 100, at: "2026-11-10T10:00:00.000Z" },
     { id: deletedId, x: 200, y: 200, at: "2026-11-10T10:00:00.000Z" },
@@ -917,7 +917,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(personalQuarantineFx.service.hasQuarantinedTaskSource(), true);
   assert.equal(personalQuarantineFx.service.quarantinedPersistedIds().has(keptPersistedId), true);
 
-  const pBoardFile = `${personalQuarantineFx.service.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
+  const pBoardFile = `${personalQuarantineFx.service.boards.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
   personalQuarantineFx.put(pBoardFile, boardLayout.serialize([
     { id: keptPersistedId, x: 10, y: 20, at: "2026-11-10T10:00:00.000Z" },
     { id: deletedId, x: 30, y: 40, at: "2026-11-10T10:00:00.000Z" },
