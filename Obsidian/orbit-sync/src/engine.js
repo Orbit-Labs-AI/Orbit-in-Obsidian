@@ -6,7 +6,7 @@ const { randomUUID } = require("node:crypto");
 const {
   classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
   chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
-  isAncestor, revParseHead, loginOf, lf, pathKey, blobOid,
+  isAncestor, revParseHead, loginOf, lf, pathKey, blobOid, bytesForBlob,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
@@ -441,7 +441,7 @@ class SyncEngine {
     await Promise.resolve(this.running).catch(() => {});
     const data = await this.readBounded(p);
     if (!data) return oid === "" && !await this.lexists(p);
-    return [data, Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1")].some(d => blobOid(d, oid.length) === oid);
+    return Boolean(bytesForBlob(data, oid));
   }
   onEdit(p, act) {
     if (this.privatePath(p)) return;
@@ -551,7 +551,7 @@ class SyncEngine {
   idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
-  checkoutHead(paths) { return this.git.chunked(["checkout", "HEAD"], paths); }
+  checkoutHead(paths, head = "HEAD") { return this.git.chunked(["checkout", head], paths); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
   workFile(p) { return nodePath.join(this.root, ...p.split("/")); }
@@ -1125,14 +1125,21 @@ class SyncEngine {
     const filtered = this.hooks.filterCommit
       ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } })
       : { stage: list.map(i => i.path), revert: [] };
+    if (filtered?.skipped?.length) { skipped.push(...filtered.skipped); this.setSkipped(skipped); }
     const named = items => (items || []).map(i => (typeof i === "string" ? i : i?.path)).filter(p => candidates.has(p));
-    const reverting = named(filtered?.revert), revert = reverting.filter(p => tracked.has(p)), unstage = reverting.filter(p => !tracked.has(p));
+    let reverting = named(filtered?.revert);
+    if (filtered?.checkedReverts) reverting = await this.recheckReverts(reverting, parent, filtered.checkedReverts);
+    const revert = reverting.filter(p => tracked.has(p)), unstage = reverting.filter(p => !tracked.has(p));
     const attrsReverting = reverting.filter(isGitattributes);
     if (attrsReverting.length) {
       const keptRoot = this._gitRel(keptFolder(this.clock.now()));
       for (const p of attrsReverting) await this._backupKept(p, keptRoot).catch(() => {});
     }
-    if (revert.length) { this.markSelfWrite(revert, 2000, await this.headBlobs(revert)); await this.checkoutHead(revert); await this.hooks.afterRevert?.(revert); }
+    if (revert.length) {
+      this.markSelfWrite(revert, 2000, await this.headBlobs(revert));
+      await this.checkoutHead(revert, filtered?.checkedReverts ? parent : "HEAD");
+      await this.hooks.afterRevert?.(revert);
+    }
     if (unstage.length) {
       const removedAttrs = [];
       for (const p of unstage) if (isGitattributes(p)) { removedAttrs.push(p); await this._removeWorkFile(p).catch(() => {}); }
@@ -1178,7 +1185,7 @@ class SyncEngine {
     if (forced.length) await updateIdx(["--force-remove"], forced);
     if (plain.length) await updateIdx(["--add", "--remove"], plain);
     const checked = new Map(stage.map(p => [p, deletedOf(candidates.get(p) || {}) ? "deleted" : "kept"]));
-    const made = await this.commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned });
+    const made = await this.commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups });
     if (!made) return 0;
     await this.tips(repo);
     this.noteCommitted(made.paths);

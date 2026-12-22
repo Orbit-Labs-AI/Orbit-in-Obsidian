@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const nodePath = require("node:path");
-const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, catCheck, catBatch } = require("./git");
+const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, catCheck, catBatch, blobOid: gitBlobOid } = require("./git");
 const { AGENT_FOLDERS, TEAM_CONFIG, teamConfigPath } = require("../../orbit-collab-core/vault-paths");
 
 const FMT = "--format=%H%x00%P%x00%ae%x00%an";
@@ -20,7 +20,6 @@ const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TR
 const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST_MEMO_TEXTS_MAX_BYTES = 1048576, TRUST_MEMO_ENTRIES_MAX = 4096;
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
-const gitBlobOid = b => crypto.createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex");
 const low = s => String(s || "").trim().toLowerCase();
 const oidOfTag = id => (id?.startsWith("blob:") ? id.slice(5).toLowerCase() : "");
 const uniqOids = oids => [...new Set(oids.filter(x => OID_RE.test(x)).map(x => x.toLowerCase()))];
@@ -717,6 +716,18 @@ async function textAtCommit(git, sha, p) {
   }
 }
 
+function addManifest(byPlugin, mp, sha, parsed) {
+  if (!isObj(parsed)) return;
+  const addAsset = (id, e) => {
+    if (typeof id !== "string" || !id || !isObj(e)) return;
+    const assets = isObj(e.assets) ? e.assets : isObj(e.files) ? e.files : null;
+    if (assets) { if (!byPlugin.has(id)) byPlugin.set(id, []); byPlugin.get(id).push({ manifest: mp, trustedCommit: sha, assets }); }
+  };
+  if (Array.isArray(parsed.plugins)) for (const e of parsed.plugins) addAsset(e?.id, e);
+  else if (isObj(parsed.plugins)) for (const [id, e] of Object.entries(parsed.plugins)) addAsset(id, e);
+  if (Array.isArray(parsed.optional_plugins)) for (const e of parsed.optional_plugins) addAsset(e?.id, e);
+}
+
 async function loadManifests(git, maintainers, members = [], opts = {}) {
   if (!git) return { byPlugin: new Map(), error: "no-git" };
   const ctx = opts.context || { signatures: new Map() };
@@ -727,11 +738,6 @@ async function loadManifests(git, maintainers, members = [], opts = {}) {
   if (hs?.manifestsCache.has(ck)) return (ctx.manifests = hs.manifestsCache.get(ck));
   const byPlugin = new Map(), loaded = [], skipped = [];
   let error = null, roster = false;
-  const addAsset = (mp, sha, id, e) => {
-    if (typeof id !== "string" || !id || !isObj(e)) return;
-    const assets = isObj(e.assets) ? e.assets : isObj(e.files) ? e.files : null;
-    if (assets) { if (!byPlugin.has(id)) byPlugin.set(id, []); byPlugin.get(id).push({ manifest: mp, trustedCommit: sha, assets }); }
-  };
   for (const mp of cands) {
     const who = await authorship(git, mp, maintainers, members, null, { ...opts, context: ctx });
     if (who.roster === true) roster = true;
@@ -741,11 +747,7 @@ async function loadManifests(git, maintainers, members = [], opts = {}) {
     try { text = await textAtCommit(git, who.sha, mp); } catch { error = { error: "manifest-read-failed", path: mp, login: who.login }; break; }
     if (text === null) continue;
     try { parsed = JSON.parse(text); } catch { error = { error: "manifest-invalid", path: mp, login: who.login }; break; }
-    if (isObj(parsed)) {
-      if (Array.isArray(parsed.plugins)) for (const e of parsed.plugins) addAsset(mp, who.sha, e?.id, e);
-      else if (isObj(parsed.plugins)) for (const [id, e] of Object.entries(parsed.plugins)) addAsset(mp, who.sha, id, e);
-      if (Array.isArray(parsed.optional_plugins)) for (const e of parsed.optional_plugins) addAsset(mp, who.sha, e?.id, e);
-    }
+    addManifest(byPlugin, mp, who.sha, parsed);
     loaded.push({ path: mp, sha: who.sha, trusted: who.trusted });
   }
   const res = { byPlugin, loaded, skipped, ...(error || { error: null }), ...(roster ? { roster } : {}) };
@@ -804,6 +806,12 @@ async function artifactFacts(git, p, maintainers, members = [], opts = {}) {
   return { who, head, manifest: asset && !head.missing ? await mf() : null };
 }
 
+function assetMismatch(manifest, hash) {
+  if (!manifest?.listed) return "";
+  if (manifest.expected.some(h => h !== hash)) return "manifest-mismatch";
+  return manifest.unlisted && hash ? "unlisted-asset" : "";
+}
+
 function judgeArtifact(facts, disk, opts = {}) {
   if (!facts || facts.noGit) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
   const { who, head, manifest } = facts, checkWt = opts.checkWorktree !== false && !opts.allowWorktreeOverride;
@@ -813,8 +821,9 @@ function judgeArtifact(facts, disk, opts = {}) {
     if (manifest?.error) return unt(false, { reason: manifest.error, login: manifest.login || "" });
     if (manifest?.listed) {
       if (!disk) return unt(true, { deleted: true });
-      if (manifest.expected.length) return manifest.expected.some(h => h !== disk.sha256) ? unt(false, { reason: "manifest-mismatch" }) : unt(true);
-      if (manifest.unlisted) return unt(false, { reason: "unlisted-asset" });
+      const reason = assetMismatch(manifest, disk.sha256);
+      if (reason) return unt(false, { reason });
+      if (manifest.expected.length) return unt(true);
     }
     return opts.requireTracked ? unt(false, { reason: "untracked" }) : unt(true);
   }
@@ -822,11 +831,8 @@ function judgeArtifact(facts, disk, opts = {}) {
   if (head.missing) return opts.checkWorktree !== false && disk ? res(false, { reason: "worktree-mismatch", expectedDeleted: true }) : res(true, { deleted: true });
   if (manifest?.error) return res(false, { reason: manifest.error, login: manifest.login || who.login });
   const dh = disk ? disk.sha256 : "";
-  if (manifest?.listed) {
-    if (manifest.expected.length) {
-      if (manifest.expected.some(h => h !== head.hash)) return res(false, { reason: "manifest-mismatch" });
-    } else if (manifest.unlisted) return res(false, { reason: "unlisted-asset" });
-  }
+  const reason = assetMismatch(manifest, head.hash);
+  if (reason) return res(false, { reason });
   if (checkWt) return !disk ? res(false, { reason: "worktree-missing" }) : dh !== head.hash ? res(false, { reason: "worktree-mismatch" }) : res(true, { headHash: head.hash });
   return res(true, { headHash: head.hash });
 }
@@ -853,7 +859,7 @@ module.exports = {
   authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
   maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit,
-  manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
+  addManifest, assetMismatch, manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,
