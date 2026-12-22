@@ -98,6 +98,18 @@ test("The panes mark only the words that differ, with one line of context withou
   assert.deepEqual(panes.map(pane => pane.querySelectorAll(".orbit-sync-pane-context").map(item => item.textContent)), [["Schedule\n", "\nnext"], ["Schedule\n", "\nnext"]]);
 });
 
+test("a double rename names both saved versions without offering to discard either one", () => {
+  const rec = passage({ kind: "special", base: "notes/Plan.md", path: "notes/Summer.md", ours: "notes/Summer.md", theirs: "notes/Winter.md" });
+  const card = renderConflictCard(page().host, rec, { viewer: "bob" });
+  const meta = card.querySelector(".orbit-sync-card-meta span").textContent;
+  assert.match(meta, /Summer\.md/);
+  assert.match(meta, /Winter\.md/);
+  assert.doesNotMatch(meta, /notes\//);
+  assert.deepEqual(actions(card), [["keep", t("Got it"), ""]]);
+  const link = renderConflictCard(page().host, { ...rec, base: "", ours: "", theirs: "" });
+  assert.equal(link.querySelector(".orbit-sync-card-meta span").textContent, t("The link or submodule changed on both sides; this version stays."));
+});
+
 test("Files and settings speak in plain words: no raw JSON, and a deleted file offers keep or delete", () => {
   const structured = page();
   const json = renderConflictCard(structured.host, passage({ kind: "json", path: "s/app.json", pointer: ["layout"], ours: "{\n  \"a\": 1\n}", theirs: "{\n  \"a\": 2\n}" }), { viewer: "bob" });

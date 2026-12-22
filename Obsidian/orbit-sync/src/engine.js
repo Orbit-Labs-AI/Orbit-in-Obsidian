@@ -5,7 +5,7 @@ const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const {
   classify, GitError, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
-  chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
+  chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseMergeTree, parseStatus, nameStatus, ensureWrite, copyFileSafe,
   isAncestor, revParseHead, loginOf, lf, pathKey, blobOid, bytesForBlob,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
@@ -1640,17 +1640,16 @@ class SyncEngine {
     let mark = this.clock.now();
     const lap = n => { const now = this.clock.now(); timing[n] = now - mark; mark = now; };
     const theirs = this.lastTips.remote || await this.git.trimmed(["rev-parse", repo.tracking]);
-    const res = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
-    const fields = res.stdout.toString("utf8").split("\0"), tree = fields[0];
+    const res = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--messages", before, theirs], { ok: [0, 1] });
+    const { tree, stages, renames } = parseMergeTree(res.stdout.toString("utf8"));
     const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
     if (!mergeBase) throw new Error("The local and remote histories share no commit.");
     return this.withPrivateIndex(tree, async env => {
-      const stages = new Map(), touched = new Set();
-      for (const e of fields.slice(1)) { if (!e) break; this.addStage(stages, e); }
+      const touched = new Set();
       lap("tree");
       const pending = new Map(), diffs = {}, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
       await this.resolve({
-        stages, ours: before, theirs, mergeBase, touched, tree, diffs,
+        stages, renames, ours: before, theirs, mergeBase, touched, tree, diffs,
         read: p => this.blobAt(`${tree}:${p}`),
         put: async (p, c, m) => write(p, `${fileMode(m)} ${await this.hashBlob(p, c)}`),
         putEntry: async (p, m, s) => write(p, `${m} ${s}`),
@@ -1676,12 +1675,6 @@ class SyncEngine {
     const stray = [...await names(before, merged), ...await names(theirs, merged)].filter(p => !changed.has(p));
     if (stray.length) throw new Error(`The merge check failed; nothing was changed. Unexpected paths: ${[...new Set(stray)].slice(0, 5).join(", ")}`);
   }
-  addStage(stages, entry) {
-    const m = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(entry);
-    if (!m) return;
-    if (!stages.has(m[4])) stages.set(m[4], {});
-    stages.get(m[4])[m[3]] = { mode: m[1], sha: m[2] };
-  }
   async blobAt(spec) {
     if (!/[\r\n]/.test(spec)) return (await catBatch(this.git, [spec])).get(spec) ?? null;
     const r = await this.git.run(["cat-file", "blob", spec], { ok: [0, 128] });
@@ -1701,10 +1694,10 @@ class SyncEngine {
   }
   async hashBlob(p, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${p}`], { input: content })).trim(); }
 
-  async resolve({ stages, ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
+  async resolve({ stages, renames = [], ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
-    const allShas = [], paths = [...stages.keys()];
-    for (const e of stages.values()) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
+    const allShas = [], paths = [...stages.keys()], renamed = new Set(renames.flatMap(r => [r.base, r.ours, r.theirs]));
+    for (const [p, e] of stages) if (!renamed.has(p)) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
     const [blobCache, authOurs, authTheirs] = await Promise.all([
       allShas.length ? this.readBlobs(allShas) : new Map(), this.authorsFor(ours, paths, members), this.authorsFor(theirs, paths, members),
     ]);
@@ -1745,7 +1738,21 @@ class SyncEngine {
       return ids.has(dev) ? "ours" : [...ids].some(i => (i.length === 36) === (dev.length === 36)) ? "theirs" : newerSide(p);
     };
     const blob = async e => (!e ? null : blobCache.get(e.sha) ?? (await this.git.run(["cat-file", "blob", e.sha])).stdout);
+    if (renames.length) {
+      const [left, right] = await Promise.all([this.treeEntries(ours, renames.map(r => r.ours)), this.treeEntries(theirs, renames.map(r => r.theirs))]);
+      for (const r of renames) {
+        const a = left.get(r.ours), b = right.get(r.theirs);
+        if (!a || !b) throw new SyncStop("blocked", "Orbit Sync could not verify both renamed files, so neither version was replaced.");
+        await drop(r.base);
+        await putEntry(r.ours, a.mode, a.sha);
+        await putEntry(r.theirs, b.mode, b.sha);
+        if (![r.base, r.ours, r.theirs].some(p => derived(p) || diagnosticsPath(p) || deviceFile(p))) {
+          await record(r.ours, { kind: "special", ...r, theirsPath: r.theirs });
+        }
+      }
+    }
     for (const [p, e] of stages) {
+      if (renamed.has(p)) continue;
       const [base, mine, other] = [e[1], e[2], e[3]], dev = deviceFile(p);
       if (dev && ![base, mine, other].some(i => i && SPECIAL.has(i.mode))) {
         const keep = (await deviceSide(p, dev)) === "ours" ? mine : other;

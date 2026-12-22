@@ -24,6 +24,43 @@ test("a nested repository appears once under Not synced without exposing private
   assert.ok(skipped.some(i => i.path === "Private/" && i.reason === "inside the private folder"));
 });
 
+test("different renames keep each parent's exact text and report both destinations once, even with a conflicting edit", async t => {
+  const s = scratchRepos(), edited = "notes/plan.md", plain = "notes/budget.md";
+  t.after(s.cleanup);
+  const body = Array.from({ length: 24 }, (_, i) => `line ${i}\n`).join(""), mine = body.replace("line 5", "Bob"), other = body.replace("line 5", "Anna");
+  s.commitAs(s.maint, "plans", { [edited]: body, [plain]: "budget\n", "notes/unrelated.md": body });
+  s.git(s.bob, "pull", "-q", "--ff-only");
+  const paths = [
+    [edited, "notes/Bob's plan.md", "notes/Anna's plan.md", mine, other],
+    [plain, "notes/Costs.md", "notes/Expenses.md", "budget\n", "budget\n"],
+  ];
+  const changes = {};
+  for (const [base, ours, theirs, left, right] of paths) {
+    s.git(s.bob, "mv", base, ours);
+    s.write(s.bob, ours, left);
+    changes[base] = null;
+    changes[theirs] = right;
+  }
+  s.commitAs(s.maint, "different names", changes);
+  const engine = engineFor(s, s.bob);
+  t.after(() => engine.stop());
+  await engine.cycle("manual");
+  assert.equal(engine.status().state, "synced", engine.status().detail);
+  const records = s.git(s.remote, "ls-tree", "-r", "--name-only", "collab").split("\n")
+    .filter(p => p.includes("/conflicts/")).map(p => JSON.parse(s.remoteText(p)));
+  for (const [base, ours, theirs, left, right] of paths) {
+    assert.equal(s.remoteText(ours), left);
+    assert.equal(s.remoteText(theirs), right);
+    assert.equal(s.remoteText(base), null);
+    const rec = records.find(r => r.path === ours);
+    assert.ok(rec, `missing rename record for ${ours}`);
+    assert.deepEqual([rec.kind, rec.base, rec.ours, rec.theirs, rec.oursLogin, rec.theirsLogin, rec.copyPath],
+      ["special", base, ours, theirs, "bob", "maint", ""]);
+  }
+  assert.equal(records.length, paths.length);
+  assert.equal(s.remoteText("notes/unrelated.md"), body);
+});
+
 const clash = (listed, changed, configDir) => pathClashes(listed, changed, configDir).map(item => [item.path, item.with]);
 
 test("a pulled name that differs from another only in letter case is a clash, at any depth", () => {

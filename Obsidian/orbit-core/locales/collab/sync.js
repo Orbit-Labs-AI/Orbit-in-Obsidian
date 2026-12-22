@@ -118,6 +118,8 @@ module.exports = Object.assign({}, require("./common"), {
   "@{a} deleted this file while @{b} changed it": "@{a} 删除了这个文件，而 @{b} 修改了它",
   "Keep the file": "保留文件",
   "@{login} made this file's name a folder; your file was saved as a copy.": "@{login} 把这个文件名变成了文件夹，你的文件已另存为副本。",
+  "Orbit Sync could not verify both renamed files, so neither version was replaced.": "Orbit 同步无法核对改名后的两个文件，两份都保留了原样。",
+  "The same file was renamed to “{ours}” and “{theirs}”. Compare both saved versions before choosing a name.": "同一文件分别改名为“{ours}”和“{theirs}”，两份都已保留，请比较后再决定用哪个名字。",
   "The link or submodule changed on both sides; this version stays.": "两边同时修改了这个链接或子模块，保留当前版本。",
   "Got it": "知道了",
   "A structured value differs; open the file to compare.": "结构化的值不同，请打开文件对照。",

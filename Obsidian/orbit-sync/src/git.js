@@ -239,6 +239,31 @@ async function lsTreeBlobs(git, tree, paths, options) {
 
 async function lsTreeNames(git, tree, paths) { return new Set(await listTree(git, tree, ["-r", "--name-only"], paths)); }
 
+function parseMergeTree(raw) {
+  const fields = raw.split("\0"), stages = new Map(), renames = [];
+  let i = 1;
+  for (; fields[i]; i++) {
+    const m = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(fields[i]);
+    if (!m) continue;
+    if (!stages.has(m[4])) stages.set(m[4], {});
+    stages.get(m[4])[m[3]] = { mode: m[1], sha: m[2] };
+  }
+  for (i++; fields[i];) {
+    const count = Number(fields[i++]);
+    if (!Number.isInteger(count) || count < 0 || i + count + 2 > fields.length) break;
+    const type = fields[i + count];
+    if (count === 3 && type === "CONFLICT (rename/rename)") {
+      const paths = fields.slice(i, i + count);
+      if (paths.every((p, j) => {
+        const e = stages.get(p);
+        return e && Object.keys(e).length === 1 && e[j + 1]?.mode.startsWith("100");
+      })) renames.push({ base: paths[0], ours: paths[1], theirs: paths[2] });
+    }
+    i += count + 2;
+  }
+  return { tree: fields[0], stages, renames };
+}
+
 function parseStatus(raw) {
   const fields = raw.split("\0"), entries = [];
   for (let i = 0; i < fields.length; i++) {
@@ -457,5 +482,5 @@ module.exports = {
   createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid, bytesForBlob, lfBytes, versionInHistory,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
-  parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
+  parseMergeTree, parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };
