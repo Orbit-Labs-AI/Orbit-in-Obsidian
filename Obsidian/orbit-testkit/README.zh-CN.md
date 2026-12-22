@@ -224,7 +224,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## Markdown 视图
 
-`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认只合并双方各一段且互不重叠的改动；如有重叠，请传入 `merge(base, draft, outside)`。用完调用 `view.unload()`。
+`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认按编辑器中的位置比较 LF 和 CRLF 文本，合并双方各一段且互不重叠的改动。合并成功后，视图才把保留原换行符的磁盘文本作为新的保存基线。改动有重叠时，请传入自定义的 `merge(base, draft, outside)`；合并失败时，原来的基线和草稿都不变。用完调用 `view.unload()`。
 
 ## 工作区与窗格
 

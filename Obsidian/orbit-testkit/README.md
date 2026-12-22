@@ -224,7 +224,7 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Markdown views
 
-`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or await `view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger handles one disjoint edit per side; pass `merge(base, draft, outside)` for overlapping patches. Call `view.unload()` when done.
+`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or use `await view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger compares LF and CRLF text in editor coordinates and handles one disjoint edit per side. The view keeps the original line endings of the new disk text as its saved base only after a successful merge. Overlapping edits need a custom `merge(base, draft, outside)`; a failed merge leaves the previous base and the draft intact. Call `view.unload()` when done.
 
 ## Workspace and leaves
 
