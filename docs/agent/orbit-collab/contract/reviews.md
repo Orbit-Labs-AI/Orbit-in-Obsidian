@@ -31,7 +31,7 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 | `approved` | `success` | `bob 已审阅通过` | `pending` |
 
 1. A page is under review when `Reviewer` names a member and the page holds a review line. A request adds the line when it is missing. Without an ID in the line the review has no decision yet.
-2. The state comes from the decision. The line only shows it: a colour changed by hand approves nothing.
+2. The state comes from the decision. The line only shows it: a colour changed by hand approves nothing. Only while a review has no decision do the views take the colour as its state. If the line is green then, `check` answers `incomplete`.
 3. A line with an ID counts anywhere at the top level of the page, one without an ID only in the first 20 lines of the text. The first one counts.
 4. These texts are always Chinese.
 
