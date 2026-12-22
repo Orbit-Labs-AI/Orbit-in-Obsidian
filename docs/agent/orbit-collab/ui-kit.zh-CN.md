@@ -95,7 +95,7 @@ added: 2026-12-23
 | `dialog(app, { title, size, primary, cancel })` | `structures.js` | 带一个主要操作的对话框。操作完成后关闭，除非操作失败或返回 `false` | 调用 `open()`；在 `primary.run(handle)` 里返回这项工作的 Promise。`load(run, { render })` 用来填充正文 |
 | `props(parent, rows)`、`disclosure(parent, { title, note, build })`、`meta(parent, items)` | `structures.js` | 名称和对应的值；可以折叠的详情；一行简要信息 | `set(rows)`；`dispose()`；`update(items)` |
 | `confirm(anchor, { title, text, confirmLabel })` | `overlay.js` | 执行操作前的询问 | 等待结果：`true` 或 `false` |
-| `toast(target, { text, action })` | `overlay.js` | 会自动消失的消息，设 `timeoutMs: 0` 时一直保留到被关闭；最多带一个操作，例如**撤销** | |
+| `toast(target, { text, action })` | `overlay.js` | 会自动消失的消息，设 `timeoutMs: 0` 时一直保留到被关闭，也不会被后来的消息挤掉；最多带一个操作，例如**撤销**；`onClose(reason)` 说明它为什么消失 | |
 | `floating(anchor, build, { kind, placement, dismiss })` | `floating.js` | 其他各种浮层；弹出层、菜单和 `confirm` 都以它为基础 | |
 
 1. 新的浮层会关闭同一窗口里的其他浮层，只有两种例外：自己的锚点元素所在的浮层，以及点击外部时不一定关闭的浮层。悬停提示只关闭其他悬停提示。

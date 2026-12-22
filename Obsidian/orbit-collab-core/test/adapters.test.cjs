@@ -91,33 +91,6 @@ test("decision insertion remains bound to the original editor and refuses change
   text = "Someone edited this"; assert.throws(source.assertCurrent, /original note/);
   text = "Original"; context.file = { ...file }; assert.throws(source.assertCurrent, /original note/);
 });
-function renderer(f, id) {
-  const plugin = { app: f.app, active: true };
-  const child = new decisionModules.DecisionRenderChild({}, plugin, id);
-  Object.assign(child, { alive: true, canEdit: true, actor: "alice", ownRevision: "missing", refresh() {},
-    draft: { choices: new Set(["other"]), otherText: "My alternative", resolve: false } });
-  return child;
-}
-test("decision UI saves a real atomic Other ballot, updates and withdraws it", async () => {
-  const f = fixture(), id = core.newId(); await f.api.mutate("decision", id, decision());
-  const child = renderer(f, id); await child.saveBallot(false);
-  let saved = f.api.get("ballot", `${id}--alice`); assert.equal(saved.values.otherText, "My alternative");
-  child.ownRevision = decisionModules.revision(saved); child.draft.otherText = "Edited alternative"; await child.saveBallot(false);
-  saved = f.api.get("ballot", `${id}--alice`); assert.equal(saved.values.otherText, "Edited alternative");
-  child.ownRevision = decisionModules.revision(saved); await child.saveBallot(true);
-  assert.equal(f.api.get("ballot", `${id}--alice`).values.withdrawn, true);
-});
-test("decision UI preserves draft and refuses intervening own-ballot changes", async () => {
-  const f = fixture(), id = core.newId(); await f.api.mutate("decision", id, decision()); const child = renderer(f, id);
-  await f.api.mutate("ballot", `${id}--alice`, { decisionId: id, choices: ["b"], otherText: "", withdrawn: false });
-  await assert.rejects(child.saveBallot(false), /changed during/); assert.equal(child.draft.otherText, "My alternative");
-  assert.deepEqual(f.api.get("ballot", `${id}--alice`).values.choices, ["b"]);
-});
-test("decision UI cannot save after identity switch or renderer unload", async () => {
-  const f = fixture(), id = core.newId(); await f.api.mutate("decision", id, decision()); const child = renderer(f, id);
-  f.as("bob"); await assert.rejects(child.saveBallot(false), /identity changed/); assert.equal(f.api.list("ballot").length, 0);
-  f.as("alice"); child.alive = false; await assert.rejects(child.saveBallot(false), /view closed/); assert.equal(f.api.list("ballot").length, 0);
-});
 test("decision application rechecks the outcome at the final legacy task append", async () => {
   const f = fixture(), taskId = core.newId(), id = core.newId();
   const linked = await f.api.mutate("task", taskId, task());

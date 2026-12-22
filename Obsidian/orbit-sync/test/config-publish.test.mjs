@@ -150,24 +150,26 @@ test("an update that replaces an older build after the check is never undone as 
   }
 });
 
-for (const raced of [MAIN, MANIFEST]) {
-  test(`replacing ${raced} after the check cannot publish part of a plugin or its manifest`, async t => {
-    const { s, dir, git, write, cycle, remote } = setup(t);
+const later = { [MAIN]: "different", [MANIFEST]: manifest("v3") };
+for (const raced of [MAIN, MANIFEST]) for (const [command, shared, outcome] of [["update-index", "v1", "keeps all of it back"], ["write-tree", "v2", "publishes what was checked, whole"]]) {
+  test(`replacing ${raced} between the check and git ${command} ${outcome}`, async t => {
+    const { s, dir, read, git, write, cycle, remote } = setup(t), { run, trimmed } = git;
     write({ ...files("v2"), [MANIFEST]: manifest("v2"), [NOTE]: "draft" });
-    const trimmed = git.trimmed;
     let swapped = false;
-    git.trimmed = async (args, opts) => {
-      if (!swapped && args[0] === "write-tree") {
+    const racing = call => async (args, opts) => {
+      if (!swapped && args[0] === command) {
         swapped = true;
-        write({ [raced]: raced === MAIN ? "different" : manifest("v3") });
+        write({ [raced]: later[raced] });
         s.git(dir, "add", "--", raced);
       }
-      return trimmed(args, opts);
+      return call(args, opts);
     };
+    Object.assign(git, { run: racing(run), trimmed: racing(trimmed) });
     await cycle();
     assert.ok(swapped);
     assert.equal(remote(NOTE), "draft");
-    for (const p of paths) assert.equal(remote(p), files("v1")[p]);
-    assert.equal(remote(MANIFEST), manifest("v1"));
+    for (const p of paths) assert.equal(remote(p), files(shared)[p]);
+    assert.equal(remote(MANIFEST), manifest(shared));
+    assert.equal(read(raced), later[raced]);
   });
 }
