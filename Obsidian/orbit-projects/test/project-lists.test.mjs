@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createViewEnv, shownRows } from "./helpers/view-env.mjs";
 import { issue, pullRequest } from "./helpers/fake-github.mjs";
-import { repo } from "./helpers/project-session.mjs";
+import { answer, projectSession, repo } from "./helpers/project-session.mjs";
 
 test("an explicit unlock restores replies while a partial refresh keeps the conversation locked", async t => {
   const row = { ...issue(repo, 1), locked: true, active_lock_reason: "resolved" };
@@ -51,4 +51,28 @@ test("Related to me counts comment-only reviewers after list and verdict refresh
   await h.settle();
   assert.equal(count(), 2);
   assert.equal(shownRows(h.view).length, 2);
+});
+
+test("Request review sends every distinct login or makes no change, including on partial GraphQL answers", async t => {
+  const h = await projectSession(t, ({ body: { query, variables } }) => {
+    if (query.includes("requestReviews")) return answer({ data: { requestReviews: { clientMutationId: null } } });
+    const data = { viewer: { login: "alice" }, repository: { issueOrPullRequest: { id: "pr1", __typename: "PullRequest" } } };
+    const errors = [];
+    for (const [key, login] of Object.entries(variables)) if (/^u\d+$/.test(key)) {
+      if (login === "missing") errors.push({ type: "NOT_FOUND", path: [key] });
+      else data[key] = { id: login.toLowerCase() };
+    }
+    return answer({ data, errors });
+  });
+  h.plugin.afterOwnAction = () => {};
+  const request = logins => h.plugin.runAction({ repo }, 1, "request-review", { logins, confirmed: true });
+  await assert.rejects(request(["bob", "missing"]), /missing/);
+  assert.equal(h.calls.length, 1);
+  await assert.rejects(request(["bob", "bad!"]), /review|审阅/);
+  const logins = Array.from({ length: 16 }, (_, n) => "user" + n);
+  await assert.rejects(request(logins), /15/);
+  assert.equal(h.calls.length, 1);
+  assert.equal(await request(["@Bob", "bob", "carol"]), true);
+  assert.equal(h.calls.length, 3);
+  assert.deepEqual(h.calls.at(-1).body.variables.users, ["bob", "carol"]);
 });
