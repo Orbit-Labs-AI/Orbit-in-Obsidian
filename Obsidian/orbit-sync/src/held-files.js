@@ -6,7 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { t } = require("../../orbit-core/runtime/i18n");
 const policy = require("./config-policy");
 const trust = require("./trust");
-const { lsTreeBlobs, versionInHistory } = require("./git");
+const { lsTreeBlobs, versionInHistory, committedHere } = require("./git");
 const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
@@ -187,7 +187,7 @@ class HeldFiles {
     if (verdict.reason === "untrusted") {
       if (verdict.sha) want = (await this.blobsIn(verdict.sha, [p])).get(p);
       if (!want && attributes) want = EMPTY_BLOB;
-      if (want === null && head && build && (atHead || !disk) && had !== head) want = had;
+      if (want === null && head && build && (atHead || !disk) && had !== head && !(atHead && await committedHere(this.git, this.config.currentHead() || "HEAD", p))) want = had;
       if (want !== null && want !== disk && changedHere && (!want || attributes)) want = null;
     } else {
       const listed = verdict.reason === "manifest";
@@ -257,7 +257,7 @@ class HeldFiles {
     await this.held.drop(paths);
   }
 
-  async checkPulled(paths, before) {
+  async checkPulled(paths, before, here = new Map()) {
     await this.held.refresh();
     const context = this.config._newCtx(), plans = [], taken = [], behind = new Set(), own = this.ownDevice();
     let heads, earlier = new Map(), again = false;
@@ -265,6 +265,7 @@ class HeldFiles {
       heads = await this.headBlobs(paths);
       if (before) earlier = await this.blobsIn(before, paths).catch(() => this.blobsIn(before, paths));
     } catch (e) {
+      await this.held.defer([...here.keys()], "");
       await this.held.defer(paths, before);
       this.config.warnOnce("config.tree-unavailable", { error: tagOf(e) });
       this.problem();
@@ -287,7 +288,7 @@ class HeldFiles {
         taken.push(p);
         continue;
       }
-      const plan = await this.planFor(p, verdict, { head, ...state, ran, had: entry ? entry.disk : earlier.get(p) ?? null, context })
+      const plan = await this.planFor(p, verdict, { head, ...state, ran, had: entry ? entry.disk : here.has(p) ? here.get(p) : earlier.get(p) ?? null, context })
         .catch(() => ({ path: p, entry: { head, disk: state.disk, reason: "unverified", found: true }, write: false }));
       if (!plan) { taken.push(p); continue; }
       plans.push(plan);

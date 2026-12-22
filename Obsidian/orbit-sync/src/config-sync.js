@@ -1194,7 +1194,7 @@ class ConfigSync {
       this.warnOnce("config.team-check-failed", { error: errTag(e) });
     }
   }
-  async verifyPulledObsidian(paths, before = "") {
+  async verifyPulledObsidian(paths, before = "", here = new Map()) {
     if (!Array.isArray(paths) || !paths.length) return [];
     await this.ensureState();
     this.invalidateTrust(paths);
@@ -1202,7 +1202,7 @@ class ConfigSync {
     let kept = [];
     if (checked.length && this.git) {
       if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) await this.readSync();
-      if (this.syncError?.error !== "missing") kept = await this.heldFiles.checkPulled(checked, before);
+      if (this.syncError?.error !== "missing") kept = await this.heldFiles.checkPulled(checked, before, here);
     }
     const covered = new Set(paths), delta = this.trustDelta;
     if (before && before === this.memo.checked && delta?.from === before && delta.head === head && delta.changed
