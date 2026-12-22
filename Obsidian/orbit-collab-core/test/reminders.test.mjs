@@ -218,6 +218,29 @@ test("listing again without a change of its inputs computes nothing, and a chang
   service.dispose();
 });
 
+test("a review to-do follows the reviewers, authors and round start without a journal change", async t => {
+  const f = fixture({ device: null, notify: true });
+  const page = { path: "Docs/Plan.md", state: "pending", round: 1, reviewers: ["bob"], authors: ["bob"] };
+  f.plugin.reviewService = { list: () => [page], describe() {} };
+  const service = await started(new ReminderService(f.plugin));
+  t.after(() => service.dispose());
+  assert.deepEqual(service.list(), []);
+  page.reviewers = ["alice"];
+  f.app.workspace.trigger("orbit-workspace:changed", { documents: { changed: [page.path], removed: [] } });
+  assert.deepEqual(service.list().map(r => r.category), ["page-review"]);
+  page.updated = 123;
+  service.list();
+  assert.equal(f.counts.taskLists, 2);
+  page.reviewers = ["bob"];
+  assert.deepEqual(service.list(), []);
+  Object.assign(page, { state: "changes-requested", round: 2, since: "2026-01-01T00:00:00Z" });
+  assert.deepEqual(service.list(), []);
+  page.authors = ["alice"];
+  assert.deepEqual(service.list().map(r => r.category), ["page-revise"]);
+  page.since = "2026-01-02T00:00:00Z";
+  assert.equal(service.list()[0].since, page.since);
+});
+
 test("reminders read the workspace's shared snapshot instead of a copied task list", async () => {
   const f = fixture({ device: null, notify: true });
   const shared = Object.freeze([Object.freeze(task("t1"))]);

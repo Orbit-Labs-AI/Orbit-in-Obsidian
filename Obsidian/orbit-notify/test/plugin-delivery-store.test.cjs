@@ -226,6 +226,11 @@ test("a cursors file older than the state file is ignored; a newer one gives the
   } finally { f.cleanup(); }
 });
 
+test("a device that keeps receipts in data.json refuses to start over an unreadable file", async () => {
+  const store = new DeliveryStore({ readData: async () => undefined, initial: initialState });
+  await assert.rejects(store.load(), /Preserve data.json/);
+});
+
 test("a device without a vault folder keeps the whole state in data.json, as the installed build does", async () => {
   const writes = [];
   const store = new DeliveryStore({ folder: deliveryFolder({ basePath: "", pluginDir: ".obsidian/plugins/orbit-notify", device: "device-1" }), initial: initialState,
