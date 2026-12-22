@@ -109,3 +109,23 @@ test("Load the latest values takes over what a colleague changed, keeps every ot
     ["Write the brief today", "Ten minutes of typing.", "urgent", ["docs"], ["Notes/mine.md"], [other.id], ["alice", "carol"]],
   );
 });
+
+test("Edit task leaves the people and relations a colleague changed alone when I changed none of them", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const { id: other } = await f.createTask({ title: "Other", assignees: ["alice"] });
+  for (const [field, value] of [["assignees", ["alice", "bob"]], ["related", [other]], ["blockedBy", [other]], ["parentId", other]]) {
+    const { id } = await f.createTask({ title: "Plan", assignees: ["alice"] });
+    const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(id));
+    editor.open();
+    editor.setField("description", "保留说明");
+    await f.change("bob", id, { [field]: value });
+    editor.form.emit("submit");
+    await f.settle();
+    assert.ok(editor.disposed, field + ": " + editor.live.textContent);
+    await f.service.scan();
+    const saved = f.stored(id);
+    assert.deepEqual([field === "assignees" ? saved.assignees : saved.values[field]].flat(), [value].flat(), field);
+    assert.equal(saved.values.description, "保留说明");
+  }
+});
