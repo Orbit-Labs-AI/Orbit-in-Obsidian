@@ -21,7 +21,7 @@ const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, input, select, property, titleCase,
   conflicted, same, copy, short, dateTime, taskTitle, friendly, richText, sourceMarkdown,
   renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank, changedFields, assertUnchanged,
-  renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
+  renderConflicts, canShowStatus, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
   openTaskLocation, commentsApi, commentsPlaceholder, localDay, options, collator,
   followTasks, chip, kitControls, memberLabelMap, compareTasks, between, rank, adminState, MENTION_KINDS,
   documentLinks, taskFields, noteName, holdsRelated, plainTitleOf, taskIndexOf, memberTaskNotePath,
@@ -1707,8 +1707,7 @@ for (const m of ["update", "copyLink", "focusComment", "loadActivity", "saveFiel
 }
 
 function announce(plugin, text, tone = "success", action = null) {
-  const shown = v => Boolean(v?.contentEl?.isConnected && (typeof v.contentEl.isShown === "function" ? v.contentEl.isShown() : v.contentEl.offsetParent !== null));
-  const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(l => l.view).find(v => typeof v?.showStatus === "function" && shown(v));
+  const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(l => l.view).find(v => typeof v?.showStatus === "function" && canShowStatus(v));
   if (view) view.showStatus(text, tone, action); else new Notice(text);
 }
 

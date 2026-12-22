@@ -83,7 +83,10 @@ function runHostAttempt(host, plugin, label, action, ctrl) {
   return plugin.run(label, async () => {
     host.error = "";
     try { await action(); }
-    catch (err) { host.error = t("{field}: {value}", { field: t(label), value: errorText(err) }); }
+    catch (err) {
+      if (host.disposed) throw err;
+      host.error = t("{field}: {value}", { field: t(label), value: errorText(err) });
+    }
     if (!host.disposed) host.showError?.(host.error);
   }, ctrl);
 }

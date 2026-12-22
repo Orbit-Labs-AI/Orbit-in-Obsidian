@@ -665,3 +665,37 @@ test("Due today, overdue badges and counts follow local midnight and a sleeping 
   t.mock.timers.tick(15 * 60000);
   assert.equal(refresh.calls, 0);
 });
+
+test("A closed dialog reports its late refusal once, even after the busy deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin);
+  editor.open();
+  let refuse;
+  const attempt = editor.attempt("Save task", () => new Promise((_, reject) => { refuse = reject; }), editor.save);
+  editor.close();
+  t.mock.timers.tick(ACTION_DEADLINE_MS);
+  await attempt;
+  refuse(new Error("Save refused"));
+  await settle();
+  assert.equal(f.host.Notice.messages.length, 1);
+  assert.match(f.host.Notice.messages[0], /Save refused/);
+});
+
+for (const state of ["closed", "hidden"]) {
+  test(`A move refused after the Board is ${state} raises one notice instead of refreshing the old view`, async t => {
+    const f = await createBoardFixture();
+    t.after(() => f.cleanup());
+    let refuse;
+    const move = f.plugin.run("Move task", () => new Promise((_, reject) => { refuse = reject; }), null, f.view);
+    if (state === "closed") await f.view.onClose();
+    else f.view.contentEl.isShown = () => false;
+    const refresh = countCalls(f.view, "refreshSafely");
+    refuse(new Error("Move refused"));
+    assert.equal(await move, false);
+    assert.equal(f.host.Notice.messages.length, 1);
+    assert.match(f.host.Notice.messages[0], /Move refused/);
+    assert.equal(refresh.calls, 0);
+  });
+}

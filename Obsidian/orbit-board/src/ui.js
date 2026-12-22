@@ -470,6 +470,13 @@ function renderConflicts(parent, record, snapshot) {
   }
 }
 
+function canShowStatus(view) {
+  const el = view?.contentEl;
+  return Boolean(view?.statusLine?.isConnected && el?.isConnected
+    && require("../../orbit-core/runtime/visibility").leafVisible(view)
+    && (typeof el.isShown === "function" ? el.isShown() : el.offsetParent !== null));
+}
+
 function errorText(error) {
   const src = error instanceof Error ? error.message : "The action could not be completed.";
   const msg = t(src, error instanceof Error && error.values && typeof error.values === "object" ? error.values : {});
@@ -559,7 +566,7 @@ module.exports = {
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
   documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
-  renderConflicts, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
+  renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
   kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,

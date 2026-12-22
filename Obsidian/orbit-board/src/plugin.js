@@ -160,7 +160,7 @@ function statusView(plugin, control) {
 
 function reportActionFailure(_plugin, label, error, target) {
   const text = t("{field}: {value}", { field: t(label), value: ui().errorText(error) });
-  if (target) { target.showStatus(text); target.refreshSafely?.(true); }
+  if (ui().canShowStatus(target)) { target.showStatus(text); target.refreshSafely?.(true); }
   else new Notice(text);
 }
 
