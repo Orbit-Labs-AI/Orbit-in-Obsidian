@@ -40,9 +40,9 @@ added: 2026-12-23
 
 ## 插件怎样互相调用
 
-1. 一个插件给别人用的，都在它的 `api` 里，这样读取：`app.plugins.plugins["orbit-identity"]?.api`。大多数都带有 `version`，说明怎样使用。除了 `api`，别的插件只能读 `manifest`、`onExternalSettingsChange` 和 `hasUnsavedWork`；其余部分每个构建版本都可能改动，新代码去读它们会被 `rule-plugin-interfaces` 拦下。`api` 从插件加载时起存在，到卸载时为止，所以每次用时都要重新读取，不要留着副本。没有它时，就不做需要它的事，或者说明缺了哪个插件。
+1. 一个插件给别人用的，都在它的 `api` 里，这样读取：`app.plugins.plugins["orbit-identity"]?.api`。大多数都带有 `version`，说明怎样使用。除了 `api`，别的插件只能读 `manifest`、`onExternalSettingsChange` 和 `hasUnsavedWork`；其余部分每个构建版本都可能改动，新代码去读它们会被 `rule-plugin-interfaces` 拦下。`api` 在插件加载过程中出现，卸载时消失，所以每次用时都要重新读取，不要留着副本。没有它时，就不做需要它的事，或者说明缺了哪个插件。
 2. Orbit Identity 还把自己的 `api` 和其中几部分按名字注册：`capabilities.js` 的 `getCapability(app, "access")` 给出这一部分；Identity 关闭时给出 `null`。名字有 `identity`、`access`、`reviews`、`properties`、`documentLifecycle`、`moves`、`references`、`changes` 和 `shared`。一个插件占着的名字，别的插件不能再注册。
-3. 要在另一个插件里打开什么，用路由：`router.js` 的 `getRouter(app).open(route, payload)`。没有插件提供这个路由时，它返回 `false`。现有的路由是 Orbit Board 的 `board.openTask`、`board.openDecision` 和 `board.openSection`，Orbit Identity 的 `changes.open`，Orbit Projects 的 `projects.openItem`。
+3. 要在另一个插件里打开什么，用路由：`router.js` 的 `getRouter(app).open(route, payload)`。没有插件提供这个路由时，它返回 `false`。Orbit Board 注册了 `board.openTask`、`board.openDecision` 和 `board.openSection`，Orbit Identity 注册了 `changes.open`，Orbit Projects 注册了 `projects.openItem`。
 4. `app.workspace` 上的事件告诉别的插件发生了什么，例如 `orbit-workspace:changed`。各个契约页列出自己主题的事件。等待一个没人发出的事件，会被 `rule-event-senders` 查出来。
 5. 每个插件都是一个打包文件，每个模块在里面都有自己的一份，所以两个插件从不共用模块里的变量。整个应用或整个窗口只能有一份的东西，例如调度器、变更总线和界面组件库的样式表，挂在应用或窗口上，用 `Symbol.for("orbit.startup.v1")` 这样的键，所有打包文件都用同一份。每个键归一个模块所有，由 `rule-registry-keys` 检查。
 6. Agent 通过 [Agent 桥](agent-bridge-reference.md)（英文）访问插件。
@@ -50,7 +50,7 @@ added: 2026-12-23
 ## 启动
 
 1. Obsidian 逐个加载插件。因此，插件的 `onload` 先注册视图、命令和功能区图标，然后才第一次 `await`；之后也只等待读取这台设备上的文件，例如自己的设置。测试 `rule-startup` 和 `startup-budget` 保证这一点。
-2. 其余的工作都交给调度器：`startup.js` 的 `startupScheduler(app).schedule(task, options)`。它在 Obsidian 的布局就绪后开始执行，按 `priority` 排序：先 `visible`，再 `user`，再 `background`，最后是 `idle`。
+2. 要等 Obsidian 的布局就绪之后再做的工作，交给调度器：`startup.js` 的 `startupScheduler(app).schedule(task, options)`，不用 `onLayoutReady`。调度器按 `priority` 依次启动任务：先 `visible`，再 `user`，再 `background`，最后是 `idle`。
 3. 任务可以在 `after` 里写明等哪些里程碑。里程碑只说明第一次尝试已经结束，失败了也算。任务等了 60 秒，或者等够自己的 `waitMs`，就照常运行，并从 `missed` 得知还缺什么。
 4. 在里程碑 `idle` 之前，`gitSlot()` 最多同时给出 2 个 Git 名额。想提前运行 Git 的，先等到一个名额，用完归还。
 5. 插件卸载时收回自己的里程碑。更新之后，其他插件会等新的里程碑。
@@ -86,14 +86,14 @@ added: 2026-12-23
 
 1. `frame.js` 的 `frameScheduler(window)` 为每个窗口提供一个帧调度器；代码自己去申请帧，会被 `rule-frame-timing` 拦下。每一帧里，所有 `read` 都排在 `write` 前面，页面只需排版一次。`task` 在这一帧之后运行，`sliceWork` 把耗时的工作切成每段 8 毫秒。
 2. 隐藏的窗口不会画帧，工作就不等帧，直接运行。只有看得见时才需要的工作，用 `whenVisible` 等到视图显示。
-3. 视图先显示这台设备上次保存的样子，或者占位骨架，再通过加载状态读取数据；加载状态总会结束，见[加载](ui-kit.zh-CN.md#加载)。
+3. 视图的 `onOpen` 从不等待数据，由 `rule-startup` 检查。视图先显示这台设备上次保存的样子，或者占位骨架，再通过加载状态读取数据；加载状态总会结束，见[加载](ui-kit.zh-CN.md#加载)。
 
 ## 打包文件与样式表
 
 1. `build.mjs` 把每个插件的 `src/plugin.js` 和它引用的所有模块打包成一个 `main.js`。它去掉注释，把 ASCII 以外的字符写成转义，并检查代码除此之外完全相同。遇到路径需要计算才能得出的 `require`，或者 Obsidian 和 Node 都不自带的模块，构建会停下。
 2. 每个打包文件都带有构建标识 `<suite version>+<BUILD>`。`BUILD` 写在 `orbit-identity/src/plugin.js` 里。
 3. 界面组件库的样式表作为文字放在打包文件里。插件的 `styles.css` 只写插件自己的规则；重复了组件库的规则，构建会停下。
-4. 每个窗口为它用到的每个样式层放一个 `<style>` 元素，由第一个需要这一层的部件加上。两个构建版本相遇时，保留较新的那份。最后一个使用组件库的插件卸载时，把它们一并移除。
+4. 每个窗口里，组件库的每个样式层最多有一个 `<style>` 元素，由第一个需要这一层的部件加上。两个构建版本相遇时，保留较新的那份。最后一个使用组件库的插件卸载时，把它们一并移除。
 
 ## 什么存在哪里
 
