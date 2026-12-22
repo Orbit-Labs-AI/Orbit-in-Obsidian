@@ -229,7 +229,7 @@ describe("the store's layout on a real disk", () => {
       await layout.watchLayout(first)();
       const later = bundledCopy(), answered = await later.followLayout(second);
       assert.deepEqual([answered, layout.currentLayout(), layout.place("events")], [2, 2, `${ROOT}/log/events`]);
-      await second.layoutReady();
+      await layout.layoutReady();
     } finally { fs.chmodSync(root, 0o755); first.unload(); second.unload(); }
   }));
 
