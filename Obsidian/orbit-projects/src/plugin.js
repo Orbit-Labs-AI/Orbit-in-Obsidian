@@ -597,8 +597,9 @@ class OrbitProjectsPlugin extends Plugin {
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
   }
+  githubLogin() { return this.connection.state().login || this.expectedLogin || this.actor() || ""; }
   confirmGitHub({ anchor = null, label = "" } = {}) {
-    const login = this.connection.state().login || this.expectedLogin || this.actor() || "?";
+    const login = this.githubLogin() || "?";
     return askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login }), confirmLabel: label || t("Post") });
   }
   afterOwnAction(project, number, kind = null) {

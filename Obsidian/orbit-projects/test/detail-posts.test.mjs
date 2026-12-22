@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import { answer, item, projectSession, repo } from "./helpers/project-session.mjs";
 import { createViewEnv } from "./helpers/view-env.mjs";
+import { obsidianState } from "./helpers/mock-env.mjs";
 import { issue } from "./helpers/fake-github.mjs";
 
 function panel(h) {
@@ -29,6 +30,21 @@ async function session(t) {
   h.posts = () => h.calls.filter(q => q.method === "POST").length;
   return h;
 }
+
+test("posting or retrying after an account switch explains the refusal and keeps the original reply", async t => {
+  const h = await session(t), p = panel(h);
+  await p.post("comment", "original");
+  const [entry] = h.failed();
+  const notices = obsidianState.notices.length;
+  p.confirmPost = async () => { await h.switchTo("bob"); return true; };
+  await p.retryPost(entry);
+  await p.post("comment", "stale");
+  assert.equal(h.posts(), 1);
+  const changed = h.load("orbit-core/runtime/i18n").t("The GitHub connection changed. Check the account and try again.");
+  assert.deepEqual(obsidianState.notices.slice(notices), [changed, changed]);
+  await h.switchTo("alice");
+  assert.deepEqual(h.bodies(), ["original"]);
+});
 
 test("overlapping retries keep each refused comment until its own acknowledgement", async t => {
   const h = await session(t), p = panel(h);

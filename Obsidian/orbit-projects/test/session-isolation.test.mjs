@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createGate } from "../../orbit-testkit/gate.mjs";
 import { projectSession, repo, item, cardUrl, answer, turn } from "./helpers/project-session.mjs";
 
 test("a stale login cannot restore a disconnected credential or grant the next actor an override", async t => {
@@ -88,8 +89,37 @@ test("an account change cancels the action that another actor confirmed", async 
   const action = h.plugin.runAction({ repo }, 1, "close");
   await h.switchTo("bob");
   gate.resolve(true);
-  await action.catch(() => false);
+  await assert.rejects(action, { code: "session-changed" });
   assert.equal(h.calls.length, 0);
+});
+
+test("the viewer returned by the action lookup must be the confirmed account", async t => {
+  for (const login of ["bob", undefined]) {
+    const h = await projectSession(t, () => answer({ data: {
+      viewer: { login }, repository: { issueOrPullRequest: { id: "P", __typename: "PullRequest" } }, closePullRequest: {},
+    } }));
+    h.plugin.confirmGitHub = async () => true;
+    await assert.rejects(h.plugin.runAction({ repo }, 1, "close"), { code: "session-changed" });
+    assert.equal(h.calls.length, 1);
+    assert.match(h.calls[0].body.query, /^query/);
+  }
+});
+
+test("merging rejects a changed viewer even when the vault actor and connection generation stay the same", async t => {
+  const h = await projectSession(t);
+  const gate = createGate(), confirm = gate.faults.hold("confirm");
+  t.after(confirm.release);
+  let writes = 0;
+  h.plugin.dataLayer = { mergePull: async () => { writes++; }, dispose: async () => {} };
+  h.plugin.afterOwnAction = () => {};
+  h.plugin.confirmGitHub = () => gate.perform({ op: "confirm" }, { whole: () => true });
+  const merge = h.load("actions").mergePull(h.plugin, { project: { repo }, number: 1 });
+  await confirm.reached;
+  const state = h.plugin.connection.state;
+  h.plugin.connection.state = () => ({ ...state(), login: "bob" });
+  confirm.release();
+  await assert.rejects(merge, { code: "session-changed" });
+  assert.equal(writes, 0);
 });
 
 test("the Connect dialog never forwards input to a host other than the displayed host", async t => {
