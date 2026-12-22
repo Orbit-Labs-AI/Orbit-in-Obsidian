@@ -717,7 +717,7 @@ async function authorship(git, p, maintainers, members = [], list = null, opts =
   const found = !commits.length
     ? { trusted: true, login: "", sha: null, untracked: true }
     : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts), headName(hs));
-  const res = maintainers?.unsettled ? { ...found, unsettled: true } : found;
+  const res = maintainers?.unsettled && !found.sha ? { ...found, unsettled: true } : found;
   if (ck) hs.authorshipCache.set(ck, res);
   return res;
 }
