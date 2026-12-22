@@ -1,16 +1,17 @@
 "use strict";
 
-const { newId, isUuid } = require("../runtime/ids");
+const { newId } = require("../runtime/ids");
 const { validLogin } = require("../runtime/login");
 const { getShared, registerShared } = require("../runtime/shared");
+const { startupScheduler } = require("../runtime/startup");
 const { assertPhysicalPath, ensureParentDirs, statMtimeMs } = require("../storage/vault-paths");
 const { documentPolicy } = require("./document-metadata");
-const { POLICY_FIELDS, createDocumentRecords } = require("./document-records");
-const { PERMISSIONS, PRIORITIES, canEdit } = require("./permissions");
+const { FIELD_CHECKS, POLICY_FIELDS, createDocumentRecords } = require("./document-records");
+const { canEdit } = require("./permissions");
 const { monthFolder, monthOf, place, within } = require("./store-layout");
 
 const SLOT = "taskStore", HOST_PLUGIN = "orbit-identity", DOCUMENTS_CHANGED = "orbit-documents:changed";
-const GATHER_MS = 50, READ_BATCH = 16, LIST_MAX = 100;
+const GATHER_MS = 50, READ_BATCH = 16;
 const RETRY_MS = Object.freeze([2000, 10000, 60000]);
 const NOT_LOADED = "Document permissions are still loading. Wait a moment and try again.";
 const NEVER_READ = "Document permissions could not be read yet, so notes that you are not in charge of stay read-only. Orbit tries again by itself.";
@@ -28,16 +29,10 @@ const refusal = (message, code) => Object.assign(new Error(message), { code });
 const missing = error => error?.code === "ENOENT" || error?.code === "ENOTDIR" || /^ENOENT\b/.test(error?.message || "");
 const segment = value => String(value || "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
 const textOf = value => (typeof value === "string" ? value : "");
-const loginList = value => Array.isArray(value) && value.length <= LIST_MAX && value.every(validLogin) && new Set(value).size === value.length;
-const reference = value => value === "" || isUuid(value);
-const CHECKS = Object.freeze({
-  permission: value => PERMISSIONS.includes(value), priority: value => PRIORITIES.includes(value),
-  editors: loginList, assignees: loginList, decisionId: reference, documentId: reference,
-});
 
 function checkedPatch(path, patch) {
   const keys = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch) : [];
-  if (typeof path !== "string" || !path || !keys.length || keys.some(key => !Object.hasOwn(CHECKS, key) || !CHECKS[key](patch[key]))) {
+  if (typeof path !== "string" || !path || !keys.length || keys.some(key => !Object.hasOwn(FIELD_CHECKS, key) || !FIELD_CHECKS[key](patch[key]))) {
     throw refusal("Unsupported document field or value.", "INVALID_ARGUMENT");
   }
   return Object.fromEntries(keys.map(key => [key, Array.isArray(patch[key]) ? [...patch[key]] : patch[key]]));
@@ -65,13 +60,14 @@ function whileLoading({ known: _known, ...facts }) {
 class DocumentStore {
   constructor(app, host) {
     Object.assign(this, {
-      app, host, complete: false, trouble: "", root: null, files: new Map(), owed: [], tail: Promise.resolve(), shown: null, rights: "", seq: 0,
-      misses: 0, unpaid: 0, retryTimer: null, gatherTimer: null, disposed: false, refs: [], reported: new Set(),
+      app, host, complete: false, trouble: "", root: null, files: new Map(), owed: [], tail: Promise.resolve(), shown: null, rights: null, seq: 0,
+      misses: 0, unpaid: 0, retryTimer: null, gatherTimer: null, closing: false, disposed: false, lifetime: new AbortController(), refs: [], reported: new Set(),
     });
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
       resolveMove: path => (host.movesReady?.() === false ? null : host.resolveMove?.(path) || null),
+      isAdmin: login => this.isAdmin(login),
     });
   }
   get adapter() { return this.app.vault.adapter; }
@@ -88,7 +84,7 @@ class DocumentStore {
   }
 
   start() {
-    this.watch();
+    void startupScheduler(this.app).when("layout", { signal: this.lifetime.signal }).then(() => { if (!this.lifetime.signal.aborted) this.watch(); });
     void this.refresh();
   }
   watch() {
@@ -111,17 +107,19 @@ class DocumentStore {
     on(workspace, "orbit-moves:changed", () => this.placesChanged());
     on(workspace, "orbit-store:changed", () => { if (this.folder && this.folder !== this.root) void this.reload(); });
     on(workspace, "orbit-identity:changed", () => {
-      if (this.rights !== this.rightsNow()) this.shown = null;
+      if (this.rights !== this.rightsNow()) this.shown = this.rights = null;
       this.announce();
       if (this.owed.length) void this.run(() => this.payOwed());
     });
+    this.placesChanged();
+    this.gather();
   }
   gather() {
     if (this.disposed || this.gatherTimer !== null) return;
     this.gatherTimer = setTimeout(() => { this.gatherTimer = null; void this.refresh(); }, GATHER_MS);
     this.gatherTimer?.unref?.();
   }
-  rightsNow() { return this.state === "ready" ? this.records.policyWriters().filter(login => this.isAdmin(login)).join() : ""; }
+  rightsNow() { return this.state === "ready" ? this.records.writers().filter(login => this.isAdmin(login)).join() : null; }
   placesChanged() {
     this.records.replace();
     this.announce();
@@ -213,14 +211,13 @@ class DocumentStore {
     if (!paths || paths.length) this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths });
   }
 
-  async append(line, written = () => {}) {
-    const file = `${this.folder}/${monthOf(line.at)}/${segment(line.actor)}--${segment(line.device)}.jsonl`, adapter = this.adapter;
-    const known = this.files.get(file), text = `${known?.open ? "\n" : ""}${JSON.stringify(line)}\n`;
+  async append(lines, written = () => {}) {
+    const [{ at, actor, device }] = lines, file = `${this.folder}/${monthOf(at)}/${segment(actor)}--${segment(device)}.jsonl`, adapter = this.adapter;
+    const known = this.files.get(file), text = `${known?.open ? "\n" : ""}${lines.map(line => `${JSON.stringify(line)}\n`).join("")}`;
     assertPhysicalPath(adapter.getBasePath?.(), file);
     await ensureParentDirs(adapter, file);
-    if (typeof adapter.append === "function") await adapter.append(file, text);
-    else await adapter.write(file, `${known ? await adapter.read(file) : ""}${text}`);
-    this.records.addLine(file, line);
+    await adapter.append(file, text);
+    this.records.addLines(file, lines);
     written();
     const info = await this.statOf(file);
     if (info && info.size === (known?.size || 0) + Buffer.byteLength(text)) this.files.set(file, { ...info, open: false });
@@ -229,7 +226,7 @@ class DocumentStore {
 
   read(path, facts = factsAt(this.app, path)) {
     if (this.state !== "ready" || (facts.known === false && this.records.restricts(path))) return whileLoading(facts);
-    return Object.freeze({ state: "ready", owner: facts.owner || "", ...this.records.read(path, facts, login => this.isAdmin(login)) });
+    return Object.freeze({ state: "ready", owner: facts.owner || "", ...this.records.read(path, facts) });
   }
   saveDocument(path, patch, { revision, frontmatter } = {}) {
     return this.run(async () => {
@@ -240,7 +237,8 @@ class DocumentStore {
       if (revision !== undefined && revision !== before.revision) throw refusal(CHANGED_MEANWHILE, "CONFLICT");
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
-      await this.append(this.records.lineFor("update", path, { patch: fields }, { ...this.stamp(), actor }));
+      if (rights && (fields.permission || before.permission) === "participants") fields.assignees ||= [...before.assignees];
+      await this.append(this.records.linesFor("update", path, { patch: fields, page: facts }, { ...this.stamp(), actor }));
       this.announce();
       return this.read(path, facts);
     });
@@ -258,10 +256,10 @@ class DocumentStore {
   async owe(op, path, details = {}) {
     if (!this.complete) await this.ready;
     const note = () => {
-      const line = this.records.lineFor(op, path, details, this.stamp());
-      if (line) this.owed.push({ op, path, details, line, told: false });
-      if (line) this.showOwed();
-      return Boolean(line);
+      const lines = this.closing ? [] : this.records.linesFor(op, path, details, this.stamp());
+      this.owed.push(...lines.map(line => ({ op, path, details, line, told: false })));
+      if (lines.length) this.showOwed();
+      return lines.length > 0;
     };
     const noted = note();
     return this.run(async () => (noted || note() ? this.payOwed() : false));
@@ -270,9 +268,9 @@ class DocumentStore {
     this.records.setLocal(this.owed.map(entry => entry.line));
     this.announce();
   }
-  dueLine({ op, path, details, line }, actor) {
+  dueLines({ op, path, details, line }, actor) {
     this.records.setLocal([]);
-    try { return this.records.lineFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(), actor, eventId: line.eventId }); }
+    try { return this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(), actor, eventId: line.eventId }); }
     finally { this.records.setLocal(this.owed.map(entry => entry.line)); }
   }
   async payOwed() {
@@ -282,8 +280,8 @@ class DocumentStore {
       try {
         await this.readAll();
         this.readable();
-        const line = this.dueLine(next, actor);
-        if (line) await this.append(line, paid);
+        const due = this.dueLines(next, actor);
+        if (due.length) await this.append(due, paid);
         else paid();
       } catch (error) {
         if (!next.told) this.warn("documents.write-failed", { op: next.op, error: error?.code || error?.name || "Error" });
@@ -294,22 +292,29 @@ class DocumentStore {
     }
     return !this.owed.length;
   }
-  documentMoved(path, old) { return this.owe("move", path, { from: old }); }
+  documentMoved(path, old) {
+    const facts = factsAt(this.app, path);
+    return this.owe("move", path, { from: old, page: facts.known ? facts : null });
+  }
   documentRemoved(path) { return this.owe("delete", path); }
   documentReturned(path, old = path) { return this.owe("restore", path, { from: old }); }
   ownerChanged(path, from, to, { frontmatter } = {}) {
     return this.run(async () => {
       const actor = await this.readyFor();
       if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
-      if (factsAt(this.app, path, frontmatter).owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
-      const line = this.records.lineFor("owner", path, { from, to }, { ...this.stamp(), actor });
-      if (line) await this.append(line);
+      const facts = factsAt(this.app, path, frontmatter);
+      if (facts.owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
+      const lines = this.records.linesFor("owner", path, { from, to, page: facts }, { ...this.stamp(), actor });
+      if (lines.length) await this.append(lines);
       this.announce();
-      return Boolean(line);
+      return lines.length > 0;
     });
   }
 
   async dispose() {
+    this.closing = true;
+    this.lifetime.abort();
+    this.becameReady();
     for (const [source, ref] of this.refs.splice(0)) try { source.offref?.(ref); } catch {}
     clearTimeout(this.gatherTimer);
     this.gatherTimer = null;
