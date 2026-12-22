@@ -416,7 +416,11 @@ class TweetCardPlugin extends Plugin {
       if (scope === 'detect') v.previewMode?.rerender(true);
     });
     if (previous) {
-      for (const h of previous) if (!h.orbitCard?.where?.view) this.unwatch(h);
+      for (const h of previous) {
+        if (!this.hosts.has(h) || h.orbitCard?.where?.view) continue;
+        if (h.isConnected) this.remount(h);
+        else this.unwatch(h);
+      }
       return;
     }
     for (const h of [...this.hosts]) {

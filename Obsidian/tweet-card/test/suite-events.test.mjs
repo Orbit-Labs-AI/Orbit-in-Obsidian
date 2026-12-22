@@ -105,6 +105,25 @@ test("a connection change lets GitHub cards that waited for a connection load ag
   }
 });
 
+test("a detection setting redraws connected GitHub cards outside Markdown leaves and releases detached ones", async (t) => {
+  const restore = installGlobals();
+  const { plugin, app, state, cards, hosts, restoreRender } = await twoGithubCards();
+  t.after(() => { plugin.onunload(); restoreRender(); restore(); });
+  const [visible, removed] = hosts;
+  removed.remove();
+  cards[ISSUE_3] = card(3, "Updated title");
+  app.pluginData = { settings: { namedLinks: !plugin.settings.namedLinks } };
+  await plugin.onExternalSettingsChange();
+  assert.equal(visible.querySelectorAll("a").length, 1);
+  assert.equal(visible.querySelectorAll(".tweet-card-menu").length, 1);
+  assert.equal(visible.orbitCard.shown.data.title, "Updated title");
+  assert.equal(plugin.hosts.has(removed), false);
+  assert.doesNotMatch(removed.textContent, /Four/);
+  state.connected = false;
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  assert.doesNotMatch(visible.textContent, /Updated title/);
+});
+
 test("a change of the folder owners' rules redraws the cards' controls, not their content", async () => {
   const restore = installGlobals();
   const setup = await twoGithubCards();
