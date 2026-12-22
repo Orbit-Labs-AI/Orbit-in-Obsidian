@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createViewEnv, mountView, shownRows, click, menus } from "./helpers/view-env.mjs";
 import { pullRequest, issue } from "./helpers/fake-github.mjs";
+import { obsidianState } from "./helpers/mock-env.mjs";
 
 const require = createRequire(import.meta.url);
 const { LIST_POLL_INTERVAL_MS } = require("../src/workspace-view.js");
@@ -233,6 +234,37 @@ test("a Projects tab moved out of a closing window keeps its filter and polls on
   next.fake.reset();
   for (let i = 0; i < 10; i++) { next.env.advance(LIST_POLL_INTERVAL_MS); await next.settle(); }
   assert.equal(listRequests(next.fake).length, 10);
+});
+
+test("an unreadable binding hides the item and restores its draft only if the same repository returns", async t => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  t.after(() => h.close());
+  const item = await openItem(h, 3);
+  typeInto(h, item.querySelector('textarea[data-field="body"]'), "Unfinished review");
+  const bindings = await h.plugin.readBindingsText();
+  const reload = async text => {
+    h.plugin.readBindingsText = async () => {
+      if (!text) throw Object.assign(new Error("Waiting for verification"), { code: "NOT_READY" });
+      return text;
+    };
+    await h.plugin.loadBindings();
+    await h.settle();
+  };
+  const before = obsidianState.notices.length;
+  await reload();
+  assert.equal(h.view.mode(), "none");
+  assert.ok(!h.view.item);
+  assert.match(h.view.bannersEl.textContent, /Waiting for verification/);
+  await reload(bindings);
+  assert.equal(h.view.item?.number, 3);
+  assert.equal(h.view.item.composer.value, "Unfinished review");
+  assert.equal(obsidianState.notices.length, before);
+  await reload();
+  await reload(bindings.replace("o/r", "o/s"));
+  assert.ok(!h.view.item && !h.view.detail);
+  assert.equal(h.view.mode(), "list");
+  assert.match(obsidianState.notices.at(-1), /project changed/);
+  assert.ok(!h.fake.log.some(call => call.path.endsWith("/o/s/issues/3")));
 });
 
 test("a moved Projects detail reopens the draft only in its original repository", async t => {

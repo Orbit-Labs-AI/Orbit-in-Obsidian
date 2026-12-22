@@ -513,7 +513,7 @@ class DecisionRequests {
         reference
           ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
           : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.",
-        { id, path: file.path, message: err.message, reference },
+        { id, path: file.path, message: P.agentError(err).message, reference },
       );
     }
     return { decision: this.describeDecision(api, api.get("decision", id), { reference: file.path }), path: file.path, line };

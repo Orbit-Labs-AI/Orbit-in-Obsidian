@@ -390,7 +390,7 @@ function plainText(markdown, limit = 160) {
     .replace(/\r\n?/g, "\n")
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/%%[\s\S]*?(?:%%|$)/g, " ")
-    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
+    .replace(/(^|\n)(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
     .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => keep(c))
     .replace(/\\\$/g, () => keep("$"))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, x) => keep(x))

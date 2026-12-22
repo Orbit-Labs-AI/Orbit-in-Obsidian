@@ -67,7 +67,6 @@ const TAB_DATA = {
 };
 const PANEL_RENDERERS = { decisions: "renderDecisions", reviews: "renderReviews", mentions: "renderMentions", posts: "renderPosts", notices: "renderNotices" };
 const EMPTY_MAP = new Map();
-const QUIT_SAVE_MS = 3000;
 const ballotIndexCache = new WeakMap();
 let viewSerial = 0;
 let panelsInstalled = false;
@@ -1093,7 +1092,7 @@ class OrbitBoardPlugin extends Plugin {
     });
     on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); });
     on("orbit-language:changed", () => this.languageChanged());
-    on("quit", tasks => { if (this.unsavedLayouts.size) tasks.addPromise(Promise.race([this.saveLayouts(), new Promise(done => { setTimeout(done, QUIT_SAVE_MS); })])); });
+    this.offQuit = require("../../orbit-core/runtime/quit").onQuit(this.app, () => this.unsavedLayouts.size ? this.saveLayouts() : null);
     this.reviewSignatures = new Map();
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (typeof vault?.on === "function") {
@@ -1710,6 +1709,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const off of this.routeDisposers || []) { try { off(); } catch {} }
     this.routeDisposers = [];
     this.notifySoon?.cancel();
+    this.offQuit?.();
     void this.saveLayouts();
     void this.logger?.dispose().catch(() => {});
     clearTimeout(this.reviewTimer);
