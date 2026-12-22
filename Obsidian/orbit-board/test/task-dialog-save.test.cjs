@@ -109,3 +109,143 @@ test("Load the latest values takes over what a colleague changed, keeps every ot
     ["Write the brief today", "Ten minutes of typing.", "urgent", ["docs"], ["Notes/mine.md"], [other.id], ["alice", "carol"]],
   );
 });
+
+test("Edit task leaves the people and relations a colleague changed alone when I changed none of them", async t => {
+  const f = await realServiceFixture();
+  t.after(() => f.cleanup());
+  const { id: other } = await f.createTask({ title: "Other", assignees: ["alice"] });
+  for (const [field, value] of [["assignees", ["alice", "bob"]], ["related", [other]], ["blockedBy", [other]], ["parentId", other]]) {
+    const { id } = await f.createTask({ title: "Plan", assignees: ["alice"] });
+    const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(id));
+    editor.open();
+    editor.setField("description", "保留说明");
+    await f.change("bob", id, { [field]: value });
+    editor.form.emit("submit");
+    await f.settle();
+    assert.ok(editor.disposed, field + ": " + editor.live.textContent);
+    await f.service.scan();
+    const saved = f.stored(id);
+    assert.deepEqual([field === "assignees" ? saved.assignees : saved.values[field]].flat(), [value].flat(), field);
+    assert.equal(saved.values.description, "保留说明");
+  }
+});
+
+for (const timing of ["while editing", "while queued"]) {
+  test(`When another conversion wins ${timing}, Mod+Enter keeps the draft open and opening the task offers Undo`, async t => {
+    const f = await dialogFixture(t, { notes: { "Notes/Plan.md": "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n" } });
+    const mention = f.plugin.snapshot().tasks.find(r => r.nativeKind === "mention");
+    const proto = f.taskModalsModule.TaskEditorModal.prototype, open = proto.open;
+    let modEnter;
+    t.mock.method(proto, "open", function() {
+      this.scope.register = (mods, key, run) => { if (mods.join() === "Mod" && key === "Enter") modEnter = run; };
+      open.call(this);
+    }, { times: 1 });
+    const result = f.taskModalsModule.openConvertTask(f.plugin, mention);
+    const editor = [...f.plugin.modals].at(-1);
+    editor.setField("title", "My title");
+    editor.setField("description", "My instructions");
+    const first = () => f.service.promote(mention.id, { title: "Slides" });
+    if (timing === "while editing") {
+      await f.as("bob", first);
+      assert.match(message(editor), /already.*task/);
+    } else {
+      const create = f.service.createOne.bind(f.service);
+      f.service.createOne = (...args) => {
+        f.service.createOne = create;
+        void first();
+        return create(...args);
+      };
+    }
+    await f.pressSave(editor);
+    assert.ok(!editor.disposed);
+    assert.equal(editor.rawField("title"), "My title");
+    assert.equal(editor.rawField("description"), "My instructions");
+    assert.match(message(editor), /already.*task/);
+    let opened;
+    f.plugin.openTask = id => { opened = id; };
+    modEnter();
+    await f.settle();
+    assert.ok(!editor.disposed, "the shortcut never opens a different task");
+    assert.equal(opened, undefined);
+    assert.equal(editor.rawField("description"), "My instructions");
+    editor.openExisting.click();
+    await f.settle();
+    assert.ok(editor.disposed);
+    assert.equal((await result).id, opened);
+    assert.equal(f.stored(opened).values.title, "Slides");
+    const undo = f.doc.body.querySelector('[data-action="toast-action"]');
+    assert.ok(undo);
+    undo.click();
+    await f.settle();
+    const restored = [...f.plugin.modals].at(-1);
+    assert.equal(restored.rawField("title"), "My title");
+    assert.equal(restored.rawField("description"), "My instructions");
+    assert.match(message(restored), /already.*task/);
+    assert.equal(f.service.list().filter(r => r.nativeKind === "task").length, 1);
+  });
+}
+
+test("A refused change restores just the task properties and subtask checkbox that failed", async t => {
+  const f = await dialogFixture(t);
+  const parent = await f.createTask({ title: "Parent", assignees: ["alice"] });
+  const child = await f.createTask({ title: "Child", assignees: ["alice"], parentId: parent.id });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, parent.id);
+  modal.open();
+  const select = field => modal.side.querySelectorAll("dd").find(n => n.dataset.field === field).querySelector("select");
+  const checkbox = () => modal.subtasks.querySelector("input");
+  f.app.vault.process = async () => { throw new Error("EACCES"); };
+  for (const [field, next] of [["status", "done"], ["priority", "urgent"], ["permission", "owner"]]) {
+    const control = select(field);
+    control.value = next;
+    control.emit("change");
+    await f.settle();
+    assert.match(modal.banner.textContent, /EACCES/);
+    assert.equal(select(field).value, f.stored(parent.id).values[field]);
+  }
+  const box = checkbox();
+  box.checked = true;
+  box.emit("change");
+  await f.settle();
+  modal.update();
+  assert.equal(f.stored(child.id).values.status, "todo");
+  assert.equal(checkbox().checked, false);
+});
+
+test("A refused due date, label or project goes back to the saved value on screen", async t => {
+  const f = await dialogFixture(t);
+  const task = await f.createTask({ title: "Plan", due: "2027-02-02", labels: ["one"], project: "Site" });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, task.id);
+  modal.open();
+  f.app.vault.process = async () => { throw new Error("EACCES"); };
+  const picker = field => [...modal.side.querySelectorAll("dd").find(n => n.dataset.field === field).children].find(n => "value" in n);
+  for (const [field, next] of [["due", "2027-03-03"], ["labels", ["one", "two"]], ["project", "Other"]]) {
+    const control = picker(field);
+    control.value = next;
+    modal.pane.saveField(field, next, null, f.shown(task.id), "", control);
+    await f.settle();
+    assert.match(modal.banner.textContent, /EACCES/);
+    assert.deepEqual([picker(field).value].flat(), [f.stored(task.id).values[field]].flat(), field);
+  }
+});
+
+test("A late refusal does not replace newer input or move the focus", async t => {
+  const f = await dialogFixture(t);
+  const task = await f.createTask({ title: "Parent" });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, task.id);
+  modal.open();
+  let refuse;
+  f.app.vault.process = () => new Promise((_, reject) => { refuse = reject; });
+  const status = modal.side.querySelectorAll("dd").find(n => n.dataset.field === "status").querySelector("select");
+  status.value = "done";
+  status.emit("change");
+  await f.settle();
+  const input = modal.side.querySelector(".orbit-picker-combo-input");
+  input.focus();
+  input.value = "Still typing";
+  status.value = "in-progress";
+  refuse(new Error("EACCES"));
+  await f.settle();
+  assert.equal(status.value, "in-progress");
+  assert.ok(f.doc.activeElement === input);
+  assert.equal(input.value, "Still typing");
+});
