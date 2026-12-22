@@ -319,8 +319,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.api = Object.freeze({
       version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
       ribbonElement: () => this.ribbon || null,
-      snooze: (id, ms) => this.snooze(id, ms), refresh: () => this.refresh(), request: i => this.request(i),
-      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
+      snooze: (id, ms, { actor } = {}) => this.snooze(id, ms, actor), refresh: () => this.refresh(), request: i => this.request(i),
+      markRead: (ids, read = true, { actor } = {}) => this.markReadIds(ids, read, actor),
+      archive: (ids, { actor } = {}) => this.archiveIds(ids, actor), restore: (ids, { actor } = {}) => this.restoreIds(ids, actor),
       actions: id => this.menuActions(id), runAction: (id, a) => this.runMenuAction(id, a), mentionTimes: ids => this.mentionTimes(ids),
       heldPaths: () => (this.actorNow() && this.feed ? this.feed.heldPaths(this.actorNow()) : []),
       sections: () => this.sections(), reviewRequests: () => this.sections()?.reviewRequests || [], openReviewRequest: id => this.openReviewRequest(id),
@@ -1030,11 +1031,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const unread = this.activityEntries(actor, api, rows).flatMap(activityRows).filter(r => !r.read);
     if (unread.length) this.markActivity(unread, true, actor);
   }
-  async snooze(id, ms, expectedActor) {
+  async snooze(id, ms, member = this.actorNow()) {
     const { actor, api, rows } = await this.needSnapshot();
-    if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
+    if (actor !== member) throw new Error("Identity changed before snoozing.");
     await this.delivery.snooze(actor, id, ms, this.reminderRows(rows), api);
-    this.store(actor).set(`z:${id}`, Date.now() + ms);
+    this.accountOf(actor)?.set(`z:${id}`, Date.now() + ms);
     this.changed();
     this.armSnooze();
   }
@@ -1222,6 +1223,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return facts;
     }
     const actor = api?.getActor?.(), tk = row.kind === "task" ? record(api, "task", row.targetId) : null, dec = row.kind === "decision" ? record(api, "decision", row.targetId) : null;
+    facts.task = tk;
     facts.item = CANDIDATES.has(row.category) && tk?.source?.path ? this.trail(tk) : row.title;
     if (row.kind === "page") {
       const rev = facts.review = this.review(api, row.targetId), round = row.round || rev?.round || 1;
@@ -1239,16 +1241,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       chipOf(PRIORITY, tk.values?.priority, add);
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote?.result?.incomplete) {
-      add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
-      facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
-    } else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
+    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
         add({ text: t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dueText(vote.deadline) }) });
       }
     } else if (row.category === "vote" && row.due) add({ text: t("Due {date}", { date: dueText(row.due) }) });
+    const unread = vote && require("../../orbit-core/collab/vote-status").heldNote(vote);
+    if (unread) add(unread);
     if (dec?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
     return facts;
   }
@@ -1407,16 +1409,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return hinted >= 0 && hasMention(lines[hinted]) ? hinted : -1;
   }
   async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
-  async updateTask(actor, api, id, patch) {
+  async updateTask(actor, api, id, patch, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const board = this.boardApi(), tk = record(api, "task", id);
     if (typeof board?.updateTask !== "function") throw new Error("Enable Orbit Board to change this task.");
     if (!tk) throw new Error("This task is no longer available.");
-    await board.updateTask(id, patch, { expectedHeads: tk.heads });
+    await board.updateTask(id, patch, { actor, shown, expectedHeads: tk.heads });
   }
-  completeTask(a, api, id) { return this.updateTask(a, api, id, { status: "done" }); }
-  submitTask(a, api, id) { return this.updateTask(a, api, id, { status: "in-review" }); }
-  setDue(a, api, id, due) { return this.updateTask(a, api, id, { due }); }
+  completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
+  submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
+  setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
   pickDue(anchor, row, onPick) { require("../../orbit-core/ui/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
   async castVote(actor, api, id, choices) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
@@ -1472,13 +1474,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return [...new Set(ids)];
   }
   activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(activityRows).map(r => [r.id, r])); }
-  async batchIds(ids, fn) {
+  async batchIds(ids, member, fn) {
     const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot();
+    if (actor !== member) throw refuse(ERR.changed, "CONFLICT");
     return { updated: fn(list, actor, api, rows, this.activityMap(actor, api, rows)) };
   }
-  markReadIds(ids, read = true) {
+  markReadIds(ids, read = true, member = this.actorNow()) {
     if (typeof read !== "boolean") return Promise.reject(refuse("read must be true or false."));
-    return this.batchIds(ids, (list, actor, _api, _rows, act) => {
+    return this.batchIds(ids, member, (list, actor, _api, _rows, act) => {
       const notices = new Map((this.noticeBoard(actor)?.items || []).filter(i => i.row).map(i => [i.row, i]));
       const rows = list.filter(id => (act.has(id) ? act.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
       const todos = list.filter(id => !act.has(id) && !notices.has(id) && this.todoRead(id, actor) !== read);
@@ -1487,8 +1490,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return rows.length + todos.length;
     });
   }
-  archiveIds(ids) {
-    return this.batchIds(ids, (list, actor, api, rows, act) => {
+  archiveIds(ids, member = this.actorNow()) {
+    return this.batchIds(ids, member, (list, actor, api, rows, act) => {
       const open = new Map(this.todoList(rows, api, actor, Date.now(), { record: false }).open.map(r => [r.id, r]));
       const wanted = list.filter(id => open.has(id)), news = list.filter(id => act.has(id) && !act.get(id).read);
       if (wanted.length) this.archiveTodos(wanted, [...open.values()], actor);
@@ -1496,8 +1499,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return wanted.length + news.length;
     });
   }
-  restoreIds(ids) {
-    return this.batchIds(ids, (list, actor, api, rows, act) => {
+  restoreIds(ids, member = this.actorNow()) {
+    return this.batchIds(ids, member, (list, actor, api, rows, act) => {
       const arch = new Map(this.todoList(rows, api, actor, Date.now(), { record: false }).archived.filter(r => !r.acknowledged).map(r => [r.id, r]));
       const wanted = list.filter(id => arch.has(id)), news = list.filter(id => act.get(id)?.read === true);
       for (const id of wanted) this.restoreTodo(id, arch.get(id), actor);
@@ -1634,7 +1637,7 @@ for (const [load, prop, names] of [
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
   [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
-    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markDelivered markAllTodosRead archiveTodos restoreTodo"
+    + " mentionTimes livePath liveRow accountOf marksOf markActivity noteSince todoRead markTodos settleTodo markDelivered markAllTodosRead archiveTodos restoreTodo"
     + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"

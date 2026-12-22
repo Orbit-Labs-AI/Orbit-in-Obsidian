@@ -676,12 +676,7 @@ class OrbitBoardView extends ItemView {
     const rows = counts.rows?.[section] || {};
     const ids = [...new Set(keys.flatMap(k => rows[k] || []))];
     if (!ids.length) return null;
-    return () => {
-      void invoke(() => {
-        if (!this.plugin.active || this.plugin.provider()?.getActor() !== actor || pluginApi(this.app, "orbit-notify") !== api || notifyCountsOf(this.app)?.actor !== actor) return;
-        return api.markRead(ids, true);
-      }).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section }));
-    };
+    return () => { void invoke(() => api.markRead(ids, true, { actor })).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section })); };
   }
 
   mentionReadAction(id) {
@@ -1189,14 +1184,15 @@ class OrbitBoardPlugin extends Plugin {
       createTask: values => {
         const api = needApi(true), { taskCreateTargetPath, MEMBER_ROOT, assertNoteAccess } = ui();
         const target = taskCreateTargetPath(this.app, api, this.snapshot(), values) || `${MEMBER_ROOT}/`;
-        return assertNoteAccess(this.app, api, target, { action: "edit" }).then(() => api.workspace.createTask(values));
+        const check = require("./task-guard").taskGuard(this, "", { actor: api.getActor() });
+        return assertNoteAccess(this.app, api, target, { action: "edit" }).then(() => { check(); return api.workspace.createTask(values); });
       },
-      updateTask: (id, patch, opts) => {
-        const api = needApi(false), { assertNoteAccess, docPolicyOf } = ui();
-        const record = api.get?.("task", id);
-        return record?.source?.path
-          ? assertNoteAccess(this.app, api, record.source.path, { action: "edit", doc: docPolicyOf(record) }).then(() => api.mutate("task", id, patch, opts))
-          : api.mutate("task", id, patch, opts);
+      updateTask: (id, patch, { actor, shown, ...opts } = {}) => {
+        const api = needApi(false), { assertNoteAccess, docPolicyOf } = ui(), record = api.get?.("task", id);
+        const beforeWrite = require("./task-guard").taskGuard(this, id, { actor: actor ?? api.getActor(), shown });
+        beforeWrite();
+        const write = () => api.mutate("task", id, patch, { ...opts, beforeWrite });
+        return record?.source?.path ? assertNoteAccess(this.app, api, record.source.path, { action: "edit", doc: docPolicyOf(record) }).then(write) : write();
       },
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
       exportCanvas: async (ids, opts) => (await this.readyProvider(true)).workspace.exportCanvas(ids, opts),
@@ -1448,10 +1444,11 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   async readyProvider(write = false) {
-    const api = this.liveProvider();
+    const api = this.liveProvider(), actor = api.getActor();
     await this.freshProvider(api);
     if (!this.active) throw new Error("Orbit Board was disabled during this action. No new action was started.");
     if (this.provider() !== api) throw new Error("Orbit Identity reloaded during this action. Retry with the current provider.");
+    if (write && actor) require("./task-guard").taskGuard(this, "", { actor })();
     return write ? this.writableProvider() : api;
   }
 
