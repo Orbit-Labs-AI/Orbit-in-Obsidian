@@ -55,6 +55,9 @@ class PageStays {
     const origins = stay => stay.prev.flatMap(before => (before.came.sha ? [before] : origins(before))), pages = origins(noted);
     return !pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by)));
   }
+  putBack(blob, by, path) {
+    return (this.cuts.get(blob) || []).flat().filter(({ stay, exit }) => nfc(stay.path) === nfc(path) && knows(by, exit.by) && !(exit.to && knows(by, exit.to.came)));
+  }
   cutOf(blob, by, here = []) {
     if (here.length) return here.length === 1 ? here[0] : [];
     const open = (this.cuts.get(blob) || []).filter(([{ exit }]) => exit.by.login && exit.by.login === by.login && by.at - exit.by.at <= PASTE_MS
@@ -77,8 +80,11 @@ class PageStays {
       }
       for (const [path, from] of renamed) this.enter(path, by, from);
       for (const [blob, paths] of added) {
-        const from = paths.length === 1 && hasText(blob) ? this.cutOf(blob, by, removed.get(blob)) : [];
-        for (const path of paths) this.enter(path, by, from, true);
+        const isKnown = hasText(blob), cut = isKnown && paths.length === 1 ? this.cutOf(blob, by, removed.get(blob)) : [];
+        for (const path of paths) {
+          const back = isKnown && !removed.has(blob) ? this.putBack(blob, by, path) : [];
+          this.enter(path, by, back.length ? back : cut, true);
+        }
       }
       for (const [blob, cuts] of removed) if (cuts.length === 1 && hasText(blob)) push(this.cuts, blob, cuts[0]);
     }
@@ -112,7 +118,8 @@ class PageStays {
   }
   pageSince(path, { since = 0, gone = null, slack = 0, event = "" } = {}) {
     const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known), came = this.brought.get(event);
-    const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
+    const from = since - since % 1000 - (timed ? slack : 0), endOf = exit => (exit.to && nfc(exit.to.path) === nfc(path) ? exit.by : stepOf(exit));
+    const isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || endOf(exit).at >= from : exit.by.at > since);
     const isSeen = exit => (came ? exit.by !== came && Boolean(exit.by.sha) && knows(came, exit.by) : Boolean(known) && knows(known, exit.by));
     return stays.find(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))) || null;
   }
