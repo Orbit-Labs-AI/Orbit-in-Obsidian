@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { createDomHarness, loadDiagrams } from "./load-plugin.mjs";
+
+test("a heatmap with a title and a leading comment is recognized without loading the plugin", () => {
+  const require = createRequire(import.meta.url);
+  const sandbox = require("../../orbit-collab-core/test/load.cjs").createSandbox({});
+  const constants = sandbox.require(require.resolve("../src/constants.js"));
+  const body = "%% quiet\nheatmap\n";
+  assert.deepEqual(constants.heatmapSource(`---\ntitle: "Work"\n---\n${body}`), { title: "Work", body });
+  assert.equal(constants.heatmapSource("graph TD"), null);
+});
 
 function measuringDom() {
   const dom = createDomHarness();
