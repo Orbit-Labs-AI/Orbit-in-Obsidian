@@ -192,6 +192,23 @@ test("A refused change restores just the task properties and subtask checkbox th
   assert.equal(checkbox().checked, false);
 });
 
+test("A refused due date, label or project goes back to the saved value on screen", async t => {
+  const f = await dialogFixture(t);
+  const task = await f.createTask({ title: "Plan", due: "2027-02-02", labels: ["one"], project: "Site" });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, task.id);
+  modal.open();
+  f.app.vault.process = async () => { throw new Error("EACCES"); };
+  const picker = field => [...modal.side.querySelectorAll("dd").find(n => n.dataset.field === field).children].find(n => "value" in n);
+  for (const [field, next] of [["due", "2027-03-03"], ["labels", ["one", "two"]], ["project", "Other"]]) {
+    const control = picker(field);
+    control.value = next;
+    modal.pane.saveField(field, next, null, f.shown(task.id), "", control);
+    await f.settle();
+    assert.match(modal.banner.textContent, /EACCES/);
+    assert.deepEqual([picker(field).value].flat(), [f.stored(task.id).values[field]].flat(), field);
+  }
+});
+
 test("A late refusal does not replace newer input or move the focus", async t => {
   const f = await dialogFixture(t);
   const task = await f.createTask({ title: "Parent" });

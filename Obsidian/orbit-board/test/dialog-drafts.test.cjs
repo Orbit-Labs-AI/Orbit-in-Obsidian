@@ -107,6 +107,43 @@ test("A closed edit offers Undo only after a refusal and retains the original co
   assert.equal(f.stored(task.id).values.title, "Their edit");
 });
 
+test("Undo after a colleague changed the task meanwhile saves only the field I had edited", async t => {
+  const f = await dialogs(t);
+  const task = await f.createTask({ title: "Initial", description: "Old text" });
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, f.shown(task.id));
+  editor.open();
+  editor.setField("title", "My title");
+  editor.close();
+  await f.settle();
+  await f.change("bob", task.id, { description: "同事补充的说明", due: "2027-01-01" });
+  f.undo().click();
+  await f.settle();
+  const restored = f.last();
+  restored.form.emit("submit");
+  await f.settle();
+  assert.ok(restored.disposed, restored.live.textContent);
+  const { title, description, due } = f.stored(task.id).values;
+  assert.deepEqual([title, description, due], ["My title", "同事补充的说明", "2027-01-01"]);
+});
+
+test("Closing a dialog in which nothing was typed offers no Undo", async t => {
+  const f = await dialogs(t);
+  const task = await f.createTask({ title: "Parent", assignees: ["alice"], description: "一\r\n二  \r\n", labels: ["b", "a"], due: "2027-01-01", project: "Site" });
+  const Editor = f.taskModalsModule.TaskEditorModal;
+  for (const [name, open] of [
+    ["new task", () => f.plugin.openNewTask()],
+    ["edit", () => new Editor(f.plugin, f.shown(task.id)).open()],
+    ["subtask", () => new Editor(f.plugin, null, { parentId: task.id, assignee: "alice", assignees: ["alice"] }).open()],
+    ["notice", () => f.view.composeNotice()],
+  ]) {
+    open();
+    await f.settle();
+    f.last().close();
+    await f.settle();
+    assert.ok(!f.undo(), name);
+  }
+});
+
 test("Undo preserves a subtask title and project name still being typed without accepting either", async t => {
   const f = await dialogs(t);
   f.plugin.openNewTask();
