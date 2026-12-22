@@ -680,6 +680,7 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
     ]);
     let resolveCalls = 0;
     const mockApp = {
+      workspace: { getLeavesOfType: () => [] },
       vault: {
         configDir: ".obsidian",
         getAbstractFileByPath: p => (storeFiles.has(p) ? { path: p } : null),
