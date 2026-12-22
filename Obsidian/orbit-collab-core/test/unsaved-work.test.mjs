@@ -13,7 +13,7 @@ function identity() {
   const box = createSandbox(OBSIDIAN);
   const Identity = box.source("orbit-identity/src/plugin.js"), { WorkspaceService } = box.source("orbit-collab-core/workspace.js");
   const plugin = Object.assign(Object.create(Identity.prototype), {
-    actor: "alice", work: new Set(), journal: {}, journalQueue: Promise.resolve(), app: { vault: { adapter: {}, getAbstractFileByPath: () => null } },
+    actor: "alice", journal: {}, journalQueue: Promise.resolve(), app: { vault: { adapter: {}, getAbstractFileByPath: () => null } },
   });
   plugin.workspaceService = new WorkspaceService(plugin);
   return plugin;

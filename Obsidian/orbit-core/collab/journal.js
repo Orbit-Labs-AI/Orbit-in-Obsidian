@@ -1656,7 +1656,7 @@ class Journal {
     };
     if (typeof onPending === "function") try { onPending(pending()); } catch (err) { this.logger?.warn?.("journal.pending-failed", { error: err?.message || "Error" }); }
     right();
-    const files = await this._looseCopies(this._packedWith(plans.flatMap(p => P.touchKeys(p.kind, p.id, p.values))));
+    const { files } = await this._looseCopies(this._packedWith(plans.flatMap(p => P.touchKeys(p.kind, p.id, p.values))));
     for (const p of plans) {
       if (p.receipt) files.push({ kind: "receipt", path: recordAt("admin", p.event.id, p.event.at), text: jsonLine(p.receipt) });
       if (p.extFlag) files.push(this._flagFile(p.extFlag));
@@ -1716,21 +1716,21 @@ class Journal {
     const text = await this.adapter.read(p);
     try { JSON.parse(text); return false; } catch { return true; }
   }
-  async _looseCopies(keys, { all = false } = {}) {
-    const base = this._base(), files = [];
+  async _looseCopies(keys) {
+    const base = this._base(), files = [], unread = [];
     for (const k of keys) for (const ev of C.causalOrder(this._groups.get(k) || [])) {
       if (this._loose.has(ev.id)) continue;
       const path = C.eventPath(ev), text = jsonLine(ev);
       let torn = false;
       assertPhysicalPath(base, path);
       if (await this.adapter.exists(path)) {
-        try { torn = await this._isTorn(path); } catch { ensure(!all, NOT_READABLE); }
+        try { torn = await this._isTorn(path); } catch { unread.push(path); }
         if (!torn) continue;
       }
       ensure(Buffer.byteLength(text, "utf8") <= C.MAX_BYTES, "Event is too large.");
       files.push({ kind: "event", path, text, torn });
     }
-    return files;
+    return { files, unread };
   }
   _packedWith(keys) {
     const recs = new Set();
@@ -1766,10 +1766,11 @@ class Journal {
       assertPhysicalPath(this._base(), p);
       ensure(await this.adapter.exists(p), "This deletion no longer exists. Refresh to see the current list.");
       const right = () => { this._assertActor(actor); this._assertOwnerOrAdmin(r.actor, actor); };
-      const copies = await this._looseCopies(this._packedWith(named()), { all: true });
-      const files = await this._publish({ files: copies, gone: [p], right, guard: beforeWrite });
+      const { files, unread } = await this._looseCopies(this._packedWith(named()));
+      ensure(!unread.length, NOT_READABLE);
+      const changed = await this._publish({ files, gone: [p], right, guard: beforeWrite });
       const keys = r.entities.map(([k, i]) => `${k}/${i}`);
-      return this._settleWrite(files, () => keys.filter(k => this.records.has(k)), () => {
+      return this._settleWrite(changed, () => keys.filter(k => this.records.has(k)), () => {
         const still = new Set();
         for (const o of this.receipts.values()) if (o.id !== r.id) for (const [k, i] of o.entities) still.add(`${k}/${i}`);
         return keys.filter(k => !still.has(k) && (this._hidden.has(k) || this.records.has(k)));
@@ -1848,8 +1849,8 @@ class Journal {
       const keys = this.purgeTargets(kind, id), r = { schema: C.VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map(splitKey) };
       C.receiptEnvelope(r);
       const receipt = { kind: "receipt", path: `${C.PURGED_OF()}/${r.id}.json`, text: jsonLine(r) };
-      const files = await this._publish({ files: [...await this._looseCopies(this._packedWith(keys)), receipt], right, guard: beforeWrite });
-      return this._settleWrite(files, () => keys, () => keys);
+      const { files } = await this._looseCopies(this._packedWith(keys));
+      return this._settleWrite(await this._publish({ files: [...files, receipt], right, guard: beforeWrite }), () => keys, () => keys);
     });
   }
 
@@ -1981,7 +1982,7 @@ class Journal {
       for (const k of t.keys) for (const ev of this._groups.get(k) || []) { if (!this._loose.has(ev.id)) packedOnly = true; else if (!this._packed.has(ev.id)) fresh = true; }
       if (fresh && packedOnly) for (const k of t.keys) keys.add(k);
     }
-    const written = keys.size ? (await this._publish({ files: await this._looseCopies(this._packedWith(keys)) })).length : 0;
+    const written = keys.size ? (await this._publish(await this._looseCopies(this._packedWith(keys)))).length : 0;
     if (written) await this.load();
     return written;
   }
@@ -1993,7 +1994,7 @@ class Journal {
     if (!keys.size) return 0;
     const cold = [...this._coldNames(keys)];
     if (cold.length) try { await this._thawNames(cold); } catch { return 0; }
-    const written = (await this._publish({ files: await this._looseCopies(keys) })).length;
+    const written = (await this._publish(await this._looseCopies(keys))).length;
     if (written) await this.load();
     return written;
   }
