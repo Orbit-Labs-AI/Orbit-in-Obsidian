@@ -212,3 +212,19 @@ test("a deletion whose settings record is locked says what it waits for, and goe
   await settle(device);
   assert.deepEqual([shown(device)[0], settingsOf(device)], [true, OWNER_ONLY]);
 });
+
+test("a page that two members deleted at the same time has everything again once one of them puts it back, although its text has no ID", async t => {
+  const both = { admins: ["alice", "bob"], members: ["alice", "bob", "dave"].map(id => ({ id })) }, alice = await startDevice(t, { [PLAN]: "plan\n" }, both), bob = await startDevice(t, { [PLAN]: "plan\n" }, { ...both, login: "bob" }), devices = [alice, bob], exchange = connect(...devices);
+  const sync = async () => { for (let round = 0; round < 3; round += 1) { exchange(); for (const device of devices) { await storeOf(device).reload(); await device.settle(); } } };
+  await storeOf(alice).saveDocument(PLAN, { permission: "participants", editors: ["bob"], priority: "high" });
+  await alice.journal.mutate("decision", FIRST, decisionAbout(PLAN));
+  await sync();
+  for (const device of devices) await remove(device, FIRST);
+  await sync();
+  alice.put(PLAN, "plan\n");
+  await sync();
+  for (const device of devices) {
+    const { permission, priority } = device.documents.readDocument(device.app, PLAN);
+    assert.deepEqual([shown(device)[0], permission, priority, device.notices], [true, "participants", "high", []], device.login);
+  }
+});
