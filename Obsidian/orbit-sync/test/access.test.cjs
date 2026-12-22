@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -7,6 +7,8 @@ const path = require("node:path");
 const { execFileSync, execFile } = require("node:child_process");
 
 const SRC = path.resolve(__dirname, "../..");
+const { assertLinearCost } = require("../../orbit-core/test/helpers/cpu-growth.mjs");
+const { createClock } = require("../../orbit-testkit/clock.mjs");
 const guard = require("../src/access-guard");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
@@ -20,8 +22,10 @@ const { createGit } = require("../src/git");
 const { mergeFile } = require("../src/merge");
 const blocks = loadLocal(path.join(SRC, "orbit-decisions/src/blocks.js"), { TFile: class {}, setIcon() {}, Notice: class {}, Modal: class {}, Menu: class {} });
 const HOST = new Proxy({ Platform: {}, setIcon() {}, parseYaml: () => ({}), normalizePath: value => value }, { get: (target, key) => (key in target ? target[key] : class {}) });
-const SyncPlugin = (loaded => loaded.default || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/plugin.js"), HOST));
-const ConfigSync = (loaded => loaded.ConfigSync || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST));
+const SyncPlugin = (loaded => loaded.default || loaded)(loadLocal(path.join(SRC, "orbit-sync/src/plugin.js"), HOST, { globals: { window: globalThis } }));
+const configClock = createClock();
+after(() => configClock.dispose());
+const { ConfigSync } = loadLocal(path.join(SRC, "orbit-sync/src/config-sync.js"), HOST, { globals: { window: configClock } });
 const memberFolders = loadLocal(path.join(SRC, "orbit-collab-core/member-folders.js"), HOST);
 
 const ID = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", ID2 = "11111111-2222-4333-8444-555555555555";
@@ -222,11 +226,13 @@ test("guard: the Board's pages count only in a real member folder directly under
   assert.equal(guard.boardKind("已完成任务 2026 Q4.md"), "personal-tasks");
 });
 
-test("guard: a very long front matter line is compared as raw text, at once (review N3)", () => {
-  const before = "---\nadded: 2026-11-01\n---\n正文\n", after = `---\nadded: 2026-11-01\nk${" ".repeat(64000)}x\n---\n正文\n`;
-  const started = Date.now(), result = judge(before, after);
+test("guard: a very long front matter line is compared as raw text in linear time", () => {
+  const before = "---\nadded: 2026-11-01\n---\n正文\n";
+  const result = assertLinearCost("front matter guard", 8000, 64000, size => {
+    const after = `---\nadded: 2026-11-01\nk${" ".repeat(size)}x\n---\n正文\n`;
+    return () => judge(before, after);
+  });
   assert.equal(result.exempt, false);
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });
 
 test("guard and rules: the committed note's policy, and restricted folders", () => {
@@ -983,7 +989,10 @@ function paneHost(root) {
   return host;
 }
 
-test("editor write: typing since the merge's read is never replaced; the change is the smallest range, without scrolling; a composition or another pane holds it back", async () => {
+test("editor write: typing since the merge's read is never replaced; the change is the smallest range, without scrolling; a composition or another pane holds it back", async t => {
+  const clock = createClock();
+  clock.install(t);
+  t.after(() => clock.dispose());
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-write-"));
   try {
     const host = paneHost(root), file = "n.md", B0 = "第一段。\n\n第二段。\n";
@@ -1004,10 +1013,7 @@ test("editor write: typing since the merge's read is never replaced; the change 
     fs.writeFileSync(path.join(root, "c.md"), "x\n");
     const composing = host.open("c.md", "x\n");
     composing.editor.cm.composing = true;
-    globalThis.window ??= { setTimeout, clearTimeout };
-    const started = Date.now();
-    assert.equal(await write(composing, "x\ny\n", "x\n"), "changed");
-    assert.ok(Date.now() - started < 300, `waited ${Date.now() - started} ms`);
+    assert.equal(await clock.until(write(composing, "x\ny\n", "x\n"), { maxMs: 0 }), "changed");
     assert.equal(composing.text, "x\n");
     fs.writeFileSync(path.join(root, "two.md"), B0);
     const left = host.open("two.md", B0), right = host.open("two.md", B0);
@@ -1016,7 +1022,7 @@ test("editor write: typing since the merge's read is never replaced; the change 
     assert.equal(left.text, B0);
     left.text = right.text;
     assert.equal(await write(left, `第一段。团队\n\n第二段。\n右边刚输入`, right.text, [left, right]), true);
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await clock.advance(30);
     assert.equal(right.text, left.text);
     fs.writeFileSync(path.join(root, "read.md"), B0);
     const reading = host.open("read.md", B0);

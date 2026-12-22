@@ -252,7 +252,9 @@ test("S9-01: createTransport and createClient always send User-Agent: Orbit-Proj
   }
 });
 
-test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async () => {
+test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async t => {
+  const now = Date.UTC(2026, 11, 1);
+  t.mock.timers.enable({ apis: ["Date"], now });
   const secretToken = "ghp_super_secret_token_do_not_leak";
   let responseSpec = { status: 403, headers: {}, text: "{}" };
   const client = github.createClient({
@@ -301,7 +303,7 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
   };
   await assert.rejects(
     () => client.conditional(client.url("/repos/Orbit-Labs-AI/Orbit/issues")),
-    err => err.code === "rate" && err.status === 403 && err.reset > Date.now(),
+    err => err.code === "rate" && err.status === 403 && err.reset === now + 45000,
   );
 
   responseSpec = { status: 429, headers: {}, text: "{}" };
