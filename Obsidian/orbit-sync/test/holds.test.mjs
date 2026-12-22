@@ -263,7 +263,7 @@ test("only one program at a time has the vault, and the next one gets it when th
   await clock.advance(5 * MINUTE);
   assert.equal(await Promise.race([next.then(() => "taken"), clock.settle().then(() => "waiting")]), "waiting");
   await free();
-  const done = await clock.until(next);
+  const done = await clock.until(next, { maxMs: 500 });
   assert.equal(await first.lock.take(0), null);
   await done();
   assert.equal(disk.text("orbit-sync.lock"), null);

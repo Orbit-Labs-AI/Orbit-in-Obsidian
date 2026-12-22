@@ -3,7 +3,7 @@
 const { randomUUID } = require("node:crypto");
 
 const WINDOW = Symbol.for("orbit-sync.locks");
-const HOLD_LIMIT_MS = 120000, BEAT_MS = 20000, WATCH_STEP_MS = 5000, POLL_MS = 50;
+const HOLD_LIMIT_MS = 120000, BEAT_MS = 20000, WATCH_STEP_MS = 5000, POLL_MS = 50, SLOW_POLL_MS = 500;
 const PAUSE_WAIT_MS = 5000, PAUSE_SILENT_MS = 2000, PASSING_TRIES = 20;
 const PASSING = new Set(["EPERM", "EACCES", "EBUSY"]);
 
@@ -78,11 +78,11 @@ class FileLock {
     const token = randomUUID(), text = JSON.stringify({ pid: process.pid, token });
     shared().set(token, true);
     try {
-      for (let waited = 0; !await patiently(this.clock, () => this.create(text));) {
+      for (let waited = 0, step = POLL_MS; !await patiently(this.clock, () => this.create(text)); step = Math.min(2 * step, SLOW_POLL_MS)) {
         if (await this.clearDead()) continue;
         if (waited >= waitMs) { shared().delete(token); return null; }
-        await rest(this.clock, POLL_MS);
-        waited += POLL_MS;
+        await rest(this.clock, step);
+        waited += step;
       }
     } catch (err) { shared().delete(token); throw err; }
     const stop = keepFresh(this);
