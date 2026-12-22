@@ -127,7 +127,7 @@ export default {
   fixture: 'teamhub',
   devices: ['maint', 'bob1', 'bob2'],
   timeout: 1200000,
-  title: 'Flagship 10-hop Team journey: note+7-props -> comment -> history follow -> notify jump -> Board task & 1:1 parity -> decision vote -> Projects bind/PR -> lifecycle archive/restore -> plugin reload -> concurrent merge',
+  title: 'Across 3 devices, comment, assign a task, vote, review a pull request, restore a page and merge edits after reload',
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
     const allHosts = [maint, bob1, bob2];
