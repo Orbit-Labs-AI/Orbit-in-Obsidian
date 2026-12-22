@@ -4,7 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE } = require("./helpers/vote-team.cjs");
+const { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE, HOUR } = require("./helpers/vote-team.cjs");
 const { newId } = require(path.resolve(__dirname, "../../orbit-core/runtime/ids.js"));
 
 const { reviewState } = require(path.resolve(__dirname, "../../orbit-core/collab/review-state.js"));
@@ -118,6 +118,20 @@ describe("an owner's change that waits for its turn", () => {
     });
   }
 
+  for (const change of ["a different maintainer signs in", "Identity reloads"]) {
+    it(`never deletes under a replacement identity when ${change} before a queued deletion`, async t => {
+      const team = voteTeam(t, { admins: ["bob"] }), alice = await team.device("alice"), id = await alice.decide();
+      const screen = await alice.screen(), release = await holdWrites(screen);
+      const result = refusalOf(() => screen.request({ operation: "decision.delete", id, expectedHeads: alice.heads(id) }));
+      await screen.host.settle();
+      if (change === "Identity reloads") screen.app.plugins.plugins["orbit-identity"].api = { ...alice.api };
+      else alice.as("bob");
+      release();
+      assert.notEqual(await result, "accepted");
+      assert.ok(alice.get(id) && !alice.journal.hidden("decision", id), "neither account deleted the decision");
+    });
+  }
+
   it("is refused when the archive arrives with the very read that precedes the write", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), other = await team.device("alice");
     const id = await alice.decide();
@@ -161,6 +175,33 @@ describe("an owner's change that waits for its turn", () => {
 });
 
 describe("a decision whose page was deleted", () => {
+  for (const entry of ["dialog", "agent"]) {
+    it(`a tie-break from the ${entry} cannot be recorded after its page disappears at the write`, async t => {
+      const team = voteTeam(t, { format: 2, tieBreaker: "carol" }), alice = await team.device("alice");
+      const id = await alice.decide({ closesAt: new Date(Date.now() + MINUTE).toISOString() });
+      const bob = await team.device("bob"), carol = await team.device("carol");
+      await bob.vote(id, ["a"]);
+      await alice.vote(id, ["b"]);
+      await team.sync();
+      team.pass(HOUR);
+      const screen = await carol.screen(), tie = carol.api.tiebreak, request = () => screen.request({ operation: "decision.tiebreak", id, choice: "b" });
+      assert.equal(carol.state(id).waiting, "tiebreak");
+      carol.api.tiebreak = (...args) => { deletePageOf(screen, id); return tie(...args); };
+      if (entry === "agent") assert.equal(await refusalOf(request), "archived");
+      else {
+        const modal = screen.host.openDialog(id);
+        await screen.host.settle();
+        await assert.rejects(modal.child.breakTie("b"), /Restore the page/);
+        modal.close();
+      }
+      assert.equal(carol.state(id).waiting, "tiebreak");
+      carol.api.tiebreak = tie;
+      deletePageOf(screen);
+      await request();
+      assert.equal(carol.state(id).outcome, "b");
+    });
+  }
+
   it("a ballot in flight cannot be cast after its page was deleted", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
     const screen = await bob.screen(), gate = bob.holdNextWrite();

@@ -25,6 +25,12 @@ async function signedIn(t, options = {}) {
 }
 const locked = host => host.plugin.access.editRefusal("Notes/Plan.md") !== null;
 
+test("Identity carries the decision's final page check through to the tie-break write", async t => {
+  const { plugin } = await signedIn(t);
+  plugin.journal.tiebreak = (id, choice, options) => options?.beforeWrite?.();
+  await assert.rejects(plugin.api.tiebreak("vote", "b", { beforeWrite() { throw new Error("Page deleted"); } }), /Page deleted/);
+});
+
 test("a Git call that fails leaves the member signed in and the notes editable while the Git configuration is the same", async t => {
   const host = await signedIn(t);
   host.state.identityFailure = NO_GIT;

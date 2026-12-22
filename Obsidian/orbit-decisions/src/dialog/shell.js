@@ -18,7 +18,7 @@ const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
-const { needLive, ownerGate } = require("../owner-gate");
+const { needLive, ownerGate, writeTiebreak } = require("../owner-gate");
 const { repairOf } = require("../conflict-repair");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
@@ -1380,8 +1380,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       guard: this.canDelete, checkConflicts: false,
       closedError: "The decision view closed before deleting. Nothing was deleted.",
       ownerError: "Only the owner can delete this decision.",
-    }, async (_api, d) => {
-      await this.plugin.deleteDecision(this.id, d.heads);
+    }, async (api, d, actor) => {
+      await this.plugin.deleteDecision(this.id, d.heads, { api, actor });
       this.closeDialog?.();
     });
   }
@@ -1414,9 +1414,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.busy) return;
     const v = this.lastDecision?.values || {};
     if (this.actor && this.actor === v.owner) return this.endVoting(choice);
-    await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async api => {
+    await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async (api, d, actor) => {
       P.must(typeof api.tiebreak === "function", "Update Orbit Identity to break ties.");
-      await api.tiebreak(this.id, choice);
+      await writeTiebreak(this.plugin, api, d, actor, choice);
       this.say("Recorded: {label}. It is the vote's result.", { label: plainLabel(optionLabel(v, choice)) });
     });
   }
