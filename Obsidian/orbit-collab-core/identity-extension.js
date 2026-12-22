@@ -204,9 +204,20 @@ function contributionExtension(extension) {
     if (!file) return;
     let body = false;
     for (const tr of update.transactions) {
-      if (!tr.docChanged || tr.isUserEvent("orbit.contributors") || !inBody(tr)) continue;
-      if (!typed(tr)) extension.externalChange(file, tr.startState.doc);
-      else if (update.view.hasFocus) { extension.typedChange(file, tr.startState.doc); body = true; }
+      if (!tr.docChanged || tr.isUserEvent("orbit.contributors")) continue;
+      if (tr.isUserEvent("set")) {
+        const ep = extension.episodes.get(file);
+        if (!ep || ep.ended) continue;
+        const other = ep.source.deref() !== update.view;
+        if (other && tr.state.doc.eq?.(ep.typed)) continue;
+        const next = docBody(tr.state.doc);
+        if (other && next === docBody(ep.typed)) continue;
+        if (next === docBody(tr.startState.doc)) continue;
+        extension.externalChange(file, tr.startState.doc);
+      } else if (inBody(tr)) {
+        if (!typed(tr)) extension.externalChange(file, tr.startState.doc);
+        else if (update.view.hasFocus) { extension.typedChange(file, tr, update.view); body = true; }
+      }
     }
     if (body) extension.queueContribution(file);
   });
@@ -892,10 +903,16 @@ class IdentityExtension {
     } catch {}
     return excludedFolderOf(folders.filter(f => typeof f === "string"), p);
   }
-  typedChange(file, startDoc) {
-    const now = Date.now(), ep = this.episodes.get(file);
-    if (ep && !ep.ended && (now - ep.last < EPISODE_QUIET || this.contributions.has(file.path))) { ep.last = now; return; }
-    this.episodes.set(file, { baseline: docBody(startDoc), last: now, applied: null, ended: false });
+  typedChange(file, tr, view) {
+    const now = Date.now();
+    let ep = this.episodes.get(file);
+    if (!ep || ep.ended || (now - ep.last >= EPISODE_QUIET && !this.contributions.has(file.path))) {
+      ep = { baseline: docBody(tr.startState.doc), applied: null, ended: false };
+      this.episodes.set(file, ep);
+    }
+    ep.last = now;
+    ep.typed = tr.state.doc;
+    if (ep.source?.deref() !== view) ep.source = new WeakRef(view);
   }
   externalChange(file, startDoc) {
     const ep = this.episodes.get(file);
