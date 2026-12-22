@@ -1,25 +1,28 @@
+---
+added: 2026-10-27
+updated: 2026-12-23
+---
+
 # Diagrams
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Navigation & Rich Content guide](../../docs/human/en-US/orbit-collab/navigation-and-content.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Zero-network adaptive diagram theming, zoomable Full View, activity heatmaps, and vault folder trees for desktop Obsidian (`1.14.0+`). Runs standalone in any vault with zero Kit CSS footprint.
+An Obsidian plugin that gives the diagrams in your notes the colours of your theme, opens them in a large window and copies them as pictures. It also draws heatmaps and folder maps. It works alone in any vault, from Obsidian 1.14.0 on, and uses no network.
 
-## Key capabilities
+Together with the other plugins of Orbit in Obsidian Team it does more: Orbit Split View groups the folder map by its panes, Orbit Identity sets the language, and Orbit Sync shares the settings.
 
-- **Dual-engine compatibility (`OC-17` preserved)**: Themes and fits Obsidian `1.15+` Pele diagrams and keeps a slim lazy-loaded Obsidian `1.14` Mermaid fallback, loading renderer resources only when a note actually contains diagrams.
-- **Theme adaptation, caching, copy & Full View**: Automatically matches light/dark palettes and live text-column width (including Orbit Identity's text-width slider), accelerates repeat views with a 4 MB content-hash SVG LRU cache, opens a smooth zoom/pan Full View preserving exact SVG `viewBox` origins, copies Mermaid/Heatmap diagrams as crisp 2× PNGs from both the corner toolbar and Full View, and repairs Obsidian's "Copy image" context menu for non-PNG/JPEG embeds (SVG, WebP, GIF, AVIF, BMP, TIFF) by rasterizing them to valid PNG bytes before writing to the clipboard.
-- **Vault-native blocks**: Renders declarative `heatmap` activity blocks and `orbit-folders` folder-tree blocks (automatically skipping `私有/`, `Archive/`, and hidden dot-folders).
+- [Guide](../../docs/human/en-US/orbit-collab/cards-and-diagrams.md#diagrams): diagrams, heatmaps, folder maps, commands and settings
+- [Contract](../../docs/agent/orbit-collab/contract/cards-and-diagrams.md#who-draws-a-diagram): what the plugin changes in Obsidian, every line of the 2 blocks, and `api.check`, which tests the diagrams of a note
+- [Changelog](CHANGELOG.md)
 
-## Checking diagrams
+## Build, install and test
 
-Exposes `plugin.api.check(pathOrText)` (and `window.orbitDiagramsCheck`) to validate Mermaid/Pele blocks deterministically before publishing, reporting engine, line, and column on syntax errors.
-
-## Development and tests
+From the root of the repository, with Node.js 22.19 or newer:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
-bash Obsidian/diagrams/install.sh "/path/to/your vault"
-node --test Obsidian/diagrams/test/*.test.mjs
+bash Obsidian/diagrams/install.sh "/path/to/vault"
+node Obsidian/orbit-collab-core/test/run-suites.mjs diagrams
 ```
 
-See [Build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution) and [Navigation & Rich Content Guide](../../docs/human/en-US/orbit-collab/navigation-and-content.md).
+The first command builds `main.js` from `src/`. The second copies the plugin into a vault and leaves its settings alone; then turn it on in Obsidian. The third runs the tests. See also [building and installing the suite](../orbit-collab-core/README.md#build-install-and-distribution).
