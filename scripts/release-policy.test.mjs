@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { checkVersion, parseVersion, releaseNotes, validateRelease, TOOLS } from './release-policy.mjs';
+import { syncOrbitCore } from './sync-orbit-core.mjs';
 
 const pluginsModule = new URL('../Obsidian/orbit-collab-core/plugins.mjs', import.meta.url);
 const pluginList = fs.existsSync(pluginsModule) ? (await import(pluginsModule)).PLUGIN_FOLDER_NAMES : null;
@@ -45,6 +46,58 @@ function fixture(t) {
   const base = commit();
   return { cwd, git, write, commit, tool, base, check: (options = {}) => validateRelease({ base, head: 'HEAD', branch: 'orbit-personal', ...options }, cwd) };
 }
+
+function syncFixture(t) {
+  const f = fixture(t);
+  const core = 'Obsidian/orbit-core/';
+  const obsolete = core + (process.platform === 'win32' ? '旧 文件.js' : '旧\n文件.js');
+  f.write(core + 'entry.js', 'team\n');
+  f.write(core + 'added.js', 'new\n');
+  f.git('branch', 'orbit-collab', f.commit());
+  f.git('rm', '-q', core + 'added.js');
+  f.write(core + 'entry.js', 'personal\n');
+  f.write(obsolete, 'old\n');
+  f.write('.gitignore', 'added.js\n');
+  f.commit();
+  return { ...f, core, obsolete, read: file => fs.readFileSync(path.join(f.cwd, file), 'utf8') };
+}
+
+for (const kind of ['edited', 'staged', 'untracked', 'ignored collision', 'assume-unchanged', 'skip-worktree']) {
+  test(`a core sync refuses ${kind} files before deleting or replacing any path`, t => {
+    const f = syncFixture(t);
+    const file = f.core + (kind === 'untracked' ? 'extra.js' : kind === 'ignored collision' ? 'added.js' : 'entry.js');
+    if (kind === 'assume-unchanged' || kind === 'skip-worktree') f.git('update-index', '--' + kind, file);
+    f.write(file, 'my work\n');
+    if (kind === 'staged') f.git('add', file);
+    const index = f.git('ls-files', '--stage', '-z');
+    assert.throws(() => syncOrbitCore({ cwd: f.cwd }), /local changes/);
+    assert.equal(f.read(file), 'my work\n');
+    assert.equal(f.read(f.obsolete), 'old\n');
+    assert.equal(f.git('ls-files', '--stage', '-z'), index);
+  });
+}
+
+test('a core sync runs from the package directory, stages literal paths and leaves unrelated work alone', t => {
+  const f = syncFixture(t);
+  f.write('Obsidian/orbit-personal/note', 'draft');
+  const cwd = path.join(f.cwd, 'Obsidian/orbit-personal');
+  assert.throws(() => syncOrbitCore({ cwd, check: true }), /drifted/);
+  const result = syncOrbitCore({ cwd });
+  assert.deepEqual(result.removed, [f.obsolete]);
+  assert.equal(result.synced, 2);
+  assert.equal(f.read(f.core + 'entry.js'), 'team\n');
+  assert.equal(f.read(f.core + 'added.js'), 'new\n');
+  assert.equal(f.read('Obsidian/orbit-personal/note'), 'draft');
+  assert.equal(f.git('diff', '--cached', '--name-only', 'orbit-collab', '--', f.core), '');
+  assert.equal(syncOrbitCore({ cwd, check: true }).ok, true);
+});
+
+test('a source without a shared core cannot erase the current core', t => {
+  const f = syncFixture(t);
+  assert.throws(() => syncOrbitCore({ cwd: f.cwd, from: f.base }), /no shared core/);
+  assert.equal(f.read(f.obsolete), 'old\n');
+  assert.equal(f.read(f.core + 'entry.js'), 'personal\n');
+});
 
 function collabFixture(t) {
   const f = fixture(t);
