@@ -121,11 +121,15 @@ If the page for a vote or review is deleted, its discussion leaves **Posts** and
 
 ### Page Review Requests and Revision Rounds
 
-A page that an agent wrote for people names its reviewers in `Reviewer` and starts with a colored review callout: red while it waits, orange when changes are requested, blue when it was revised, green when it is approved. Orbit keeps the state of the review in the page's review decision and in that callout, never in other page properties.
+The `Reviewer` property names the people reviewing a page. The review line is red while it waits, orange when changes are requested, blue after a revision and green after approval. **A copy needs its own review**, even if you copied the green line and later removed it from the original. A renamed page keeps its approval. Another page that takes its old name does not get it, and neither does a new version you write after deleting the approved page. Check **Reviews** on the Board rather than relying on the color.
 
 1. The review starts when the agent asks for it (the bridge request `review.request`) or with a reviewer's first verdict. The page then waits under **Reviews** in each reviewer's Orbit Notify to-dos and on the Board's **Reviews** tab.
 2. A reviewer reads the page and its comments, then chooses **Approve** or **Request changes** on the Notify card, or by pointing at the page's row on the Board.
-3. After changes are requested, the page's authors revise it and choose **Mark revised**; the reviewers get the page again in a new round. **Review trajectory** shows every round with its commits, verdicts and comments.
+3. After a request for changes, the authors revise the page and choose **Mark revised**. If the only author is an agent, the request goes to the person who asked for the review. Reviewers get a new round. Changing reviewers keeps that round, so archiving an earlier request does not hide a new one.
+
+If Orbit says the verdict was recorded but the line could not be updated, save your edits. Orbit retries without replacing your text. You do not need to vote again. **Review trajectory** shows commits, verdicts and comments.
+
+An agent's report can link to a page even when the sender could not request its review. The agent gets the reason. A missing page stops the report; correct the path and send it again.
 
 ### Inline Git Change History Rail
 
