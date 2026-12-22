@@ -32,7 +32,7 @@ Orbit in Obsidian Team (`0.1.0-dev.20`) uses a three-layer architecture inside `
 	- `split-explorer/`: mode-neutral Split View explorer core (`explorer-core.js`, prefix-trie `classifier.js`, rules, hidden filters, history, modals, settings, and hooks) shared by Collab (`Obsidian/split-explorer/src/collab/`) and Personal (`Obsidian/orbit-personal/plugins/orbit-split-explorer/src/`).
 	- `collab/`: shared collaboration data helpers (`changes.js`, `changes-view.js`, `comment-anchor.js`, `comment-render.js`, `edit-refusal.js`, `flash.js`, `journal.js`, `mentions.js`, `personal-tasks.js`, `properties.js`, `resend.js`, `trajectory.js`).
 	- `locales/` and `styles/`: shared, collaboration, and personal locale catalogs plus modular CSS layers (including `split-explorer.css`).
-	- `node/`: temp-file CLI bridge transport (`agent.mjs`), the Git reader (`git-history.js`) and the Git binary rules (`git-binary.js`).
+	- `node/`: temp-file CLI bridge transport (`agent.mjs`), the Git reader (`git-history.js`), the rename walk shared by edit history, review timelines and comment positions (`git-lineage.js`) and the Git binary rules (`git-binary.js`).
 - `scripts/sync-orbit-core.mjs` synchronizes `Obsidian/orbit-core/` cleanly across the `orbit-collab` and `orbit-personal` release branches while respecting `scripts/release-policy.mjs` single-tool isolation.
 
 ### 1.2 Layer 2: Collaboration Core (`Obsidian/orbit-collab-core/`)

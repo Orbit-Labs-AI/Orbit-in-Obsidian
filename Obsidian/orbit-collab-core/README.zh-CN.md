@@ -10,6 +10,7 @@
 - **统一中央协作库（`Collaboration/`）**：管理 Layout 2 五大顶层目录（`team/`、`records/`、`log/`、`state/`、`reports/`），其中 `records/tasks-db/` 保存各页面的优先级与权限（任务仍在成员的笔记里），并包含发布记录统一入库（`OC-36 B`）与看板/通知 1:1 对齐分区（`OC-38 B`）。
 - **保存白板**：工作区逐张核对卡片的起始位置与团队当前布局，单独返回位置已变的卡片。旧设备文件仍可读取。
 - **文档生命周期、审阅与提醒**：承载十二类跨插件引用图谱、事务化归档/删除/恢复、附件清单自动维护、多轮 Agent 文稿审阅、跨设备提醒回执与 Git 历史源。暂时读不到回执时，Orbit 会自动重试。另一台设备的文件被占用，不影响你在本机确认提醒。
+- **评论位置**：只有页面索引和权限记录一致时，Orbit 才会保存评论位置或移除较早的选择。评论定位与修改记录通过同一个 Git 读取器追踪改名。
 - **本地 Agent 桥接**：将来自 [`Obsidian/orbit-core/node/agent.mjs`](../orbit-core/README.zh-CN.md) 的 JSON 请求路由至 `orbit-identity` 及各插件处理。详见 [CONTRACT.md](CONTRACT.md) 与 [Agent Bridge Reference](../../docs/agent/orbit-collab/agent-bridge-reference.md)。
 - **任务历史**：重试时即使有文件仍被占用，也能查看其他记录。压缩时按任务去除连续的重复记录，保留状态的每次往返变化。详见[历史记录规则](CONTRACT.md#index-snapshots-and-observation-history)（英文）。
 
