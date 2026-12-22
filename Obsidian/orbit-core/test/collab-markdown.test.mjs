@@ -252,6 +252,19 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.ok(!sandbox.loaded().some(file => /[\\/]markdown[\\/]markdown\.js$/.test(file)));
   });
 
+  it("a byte order mark does not hide the opening fence or heading from vote placement", () => {
+    const vote = { block: "Vote" };
+    for (const marker of ["```", "~~~"]) {
+      const open = "\uFEFF" + marker + "js\r\nExample\r\n", closed = open + marker + "\r\n";
+      assert.throws(() => placement.placeBlock(open, {}, vote), err => err.code === "invalid" && err.values.line === 1);
+      assert.deepEqual(placement.placeBlock(closed, {}, vote), { text: closed + "\r\nVote\r\n", line: 5 });
+      assert.equal(placement.blockedAt(open), true);
+      assert.equal(placement.blockedAt(closed), false);
+    }
+    const start = "\uFEFF# Plan\r\n";
+    assert.equal(placement.placeBlock(start, { heading: "Plan" }, vote).text, start + "\r\nVote\r\n");
+  });
+
   it("placing a vote keeps mixed line endings on both sides and at the start or end of a note", () => {
     const raw = "\uFEFFIntro\r\nPlan\nTail", vote = { block: "~~~orbit-decision\nid\n~~~" };
     assert.deepEqual(placement.placeBlock(raw, { line: 2 }, vote), { text: "\uFEFFIntro\r\nPlan\n\n" + vote.block + "\n\nTail", line: 4 });
