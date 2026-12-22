@@ -1,51 +1,59 @@
 import { ButtonComponent, setIcon } from "./controls.mjs";
+import { focusFirst } from "./keymap.mjs";
 import { printsAs } from "../print.mjs";
 
-export class Scope {
-  constructor(parent) { this.parent = parent; this.keys = []; }
-  register(modifiers, key, func) {
-    const item = { modifiers, key, func, scope: this };
-    this.keys.push(item);
-    return item;
-  }
-  unregister(item) { this.keys = this.keys.filter(entry => entry !== item); }
-}
+export { Scope } from "./keymap.mjs";
 
-export function createDialogs(dom, { notices, modals, menus }) {
+export function createDialogs(dom, { notices, modals, menus }, { keymap, Scope }) {
   const { clock } = dom;
   class Modal {
     constructor(app) {
       this.app = app;
-      this.scope = new Scope(app.scope);
+      this.win = null;
+      this.hasInitialInputFocus = true;
+      this.scope = new Scope();
+      this.scope.register([], "Escape", event => this.onEscapeKey(event));
+      this.onWindowClose = this.onWindowClose.bind(this);
       this.containerEl = dom.activeWindow.createDiv("modal-container");
       this.bgEl = this.containerEl.createDiv("modal-bg");
       this.modalEl = this.containerEl.createDiv("modal");
       this.titleEl = this.modalEl.createDiv("modal-title");
       this.contentEl = this.modalEl.createDiv("modal-content");
+      this.scope.setTabFocusContainerEl(this.containerEl);
       this.bgEl.addEventListener("click", () => this.close());
-      this.containerEl.addEventListener("keydown", event => {
-        const item = this.scope.keys.find(entry => entry.key === event.key);
-        if (item) item.func(event, item);
-        else if (event.key === "Escape") this.close();
-      });
       printsAs(this, () => "modal " + this.titleEl.textContent);
     }
     setTitle(text) { this.titleEl.setText(text); return this; }
     setContent(text) { this.contentEl.setText(text); return this; }
     onOpen() {}
     onClose() {}
+    onWindowClose() { this.close(); }
+    onEscapeKey(event) {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      this.close();
+    }
     open() {
       if (modals.has(this)) return;
       modals.add(this);
-      const doc = dom.activeWindow.document;
-      this.previousFocus = doc.activeElement;
-      doc.body.appendChild(this.containerEl);
+      this.win = dom.activeWindow;
+      const { document } = this.win;
+      this.previousFocus = document.activeElement;
+      this.previousFocus?.blur();
+      keymap.pushScope(this.scope);
+      document.body.appendChild(this.containerEl);
       this.onOpen();
+      if (this.hasInitialInputFocus) focusFirst(this.modalEl);
+      if (this.win && this.win !== dom.window) this.win.addEventListener("pagehide", this.onWindowClose);
     }
     close() {
       if (!modals.delete(this)) return;
+      const { win } = this;
+      keymap.popScope(this.scope);
+      this.win = null;
       this.containerEl.remove();
       this.onClose();
+      win.removeEventListener("pagehide", this.onWindowClose);
       this.previousFocus?.focus();
     }
   }
@@ -126,5 +134,5 @@ export function createDialogs(dom, { notices, modals, menus }) {
       }
     }
   }
-  return { Modal, Notice, Menu, MenuItem, Scope, PluginSettingTab, FuzzySuggestModal };
+  return { Modal, Notice, Menu, MenuItem, PluginSettingTab, FuzzySuggestModal };
 }

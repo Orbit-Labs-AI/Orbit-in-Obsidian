@@ -239,6 +239,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
 
+## 按键与作用域
+
+`app.keymap` 与 Obsidian 1.15.1 一致。每个窗口有自己的一叠按键作用域（scope），最上面的一个比获得焦点的输入框先看到按键。由其中第一条匹配的登记决定，只有返回 `false` 才不让按键到达输入框。这个作用域不认识的按键交给它的 parent，不会落到叠在下面的那一个。对话框打开时带着自己的作用域，并把焦点移到第一个控件；关闭时两者都还回去。测试里用 `host.dom.press("Enter", { mod: true })` 按键，不要直接调用处理函数。`host.openScopes()` 列出此刻打开的作用域，`compose()` 收尾时会指出测试留下的那些。
+
 ## 离线 HTTP
 
 `network.mjs` 的 `createNetwork({ clock, latency, addresses })` 为 `fetch`、Obsidian 的 `requestUrl` 和 Node 的 `http`、`https`（`network.builtins`）提供离线响应。用 `network.route("GET", url, { json: { ok: true } })` 指定响应，也可传入处理请求的函数，或用 `failNext`、`redirect`、`limit(method, url, ms)`。后加的匹配规则优先。没有匹配的地址或域名也不会联网。延迟和超时只看测试时钟。
