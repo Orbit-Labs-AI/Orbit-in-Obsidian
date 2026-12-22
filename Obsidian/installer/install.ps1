@@ -105,7 +105,14 @@ function Rm-Empty([string]$p) {
   try { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { [System.IO.Directory]::Delete($p) } }
   catch { Write-Warning "Could not remove the empty folder $p." }
 }
-function Real-Dir([string]$p) { [OrbitInstallFiles]::DirectoryPath((Get-Item -LiteralPath $p -Force).FullName) }
+function Real-Dir([string]$p) {
+  $full = (Get-Item -LiteralPath $p -Force).FullName
+  try { [OrbitInstallFiles]::DirectoryPath($full) }
+  catch {
+    if ($full.Length -gt [System.IO.Path]::GetPathRoot($full).Length) { return $full.TrimEnd('\') }
+    return $full
+  }
+}
 function Read-Json([string]$p) { ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($p, $Utf8)) }
 function Staged-Name([string]$d) { P $d ('.orbit-new.' + [guid]::NewGuid().ToString('N')) }
 function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $false } }
@@ -469,7 +476,7 @@ try {
           if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
             Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
           }
-          $list = @(Read-Json $pf)
+          $list = @((Read-Json $pf))
           foreach ($r in $list) {
             $name = [string]$r.tag_name
             if (-not $name.StartsWith($TagPrefix) -or $r.draft -or ($r.prerelease -and -not $Pre)) { continue }

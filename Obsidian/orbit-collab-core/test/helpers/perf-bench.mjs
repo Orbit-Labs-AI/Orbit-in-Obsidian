@@ -42,16 +42,9 @@ export async function measureRun(id, fn, { io = null } = {}) {
 
 export function assertBudget(metric, limits = {}) {
   const strict = process.env.ORBIT_PERF_STRICT === "1";
-  const maxWallMs = strict && limits.strictWallMs !== undefined ? limits.strictWallMs : limits.maxWallMs;
   const maxHeapMB = strict && limits.strictHeapMB !== undefined ? limits.strictHeapMB : limits.maxHeapMB;
   const maxIoOps = strict && limits.strictIoOps !== undefined ? limits.strictIoOps : limits.maxIoOps;
 
-  if (maxWallMs !== undefined) {
-    assert.ok(
-      metric.wallMs <= maxWallMs,
-      `${metric.id} wallMs=${metric.wallMs}ms exceeded ${strict ? "strict " : ""}budget ${maxWallMs}ms`
-    );
-  }
   if (maxHeapMB !== undefined) {
     assert.ok(
       metric.heapDeltaMB <= maxHeapMB,

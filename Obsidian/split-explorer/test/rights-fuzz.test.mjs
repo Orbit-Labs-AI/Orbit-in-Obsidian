@@ -47,8 +47,9 @@ async function open(random) {
     adapter[method] = (path, second, ...rest) => {
       const to = method === "rename" || method === "copy" ? second : undefined;
       const refusal = OWN_RECORDS.test(path) ? "" : asked.get(path) ?? refusalOf(world, action, path, to);
-      if (refusal) world.refusedWrites.push([method, path, to, refusal].join(" "));
-      return write(path, second, ...rest);
+      const written = write(path, second, ...rest);
+      if (refusal) written.then(() => world.refusedWrites.push([method, path, to, refusal].join(" ")), () => {});
+      return written;
     };
   }
   d.app.vault.on("rename", (item, from) => { if ([...d.plugin.moves.ownMoves].some(move => move.from === from && move.to === item.path)) world.moved.push(from + " > " + item.path); });

@@ -75,6 +75,21 @@ describe("a page's permission, editors and other facts in the shared records", (
     await bob.close();
   }));
 
+  it("extra requests while a retry is pending do not skip the next retry of a permission read", () => withTimers(async pass => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
+    vault.hooks.before = op => { if (op === "read") failing("EBUSY"); };
+    const bob = openDevice(vault, "bob");
+    await turns();
+    await assert.rejects(save(bob, PLAN, { priority: "high" }), refusedAs("NOT_READY"));
+    await pass(2000);
+    vault.hooks.before = null;
+    await pass(9999);
+    assert.equal(taskStoreOf(bob.app).state, "loading");
+    await pass(1);
+    assert.equal(taskStoreOf(bob.app).state, "ready");
+    await bob.close();
+  }));
+
   it("a store that could never be read stays loading and is read again after 2, 10 and 60 seconds", () => withTimers(async pass => {
     const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
     vault.hooks.before = op => { if (op === "read") throw Object.assign(new Error("EIO"), { code: "EIO" }); };

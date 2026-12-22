@@ -206,6 +206,33 @@ describe("the changes view", () => {
     assert.equal(view.unseen.length, 0);
   });
 
+  for (const switched of [false, true]) it("Edit history since then " + (switched ? "never marks a different account's history" : "marks only the revision it read, not a pull that landed during the read"), async t => {
+    const { createGate } = await import("../../orbit-testkit/gate.mjs");
+    const gate = createGate(), hold = gate.faults.hold("noteLog");
+    const path = "Plan.md", git = fakeGit(linearHistory({ editors: ["alice"] })), h = harness({ files: [path], git });
+    const view = await h.open({ path, since: 0, look: { actor: "bob", at: 0 } });
+    t.after(async () => { hold.release(); await view.onClose(); h.changes.flushSeen(h.app); });
+    const last = actor => h.changes.lastLook(h.app, actor, path).head;
+    assert.equal(last("bob"), sha(2));
+    const log = git.noteLog;
+    let read;
+    git.headSha = sha(3);
+    git.noteLog = (p, limit, { rev }) => gate.perform({ op: "noteLog", path: p }, { whole: () => { read = rev; return log(p, limit); } });
+    await h.changes.openChanges(h.app, path, { since: 42 });
+    await hold.reached;
+    const pending = last("bob");
+    if (switched) h.app.plugins.plugins["orbit-identity"].api.getActor = () => "carol";
+    git.headSha = sha(4);
+    hold.release();
+    await settle();
+    h.changes.flushSeen(h.app);
+    assert.equal(pending, sha(2));
+    assert.equal(read, sha(3));
+    assert.equal(view.since, 42);
+    assert.equal(last("bob"), switched ? sha(2) : sha(3));
+    assert.equal(last("carol"), undefined);
+  });
+
   it("a tab restored after a restart is found again after its note moved: openChanges reuses it instead of opening a second tab", async () => {
     const h = harness({ files: ["Docs/Plan.md"], moves: { "Plan.md": "Docs/Plan.md" } });
     const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 5 } });
