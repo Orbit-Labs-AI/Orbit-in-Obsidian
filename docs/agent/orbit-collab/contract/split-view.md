@@ -63,7 +63,7 @@ The first row that says something decides.
 2. In a vault without maintainers a note gets the property `workspace`, and anything else a line.
 3. In a team's vault this needs the right to edit the note and to write rules. A maintainer may write them, a member only if `.split-explorer` is not protected and the team does not share the setting `rules`. The menu and the commands leave out what is not possible.
 4. Marking a page as a log or an agent doc writes the type `Log` or `Research` into it. Anything else gets a line.
-5. Lines follow an item that is renamed or moved. A member needs no right to the rules for this: a maintainer's device writes the lines after it has pulled the change, unless the same pull changes `.split-explorer`. First it makes sure that the item really moved, a folder as a whole.
+5. Lines follow an item that is renamed or moved. A member needs no right to the rules for this: a maintainer's device writes the lines after it has pulled the change, unless this or a later pull changes `.split-explorer` first. It waits until Identity (`api.moves`) has read the commits and knows where the pages went; moves and other saves do not wait for this. Pulls that arrive meanwhile count together. A folder has moved when no file is left in it, apart from those of the system, and the folder to which most of its pages went was not in use before.
 
 ## Moving
 
