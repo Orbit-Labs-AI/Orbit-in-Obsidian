@@ -2,24 +2,52 @@ import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
-import { awake, ballot, comment, decision, openStore, readable, receiptOf } from "./helpers/journal-store.mjs";
+import { awake, busyStore, everything, openStore, PAGES, readable, receiptOf, settledStore } from "./helpers/journal-store.mjs";
 
-const NAMES = ["voted", "discussed", "deleted"];
+const loose = store => Object.keys(store.files()).filter(path => path.includes("/log/events/"));
 
-async function settledStore() {
-  const store = openStore(), ids = {}, journal = await store.open();
-  for (const name of NAMES) {
-    ids[name] = store.newId();
-    await journal.mutate("decision", ids[name], decision({ title: name }));
-  }
-  await journal.mutate("ballot", `${ids.voted}--alice`, ballot(ids.voted, "a"));
-  ids.comment = store.newId();
-  await journal.mutate("comment", ids.comment, comment(ids.discussed));
-  for (const name of ["voted", "discussed"]) await journal.mutate("decision", ids[name], { status: "closed", outcome: "a" });
-  await journal.purge("decision", ids.deleted, { expectedHeads: journal.get("decision", ids.deleted).heads });
-  store.later(10);
-  return { ids, files: store.disk.tree(), now: store.clock.now() };
-}
+describe("a packing pass over a log with every kind of topic", () => {
+  let busy;
+  before(async () => { busy = await busyStore(); });
+
+  const start = () => { const store = openStore(busy); store.later(2); return store; };
+  const pass = async store => (await store.open(PAGES)).compact({ force: true });
+  const shown = async store => everything(await store.open(PAGES));
+  const settles = async (store, whole, where) => {
+    store.later(2);
+    const again = await pass(store), left = await store.open(PAGES);
+    await readable(left, where);
+    assert.deepEqual(await everything(left), whole, `${where} every record is there with its whole history`);
+    assert.deepEqual([loose(store).length, store.disk.paths().filter(path => path.endsWith(".tmp"))], [4, []], `${where} only what is not settled keeps its files`);
+    return again;
+  };
+
+  it("brings back what is split, removes what is left over, packs what is settled and leaves the rest", async () => {
+    const store = start(), { packs, ...done } = await pass(store), whole = await shown(store), { ids } = busy;
+    assert.deepEqual([packs.length, done], [1, { topics: 6, events: 15, removed: 20, repaired: 2, healed: 5, temporary: 3 }]);
+    const names = ["asleep", "answeredLate", "editedLate", "restoredByAnOlderBuild", "cut", "discussed", "open"];
+    assert.deepEqual(names.filter(name => !whole.listed[`decision/${ids[name]}`]), []);
+    assert.deepEqual([whole.listed[`comment/${ids.late}`].values.text, whole.listed[`comment/${ids.edited}`].values.text], ["Late", "Edited"]);
+    assert.deepEqual([Object.keys(whole.listed).length, Object.keys(whole.deleted)], [19, [`decision/${ids.deleted}`]]);
+    assert.equal((await settles(store, whole, "after it")).reason, "not-ready");
+  });
+
+  it("loses no record wherever the program ends, and the next pass finishes the work", async () => {
+    const done = start();
+    await pass(done);
+    const whole = await shown(done), back = `decision/${busy.ids.restoredByAnOlderBuild}`;
+    const { writes } = await everyCrash({
+      start,
+      run: pass,
+      check: async store => {
+        const { listed, deleted } = await shown(store);
+        assert.deepEqual({ listed: { ...listed, [back]: whole.listed[back] }, deleted }, whole, "every record is there before the next pass, too");
+        await settles(store, whole, "after the next pass");
+      },
+    });
+    assert.ok(writes >= 40, `the pass wrote only ${writes} times`);
+  });
+});
 
 describe("a packing pass", () => {
   let settled, ids;
@@ -45,14 +73,8 @@ describe("a packing pass", () => {
   async function finished(store, where) {
     await (await whole(store, where)).compact({ force: true });
     await whole(store, `${where} after the next pass`);
-    assert.deepEqual(Object.keys(store.files()).filter(path => path.includes("/log/events/")), [], `${where} the next pass moves everything into packs`);
+    assert.deepEqual(loose(store), [], `${where} the next pass moves everything into packs`);
   }
-
-  it("loses nothing wherever the program ends, and the next pass finishes it", () => everyCrash({
-    start,
-    run: async store => (await store.open()).compact({ force: true }),
-    check: store => finished(store, "after the restart"),
-  }));
 
   for (const [how, happens, message] of [
     ["its journal closes", ({ journal }) => { void journal.dispose(); }, /turned off or updated/],

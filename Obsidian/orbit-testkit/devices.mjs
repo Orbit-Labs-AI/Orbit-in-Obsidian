@@ -15,6 +15,7 @@ export const SETTLE_ROUNDS = 8;
 export const STALE_LOCK_MS = 11 * 60_000;
 const CYCLE_LIMIT_MS = 30 * 60_000;
 const NOTE_COUNT = 4;
+const OWN_INDEX = /\/orbit-sync-index-[^/]+$/;
 const UNFINISHED = new Set(["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]);
 const WORDS = Object.freeze(["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "计划", "会议", "记录"]);
 
@@ -105,7 +106,7 @@ function createDevice({ spec, lab, clock, names, random, ledger, settings, hooks
     },
     running: () => runner.running(),
     async clearStaleLock() {
-      if (!lab.locks().some(lock => lock.startsWith(`${name}/`) && !lock.includes("/orbit-sync."))) return false;
+      if (!lab.locks().some(lock => lock.startsWith(`${name}/`) && !lock.includes("/orbit-sync.") && !OWN_INDEX.test(lock))) return false;
       await clock.advance(STALE_LOCK_MS);
       await device.sync();
       assert.equal(engine.status().staleLock, true, `${name} does not offer to remove the lock that a killed Git command left`);
@@ -214,7 +215,7 @@ export async function createTeam(t, { devices = ["maint", "bob", "carol"], files
       assert.deepEqual(lost, [], "Lines that nobody removed are in no file, no conflict record and no kept copy of any device");
     },
     noLocks() {
-      assert.deepEqual(lab.locks(), [], "A Git lock was left");
+      assert.deepEqual(lab.locks().filter(lock => !OWN_INDEX.test(lock)), [], "A Git lock was left");
       for (const device of members) {
         assert.equal(device.running(), 0, `A Git command of ${device.name} is still running`);
         assert.equal(device.engine.busy(), false, `The engine of ${device.name} still holds its own lock`);

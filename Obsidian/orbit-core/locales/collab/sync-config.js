@@ -19,6 +19,7 @@ module.exports = {
   "Share": "共享",
   "Team settings are managed by {maintainers}; your change to {file} was undone.": "团队设置由 {maintainers} 维护；你对 {file} 的更改已撤销。",
   "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.": "{path} 被不负责团队设置的 @{login} 修改；已恢复维护者的版本。",
+  "{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.": "{path} 被不负责团队设置的 @{login} 修改；本机继续使用原来的版本。",
   "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",

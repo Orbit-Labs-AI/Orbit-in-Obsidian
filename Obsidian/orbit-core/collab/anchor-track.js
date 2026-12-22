@@ -1,7 +1,7 @@
 "use strict";
 
-const { mapVersions } = require("./version-map");
-const { placePassage, watchBroken, levelOf, bare, passageKey } = require("./passage-place");
+const { finish, versionSteps } = require("./version-map");
+const { placeSteps, watchBroken, levelOf, bare, passageKey } = require("./passage-place");
 
 const TRACK_RULES = Object.freeze({
   C1: "Edits outside the passage shift it.",
@@ -42,34 +42,39 @@ function createTracker({ base, certain = null, kind = "paragraph", mode = "text"
     s.ended = { rule, version: id, reason }; s.state = "ended"; s.watch = watch; note(id, rule, { reason });
   };
   const take = (id, rule, { from, to, kind: as }) => { Object.assign(s, { from, to, ended: null, watch: null, state: "followed" }, as ? { kind: as } : {}); note(id, rule); };
-  const step = (map, id) => {
-    const place = placePassage(map, s, choice());
+  function* step(map, id) {
+    const place = yield* placeSteps(map, s, choice());
     if (place.reason === "broken") return end(id, "E2", "broken", s.kind === "heading" ? { ...place.watch, level: levelOf(map.before, s) } : place.watch);
     if (!place.certain) return end(id, "E1", place.reason);
     if (place.rule === "C7") { note(id, "C7", { selection: text.slice(s.from, s.to).slice(0, 200) }); s.mode = "structure"; s.widened = true; }
     if (place.kind && place.kind !== place.sought) note(id, "C6");
     if (place.rule !== "C1" && place.rule !== "C7") note(id, place.rule);
     s.from = place.from; s.to = place.to; if (place.kind) s.kind = place.kind;
-  };
-  const watch = (map, id) => {
-    const seen = watchBroken(map, s.watch, choice());
+  }
+  function* watch(map, id) {
+    const seen = yield* watchBroken(map, s.watch, choice());
     if (!seen) return end(id, "E1", "removed");
     if (!seen.place) { s.watch = seen.watch; return; }
     if (seen.place.kind !== s.kind) note(id, "C6");
     take(id, "R2", seen.place);
-  };
-  const recover = (after, id) => {
-    const place = sure === null ? null : placePassage(mapVersions(sure, after), s, choice());
+  }
+  function* recover(after, id) {
+    const place = sure === null ? null : yield* placeSteps(yield* versionSteps(sure, after), s, choice());
     if (place?.certain && (place.same || s.ended.reason === "ambiguous")) take(id, s.ended.rule === "E3" ? "R3" : "R1", place);
-  };
+  }
+  function* advance({ id = "", text: after = null }) {
+    if (after === null) end(id, "E3", "deleted");
+    else if (s.ended && s.ended.rule !== "E2") yield* recover(after, id);
+    else {
+      const map = yield* versionSteps(text, after);
+      if (map.gaps.length) yield* (s.ended ? watch : step)(map, id);
+    }
+    text = after; s.version = id;
+    if (!s.ended) sure = after;
+  }
   return {
-    take({ id = "", text: after = null }) {
-      if (after === null) end(id, "E3", "deleted");
-      else if (s.ended && s.ended.rule !== "E2") recover(after, id);
-      else { const map = mapVersions(text, after); if (map.gaps.length) (s.ended ? watch : step)(map, id); }
-      text = after; s.version = id;
-      if (!s.ended) sure = after;
-    },
+    advance,
+    take(version) { finish(advance(version)); },
     result() {
       const passage = text === null ? "" : text.slice(s.from, s.to), checkpoint = { ...s, trail: s.trail.slice(-TRAIL_MAX) };
       if (s.ended) return {

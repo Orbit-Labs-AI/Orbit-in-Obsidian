@@ -1,3 +1,8 @@
+---
+added: 2026-12-22
+updated: 2026-12-23
+---
+
 # Orbit Test Kit
 
 English | [简体中文](README.zh-CN.md)
@@ -51,7 +56,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` runs what is due and waits for promises and files in between; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends. `queueMicrotask` still shares the native microtask queue with promise callbacks and needs no clock advance.
+`advance(ms)` runs what is due and waits for promises and files in between; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends or you call the restore function it returns. With nested installations the most recent active clock wins, regardless of cleanup order. `queueMicrotask` still shares the native microtask queue with promise callbacks and needs no clock advance.
 
 ## Disk and faults
 
@@ -203,10 +208,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 66 small programs ran in Chrome with real clicks, keys, compositions and drags; a test holds this DOM to the recorded answers (`test/helpers/record-dom-answers.mjs` records them again). So `children` is live and no array, `style.width = 10` changes nothing, a removed element loses the focus with a `blur`, and `focus()` ignores what is hidden, disabled or inert.
 
-- **Acting as a person:** `click`, `rightClick`, `hover`, `type`, `press("Enter", { mod: true })`, `compose`, `paste`, `choose`, `drag`, `dropFiles`, `scroll`, `leaveWindow` and `comeBack`. They reach only what is shown and say why not. If a listener throws, the action throws; any other error fails the next step of the clock. `element.click()` stays what code does.
-- **Size and style:** `<style>` elements and `dom.css(".row", { height: "28px" })` count, with weight, variables and media questions. The layout is simple: blocks stand below each other, a flex row stands side by side, and a character is 8 by 20 pixels. `dom.place(element, { left, top, width, height })` sets a box by hand. Do not test looks here.
-- **Windows:** `openWindow()` opens a second one with classes of its own, as a pop-out has; `resize`, `setMedia({ dark: true })`, `hide` and `setOnline` change the surroundings.
-- **Leftovers:** `const before = dom.snapshot()` and later `dom.leftovers(before)` name every listener, observer, element and class that stayed.
+- Acting as a person: `click`, `rightClick`, `hover`, `type`, `press("Enter", { mod: true })`, `compose`, `paste`, `choose`, `drag`, `dropFiles`, `scroll`, `leaveWindow` and `comeBack`. They reach only what is shown and say why not. If a listener throws, the action throws; any other error fails the next step of the clock. `element.click()` stays what code does.
+- Size and style: `<style>` elements and `dom.css(".row", { height: "28px" })` count, with weight, variables and media questions. The layout is simple: blocks stand below each other, a flex row stands side by side, and a character is 8 by 20 pixels. `dom.place(element, { left, top, width, height })` sets a box by hand. Do not test looks here.
+- Windows: `openWindow()` opens a second one with classes of its own, as a pop-out has; `resize`, `setMedia({ dark: true })`, `hide` and `setOnline` change the surroundings.
+- Leftovers: `const before = dom.snapshot()` and later `dom.leftovers(before)` name every listener, observer, element and class that stayed.
 
 What the DOM lacks fails loudly: shadow trees, pseudo-elements, `execCommand`, unknown media features and unknown style names.
 
@@ -224,11 +229,11 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Markdown views
 
-`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or await `view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger handles one disjoint edit per side; pass `merge(base, draft, outside)` for overlapping patches. Call `view.unload()` when done.
+`await createMarkdownView(vault, file, { mode: "live" })` from `obsidian/views.mjs` opens Live Preview. Use `"source"` for Source mode and `"preview"` for Reading view. Typing calls `requestSave()`; advance the clock by 2,000 ms or use `await view.save()`. Unlike typing, `setViewData(text, false)` does not request a save. The view waits for a running save and restores its previous base on failure. For external writes, the default merger compares LF and CRLF text in editor coordinates and handles one disjoint edit per side. The view keeps the original line endings of the new disk text as its saved base only after a successful merge. Overlapping edits need a custom `merge(base, draft, outside)`; a failed merge leaves the previous base and the draft intact. Call `view.unload()` when done.
 
 ## Workspace and leaves
 
-`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Await `workspace.dispose()` to close views and windows.
+`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Call `await workspace.dispose()` to close views and windows.
 
 ## Obsidian host
 

@@ -154,6 +154,37 @@ describe("busy state files", () => {
     clock.assertIdle();
   });
 
+  for (const [step, reading] of [["reads this device's file", path], ["reads another device's file", laptopPath]]) {
+    it(`a first load that a reload overtakes while it ${step} ends with everything the reload read`, async t => {
+      const { store, disk, now, errors } = deviceState(t);
+      disk.outside.write(laptopPath, elsewhere(now));
+      const held = disk.faults.hold("readFile", { path: reading, times: 1 }), first = store.load();
+      await held.reached;
+      const reloaded = store.reload();
+      held.release();
+      assert.ok(await first === store);
+      assert.deepEqual([store.get("read"), store.get("archived")], [1, true]);
+      await reloaded;
+      assert.deepEqual([errors.length, store.lastError], [0, null]);
+    });
+  }
+
+  it("a first load that a failing reload overtakes fails with its reason, and one retry later both are over it", async t => {
+    const { store, disk, clock, errors, recoveries } = deviceState(t);
+    const held = disk.faults.hold("readFile", { path, times: 1 }), first = store.load();
+    await held.reached;
+    disk.faults.fail("readFile", { path, code: "EBUSY", times: 1 });
+    const reloaded = store.reload();
+    held.release();
+    await assert.rejects(first, { code: "EBUSY" });
+    await assert.rejects(reloaded, { code: "EBUSY" });
+    assert.deepEqual([errors.length, recoveries.length], [1, 0]);
+    await clock.advance(2000);
+    assert.equal(recoveries.length, 1);
+    assert.equal(store.get("read"), 1);
+    clock.assertIdle();
+  });
+
   it("cancels the retry when the device closes", async t => {
     const { store, disk, clock } = deviceState(t);
     disk.faults.fail("readFile", { path, code: "EBUSY" });

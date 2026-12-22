@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal, createSandbox } = require("./load.cjs");
-const core = require("../core");
+const { newId } = require("../../orbit-core/runtime/ids");
 
 class Node {
   constructor(tag, document) {
@@ -120,7 +120,7 @@ async function boardFixture(t) {
   const api = { version: 1, renderPerson, getActor: () => "alice", errors: () => [], list: () => [], get: (_kind, id) => snapshot.tasks.find(task => task.id === id), mutate: async (kind, id, patch) => { Object.assign(snapshot.tasks.find(task => task.id === id).values, patch); } };
   const subscribers = new Set();
   const plugin = { app: { plugins: { plugins: { "orbit-identity": { api, settings: { language: "en" } }, "orbit-comments": commentsPlugin() } }, workspace: {} }, drafts: new Map(), snapshot: () => snapshot, provider: () => api, subscribe: callback => { subscribers.add(callback); return () => subscribers.delete(callback); },
-    notify: () => { for (const callback of subscribers) callback(); }, readyProvider: async () => api, run: Board.prototype.run };
+    notify: () => { for (const callback of subscribers) callback(); }, readyProvider: async () => api, run: Board.prototype.run, assertActor: Board.prototype.assertActor };
   const view = new Board.OrbitBoardView({}, plugin);
   const doc = documentFixture();
   view.contentEl = doc.body.appendChild(doc.createElement("div"));
@@ -160,8 +160,7 @@ test("A status changed in place keeps keyboard focus on the task's status contro
   const { view, snapshot } = await boardFixture(t);
   const control = view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "registered-status");
   control.focus();
-  view.editTask(snapshot.tasks.find(task => task.id === "registered"), { status: "done" }, control, "Change status");
-  await view.editQueue;
+  await view.editTask(snapshot.tasks.find(task => task.id === "registered"), { status: "done" }, control, "Change status");
   const focused = view.contentEl.ownerDocument.activeElement;
   assert.equal(focused.dataset.focusKey, "registered-status");
   assert.equal(snapshot.tasks.find(task => task.id === "registered").values.status, "done");
@@ -173,8 +172,8 @@ test("Duplicate task titles get human-readable context and stable disambiguation
     { source: { path: "Notes/Review.md", line: 3 } },
     { source: { path: "Notes/Review.md", line: 9 } },
     {}, {},
-  ].map(extra => ({ id: core.newId(), values: { title: "Review proposal", project: "Launch" }, conflicts: {}, ...extra }));
-  tasks.push({ id: core.newId(), values: { title: "Review proposal — Launch (1)" }, conflicts: {} });
+  ].map(extra => ({ id: newId(), values: { title: "Review proposal", project: "Launch" }, conflicts: {}, ...extra }));
+  tasks.push({ id: newId(), values: { title: "Review proposal — Launch (1)" }, conflicts: {} });
   const entries = Decisions.tasksFor({ list: () => tasks });
   assert.equal(new Set(entries.map(task => task.title)).size, 5);
   assert.ok(entries.some(task => task.title.includes("Notes/Review.md:4")));
@@ -184,7 +183,7 @@ test("Duplicate task titles get human-readable context and stable disambiguation
 });
 
 function decisionFixture(t) {
-  const id = core.newId();
+  const id = newId();
   const record = { id, kind: "decision", heads: ["revision"], conflicts: {}, values: { owner: "alice", title: "Which approach?", status: "open",
     options: [{ id: "a", label: "First approach" }, { id: "b", label: "Second approach" }], allowOther: true, mode: "single", eligible: [], quorum: 1, closesAt: "", outcome: "", rationale: "", taskId: "" } };
   const ballot = { id: `${id}--bob`, conflicts: {}, history: [], values: { owner: "bob", decisionId: id, choices: ["a"], otherText: "", withdrawn: false } };
@@ -249,7 +248,7 @@ test("Decision read failures disable Advanced writes while leaving refresh and c
 
 test("Outcome application shows the option label instead of its internal ID", async t => {
   const { plugin, api, record } = decisionFixture(t); const get = api.get;
-  record.values.status = "closed"; record.values.outcome = "a"; record.values.taskId = core.newId();
+  record.values.status = "closed"; record.values.outcome = "a"; record.values.taskId = newId();
   api.get = (kind, id) => kind === "task" ? { values: { title: "Linked task", status: "todo" } } : get(kind, id);
   const modal = new Decisions.ApplyOutcomeModal(plugin, record.id); modal.onOpen();
   await new Promise(resolve => setImmediate(resolve));

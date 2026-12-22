@@ -2,12 +2,6 @@
 
 const { ItemView, Notice, parseYaml, setIcon } = require("obsidian");
 const {
-  VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, afterLook, markSeen,
-  revealChange, startupTurn, followPath, report, actorOf, identityApi, validChange, keyOf,
-  timeOf, titleOf, frontmatterEnd, laneLayout, rangeKeys, netChange, changeSummary,
-  propertyChanges, diffModel, lineOwners, hunkOwners, sizes,
-} = require("./changes");
-const {
   el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
   button, avatarStack, relativeTime,
 } = require("./ui-kit");
@@ -63,8 +57,7 @@ function shownError(err, fb) {
   ];
   return known.includes(msg) ? err : new Error(fb);
 }
-function exactTime(at) {
-  const ms = timeOf(at);
+function exactTime(ms) {
   if (!ms) return "";
   try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
   catch { return new Date(ms).toLocaleString(); }
@@ -123,13 +116,18 @@ function svg(parent, tag, attrs = {}, cls = "") {
   parent.appendChild(n);
   return n;
 }
-function uniqueChanges(list) {
+function uniqueChanges(list, keyOf) {
   const seen = new Map();
   for (const c of list) if (c && !seen.has(keyOf(c))) seen.set(keyOf(c), c);
   return [...seen.values()];
 }
 
-class ChangesView extends ItemView {
+const changesViewClass = ({
+  VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, afterLook, markSeen,
+  revealChange, startupTurn, followPath, report, actorOf, identityApi, validChange, keyOf,
+  timeOf, titleOf, frontmatterEnd, laneLayout, rangeKeys, netChange, changeSummary,
+  propertyChanges, diffModel, lineOwners, hunkOwners, sizes,
+}) => class ChangesView extends ItemView {
   constructor(leaf) {
     super(leaf);
     Object.assign(this, {
@@ -304,6 +302,7 @@ class ChangesView extends ItemView {
     clearTimeout(this.headTimer);
     clearTimeout(this.commentsTimer);
     this.headTimer = this.commentsTimer = this.versionComments = this.blobVersions = null;
+    this.commentsSignature = undefined;
     for (const stop of [this.stopHead, this.stopBus]) {
       try { stop?.(); } catch (err) { this._report("info", "changes.stop-failed", err); }
     }
@@ -433,6 +432,7 @@ class ChangesView extends ItemView {
         found = await readHistory(this.app, path, { limit, git, look });
         head = found.head || "";
         extra = { actor, look: found.look, base: found.base };
+        if (found.full && limit >= VIEW_HISTORY_LIMIT) extra.notes = [t("Edit history covers the latest {count} commits. Older changes may be missing.", { count: limit })];
       }
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
       return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
@@ -491,9 +491,10 @@ class ChangesView extends ItemView {
       if (!value.keep && actor === value.actor && SHA.test(this.head)) markSeen(this.app, actor, this.path, Date.now(), this.head);
       this.unseen = all.filter(c => this.isUnseen(c, actor));
       const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
+      const atHead = SHA.test(this.head);
       this.sinceChange = oldest && newest ? {
-        path: newest.path, oldPath: value.base ? value.look.path : oldest.oldPath ?? oldest.path, base: value.base || oldest.base,
-        head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
+        path: atHead ? this.path : newest.path, oldPath: value.base ? value.look.path : oldest.oldPath ?? oldest.path, base: value.base || oldest.base,
+        head: atHead ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
       } : null;
       this.sinceSteps = oldest ? all.filter(c => !c.extra && afterLook(c, this.since)) : [];
       const keys = new Set(all.map(keyOf)), valid = k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k));
@@ -679,7 +680,7 @@ class ChangesView extends ItemView {
         byKey.get(k).push({ thread, comment: c });
       }
     }
-    const sig = JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])]));
+    const sig = byKey.size ? JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])])) : undefined;
     if (sig === this.commentsSignature) return;
     this.commentsSignature = sig;
     this.versionComments = byKey;
@@ -713,7 +714,7 @@ class ChangesView extends ItemView {
     for (const { thread, comment } of list) {
       const item = el(box, "article", "orbit-changes-comment"), head = el(item, "div", "orbit-changes-comment-head");
       this.lanes.author(head, comment);
-      el(head, "span", "orbit-changes-comment-time", relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
+      el(head, "span", "orbit-changes-comment-time", relativeTime(Date.parse(comment.createdAt))).title = exactTime(timeOf(comment.createdAt));
       el(item, "p", "orbit-changes-comment-body", clip(String(comment.body || ""), 240));
       const quote = String(comment.origin?.quote || "");
       if (quote) el(item, "blockquote", "orbit-changes-comment-quote", clip(quote, 300));
@@ -754,7 +755,7 @@ class ChangesView extends ItemView {
     }
     this.lanes.render(lead, ed, {});
     cell(row, "mod-title", this.lanes.name(ed));
-    cell(row, "mod-meta", relativeTime(timeOf(c.at))).title = exactTime(c.at);
+    cell(row, "mod-meta", relativeTime(timeOf(c.at))).title = exactTime(timeOf(c.at));
     stats(cell(row, "mod-num"), facts);
     const detail = cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
     detail.title = detail.textContent;
@@ -805,7 +806,7 @@ class ChangesView extends ItemView {
     }
   }
   async loadFacts(list) {
-    const wanted = uniqueChanges(list).filter(c => !this.facts.has(keyOf(c)) && !this.factsPending.has(keyOf(c)));
+    const wanted = uniqueChanges(list, keyOf).filter(c => !this.facts.has(keyOf(c)) && !this.factsPending.has(keyOf(c)));
     if (!wanted.length || this.closed) return;
     for (const c of wanted) this.factsPending.add(keyOf(c));
     let texts;
@@ -878,7 +879,7 @@ class ChangesView extends ItemView {
     try {
       const readMany = await this.textReader(), readOne = await this.changeReader();
       const eds = new Set(chosen.steps.map(s => s.editor || ""));
-      const needed = uniqueChanges([chosen.change, ...(eds.size > 1 ? chosen.steps : [])]), local = new Map();
+      const needed = uniqueChanges([chosen.change, ...(eds.size > 1 ? chosen.steps : [])], keyOf), local = new Map();
       for (const c of needed) { const kept = this.texts.get(keyOf(c)); if (kept) local.set(keyOf(c), kept); }
       const missing = needed.filter(c => !local.has(keyOf(c)));
       for (let i = 0; i < missing.length; i += TEXT_BATCH) {
@@ -992,7 +993,7 @@ class ChangesView extends ItemView {
     if (count > 1) el(line, "span", "", t("{count} changes", { count }));
     const span = count > 1 && first !== last, startAt = first?.firstAt || first?.at;
     const time = el(line, "time", "", span ? `${relativeTime(timeOf(startAt))} – ${relativeTime(timeOf(last.at))}` : relativeTime(timeOf(chosen.change.at)));
-    time.title = span ? `${exactTime(startAt)} – ${exactTime(last.at)}` : exactTime(chosen.change.at);
+    time.title = span ? `${exactTime(timeOf(startAt))} – ${exactTime(timeOf(last.at))}` : exactTime(timeOf(chosen.change.at));
     stats(line, size);
   }
   properties(host, list) {
@@ -1087,6 +1088,6 @@ class ChangesView extends ItemView {
     if (!ok && !this.closed) new Notice(t("Nothing to highlight: these changes are no longer in the note, or only properties changed."));
     return ok;
   }
-}
+};
 
-module.exports = { ChangesView, renamedPath, CHANGES_TEXT_CACHE_BYTES };
+module.exports = { changesViewClass, renamedPath, CHANGES_TEXT_CACHE_BYTES };

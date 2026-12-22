@@ -8,15 +8,16 @@ const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
-const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
+const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
 const { mergeFile } = require("./merge");
 const { holdsNothingOf } = require("./note-merge");
 const { keptFolder, isProtected } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
   chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
-  parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE,
+  parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE,
 } = require("./git");
 
 class SyncStop extends Error {
@@ -100,7 +101,7 @@ class AccessPart {
     return found;
   }
 
-  async holdAccess(stage, candidates, tracked, entries = []) {
+  async holdAccess(stage, candidates, tracked, entries, index) {
     const pending = await this.loadPending();
     this.accessGuardNow = null;
     const guard = this.hooks.access ? await this.hooks.access() : null;
@@ -125,10 +126,11 @@ class AccessPart {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const ctx = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
-      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { tracked, policies });
+      const policies = await this.pagePolicies(stage, tracked, { admins, wroteAsAdmin: guard.wroteAsAdmin }), refused = this.pathRefusals(stage, actionOf, guard, held, { policies, tracked });
       if (refused.size) {
+        await allowRecordMoves(refused, stage, actionOf, { tracked, actor, engine: this });
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
-        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies })) held.set(p, e);
+        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies, index })) held.set(p, e);
         await this.pairMoves(held, stage, actionOf, staged);
       }
     }
@@ -152,25 +154,25 @@ class AccessPart {
     };
   }
 
-  async pagePolicies(paths, tracked, admins) {
+  async pagePolicies(paths, tracked, { admins, wroteAsAdmin = login => admins.includes(login) }) {
     const pages = paths.filter(p => /\.md$/i.test(p) && !managedPath(p) && tracked.has(p));
     if (!pages.length) return new Map();
     this.policies ||= new PagePolicies({ headBlobs: list => this.headBlobs(list), readBlobs: (list, options) => this.catBlobs(list, options) });
-    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.() });
+    await this.policies.follow({ tracked, wroteAsAdmin, moves: await this.hooks.moves?.(), pages });
     const texts = await this.catBlobs(pages.map(p => `HEAD:${p}`));
     return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
   }
 
-  policiesOnDevice(paths, actionOf) {
-    return new Map(paths.filter(p => this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
+  policiesOnDevice(paths, actionOf, failure) {
+    return new Map(paths.filter(p => failure?.waitingForMoves?.has(p) || this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
   }
 
-  pathRefusals(stage, actionOf, guard, held = new Map(), { tracked = null, policies = new Map() } = {}) {
+  pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map(), tracked = [] } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
     const ctx = { rules: guard.rules, enforce: true, protection: null, admins }, refused = new Map();
     for (const p of stage) {
       if (held.has(p) && held.get(p).reason !== "typing") continue;
-      const action = actionOf(p), writer = foreignWriter(p, actor, tracked), doc = policies.get(p) || null;
+      const action = actionOf(p), writer = foreignWriter(p, actor), doc = policies.get(p) || null;
       if (writer) refused.set(p, { path: p, action, owners: [writer], reason: actor ? "rules" : "account" });
       if (writer || managedPath(p)) continue;
       if (actor) {
@@ -181,7 +183,7 @@ class AccessPart {
         refused.set(p, { path: p, action, owners: owners.length ? owners : doc?.owner ? [doc.owner] : [...admins], reason: "account" });
       }
     }
-    return refused;
+    return guardRecordMove(refused, stage, actionOf, { tracked, actor });
   }
 
   async refusalAt(p, action) {
@@ -211,7 +213,7 @@ class AccessPart {
     await this.writePending();
   }
 
-  async judgeRefused(refused, { context, actor, guard, staged, tracked, policies }) {
+  async judgeRefused(refused, { context, actor, guard, staged, tracked, policies, index }) {
     const head = this.lastTips?.head || await revParseHead(this.git), team = await this.accessContext();
     const renames = `${this.renameVersion || 0}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
     for (const p of refused.keys()) {
@@ -221,10 +223,13 @@ class AccessPart {
     this.accessVerdicts ||= new Map();
     for (const p of [...this.accessVerdicts.keys()]) if (!refused.has(p)) this.accessVerdicts.delete(p);
     const fresh = [...refused.keys()].filter(p => this.accessVerdicts.get(p)?.key !== keys.get(p));
-    const readable = fresh.filter(p => refused.get(p).action !== "create" && TEXT.test(p));
-    let blobs = new Map(), unread = false;
+    const readable = fresh.filter(p => refused.get(p).action !== "create" && TEXT.test(p)), allowed = new Set();
+    let blobs = new Map(), now = new Map(), unread = false;
     if (readable.length) {
-      try { blobs = await this.catBlobs(readable.map(p => `${head}:${p}`)); }
+      try {
+        now = await index.take(readable.filter(p => refused.get(p).action === "edit"));
+        blobs = await this.catBlobs([...readable.map(p => `${head}:${p}`), ...[...now.values()].filter(Boolean).map(e => e.sha)]);
+      }
       catch (err) { unread = true; this._log("warn", "sync.access-read-failed", { count: readable.length, error: errName(err) }); }
     }
     const follows = fresh.some(p => refused.get(p).action === "edit")
@@ -233,14 +238,14 @@ class AccessPart {
     for (const p of fresh) {
       if (unread && readable.includes(p)) continue;
       const item = refused.get(p), before = blobs.get(`${head}:${p}`) || null;
-      const after = item.action === "edit" && before ? await this.readBounded(p) : null;
+      const after = item.action !== "edit" ? null : now.has(p) ? blobs.get(now.get(p)?.sha) || null : before;
       const verdict = this.verdictOf({ path: p, action: item.action, before, after, actor, context, follows, team, doc: policies.get(p) });
-      this.accessVerdicts.set(p, { key: keys.get(p), verdict });
+      if (verdict.held) this.accessVerdicts.set(p, { key: keys.get(p), verdict }); else allowed.add(p);
     }
     const out = new Map();
     for (const [p, item] of refused) {
-      const entry = this.accessVerdicts.get(p), v = entry?.key === keys.get(p) ? entry.verdict : null;
-      if (v?.held !== false) out.set(p, { ...item, mixed: Boolean(v?.mixed) });
+      const entry = this.accessVerdicts.get(p);
+      if (!allowed.has(p)) out.set(p, { ...item, mixed: entry?.key === keys.get(p) && Boolean(entry.verdict.mixed) });
     }
     return out;
   }
@@ -552,38 +557,28 @@ class AccessPart {
     }
   }
 
-  async writeJson(rel, val, opts) {
-    const file = this._gitRel(rel), tmp = `${file}.tmp`;
-    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`);
-    if (opts?.flush) await this.vaultFiles.flush(tmp);
-    await this.fs.rename(tmp, file);
+  get records() {
+    return new GitRecords({ fs: this.fs, at: rel => this._gitRel(rel), now: () => this.clock.now(), log: (...args) => this._log(...args) });
   }
+  readJson(rel, parse) { return this.records.read(rel, parse); }
+  openJson(rel, parse) { return this.records.open(rel, parse); }
+  writeJson(rel, val) { return this.records.write(rel, val); }
 
-  async readJson(rel) {
-    let text;
-    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true, failed: e }; }
-    try { return { value: JSON.parse(text) }; } catch { return { unreadable: true }; }
-  }
-
-  async keepUnreadable(rel, kind) {
-    const file = this._gitRel(rel), stamp = new Date(this.clock.now()).toISOString().replace(/:/g, "-");
-    await this.fs.rename(file, `${file}.unreadable-${stamp}`).catch(() => {});
-    this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
-    this._log("warn", "sync.access-file-unreadable", { file: `.git/${rel}` });
+  async openAccessRecord(rel, kind) {
+    const { value, aside } = await this.openJson(rel, v => (isObj(v) ? v : null));
+    if (aside) this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
+    return value || {};
   }
 
   async refreshPending() { if (this.pendingUnsaved) await this.writePending(); else this.pendingHeld = null; }
 
   async loadPending() {
     if (this.pendingHeld) return this.pendingHeld;
-    const read = await this.readJson(PENDING);
-    if (read.failed) throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${read.failed.code || "Error"})`);
+    const v = await this.openAccessRecord(PENDING, "pending").catch(err => { throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${errCode(err)})`); });
     this.pendingHeld = new Map();
     this.heldAside = new Map();
     this.heldOrphans = new Map();
     this.heldMoves = new Map();
-    if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
-    const v = read.value || {};
     const fill = (src, dest, parse) => { for (const [k, i] of Object.entries(src || {})) { const val = parse(i); if (val !== null) dest.set(k, val); } };
     fill(v.paths, this.pendingHeld, i => (typeof i?.base === "string"
       ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: i.kind } : {}) }
@@ -610,7 +605,7 @@ class AccessPart {
       ...(this.heldAside?.size ? { aside: Object.fromEntries(this.heldAside) } : {}),
       ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
       ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}),
-    }, { flush: true });
+    });
   }
 
   async dropPending(paths) {
@@ -730,10 +725,7 @@ class AccessPart {
 
   async loadAudit() {
     if (this.auditState) return this.auditState;
-    const read = await this.readJson(AUDIT);
-    if (read.failed) throw read.failed;
-    if (read.unreadable) await this.keepUnreadable(AUDIT, "audit");
-    const v = read.value || {};
+    const v = await this.openAccessRecord(AUDIT, "audit");
     this.auditState = {
       cursor: typeof v.cursor === "string" && HASH_RE.test(v.cursor) ? v.cursor : "",
       crossed: Array.isArray(v.crossed) ? v.crossed.filter(i => i && typeof i.commit === "string" && typeof i.path === "string").slice(0, MAX_CROSSED) : [],

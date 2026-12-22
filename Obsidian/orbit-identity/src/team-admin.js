@@ -7,7 +7,7 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { refuse, fail, teamSettings, messageOf } = require("./ui");
+const { refuse, fail, pluginApi, teamSettings, messageOf } = require("./ui");
 
 const TEAM_KEY = "orbit-identity-team", TEAM_BYTES = 16384, DEVICE_BYTES = 4096, SYNC_BYTES = 262144, STORE_BUILD = [0, 0, 6];
 const ADMIN_RETRY_MS = 5000;
@@ -213,19 +213,38 @@ async function saveTeamPatch(plugin, patch) {
   }
 }
 
-async function readSyncFileAdmins(plugin) {
-  const read = await readRuleFile(plugin.app.vault.adapter, syncFileOf(plugin.app), text => {
+async function adminFile(plugin) {
+  const path = syncFileOf(plugin.app);
+  const read = await readRuleFile(plugin.app.vault.adapter, path, text => {
     const raw = text.length <= SYNC_BYTES ? JSON.parse(text) : null;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     if (raw.maintainers !== undefined && !Array.isArray(raw.maintainers)) return null;
     return adminLogins(raw.maintainers);
   }, { had: Boolean(plugin.adminList?.length) });
-  return read.state === "missing" ? [] : read.value;
+  if (read.state !== "unusable") return { admins: read.state === "missing" ? [] : read.value };
+  const problem = read.text === null
+    ? t("Orbit can’t read the maintainer list in {path}; your notes are unchanged and Orbit will retry.", { path })
+    : t("The maintainer list in {path} is invalid; your notes are unchanged and Orbit will retry.", { path });
+  return { admins: null, problem: new Error(problem) };
 }
+
+const readSyncFileAdmins = async plugin => (await adminFile(plugin)).admins;
 
 function verifiedAdmins(plugin) {
   const team = teamSettings(plugin.app, "orbit-identity");
   return team?.managed === true || team?.maintainers?.length ? adminLogins(team.maintainers) : null;
+}
+
+function toldBySync(app, login, line) {
+  const sync = pluginApi(app, "orbit-sync");
+  if (!sync) return app.plugins?.enabledPlugins?.has?.("orbit-sync") ? null : undefined;
+  try { return sync.wroteAsMaintainer?.(login, line); } catch { return null; }
+}
+
+function wroteAsAdmin(plugin, login, line) {
+  const told = toldBySync(plugin.app, login, line);
+  if (typeof told === "boolean" || (told === null && verifiedAdmins(plugin))) return told;
+  return plugin.isAdmin(login) || (told === null ? null : false);
 }
 
 const nextAdminTurn = plugin => (plugin.adminTurn = (plugin.adminTurn || 0) + 1);
@@ -238,13 +257,15 @@ function syncFileChanged(plugin) {
 async function refreshAdminList(plugin) {
   if (plugin.disposed) return;
   const turn = nextAdminTurn(plugin);
-  let next = verifiedAdmins(plugin);
+  let next = verifiedAdmins(plugin) || plugin.syncFileAdmins, problem;
   if (!next) {
-    const listed = plugin.syncFileAdmins || await readSyncFileAdmins(plugin);
+    const read = await adminFile(plugin);
     if (plugin.disposed || turn !== plugin.adminTurn) return;
-    plugin.syncFileAdmins = listed;
-    next = verifiedAdmins(plugin) || listed;
+    plugin.syncFileAdmins = read.admins;
+    next = verifiedAdmins(plugin) || read.admins;
+    problem = read.problem;
   }
+  plugin.setIssue?.("admins", next ? null : problem);
   if (!next) { plugin.debounce("admin", ADMIN_RETRY_MS, () => void plugin.refreshAdmins()); return; }
   if (JSON.stringify(next) === JSON.stringify(plugin.adminList)) return;
   plugin.adminList = next;
@@ -259,5 +280,5 @@ async function refreshAdminList(plugin) {
 module.exports = {
   parentFolders, readsLayout2, syncFileOf, isSyncFile, adminLogins,
   readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary,
-  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins, syncFileChanged,
+  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins, syncFileChanged, wroteAsAdmin,
 };

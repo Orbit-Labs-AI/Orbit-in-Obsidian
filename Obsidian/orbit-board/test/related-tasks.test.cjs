@@ -36,7 +36,7 @@ test("two tasks that are each other's parent both stand on the board, one below 
   const drawn = () => f.view.taskGroups(f.plugin.snapshot().tasks, f.plugin.snapshot()).flatMap(group => group.items).filter(item => [f.mine, f.theirs].includes(item.record.id)).map(item => [item.record.id, item.depth, item.children]);
   const [top, below] = [f.mine, f.theirs].sort();
   assert.deepEqual(drawn(), [[top, 0, 1], [below, 1, 0]]);
-  await f.view.unnestTask(f.mine, f.stored(f.mine).heads);
+  await f.view.unnestTask(f.shown(f.mine));
   await f.settle();
   assert.deepEqual([f.stored(f.mine).values.parentId, drawn()], ["", [[f.mine, 0, 1], [f.theirs, 1, 0]]]);
 });
@@ -128,7 +128,7 @@ for (const [way, remove] of [
     f.view.showStatus = text => said.push(text);
     await remove(f).catch(error => said.push(error.message));
     assert.deepEqual([f.holds(f.mine), f.shows(f.mine), f.noteOf("bob") === note], [[], [f.theirs], true]);
-    assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You may not edit “Theirs”."]);
+    assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You do not have permission to edit this item."]);
   });
 }
 
@@ -141,5 +141,5 @@ test("a relation removed in the edit dialog of a page that is a task is reported
   f.view.showStatus = text => said.push(text);
   await removeInEditor(f);
   assert.deepEqual([f.holds(PLAN_ID), f.shows(PLAN_ID), f.holds(f.theirs)], [[], [f.theirs], [PLAN_ID]]);
-  assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You may not edit “Theirs”."]);
+  assert.deepEqual([...said, ...f.host.Notice.messages], ["Stored on “Theirs” and cannot be removed: You do not have permission to edit this item."]);
 });

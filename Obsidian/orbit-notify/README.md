@@ -1,29 +1,32 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Notify
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Collaboration Workflows guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Protocol](../orbit-collab-core/CONTRACT.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Right-sidebar action inbox, native desktop notification banners, full-screen Team Activity Bulletin, and calibrated 6-dimension statistics dashboard for **Orbit in Obsidian Team** (`0.1.0-dev.20`).
+Orbit Notify tells each member what waits for them and what is new for them: tasks, votes, reviews, mentions, comments, edits and notices, in an inbox in the right sidebar and with system banners. Its tab **Team activity** shows what the whole team did, with statistics. All of this comes from the records and the Git history on the member's own computer; there is no server.
 
-## Key capabilities
+It is one of the 10 plugins of Orbit in Obsidian Team, and it runs only on computers. It needs Orbit Identity. Tasks, votes and notices open in Orbit Board, discussions in Orbit Comments; conflicts come from Orbit Sync, pull requests from Orbit Projects.
 
-- **Board-aligned inbox sections (`OC-37 B`, `OC-38 B`)**: Aligns all six shared entity queues (**Tasks**, **Decisions**, **Reviews**, **Mentions**, **Discussions**, **Notices**) 1:1 with Orbit Board while preserving standalone **Conflicts & Escalations** and **Changes** (opening **ChangesView** directly).
-- **Send this page's mentions again**: If you have permission, send one page comment to remind the people mentioned in the body. The note and its properties stay untouched.
-- **Direct routing & cross-device state (`OC-39`)**: Clicking tasks or decisions routes straight into Orbit Board's embedded detail pane; read marks, snoozes, archived to-dos, and bulletin watermarks sync conflict-free across your devices via `AccountState`; a read mark lives 30 days, and an older row counts as read, so read activity never returns as new. If the file is locked at startup, Notify waits for a successful read instead of treating the inbox as new. It keeps the rows already on screen and retries a busy file from any device automatically. Quitting Obsidian also saves your latest marks.
-- **Native OS banners & team notices**: Sends configurable macOS/Windows system banners with privacy preview toggles, supports multi-sender and agent-addressed notices, and delivers maintainer-committed suite release announcements.
-- **Bulletin & 6-dimension Statistics Dashboard**: Deduplicates local Git commits into a filterable Team Activity feed and computes 12 interactive SVG widgets across six calibrated activity dimensions with Git-ignored local daily caching (`stats-cache/days-v1.json`).
-- **Locked device files**: If the local inbox or feed position stays locked after a retry, Notify stops delivery without resetting either one. Restart Obsidian once the file is available.
-- **Full page review titles**: Page reviews show the full note title and wrap it to fit the sidebar.
-- **Replies in the inbox**: A draft stays in memory with its thread. **Escape** puts it aside; **Cancel** discards it. If you use **Send** and the post fails, the draft remains and the button keeps keyboard focus.
-- **Copying discussion notifications**: Use **Copy comment** on a discussion notification to copy that comment’s complete Markdown, including any text beyond the preview.
-- **One tab with Orbit Board**: Team activity shares its tab with Orbit Board; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab. Moving the **Team activity** tab to another window or reloading Orbit Notify does not mark activity as seen.
+## Where to look
 
-The getting started tour points to the bell in the ribbon. To see why you cannot turn off task notifications yet, check the list of members still waiting for an update in **Settings**.
+- Guides for members: [Notifications](../../docs/human/en-US/orbit-collab/notifications.md) for the inbox, banners and notices, [Team activity](../../docs/human/en-US/orbit-collab/activity.md) for the list and the statistics.
+- Contracts: [Notifications](../../docs/agent/orbit-collab/contract/notifications.md) for records, reminders, marks, banners and releases, [Team activity](../../docs/agent/orbit-collab/contract/activity.md) for what is read from Git and how it is counted.
+- [Changelog](CHANGELOG.md).
 
-## Build and install
+The plugin is in `src/`. `notifications.js` decides when a banner shows and which rows share a card, `notices.js` what a notice may hold; both are in `collab/` of [Orbit Core](../orbit-core/README.md). The reminders are worked out in `reminders.js` of [Orbit Collab Core](../orbit-collab-core/README.md).
+
+## Build, test, install
+
+From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-notify
 bash Obsidian/orbit-notify/install.sh "/path/to/your vault"
 ```
 
-Full documentation: [Collaboration Workflows Guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+The installer copies `main.js`, `manifest.json` and `styles.css`. Enable the plugin in Obsidian afterwards.

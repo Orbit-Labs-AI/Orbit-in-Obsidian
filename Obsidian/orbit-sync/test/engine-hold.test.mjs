@@ -5,6 +5,7 @@ import { createTeam, ENGINE_SETTINGS } from "../../orbit-testkit/devices.mjs";
 import { createGitRunner } from "../../orbit-testkit/git.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
 
+const { joinNote } = loader.createSandbox({}).source("orbit-sync/src/note-merge.js");
 const NOTE = "notes/a.md", MINUTE = 60_000, PAUSE = ".git/orbit-sync.pause";
 const files = { "README.md": "init\n", [NOTE]: "one\ntwo\n" };
 
@@ -177,7 +178,7 @@ test("work that stopped half way shows at once that sync waits for it, and a ret
   team.noLocks();
 });
 
-test("while something holds sync, restoring, discarding and merging files is refused and Git maintenance is put off", async t => {
+test("while something holds sync, restoring and discarding files is refused and Git maintenance is put off", async t => {
   const { bob, clock, engine } = await device(t), hold = await clock.until(engine.hold("archiving"));
   bob.remove(NOTE);
   Object.assign(engine, { heldDeletions: new Set([NOTE]), stopped: false });
@@ -188,6 +189,22 @@ test("while something holds sync, restoring, discarding and merging files is ref
   await clock.until(hold.release());
   await clock.until(engine.restoreDeletions());
   assert.equal(bob.text(NOTE), "one\ntwo\n");
+});
+
+test("a dispute in an open note that cannot be sorted at once, because the vault's lock cannot be taken, is sorted by the next commit step and leaves with the note", async t => {
+  const { team, bob, clock, engine, remote } = await device(t), base = "one\ntwo\n", ours = "one by bob\ntwo\n", other = "one by the team\ntwo\n";
+  team.lab.push("carol", { [NOTE]: other });
+  await bob.sync();
+  const [id] = await clock.until(engine.heldConflicts.open(NOTE, [{ conflict: joinNote(NOTE, base, ours, other).conflicts[0], base, ours, other }]));
+  bob.write(NOTE, ours);
+  bob.faults.fail("writeFile", { path: ".git/orbit-sync.lock", code: "ENOSPC" });
+  await clock.until(engine.heldConflicts.close([id], new Set([id])));
+  await clock.advance(1000);
+  bob.faults.assertUsed();
+  assert.equal(engine.heldConflicts.waits(NOTE), true);
+  assert.equal((await bob.sync()).state, "synced");
+  const [record] = team.lab.git(team.lab.remote, "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => name.endsWith(`${id}.json`));
+  assert.deepEqual([remote(NOTE), JSON.parse(remote(record)).theirs], [ours, "one by the team\n"]);
 });
 
 test("an Orbit Sync that was reloaded during a hold waits for its end and then goes on by itself within seconds", async t => {

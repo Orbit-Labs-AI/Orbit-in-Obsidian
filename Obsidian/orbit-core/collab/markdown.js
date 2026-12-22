@@ -11,7 +11,7 @@ const {
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
 const { splitFrontmatter } = require("../markdown/frontmatter");
 const {
-  digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, sourceBlock, pinBlockAnchor,
+  digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, quoteAt, sourceBlock, pinBlockAnchor, pinQuote,
   checkState, emojiPriority, linkChildren, hasConflictMarkers, validIsoDate,
 } = require("../markdown/markdown");
 let _docAst = null;
@@ -136,7 +136,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
       const line = lineOf(task.start), blockHead = taskBlockHead(fm, text);
       records.push({
         ...makeRecord(data.id, "task", data.assignees, { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line }, {
-          line, endLine: line + text.split("\n").length - 1, primaryLine: lineOf(task.primaryStart), blockId: `orbit-${data.id}`,
+          line, endLine: line + text.split("\n").length - 1, primaryLine: lineOf(task.primaryStart), blockId: `orbit-${data.id}`, linkId: `orbit-${data.id}`,
           text, hash: digest(text), blockHead, checkbox: task.checkbox, checkStatus: checkState(task.checkbox),
           managed: true, personal: true, stable: true, structure: "task", section: task.section, headings: [], headingLink: "",
         }),
@@ -196,7 +196,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     return headingTexts.get(n);
   };
 
-  const cleanText = node => node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
+  const cleanText = node => node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/(?:^|\s+)\^[\w-]+\s*$/, "");
   const normalized = text => text.replace(/\s+/g, " ").trim();
   const duplicateCounter = name => {
     let start = 0;
@@ -211,6 +211,11 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     }
     return counter;
   };
+  const quoteIds = new Map();
+  for (const [i, line] of lines.entries()) {
+    const id = line.includes("orbit-container-id") && CONTAINER_COMMENT.exec(line)?.[1], quote = id && quoteAt(nodes, i);
+    if (quote && !quoteIds.has(quote)) quoteIds.set(quote, id);
+  }
   let primaryFound = false;
   const folded = new Set();
 
@@ -237,19 +242,10 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
     const checkbox = node.checkbox ?? null, primary = lines[node.start];
     if (node.type === "paragraph" && /^\s*\^[A-Za-z0-9-]+\s*$/.test(node.ownText)) continue;
-    const { effectiveEnd, anchor, markerId, anchorLine: localAnchor } = blockAnchor(lines, node);
+    const { effectiveEnd, anchor, markerId, anchorLine: localAnchor, linkId, inItem } = blockAnchor(lines, node);
     const anchorLine = offset + localAnchor;
     const block = lines.slice(node.start, effectiveEnd + 1).join("\n"), request = DECISION_TAG.test(assignmentText), ownRequest = DECISION_TAG.test(ownText);
-    let containerId = node.type === "document" ? fm.orbit_document_id : null;
-    if (node.type === "blockquote") {
-      for (let idx = node.start; idx <= node.end; idx++) {
-        const hit = CONTAINER_COMMENT.exec(lines[idx] || "");
-        if (hit) {
-          containerId = hit[1];
-          break;
-        }
-      }
-    }
+    const containerId = node.type === "document" ? fm.orbit_document_id : quoteIds.get(node);
     const explicit = ID.test(containerId || "") ? containerId : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6) : ID.test(markerId || "") ? markerId : null;
 
     if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
@@ -305,7 +301,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
       parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start,
       ...(priority ? { priority } : {}), ...((managed || wholeTask) && relatedTasks.length ? { related: relatedTasks.filter(o => o !== id) } : {}),
     }, {
-      line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + effectiveEnd, blockId: anchor, text: block, hash: digest(block),
+      line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + effectiveEnd, blockId: anchor, linkId, inItem, text: block, hash: digest(block),
       checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
       headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "",
     });
@@ -354,14 +350,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   if (source.structure === "document") throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
   if (source.structure === "blockquote") {
     if (Object.keys(patch).length) throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
-    if (!source.stable) {
-      const marker = `<!-- orbit-container-id:${record.id} -->`;
-      if (calloutHeaderOf(blockLines[0])) {
-        const bodyLine = blockLines.findIndex((line, i) => i > 0 && /^\s{0,3}>/.test(line));
-        if (bodyLine >= 0) blockLines[bodyLine] = `${blockLines[bodyLine].trimEnd()} ${marker}`;
-        else edit.replaceLine(0, [blockLines[0], "> " + marker]);
-      } else blockLines[0] += " " + marker;
-    }
+    if (!source.stable) pinQuote(edit, `<!-- orbit-container-id:${record.id} -->`);
     return edit.render();
   }
 

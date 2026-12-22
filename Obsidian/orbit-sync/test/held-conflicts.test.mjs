@@ -76,6 +76,18 @@ describe("a dispute between typing and another version of a note", () => {
     assert.deepEqual([at.aside, at.published, held.count(NOTE)], [others, [], 0]);
   });
 
+  it("with the team's version is recognised in a numbered list as in a bullet list when another item has moved the numbers", async () => {
+    for (const [kind, mark] of [["bullets", () => "- "], ["numbers", n => `${n + 1}. `]]) {
+      const list = (...items) => items.map((item, n) => `${mark(n)}${item}\n`).join(""), team = list("开场", "周一交付初稿给客户"), other = list("预订会议室", "开场", "周一交付初稿给客户");
+      const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(list("开场", "交付初稿给客户"), list("开场", "周五交付初稿给客户"), other)]);
+      await held.close(ids, new Set(ids));
+      held.beginStep();
+      await held.sort();
+      await held.release(new Set([NOTE]), new Set());
+      assert.deepEqual([at.published.length, at.aside], [1, []], kind);
+    }
+  });
+
   it("is tried again when Git, the kept copy or the store fails once", async () => {
     for (const [failing, team] of [["Git", TEAM], ["the kept copy", null], ["the store", TEAM]]) {
       const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
@@ -83,6 +95,33 @@ describe("a dispute between typing and another version of a note", () => {
       at.failing = failing;
       for (let step = 0; step < 2; step++) { held.beginStep(); await held.sort(); await held.release(new Set([NOTE]), new Set()); }
       assert.deepEqual([at.published.length, at.aside], team ? [1, []] : [0, [TEAM]], failing);
+    }
+  });
+
+  it("that begins while the older ones of the note are handed over stays on record", async () => {
+    const at = deskOf(createMemoryDisk({})), held = new HeldConflicts(at.desk), { publish } = at.desk;
+    await held.keep([{ path: NOTE, conflict: disputeOf(BASE, MINE, TEAM).conflict }], 1);
+    at.desk.publish = async items => { await held.open(NOTE, [disputeOf(TEAM, MINE, "one by an agent\n\ntwo\n")]); return publish(items); };
+    held.beginStep();
+    await held.release(new Set([NOTE]), new Set());
+    assert.deepEqual([at.published.length, held.count(NOTE), held.waits(NOTE)], [1, 1, true]);
+  });
+
+  it("whose record is damaged is set aside with everything that belongs to it, and the other disputes of the note go on", async () => {
+    for (const when of ["before a restart", "before the note leaves"]) {
+      const disk = createMemoryDisk({}), at = deskOf(disk), first = new HeldConflicts(at.desk), log = [];
+      at.desk.log = (level, event, data) => { log.push([event, data?.file]); };
+      const conflicts = [disputeOf(BASE, MINE, TEAM), disputeOf(BASE, "one\n\ntwo by bob\n", "one\n\ntwo by the team\n")].map(({ conflict }) => ({ path: NOTE, conflict }));
+      await first.keep(conflicts, 1);
+      const [damaged, whole] = (await first.load()).get(NOTE), held = when === "before a restart" ? new HeldConflicts(at.desk) : first;
+      await disk.fs.promises.writeFile(disk.at(`held/${damaged}.copy`), TEAM);
+      await disk.fs.promises.writeFile(disk.at(`held/${damaged}.json`), '{"path": "notes');
+      held.beginStep();
+      await held.sort();
+      await held.release(new Set([NOTE]), new Set());
+      assert.deepEqual([at.published.map(({ id }) => id), held.count(NOTE)], [[whole], 0], when);
+      assert.deepEqual(log.filter(([event]) => event === "sync.record-set-aside"), [["sync.record-set-aside", `.git/orbit-sync/held-conflicts/${damaged}.json`]], when);
+      assert.deepEqual((await disk.fs.promises.readdir(disk.at("held"))).map(name => name.replace(/-\d{4}-\d\d-.*$/, "")).sort(), [`${damaged}.copy`, `${damaged}.json.unreadable`], when);
     }
   });
 

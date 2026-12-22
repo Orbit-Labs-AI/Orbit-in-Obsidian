@@ -590,7 +590,7 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
   it("writes each declared mirror as its source without comments, refuses a stale mirror under --check and --out, and refuses a mirror that outputs.mjs does not declare", async t => {
     const { base: root } = createFolderDisk(t, {
       "Pi/pi-notify/shared/notification.js": "\"use strict\";\n// how it works\nmodule.exports = 1;\n",
-      "Obsidian/orbit-collab-core/core.js": "module.exports = {};\n",
+      "Obsidian/orbit-collab-core/comments.js": "module.exports = {};\n",
       "Obsidian/orbit-core/comments/styles.css": ".a { color: red; }\n",
       "Obsidian/orbit-comments/manifest.json": "{}\n",
     });

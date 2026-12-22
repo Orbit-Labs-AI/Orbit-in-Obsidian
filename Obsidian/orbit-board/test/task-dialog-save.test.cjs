@@ -90,6 +90,31 @@ test("Edit task saves what was typed when a colleague changed another field mean
   assert.deepEqual([...assignees], ["alice", "bob"]);
 });
 
+test("Popping task details out of the Board keeps an unfinished project name without saving it", async t => {
+  const f = await dialogFixture(t);
+  const { id } = await f.createTask({ title: "Plan the release" });
+  f.view.openDetail("task", id);
+  const panel = f.view.detailEl, field = ".orbit-picker-combo-input";
+  const input = panel.querySelector(field);
+  input.focus();
+  input.value = "Winter launch";
+  input.emit("input");
+  input.blur();
+  input.emit("blur");
+  panel.querySelector(".orbit-board-detail-head").querySelector("button").click();
+  await f.settle();
+  const modal = [...f.plugin.modals].find(m => m.id === id);
+  assert.ok(modal);
+  t.after(() => modal.close());
+  assert.ok(!f.view.activeDetail);
+  const project = modal.side.querySelector(field);
+  assert.equal(project.value, "Winter launch");
+  assert.equal(f.stored(id).values.project || "", "");
+  project.emit("keydown", { key: "Enter" });
+  await f.settle();
+  assert.equal(f.stored(id).values.project, "Winter launch");
+});
+
 test("Task details keep a new project name that is still being typed when a colleague's change redraws them, and save it only on Enter", async t => {
   const f = await dialogFixture(t);
   await f.createTask({ title: "Plan the release", project: "Orbit" });

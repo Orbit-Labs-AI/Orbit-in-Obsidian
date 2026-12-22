@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const sandbox = require("./load.cjs").createSandbox({});
-const { HistoryStore, entryOf, PACK_ROOT } = sandbox.require(require.resolve("../history-store.js"));
+const { HistoryStore, changeIn, entryOf, PACK_ROOT } = sandbox.require(require.resolve("../history-store.js"));
 const { compactHistory } = sandbox.require(require.resolve("../history-compact.js"));
 const { recordAt } = require("../../orbit-core/collab/store-layout.js");
 
@@ -40,6 +40,23 @@ function observed(n, ids, from = "todo", to = "done", observedBy = "alice") {
     action: "source-observation", actor: null, taskId: "", before: side(from), after: side(to), changes: "fields" };
 }
 
+describe("a history record without a store", () => {
+  it("a compact copy can omit repeated items but cannot change the remaining observation or its observer", () => {
+    const isolated = require("./load.cjs").createSandbox({});
+    const { compactRecord, compactedFrom } = isolated.require(require.resolve("../history-record.js"));
+    const record = observed(1, ["a", "b"]);
+    record.before[0].values.title = record.after[0].values.title = "Unchanged";
+    const copy = compactRecord(record);
+    assert.equal(Object.hasOwn(copy.before[0].values, "title"), false);
+    assert.equal(record.before[0].values.title, "Unchanged");
+    assert.equal(compactedFrom(copy, record), true);
+    const subset = observed(1, ["b"]);
+    assert.equal(compactedFrom(subset, record), true);
+    assert.equal(compactedFrom({ ...subset, observedBy: "bob" }, record), false);
+    assert.equal(compactedFrom(observed(1, ["b"], "done", "todo"), record), false);
+  });
+});
+
 describe("HistoryStore", () => {
   it("compaction keeps a task being checked, reopened and checked again but drops another observer's duplicate per item", async t => {
     const records = [observed(1, ["task", "other"]), observed(2, ["task"], "done", "todo"), observed(3, ["task", "other"], "todo", "done", "bob")];
@@ -68,7 +85,49 @@ describe("HistoryStore", () => {
     assert.deepEqual(await Promise.all(ids.map(async id => (await store.query(id)).length)), [3, 3, 1]);
   });
 
-  it("a busy loose file never makes a partial listing look current to queries, latest or touched", async t => {
+  const explicit = (n, extra) => ({ ...observed(n, []), before: undefined, after: undefined, action: "source-edit-completed", actor: "bob", observedBy: "bob", ...extra });
+  const done = (n, by) => observed(n, ["task"], "todo", "done", by), reopened = (n, by) => observed(n, ["task"], "done", "todo", by);
+  for (const [what, records, expected] of [
+    ["the account's newest record says the same", [done(1)], true],
+    ["the account never recorded it, although a teammate did", [done(1, "bob")], false],
+    ["teammates recorded the same after the account", [done(1), done(2, "bob"), done(3, "carol")], true],
+    ["the account recorded the opposite since", [done(1), reopened(2)], false],
+    ["only a teammate's device saw the task reopened since", [done(1), reopened(2, "bob")], false],
+    ["a teammate's device saw it reopened and done again since", [done(1), reopened(2, "bob"), done(3, "bob")], true],
+    ["the task was changed on the Board since", [done(1), explicit(2, { taskId: "task" })], false],
+    ["it left with others in one step since", [done(1), explicit(2, { ids: ["other", "task"], action: "moved-to-archive" })], false],
+    ["the change on the Board came before", [explicit(1, { taskId: "task" }), done(2)], true],
+    ["another task was changed on the Board since", [done(1), explicit(2, { taskId: "other" })], true],
+  ]) for (const packed of [false, true]) it(`${expected ? "leaves out" : "records"} an observed change when ${what}${packed ? " (in packs)" : ""}`, async t => {
+    const adapter = memoryAdapter(packed ? [] : records), store = new HistoryStore(adapter);
+    t.after(() => store.dispose());
+    if (packed) for (const record of records) await store.writePack(record.observedBy, [JSON.parse(JSON.stringify(record))], record.at);
+    const change = changeIn(done(9), "task");
+    assert.deepEqual([...await store.repeated(new Map([["task", change], ["unknown", change]]), "alice")], expected ? ["task"] : []);
+  });
+
+  it("finds the repetition although a pull moves the record into a pack while the flush asks", async t => {
+    const record = done(1), adapter = memoryAdapter([record]), store = new HistoryStore(adapter), packer = new HistoryStore(adapter), read = adapter.read;
+    for (const one of [store, packer]) t.after(() => one.dispose());
+    await store.query();
+    adapter.read = async path => {
+      adapter.read = read;
+      await packer.writePack("alice", [JSON.parse(JSON.stringify(record))], record.at);
+      await adapter.remove(path);
+      return read(path);
+    };
+    assert.deepEqual([...await store.repeated(new Map([["task", changeIn(record, "task")]]), "alice")], ["task"]);
+  });
+
+  it("a record that cannot be read may have been another change, so the observation is recorded", async t => {
+    const records = [done(1), reopened(2, "bob")], adapter = memoryAdapter(records), path = [...adapter.files.keys()][1], store = new HistoryStore(adapter);
+    t.after(() => store.dispose());
+    await store.query();
+    adapter.files.set(path, adapter.files.get(path).slice(0, 80));
+    assert.deepEqual([...await store.repeated(new Map([["task", changeIn(done(9), "task")]]), "alice")], []);
+  });
+
+  it("a busy loose file never makes a partial listing look current to queries, repeated or touched", async t => {
     const adapter = memoryAdapter([observed(2, ["new"]), observed(3, ["another"])]), store = new HistoryStore(adapter);
     t.after(() => store.dispose());
     const pack = await store.writePack("alice", [observed(1, ["old"])], observed(4, []).at);
@@ -81,7 +140,7 @@ describe("HistoryStore", () => {
     };
     await assert.rejects(fresh.query(), /busy/);
     adapter.read = read;
-    assert.equal((await fresh.latest(["old"], "alice")).get("old")?.id, pack.records[0].id);
+    assert.deepEqual([...await fresh.repeated(new Map([["old", changeIn(pack.records[0], "old")]]), "alice")], ["old"]);
     assert.equal((await fresh.touched(["old"])).get("old"), pack.records[0].at);
     assert.equal((await fresh.query()).length, 3);
   });
@@ -107,7 +166,7 @@ describe("HistoryStore", () => {
     assert.deepEqual((await reader.query("task")).map(r => r.id), (packed ? [records[0]] : records.slice(0, 2).reverse()).map(r => r.id));
     assert.equal(attempts, 2);
     assert.ok(reader.problems.has(path));
-    await assert.rejects(reader.latest(["task"], "alice"), { code: "EACCES" });
+    await assert.rejects(reader.repeated(new Map([["task", changeIn(records[0], "task")]]), "alice"), { code: "EACCES" });
     if (type !== "body") await assert.rejects(compactHistory(reader, { ignored: async () => false }), { code: "EACCES" });
     adapter.read = read;
     assert.equal((await reader.query("task")).length, 3);
@@ -181,7 +240,7 @@ describe("HistoryStore", () => {
       if (p === pack.file) throw Object.assign(new Error("busy"), { code: "EBUSY" });
       return read(p);
     };
-    await assert.rejects(store.latest(["old"], "alice"), /busy/);
+    await assert.rejects(store.repeated(new Map([["old", ""]]), "alice"), /busy/);
     adapter.read = read;
     assert.equal((await store.query("old")).length, 1);
     assert.equal(store.problems.size, 0);

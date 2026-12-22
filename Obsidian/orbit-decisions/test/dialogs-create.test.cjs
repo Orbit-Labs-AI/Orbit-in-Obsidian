@@ -77,6 +77,25 @@ describe("new decision", () => {
     modal?.close();
   });
 
+  it("a vote after a closed example sees the same first line at read and write even when the file has a byte order mark", async t => {
+    const { app, api, plugin, obsidian, device } = await dialogHost();
+    t.after(() => device.journal.dispose());
+    const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
+    const raw = "\uFEFF```js\r\nexample\r\n```\r\n";
+    let text = raw;
+    app.workspace.getLeavesOfType = () => [];
+    app.vault.getAbstractFileByPath = () => file;
+    app.vault.read = async () => text.slice(1);
+    app.vault.process = async (_, edit) => { text = edit(text); };
+    api.access = { can: () => ({ ok: true }) };
+    const { decision, line } = await plugin.request({
+      operation: "decision.create", values: { title: "Pick", options: ["First", "Second"] }, insert: { path: file.path },
+    });
+    assert.equal(line, 5);
+    assert.deepEqual(api.list("decision").map(d => d.id), [decision.id]);
+    assert.equal(text, raw + '\r\n```orbit-decision\r\n{"id":"' + decision.id + '"}\r\n```\r\n');
+  });
+
   it("a blocked section refuses the vote before creation and keeps a reference if the fence appears later", async () => {
     const host = await dialogHost(), { app, api, plugin, obsidian } = host;
     const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
@@ -249,7 +268,7 @@ describe("new decision", () => {
     expanded.modal.close();
   });
 
-  it("Start voting marks only its own button busy, keeps the form enabled and writes once however often it is pressed", async () => {
+  it("Start voting marks only its own button busy, takes no more typing while it saves and writes once however often it is pressed", async () => {
     const { host, modal, opened } = await createDialog({ title: "Lunch?" });
     const gate = host.device.holdNextWrite();
     const submit = () => modal.form.dispatchEvent(new host.FakeEvent("submit"));
@@ -258,7 +277,8 @@ describe("new decision", () => {
     await host.settle();
     assert.equal(modal.openButton.classList.contains("is-pressed"), true);
     assert.equal(modal.openButton.disabled, false);
-    assert.equal(modal.titleInput.disabled, false);
+    for (const field of [modal.titleInput, modal.rows[0], modal.advanced]) assert.ok(field.closest("[inert]"), "what is typed now could not be saved any more");
+    assert.equal(modal.openButton.closest("[inert]"), null);
     assert.equal(modal.createButton.disabled, false);
     gate.resolve();
     await host.settle();

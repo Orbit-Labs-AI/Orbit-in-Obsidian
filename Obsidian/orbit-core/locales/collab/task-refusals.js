@@ -1,0 +1,28 @@
+"use strict";
+
+module.exports = Object.assign({}, require("../shared/task-errors"), {
+  "Cannot safely patch this frontmatter; edit the source instead.": "无法安全修改这段属性，请直接编辑原文。",
+  "Duplicate frontmatter key; preserve it for review.": "属性键重复；请保留以便检查。",
+  "Unsupported flow frontmatter; edit it in the source.": "不支持这种行内写法的属性，请在原文中编辑。",
+  "The linked decision is missing or conflicted.": "关联的决策不存在或存在冲突。",
+  "Identity changed before the workspace write.": "写入前身份已更改。",
+  "Task note changed; refresh before writing.": "任务所在的笔记刚刚有变化，这次没有保存。请再试一次。",
+  "Task source is missing or excluded.": "任务的原文缺失或已被排除。",
+  "Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.": "重复任务笔记不能通过看板或 Bases 完成。重复任务请使用行内 Tasks 任务；Orbit 不会复制任务笔记的标识。",
+  "Inline tasks support title, status and people. Use a task note for advanced properties.": "行内任务只支持标题、状态和人员。其他属性请使用任务笔记。",
+  "Source is outside the watched scope or missing.": "原文不在扫描范围内或已缺失。",
+  "Accept this candidate as a task first.": "请先把这条提及转为任务。",
+  "Source left the watched scope.": "原文已移出扫描范围。",
+  "Tasks could not toggle this task.": "Tasks 插件无法切换这个任务。",
+  "Document changed; refresh before editing properties.": "文档刚刚有变化，这次没有保存。请再试一次。",
+  "Document is missing or outside the allowed scope.": "文档不存在或不在允许的范围内。",
+  "Resolve workspace diagnostics before editing document properties.": "请先解决诊断问题，再编辑文档属性。",
+  "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
+  "Local exclusions are unavailable; repair settings before writing.": "本机排除设置不可用；请修复设置后再写入。",
+  "Refresh your Git identity before writing collaboration data.": "请先刷新身份，再写入协作数据。",
+  "Resolve journal diagnostics before writing.": "请先处理协作日志中的问题，再写入。",
+  "Document task source paths cannot be changed by a task patch.": "不能通过修改任务来更改文档任务的原文路径。",
+  "Unsupported document task field.": "不支持的文档任务字段。",
+  "Provide the current full document hash before editing properties.": "编辑属性前请提供当前完整的文档哈希。",
+  "Mark the source as orbit_kind: document-task before editing its execution properties.": "编辑执行属性前，请先在原文中设置 orbit_kind: document-task。",
+});

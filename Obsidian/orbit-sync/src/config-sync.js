@@ -16,7 +16,7 @@ const {
 } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { rulesFor, hookScript, HOOK_MARK } = require("./protection");
-const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
+const { parseProtection, unprovenProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { fileText, readRules, RuleFile } = require("../../orbit-core/storage/rule-file");
 const trust = require("./trust");
 const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
@@ -25,6 +25,7 @@ const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead, bytesForBlob,
 const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
 const { HeldFiles } = require("./held-files");
+const { MaintainerTerms, changesFrom, changesIn } = require("./maintainer-terms");
 
 const READ_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("read failed");
 const SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
@@ -43,7 +44,7 @@ const MANIFEST_NAMES = new Set(trust.MANIFEST_FILES), SIGNERS_NAMES = new Set(["
 const msgOf = e => String(e?.message || e || "");
 const timeoutMessage = id => t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
 const errTag = e => String(e?.code || e?.name || "Error");
-const unsettled = () => new Error(t("this device cannot confirm yet who wrote it"));
+const unsettled = () => Object.assign(new Error(t("this device cannot confirm yet who wrote it")), { code: "UNSETTLED" });
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
 const spellingsOf = p => {
@@ -79,12 +80,19 @@ class ConfigSync {
   get held() {
     return (this._held ||= new HeldConfig({
       shared: (globalThis[ROLLED_BACK] ||= new Set()),
-      read: rel => this._engJson("readJson", rel), write: (rel, val) => this._engJson("writeJson", rel, val),
+      read: (rel, parse) => this._engJson("openJson", rel, parse), write: (rel, val) => this._engJson("writeJson", rel, val),
       failed: (what, e) => {
         this.heldFiles.problem();
         this.warnOnce(`config.held-${what}-failed`, { file: `.git/${HELD_FILE}`, error: errTag(e) });
       },
       recovered: () => this.problems.delete("config-record"),
+      lost: () => { this.memo.checked = ""; this.noteTrustMemo(); },
+    }));
+  }
+  get terms() {
+    return (this._terms ||= new MaintainerTerms({
+      git: () => this.git, maintainers: () => this.trustedMaintainers(), changed: () => { if (!this.stopped) this.teamSettingsChanged(); },
+      failed: e => this.warnOnce("trust.terms-unreadable", { error: errTag(e) }),
     }));
   }
   get log() { return this.plugin.log || null; }
@@ -212,7 +220,7 @@ class ConfigSync {
   rosterKnown() {
     const api = this._idApi();
     if (typeof api?.membersReady === "function") { try { return api.membersReady() === true; } catch { return false; } }
-    return !this.identityActive() || this.members().length > 0 || Date.now() - this.createdAt >= 120000;
+    return !this.identityActive() || this.roster().length > 0 || Date.now() - this.createdAt >= 120000;
   }
   async assumeMemberRole({ checkGit = true } = {}) {
     if (this.role !== "unknown") return;
@@ -262,7 +270,8 @@ class ConfigSync {
   }
 
   trustedMaintainers() { return (this.authorityList || (Array.isArray(this.state.maintainers) ? this.state.maintainers : [])).map(l => String(l).toLowerCase()); }
-  members() { const m = this._idApi()?.getMembers?.(); return Array.isArray(m) ? m : []; }
+  roster() { const m = this._idApi()?.getMembers?.(); return Array.isArray(m) ? m : []; }
+  members() { const m = this.roster(); return m.length ? m : this.state.maintainerNames || []; }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
   signedOnly(p) { return Boolean(policy.classify(p, this.configDir)) || this.isTrustAuthorityPath(p, SIGNED_TEAM_FILES); }
   signersFile(p) { return this.deviceTrusted() && this.isTrustAuthorityPath(p, SIGNERS_NAMES); }
@@ -485,29 +494,38 @@ class ConfigSync {
     const shared = ctx || await this.syncTrustHead(null), head = shared?.headOid ?? this.trustHeadOid, roster = this.memo.roster, epoch = this.trustEpoch;
     if (this.authorityMemo?.head === head && this.authorityMemo.roster === roster) return this.authorityMemo.value;
     const chain = await trust.maintainerAuthority(this.git, {
-      ...this.trustOptions(), context: shared, syncPaths: this.syncPaths(), members: this.members(), anchor: this.state.maintainers ?? this.authorityList,
-      verifiedSync: this.state.maintainerRoot || this.verifiedSync,
+      ...this.trustOptions(), context: shared, syncPaths: this.syncPaths(), members: this.members(), anchor: this.trustedMaintainers(), root: this.state.maintainerRoot,
       parseMaintainers: text => { const p = policy.parseSync(text); return p.error ? null : p.maintainers; },
     });
     if (chain.error) return chain;
     if (shared?.signers) await this.noteSigners(shared.signers);
-    if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
-    const value = chain.versions.length || chain.ambiguous ? chain : trust.authorityOf(this.trustedMaintainers());
-    if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return value;
-    this.authorityMemo = { head, roster, value };
-    this._setProblem("maintainer-history", chain.ambiguous && t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history."));
-    if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha);
-    return value;
+    const doubtful = (chain.ambiguous || chain.unsettled) && (!chain.roster || this.rosterKnown()), isCut = (doubtful || chain.versions.length > 0) && await this.isShallow();
+    if (doubtful) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
+    if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return chain;
+    this.authorityMemo = { head, roster, value: chain };
+    this._setProblem("maintainer-history", doubtful && this.historyProblem(isCut));
+    if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha, isCut ? null : changesIn(chain.versions));
+    else if (!chain.ambiguous && !chain.unsettled) void this.terms.follow(this.state.maintainerChanges ||= []);
+    return chain;
   }
-  adoptMaintainers(list, root) {
+  async isShallow() { return this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false); }
+  historyProblem(isCut) {
+    if (isCut) return t("This vault was cloned without its full history, so this device cannot verify who maintains the team. What the team protects stays here for now and is not lost. Run git fetch --unshallow in the vault's folder, then restart Obsidian.");
+    return this.trustedMaintainers().length
+      ? t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.")
+      : t("This device cannot tell from the vault's history who maintains the team. What the team protects and new top-level folders stay here for now and are not lost; your other notes sync. Ask a maintainer to check the vault's history.");
+  }
+  _isTold(error) { return error?.code === "UNSETTLED" && (this.problems.has("maintainer-history") || this.problems.has("signers")); }
+  adoptMaintainers(list, root, changes) {
     const next = [...list], changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
     this.authorityList = next;
     if (policy.stable(this.memo.maintainers) !== policy.stable(next)) { this.memo.maintainers = next; this.noteTrustMemo(); }
-    if (this.state.maintainerRoot !== root || policy.stable(this.state.maintainers) !== policy.stable(next)) {
-      this.state.maintainers = next;
-      this.state.maintainerRoot = root;
+    const names = this.members().filter(m => next.includes(String(m.id).toLowerCase())).map(({ id, label }) => ({ id, label })), st = this.state;
+    if (policy.stable([st.maintainers, st.maintainerRoot, st.maintainerNames, st.maintainerChanges]) !== policy.stable([next, root, names, changes])) {
+      Object.assign(st, { maintainers: next, maintainerRoot: root, maintainerNames: names, maintainerChanges: changes });
       void this.saveState();
     }
+    void this.terms.follow(changes);
     if (changed) { this._forgetRules(); this.auditCache = undefined; this.teamSettingsChanged(); }
   }
 
@@ -538,6 +556,7 @@ class ConfigSync {
     try {
       const shared = await this.syncTrustHead(opts.context || null);
       const disk = opts.checkWorktree === false ? undefined : await this.worktreeDigest(p), who = await this.authorship(p, shared);
+      if (who.unnamed && !this.rosterKnown()) return { ...unreadable, reason: "unnamed" };
       const asset = opts.checkManifest === false ? null : trust.assetOf(p, this.configDir);
       const mf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
       let head = null, manifest = null;
@@ -613,21 +632,29 @@ class ConfigSync {
     for (const [k, v] of this.memo.texts) if (!memo.texts.has(k)) memo.texts.set(k, v);
     this.memo = memo;
     this.trustHeadOid = "";
-    if (Array.isArray(memo.maintainers) && this.authorityList === null) {
-      this.authorityList = [...memo.maintainers];
-      this.verifiedSync = this.syncPaths().map(p => memo.who.get(p)).find(who => who?.trusted && OID_RE.test(who.sha))?.sha;
-    }
+    if (Array.isArray(memo.maintainers) && this.authorityList === null) this.authorityList = [...memo.maintainers];
     if (Array.isArray(memo.headTops) && !this.headTops && memo.head === trust.readHeadOidSync(this.git.cwd)) this.headTops = [...memo.headTops];
   }
   async readTeamFile(name) {
     if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
-    if (!this.git || this.stopped) throw teamFileUnavailable();
-    await this._readyRole();
-    const head = this.currentHead(), p = this.teamPath(name);
-    if (!head || !this.sync) throw teamFileUnavailable();
-    const text = await this.trustedText(p);
-    if (this.stopped || head !== this.currentHead() || head !== this.trustHeadOid) throw teamFileUnavailable();
-    return text;
+    for (let tries = 0; this.git && !this.stopped && tries < HEAD_TRIES; tries++) {
+      const head = this.currentHead();
+      if (!head) break;
+      try {
+        await this._readyRole();
+        const p = this.teamPath(name);
+        const local = this.syncError?.error === "missing" && (await this.authorship(this.teamPath("sync.json"))).untracked && !this.trustedMaintainers().length;
+        const text = local ? (await this._readBytes(p))?.toString("utf8") ?? null : await this.trustedText(p);
+        if (head !== this.currentHead() || head !== this.trustHeadOid) continue;
+        if (this.stopped || (!local && !this.sync && !this.trustedMaintainers().length)) break;
+        return text;
+      } catch (error) {
+        if (head !== this.currentHead()) continue;
+        this.warnOnce(`trust.team-file-read:${name}`, { path: this.teamPath(name), error: errTag(error) });
+        break;
+      }
+    }
+    throw teamFileUnavailable();
   }
   async trustedText(p) {
     if (!this.git) return null;
@@ -669,7 +696,7 @@ class ConfigSync {
     let p = this.teamPath("sync.json"), text = null, who = null;
     this.problems.delete("sync");
     const unread = e => {
-      this.problems.set("sync", t("Could not read {path}: {error}", { path: p, error: msgOf(e) }));
+      if (!this._isTold(e)) this.problems.set("sync", t("Could not read {path}: {error}", { path: p, error: msgOf(e) }));
       if (!this.sync) this.syncError = { error: "unreadable" };
       return false;
     };
@@ -684,13 +711,13 @@ class ConfigSync {
         const again = this.teamPath("sync.json");
         if (again !== p) { p = again; text = await readText(p); }
       }
-      if (this.git && this.authorityList === null) await this.trustAuthority();
+      if (this.git && (this.authorityList === null || !this.state.maintainerChanges)) await this.trustAuthority();
     } catch (e) { return unread(e); }
     if (text == null && who && !who.untracked && !who.sha) {
-      const shallow = await this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false);
+      const shallow = await this.isShallow();
       if (shallow) this.invalidateTrust([p]);
-      else if (who.unsettled) return unread(unsettled());
-      else this.reportUntrusted(p, who.login);
+      if (who.unsettled) return unread(unsettled());
+      if (!shallow) this.reportUntrusted(p, who.login);
       this.problems.set("sync", shallow
         ? t("This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.", { path: p })
         : t("{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.", { path: p }));
@@ -749,6 +776,7 @@ class ConfigSync {
       if (m) { this.login = m[1].toLowerCase(); this.resolveRole(); }
     } catch {}
   }
+  wroteAsMaintainer(login, line) { return this.terms.wrote(login, line); }
   maintainersLabel() { return this.trustedMaintainers().map(l => `@${l}`).join(", "); }
 
   get ruleFiles() {
@@ -789,12 +817,19 @@ class ConfigSync {
     const who = await this.authorship(path).catch(error => ({ error }));
     const version = who.error || who.unsettled || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}`;
     if (version && before?.version === version) return (this[slot] = { ...before, stamp });
-    const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined);
-    const answer = { ...read, path, stamp, version, unread: read.state === "unusable" && read.text === null };
+    const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined), isUnread = read.state === "unusable" && read.text === null;
+    const committed = isUnread && !read.known && who.unsettled ? await this._committedRules(name, path) : {};
+    const answer = { ...read, ...committed, path, stamp, version, unread: isUnread && !committed.state };
     this[slot] = answer.unread ? undefined : answer;
     if (answer.unread) (this.unread ||= {})[name] = answer;
     if (patient) this._tried(name, !answer.unread);
     return answer;
+  }
+
+  async _committedRules(name, path) {
+    if (!(await this.trustAuthority()).unsettled) return {};
+    const read = await readRules(() => trust.textAtCommit(this.git, "HEAD", path), name === "protection" ? unprovenProtection : text => this._parseAccess(text));
+    return read.state === "unusable" ? { error: read.error } : { ...read, isUnproven: read.value !== null };
   }
 
   async protection() {
@@ -802,13 +837,14 @@ class ConfigSync {
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
     const read = await this.protectionFile(), rules = rulesFor(protectionInForce(read), this.login);
     if (read.state === "unusable") return { rules, hold: true, reason: "protection rules could not be read; held for safety" };
+    if (read.isUnproven) return { rules, hold: true, reason: "held until this device can verify who maintains the team" };
     this._followHook(rules);
     return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
   }
   async privateFolder() {
     await this._readyRole();
-    const { value, state } = await this.protectionFile();
-    return value ? value.privateFolder : state === "missing" ? "" : null;
+    const { value, state, isUnproven } = await this.protectionFile();
+    return isUnproven ? null : value ? value.privateFolder : state === "missing" ? "" : null;
   }
   async protectionFile() {
     const read = await this._rules("protection", { patient: true }), { path, value, error } = read;
@@ -817,7 +853,7 @@ class ConfigSync {
     let problem = "";
     if (read.unread) {
       this.warnOnce("protect.unreadable", { path, error: this._scrubErr(error) });
-      if (this.role !== "maintainer") problem = t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path });
+      if (this.role !== "maintainer" && !this._isTold(error)) problem = t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path });
     } else if (read.state === "unusable") {
       this.warnOnce(`protect.${error.newer ? "newer" : "invalid"}`, { path, detail: msgOf(error), schema: error.newer });
       problem = t("The protection rules ({path}) are damaged or come from a newer version. Until a maintainer repairs the file, members' changes to protected files wait on their devices.", { path });
@@ -837,7 +873,7 @@ class ConfigSync {
 
   _accessGuard(st, extra = null) {
     const actor = this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "";
-    return { rules: st.rules, admins: this.trustedMaintainers(), actor, key: st.key, ...extra };
+    return { rules: st.rules, admins: this.trustedMaintainers(), wroteAsAdmin: (login, line) => this.wroteAsMaintainer(login, line), actor, key: st.key, ...extra };
   }
   async _parseAccess(text) {
     const { enforce, rules } = parseEditRules(text, { privateFolder: (await this.privateFolder()) || "" });
@@ -845,9 +881,11 @@ class ConfigSync {
   }
   async access() {
     await this._readyRole();
+    const lines = this.terms.follow(this.state.maintainerChanges);
     if (this.role === "maintainer") return null;
     const st = await this.accessFile(), failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
     if (failed?.readError.unknown) return { rules: null, unknown: true, ...failed };
+    await lines;
     return !st?.enforce ? (failed ? { rules: null, ...failed } : null) : this._accessGuard(st, failed);
   }
   async accessAudit() {
@@ -895,7 +933,7 @@ class ConfigSync {
     let problem = "";
     if (read.unread) {
       this.warnOnce("access.unreadable", { path, error: this._scrubErr(error) });
-      problem = read.known
+      problem = this._isTold(error) ? "" : read.known
         ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
         : t("The edit rules ({path}) could not be read, and this device does not know them yet. Your changes wait here and are not lost; they sync once the rules can be read.", { path });
     } else if (read.state === "unusable") {
@@ -1002,6 +1040,7 @@ class ConfigSync {
       const checked = await checkBuilds(groups, manifests, {
         git: this.git, head, listings, history, next: this.buildHistory,
         read: (p, blobs) => this.buildCandidate(p, blobs),
+        currentManifests: () => this.trustManifests(ctx),
         committed: p => this.headFactsFor(p, ctx),
         verify: p => this.verifyObsidian(p, { context: ctx, checkWorktree: false }),
       });
@@ -1045,7 +1084,8 @@ class ConfigSync {
     const res = policy.filterPaths(list, { ...base, maintainer });
     let kept;
     try {
-      kept = await (maintainer ? this.heldFiles.adoptFromEarlierBuild(res.stage, list) : this.heldFiles.keepFromUndo(res.revert));
+      kept = await this.heldFiles.adoptUnrecorded(maintainer ? res.stage : res.revert.filter(p => this.heldFiles.buildOf(p)), list);
+      if (!maintainer) kept.push(...await this.heldFiles.keepFromUndo(res.revert.filter(p => !kept.includes(p))));
       if (!this.held.known) await this.held.save();
       if (!this.held.pending.size) this.problems.delete("config-record");
     } catch (e) {
@@ -1095,12 +1135,13 @@ class ConfigSync {
       res.held.push(this.appearancePath);
     }
     const heads = res.revert.length && this.git ? await this.heldFiles.headBlobs(res.revert) : new Map();
+    const builds = new Map((res.checkedReverts || []).flatMap(({ id, blobs }) => [...blobs.keys()].map(p => [p, id])));
     this.beforeRevert = new Map();
     for (const p of res.revert) {
       const disk = await this.worktreeDigest(p), done = this.undoAttempts.plan(p, disk?.blob || "", heads.get(p) || "");
       if (!done) { res.held.push(p); continue; }
-      const text = !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
-      this.beforeRevert.set(p, { text, done });
+      const plugin = builds.get(p), text = !plugin && !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
+      this.beforeRevert.set(p, { plugin, text, done });
     }
     res.revert = [...this.beforeRevert.keys()];
     return res;
@@ -1110,10 +1151,12 @@ class ConfigSync {
     if (!Array.isArray(paths) || !paths.length) return;
     await this.ensureState();
     for (const p of paths) {
-      const before = this.beforeRevert?.get(p);
+      const { plugin, text, done } = this.beforeRevert?.get(p) || {};
       this.beforeRevert?.delete(p);
-      before?.done();
-      if (!this.told.has(p) && await this.userChange(p, before?.text)) {
+      done?.();
+      if (plugin) {
+        this._notice(`restored-build:${plugin}`, t("Orbit Sync restored {plugin} to the build in the team manifest; to use an older build, update the manifest along with the files.", { plugin }), 8000);
+      } else if (!this.told.has(p) && await this.userChange(p, text)) {
         this._notice(p, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: p.split("/").pop() }), 8000);
       }
     }
@@ -1163,7 +1206,7 @@ class ConfigSync {
       const paths = [...files].filter(p => this.heldFiles.needsTrust(p) && !this.held.has(p) && !this.held.pending.has(p)), clean = [];
       if (paths.length) {
         const authority = await this.trustAuthority(context);
-        if (authority.error || authority.ambiguous || !authority.maintainers.length) return;
+        if (authority.error || authority.ambiguous || !authority.maintainers.length || (authority.roster && !this.rosterKnown())) return;
         const heads = await this.heldFiles.headBlobs(paths);
         for (const p of paths) if ((await this.heldFiles.diskState(p, heads.get(p))).atHead) clean.push(p);
       }
@@ -1210,7 +1253,7 @@ class ConfigSync {
         const fp = `${dir}/${name}`, inHead = tracked.has(fp), kept = this.held.get(fp);
         if (!kept && !inHead && !await this.adapter.exists(fp)) continue;
         seenAny = true;
-        if (kept && this.refusedBuild(fp, kept) && await this.adapter.exists(fp)) return { ok: false, reason: kept.reason, login: "" };
+        if (kept && this.heldFiles.refusedBuild(fp, kept) && await this.adapter.exists(fp)) return { ok: false, reason: kept.reason, login: "" };
         if (kept?.reason === "unverified") return { ok: false, reason: "unreadable", login: "", unverifiable: true };
         const res = kept
           ? { trusted: this.heldFiles.usable(kept), reason: kept.reason, login: "" }
@@ -1637,7 +1680,7 @@ class ConfigSync {
     this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, late ? RELOAD_SLOW_MS : RETRY_MS);
   }
   async runReloads() {
-    if (!this.running || !this.reloads.size) return;
+    if (!this.running || !this.reloads.size || this.reloadingNow) return;
     if (!this.idle(null)) { this.scheduleReloads(); return; }
     const rank = id => (id === this.selfId ? 1000 : RELOAD_FIRST.includes(id) ? RELOAD_FIRST.indexOf(id) : 100);
     const ids = [...this.reloads.keys()].sort((a, b) => rank(a) - rank(b));
@@ -1670,6 +1713,7 @@ class ConfigSync {
         if (res.error === "gone") return;
         if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
+        if (!this.running) return;
         this._log("info", "sync.plugin-reload", {
           plugin: id, reloaded: Boolean(res.reloaded), rolledBack: Boolean(res.rolledBack),
           error: res.error || undefined, between: res.betweenError ? true : undefined,
@@ -1853,8 +1897,9 @@ class ConfigSync {
 
   async ensureState() {
     this.stateLoading ||= (async () => {
-      const [st] = await Promise.all([this.loadState(), this.loadTrustMemo(), this.loadSignersPin(), this.held.open()]);
+      const [st] = await Promise.all([this.loadState(), this.loadTrustMemo().then(() => this.held.open()), this.loadSignersPin()]);
       this.state = st;
+      void this.terms.follow(st.maintainerChanges);
     })();
     await this.stateLoading;
   }
@@ -1863,7 +1908,8 @@ class ConfigSync {
     const v = await readJson(this.adapter, this.stateFile);
     return v?.schema === 1
       ? { schema: 1, base: v.base || {}, reported: v.reported || {}, maintainers: Array.isArray(v.maintainers) ? v.maintainers : null,
-        maintainerRoot: OID_RE.test(v.maintainerRoot || "") ? v.maintainerRoot.toLowerCase() : "", appearance: policy.normalizeAppearance(v.appearance) }
+        maintainerRoot: OID_RE.test(v.maintainerRoot || "") ? v.maintainerRoot.toLowerCase() : "",
+        maintainerNames: Array.isArray(v.maintainerNames) ? v.maintainerNames.filter(m => typeof m?.id === "string") : [], maintainerChanges: changesFrom(v.maintainerChanges), appearance: policy.normalizeAppearance(v.appearance) }
       : emptyState();
   }
   async saveState() { try { await this.writeJson(this.stateFile, this.state); } catch (e) { console.error("Orbit Sync: state", e); } }

@@ -88,11 +88,8 @@ async function checkPlan(plugin, file, plan) {
   const raw = await plugin.app.vault.read(file);
   checkContext(plugin, file, plan);
   if (raw !== plan.raw) throw planChanged();
-  for (const leaf of plugin.app.workspace?.getLeavesOfType?.("markdown") || []) {
-    const v = leaf.view;
-    if (v?.file?.path === plan.page && typeof v.editor?.getValue === "function"
-      && v.editor.getValue().replace(/\r\n/g, "\n") !== raw.replace(/\r\n/g, "\n")) throw new Error(t("Save the latest page text before publishing."));
-  }
+  const { hasUnsavedText } = require("../../orbit-core/storage/open-editor");
+  if (hasUnsavedText(plugin.app.workspace?.getLeavesOfType?.("markdown") || [], file, raw)) throw new Error(t("Save the latest page text before publishing."));
 }
 
 async function publicationPlan(plugin, file) {

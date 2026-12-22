@@ -22,6 +22,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/discussion"),
   () => require("../../orbit-core/locales/shared/notify"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
 ]);
@@ -45,6 +46,7 @@ const ACTIVITY_EVENTS = new Set(["keydown", "pointerdown", "wheel"]);
 const TYPING_EVENTS = new Set(["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]);
 const DELIVERY_STATES = new Set(["local", "committed", "pushed"]);
 const ACCESS_ACTIONS = Object.freeze(["discard", "restore", "keep", "ask"]);
+const OWN_CHOICES = ["enabled", "letObsidianGit"];
 const SECTION_MARK = /^ {0,3}(?:#|`{3}|~{3}|---)/;
 const ACCOUNT_TABS_PATH = /(?:^|\/)accounts\/[^/]+\/workspace--[0-9a-f-]{36}\.json$/i;
 const GITHUB_REMOTE = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
@@ -464,7 +466,7 @@ class SyncSettings extends PluginSettingTab {
     this.unwatch();
     c.replaceChildren();
     c.classList.add("orbit-sync-settings");
-    const save = patch => void p.run(async () => { if (!p.active) return; await p.updateLocal(patch); this.display(); });
+    const save = patch => void p.run(async () => { if (p.active) await p.updateLocal(patch).finally(() => this.display()); });
     const row = (name, desc) => { const s = new Setting(c).setName(name); return desc ? s.setDesc(desc) : s; };
     const toggleRow = (name, desc, val, fn) => row(name, desc).addToggle(x => x.setValue(val).onChange(fn));
     const textRow = (name, desc, field, ph, val, ms, fn) => row(name, desc).addText(x => {
@@ -472,6 +474,10 @@ class SyncSettings extends PluginSettingTab {
       x.setPlaceholder(ph).setValue(val).onChange(v => this.later(field, ms, () => fn(v.trim())));
     });
     row(t("Git sync")).setHeading();
+    if (p.deviceError) {
+      const s = row(p.deviceError);
+      if (!p.deviceWaits) button(s.controlEl, t("Keep sync off"), () => save({ enabled: false }), { hook: "keep-off" });
+    }
     toggleRow(
       t("Sync this vault with Git"),
       t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."),
@@ -521,7 +527,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async onload() {
     Object.assign(this, {
-      active: true, lastError: "", deviceError: "", unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
+      active: true, lastError: "", deviceError: "", deviceWaits: false, deviceNotice: null, unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
       probe: freshProbe(), lastInput: Date.now(), lastTyping: 0, lastTickAt: Date.now(),
       scheduler: startupScheduler(this.app), log: createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" }),
       storeReady: null, _store: null, _tracker: null, _presence: null, _notes: null, configSync: null,
@@ -574,6 +580,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       presence: p => (this._presence ? this._presence.list(String(p || ""), Date.now()) : []),
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      wroteAsMaintainer: (login, line) => this.configSync?.wroteAsMaintainer?.(login, line) ?? null,
       readTeamFile: async name => {
         if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
         return this.configSync.readTeamFile(name);
@@ -584,6 +591,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (typeof f?.path === "string" && inConflicts(f.path)) this.queueConflicts();
       this.engine?.touch(typeof f?.path === "string" ? f.path : "");
     };
+    this.registerEvent(this.app.workspace.on("orbit-store:removed", ({ path, source }) => this.engine?.recordRemoved(path, source)));
     for (const n of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(n, touch));
     this.registerEvent(this.app.vault.on("rename", (f, old) => { if (inConflicts(old)) this.queueConflicts(); touch(f); }));
     this.registerEvent(this.app.vault.on("raw", p => {
@@ -596,24 +604,32 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
     this.device = require("../../orbit-collab-core/sync-device").syncDevice(this.app, this.manifest.dir);
-    try {
-      const local = await this.device.read();
-      if (!this.active) return;
-      this.local = { ...DEFAULTS, ...local, enabled: local === null || local.enabled === true };
-    } catch (err) {
-      if (!this.active) return;
-      this.local.enabled = false;
-      this.deviceError = t("Sync stays off to keep your notes local; check device.json and reload Orbit Sync.");
-      this.reportFailure("sync.device-unreadable", err);
-      this.engine = null;
-      this.noteEngine();
-      this.render();
-      this.firstCycleSettled();
-      new Notice(this.deviceError, 0);
-      return;
-    }
+    await this.startDevice();
+  }
+  async startDevice(wanted = () => this.active) {
+    let local = null, problem = null;
+    try { local = await this.device.read(); } catch (err) { problem = err; }
+    if (!wanted()) return;
+    const again = Boolean(this.deviceError);
+    if (problem) this.deviceUnknown(problem); else this.deviceKnown();
+    if (problem && again) return;
+    this.local = { ...DEFAULTS, ...local, enabled: !problem && (local === null || local.enabled === true) };
     this.render();
     void this.scheduler.schedule(() => this.run(() => this.restartEngine()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
+  }
+  deviceUnknown(err) {
+    const text = err.damaged
+      ? t("This device's sync settings (device.json) are damaged, so sync is off and your changes stay on this device. Choose in Orbit Sync's settings whether it syncs; the damaged file is kept.")
+      : t("Orbit Sync cannot read this device's sync settings (device.json) yet, so sync is off and your changes stay on this device. It tries again by itself.");
+    this.deviceWaits = !err.damaged;
+    if (this.deviceError === text) return;
+    this.deviceNotice?.hide?.();
+    Object.assign(this, { deviceError: text, deviceNotice: new Notice(text, 0) });
+    this.reportFailure("sync.device-unreadable", err);
+  }
+  deviceKnown() {
+    this.deviceNotice?.hide?.();
+    Object.assign(this, { deviceError: "", deviceWaits: false, deviceNotice: null });
   }
   onunload() {
     this.unloading?.abort();
@@ -654,12 +670,20 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 
+  async decideDevice(choice, previous) {
+    const waits = this.deviceWaits;
+    this.deviceWaits = false;
+    const { value, aside } = await this.device.decide(choice, previous).catch(err => { this.deviceWaits = waits; throw err; });
+    this.deviceKnown();
+    if (aside) this.log?.warn?.("sync.record-set-aside", { file: "device.json", kept: aside }, { keep: true });
+    return value;
+  }
   async writeLocal(patch) {
-    if (this.deviceError) throw new Error(this.deviceError);
+    if (this.deviceError && !OWN_CHOICES.some(k => k in patch)) throw new Error(this.deviceError);
     const previous = this.local, wanted = { ...previous, ...patch };
     this.local = wanted;
     try {
-      const saved = await this.device.write(patch, previous);
+      const saved = await (this.deviceError ? this.decideDevice(patch, previous) : this.device.write(patch, previous));
       if (this.local === wanted) this.local = { ...DEFAULTS, ...saved, enabled: saved.enabled === true };
     } catch (err) {
       if (this.local === wanted) this.local = previous;
@@ -841,7 +865,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessAudit: cfg("accessAudit", null),
         onAccessHeld: r => this.onAccessHeld(r),
         accessContext: () => this.accessContext(),
-        moves: async () => { const moves = this.identity()?.moves; try { await moves?.current?.(); } catch {} return moves; },
+        moves: () => this.identity()?.moves,
         pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
         verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
         pulling: d => this.announcePulling(d),
@@ -885,18 +909,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let memberRoot = "", members = [], rev = "";
     try { memberRoot = (await this.configSync?.memberRoot?.()) || ""; } catch {}
     try { members = this.membersList().map(m => ({ id: m.id, label: m.label })); rev = String(api?.journalRevision?.() || ""); } catch {}
-    const decisionOf = id => {
+    const decisionOf = (id, page = "") => {
       if (!api || typeof id !== "string") return null;
       try {
         if (api.isCold?.("decision", id)) return null;
         const r = api.get("decision", id);
         if (r) {
-          const home = api.reviews?.pageOf?.(id) || "";
-          const row = home ? api.reviews.get?.(home) : null;
+          const isOwn = page ? api.reviews?.owns?.(page, id) ?? null : null, row = isOwn ? api.reviews.get?.(page) : null;
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
-            home, review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
+            isOwn,
+            review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
             eligible: r.values?.eligible,
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],
           };
@@ -911,7 +935,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         return d ? require("../../orbit-collab-core/review-state").reviewRequester(info, d, api.get("ballot", `${d.id}--${d.values?.owner}`)) : "";
       } catch { return ""; }
     };
-    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${rev}\0${members.map(m => `${m.id}:${m.label}`).join(",")}` };
+    const isRead = api?.moves?.ready?.() === true;
+    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${rev}\0${isRead}\0${members.map(m => `${m.id}:${m.label}`).join(",")}` };
   }
   onAccessHeld(r) {
     if (Date.now() - (this.accessNoticeAt || 0) >= 60000) {
@@ -1076,6 +1101,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   tick() {
     const now = Date.now(), last = this.lastTickAt || now, vis = document.visibilityState === "visible";
     this.lastTickAt = now;
+    if (this.deviceWaits) void this.startDevice(() => this.active && this.deviceWaits);
     if (vis && now - last > 80000) this.syncFor("wake");
     if (vis && ((this._presence?.size?.() || 0) !== 0 || this.pillsShown)) this.renderPresence();
   }
@@ -1133,7 +1159,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record),
+      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record), titleOf: id => this.store.titleOf(id),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),

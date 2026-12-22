@@ -324,6 +324,19 @@ test("what a plugin or the member removes from the pulled text stays removed, an
   for (const view of at.host.views) assert.equal(view.getViewData(), at.team(view.file.path), view.file.path);
 });
 
+test("a program that writes the text from before a pull over it takes no change of the team back, in a numbered list as little as in one with bullets", async t => {
+  const items = ["甲方报价", "乙方合同", "丙方验收"];
+  for (const [kind, mark] of [["bullets", () => "- "], ["numbers", n => `${n + 1}. `]]) {
+    const list = (...lines) => lines.map((line, n) => `${mark(n)}${line}\n`).join("");
+    let landed = false;
+    const at = await scene(t, { notes: { [LIST]: list(...items) }, afterFastForward: host => { if (landed) return; landed = true; fs.writeFileSync(path.join(host.root, LIST), list("新的一项", ...items)); } });
+    const view = await at.host.show(LIST, "source");
+    at.publish({ [LIST]: list(...items.slice(1)) });
+    await at.pull(); await at.commit(); await at.commit();
+    assert.deepEqual([at.team(LIST), view.getViewData(), conflictsOf(at)], [list("新的一项", ...items.slice(1)), at.team(LIST), []], kind);
+  }
+});
+
 test("a pull that would change a note while an input method composes in it waits, for ten seconds at most; other notes go on", async t => {
   const at = await scene(t, { queued: true }), other = await at.host.show(OTHER, "source");
   let now = Date.now();

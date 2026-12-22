@@ -29,7 +29,7 @@ added: 2026-12-23
 | 语言改变 | 收到 `orbit-language:changed` 时重新绘制。组件一直显示当初传入的文字 |
 | 标签页移到另一个窗口 | 在 `onOpen()` 里调用 `rebuildWhenMoved(this)`。组件的计时器和观察器属于绘制它的那个窗口，所以标签页会在新窗口里重新打开一次。还没保存的内容通过 `getEphemeralState()` 带过去 |
 | 视图隐藏 | 把工作交给 `whenVisible(view, work)`，等视图显示时再做；需要反复检查的事交给 `pollWhileVisible(work, { intervalMs, view })`。两者都随视图结束 |
-| 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`，或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface` 和 `composer` 只说没有成功，详细情况记入诊断 |
+| 操作或加载失败 | 抛出 `runtime/error-text.js` 的 `memberError(text, cause)`、一次拒绝（`requestRefusal`），或者消息已收进词典的错误。遇到其他错误，`dialog`、`loadSurface`、`composer` 和选择对话框只说没有成功，详细情况记入诊断。自己的界面或通知用 `ui/action-error.js` 的 `actionError(err, win, event, action)` 取得同样的文字，原因以 `event` 记入诊断 |
 
 ## 控件
 
@@ -95,7 +95,7 @@ added: 2026-12-23
 | `dialog(app, { title, size, primary, cancel })` | `structures.js` | 带一个主要操作的对话框。操作完成后关闭，除非操作失败或返回 `false` | 调用 `open()`；在 `primary.run(handle)` 里返回这项工作的 Promise。`load(run, { render })` 用来填充正文 |
 | `props(parent, rows)`、`disclosure(parent, { title, note, build })`、`meta(parent, items)` | `structures.js` | 名称和对应的值；可以折叠的详情；一行简要信息 | `set(rows)`；`dispose()`；`update(items)` |
 | `confirm(anchor, { title, text, confirmLabel })` | `overlay.js` | 执行操作前的询问 | 等待结果：`true` 或 `false` |
-| `toast(target, { text, action })` | `overlay.js` | 会自动消失的消息，设 `timeoutMs: 0` 时一直保留到被关闭；最多带一个操作，例如**撤销** | |
+| `toast(target, { text, action })` | `overlay.js` | 会自动消失的消息，设 `timeoutMs: 0` 时一直保留到被关闭，也不会被后来的消息挤掉；最多带一个操作，例如**撤销**；`onClose(reason)` 说明它为什么消失 | |
 | `floating(anchor, build, { kind, placement, dismiss })` | `floating.js` | 其他各种浮层；弹出层、菜单和 `confirm` 都以它为基础 | |
 
 1. 新的浮层会关闭同一窗口里的其他浮层，只有两种例外：自己的锚点元素所在的浮层，以及点击外部时不一定关闭的浮层。悬停提示只关闭其他悬停提示。
@@ -113,6 +113,7 @@ added: 2026-12-23
 | `skeleton(parent, { shape })`、`progressLine(host)`、`statusLine(parent)`、`reveal(nodes)` | 单独使用这种区域的某个部分 | `remove()`；`done()`；`set(text, { tone })`；`cancel()` |
 | `runBusy(control, task, { onSlow })` | 所有需要花时间的按钮：再按一次不起作用，时间长了才出现转圈图标 | 任务会写入数据时传入 `onSlow`；不传的话，15 秒后算作失败 |
 | `markPending(node)`、`markFailed(node, { retry })`、`clearMark(node)` | 正在保存或没能保存的行 | |
+| `saveErrText(error, window)` | 保存失败时显示的文字：能读懂的原因，否则是**未保存。** 起因记入诊断 | |
 
 ## 选择器和表单项
 
@@ -127,7 +128,7 @@ added: 2026-12-23
 | `tokenField(parent, { value, suggestions, onChange, label })` | 几个自由填写的值，例如标签 | `destroy()` |
 | `chipList(parent, { items, onRemove })` | 已经选中的内容 | |
 | `frequencyField(parent, { value, onChange, label })`、`formatFrequency(text)` | 多久重复一次；把它写成文字 | |
-| `dateField(parent, { value, onChange, label })`、`openDatePicker(anchor, { value, onPick, onClear })` | 表单里的日期；在其他地方弹出的日历。来自 `date-picker.js`；值写作 `YYYY-MM-DD`，年份从 2000 到 2100 | |
+| `dateField(parent, { value, onChange, label })`、`openDatePicker(anchor, { value, onPick, onClear, reference })` | 表单里的日期；在其他地方弹出的日历。控件会重画时，`anchor` 传一直在的卡片，`reference` 返回卡片里当前的控件。来自 `date-picker.js`；值写作 `YYYY-MM-DD`，年份从 2000 到 2100 | |
 | `formatDate(value)`、`parseDate(text)` | 把日期写成文字；把键入的 `tomorrow`、`下周一` 等文字换成日期。来自 `date-picker.js` | |
 
 ## 图表

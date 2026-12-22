@@ -309,7 +309,7 @@ class TweetCardPlugin extends Plugin {
       if (!current()) return;
       card.shown = res;
       if (!res) provider.renderLoading(host, ref);
-      else if (res.state === 'ok') provider.render(host, res.data, this.settings, ref);
+      else if (res.state === 'ok') provider.render(host, res.data, { ...this.settings, offline: this.offline }, ref);
       else provider.renderStatus(host, res.state, ref, RETRYABLE.has(res.state) ? () => this.retry(host) : null);
       addControls(this, host);
       card.onChange?.();

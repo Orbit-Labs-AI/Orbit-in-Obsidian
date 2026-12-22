@@ -3,7 +3,10 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { ROOT_OF, LEGACY_ROOT } = require("../../orbit-core/collab/core-constants");
+const { tallyDecision } = require("../../orbit-core/collab/decisions-tally");
+const { newId } = require("../../orbit-core/runtime/ids");
 const md = require("../markdown");
 const { openTaskStore } = require("../../orbit-core/collab/document-store");
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
@@ -33,14 +36,14 @@ function fixture(entries = {}, actor = "alice") {
   const memberFolders = async login => { const memberFolder = `团队/成员与分工/${login} (@${login})`; folders.add(memberFolder); return { memberFolder, tasksPath: `${memberFolder}/任务与待办.md` }; };
   const plugin = { app, getActor: () => actor, registerEvent() {}, register() {}, settings: { autoAttributeNewNotes: true }, extension: { ensureMemberFolders: memberFolders },
     validateNotePath: p => { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); return p; } };
-  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
+  plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
   openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin); plugin.workspaceService = service;
   service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
   return { service, plugin, app, files, reads, writes, put, objects, as: value => { actor = value; } };
 }
 async function legacyTask(f, title) {
-  const id = core.newId(), p = `Agent/collaboration/tasks/${id}.md`;
+  const id = newId(), p = `Agent/collaboration/tasks/${id}.md`;
   f.put(p, `---\n${JSON.stringify({ orbit_kind: "task", orbit_id: id, orbit_author: "alice", orbit_title: title, orbit_status: "todo", orbit_assignees: [] }, null, 2)}\n---\n\n- [ ] ${title} ^orbit-${id}\n`);
   await f.service.scan(); return f.service.get(id);
 }
@@ -87,6 +90,28 @@ test("promotion creates a separate task and preserves the original request", asy
   assert.equal(next.nativeKind, "task"); assert.equal(next.values.status, "todo"); assert.notEqual(next.id, record.id);
   assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), `${raw} ^orbit-${record.id}`);
   assert.equal((await f.service.promote(record.id)).id, next.id);
+});
+test("a task made from a mention in a quoted table links to the quote around it, under the ID the quote already has", async t => {
+  const table = "> [!info] Budget\n> | Item | Who |\n> | --- | --- |\n> | Ship | @alice |\n";
+  for (const [raw, known] of [[table, ""], [table + ">\n> ^numbers\n", "numbers"], [table + "\n^numbers\n", "numbers"]]) {
+    const f = fixture({ "Notes/a.md": raw });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const mention = f.service.list().find(item => item.source.structure === "table"), task = await f.service.promote(mention.id);
+    assert.ok(f.files.get(task.source.path).includes(`(../../../Notes/a.md#^${known || `orbit-${mention.id}`})`), f.files.get(task.source.path));
+    assert.ok(f.files.get("Notes/a.md").split("\n").slice(0, 5).every(line => line.startsWith(">")), "the callout stays in one piece");
+    assert.deepEqual([f.service.get(mention.id).source.stable, (await f.service.promote(mention.id)).id], [true, task.id]);
+  }
+});
+test("giving one item in a quote an ID is no change of its neighbours for the history", async t => {
+  const { observedItem } = require("../history-store"), f = fixture({ "Notes/a.md": "> - [ ] Ship\n> - [ ] Pack\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [ship, pack] = f.service.list().sort((a, b) => a.source.line - b.source.line), before = observedItem(pack);
+  await f.service.pinTask(ship.id);
+  await f.service.scan();
+  assert.deepEqual(observedItem(f.service.get(pack.id)), before);
+  assert.equal(f.service.get(pack.id).source.linkId, `orbit-${ship.id}`);
 });
 test("pinning stabilizes durable references before a note rename or title edit", async () => {
   const f = fixture({ "Notes/a.md": "Please review @bob ^existing" }); await f.service.scan();
@@ -138,7 +163,7 @@ test("Board edits a task after a byte order mark and still refuses a change to t
   assert.equal(done.source.documentHash, md.digest(text.slice(1)));
   const changed = text.replace(/\r\n/g, "\n");
   f.put("Notes/a.md", changed);
-  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }, { expectedHeads: done.heads }), /document changed/);
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }, { expectedHeads: done.heads }), /changed after display/);
   assert.equal(f.files.get("Notes/a.md"), changed);
 });
 test("promoting a mention preserves the byte order marks on both the source and the member task page", async () => {
@@ -164,8 +189,28 @@ test("editing a document task keeps its byte order mark and returns the hash the
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
   f.put("Notes/a.md", "- [ ] Different @alice");
-  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /document changed/);
+  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /changed after display|not found/);
   assert.equal(f.files.get("Notes/a.md"), "- [ ] Different @alice");
+});
+test("a task change without heads is made on the note as it is now, not on the last scan, and never on a line that is gone", async () => {
+  const f = fixture({ "Notes/a.md": "Start\n\n- [ ] Send the report @alice" });
+  await f.service.scan();
+  const [task] = f.service.list();
+  f.put("Notes/a.md", "Start\nA pull adds this line.\n\n- [ ] Send the report @alice");
+  await f.service.updateTask(task.id, { status: "done" });
+  assert.match(f.files.get("Notes/a.md"), /^Start\nA pull adds this line\.\n\n- \[x\] Send the report/);
+  f.put("Notes/a.md", "Start\nA pull adds this line.\n");
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }), /not found/);
+  assert.equal(f.files.get("Notes/a.md"), "Start\nA pull adds this line.\n");
+});
+test("the check that a task change brings along reads the page as it is now, so a due date that no scan has seen yet is never replaced", async () => {
+  const f = fixture(), task = await legacyTask(f, "Send the report"), page = task.source.path, seen = [];
+  const pulled = f.files.get(page).replace('"orbit_assignees"', '"orbit_due": "2026-11-25",\n  "orbit_assignees"');
+  f.put(page, pulled);
+  const beforeWrite = () => { seen.push(f.service.get(task.id).values.due); if (seen.at(-1)) throw new Error("A colleague has set a date."); };
+  await assert.rejects(f.service.updateTask(task.id, { due: "2026-12-01" }, { beforeWrite }), /A colleague has set a date/);
+  assert.deepEqual([seen[0], seen.at(-1)], ["", "2026-11-25"]);
+  assert.equal(f.files.get(page), pulled);
 });
 test("checking a task changes only that line, including when Tasks inserts a new occurrence", async t => {
   for (const recur of [false, true]) {
@@ -181,6 +226,18 @@ test("checking a task changes only that line, including when Tasks inserts a new
     const following = recur ? "\n- [ ] Send ^orbit-" + f.service.list().find(item => item.id !== task.id).id : "";
     assert.equal(f.files.get(path), before + "- [x] Send ^orbit-" + task.id + following + after);
   }
+});
+
+test("a recurring task in a quote adds its next occurrence without taking away the quote's ID", async t => {
+  const path = "Notes/a.md", f = fixture({ [path]: "> [!todo] Weekly ^plan\n> - [ ] Send\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [task] = f.service.list();
+  f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => line.replace("[ ]", "[x]") + "\n" + line } };
+  await f.service.toggleTask(task.id, task.heads);
+  const next = f.service.list().find(item => item.id !== task.id);
+  assert.equal(f.files.get(path), `> [!todo] Weekly ^plan\n> - [x] Send <!-- orbit-id:${task.id} -->\n> - [ ] Send <!-- orbit-id:${next.id} -->\n`);
+  assert.deepEqual([next.source.stable, next.source.linkId], [true, "plan"]);
 });
 
 test("Tasks recurrence keeps the completed identity in either order and preserves existing block links", async () => {
@@ -208,8 +265,8 @@ test("roster copies only GitHub identifiers, not roles, and does not impersonate
 });
 test("legacy journal mirroring is lossless and de-duplicates identical events", async () => {
   const f = fixture(); await f.plugin.journal.mutate("member", "alice", { label: "Alice" });
-  const p = [...f.files.keys()].find(p => p.startsWith(`${core.ROOT}/`) && p.endsWith(".json"));
-  const legacy = p.replace(core.ROOT, core.LEGACY_ROOT); f.put(legacy, f.files.get(p)); await f.app.vault.adapter.mkdir(core.LEGACY_ROOT);
+  const p = [...f.files.keys()].find(p => p.startsWith(`${ROOT_OF()}/`) && p.endsWith(".json"));
+  const legacy = p.replace(ROOT_OF(), LEGACY_ROOT); f.put(legacy, f.files.get(p)); await f.app.vault.adapter.mkdir(LEGACY_ROOT);
   await f.service.mirrorLegacy(); assert.equal(f.files.get(legacy), f.files.get(p)); assert.equal(f.plugin.journal.get("member", "alice").history.length, 1);
   f.put(legacy, f.files.get(p).replace('"Alice"', '"Different"'));
   await f.plugin.journal.refresh();
@@ -231,13 +288,13 @@ test("automatic attribution requires captured local creation intent, not an untr
   assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
 });
 test("draft decisions cannot accept ballots and only the owner opens voting", async () => {
-  const f = fixture(); const id = core.newId();
+  const f = fixture(); const id = newId();
   await f.plugin.journal.mutate("decision", id, { title: "Proposal", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: true, eligible: ["bob"], quorum: 1, closesAt: "", status: "draft", outcome: "", rationale: "", taskId: "" });
   f.as("bob"); await assert.rejects(f.plugin.journal.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["a"], otherText: "", withdrawn: false }), /missing or closed/);
   await assert.rejects(f.plugin.journal.mutate("decision", id, { status: "open" }), /own record/);
   f.as("alice"); await f.plugin.journal.mutate("decision", id, { status: "open" });
   f.as("bob"); await f.plugin.journal.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["a"], otherText: "", withdrawn: false });
-  assert.equal(core.tallyDecision(f.plugin.journal.get("decision", id), f.plugin.journal.list("ballot")).voters, 1);
+  assert.equal(tallyDecision(f.plugin.journal.get("decision", id), f.plugin.journal.list("ballot")).voters, 1);
 });
 
 test("unsaved editor contents block source writes even when disk is unchanged", async () => {
@@ -263,7 +320,7 @@ test("API status completion also honors Tasks instead of bypassing recurrence", 
 test("native task relations reject self-cycles and unknown targets", async () => {
   const f = fixture(); const task = await f.service.createTask({ title: "Task" });
   await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /itself/);
-  await assert.rejects(f.service.createTask({ title: "Task", decisionId: core.newId() }), /decision is missing/);
+  await assert.rejects(f.service.createTask({ title: "Task", decisionId: newId() }), /decision is missing/);
 });
 
 test("invalid managed task identity or status is diagnosed, not silently reinterpreted", async () => {

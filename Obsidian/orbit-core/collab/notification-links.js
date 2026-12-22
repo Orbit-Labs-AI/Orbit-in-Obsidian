@@ -38,10 +38,12 @@ function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   } catch { return null; }
 }
 
-function pageStands(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle) return exists(app, path);
-  const { status, live } = followMoves(app, path, lifecycle);
-  return live || (status?.state === "archived" && exists(app, status.path));
+function standingPage(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle) return exists(app, path) ? path : "";
+  try {
+    const { current, status, live } = followMoves(app, path, lifecycle);
+    return live ? current : status?.state === "archived" && exists(app, status.path) ? status.path : "";
+  } catch { return ""; }
 }
 
 function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
@@ -72,6 +74,10 @@ function reviewHookPage(app, id) {
   return typeof p === "string" && p && exists(app, p) ? p : "";
 }
 
+function reviewEnd(app, id) {
+  try { return identityApi(app)?.reviews?.endOf?.(id) || null; } catch { return null; }
+}
+
 function reviewPage(app, record) {
   const page = reviewPagePath(record?.values);
   return page ? reviewHookPage(app, record?.id) || page : "";
@@ -82,8 +88,8 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   const page = reviewPagePath(record.values);
   if (page) {
     if (reviewHookPage(app, record.id)) return null;
-    const gone = deletedDocument(app, page, lifecycle);
-    return gone ? { ...gone, reason: "review" } : null;
+    const gone = deletedDocument(app, page, lifecycle) || reviewEnd(app, record.id);
+    return gone ? { ...normMeta(gone, gone.path), reason: "review" } : null;
   }
   let found = null;
   try {
@@ -126,4 +132,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, pageStands, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, assertDecisionDiscussion, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, assertDecisionDiscussion, documentArchived, deletedThread };

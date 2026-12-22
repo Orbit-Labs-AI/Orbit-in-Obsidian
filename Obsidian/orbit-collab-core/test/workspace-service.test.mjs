@@ -9,7 +9,8 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { createSandbox } = require("./load.cjs");
 const md = require("../markdown");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal.js");
+const { newId } = require("../../orbit-core/runtime/ids.js");
 const personal = require("../personal-tasks");
 
 const CHANGES_KEY = Symbol.for("orbit.changes.v1");
@@ -169,7 +170,7 @@ function workspaceFixture(entries = {}, options = {}) {
     },
   };
   const service = new loaded.WorkspaceService(plugin);
-  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)), checkIgnore: async () => false });
+  plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)), checkIgnore: async () => false });
   const listComments = plugin.journal.list.bind(plugin.journal);
   plugin.journal.list = kind => { if (kind === "comment") counts.comments++; return listComments(kind); };
   service.scope = md.validateScope({ version: 1, watchedFolders: options.watched ?? ["Notes"], excludedFolders: options.excluded ?? [] });
@@ -425,6 +426,29 @@ function recordFromAnotherDevice(f, taskId) {
   return { id, path };
 }
 
+for (const where of ["on the Board", "in the note"]) test(`a task ticked in its note, reopened ${where} and ticked in the note again keeps every step in its history, and its next reopening counts`, async t => {
+  const NOTE = "Notes/Test.md", f = workspaceFixture({ [NOTE]: "- [ ] Test @alice ^orbit-472ba644-c1ef-4c67-a284-eb1e0718818d\n" }), { service } = f;
+  t.after(() => service.dispose());
+  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
+  await settled();
+  const { id } = service.list()[0];
+  const inNote = async (from, to) => { f.put(NOTE, f.files.get(NOTE).replace(from, to)); await settled(); };
+  const reopen = async () => {
+    if (where === "in the note") return inNote("- [x]", "- [ ]");
+    const task = service.get(id);
+    await service.updateTask(id, { status: "todo" }, { expectedHash: task.source.hash, expectedHeads: task.heads });
+    return settled();
+  };
+  await inNote("- [ ]", "- [x]");
+  await reopen();
+  await inNote("- [ ]", "- [x]");
+  const steps = (await service.history(id)).reverse().map(record => record.after?.[0]?.values?.status || record.patch?.status).filter(Boolean);
+  assert.deepEqual(steps, ["done", "todo", "done"]);
+  const again = Date.now();
+  await reopen();
+  assert.ok(taskStartsOf(service.get(id), "alice", await service.history(id)).reopened >= again);
+});
+
 test("a history query right after a pull lists the records that the pull brought, before Obsidian reports the files", async () => {
   const { f, taskId, listed } = await listedTaskHistory();
   assert.equal(listed.length, 2);
@@ -504,9 +528,9 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   const two = await f.service.createTask({ title: "Task two" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  let latestAsked = 0;
-  const latest = f.service.historyStore.latest.bind(f.service.historyStore);
-  f.service.historyStore.latest = (...args) => { latestAsked++; return latest(...args); };
+  let asked = 0;
+  const repeated = f.service.historyStore.repeated.bind(f.service.historyStore);
+  f.service.historyStore.repeated = (...args) => { asked++; return repeated(...args); };
   const held = deferred();
   void f.service.historyStore.locked(() => held.promise);
   const flush = f.service.flushHistory();
@@ -517,7 +541,7 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   ]);
   assert.equal(outcome, "updated");
   assert.ok(f.changes().length > events, "the edit was announced while the history lock was held");
-  assert.equal(latestAsked, 1, "the flush was waiting for the history lock");
+  assert.equal(asked, 1, "the flush was waiting for the history lock");
   held.resolve();
   await flush;
 });
@@ -735,7 +759,7 @@ test("a Board edit of a member task parses its note once", async () => {
 });
 
 test("narrowing the shared scope never deletes a stored task relation", async () => {
-  const docId = core.newId();
+  const docId = newId();
   const f = workspaceFixture({ "Notes/Project/doc.md": frontmatterNote({ orbit_kind: "document-task", orbit_document_id: docId, orbit_author: "alice", orbit_assignees: ["alice"] }, "# Doc\n") });
   const task = await f.service.createTask({ title: "Mine" });
   await f.service.updateTask(task.id, { related: [docId] }, { expectedHeads: f.service.get(task.id).heads });
@@ -845,8 +869,120 @@ test("a task keeps naming a page that is gone, never another page that only has 
   assert.deepEqual([f.shown(), f.stored()], [["README.md"], ["README.md"]]);
 });
 
-test("a task follows the link in its note that Obsidian rewrote when the page moved, also when no move is known", async t => {
-  for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written("Notes/Plan.md", 1)), commitOf(2, removed("Notes/Plan.md", 1)), commitOf(3, written("Work/Plan.md", 2))]]]) {
+const PLAN = "Notes/Plan.md", WORK = "Work/Plan.md";
+for (const [fate, history] of [
+  ["was deleted, while another page has its file name", [commitOf(1, written(PLAN, 1)), commitOf(2, removed(PLAN, 1)), commitOf(3, written(WORK, 2))]],
+  ["moved and was deleted there, before another page was written at that place", [commitOf(1, written(PLAN, 1)), commitOf(2, renamed(PLAN, WORK)), commitOf(3, removed(WORK, 1)), commitOf(4, written(WORK, 2))]],
+  ["had moved before it was ever committed and was deleted, before another page was written at that place", [commitOf(1, written(WORK, 1)), commitOf(2, removed(WORK, 1)), commitOf(3, written(WORK, 2))]],
+]) test(`a link that was rewritten in the text of a task leads to no other page when the page ${fate}`, async t => {
+  for (const change of [f => f.settle(), f => f.service.updateTask(f.service.list()[0].id, { title: "Read it again" })]) {
+    const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), { moves } = movesOf(t, f, history);
+    f.drop(PLAN);
+    f.put(WORK, "Another plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+    await f.service.scan();
+    assert.deepEqual(f.shown(), [PLAN], "nor while Git has not been read");
+    await moves.start();
+    f.service.vaultGeneration++;
+    assert.deepEqual(f.shown(), [PLAN]);
+    await change(f);
+    assert.deepEqual([f.shown(), f.stored()], [[PLAN], [PLAN]]);
+  }
+});
+
+test("a page that only the rewritten link of a task names stays linked when the member changes the other links", async t => {
+  for (const change of [links => [...links, BUDGET], links => [...links].reverse()]) {
+    const f = await linkedTask(t, { [PLAN]: "Plan\n", [BUDGET]: "Budget\n", [LAST_YEAR]: "Last year\n" }, PLAN), [{ id }] = f.service.list();
+    await f.service.updateTask(id, { links: [PLAN, LAST_YEAR] });
+    f.drop(PLAN);
+    f.put(WORK, "Plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+    await f.service.scan();
+    const { values: { links }, movedLinks, heads } = f.service.get(id);
+    assert.deepEqual([links, movedLinks], [[WORK, LAST_YEAR], { [WORK]: [PLAN] }]);
+    await f.service.updateTask(id, { links: change(links) }, { expectedHeads: heads, movedLinks });
+    assert.deepEqual([f.shown(), f.stored()], [change(links), change(links)]);
+  }
+});
+
+test("a link that was rewritten in the text of a task leads nowhere while a pull brings another page to the place that it names", async t => {
+  const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), history = [commitOf(1, written(WORK, 1))], { moves } = movesOf(t, f, history), head = history[0].sha;
+  f.drop(PLAN);
+  f.put(WORK, "Plan\n");
+  f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+  await moves.start();
+  await f.service.scan();
+  assert.deepEqual(f.shown(), [WORK], "Git has never seen the page at its old place, and one page alone at the new one");
+  history.push(commitOf(2, removed(WORK, 1)), commitOf(3, written(WORK, 2)));
+  moves.git.head = async () => head;
+  f.fireWorkspace("orbit-sync:pulling", { before: head, target: history[2].sha });
+  await moves.refresh();
+  assert.deepEqual(f.shown(), [PLAN]);
+  moves.git.head = async () => history[2].sha;
+  f.fireWorkspace("orbit-sync:pulled", { before: head, after: history[2].sha });
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [[PLAN], [PLAN]]);
+});
+
+test("while a pull lands, a task shows and stores the link that it was given when the pull touches the page, and every other page at its new place", async t => {
+  const f = workspaceFixture({ [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n", [PLAN]: "Plan\n" }), history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR)), commitOf(3, renamed(PLAN, WORK))];
+  t.after(() => f.service.dispose());
+  const [budget, plan] = [await f.service.createTask({ title: "Read the budget", links: [BUDGET] }), await f.service.createTask({ title: "Read the plan", links: [PLAN] })];
+  const shown = () => [budget, plan].map(({ id }) => f.service.get(id).values.links[0]), stored = () => personal.parsePersonalTasks(f.files.get(memberPath("alice"))).tasks.map(task => task.data.links[0]).sort();
+  for (const path of [BUDGET, PLAN]) f.drop(path);
+  f.put(WORK, "Plan\n");
+  const { moves } = movesOf(t, f, history);
+  await moves.start();
+  f.service.vaultGeneration++;
+  assert.deepEqual(shown(), [LAST_YEAR, WORK]);
+  history.push(commitOf(4, written(BUDGET, 2)), commitOf(5, removed(BUDGET, 2)));
+  const head = moves.git.head;
+  moves.git.head = async () => commitOf(3).sha;
+  f.fireWorkspace("orbit-sync:pulling", { before: commitOf(3).sha, target: commitOf(5).sha });
+  assert.deepEqual(shown(), [BUDGET, PLAN], "until the commits of the pull have been read");
+  await moves.refresh();
+  assert.deepEqual(shown(), [BUDGET, WORK]);
+  await f.service.updateTask(budget.id, { title: "Read this year's budget" });
+  await f.service.repairRelations();
+  assert.deepEqual(stored(), [BUDGET, PLAN], "nothing is stored while the files land");
+  moves.git.head = head;
+  f.fireWorkspace("orbit-sync:pulled", { before: commitOf(3).sha, after: commitOf(5).sha });
+  await moves.refresh();
+  await f.service.repairRelations();
+  assert.deepEqual([shown(), stored()], [[BUDGET, WORK], [BUDGET, WORK]]);
+});
+
+test("the new place of a page that a colleague moved is stored seconds after the pull, and a repair that falls into the next pull is made up for", async t => {
+  const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), history = [commitOf(1, written(PLAN, 1))], { git, moves } = movesOf(t, f, history);
+  let head = commitOf(1).sha;
+  Object.assign(git, { head: async () => head });
+  moves.onChange = () => f.fireWorkspace("orbit-moves:changed");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pass = async ms => { for (let left = ms; left > 0; left -= 100) { t.mock.timers.tick(100); await turns(6); } };
+  const pull = async (change, ms) => {
+    history.push(commitOf(history.length + 1, change));
+    const before = head, { sha: after } = history.at(-1);
+    f.fireWorkspace("orbit-sync:pulling", { before, target: after });
+    await pass(ms);
+    head = after;
+    f.fireWorkspace("orbit-sync:pulled", { before, after });
+  };
+  f.service.listen();
+  await moves.start();
+  f.drop(PLAN);
+  f.put(WORK, "Plan\n");
+  await pull(renamed(PLAN, WORK), 100);
+  await pass(2000);
+  assert.deepEqual([f.shown(), f.stored()], [[WORK], [PLAN]]);
+  await pull(written(BUDGET, 3), 1000);
+  assert.deepEqual(f.stored(), [PLAN], "nothing is stored while files land");
+  await pass(3000);
+  assert.deepEqual(f.stored(), [WORK]);
+});
+
+test("a task follows the link in its note that Obsidian rewrote when the page moved, when Git has never seen the page", async t => {
+  for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written(BUDGET, 1))]]]) {
     const f = await linkedTask(t, { "Notes/Plan.md": "Plan\n" }, "Notes/Plan.md");
     if (history) await movesOf(t, f, history).moves.start();
     f.drop("Notes/Plan.md");
@@ -922,7 +1058,7 @@ test("a loop of subtasks within one note does not lock the note", async t => {
 });
 
 test("a page that is a task hangs below its parent again when the note with the parent returns, and its own to-dos below it", async t => {
-  const f = await parentAndChild(t), whole = f.files.get(f.A), page = core.newId(), path = "Notes/Launch text.md";
+  const f = await parentAndChild(t), whole = f.files.get(f.A), page = newId(), path = "Notes/Launch text.md";
   const front = { orbit_kind: "document-task", orbit_document_id: page, orbit_author: "alice", orbit_assignees: ["alice"], orbit_parent_id: f.parent };
   await f.look(() => f.put(path, frontmatterNote(front, "# The text\n\n- [ ] Read it aloud\n")));
   const todo = f.service.list().find(r => r.source.path === path && r.nativeKind === "todo").id, places = () => [f.parent, page, todo].map(id => f.place(id).slice(0, 3));
@@ -1050,7 +1186,7 @@ test("a note renamed to a name that is not Markdown leaves the index", async () 
 test("a whiteboard save cannot change accounts in the queue or while creating the layout folder", async t => {
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
-  const nodes = [{ id: core.newId(), x: 32, y: 96, at: new Date().toISOString() }];
+  const nodes = [{ id: newId(), x: 32, y: 96, at: new Date().toISOString() }];
   const gate = deferred();
   f.service.boardQueue = gate.promise;
   const write = f.service.setBoardLayout({ nodes });
@@ -1069,7 +1205,7 @@ test("a whiteboard move waits for an unreadable device instead of treating it as
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
   const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
-  const id = core.newId(), at = new Date().toISOString();
+  const id = newId(), at = new Date().toISOString();
   f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
   f.failures.read.set(peer, new Error("Busy layout"));
   const nodes = [{ id, x: 200, y: 96, at, base: null }];
@@ -1085,7 +1221,7 @@ test("a whiteboard save checks the team's positions after preparing the layout f
   const f = workspaceFixture();
   t.after(() => f.service.dispose());
   const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
-  const id = core.newId(), at = new Date().toISOString();
+  const id = newId(), at = new Date().toISOString();
   const ensure = f.service.ensureFolder.bind(f.service);
   f.service.ensureFolder = async p => {
     await ensure(p);
@@ -1102,7 +1238,7 @@ test("the whiteboard layout reads each device file once until it changes, and a 
   const f = workspaceFixture();
   f.service.listen();
   const folder = `${f.place("boards")}/default`, bob = `${folder}/${boardLayout.fileName("bob", "22222222-2222-4222-8222-222222222222")}`;
-  const taskA = core.newId(), taskB = core.newId();
+  const taskA = newId(), taskB = newId();
   f.put(bob, boardLayout.serialize([{ id: taskA, x: 1, y: 2, at: "2026-11-20T10:00:00.000Z" }]));
   f.put(`${folder}/carol--33333333-3333-4333-8333-333333333333.jsonl`, boardLayout.serialize([{ id: taskB, x: 5, y: 6, at: "2026-11-20T10:00:00.000Z" }]));
   const boardReads = () => f.reads.filter(p => p.startsWith(folder)).length;
@@ -1178,6 +1314,21 @@ test("invalid task fields are refused with catalog messages", async () => {
   }
 });
 
+test("every reason why the store refuses to change a task has a Chinese sentence in the tables that the Board loads", () => {
+  const known = Object.assign({}, ...["collab/task-refusals", "collab/board-tasks", "collab/board-links", "collab/board-view", "collab/common", "shared/tasks"].map(name => require(`../../orbit-core/locales/${name}.js`)));
+  const steps = [
+    "assertWrite", "assertActor", "assertEditorClean", "assertSourceEditor", "indexReady", "refreshSource", "validateRelations",
+    "_updateTask", "writeManaged", "updateDocument", "_toggleTask", "computeTasksApiToggle",
+  ];
+  const prototype = Object.getPrototypeOf(workspaceFixture().service);
+  const reasons = [...new Set(steps.flatMap(name => {
+    assert.equal(typeof prototype[name], "function", name);
+    return [...String(prototype[name]).matchAll(/(?:fail\((?:t\()?|Msg: |requireFile\([^"]+, |refreshSource\(rec, )"((?:[^"\\]|\\.)+)"/g)].map(match => match[1]);
+  }))];
+  assert.ok(reasons.length > 35, String(reasons.length));
+  assert.deepEqual(reasons.filter(reason => !/[\u3400-\u9fff]/.test(known[reason] || "")), []);
+});
+
 test("the source cache is written after edits pause, and at the latest ten minutes after the first unsaved change", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
@@ -1202,7 +1353,7 @@ test("views re-read a record after a move only when the move changed where one o
   await f.service.updateTask(linked.id, { links: ["Notes/old.md"] }, { expectedHeads: f.service.get(linked.id).heads });
   await f.service.quiet();
   f.put("Notes/new.md", "# Old\n");
-  f.plugin.moves = { resolve: p => p === "Notes/old.md" ? "Notes/new.md" : null };
+  f.plugin.moves = { whereabouts: p => (p === "Notes/old.md" ? { state: "moved", at: "Notes/new.md" } : { state: "gone", at: null }) };
   f.events.length = 0;
   f.fireWorkspace("orbit-moves:changed");
   const [event] = f.changes();
@@ -1217,7 +1368,7 @@ test("views re-read a record after a move only when the move changed where one o
 
 test("archived items that the history names after the first scan are announced once", async () => {
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
-  const gone = core.newId();
+  const gone = newId();
   const removed = deferred();
   f.service.historyStore.removedItems = () => removed.promise;
   await f.service.start();
@@ -1306,7 +1457,7 @@ test("qa-18: a task field that fails validation is refused as INVALID_ARGUMENT, 
 
 test("the whiteboard drops a position only for a task known to be gone on this device: never while the journal holds anything, never for a held or an archived task", async () => {
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
-  const deleted = core.newId(), archived = core.newId(), held = core.newId(), at = "2026-11-21T10:00:00.000Z";
+  const deleted = newId(), archived = newId(), held = newId(), at = "2026-11-21T10:00:00.000Z";
   await f.service.setBoardLayout({ nodes: [deleted, archived, held].map((id, index) => ({ id, x: index, y: index, at })) });
   await f.service.scan();
   f.service.archivedIds.add(archived);
@@ -1375,7 +1526,7 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
 
 test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
   const alice = await taskDevice("alice"), bob = await taskDevice("bob");
-  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room，周五前");
   alice.put(BOBS, ticked);
   await bob.pull(ticked);
   await alice.service.scan();
@@ -1383,6 +1534,9 @@ test("two boxes ticked in a colleague's note are finished by the member who tick
   assert.equal(bob.note(), ticked);
   await bob.pull(alice.note());
   assert.equal(bob.note(), alice.note());
+  await bob.service.updateTask(ROOM, { title: "Book room 2" });
+  await alice.pull(bob.note());
+  assert.match(alice.note(), /^- \[x\] Book room 2，周五前 \^orbit-/m);
   alice.service.dispose();
   bob.service.dispose();
 });
@@ -1519,6 +1673,34 @@ test("a new title or another status changes only its own part of a task's line",
   assert.equal(change(ticked, { title: "Call the new printer" }), "- [x] Call the new printer", "a box ticked by hand stays");
   assert.equal(change(ticked, { status: "in-progress" }), "- [ ] Call the printer");
   assert.equal(change(bobsNote({ title: "Checked ✅ 2026-11-30" }), { status: "done" }), "- [x] Checked ✅ 2026-11-30", "a date in the title is the title's");
+});
+
+test("checking an empty checkbox checks that item and leaves the item inside it as it was", async t => {
+  const NOTE = "Notes/parent.md", f = workspaceFixture({ [NOTE]: "- [ ] \n  - [ ] Deliver\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [parent, child] = f.service.list().sort((a, b) => a.source.line - b.source.line), updated = await f.service.updateTask(parent.id, { status: "done" }, { expectedHeads: parent.heads });
+  assert.deepEqual([updated.id, updated.source.line, updated.values.status], [parent.id, 0, "done"]);
+  assert.deepEqual([f.service.get(child.id)?.source.line, f.service.get(child.id)?.values.status], [1, "todo"]);
+  assert.equal(f.files.get(NOTE), `- [x] ^orbit-${parent.id}\n  - [ ] Deliver\n`);
+});
+
+test("an item that cannot get an ID of its own is neither linked nor changed: the note stays as it is and Orbit still reads it", async t => {
+  const NOTE = "Notes/example.md";
+  for (const [text, reason] of [["- [ ] ~~~\n  work in progress\n", /still open/], ["- [ ] Ship\n  - [ ] Count\n  ^numbers\n", null]]) {
+    const f = workspaceFixture({ [NOTE]: text });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const [item] = f.service.list().sort((a, b) => a.source.line - b.source.line);
+    for (const change of [() => f.service.pinTask(item.id, { expectedHeads: item.heads }), () => f.service.updateTask(item.id, { status: "done" })]) {
+      const failure = await change().then(result => (result.source.stable ? null : new Error("reported as done without an ID")), error => error);
+      if (reason) assert.match(String(failure?.message), reason);
+      if (failure) assert.equal(f.files.get(NOTE), text);
+      await f.service.scan();
+      assert.deepEqual([f.service.quarantined(), f.service.list().length], [[], text.split("- [ ]").length - 1]);
+      if (!failure) break;
+    }
+  }
 });
 
 test("a note open in Reading view takes a task edit after a pull changed it, and refuses one while newer text waits to be saved", async () => {

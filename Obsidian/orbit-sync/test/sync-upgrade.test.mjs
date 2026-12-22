@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { execFile, execFileSync } from "node:child_process";
 
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
+
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
 const origLoad = Module._load;
@@ -626,7 +628,8 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
       ["doc (conflict maint 2026-11-14 1000).md", "theirs\n"],
     ]);
     let resolveCalls = 0;
-    const mockApp = {
+    const mockApp = printsAs({
+      workspace: { getLeavesOfType: () => [] },
       vault: {
         configDir: ".obsidian",
         getAbstractFileByPath: p => (storeFiles.has(p) ? { path: p } : null),
@@ -643,8 +646,8 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
           mkdir: async () => {},
         },
       },
-    };
-    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder });
+    }, describeApp);
+    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder, engine: { changedSince: async () => false } });
     await store.load();
     const settled = await Promise.allSettled([store.resolve(cid, "keep"), store.resolve(cid, "keep")]);
     assert.equal(settled[0].status, "fulfilled");

@@ -413,6 +413,37 @@ test("daily cleanup reaches past the display months and removes only the sender'
   assert.deepEqual([count(long), count(other)], [0, 2]);
 });
 
+test("the daily cleanup keeps who a notice is for while a pull still writes the notice, and removes it once it has been alone on this device for two days", async t => {
+  const day = 86400000;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-20T09:00:00Z") });
+  const vault = memoryVault(), desktop = device("bob", vault);
+  const { path: record } = await desktop.plugin.postNotice({ to: ["alice@Codex@GPT-6"], body: "For Alice's Codex." });
+  const addresses = [...vault.files.keys()].find(file => file.includes("/notice-addresses/")), sent = new Map(vault.files);
+  const pulled = file => vault.files.set(file, { ...sent.get(file), mtime: Date.now() });
+  const cleanUp = member => member.plugin.ingestNotices(member.login, member.api, { force: true });
+  vault.files.clear();
+  t.mock.timers.tick(3 * day);
+  const laptop = device("bob", vault), alice = device("alice", vault);
+  pulled(addresses);
+  await cleanUp(laptop);
+  assert.ok(vault.files.has(addresses));
+  pulled(record);
+  await cleanUp(alice);
+  assert.deepEqual(alice.plugin.activity("alice"), []);
+  vault.files.delete(record);
+  t.mock.timers.tick(2 * day + 1);
+  const { stat } = vault.adapter;
+  vault.adapter.stat = async file => ({ size: (await stat(file)).size });
+  await cleanUp(laptop);
+  assert.ok(vault.files.has(addresses), "a file whose age is unknown stays");
+  vault.adapter.stat = stat;
+  t.mock.timers.tick(day);
+  await cleanUp(alice);
+  assert.ok(vault.files.has(addresses), "only its sender's devices remove it");
+  await cleanUp(laptop);
+  assert.ok(!vault.files.has(addresses));
+});
+
 test("a failed withdrawal or expiry leaves the original agent recipients in place", async () => {
   for (const expire of [false, true]) {
     const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
@@ -535,6 +566,34 @@ test("an agent's read marks and remembered identities expire like the member's o
   assert.equal(prefixes["ix:"], prefixes["r:"]);
 });
 
+test("a missing review link posts nothing and leaves the key free for the corrected report", async () => {
+  const vault = memoryVault(), { plugin, api } = device("bob", vault), page = "Notes/Q4 plan.md";
+  vault.getAbstractFileByPath = p => p === page ? { path: p, extension: "md" } : null;
+  api.reviews = { async check(p) { if (p !== page) throw new Error("Could not check the page."); return { state: "none" }; } };
+  const send = p => plugin.request({ operation: "notify.review", summary: "Please review.", paths: [p], key: "session-63" });
+  await assert.rejects(send("Notes/Q4 paln.md"), { code: "NOT_FOUND" });
+  assert.equal((await plugin.notices({ force: true })).length, 0);
+  const sent = await send(page);
+  assert.equal(sent.status, "pending");
+  const [item] = await plugin.notices({ force: true });
+  assert.deepEqual([...item.record.paths], [page]);
+});
+
+test("a review report keeps its link and automatic key while the review cannot be checked", async () => {
+  const vault = memoryVault(), { plugin, api } = device("bob", vault), path = "Notes/Plan.md";
+  vault.getAbstractFileByPath = p => p === path ? { path: p, extension: "md" } : null;
+  const send = () => plugin.request({ operation: "notify.review", summary: "Report", paths: [path] });
+  api.reviews = { async check() { throw new Error("The page properties need attention."); } };
+  const first = await send();
+  assert.deepEqual(first.skipped, [{ path, reason: "The page properties need attention." }]);
+  api.reviews.check = async () => ({ state: "none" });
+  const next = await send();
+  assert.equal(next.status, "duplicate");
+  assert.equal(next.notice, first.notice);
+  const items = await plugin.notices({ force: true });
+  assert.deepEqual(items.map(item => [...item.record.paths]), [[path]]);
+});
+
 test("a review report names refused pages without claiming a request was made for them", async () => {
   const vault = memoryVault(), bob = device("bob", vault), calls = [];
   const paths = ["Notes/Locked.md", "Notes/Open.md", "Notes/Approved.md"];
@@ -551,5 +610,5 @@ test("a review report names refused pages without claiming a request was made fo
   assert.deepEqual(calls, paths.slice(0, 2));
   assert.deepEqual(result.skipped?.map(item => [item.path, item.reason]), [[paths[0], "Ask @alice to request a review."]]);
   const item = (await bob.plugin.notices({ force: true })).find(row => row.record.id === result.notice);
-  assert.deepEqual([...item.record.paths], paths.slice(1));
+  assert.deepEqual([...item.record.paths], paths);
 });

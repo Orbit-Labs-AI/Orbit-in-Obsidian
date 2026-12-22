@@ -72,6 +72,16 @@ function hasUnsavedText(leaves, file, raw) {
   });
 }
 
+function unsavedTexts(app) {
+  const texts = [];
+  app.workspace?.iterateAllLeaves?.(({ view }) => {
+    if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
+    const text = shownText(view);
+    if (typeof text === "string") texts.push({ path: view.file.path, text });
+  });
+  return texts;
+}
+
 async function saveOpenNote(app, file) {
   const open = panesOf(app, file);
   if (!open.length) return "clean";
@@ -79,4 +89,4 @@ async function saveOpenNote(app, file) {
   return (await meet(app, file)).answer;
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, hasUnsavedText, meet, plain, inStyle, showing, panesOf, takenIn };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, showing, panesOf, takenIn };

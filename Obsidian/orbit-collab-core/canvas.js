@@ -35,7 +35,7 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
       nodeIds.set(r.id, id);
       if (r.source) {
         const file = { id: `source-${r.id}`, type: "file", x: x + 20, y: y + 120, width: 380, height: 200, file: r.source.path };
-        if (r.source.blockId) file.subpath = `#^${r.source.blockId}`;
+        if (r.source.linkId) file.subpath = `#^${r.source.linkId}`;
         cards.push(file);
       }
     });

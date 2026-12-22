@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const { loadLocal, createSandbox } = require("./load.cjs");
-const { newId } = require("../core");
+const { newId } = require("../../orbit-core/runtime/ids");
 
 function matchesSelector(node, selector) {
   return selector.split(",").some(raw => {
@@ -123,7 +123,10 @@ const boardModule = rel => boardSandbox.require(path.join(__dirname, "../../orbi
 const Board = boardModule("plugin.js");
 const { hierarchy, fieldValue } = boardModule("ui.js");
 const { t: boardText } = boardSandbox.require(path.join(__dirname, "../../orbit-core/runtime/i18n.js"));
-Board.test = { OrbitBoardView: Board.OrbitBoardView, ...boardModule("task-modals.js"), hierarchy, fieldValue, t: boardText };
+Board.test = {
+  OrbitBoardView: Board.OrbitBoardView, TaskEditorModal: boardModule("task-editor.js").TaskEditorModal,
+  TaskDetailModal: boardModule("task-detail.js").TaskDetailModal, hierarchy, fieldValue, t: boardText,
+};
 const discussion = loadLocal(path.join(__dirname, "../../orbit-comments/src/discussion.js"), host);
 const { discussionTopics } = require("../comments");
 Board.test.renderDiscussion = discussion.renderDiscussion;
