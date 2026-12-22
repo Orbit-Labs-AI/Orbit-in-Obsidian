@@ -247,7 +247,7 @@ for (const [told, waitsForLock] of [[true, false], [false, false], [false, true]
   bob.stop();
 });
 
-test("a restore that is cut off half way keeps sync waiting until every page that came back has its record", async t => {
+test("a restore that is cut off half way keeps sync waiting, goes on at the next start, and reaches the team as one change", async t => {
   let cut = false;
   const moves = async (from, to) => { bob.disk.outside.rename(from, to); if (cut) service.dispose(); };
   const { lab, clock, bob, service, records } = await vault(t, { moves: (from, to) => moves(from, to) });
@@ -265,10 +265,10 @@ test("a restore that is cut off half way keeps sync waiting until every page tha
   await clock.until(again.start());
   await clock.advance(1.2 * MINUTE);
   assert.equal(bob.status().state, "synced");
-  assert.deepEqual(teamSees(lab), ["one\n", null]);
+  assert.deepEqual(teamSees(lab), ["one\n", "other\n"]);
   const [restore, ...others] = records().filter(path => JSON.parse(lab.remoteText(path)).action === "restore"), last = path => lab.git(lab.remote, "log", "-1", "--format=%H", "collab", "--", path).trim();
-  assert.deepEqual([JSON.parse(lab.remoteText(restore)).documents.map(({ path }) => path), others], [[NOTE], []]);
-  assert.equal(last(NOTE), last(restore), "the page came back together with its record");
+  assert.deepEqual([JSON.parse(lab.remoteText(restore)).documents.map(({ path }) => path), others], [TWO, []]);
+  assert.deepEqual(TWO.map(last), [last(restore), last(restore)], "the pages came back together with their record");
   bob.stop();
 });
 
