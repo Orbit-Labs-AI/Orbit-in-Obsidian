@@ -2,6 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+import loader from "../../orbit-testkit/loader.cjs";
+import { countWork } from "./helpers/count-work.mjs";
+
 const require = createRequire(import.meta.url);
 const {
   MAX_FRONTMATTER_LINE,
@@ -17,8 +20,8 @@ const {
   blockAnchor,
 } = require("../markdown/markdown.js");
 
-describe("orbit-core markdown & frontmatter", () => {
-  it("caps long frontmatter lines linearly without regex backtracking (PERF-04) and checks bodyEquivalent (V3-16)", () => {
+describe("the properties, tables, tasks and code of a note", () => {
+  it("a property line that is too long is not read, and changed properties and line endings leave the body the same", () => {
     const longLine = `longkey: ${"a".repeat(MAX_FRONTMATTER_LINE + 50)}`;
     assert.equal(parseYamlKeyLine(longLine), null);
     assert.deepEqual(parseYamlKeyLine("status: in-progress"), { key: "status", rest: "in-progress" });
@@ -28,7 +31,7 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(bodyEquivalent(a, b), true);
   });
 
-  it("parses GFM pipe tables cleanly and computes safe anchorLine outside fenced code blocks (V3-16, V3-30)", () => {
+  it("a table keeps escaped pipes and pipes in code inside their cell, and a paragraph that runs into code is marked above that code", () => {
     assert.deepEqual(splitTableCells("| a \\| b | `c|d` | e |"), ["a | b", "`c|d`", "e"]);
 
     const md = [
@@ -106,7 +109,7 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(patchBlock(raw, task, { status: "done" }), `- [x] Review\n  by Friday ^orbit-${task.id}\n\n^numbers\n`);
   });
 
-  it("never inserts block anchors inside or onto fenced code delimiters and preserves inline comments (V3-16, V3-30)", () => {
+  it("an ID never goes into a code example or onto its fences, and a comment in the line of the item stays", () => {
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const raw = [
       "- [ ] First item <!-- keep-note -->",
@@ -177,38 +180,28 @@ describe("where the ID of a checkbox item goes", () => {
   });
 });
 
-function loadCountingMarkdown() {
-  const fencesPath = require.resolve("../markdown/fences.js");
-  const markdownPath = require.resolve("../markdown/markdown.js");
-  const fences = require(fencesPath);
-  const original = fences.parseFenceOpen;
-  const counts = { fenceChecks: 0 };
-  delete require.cache[markdownPath];
-  fences.parseFenceOpen = line => { counts.fenceChecks++; return original(line); };
-  try {
-    return { markdown: require(markdownPath), counts };
-  } finally {
-    fences.parseFenceOpen = original;
-    delete require.cache[markdownPath];
-  }
+function fenceChecks(lines) {
+  const { source } = loader.createSandbox({}), fences = source("orbit-core/markdown/fences.js"), { parseFenceOpen } = fences;
+  let checks = 0;
+  fences.parseFenceOpen = line => { checks++; return parseFenceOpen(line); };
+  source("orbit-core/markdown/markdown.js").structuralBlocks(lines);
+  return checks;
 }
 
-function countArrayCallbacks(work) {
-  const names = ["filter", "some", "find", "findIndex", "every", "forEach", "map"];
-  const originals = names.map(name => Array.prototype[name]);
+function arrayCallbacks(work) {
   let calls = 0;
-  names.forEach((name, index) => {
-    const method = originals[index];
-    Array.prototype[name] = function counted(callback, thisArg) {
-      return method.call(this, function countedCallback(...args) { calls++; return callback.apply(thisArg, args); });
-    };
-  });
-  try { work(); } finally { names.forEach((name, index) => { Array.prototype[name] = originals[index]; }); }
+  const watch = (_, args) => {
+    const [callback] = args;
+    args[0] = function (...own) { calls++; return callback.apply(this, own); };
+    return 0;
+  };
+  const counted = ["filter", "some", "find", "findIndex", "every", "forEach", "map"].reduce((run, name) => () => { countWork(Array.prototype, name, run, watch); }, () => { work(); });
+  counted();
   return calls;
 }
 
 const sectionedNote = sections => Array.from({ length: sections }, (_, index) => [
-  `## Section ${index}`, "", `Paragraph of section ${index}.`, "More words here.", "", `- [ ] task ${index}`, `  - [x] subtask ${index}`, "",
+  `## Section ${index}`, "", `Paragraph of section ${index}.`, "~~~", "code", "~~~", "", `- [ ] task ${index}`, `  - [x] subtask ${index}`, "",
 ].join("\n")).join("\n");
 const flatTasks = count => Array.from({ length: count }, (_, index) => `- [ ] task ${index}`).join("\n");
 const nestedTasks = count => ["- [ ] parent", ...Array.from({ length: count }, (_, index) => `  - [ ] child ${index}`)].join("\n");
@@ -328,20 +321,16 @@ describe("orbit-core markdown protected text and linear scans", () => {
   });
 
   it("structuralBlocks checks each line a bounded number of times as the headings of a note double", () => {
-    const work = sections => {
-      const { markdown, counts } = loadCountingMarkdown();
-      markdown.structuralBlocks(sectionedNote(sections).split("\n"));
-      return counts.fenceChecks;
-    };
+    const work = sections => fenceChecks(sectionedNote(sections).split("\n"));
     const small = work(200), large = work(400);
-    assert.ok(large <= small * 2.5, `fence checks grew from ${small} to ${large}`);
+    assert.ok(small > 0 && large <= small * 2.5, `fence checks grew from ${small} to ${large}`);
   });
 
   it("scanMarkdown's task pass grows linearly with sibling tasks and with the subtasks of one parent", () => {
     for (const shape of [flatTasks, nestedTasks]) {
-      const small = countArrayCallbacks(() => scanMarkdown("Notes/t.md", shape(300)));
-      const large = countArrayCallbacks(() => scanMarkdown("Notes/t.md", shape(600)));
-      assert.ok(large <= small * 2.5, `${shape.name}: callbacks grew from ${small} to ${large}`);
+      const small = arrayCallbacks(() => scanMarkdown("Notes/t.md", shape(300)));
+      const large = arrayCallbacks(() => scanMarkdown("Notes/t.md", shape(600)));
+      assert.ok(small > 0 && large <= small * 2.5, `${shape.name}: callbacks grew from ${small} to ${large}`);
     }
   });
 });

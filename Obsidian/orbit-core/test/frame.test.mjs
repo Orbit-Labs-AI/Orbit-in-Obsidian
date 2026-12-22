@@ -1,10 +1,9 @@
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 
-import { createClock } from "../../orbit-testkit/clock.mjs";
-import { createDom } from "../../orbit-testkit/dom.mjs";
 import loader from "../../orbit-testkit/loader.cjs";
+import { QUIET, openPage } from "./helpers/page.mjs";
 
 const bundle = () => loader.createSandbox({}).source("orbit-core/runtime/frame.js");
 const {
@@ -22,44 +21,11 @@ const {
   windowTiming,
 } = bundle();
 
-const QUIET = { frames: 0, timers: 0, idles: 0, turns: 0, ports: 0 };
 const range = count => Array.from({ length: count }, (_, index) => index);
-
-function openWindow({ hidden = false, frames = true, idle = true, channel = true, yields = false } = {}) {
-  const clock = createClock({ now: "2026-12-01T08:00:00Z" });
-  const dom = createDom({ clock });
-  const { window: win } = dom, { MessageChannel } = win;
-  const ports = [], errors = [];
-  after(() => { dom.dispose(); dom.assertNoErrors(); });
-  if (hidden) dom.hide();
-  if (!frames) win.requestAnimationFrame = win.cancelAnimationFrame = undefined;
-  if (!idle) win.requestIdleCallback = win.cancelIdleCallback = undefined;
-  if (!yields) win.scheduler = undefined;
-  win.MessageChannel = channel ? class extends MessageChannel {
-    constructor() {
-      super();
-      ports.push(this.port1, this.port2);
-    }
-  } : undefined;
-  win.addEventListener("error", event => {
-    errors.push(event.error.message);
-    event.preventDefault();
-  });
-  const pending = () => {
-    const planned = clock.pending();
-    const count = kind => planned.filter(entry => entry.kind === kind).length;
-    return { frames: count("frame"), timers: count("timeout"), idles: count("idle"), turns: count("message"), ports: ports.filter(port => !port.closed).length };
-  };
-  const paint = () => {
-    clock.frameSync();
-    clock.advanceSync(0);
-  };
-  return { clock, dom, win, errors, pending, paint };
-}
 
 describe("frameScheduler: one scheduler per window", () => {
   it("one scheduler serves a window whichever bundle asks, under Symbol.for(\"orbit.frame.v1\")", () => {
-    const { win } = openWindow();
+    const { win } = openPage();
     const first = bundle(), second = bundle();
     assert.ok(first.frameScheduler !== second.frameScheduler, "each bundle carries its own copy");
     const shared = first.frameScheduler(win);
@@ -67,11 +33,11 @@ describe("frameScheduler: one scheduler per window", () => {
     assert.ok(win[Symbol.for("orbit.frame.v1")] === shared, "the scheduler is found under its shared key");
     assert.ok(Object.isFrozen(shared));
     assert.deepEqual(Object.keys(shared).sort(), ["budget", "read", "task", "write"]);
-    assert.ok(first.frameScheduler(openWindow().win) !== shared, "another window has a scheduler of its own");
+    assert.ok(first.frameScheduler(openPage().win) !== shared, "another window has a scheduler of its own");
   });
 
   it("an idle scheduler holds no frame, timer, idle callback, message port or listener", async () => {
-    const { win, clock, dom, pending } = openWindow();
+    const { win, clock, dom, pending } = openPage();
     const before = dom.snapshot();
     const scheduler = frameScheduler(win);
     assert.deepEqual(pending(), QUIET);
@@ -91,7 +57,7 @@ describe("frameScheduler: one scheduler per window", () => {
 
 describe("frameScheduler: reads and writes", () => {
   it("reads run before writes within a frame, whatever order they were asked in", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const log = [];
     scheduler.write(() => log.push("w1"));
@@ -114,7 +80,7 @@ describe("frameScheduler: reads and writes", () => {
   });
 
   it("a cancelled read or write never runs, and cancelling the last job releases the frame", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     let ran = 0;
     const cancelRead = scheduler.read(() => { ran += 1; });
@@ -131,7 +97,7 @@ describe("frameScheduler: reads and writes", () => {
   });
 
   it("a read or write that throws is reported and the others in its frame still run", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const log = [];
     scheduler.read(() => { throw new Error("read failed"); });
@@ -144,7 +110,7 @@ describe("frameScheduler: reads and writes", () => {
   });
 
   it("a read or write callback that throws reports to app.orbitDiagnostics when the window has it, else to reportError", () => {
-    const env = openWindow();
+    const env = openPage();
     const pushed = [];
     env.win.app = { orbitDiagnostics: { push: record => pushed.push(record) } };
     const scheduler = frameScheduler(env.win);
@@ -164,7 +130,7 @@ describe("frameScheduler: reads and writes", () => {
   });
 
   it("a frame that never comes is replaced after FRAME_FALLBACK_MS", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     let ran = 0;
     scheduler.read(() => { ran += 1; });
@@ -179,7 +145,7 @@ describe("frameScheduler: reads and writes", () => {
 
 describe("frameScheduler: tasks", () => {
   it("a visible task runs after the next frame has painted, never inside the frame", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const log = [];
     const result = scheduler.task(() => { log.push("task"); return 42; });
@@ -194,7 +160,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("tasks share one FRAME_SLICE_MS turn and the rest wait for the next frame", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const ran = [];
     for (const index of range(5)) scheduler.task(() => { env.clock.spend(3); ran.push(index); });
@@ -207,7 +173,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("budget() reports what is left of the current turn, and a full slice outside one", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const seen = [];
     assert.equal(scheduler.budget(), FRAME_SLICE_MS);
@@ -219,7 +185,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("the same key coalesces: the latest function wins and every caller gets its result", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const ran = [];
     const first = scheduler.task(() => { ran.push("first"); return "first"; }, { key: "orbit-board:tasks:render" });
@@ -231,7 +197,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a task key is compared by identity: equal-looking objects never coalesce, the same object or Symbol does", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const ran = [];
     const leftLeaf = { view: "tasks" };
@@ -249,7 +215,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a string task key must be namespaced <plugin>:<view>:<what>, so two plugins never coalesce by accident", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const stopped = new AbortController();
     stopped.abort();
@@ -264,7 +230,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a key asked again while its task runs runs once more afterwards", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const ran = [];
     scheduler.task(() => {
@@ -276,7 +242,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a background task given the key of a visible request is raised to visible priority", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const ran = [];
     scheduler.task(() => ran.push("background"), { key: "orbit-notify:inbox:refresh", priority: "background" });
@@ -288,7 +254,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("an aborted signal drops a queued task, resolves it with undefined and leaves no listener", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const controller = new AbortController();
     let ran = 0;
@@ -305,7 +271,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a task that ran leaves no listener on its signal", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const controller = new AbortController();
     const result = scheduler.task(() => "done", { signal: controller.signal });
@@ -315,7 +281,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a task that throws rejects its own promise and the queue goes on", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const failing = assert.rejects(scheduler.task(() => { throw new Error("task failed"); }), /task failed/);
     const next = scheduler.task(() => "next");
@@ -325,7 +291,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a background task waits for idle time, yields to visible work and runs by BACKGROUND_TIMEOUT_MS", () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     const ran = [];
     scheduler.task(() => ran.push("background"), { priority: "background" });
@@ -348,7 +314,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("without requestIdleCallback background tasks run after the visible ones", async () => {
-    const env = openWindow({ idle: false });
+    const env = openPage({ idle: false });
     const scheduler = frameScheduler(env.win);
     const ran = [];
     scheduler.task(() => ran.push("background"), { priority: "background" });
@@ -361,7 +327,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a hidden window still makes progress: work runs through a message channel without frames", async () => {
-    for (const env of [openWindow({ hidden: true }), openWindow({ frames: false })]) {
+    for (const env of [openPage({ hidden: true }), openPage({ frames: false })]) {
       const scheduler = frameScheduler(env.win);
       const ran = [];
       scheduler.read(() => ran.push("read"));
@@ -377,7 +343,7 @@ describe("frameScheduler: tasks", () => {
   });
 
   it("a callback that throws in a hidden window is reported and never stops the window's scheduler: the work queued behind it runs, and later work too", async () => {
-    const env = openWindow({ hidden: true });
+    const env = openPage({ hidden: true });
     const scheduler = frameScheduler(env.win);
     const ran = [];
     nextFrame(env.win, () => { throw new Error("margin failed"); });
@@ -399,7 +365,7 @@ describe("frameScheduler: tasks", () => {
 
 describe("sliceWork", () => {
   it("runs steps until the budget is spent, then yields and continues", async () => {
-    const env = openWindow();
+    const env = openPage();
     const seen = [];
     const slices = [];
     const work = sliceWork(range(10), item => { env.clock.spend(2); seen.push(item); }, {
@@ -416,7 +382,7 @@ describe("sliceWork", () => {
   });
 
   it("every slice runs at least one step, even when a step outlasts the budget", async () => {
-    const env = openWindow();
+    const env = openPage();
     const slices = [];
     const work = sliceWork(range(4), () => env.clock.spend(20), { win: env.win, onSlice: info => slices.push(info.completed) });
     await env.clock.drain();
@@ -425,7 +391,7 @@ describe("sliceWork", () => {
   });
 
   it("a slice never takes more than FRAME_SLICE_MS, whatever budgetMs asks", async () => {
-    const env = openWindow();
+    const env = openPage();
     const slices = [];
     const work = sliceWork(range(FRAME_SLICE_MS * 3), () => env.clock.spend(1), { win: env.win, budgetMs: 50, onSlice: info => slices.push(info.completed) });
     assert.deepEqual(slices, [FRAME_SLICE_MS]);
@@ -436,10 +402,10 @@ describe("sliceWork", () => {
 
   it("yields with scheduler.yield where it exists, else a frame, else a message channel", async () => {
     const cases = [
-      [openWindow({ yields: true }), { frames: 0, turns: 1 }],
-      [openWindow(), { frames: 1, turns: 0 }],
-      [openWindow({ frames: false }), { frames: 0, turns: 1 }],
-      [openWindow({ hidden: true }), { frames: 0, turns: 1 }],
+      [openPage({ yields: true }), { frames: 0, turns: 1 }],
+      [openPage(), { frames: 1, turns: 0 }],
+      [openPage({ frames: false }), { frames: 0, turns: 1 }],
+      [openPage({ hidden: true }), { frames: 0, turns: 1 }],
     ];
     for (const [env, expected] of cases) {
       const work = sliceWork(range(3), () => env.clock.spend(FRAME_SLICE_MS), { win: env.win });
@@ -453,7 +419,7 @@ describe("sliceWork", () => {
   });
 
   it("an aborted signal stops the work, also while it waits for a yield, and leaves nothing behind", async () => {
-    const env = openWindow();
+    const env = openPage();
     const controller = new AbortController();
     let steps = 0;
     const work = sliceWork(range(10), () => { env.clock.spend(FRAME_SLICE_MS); steps += 1; }, { win: env.win, signal: controller.signal });
@@ -472,7 +438,7 @@ describe("sliceWork", () => {
   });
 
   it("inside a scheduler turn the first slice takes only what the turn has left", async () => {
-    const env = openWindow();
+    const env = openPage();
     const scheduler = frameScheduler(env.win);
     let steps = 0;
     const done = scheduler.task(() => {
@@ -486,7 +452,7 @@ describe("sliceWork", () => {
   });
 
   it("items added to the array while it runs are processed too", async () => {
-    const env = openWindow();
+    const env = openPage();
     const items = [0, 1];
     const seen = [];
     const work = sliceWork(items, item => {
@@ -500,14 +466,14 @@ describe("sliceWork", () => {
   });
 
   it("a step that throws rejects the work", async () => {
-    const env = openWindow();
+    const env = openPage();
     await assert.rejects(sliceWork(range(3), item => { if (item === 1) throw new Error("step failed"); }, { win: env.win }), /step failed/);
   });
 });
 
 describe("windowTiming: frame.js owns the frame, idle and turn timing of every core module", () => {
   it("takes its timers, frames, idle time and clocks from the window it is given", async () => {
-    const { win, clock, dom, pending } = openWindow();
+    const { win, clock, dom, pending } = openPage();
     const timing = windowTiming(win);
     assert.ok(timing.win === win, "timing uses the given window");
     assert.ok(Object.isFrozen(timing));
@@ -533,7 +499,7 @@ describe("windowTiming: frame.js owns the frame, idle and turn timing of every c
 
   it("a frame, turn or idle callback that throws reports to diagnostics under its phase, with or without the window's own frames, channel and idle time", async () => {
     for (const options of [{}, { idle: false, frames: false, channel: false }, { hidden: true }]) {
-      const { win, clock, errors, pending } = openWindow(options), pushed = [];
+      const { win, clock, errors, pending } = openPage(options), pushed = [];
       win.app = { orbitDiagnostics: { push: record => pushed.push(record) } };
       const timing = windowTiming(win);
       for (const phase of ["nextFrame", "nextTurn", "whenIdle"]) timing[phase](() => { throw new Error(`${phase} failed`); }, 50);
@@ -549,7 +515,7 @@ describe("windowTiming: frame.js owns the frame, idle and turn timing of every c
   });
 
   it("waits FRAME_IDLE_FALLBACK_MS for idle time where the window has no requestIdleCallback, and turns a frame into a turn where it has no frames", async () => {
-    const { win, clock, pending } = openWindow({ idle: false, frames: false, channel: false });
+    const { win, clock, pending } = openPage({ idle: false, frames: false, channel: false });
     const timing = windowTiming(win);
     const ran = [];
     timing.whenIdle(deadline => ran.push(["idle", deadline.didTimeout, deadline.timeRemaining()]), 5000);
@@ -565,13 +531,13 @@ describe("windowTiming: frame.js owns the frame, idle and turn timing of every c
 
   it("a turn uses the window's MessageChannel when it has one, else the window's own timer, and a cancelled turn closes its channel", async () => {
     const ran = [];
-    const bare = openWindow({ channel: false });
+    const bare = openPage({ channel: false });
     windowTiming(bare.win).nextTurn(() => ran.push("timer turn"));
     windowTiming(bare.win).nextTurn(() => ran.push("cancelled timer turn"))();
     assert.deepEqual(bare.pending(), { ...QUIET, timers: 1 });
     await bare.clock.advance(0);
     assert.deepEqual(ran, ["timer turn"]);
-    const { win, clock, pending } = openWindow();
+    const { win, clock, pending } = openPage();
     const timing = windowTiming(win);
     timing.nextTurn(() => ran.push("first"));
     timing.nextTurn(() => ran.push("second"))();
