@@ -54,6 +54,10 @@ const statPair = i => { const m = mtimeOf(i); return { size: i?.size, mtime: Num
 const baseName = p => p.slice(p.lastIndexOf("/") + 1);
 const relName = (p, root) => (within(p, root) ? p.slice(root.length + 1) : "");
 const jsonLine = v => `${JSON.stringify(v, null, 2)}\n`;
+const heldRecords = held => [...held.keys].map(([k, e]) => {
+  const [kind, id] = splitKey(k);
+  return { key: k, kind, id, hold: e.kind, reason: e.reason, paths: [...e.paths].sort() };
+}).sort((a, b) => a.key.localeCompare(b.key));
 const heldErr = (msg, kind, key = "", actor = "", creation = false) =>
   Object.assign(new Error(msg), { held: { kind, reason: msg, key, actor, creation } });
 const safeKey = (e, id) => {
@@ -569,10 +573,7 @@ class Journal {
     const uniq = (list, fn) => [...new Map(list.map(e => [fn(e), e])).values()].sort((a, b) => a.path.localeCompare(b.path));
     const files = uniq(held.files, e => `${e.path}\0${e.kind}`).map(({ path, kind, reason, key }) => ({ path, kind, reason, key }));
     const ignored = uniq(held.ignored, e => e.path).map(({ path, reason }) => ({ path, reason }));
-    const records = [...held.keys].map(([k, e]) => {
-      const [kind, id] = splitKey(k);
-      return { key: k, kind, id, hold: e.kind, reason: e.reason, paths: [...e.paths].sort() };
-    }).sort((a, b) => a.key.localeCompare(b.key));
+    const records = heldRecords(held);
     const refs = new Set([...held.refs, ...held.keys.keys()]);
     for (const k of held.keys.keys()) {
       const [kind, id] = splitKey(k), cut = id.indexOf("--");
@@ -1318,12 +1319,13 @@ class Journal {
       if (!ballots) { ballots = new Map(); for (const [bk, b] of records) if (b.kind === "ballot") pushMap(ballots, bk.slice(7, 43), b); }
       return ballots.get(id) || [];
     };
+    const pendingVotes = held?.keys.size && flagged.size ? { records: heldRecords(held) } : null;
     for (const [k, flags] of flagged) {
       const rec = records.get(k);
       if (!rec) continue;
       const arch = flags.find(f => f.flag === "archived");
       const ext = flags.some(f => f.flag === "extension") ? T.extensionOf(rec, flags) : null;
-      const tb = flags.some(f => f.flag === "tiebreak") ? T.tiebreakOf(ext ? { ...rec, extension: ext } : rec, flags, team, notes, ballotsOf(rec.id)) : null;
+      const tb = flags.some(f => f.flag === "tiebreak") && !T.heldBallotsOf(pendingVotes, rec.id) ? T.tiebreakOf(ext ? { ...rec, extension: ext } : rec, flags, team, notes, ballotsOf(rec.id)) : null;
       if (arch || tb || ext) {
         const fields = { ...(arch ? { archived: { flag: arch.id, actor: arch.actor, at: arch.at } } : {}), ...(tb ? { tiebreak: tb } : {}), ...(ext ? { extension: ext } : {}) };
         const sig = stable(fields), hit = this._ov.get(rec);
@@ -1560,7 +1562,8 @@ class Journal {
     ensure(!prev || prev.history.length < C.MAX_RECORD_EVENTS, C.RECORD_FULL);
     ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
     const dec = kind === "ballot" ? this.get("decision", values.decisionId) : null, fmt = this.teamSettings().decisionFormat;
-    const voteInfo = dec && !Object.keys(dec.conflicts).length ? t => T.voteDeadline(dec, this.decisionBallots(dec.id), fmt, t) : null;
+    const held = dec ? T.heldBallotsOf(this._held, dec.id) : 0;
+    const voteInfo = dec && !Object.keys(dec.conflicts).length ? t => T.voteDeadline(dec, this.decisionBallots(dec.id), fmt, t, { held }) : null;
     let bFloor = dec ? T.definitionChangedAt(dec) : "";
     const dl = bFloor ? voteInfo?.(Date.now()).deadline : "";
     if (bFloor && dl && Date.parse(bFloor) >= Date.parse(dl) - 1) bFloor = Date.parse(dl) - 2;
@@ -1572,7 +1575,7 @@ class Journal {
       ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
       ensure(dec && dec.values.status === "open", "Decision missing or closed.");
       const ei = voteInfo ? voteInfo(Date.parse(at)) : null;
-      T.validateBallot(dec, values, actor, at, ei?.deadline);
+      T.validateBallot(dec, values, actor, at, ei?.deadline, held);
       if (fmt >= C.DECISION_FORMAT && ei && ei.extensions > 0) {
         const per = T.extensionOf(dec, this._flagged.get(`decision/${dec.id}`) || []);
         if (!per || per.extensions < ei.extensions) extFlag = makeExtFlag(dec, actor, at, ei);
@@ -1597,8 +1600,7 @@ class Journal {
       if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) reqRec("decision", values.decisionId);
       walkChain(values.parentId, "Subtasks would form a cycle.", p => reqRec("task", p).values?.parentId);
     }
-    const keepsTask = resolve && conflicts.length && expectedHeads !== undefined && !has(patch, "taskId");
-    if (kind === "decision" && values.taskId && !keepsTask) reqRec("task", values.taskId);
+    if (kind === "decision" && has(patch, "taskId") && values.taskId) reqRec("task", values.taskId);
     const checkTopic = (v, cid) => {
       const topic = v.documentId ? this.externalDocument(v, cid) : reqRec(v.decisionId ? "decision" : "task", v.decisionId || v.taskId);
       if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
@@ -1842,7 +1844,8 @@ class Journal {
       ensure(!rec.archived, C.ARCHIVED);
       ensure(!Object.keys(rec.conflicts).length, "Decision has unresolved conflicts.");
       ensure(actor === (team.tieBreaker || rec.values.owner), "Only the tie-breaker can break this tie.");
-      const st = T.decisionState(rec, this.decisionBallots(id), { team });
+      const st = T.decisionState(rec, this.decisionBallots(id), { team, heldBallots: key => T.heldBallotsOf(this._held, key) });
+      if (st.result.incomplete) throw T.heldVoteError();
       ensure(st.phase !== "closed", "Its owner has already ended this vote.");
       ensure(st.phase === "ended", "Voting has not ended yet, so there is no tie to break.");
       ensure(st.result.kind === "single" && (st.result.tied || []).includes(choice), "Only a tied single-choice vote can be broken, with one of its tied options.");
@@ -1863,7 +1866,8 @@ class Journal {
       if (fmt < C.DECISION_FORMAT || rec.values.status !== "open" || !rec.values.closesAt || rec.archived || Object.keys(rec.conflicts || {}).length) {
         return { extended: false, extensions: rec.extension?.extensions || 0, deadline: rec.values.closesAt || "", record: rec };
       }
-      const info = T.voteDeadline(rec, this.decisionBallots(id), fmt, now), per = T.extensionOf(rec, this._flagged.get(`decision/${id}`) || []);
+      const info = T.voteDeadline(rec, this.decisionBallots(id), fmt, now, { held: T.heldBallotsOf(this._held, id) });
+      const per = T.extensionOf(rec, this._flagged.get(`decision/${id}`) || []);
       if (info.extensions <= 0 || (per && per.extensions >= info.extensions)) return { extended: false, extensions: per?.extensions || info.extensions, deadline: info.deadline, record: rec };
       const f = makeExtFlag(rec, actor, new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString(), info);
       const p = await this._writeMeta(C.FLAGS_OF(), f.id, f, actor, beforeWrite, "Identity changed before recording the deadline extension.");

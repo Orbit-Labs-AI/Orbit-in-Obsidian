@@ -9,6 +9,96 @@ const { execFile } = require("node:child_process");
 const { GitError, createGit } = require("../src/git");
 const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
+test("a reftable clone syncs the actual checked-out branch and still refuses detached HEAD", async t => {
+  const s = scratchRepos(), dir = path.join(s.root, "table");
+  t.after(s.cleanup);
+  try { s.git(s.root, "clone", "-q", "--ref-format=reftable", s.remote, dir); }
+  catch (error) {
+    if (/unknown option|unknown (?:ref|reference) (?:storage )?format/i.test(error.stderr)) return t.skip("Git does not support reftable clones");
+    throw error;
+  }
+  s.git(dir, "config", "user.name", "bob");
+  s.git(dir, "config", "user.email", "bob@users.noreply.github.com");
+  s.git(dir, "tag", "collab");
+  s.write(dir, "notes/a.md", "from a reftable clone\n");
+  const engine = engineFor(s, dir, { settings: { branch: "collab", upstream: "origin/collab" } });
+  t.after(() => engine.stop());
+  await engine.cycle("startup");
+  assert.equal(engine.status().state, "synced", engine.status().message);
+  assert.equal(s.remoteText("notes/a.md"), "from a reftable clone\n");
+  s.git(dir, "checkout", "--detach", "-q", "HEAD");
+  await engine.cycle("manual");
+  assert.equal(engine.status().message, "No branch is checked out");
+});
+
+function emptyClone(t) {
+  const s = scratchRepos(), remote = path.join(s.root, "empty.git"), dir = path.join(s.root, "first");
+  t.after(s.cleanup);
+  s.git(s.root, "init", "-q", "--bare", "-b", "collab", remote);
+  s.git(s.root, "clone", "-q", remote, dir);
+  s.git(dir, "config", "user.name", "bob");
+  s.git(dir, "config", "user.email", "bob@users.noreply.github.com");
+  return { s, remote, dir };
+}
+
+test("the first commit reaches an empty remote even after a failed transfer and a restart", async t => {
+  const { s, remote, dir } = emptyClone(t), note = "notes/first.md";
+  s.write(dir, note, "first\n");
+  const first = engineFor(s, dir);
+  const run = first.git.run;
+  first.git.run = (args, opts) => {
+    if (args[0] !== "fetch") return run(args, opts);
+    const stderr = "fatal: Could not read from remote repository.";
+    throw new GitError(stderr, { stderr, code: 128, args });
+  };
+  await first.cycle("startup");
+  first.stop();
+  assert.equal(first.status().state, "offline");
+  assert.equal(s.git(remote, "for-each-ref"), "");
+  const calls = [], next = engineFor(s, dir, { calls });
+  t.after(() => next.stop());
+  await next.cycle("manual");
+  assert.equal(next.status().state, "synced", next.status().detail);
+  assert.equal(s.git(remote, "show", "collab:" + note), "first\n");
+  assert.deepEqual(calls.filter(c => c[0] === "push").map(c => c.slice()), [["push", "--porcelain", "origin", "refs/heads/collab:refs/heads/collab"]]);
+});
+
+test("a missing branch is not created on a populated remote or recreated after a prune", async t => {
+  const s = scratchRepos();
+  t.after(s.cleanup);
+  const first = engineFor(s, s.bob);
+  await first.cycle("manual");
+  first.stop();
+  s.git(s.remote, "update-ref", "-d", "refs/heads/collab");
+  s.git(s.bob, "remote", "prune", "origin");
+  for (const branch of ["collab", "elsewhere"]) {
+    if (branch === "elsewhere") {
+      s.git(s.remote, "update-ref", "refs/heads/main", s.head(s.maint));
+      s.git(s.maint, "remote", "prune", "origin");
+      s.git(s.maint, "config", "branch.collab.merge", "refs/heads/elsewhere");
+    }
+    const calls = [], engine = engineFor(s, branch === "collab" ? s.bob : s.maint, { calls });
+    t.after(() => engine.stop());
+    await engine.cycle("manual");
+    assert.equal(engine.status().state, "blocked", branch);
+    assert.equal(calls.some(c => c[0] === "push"), false);
+    assert.equal(s.git(s.remote, "for-each-ref", "refs/heads/" + branch), "");
+  }
+});
+
+test("a first push checks all outgoing names even without a tracking branch", async t => {
+  const { s, remote, dir } = emptyClone(t);
+  const oid = s.git(dir, "hash-object", "-w", "--stdin").trim();
+  s.git(dir, "update-index", "--add", "--cacheinfo", "100644," + oid + ",AUX.md");
+  s.git(dir, "commit", "-qm", "add a reserved name");
+  const engine = engineFor(s, dir);
+  t.after(() => engine.stop());
+  await engine.cycle("hot");
+  assert.equal(engine.status().state, "blocked");
+  assert.match(engine.status().detail, /AUX\.md/);
+  assert.equal(s.git(remote, "for-each-ref"), "");
+});
+
 const AUTH = "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/o/r.git/'";
 const ok = () => ({ code: 0, stdout: Buffer.alloc(0), stderr: "" });
 const authError = args => new GitError(AUTH, { code: 128, stderr: AUTH, args });

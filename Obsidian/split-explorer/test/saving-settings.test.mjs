@@ -15,6 +15,23 @@ function fields(plugin) {
 
 const settings = { memberRoot: "Team", author: "Old", switcher: "Work = flask", rules: ["/Work"], hiddenExtensions: ["json"] };
 
+test("peers can distinguish the inherited workspace from a note override and an active list from panes", async t => {
+  const { d } = await team(t, { settings: { layout: "lists" }, files: { "Work/a.md": "---\nworkspace: agent\n---\na" } });
+  const { api } = d.plugin, file = d.item("Work/a.md");
+  assert.equal(api.deviceId(), "aaaaaaaa");
+  d.plugin._loaded = false;
+  assert.equal(api.isLoaded(), false);
+  d.plugin._loaded = true;
+  assert.equal(api.isLoaded(), true);
+  d.plugin.splitActive = true;
+  assert.equal(api.isSplitActive(), true);
+  assert.equal(api.paneFolders(), null);
+  assert.equal(api.sectionOf(file.path), "agent");
+  assert.equal(api.inheritedWorkspace(file), "human");
+  d.plugin.settings.property = "section";
+  assert.equal(api.inheritedWorkspace(file), null);
+});
+
 test("the member root and history name use the last valid input, also when the settings close before the delay", async t => {
   const { d } = await team(t, { identity: null, settings });
   const [root, author] = fields(d.plugin);

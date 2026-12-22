@@ -206,7 +206,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
     let msg = "";
-    if ((st === 403 || st === 405 || st === 409 || st === 422) && txt) {
+    if (st === 403 && txt) {
       try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
     }
     const ra = +h["retry-after"];
@@ -220,7 +220,10 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
       return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
     }
-    if (st === 405 || st === 409) return new GitHubError("invalid", st, 0, msg);
+    if (st === 405 || st === 409) {
+      const changed = st === 409 && /\/pulls\/\d+\/merge$/.test(tUrl);
+      return new GitHubError("invalid", st, 0, changed ? t("Head branch was modified. Review and try the merge again.") : "");
+    }
     return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
   };
 

@@ -31,7 +31,7 @@ class ItemPanel {
       view, project, repo: project.repo, number, disposed: false, drawn: {},
       threadKeys: new Set(), authorNodes: new Map(), posting: new Set(), checksPoll: null,
       checks: null, files: null, commitsSec: null, diff: null, composer: null, links: null,
-      checksOpened: false, linksRequested: false, extrasRequested: false,
+      checksOpened: false, linksRequest: null, extrasRequested: false,
     });
     this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-item op-col");
     this.el.dataset.item = String(number);
@@ -304,14 +304,15 @@ class ItemPanel {
     this.facts.set(rows);
   }
 
-  forgetLinks() { this.links = null; this.linksRequested = false; }
+  forgetLinks() { this.links = null; this.linksRequest = null; }
 
   drawLinks(e) {
     const plugin = this.view.plugin;
-    if (e && !this.linksRequested) {
-      this.linksRequested = true;
-      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]).then(([tasks, notes]) => {
-        if (this.disposed) return;
+    if (e && !this.linksRequest) {
+      const request = Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]);
+      this.linksRequest = request;
+      request.then(([tasks, notes]) => {
+        if (this.disposed || this.linksRequest !== request) return;
         this.links = { tasks: Array.isArray(tasks) ? tasks : [], notes: Array.isArray(notes) ? notes : [] };
         this.view.invalidate();
       }, err => plugin.logger?.warn?.("projects.links-failed", { code: err?.code || err?.name || "error" }));
@@ -381,7 +382,7 @@ class ItemPanel {
     const hasBody = Boolean(String(text).trim());
     const chip = rev ? REVIEW_CHIPS[e.state] : null;
     return {
-      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${String(text).length}|${language()}`,
+      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${language()}|${e.bodyHtml ? "html" : "text"}|${text}`,
       lead: h => controls.kind(h, chip ? { icon: chip[2], tone: chip[1] } : { icon: "message-square", tone: "gray" }),
       head: h => parts.person(this.view.plugin, h, e.author || "?"),
       meta: [
