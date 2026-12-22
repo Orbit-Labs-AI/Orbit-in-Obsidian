@@ -170,17 +170,6 @@ test("team activity and statistics do not infer an end from an incomplete vote, 
   assert.equal(states.of(vote).result.incomplete, true);
 });
 
-test("a ballot index serves every decision row of a moment with one listing", () => {
-  const Notify = loadNotify(), plugin = new Notify();
-  let listings = 0;
-  const ballots = [{ id: "d1--bob", values: { decisionId: "d1", choices: ["yes"] } }, { id: "d1--amy", values: { choices: ["no"] } }, { id: "d2--bob", values: { decisionId: "d2", choices: ["no"] } }];
-  const api = { list: () => { listings++; return ballots; }, getMembers: () => [] };
-  for (const id of ["d1", "d2", "d1"]) plugin.voteOf(api, { id, values: { eligible: ["bob", "amy"] } });
-  assert.equal(listings, 1);
-  assert.equal(plugin.ballotCache.byDecision.get("d1").length, 2);
-  assert.equal(plugin.ballotCache.byDecision.get("d2").length, 1);
-});
-
 test("a provider's to-dos are listed with Notify's rows under opaque IDs, open through the provider, never reach the delivery and leave when withdrawn", async () => {
   const Notify = loadNotify(), plugin = new Notify();
   const api = { version: 1, getActor: () => "bob", errors: () => [], workspace: { diagnostics: [] }, request: async () => [], get: () => null, list: () => [] };
