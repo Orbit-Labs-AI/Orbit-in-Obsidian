@@ -768,6 +768,10 @@ class CollabSuite extends PolicyController {
     this.logger = require('../../../orbit-core/runtime/diagnostics').createLogger(this.app, { plugin: PLUGIN_ID, build: this.plugin.manifest?.version ?? '' });
   }
 
+  readyForRecovery() {
+    return Promise.all([this.teamConfigReady, this.loginPromise]);
+  }
+
   onStart() {
     this.providersCache = this.providers();
     this.loadConfigs();

@@ -70,3 +70,93 @@ test("sharing device rules cannot claim another maintainer's line from a concurr
   await d.on(d.plugin.undo(share));
   assert.equal(d.text(".split-explorer"), latest);
 });
+
+async function interrupt(d, op, path) {
+  const hold = d.faults.hold(op, { path });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  assert.equal(d.text("Other/Specs/n.md"), "n");
+  await d.restart();
+}
+
+test("restart after the first move recovers its rules and exactly one Undo without moving the rest", async t => {
+  const { d } = await folders(t, { settings: { rules: ["/Work/Specs"] } });
+  await interrupt(d, "rename", "Work/a.md");
+  assert.equal(d.text("Work/a.md"), "a");
+  assert.equal(d.text("Work/last.md"), "last");
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
+  assert.deepEqual(d.plugin.settings.rules, ["/Other/Specs"]);
+  await d.restart();
+  const drops = (await d.history()).filter(e => e.type === "drop");
+  assert.equal(drops.length, 1);
+  assert.deepEqual(drops[0].changes.filter(c => c.kind === "path").map(c => c.from), ["Work/Specs"]);
+  await d.on(d.plugin.undoLast());
+  assert.equal(d.text("Work/Specs/n.md"), "n");
+  assert.equal(d.text(".split-explorer"), "/Work/Specs\n/Tools\n");
+  assert.deepEqual(d.plugin.settings.rules, ["/Work/Specs"]);
+});
+
+test("restart after rules were saved but before recording keeps their original values for Undo", async t => {
+  const { d } = await folders(t);
+  await interrupt(d, "appendFile", /log\/explorer\/.*\.jsonl$/);
+  await d.restart();
+  assert.equal((await d.history()).filter(e => e.type === "drop").length, 1);
+  await d.on(d.plugin.undoLast());
+  assert.equal(d.text("Work/Specs/n.md"), "n");
+  assert.equal(d.text(".split-explorer"), "/Work/Specs\n/Tools\n");
+});
+
+test("recovery never treats a reused source name as a move it can undo", async t => {
+  const { d } = await folders(t);
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  d.disk.outside.write("Work/Specs/new.md", "replacement");
+  await d.restart();
+  assert.equal(d.text(".split-explorer"), "/Work/Specs\n/Tools\n");
+  assert.equal((await d.history()).some(e => e.type === "drop"), false);
+  assert.equal(d.text("Work/Specs/new.md"), "replacement");
+  assert.equal(d.text("Other/Specs/n.md"), "n");
+});
+
+test("recovery respects a new refusal to write rules and never resumes pending moves", async t => {
+  const { d, identity } = await folders(t);
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  identity.state.actor = "bob";
+  await d.restart();
+  assert.equal(d.text(".split-explorer"), "/Work/Specs\n/Tools\n");
+  assert.equal(d.text("Work/a.md"), "a");
+  assert.equal((await d.history()).filter(e => e.type === "drop").length, 1);
+});
+
+test("a crash after the history append does not add a second copy of the drop", async t => {
+  const { d } = await folders(t);
+  await interrupt(d, "unlink", /pending-drop-/);
+  const drops = (await d.history()).filter(e => e.type === "drop");
+  assert.equal(drops.length, 1);
+  assert.ok(!d.disk.paths().some(path => path.includes("pending-drop-")));
+  await d.on(d.plugin.undoLast());
+  assert.equal(d.text("Work/Specs/n.md"), "n");
+});
+
+test("a torn recovery header stops the first move but does not lock the next batch", async t => {
+  const { d } = await folders(t);
+  d.faults.tear("writeFile", { path: /pending-drop-/, keep: 0.4, code: "ENOSPC" });
+  assert.equal(await d.on(drop(d)), null);
+  d.faults.assertUsed();
+  assert.equal(d.text("Work/Specs/n.md"), "n");
+  assert.equal(d.text("Other/Specs/n.md"), null);
+  await d.restart();
+  assert.ok(await d.on(drop(d)));
+  assert.equal(d.text("Other/Specs/n.md"), "n");
+});
+
+test("an interrupted drop with history disabled only recovers the section", async t => {
+  const { d } = await folders(t, { settings: { history: false } });
+  await interrupt(d, "rename", "Work/a.md");
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
+  assert.equal((await d.history()).filter(e => e.type === "drop").length, 0);
+  assert.ok(!d.disk.paths().some(path => path.includes("pending-drop-")));
+});

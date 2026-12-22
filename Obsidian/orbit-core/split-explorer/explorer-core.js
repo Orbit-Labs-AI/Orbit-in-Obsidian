@@ -448,6 +448,7 @@ class SplitExplorerCorePlugin extends Plugin {
     st.schedule(() => this.syncHidden({ invalidate: false }), idle('hidden'));
     st.schedule(watchIconicAll, idle('iconic'));
     phase('suite', () => this.suite?.onStart?.());
+    this.recovery = this.exclusive(() => this._recoverDrop()).catch((err) => this._journalError(err));
     this.register(watchPluginEnable(this.app, () => this.later(() => {
       watchIconicAll();
       this.suite?.onPluginEnabled?.();
@@ -2647,6 +2648,58 @@ class SplitExplorerCorePlugin extends Plugin {
     return this.exclusive(() => this.timed('drop', () => this._runDrop(picked, target, opts), () => ({ items: picked.length, target, archive: Boolean(opts.archive) })));
   }
 
+  _dropJournal() {
+    return require('./drop-journal').openJournal(this.app.vault, this.manifest, this.deviceId);
+  }
+
+  _journalError(err) {
+    this.fail('drop.recovery', 'could not update the interrupted drop record', err);
+    new Notice(translate('Split View could not save the move record. Check the files and restart before moving more items.'), 10e3);
+  }
+
+  async _recoverDrop() {
+    const journal = this._dropJournal();
+    const pending = await journal.read((p) => this.kindAt(p));
+    if (!pending || this.unloading) return;
+    await Promise.all([this.suite?.readyForRecovery?.(), this.historyWrite]);
+    const { paths, id, entry, final, prepared } = pending;
+    const history = pending.history && this.settings.history;
+    if (history) {
+      const all = await this.loadHistory();
+      if (this.historyReadFailed) throw new Error('Cannot check whether the interrupted drop was recorded.');
+      if (all.some((e) => e.id === id)) return journal.clear();
+    }
+    if (this.unloading) return;
+    if (!paths.length) {
+      new Notice(translate('No move could be verified after the interruption. No files were moved on restart.'));
+      return journal.clear();
+    }
+    const items = paths.filter((op) => op.kind === 'path').map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
+    const record = { ...entry, id, items };
+    if (final && history) {
+      if (!await this.record({ ...record, changes: final.changes, links: final.links })) return;
+    } else {
+      const ch = this.beginChange();
+      ch.pathsFirst = true;
+      ch.paths = paths;
+      ch.links = prepared?.links ?? [];
+      for (const c of prepared?.rules ?? []) {
+        if ((c.kind === 'vault' || c.kind === 'device') && sameValue(c.after, this.rulesOf(c.kind))) {
+          ch.rules.push({ change: c, saved: Promise.resolve(true) });
+        }
+      }
+      if (this.mayWriteRules()) {
+        const rules = this._followMoves(paths);
+        this.saveRuleChanges(ch, rules);
+      }
+      if (history) {
+        if (!await this.endChange(ch, record)) return;
+      } else await this._completedChanges(ch);
+    }
+    await journal.clear();
+    new Notice(translate('Split View recovered the completed moves. The remaining items were not moved.'), 10e3);
+  }
+
   async _runDrop(picked, target, { section = null, archive = false, notify = false }) {
     const t = getT();
     const files = picked.map(({ file }) => file);
@@ -2698,11 +2751,23 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const change = this.beginChange();
     change.pathsFirst = true;
+    const entry = { type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}) };
+    if (plan.ops.length > 1) {
+      change.journal = this._dropJournal();
+      try { entry.id = await change.journal.begin(plan.ops, entry, this.settings.history); }
+      catch (err) {
+        this._journalError(err);
+        return null;
+      }
+    }
     const { kept, ok } = await this.applyOps(plan.ops, change, { archive: Boolean(archive), sources });
     if (!ok) {
       const left = candidates.filter((i) => i.to !== i.path && this.vaultItem(i.to) !== i.file);
       if (left.length > 1) new Notice(t.notMoved(formatList(left.map((i) => i.path), 5)), 8e3);
-      if (!change.paths.length) return null;
+      if (!change.paths.length) {
+        await change.journal?.clear().catch((err) => this._journalError(err));
+        return null;
+      }
     }
     change.links = await this.relinkMoves(change);
     change.vault = this.vaultText;
@@ -2732,11 +2797,17 @@ class SplitExplorerCorePlugin extends Plugin {
       if (own && this.classifier.inheritedSection(f) === own && !noteMoves.some((m) => m.file === f)
         && !this.mayChange('edit', f, null, { quiet: true })) noteMoves.push({ file: f, section: own });
     }
+    const preparing = change.journal?.append({
+      rules: ['vault', 'device'].filter((kind) => rules[kind]).map((kind) => ({ kind, before: change[kind], after: this.rulesOf(kind) })),
+      links: change.links,
+    }).catch((err) => this._journalError(err));
     await this._commitMoves(change, rules, noteMoves, ({ file, section: s }) => this._moveNote(file, s, change), placed.map((x) => x.file));
+    await preparing;
     const rec = await this.endChange(change, {
-      type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}),
+      ...entry,
       items: placed.map(({ path: pa, to, file }) => ({ path: pa, to, kind: kindOf(file) })),
     });
+    if (rec || !this.settings.history) await change.journal?.clear().catch((err) => this._journalError(err));
     if (plan.skipped.length) new Notice(t.notMoved(formatList(plan.skipped.map((i) => i.path), 5)), 8e3);
     if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
     const moved = change.paths.filter((o) => o.kind === 'path' || (archive && o.kind === 'rmdir')).length;
@@ -2903,7 +2974,8 @@ class SplitExplorerCorePlugin extends Plugin {
     ch.paths = ch.paths ?? [];
     ch.linkSources = new Map();
     const kept = [];
-    for (const op of ops) {
+    for (const [step, op] of ops.entries()) {
+      const count = ch.paths.length;
       try {
         if (op.kind === 'mkdir') {
           const cur = this.kindAt(op.path);
@@ -2937,6 +3009,14 @@ class SplitExplorerCorePlugin extends Plugin {
         }
         ch.failed = true;
         return { kept, ok: false };
+      }
+      if (ch.journal) {
+        try { await ch.journal.append({ step, done: ch.paths.length > count }); }
+        catch (err) {
+          this._journalError(err);
+          ch.failed = true;
+          return { kept, ok: false };
+        }
       }
     }
     return { kept, ok: true };
@@ -3235,6 +3315,7 @@ class SplitExplorerCorePlugin extends Plugin {
   async endChange(ch, entry) {
     const changes = await this._completedChanges(ch);
     if (!changes.length) return null;
+    await ch.journal?.append({ changes, links: ch.links }).catch((err) => this._journalError(err));
     if (ch.baseline) await this.record({ type: 'snapshot', auto: 'first', state: ch.baseline });
     const rec = await this.record({ ...entry, changes, ...(ch.links ? { links: ch.links } : {}) });
     if (this.settings.history && !rec) ch.failed = true;
@@ -3471,6 +3552,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   async _readyHistory() {
+    await this.recovery;
     const t = getT();
     if (!this.settings.history) {
       new Notice(t.historyOff);
