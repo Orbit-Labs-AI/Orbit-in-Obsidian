@@ -24,6 +24,7 @@ const keyOf = path => path.normalize("NFC");
 const digest = text => createHash("sha256").update(text).digest("hex");
 const loginOf = value => (typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "");
 const loginsOf = value => [...new Set((Array.isArray(value) ? value : []).map(loginOf).filter(validLogin))];
+const writerOf = file => WRITER.exec(file)?.[1] || "";
 const latest = docs => docs.reduce((last, doc) => (!last || doc.time >= last.time ? doc : last), null);
 const NO_MOVES = Object.freeze({ trail: path => [path], leftFrom: () => null });
 const signOf = line => digest(JSON.stringify(line)).slice(0, 32);
@@ -290,7 +291,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
   }
 
   function setLines(file, lines, { damaged = 0, open = false } = {}) {
-    const writer = file === LOCAL ? null : WRITER.exec(file)?.[1] || "";
+    const writer = file === LOCAL ? null : writerOf(file);
     const entries = [], tasks = [];
     let foreign = 0, unusable = 0;
     lines.forEach((line, index) => {
@@ -331,4 +332,4 @@ function foldDocuments(files, host = {}) {
   return { damaged, read: records.read };
 }
 
-module.exports = { KIND, POLICY_FIELDS, FIELD_CHECKS, documentIdFor, createDocumentRecords, foldDocuments };
+module.exports = { KIND, POLICY_FIELDS, FIELD_CHECKS, documentIdFor, writerOf, createDocumentRecords, foldDocuments };
