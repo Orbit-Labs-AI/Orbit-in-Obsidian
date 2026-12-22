@@ -280,19 +280,17 @@ test("a workspace event that names no changed record or document starts no cycle
   assert.equal(plugin.workspaceMoved({ records: { changed: ["t1"], removed: [] }, documents: null, recordsRevision: 4, documentsRevision: 4 }), true);
 });
 
-test("the team's maintainers are read once and again only after sync.json changes", async () => {
-  const Notify = loadNotify(), plugin = new Notify(), handlers = {};
-  let reads = 0;
-  Object.assign(plugin, { active: true, registerEvent() {}, schedule() {},
-    app: { vault: { adapter: { read: async () => { reads++; return JSON.stringify({ maintainers: ["yhyfhgs", "not a login!"] }); } }, on: (name, handler) => { handlers[name] = handler; } } } });
-  plugin.syncConfigPath = () => "Tools/obsidian/sync.json";
+test("the team's maintainers are the ones Orbit Sync has verified, without Orbit Sync the admins Identity names, and sync.json itself is never read", async () => {
+  const Notify = loadNotify(), plugin = new Notify(), plugins = { "orbit-identity": { api: { version: 1, admins: () => ["amy"] } } };
+  const verified = ["yhyfhgs", "not a login!"];
+  Object.assign(plugin, { active: true, app: { plugins: { plugins }, vault: { adapter: { read: async target => { throw new Error(`read ${target}`); } } } } });
+  assert.equal(plugin.verifiedMaintainers(), null);
+  assert.deepEqual(await plugin.maintainerLogins(), ["amy"]);
+  plugins["orbit-sync"] = { api: { version: 1, teamSettings: () => ({ managed: true, maintainers: verified }) } };
+  assert.deepEqual(plugin.verifiedMaintainers(), ["yhyfhgs"]);
   assert.deepEqual(await plugin.maintainerLogins(), ["yhyfhgs"]);
-  assert.deepEqual(await plugin.maintainerLogins(), ["yhyfhgs"]);
-  assert.equal(reads, 1);
-  plugin.watchVault();
-  handlers.modify({ path: "Tools/obsidian/sync.json" });
-  await plugin.maintainerLogins();
-  assert.equal(reads, 2);
+  verified.length = 0;
+  assert.deepEqual(await plugin.maintainerLogins(), [], "a verified list that names nobody is an answer");
 });
 
 test("a ballot index serves every decision row of a moment with one listing", () => {
