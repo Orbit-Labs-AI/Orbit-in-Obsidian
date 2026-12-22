@@ -1,42 +1,33 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Identity
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Identity & Sync guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) · [Protocol](../orbit-collab-core/CONTRACT.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Local GitHub attribution, canonical seven-property document enforcement, folder ownership guardrails, document lifecycle management, onboarding tour, and central collaboration store host for **Orbit in Obsidian Team** (`0.1.0-dev.20`). This is local Git attribution, not an authentication server.
+Orbit Identity tells a vault who its member is: it takes the GitHub login from the vault's Git settings, without a sign-in and without the network. It keeps the members' cards and folders, notes at the top of each page who wrote it and who is in charge, and knows who may edit it. It also reads and writes the shared records of the team: the journal, the tasks in the notes, page reviews, and what an archived page takes with it.
 
-## Key capabilities
+It is one of the 10 plugins of Orbit in Obsidian Team. The Board, Orbit Comments, Orbit Decisions and Orbit Notify do not work without it.
 
-- **GitHub identity & aliases**: Reads the vault's `git config user.email` GitHub noreply address (`<id>+<login>@users.noreply.github.com`), self-registers member profiles with deterministic local avatars and colors, renames managed member/weekly folders safely on alias changes, and powers `@` completion and broadcast `@all` mentions.
-- **Canonical seven properties (`OC-36 B`)**: Enforces the fixed seven-property model on Human pages (`added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer`, `Types`, plus optional user-set `editor-width`), silently tracks net authorship edits (rolling back on undo), and never writes `orbit_*` plugin metadata into Human frontmatter.
-- **Folder owners & edit permissions**: Orbit Identity uses Orbit Sync’s verified maintainers even when Identity settings are local. Maintainers configure folder owners, editable scopes, and duties in `Tools/obsidian/access.json` with advisory banners or enforced read-only guards and per-folder Git edit history. A rules file that cannot be read opens nothing and is never written over. If the maintainer list cannot be read, the status names the file and Identity retries without locking unrelated notes. Identity checks the current text before treating a task note as an exception to folder rules, even between scans.
-- **Page reviews**: A review follows its page through renames. A copy, or another page at the old name, needs its own review. Changing reviewers keeps the current round and the original requester. If the verdict is recorded while the page is busy, save your edits; Identity retries the banner update without another vote.
-- **Document lifecycle & attachment manifest**: Scans 12 cross-plugin reference providers before archiving or deleting notes, restores records only with their pages, tracks Git renames (`PathMoves`), and keeps vault attachment registries current automatically. The preview lists inline checkboxes and keeps attachments if a canvas cannot be checked. Document commands exclude hidden paths, archives and the shared store; a custom archive destination must be inside the archive.
-- **Text width, onboarding & shared host**: Provides a device-local status-bar text-width slider, role-aware Getting Started checklist, live interactive tour, cache cleanup, sanitized diagnostics, and the `app.orbit.shared` runtime host + Agent Bridge router.
+## Where to look
 
-For `access.check`, give both the source and any destination as paths from the vault root, such as `Notes/Plan.md`. **Ask to edit** reports an error if Identity cannot create the task. When restoring Obsidian Git, Identity leaves an unreadable `device.json` untouched.
+- [Guide for members](../../docs/human/en-US/orbit-collab/pages.md): your name, the properties of a page, who is in charge, restricting a page, text width, commands and settings.
+- [Contract on people and pages](../../docs/agent/orbit-collab/contract/people-and-pages.md): members, properties, a page's shared record, the API for other plugins.
+- Contracts on the [store](../../docs/agent/orbit-collab/contract/store.md) and the [journal](../../docs/agent/orbit-collab/contract/journal.md), which this plugin runs.
+- [Changelog](CHANGELOG.md).
 
-## Common commands
+The plugin is in `src/`. Members, tasks, reviews and the archive are in [Orbit Collab Core](../orbit-collab-core/README.md); the rules for properties and records, without a user interface, are in `collab/` of [Orbit Core](../orbit-core/README.md).
 
-| Command under `Orbit Identity` | Action |
-| --- | --- |
-| `Open identity and collaboration status` | Inspect your recognized GitHub login, team roster, and diagnostics |
-| `Edit my alias` | Update your display alias and safely rename managed folders |
-| `Create attributed Markdown note` | Create a new note with canonical properties and chosen co-authors |
-| `Normalize document properties` / `Normalize all document properties` | Normalize frontmatter order and format (vault-wide is maintainer-only) |
-| `Owners and permissions of this note` | View or edit folder ownership rules and edit history. If a pull changes the rules during a save, the pulled rules stay and your change is saved with them. |
-| `Set document priority and permission` | Review concurrent changes before retrying. Saving again keeps other members’ additions to and removals from the editor list. |
-| `Archive this document with what belongs to it` / `Restore this archived document with what went with it` | Run transactional archive or restore with impact preview |
-| `Make text wider` / `Make text narrower` / `Reset text width` | Adjust device-local note width |
-| `Open the getting started guide` / `Show me around: a tour of the interface` | Reopen onboarding checklist or interactive UI tour |
-| `Rebuild caches and clean up` | Clean stale local caches and rebuild indexes |
+## Build, test, install
 
-Other plugins ask Identity for the member folder and store compatibility. An edit request creates a task for an owner; it does not change permissions. Agents using `document.update` can send both `expectedHash` and `policyRevision` from `workspace.query` to avoid replacing newer page settings. A mixed update writes the note first. If the shared settings cannot be confirmed, read both again before retrying.
-
-## Build and install
+From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-identity
 bash Obsidian/orbit-identity/install.sh "/path/to/your vault"
 ```
 
-Keep **Orbit Identity** enabled alongside all other Team plugins. Full specification: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+The installer copies `main.js`, `manifest.json` and `styles.css`. Enable the plugin in Obsidian afterwards.
