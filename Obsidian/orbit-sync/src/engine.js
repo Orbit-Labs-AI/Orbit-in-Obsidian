@@ -749,7 +749,7 @@ class SyncEngine {
     }
     this.lastFailureAt = this.clock.now();
     let kind = err?.code === "ENOENT" ? "unavailable" : classify(err?.stderr || err?.message);
-    if (err?.code === "TIMEOUT") kind = ["fetch", "push"].includes(err.args?.[0]) ? "offline" : "timeout";
+    if (err?.code === "TIMEOUT") kind = ["fetch", "push", "ls-remote"].includes(err.args?.[0]) ? "offline" : "timeout";
     const detail = String(err?.message || err).slice(0, 2000);
     this.stats.errors++;
     this.record("sync.error", { kind: kind || "error", phase: err?.phase || this.phase || "cycle", exit: err?.code ?? null, args: Array.isArray(err?.args) ? err.args.slice(0, 3).join(" ") : "" }, err);
@@ -910,8 +910,11 @@ class SyncEngine {
     }
   }
   async checkOutgoing(repo) {
-    if (!this.lastTips.remote) return [];
-    const out = nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", this.lastTips.remote, this.lastTips.head])), bad = out.added.filter(invalidName);
+    const { head, remote } = this.lastTips;
+    const out = remote
+      ? nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", remote, head]))
+      : { paths: await this.git.fields(["ls-tree", "-r", "-z", "--name-only", head]) };
+    const bad = (out.added || out.paths).filter(invalidName);
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
     return out.paths;
   }
@@ -1035,15 +1038,27 @@ class SyncEngine {
       return res;
     }
   }
+  async confirmEmptyRemote(repo) {
+    const stop = () => new SyncStop("blocked", "The upstream branch is missing, so your changes stay here until a maintainer checks the remote.", `${repo.remote}/${repo.remoteBranch}`);
+    if (this.lastTips.remote || this.remoteSeen) throw stop();
+    const saved = await this.fs.stat(this._gitRel(REMOTE_TIP)).catch(err => {
+      if (err?.code !== "ENOENT") throw err;
+      return null;
+    });
+    if (saved) throw stop();
+    const refs = await this.transfer(repo, ["ls-remote", "--refs", repo.remote]);
+    if (refs.stdout.length) throw stop();
+  }
   async fetch(repo) {
     this.stats.fetches++;
     try {
       await this.transfer(repo, ["fetch", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", repo.remote, `refs/heads/${repo.remoteBranch}:${repo.tracking}`]);
-      this.lastFetchAt = this.clock.now();
     } catch (err) {
       if (/^ ?! \[rejected\].*\(non-fast-forward\)/m.test(err?.stderr || "")) throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
-      throw err;
+      if (err?.code !== 128 || !err.stderr?.split(/\r?\n/).includes(`fatal: couldn't find remote ref refs/heads/${repo.remoteBranch}`)) throw err;
+      await this.confirmEmptyRemote(repo);
     }
+    this.lastFetchAt = this.clock.now();
   }
 
   async commitLocal(repo, { flush = false } = {}) {
