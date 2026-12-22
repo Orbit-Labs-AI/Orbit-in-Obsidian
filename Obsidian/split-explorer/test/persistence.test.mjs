@@ -21,8 +21,9 @@ function fixture({ paths = ["a.md", "X/"], frontmatter = {}, rules = [], history
       return files.get(path);
     },
     write: async (path, text) => { files.set(path, text); },
+    process: async (path, change) => adapter.write(path, change(await adapter.read(path))),
     mkdir: async (path) => { folders.add(path); },
-    append: async (path, text) => { files.set(path, (files.get(path) ?? "") + text); },
+    append: async (path, text) => adapter.write(path, (files.get(path) ?? "") + text),
     list: async (path) => ({ files: [...files.keys()].filter((name) => name.startsWith(`${path}/`)), folders: [] }),
   };
   const loaded = () => {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { team, DATA_FILE, identityWith } from "./vault-device.mjs";
+import { team, DATA_FILE, identityWith, syncWith } from "./vault-device.mjs";
 
 function fields(plugin) {
   const tab = plugin.settingTab;
@@ -30,6 +30,104 @@ test("the member root and history name use the last valid input, also when the s
   await d.restart();
   assert.equal(d.plugin.settings.memberRoot, "People");
   assert.equal(d.plugin.settings.author, "New name");
+});
+
+test("hidden-item lines follow a folder through a drop, archive, restart and Undo even when section rules are locked", async t => {
+  for (const archive of [false, true]) {
+    const at = path => ["/" + path + "/.visible", "!/" + path + "/.secret", "/Other/.keep"];
+    const { d } = await team(t, {
+      files: { "Work/App/n.md": "n", "Archive/old.md": "old" }, settings: { hidden: at("Work/App") },
+      sync: syncWith({ policy: "keys", keys: ["rules"] }),
+    });
+    const items = d.items("Work/App");
+    await d.on(archive ? d.plugin.archiveItems(items) : d.plugin.moveToFolder(items, d.item("Other")));
+    await d.settle();
+    const path = archive ? "Archive/Work/App" : "Other/App";
+    assert.ok(d.item(path + "/n.md"));
+    assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, at(path));
+    assert.equal(d.plugin.showsHidden(path + "/.visible"), true);
+    assert.equal(d.plugin.showsHidden(path + "/.secret"), false);
+    await d.restart();
+    await d.on(d.plugin.undoLast());
+    await d.settle();
+    assert.ok(d.item("Work/App/n.md"));
+    assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, at("Work/App"));
+  }
+});
+
+test("a member's rename and drop leave shared hidden-item settings alone", async t => {
+  const hidden = ["/Work/App/.visible"];
+  const { d } = await team(t, {
+    files: { "Work/App/n.md": "n" }, settings: { hidden },
+    sync: syncWith({ policy: "keys", keys: ["hidden"] }),
+  });
+  await d.on(d.app.vault.rename(d.item("Work/App"), "Work/New"));
+  await d.settle();
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, hidden);
+  await d.on(d.plugin.moveToFolder(d.items("Work/New"), d.item("Other")));
+  await d.settle();
+  assert.ok(d.item("Other/New"));
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, hidden);
+});
+
+test("pane folders and the split switch import old device keys once, prefer current values and stay cleared", async t => {
+  const legacy = { "split-explorer-scopes": { upper: "Work" }, "split-explorer-split-off": "1" };
+  const scope = "split-explorer-scope";
+  const off = "split-explorer-off";
+  const { d } = await team(t, { storage: legacy });
+  assert.equal(d.plugin.scopes.upper, "Work");
+  assert.equal(d.plugin.splitOff, true);
+  assert.deepEqual(d.storage.get(scope), { upper: "Work" });
+  assert.equal(d.storage.get(off), "1");
+  d.storage.set(scope, { upper: "Other" });
+  d.storage.set(off, "0");
+  await d.restart();
+  assert.equal(d.plugin.scopes.upper, "Other");
+  assert.equal(d.plugin.splitOff, false);
+  d.plugin.scopes = {};
+  d.plugin.saveScopes();
+  await d.on(d.plugin.setSplitOff(false));
+  await d.restart();
+  assert.deepEqual(d.plugin.scopes, {});
+  assert.equal(d.plugin.splitOff, false);
+});
+
+test("a refused rules draft stays editable, and an icon drop requiring the same rule never promises a move", async t => {
+  const path = ".split-explorer";
+  const rules = "/Work/Specs\n";
+  const { d } = await team(t, {
+    sync: syncWith(), files: { [path]: rules, "Work/Specs/guide.md": "g" },
+  });
+  const p = d.plugin;
+  const tab = p.settingTab;
+  const draft = tab.drafts.vault = { before: rules, value: rules + "/Other\n" };
+  assert.equal(await d.on(tab.saveDraft("vault", draft)), false);
+  assert.ok(tab.drafts.vault === draft);
+  assert.equal(d.text(path), rules);
+  assert.match(d.forgetNotices().join(" "), /maint/);
+  p.dragSection = "agent";
+  const items = d.items("Work/Specs");
+  assert.equal(p.dropOnFolderIcon(items, "Work", true), null);
+  assert.equal(d.notices().length, 0);
+  assert.equal(p.dropOnFolderIcon(items, "Work", false), null);
+  assert.match(d.notices().join(" "), /maint/);
+  assert.equal(d.notices().length, 1);
+  assert.equal(p.api.sectionOf("Work/Specs"), "agent");
+  assert.equal((await d.history()).length, 0);
+});
+
+test("sharing only the member root does not lock unprotected rules, but sharing rules does", async t => {
+  const sync = syncWith({ policy: "keys", keys: ["memberRoot"], editable: false });
+  const { d } = await team(t, {
+    sync, settings: { moves: "device" },
+    files: { "Tools/obsidian/protection.json": JSON.stringify({ schema: 1, paths: [], allow: [] }) },
+  });
+  assert.equal(d.plugin.mayWriteRules(), true);
+  assert.equal(await d.on(d.plugin.saveRulesEdit("device", "/Other", d.plugin.settings.rules)), true);
+  sync.state.keys = ["memberRoot", "rules"];
+  assert.equal(d.plugin.mayWriteRules(), false);
+  assert.equal(await d.on(d.plugin.saveRulesEdit("device", "/Work", d.plugin.settings.rules)), false);
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).rules, ["/Other"]);
 });
 
 test("external changes to the member root refresh the member folders too", async t => {

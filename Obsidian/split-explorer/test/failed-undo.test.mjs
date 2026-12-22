@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { team, identityWith } from "./vault-device.mjs";
+import { createDevice, team, identityWith } from "./vault-device.mjs";
 
 async function dropped(t) {
   const { d, identity } = await team(t, {
@@ -70,11 +70,11 @@ test("compensation never moves a replacement at a just-restored path", async t =
   assert.equal((await d.history())[0].partial, true);
 });
 
-test("a failed property restore keeps the drop's rules and paths and leaves Undo available", async t => {
-  const { d } = await team(t, {
-    identity: identityWith({ actor: "maint" }),
-    files: { ".split-explorer": "/Work/Specs\n", "Work/Specs/n.md": "n", "Work/p.md": "---\nworkspace: human\n---\ntext" },
+test("a failed standalone property restore keeps the drop's rules and paths and leaves Undo available", async t => {
+  const d = await createDevice({
+    files: { ".split-explorer": "/Work/Specs\n", "Work/Specs/n.md": "n", "Work/p.md": "---\nworkspace: human\n---\ntext", "Other/b.md": "b" },
   });
+  t.after(() => d.dispose());
   const batch = await d.on(d.plugin.moveToFolder(d.items("Work/Specs", "Work/p.md"), d.item("Other")));
   await d.settle();
   assert.ok(batch.changes.some(c => c.kind === "property"));
