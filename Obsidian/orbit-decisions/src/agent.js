@@ -10,8 +10,9 @@ const { reviewsByDecision, journalListing, decisionRecords } = require("../../or
 const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
-const { decisionBlock, editRefusal } = require("./blocks");
-const { needLive, ownerGate, writeTiebreak } = require("./owner-gate");
+const { decisionBlock, checkPlacement } = require("./blocks");
+const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../../orbit-core/storage/open-editor");
+const { needActor, needLive, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
@@ -32,22 +33,17 @@ function checkKeys(obj, allowed, msg) {
   ok(!unknown.length, msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
 }
 
-function parseRawOptions(raw, { collapse = false } = {}) {
+function parseRawOptions(raw, current = []) {
   ok(Array.isArray(raw), "values.options must list the options, as labels or {id, label}.");
-  const clean = s => (collapse ? s.replace(/\s+/g, " ").trim() : s.trim());
-  const rows = raw.map(x => (
-    typeof x === "string" ? { label: clean(x) }
-      : isObj(x) && typeof x.label === "string" && Object.keys(x).every(k => k === "id" || k === "label")
-        ? { id: x.id, label: clean(x.label) } : null
-  ));
-  ok(!rows.some(r => r === null), "Each option is a label or {id, label}.");
-  for (const r of rows) {
+  return raw.map(x => {
+    const r = typeof x === "string" ? { label: x } : x;
+    ok(isObj(r) && typeof r.label === "string" && Object.keys(r).every(k => k === "id" || k === "label"), "Each option is a label or {id, label}.");
     ok(
       r.id === undefined || (typeof r.id === "string" && V.OPTION_ID.test(r.id) && r.id !== "other"),
       "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
     );
-  }
-  return rows;
+    return V.optionRow(current, r.id ?? V.matchOptionId(current, r.label), r.label);
+  });
 }
 
 function checkExtra(input, target) {
@@ -86,9 +82,8 @@ function editPatch(d, input, now = Date.now()) {
   ok(!given("title") || typeof input.title === "string", "title must be text.");
   let rows = null;
   if (given("options")) {
-    rows = parseRawOptions(input.options, { collapse: true });
+    rows = parseRawOptions(input.options, v.options);
     ok(!rows.some(r => !r.label), "Each option needs a label.");
-    for (const r of rows) if (r.id === undefined) r.id = (v.options || []).find(o => o.label.trim() === r.label)?.id;
     const ids = rows.map(r => r.id).filter(Boolean);
     ok(new Set(ids).size === ids.length, "Option IDs must differ.");
   }
@@ -250,10 +245,12 @@ class DecisionRequests {
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
     ok(/^[0-9a-f-]{8,36}$/.test(text), "id must be a decision ID or a unique prefix of at least 8 characters.");
-    const ids = new Set(api.list("decision").map(r => r.id));
+    const ids = V.heldDecisionIds(api);
+    for (const r of api.list("decision")) ids.add(r.id);
     try { for (const x of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(x.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || V.coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
+      if (text.length === 36) V.needReadable(api, text);
       let hidden = null;
       try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch {}
       need(!hidden, "deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden?.receipt });
@@ -308,7 +305,7 @@ class DecisionRequests {
   async ownerRecord(api, rawId, expectedHeads, actor, rules = {}) {
     const { id } = await this.getRecord(api, rawId), gate = ownerGate(this, api, id, actor, rules), d = gate();
     need(sameHeads(expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
-    return { d, write: patch => this.enqueue(() => { gate(); return api.mutate("decision", id, patch, { expectedHeads: d.heads, beforeWrite: gate }); }) };
+    return { d, write: patch => this.enqueue(() => writeOwner(api, d, patch, gate)) };
   }
 
   async editVote(api, req, actor) {
@@ -393,7 +390,7 @@ class DecisionRequests {
     const state = voteState(api, d), f2 = teamOf(api).decisionFormat >= 2, v = d.values;
     let closesAt = "";
     if (req.closesAt !== undefined && req.closesAt !== "") {
-      need(f2, "format", V.EDITING_OFF);
+      need(f2, "format", v.status === "draft" && Date.parse(v.closesAt) <= Date.now() ? EXPIRED_DRAFT : V.EDITING_OFF);
       closesAt = V.parseClosesAt(req.closesAt, { now: Date.now() });
     }
     const past = state?.phase !== "draft" && !!state?.deadline && Date.parse(state.deadline) <= Date.now();
@@ -424,7 +421,7 @@ class DecisionRequests {
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);
     return {
-      count: matches.length, older: V.olderDecisions(api),
+      count: matches.length, older: V.olderDecisions(api), held: V.heldDecisionIds(api).size,
       decisions: matches.slice(0, limit).map(r => {
         const v = r.values || {}, vote = votes.get(r.id);
         return {
@@ -473,16 +470,22 @@ class DecisionRequests {
     const start = req.start !== false;
     ok(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "closesAt must be in the future.");
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
-    let file = null, mention = "";
+    const id = newId(), actor = api.getActor();
+    let file = null, mention = "", placed;
+    const saveNote = async () => need(await saveOpenNote(this.app, file) !== "changed", "stale", OPEN_NOTE_CHANGED);
+    const check = () => {
+      need(file.path === req.insert.path && this.insertTarget(req.insert) === file, "stale", OPEN_NOTE_CHANGED);
+      checkPlacement(this.app, file.path, { exempt: this.mentionGoesOut(mention, placed) });
+    };
+    const place = text => placeBlock(text, req.insert, { block: decisionBlock(id), mention });
     if (req.insert !== undefined) {
       file = this.insertTarget(req.insert);
       mention = this.mentionLine(req.mention);
-      const placed = placeBlock(await this.app.vault.read(file), req.insert, { block: decisionBlock(newId()), mention });
-      const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
-      if (refusal) throw refusal;
+      checkPlacement(this.app, file.path, { exempt: true });
+      await saveNote();
+      placed = place(await this.app.vault.read(file));
     } else ok(req.mention === undefined, "mention needs insert: the @ line goes into the page, right above the block.");
-    const id = newId();
-    await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
+    await writeNewDecision(this, api, actor, id, { ...values, status: start ? "open" : "draft" }, file ? check : null);
     if (!file) {
       let path = "", line = 0;
       try { path = await this.saveReference(id); }
@@ -491,8 +494,16 @@ class DecisionRequests {
       return { decision: this.describeDecision(api, api.get("decision", id), { reference: path }), path, line };
     }
     let line = 0;
-    try { await this.app.vault.process(file, s => { const placed = placeBlock(s, req.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; }); }
-    catch (err) {
+    try {
+      await saveNote();
+      await this.app.vault.process(file, text => {
+        needActor(this, api, actor);
+        placed = place(text);
+        check();
+        line = placed.line;
+        return placed.text;
+      });
+    } catch (err) {
       let reference = "";
       try { reference = await this.saveReference(id); } catch {}
       throw coded(

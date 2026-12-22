@@ -130,6 +130,56 @@ describe("the decision card in a note (card.js)", () => {
   beforeEach(() => { timers = fakeTimers(); });
   afterEach(() => { timers.restore(); });
 
+  it("a missing decision shows loading until Identity finishes, even when the first read produces no events", async () => {
+    const h = createHarness(), wait = deferred();
+    let ready = false;
+    h.plugin.startup.reached = name => ready && name === "identity:journal";
+    h.plugin.startup.when = name => { assert.equal(name, "identity:journal"); return wait.promise; };
+    const card = h.mount(), loaded = h.mount(OTHER);
+    assert.equal(card.missingEl.textContent, "Loading decision");
+    h.records.set(`decision/${OTHER}`, decisionRecord({ id: OTHER }));
+    ready = true;
+    wait.resolve(true);
+    await settle(timers);
+    assert.equal(card.missingEl.textContent, "This decision was deleted.");
+    assert.equal(loaded.root.hidden, false);
+    h.plugin.onunload();
+  });
+
+  it("a missing milestone from an older Identity does not leave cards loading forever", async () => {
+    const h = createHarness();
+    h.plugin.startup.when = () => Promise.resolve(false);
+    const card = h.mount();
+    assert.equal(card.missingEl.textContent, "Loading decision");
+    await settle(timers);
+    assert.notEqual(card.missingEl.textContent, "Loading decision");
+    h.plugin.onunload();
+  });
+
+  it("the first and last held ballot or decision change the warning without a readable head changing", async () => {
+    const h = createHarness();
+    h.plugin.startup.reached = () => true;
+    h.records.set(`decision/${ID}`, decisionRecord());
+    let records = [];
+    h.api.held = (kind, id) => kind ? records.find(e => e.kind === kind && e.id === id) : { records };
+    const active = h.mount(), absent = h.mount(OTHER);
+    const ball = { kind: "ballot", id: `${ID}--bob`, hold: "newer" }, decision = { kind: "decision", id: OTHER, hold: "newer" };
+    const update = async next => {
+      records = next;
+      h.publish("store.records", { keys: [`ballot/${ball.id}`, `decision/${OTHER}`] });
+      await settle(timers);
+    };
+    await update([ball, decision]);
+    assert.match(active.metaEl.textContent, /One vote cannot be read/);
+    assert.match(absent.missingEl.textContent, /newer Orbit build/);
+    await update([{ ...decision, hold: "broken" }]);
+    assert.doesNotMatch(active.metaEl.textContent, /One vote cannot be read/);
+    assert.match(absent.missingEl.textContent, /cannot be read on this device/);
+    await update([]);
+    assert.equal(absent.missingEl.textContent, "This decision was deleted.");
+    h.plugin.onunload();
+  });
+
   it("a packed decision shows a skeleton at once and is drawn when its warm settles, without a change event", async () => {
     const h = createHarness();
     h.cold.add(`decision/${ID}`);
