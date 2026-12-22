@@ -7,7 +7,7 @@ added: 2026-12-23
 [English](../../en-US/orbit-collab/sync.md) | 简体中文 · [契约](../../../agent/orbit-collab/contract/sync.zh-CN.md)
 
 > [!CAUTION]
-> 本指南由 Agent 根据源代码写成，还没有人审阅过。
+> 本指南由 Agent 根据源码撰写，还没有人审阅过。
 
 Orbit Sync 让你手里的知识库和团队的保持一致。你只管写；它每隔几秒通过 Git 发出你的修改，取回别人的修改。两个人改了同一篇笔记时，它把两边的文字合到一起。只有它决定不了的时候，才来问你。
 
