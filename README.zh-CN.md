@@ -15,7 +15,7 @@
 | | 团队协作版（Team） | 个人效率版（Personal） |
 | --- | --- | --- |
 | 适合 | 通过 Git 共享一个知识库的团队 | 一个人的知识库，不需要 Git，也不需要账号 |
-| 包含什么 | 10 个插件：成员与权限、同步、分栏的文件列表、任务、评论、投票与页面审阅、通知与统计、GitHub 项目、链接卡片、图表 | 6 个不联网的插件：记录与评论、任务、通知、分栏的文件列表、图表、导出 PDF。另有 2 个可以选装：GitHub 项目和链接卡片 |
+| 包含什么 | 10 个插件：成员与权限、同步、分栏的文件列表、任务、评论、投票与页面审阅、通知与统计、GitHub 项目、链接卡片、图表 | 6 个不联网的插件：任务、评论、每篇笔记的历史、选择记录、通知、分栏的文件列表、图表、导出 PDF。另有 2 个可以选装：GitHub 项目和链接卡片 |
 | 分支 | `orbit-collab` | `orbit-personal` |
 | 从这里开始 | [指南](docs/human/zh-CN/orbit-collab/index.md) | [指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md) |
 

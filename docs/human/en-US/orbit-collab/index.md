@@ -37,17 +37,19 @@ If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#
 
 1. Open the vault in Obsidian once, so that the installer can find it. Then quit Obsidian.
 2. On the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases), open the newest entry named “Orbit in Obsidian Team”. Download `orbit-installer-macos-linux.zip`, or for Windows `orbit-installer-windows.zip`, and unpack it.
-3. Start the installer and choose your vault:
+3. Start the installer and choose your vault. How you start it depends on the entry: GitHub marks a development build as “Pre-release”.
 
-| System | How to start it |
-| --- | --- |
-| macOS | Double-click `Install-Orbit.command` |
-| Windows | Double-click `Install-Orbit.cmd` |
-| Linux | Open a terminal in the unpacked folder and run `bash install.sh`. It needs `curl` and `python3` |
+| System | A full release | A “Pre-release” |
+| --- | --- | --- |
+| macOS | Double-click `Install-Orbit.command` | Run `bash install.sh --pre` |
+| Windows | Double-click `Install-Orbit.cmd` | Run `.\Install-Orbit.cmd -Pre` |
+| Linux | Run `bash install.sh` | Run `bash install.sh --pre` |
+
+“Run” means: open a terminal in the unpacked folder and enter the command. On Linux the installer needs `curl` and `python3`.
 
 4. Open the vault in Obsidian. If it asks, choose “Trust author and enable plugins”. If it does not ask, look in Obsidian's settings whether “Community plugins” are turned on.
 
-- Does the installer find no release? Without options it takes only full releases. For a development build, which GitHub marks as “Pre-release”, start it in a terminal with `--pre`: `bash install.sh --pre`, on Windows `Install-Orbit.cmd -Pre`.
+- If the installer says that there is no release, you have started it without `--pre`. Then it looks only for full releases.
 - It compares every download with the checksums of the release. Your settings and your other plugins stay as they are. If a step fails, it puts everything back.
 - To update, run it again. To remove the plugins, run it with `--uninstall`. Their settings and your notes stay.
 - If the repository is private, sign in first with `gh auth login`, or put a token into `GITHUB_TOKEN`.

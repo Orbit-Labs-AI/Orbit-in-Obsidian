@@ -15,7 +15,7 @@ Your notes stay ordinary Markdown files on your own computer. The plugins add wh
 | | Team (团队协作版) | Personal (个人效率版) |
 | --- | --- | --- |
 | For | A team that shares one vault through Git | One person's vault. It needs neither Git nor an account |
-| What is in it | 10 plugins: members and rights, sync, files in panes, tasks, comments, votes and page reviews, notifications and statistics, GitHub projects, link cards, diagrams | 6 plugins that use no network: records and comments, tasks, notifications, files in panes, diagrams, PDF export. 2 more if you want them: GitHub projects and link cards |
+| What is in it | 10 plugins: members and rights, sync, files in panes, tasks, comments, votes and page reviews, notifications and statistics, GitHub projects, link cards, diagrams | 6 plugins that use no network: tasks, comments, the history of each note, a log of your choices, notifications, files in panes, diagrams, PDF export. 2 more if you want them: GitHub projects and link cards |
 | Branch | `orbit-collab` | `orbit-personal` |
 | Start here | [Guide](docs/human/en-US/orbit-collab/index.md) | [Guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) |
 
