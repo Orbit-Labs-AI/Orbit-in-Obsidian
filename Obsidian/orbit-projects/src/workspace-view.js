@@ -122,7 +122,7 @@ class ProjectsView extends ItemView {
     return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null;
   }
   checkDetail() {
-    if (!this.detail) return;
+    if (!this.detail || this.plugin.bindingsProblem) return;
     const project = this.current();
     if (project && project.id === this.detail.project && project.repo === this.detail.repo) return;
     this.detail = null;
