@@ -64,6 +64,7 @@ const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
 const DEVICE_KEY = "orbit-identity-device", DEVICE_RETRY_MS = 300000;
 const IDENTITY_RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
+const WORK_LIMIT_MS = 600000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const JOURNAL_PLACES = Object.freeze(["events", "packs", "purged", "flags", "admin"]);
 const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal", "identity:workspace", "identity:reminders"]);
@@ -213,7 +214,7 @@ class OrbitIdentityPlugin extends Plugin {
       lastChecked: null, refreshPromise: null, identityRequested: false, journalRequested: false, journalPaths: null,
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
       pendingStorePaths: null, membersSettled: false, adminList: [], syncFileAdmins: null, device: null,
-      settingsTrusted: false, storeMoving: false, storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
+      settingsTrusted: false, storeMoving: false, storeClaimed: false, work: new Set(), storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
       commentsService: null, _docStore: null, _docStoreReady: null, _sharedRegistered: false,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
     });
@@ -432,6 +433,7 @@ class OrbitIdentityPlugin extends Plugin {
       sched("identity:collaboration", "user", () => this.startCollaboration(), ["identity:actor"]);
       sched("identity:sync-bootstrap", "idle", () => this.bootstrapSync());
       if (currentLayout() === 2) sched("identity:legacy-tidy", "idle", () => this.tidyStore());
+      else sched("identity:store-move", "idle", () => this.noteUnfinishedMove());
     });
   }
 
@@ -1008,6 +1010,14 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
   thaw(spec) { return this.withJournal(() => this.journal.thaw(spec)); }
+
+  hasUnsavedWork() {
+    if (this.disposed) return false;
+    const now = Date.now();
+    return Boolean(this.storeClaimed || this.storeMoving || this.teamSaving || this.cleaning || this.references?.applying
+      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.())
+      || [...this.work].some(item => now - item.since < WORK_LIMIT_MS);
+  }
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
   teamChanged() { this.emit("orbit-team:changed"); this.emit("orbit-collab:changed"); }
@@ -1648,10 +1658,19 @@ for (const [name, mod, fn] of [
   ["setTeam", teamAdminMod, "saveTeamPatch"], ["refreshAdmins", teamAdminMod, "refreshAdminList"],
   ["readSyncFileAdmins", teamAdminMod, "readSyncFileAdmins"], ["storeStatus", storeOpsMod, "getStoreStatus"],
   ["migrateStore", storeOpsMod, "migrateStoreLayout"], ["layoutSwitched", storeOpsMod, "onLayoutSwitched"],
-  ["tidyStore", storeOpsMod, "tidyLegacyStore"], ["configureDiagnostics", storeOpsMod, "configureDiagnosticsSink"],
+  ["tidyStore", storeOpsMod, "tidyLegacyStore"], ["noteUnfinishedMove", storeOpsMod, "noteUnfinishedMove"], ["configureDiagnostics", storeOpsMod, "configureDiagnosticsSink"],
   ["writePropertyTypes", storeOpsMod, "writeMissingPropertyTypes"], ["writeCatalog", storeOpsMod, "writeStoreCatalog"],
 ]) {
   OrbitIdentityPlugin.prototype[name] = function (...args) { return mod()[fn](this, ...args); };
+}
+
+for (const name of ["mutate", "request", "withWritableJournal", "compact", "savePreferences", "createAttributedNote"]) {
+  const run = OrbitIdentityPlugin.prototype[name];
+  OrbitIdentityPlugin.prototype[name] = async function (...args) {
+    const item = { since: Date.now() }, work = (this.work ||= new Set());
+    work.add(item);
+    try { return await run.apply(this, args); } finally { work.delete(item); }
+  };
 }
 
 for (const [name, modal, requireArg] of [
