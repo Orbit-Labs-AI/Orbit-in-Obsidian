@@ -11,6 +11,7 @@ const {
   el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
   button, avatarStack, relativeTime,
 } = require("./ui-kit");
+const { renamedPath } = require("../storage/vault-paths");
 const { lineDiff, hunkWords } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
 const { sentinel, nextCount } = require("../ui/windowed-list");
@@ -61,10 +62,6 @@ function shownError(err, fb) {
     t("This note is over 1 MiB, so its changes are not shown."),
   ];
   return known.includes(msg) ? err : new Error(fb);
-}
-function renamedPath(cur, to, from) {
-  if (typeof cur !== "string" || !cur || typeof to !== "string" || !to || typeof from !== "string" || !from) return "";
-  return cur === from ? to : cur.startsWith(`${from}/`) ? `${to}${cur.slice(from.length)}` : "";
 }
 function exactTime(at) {
   const ms = timeOf(at);

@@ -21,6 +21,7 @@ const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { startedAt, homePage, namedPage } = require("./review-pages");
+const { reviewRoots } = require("../orbit-core/collab/history-paths");
 const notReady = () => Object.assign(new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
 const propsRefusal = (path, refused) => new Error(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
@@ -545,11 +546,10 @@ class ReviewService {
         }
       }
     }
-    const comments = api.list("comment"), roots = new Map(comments.filter(r => r.values.documentId === r.id).map(r => [r.id, r]));
-    const resolvePath = raw => { try { return api.moves?.resolve?.(raw) || raw; } catch { return raw; } };
+    const comments = api.list("comment"), roots = reviewRoots(api, comments, file.path);
     for (const r of comments) {
       const root = roots.get(r.values.documentId);
-      if (!root || r.values.deleted || resolvePath(root.values.anchor?.path) !== file.path) continue;
+      if (!root || r.values.deleted) continue;
       events.push({
         type: "comment", at: Date.parse(r.history?.[0]?.at || "") || 0, actor: r.values.owner, id: r.id,
         reply: Boolean(r.values.parentId), text: String(r.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved),

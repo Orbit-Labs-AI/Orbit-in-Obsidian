@@ -1,6 +1,8 @@
 "use strict";
 
 const { Modal, setIcon } = require("obsidian");
+const { renamedPath } = require("../storage/vault-paths");
+const { followPath, reviewRoots } = require("./history-paths");
 const { t, language } = require("../runtime/i18n");
 const { button, el } = require("./ui-kit");
 const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, stable, teamOf } = require("./core-constants");
@@ -129,7 +131,6 @@ const plain = (text, limit = 140) => String(text || "")
   .replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 const shortText = (val, limit = 40) => { const s = plain(val, limit + 1); return s.length > limit ? `${s.slice(0, limit)}…` : s; };
 const titleOf = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
-const followPath = (api, p) => { try { const n = typeof api?.moves?.resolve === "function" ? api.moves.resolve(p) : null; return typeof n === "string" && n ? n : p; } catch { return p; } };
 const atOf = v => Date.parse(v || "") || 0;
 const optionLabel = (def, choice) => (choice === "other" ? t("Other") : def?.options?.find(i => i.id === choice)?.label || t("Unavailable option"));
 const uniquePaths = paths => [...new Set(paths.filter(p => typeof p === "string" && p))];
@@ -603,8 +604,8 @@ class HistoryModalBase extends Modal {
     this.timer = setTimeout(() => { void this.load({ quiet: true }); }, 350);
   }
   watch(pairs) { this.refs = pairs.map(([src, name, fn]) => [src, src?.on?.(name, fn)]).filter(([, r]) => r); }
-  load({ quiet = false } = {}) {
-    return this.closed || !this.loader ? Promise.resolve(null) : this.loader.request(({ signal }) => this.read(signal), { quiet, coalesce: true });
+  load({ quiet = false, coalesce = true } = {}) {
+    return this.closed || !this.loader ? Promise.resolve(null) : this.loader.request(({ signal }) => this.read(signal), { quiet, coalesce });
   }
   mountTimeline(content, timeline) {
     const scroll = this.contentEl.scrollTop;
@@ -655,16 +656,29 @@ class TrajectoryModal extends HistoryModalBase {
     this.watch([
       [ws, "orbit-reviews:changed", p => { if (!p || p === this.path) sched(); }],
       [ws, "orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), sched)],
-      [ws, "orbit-moves:changed", sched],
+      [ws, "orbit-moves:changed", () => {
+        const path = followPath(identity(this.app), this.path);
+        if (path === this.path) sched(); else this.moved(path);
+      }],
+      [this.app.vault, "rename", (file, old) => this.moved(renamedPath(this.path, file?.path, old))],
       [cache, "changed", f => { if (f?.path === this.path) sched(); }],
     ]);
     void this.load();
+  }
+  moved(path) {
+    if (!path || path === this.path || this.closed) return;
+    clearTimeout(this.timer);
+    this.path = path;
+    this.row = this.drawn = null;
+    this.openDecision.hidden = true;
+    this.renderHero(null);
+    void this.load({ quiet: true, coalesce: false });
   }
   journalKey() {
     const api = identity(this.app);
     try {
       const id = reviewsApi(this.app)?.get(this.path)?.decisionId || "", dec = id ? api?.get("decision", id) : null;
-      const comments = journalListing(api, "comment"), roots = new Set(comments.filter(r => r.values?.documentId === r.id && r.values?.anchor?.path === this.path).map(r => r.id));
+      const comments = journalListing(api, "comment"), roots = reviewRoots(api, comments, this.path);
       return JSON.stringify([id, dec?.heads || null, headsOf(id ? decisionRecords(api, "ballot", id) : []), headsOf(comments.filter(r => roots.has(r.values?.documentId)))]);
     } catch { return ""; }
   }
@@ -674,20 +688,21 @@ class TrajectoryModal extends HistoryModalBase {
     this.close();
     await this.app.workspace.getLeaf(false).openFile(f);
   }
-  async read() {
-    const reviews = reviewsApi(this.app);
+  async read(signal) {
+    const reviews = reviewsApi(this.app), path = this.path;
     if (!reviews) throw new Error("Update and enable Orbit Identity first.");
-    const row = reviews.get(this.path);
-    let timeline = await reviews.timeline(this.path);
-    const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
+    const row = reviews.get(path);
+    let timeline = await reviews.timeline(path);
+    if (signal?.aborted) return null;
+    const moved = [...moveEvents(identity(this.app), [path]), ...lifecycleEvents(this.app, [path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
-    const key = JSON.stringify([row, timeline, language()]);
+    const key = JSON.stringify([path, row, timeline, language()]);
     if (key === this.key && this.value) return this.value;
     this.key = key;
-    return (this.value = { row, timeline });
+    return (this.value = { path, row, timeline });
   }
   draw(content, value) {
-    if (this.closed || value === this.drawn) return;
+    if (this.closed || value.path !== this.path || value === this.drawn) return;
     this.drawn = value;
     this.row = value.row;
     this.renderHero(value.row, value.timeline);
