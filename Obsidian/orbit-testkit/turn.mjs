@@ -1,3 +1,5 @@
+import { createHook } from "node:async_hooks";
+
 const immediate = globalThis.setImmediate, time = globalThis.performance;
 const { port1: inbox, port2: outbox } = new MessageChannel();
 const waiting = [];
@@ -9,12 +11,10 @@ inbox.onmessage = () => {
 };
 inbox.unref();
 
-export const FILE_WORK_LIMIT_MS = 30_000;
-const isActive = names => process.getActiveResourcesInfo().some(name => names.has(name));
-const IMMEDIATE = new Set(["Immediate"]), FILE_WORK = new Set(["FSReqPromise", "FSReqCallback", "CloseReq"]);
+const isImmediatePending = () => process.getActiveResourcesInfo().includes("Immediate");
 
 export const nextTurn = () => new Promise(resolve => {
-  if (isActive(IMMEDIATE)) {
+  if (isImmediatePending()) {
     immediate(resolve);
     return;
   }
@@ -23,12 +23,22 @@ export const nextTurn = () => new Promise(resolve => {
   outbox.postMessage(null);
 });
 
+export const FILE_WORK_LIMIT_MS = 30_000;
+const FILE_WORK = new Set(["FSREQCALLBACK", "FSREQPROMISE", "FILEHANDLECLOSEREQ"]);
+const files = new Set();
+createHook({
+  trackPromises: false,
+  init(id, type) { if (FILE_WORK.has(type)) files.add(id); },
+  after(id) { files.delete(id); },
+  destroy(id) { files.delete(id); },
+}).enable();
+
 export async function realFileWork() {
-  if (!isActive(FILE_WORK)) return false;
+  if (!files.size) return false;
   const startedAt = time.now();
-  do {
+  while (files.size) {
     if (time.now() - startedAt > FILE_WORK_LIMIT_MS) throw new Error(`Real file operations did not end within ${FILE_WORK_LIMIT_MS} ms`);
     await new Promise(resolve => immediate(resolve));
-  } while (isActive(FILE_WORK));
+  }
   return true;
 }
