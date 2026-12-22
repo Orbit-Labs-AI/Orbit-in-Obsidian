@@ -10,6 +10,7 @@ const O = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const A = v => (Array.isArray(v) ? v : []);
 const F = Object.freeze, S = s => s.split(" ");
 const MAX_E = 200;
+const DAY = 864e5, UNDO_TAKEOVER_MS = DAY;
 const ACTIONS = S("archive delete restore"), STATES = S("planned partial applied rolled-back");
 const IC = S("keep archive delete left restore"), STEPS = S("fact flag field purge promote none"), AC = S("keep archive delete");
 const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
@@ -90,6 +91,14 @@ function restoredRecords(file, source) {
   return paths;
 }
 
+function undoDue(o, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
+  if (!o || o.action === "restore") return { due: false, firstSeen };
+  if (o.actor === actor) return { due: true, firstSeen };
+  const s = admin ? (Number.isFinite(firstSeen) && firstSeen > 0 ? firstSeen : now) : firstSeen;
+  return { due: admin && now - s >= takeoverMs, firstSeen: s };
+}
+const pendingOn = (l, d) => A(l).filter(o => o?.state === "planned" && o.device === d);
+
 function validAction(v) {
   keys(v, AKEYS);
   chk(hdrOk(v) && st(v.id, 64) && v.id && ALOGIN.test(T(v.actor)) && AK.includes(v.action) && st(v.target, 1100) && st(v.cause, 1100)
@@ -110,5 +119,5 @@ const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); r
 
 module.exports = {
   AC, KEYS, STATES, live, validOperation, operationText, parseOperation, operationAt, createOperation, withState, restoredRecords,
-  validAction, createAction, actionLine, actionFile, KIND, T, O, A, st, chk, pick,
+  DAY, UNDO_TAKEOVER_MS, undoDue, pendingOn, validAction, createAction, actionLine, actionFile, KIND, T, O, A, S, st, chk, pick,
 };
