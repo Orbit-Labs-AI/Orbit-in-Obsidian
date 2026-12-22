@@ -192,7 +192,7 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 4. An owner who was entered by hand starts anew: what the earlier one had set no longer counts.
 5. With more than 200 possible ways the page counts as `owner` until its owner or an admin chooses again.
 6. A line stands behind the one that it names in `after`, whatever the clocks say. Only between other lines the time decides.
-7. Who is an admin today decides, not who was one when the line was written.
+7. A line counts by the role that its author had when they wrote it, not by today's list of admins. Where nobody can tell the role, the line can close a page and never opens one.
 
 ### How the record follows its page
 

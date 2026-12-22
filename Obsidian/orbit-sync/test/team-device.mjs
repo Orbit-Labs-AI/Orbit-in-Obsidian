@@ -31,7 +31,7 @@ export function device(s, login, { folder = s[login], members = MEMBERS } = {}) 
   const engine = engineFor(s, folder, { git, hooks: {
     protection: hook("protection", null), privateFolder: hook("privateFolder", ""), access: hook("access", null), accessFallback: hook("accessFallback", null), accessAudit: hook("accessAudit", null),
     accessContext: () => ({ memberRoot: "", members, key: "" }), filterCommit: (paths, options) => config.filterCommit(paths, options), afterRevert: paths => config.afterRevert(paths),
-    afterCommit: (staged, detail) => { void config.afterCommit(staged, detail); }, afterIntegrate: info => config.afterIntegrate(info.changed, info.before), verifyObsidian: info => config.verifyPulledObsidian(info.changed, info.before),
+    afterCommit: (staged, detail) => { void config.afterCommit(staged, detail); }, afterIntegrate: info => config.afterIntegrate(info.changed, info.before), verifyObsidian: info => config.verifyPulledObsidian(info.changed, info.before, info.here),
     members: () => members, onAccessHeld: info => notices.push(info),
   } });
   const start = () => {
