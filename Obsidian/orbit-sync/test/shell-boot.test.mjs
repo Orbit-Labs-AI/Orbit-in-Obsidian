@@ -120,6 +120,16 @@ test("Loaded before Obsidian reads its layout, Orbit Sync installs its one-shot 
   delete Object.getPrototypeOf(app.workspace).readWorkspaceFile;
 });
 
+test("the team file API refuses reads before verification is available", async t => {
+  const plugin = new SyncPlugin(makeApp(), manifest);
+  plugin.boot = async () => {};
+  await plugin.onload();
+  t.after(() => plugin.unloadAll());
+  await assert.rejects(plugin.api.readTeamFile("projects.json"));
+  plugin.configSync = { readTeamFile: async name => name };
+  assert.equal(await plugin.api.readTeamFile("registries.json"), "registries.json");
+});
+
 test("onload reads only device.json, after registering every command; the team settings are read when the engine starts", async () => {
   const app = makeApp();
   const reads = [];

@@ -66,6 +66,15 @@ function createPageHost({
       return fileAt(filePath);
     },
     async delete(file) { disk.delete(file.path); objects.delete(file.path); emit("delete", file); },
+    async rename(file, to) {
+      const from = file.path, name = to.split("/").at(-1);
+      disk.set(to, disk.get(from));
+      disk.delete(from);
+      objects.delete(from);
+      Object.assign(file, { path: to, name, basename: name.replace(/\.[^.]+$/, "") });
+      objects.set(to, file);
+      emit("rename", file, from);
+    },
     adapter: {
       getBasePath: () => base,
       exists: async item => disk.has(item) || Boolean(folderAt(item)),

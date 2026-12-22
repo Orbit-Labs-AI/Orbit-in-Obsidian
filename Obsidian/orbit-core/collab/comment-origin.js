@@ -79,7 +79,39 @@ function locateEnd(text, parsed, end, side) {
   return { at: Math.min(ext.to, ext.from + end.inner), exact: false, strong: false, decisive: false };
 }
 
+function extendedEnds(range, text, prefix = "") {
+  const locate = (body, compact) => {
+    const edge = (record, start) => {
+      const right = compact(start ? record.quote : record.context), marker = compact(start ? record.context + record.quote : record.quote + record.context);
+      const left = marker.slice(0, marker.length - right.length), quote = start ? right : left, context = start ? left : right;
+      if (!quote.trim()) return null;
+      const hit = body.indexOf(marker), found = hit >= 0, needle = found ? marker : quote, at = found ? hit : body.indexOf(quote);
+      if (at < 0 || body.indexOf(needle, at + 1) >= 0) return null;
+      const offset = start ? at + (found ? context.length : 0) : at + quote.length;
+      return { offset, exact: context.trim() ? found : offset === (start ? 0 : body.length) };
+    };
+    const start = edge(range.start, true), end = edge(range.end, false);
+    if (!start || !end || (!start.exact && !end.exact) || end.offset <= start.offset) return null;
+    if (prefix && !body.startsWith(compact(prefix), start.offset)) return null;
+    return { from: start.offset, to: end.offset, above: start.exact, below: end.exact, exact: start.exact && end.exact && end.offset - start.offset === range.length, strong: true };
+  };
+  const direct = locate(text, s => s);
+  if (direct) return direct;
+  const compact = s => s.split("\n").map((line, i, lines) => i + 1 < lines.length ? line.trimEnd() : line).join("\n"), body = compact(text), found = locate(body, compact);
+  if (!found) return null;
+  const rawOffset = offset => {
+    let raw = 0, clean = 0;
+    for (let i = body.indexOf("\n"); i >= 0 && i < offset; i = body.indexOf("\n", clean)) {
+      raw = text.indexOf("\n", raw) + 1;
+      clean = i + 1;
+    }
+    return raw + offset - clean;
+  };
+  return { ...found, from: rawOffset(found.from), to: rawOffset(found.to), exact: false };
+}
+
 function resolveEnds(range, text, parsed) {
+  if (range.length > LEGACY_QUOTE) return extendedEnds(range, text);
   const s = locateEnd(text, parsed, range.start, "start"), e = locateEnd(text, parsed, range.end, "end");
   if (!s || !e || e.at <= s.at || (!s.decisive && !e.decisive)) return null;
   return { from: s.at, to: e.at, exact: s.exact && e.exact && e.at - s.at === range.length, strong: s.strong && e.strong };
@@ -91,13 +123,21 @@ const fallbackLocation = (parsed, range) => {
   return { level: fb.level, from: fb.from, to: fb.to, line: fb.line };
 };
 
-function resolveRange(range, raw, legacy, { key = "" } = {}) {
+function resolveRange(range, raw, legacy, { key = "", anchor = null } = {}) {
   const text = normalized(raw), parsed = parseStructure(text, key);
   if (range.mode === "structure") {
     const found = resolveStructure(range.structure, text, { structure: parsed });
     return found.status === "attached"
       ? { ...attachedAt(text, found.from, found.to, found.exact, true, found.moved ? "moved" : "structure"), mode: "structure" }
       : { ...legacy, status: found.status === "ambiguous" ? "ambiguous" : "detached", fallback: fallbackLocation(parsed, range), via: "structure", mode: "structure" };
+  }
+  if (range.length > LEGACY_QUOTE) {
+    if (key && key === anchor?.documentHash && range.start.offset === anchor.from && range.end.offset <= text.length && text.startsWith(anchor.quote, anchor.from)) {
+      return attachedAt(text, anchor.from, range.end.offset, true, true, "ends");
+    }
+    const ends = resolveEnds(range, text, parsed);
+    return ends ? attachedAt(text, ends.from, ends.to, legacy.exact && ends.exact, true, "ends")
+      : { status: "detached", fallback: fallbackLocation(parsed, range), via: "ends" };
   }
   const truncated = range.length > (legacy.quote?.length || 0) && legacy.status === "attached";
   if ((legacy.status === "attached" && !truncated) || legacy.status === "ambiguous") return { ...legacy, via: legacy.via || "text" };
@@ -119,4 +159,4 @@ function legacyEnd(text, from, to) {
   return end > from ? end : cutAt(text, from + LEGACY_QUOTE);
 }
 
-module.exports = { QUOTE_MAX, LEGACY_QUOTE, blobId, versionOf, excerpt, captureOrigin, validateOrigin, captureRange, validateRange, resolveRange, resolveEnds, legacyEnd, cutAt };
+module.exports = { QUOTE_MAX, LEGACY_QUOTE, blobId, versionOf, excerpt, captureOrigin, validateOrigin, captureRange, validateRange, resolveRange, resolveEnds, extendedEnds, legacyEnd, cutAt };

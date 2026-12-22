@@ -31,6 +31,90 @@ async function markdownReceived(host, source) {
 }
 
 describe("decision dialog rendering", () => {
+  it("a shared language change keeps raw edits, option IDs and one keymap until Save", async () => {
+    const host = await dialogHost(), id = await host.decision(), modal = host.openDialog(id), child = modal.child;
+    host.click(child.editButton);
+    host.type(child.titleInput, "New question?");
+    host.type(child.editing.rows[0].input, "  New first  ");
+    host.type(child.editing.quorum, "");
+    host.load("orbit-core/runtime/i18n.js").configureI18n({ language: "zh-CN" });
+    host.app.workspace.trigger("orbit-language:changed");
+    host.env.flushFrames();
+    await host.settle();
+    assert.equal(child.titleInput.value, "New question?");
+    assert.equal(child.editing?.rows[0].input.value, "  New first  ");
+    assert.equal(child.editing?.quorum.value, "");
+    assert.equal(host.app.keymap.stack.length, 1);
+    assert.equal(host.api.get("decision", id).history.length, 1);
+    host.type(child.editing.quorum, "1");
+    host.click(child.editSaveButton);
+    await host.settle();
+    const values = host.api.get("decision", id).values;
+    assert.deepEqual([values.title, values.options[0].id, values.options[0].label], ["New question?", "a", "New first"]);
+    assert.equal(host.app.keymap.stack.length, 0);
+    modal.close();
+  });
+
+  it("an embedded edit waits through a missing provider, missing vote and diagnostics without writing as a different maintainer", async () => {
+    const host = await dialogHost(), id = await host.decision();
+    const identity = host.app.plugins.plugins["orbit-identity"], { api } = host;
+    const box = host.doc.createElement("div");
+    host.doc.body.appendChild(box);
+    const mounted = host.plugin.mountDecisionDetail(box, id), { child } = mounted;
+    const refresh = () => { host.app.workspace.trigger("orbit-identity:changed"); host.env.flushFrames(); };
+    host.click(child.editButton);
+    host.type(child.titleInput, "Local title");
+    host.type(child.editing.rows[0].input, "Local option");
+    identity.api = undefined;
+    refresh();
+    assert.equal(child.editing?.rows[0].input.value, "Local option");
+    host.type(child.titleInput, "Revised locally");
+    assert.ok(child.editSaveButton.disabled);
+    identity.api = { ...api, get: () => null };
+    refresh();
+    assert.ok(child.editSaveButton.disabled);
+    identity.api = { ...api, errors: () => ["read failed"] };
+    refresh();
+    assert.ok(child.editSaveButton.disabled);
+    identity.api = { ...api, isAdmin: () => true };
+    host.device.as("bob");
+    refresh();
+    assert.ok(!child.editing || child.editSaveButton.disabled);
+    assert.equal(api.get("decision", id).history.length, 1);
+    host.device.as("alice");
+    identity.api = api;
+    refresh();
+    assert.equal(child.titleInput.value, "Revised locally");
+    assert.equal(child.editing?.rows[0].input.value, "Local option");
+    assert.equal(child.editSaveButton.disabled, false);
+    assert.equal(host.app.keymap.stack.length, 1);
+    mounted.destroy();
+    assert.equal(host.app.keymap.stack.length, 0);
+  });
+
+  it("remounting a vote keeps unsaved fields against the original heads, not the newer vote", async () => {
+    const host = await dialogHost(), id = await host.decision(), box = host.doc.createElement("div");
+    host.doc.body.appendChild(box);
+    const first = host.plugin.mountDecisionDetail(box, id);
+    first.child.startEdit();
+    host.type(first.child.titleInput, "Unsaved");
+    host.type(first.child.editing.rows[1].input, "Second changed");
+    const editDraft = first.editDraft();
+    first.destroy();
+    const d = host.api.get("decision", id);
+    await host.api.mutate("decision", id, { title: "From elsewhere" }, { expectedHeads: d.heads });
+    const second = host.plugin.mountDecisionDetail(box, id, { editDraft });
+    assert.deepEqual(second.child.editing?.heads, d.heads);
+    assert.equal(second.child.titleInput.value, "Unsaved");
+    assert.equal(second.child.editing.rows[1].input.value, "Second changed");
+    await assert.rejects(second.child.saveEdit(), /changed elsewhere/);
+    assert.equal(host.api.get("decision", id).values.title, "From elsewhere");
+    second.child.cancelEdit();
+    assert.equal(host.app.keymap.stack.length, 0);
+    assert.ok(!second.editDraft());
+    second.destroy();
+  });
+
   it("opening a decision builds no Live Preview editor until the member opens the context editor or chooses Other", async () => {
     const host = await withEditors();
     await host.decision();
@@ -189,6 +273,17 @@ describe("decision dialog rendering", () => {
     host.app.workspace.trigger("orbit-workspace:changed");
     host.env.flushFrames();
     assert.equal(refreshes, 3);
+    modal.close();
+  });
+
+  it("a held decision in details explains whether this device needs an update or a repair", async () => {
+    const host = await dialogHost();
+    host.api.held = () => ({ hold: "newer" });
+    const modal = host.openDialog();
+    assert.match(modal.child.bannerEl.textContent, /newer Orbit build/);
+    host.api.held = () => ({ hold: "broken" });
+    modal.child.refresh();
+    assert.match(modal.child.bannerEl.textContent, /cannot be read on this device/);
     modal.close();
   });
 
