@@ -7,6 +7,7 @@ export const DEFAULT_NOW = "2026-11-20T09:00:00.000Z";
 export const HIDDEN_THROTTLE_MS = 1000;
 const MAX_STEPS = 100_000;
 const QUIET_TURNS = 2;
+const PLANNING = Object.freeze(["setTimeout", "setInterval", "setImmediate", "requestAnimationFrame", "requestIdleCallback"]);
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const EXCERPT_CHARS = 80;
 
@@ -69,11 +70,12 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
   };
   const raise = () => throwAll(thrown.splice(0));
 
+  let group = null;
   const add = (kind, callback, waitMs, args = [], extra = {}) => {
     if (typeof callback !== "function") throw new TypeError(`The callback of a ${kind} must be a function`);
     const id = nextId;
     nextId += 1;
-    entries.set(id, { id, kind, callback, args, waitMs, at: awakeMs + waitMs, order: nextOrder, ...extra });
+    entries.set(id, { id, kind, callback, args, waitMs, at: awakeMs + waitMs, order: nextOrder, group, ...extra });
     nextOrder += 1;
     return id;
   };
@@ -343,15 +345,31 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       frameAt = null;
     },
     device({ offsetMs = 0, random = Math.random } = {}) {
+      const own = Symbol("device");
+      const mine = make => (...args) => {
+        const before = group;
+        group = own;
+        try {
+          return make(...args);
+        } finally {
+          group = before;
+        }
+      };
+      const planned = Object.fromEntries(PLANNING.map(name => [name, mine(host[name])]));
       return {
         now: () => wallMs + offsetMs,
         monotonic: () => monotonicMs,
         random,
-        setTimeout: host.setTimeout,
-        clearTimeout: host.clearTimeout,
+        ...host,
+        ...planned,
+        globals: () => clock.globals({ offsetMs, host: { ...host, ...planned }, plan: mine(add) }),
+        pending: () => [...entries.values()].filter(entry => entry.group === own).length,
+        stop() {
+          for (const entry of [...entries.values()]) if (entry.group === own) entries.delete(entry.id);
+        },
       };
     },
-    globals({ offsetMs = 0 } = {}) {
+    globals({ offsetMs = 0, host: hostFunctions = host, plan = add } = {}) {
       const channelClass = class MessageChannel {
         constructor() {
           const make = () => ({
@@ -367,13 +385,13 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
           for (const [port, peer] of [[this.port1, this.port2], [this.port2, this.port1]]) {
             port.postMessage = data => {
               if (port.closed) return;
-              add("message", () => { if (!peer.closed) peer.onmessage?.({ data }); }, 0);
+              plan("message", () => { if (!peer.closed) peer.onmessage?.({ data }); }, 0);
             };
           }
         }
       };
       return {
-        ...host,
+        ...hostFunctions,
         Date: dateClass(() => wallMs + offsetMs),
         performance: {
           now: () => monotonicMs,
@@ -386,8 +404,8 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
           clearMeasures() {},
         },
         MessageChannel: channelClass,
-        scheduler: { yield: () => new Promise(resolve => add("message", resolve, 0)) },
-        sleep: ms => new Promise(resolve => host.setTimeout(resolve, ms)),
+        scheduler: { yield: () => new Promise(resolve => plan("message", resolve, 0)) },
+        sleep: ms => new Promise(resolve => hostFunctions.setTimeout(resolve, ms)),
       };
     },
     install(t, options) {
