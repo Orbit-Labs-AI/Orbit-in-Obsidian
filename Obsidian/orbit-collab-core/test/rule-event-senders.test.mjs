@@ -6,7 +6,7 @@ import { checkSites, isMemberName, isPunct, literalText } from "./helpers/source
 import { callsOf, chainStart, itemsOf, traceAcross } from "./helpers/value-trace.mjs";
 
 const SENDER_RULE = "An Orbit event that somebody waits for has a sender in the suite: a name that nobody triggers, or that its sender no longer uses, leaves the waiting code asleep for good.";
-const EVENT_NAME = /^orbit-[a-z-]+:[a-z-]+$/;
+const EVENT_NAME = /^orbit-[a-z0-9-]+:[a-z0-9-]+$/;
 
 function namesGivenTo(tree, verb) {
   const names = [];
@@ -25,6 +25,7 @@ function namesGivenTo(tree, verb) {
       if (!step || followed.has(step)) continue;
       followed.add(step);
       for (const caller of models) {
+        if (!caller.text.includes(leaf.fn.name)) continue;
         for (const call of callsOf(caller, leaf.fn.name)) if (calls(caller, leaf.fn, call)) waiting.push({ model: caller, item: call.items[leaf.position], path: leaf.path });
       }
     }
@@ -32,9 +33,15 @@ function namesGivenTo(tree, verb) {
   return names;
 }
 
-function namesListedWith(tree, known) {
+function namesListedWith(tree, known, waits) {
+  const traced = new Set(waits.map(({ model, index }) => model.tokens[model.enclosing[index]]));
   return tree.files.map(tree.modelOf).flatMap(model => {
-    const lists = new Set(model.tokens.flatMap((token, index) => (known.has(literalText(token)) && isPunct(model.tokens[model.enclosing[index]], "[") ? [model.enclosing[index]] : [])));
+    const lists = new Set();
+    model.tokens.forEach((token, index) => {
+      if (token.type !== "string" && token.type !== "template") return;
+      const open = model.enclosing[index];
+      if (isPunct(model.tokens[open], "[") && !traced.has(model.tokens[open]) && known.has(literalText(token))) lists.add(open);
+    });
     return [...lists].flatMap(open => itemsOf(model, open)).flatMap(item => {
       const text = item && item.start === item.end ? literalText(model.tokens[item.start]) : null;
       return text === null ? [] : [{ model, index: item.start, text }];
@@ -44,8 +51,9 @@ function namesListedWith(tree, known) {
 
 function senderlessSites(tree) {
   const sent = new Set(namesGivenTo(tree, "trigger").map(({ text }) => text));
+  const waits = namesGivenTo(tree, "on");
   const sites = new Map();
-  for (const { model, index, text } of [...namesGivenTo(tree, "on"), ...namesListedWith(tree, sent)]) {
+  for (const { model, index, text } of [...waits, ...namesListedWith(tree, sent, waits)]) {
     if (EVENT_NAME.test(text) && !sent.has(text)) sites.set(`${model.rel}:${index}:${text}`, { file: model.rel, line: model.lineOf(index), key: `waits for ${text}` });
   }
   return [...sites.values()];
@@ -104,6 +112,27 @@ describe("events and their senders", () => {
         "}",
       ],
     })), []);
+  });
+
+  it("only the event column of a route needs a sender, not the command dispatched by the listener", () => {
+    const sites = senderlessSites(plantedTree({
+      "orbit-board/src/routes.js": [
+        "app.workspace.trigger('orbit-sync:pulled');",
+        "const routes = [['orbit-sync:pulled', 'orbit-board:open-board'], ['orbit-sync:absent', 'orbit-board:close-board']];",
+        "for (const [event, cmd] of routes) app.workspace.on(event, () => app.commands.executeCommandById(cmd));",
+        "for (const [cmd, event] of [['orbit-board:open-board', 'orbit-sync:pulled']]) app.workspace.on(event, () => app.commands.executeCommandById(cmd));",
+      ],
+    }));
+    assert.deepEqual(sites.map(site => site.key), ["waits for orbit-sync:absent"]);
+  });
+
+  it("versioned events require a sender for the version the listener uses", () => {
+    const sites = senderlessSites(plantedTree({ "orbit-board/src/planted.js": [
+      "ws.trigger('orbit-sync:changed-v1');",
+      "for (const event of new Set(['orbit-sync:changed-v1', 'orbit-sync:changed-v2'])) ws.on(event, refresh);",
+      "ws.on('orbit-sync2:changed', refresh);",
+    ] }));
+    assert.deepEqual(sites.map(site => site.key), ["waits for orbit-sync:changed-v2", "waits for orbit-sync2:changed"]);
   });
 
   it(SENDER_RULE, t => {

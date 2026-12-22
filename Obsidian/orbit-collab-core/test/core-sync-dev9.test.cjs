@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const { loadLocal } = require("./load.cjs");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { newId } = require("../../orbit-core/runtime/ids");
 const docMeta = require("../document-metadata");
 const properties = require("../../orbit-core/collab/properties");
 const access = require("../../orbit-core/collab/access");
@@ -153,20 +154,20 @@ test("orbit-identity request-router awaits remindersReady once the layout is rea
   assert.deepEqual(acked, { id: "task:1", ok: true });
 });
 
-test("IndexedJournal secondary indexes match exact semantics and invalidate on mutate, purge, and admin change", async () => {
+test("votes, comments and what a deletion takes along are found at once after a change, a deletion and a change of the admins", async () => {
   let actor = "alice";
   let admins = new Set(["yhyfhgs"]);
   const adapter = new MemoryAdapter();
-  const journal = new core.Journal({
+  const journal = new Journal({
     adapter,
     actor: () => actor,
     isAdmin: login => admins.has(login),
   });
   await journal.refresh();
 
-  const dId = core.newId();
+  const dId = newId();
   await journal.mutate("decision", dId, {
-    title: "Adopt indexed journal?",
+    title: "Adopt the shared log?",
     options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
     mode: "single",
     allowOther: false,
@@ -185,8 +186,8 @@ test("IndexedJournal secondary indexes match exact semantics and invalidate on m
 
   assert.equal(journal.decisionBallots(dId).length, 2);
 
-  const rootComment = core.newId();
-  const replyComment = core.newId();
+  const rootComment = newId();
+  const replyComment = newId();
   await journal.mutate("comment", rootComment, {
     taskId: "", decisionId: dId, documentId: "", parentId: "", text: "Root comment", deleted: false, resolved: false, anchor: null,
   });
@@ -212,7 +213,7 @@ test("IndexedJournal secondary indexes match exact semantics and invalidate on m
   assert.equal(journal.get("comment", replyComment), null);
   assert.equal(decisionComments().length, 0);
 
-  const tId = core.newId();
+  const tId = newId();
   actor = "alice";
   const created = await journal.mutate("task", tId, {
     title: "Owner task", description: "", status: "todo", assignee: "alice", priority: "low",
@@ -300,7 +301,7 @@ test("WorkspaceService loadScope avoids transient scopeError on revalidation and
   );
 
   let wsActor = "alice";
-  const journal = new core.Journal({ adapter, actor: () => wsActor, isAdmin: l => l === "yhyfhgs" });
+  const journal = new Journal({ adapter, actor: () => wsActor, isAdmin: l => l === "yhyfhgs" });
   await journal.refresh();
   await journal.mutate("member", "alice", { label: "Alice", aliases: [] });
   wsActor = "bob";
@@ -433,7 +434,7 @@ test("document-metadata, properties.parse, safe-markdown, and access caches resp
   assert.equal(container.children[1].textContent, "Second paragraph.");
 
   assert.equal(escapeHtmlOutsideCode("Fast <img src=x onerror=1> plain"), "Fast &lt;img src=x onerror=1> plain");
-  assert.equal(escapeHtmlOutsideCode("Keep `<b>` and escape <script>"), "Keep `<b>` and escape &lt;script>");
+  assert.equal(escapeHtmlOutsideCode("Keep `<b>` and escape <script>").replaceAll("\u2060", ""), "Keep `<b>` and escape &lt;script>");
 
   const parsed = access.parseAccess(JSON.stringify({
     schema: 1,

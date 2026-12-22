@@ -33,6 +33,11 @@ function parseProtection(text) {
   return { schema: SCHEMA, paths, allow, topLevel, gitHook, privateFolder };
 }
 
+function unprovenProtection(text) {
+  const { paths, topLevel } = parseProtection(text);
+  return { ...FALLBACK, paths: [...new Set([...FALLBACK.paths, ...paths])], topLevel };
+}
+
 const protectionInForce = read => read.value || (read.state === "unusable" ? FALLBACK : null);
 
 function parseEditRules(text, options) {
@@ -41,4 +46,4 @@ function parseEditRules(text, options) {
   return parsed;
 }
 
-module.exports = { parseProtection, protectionInForce, parseEditRules };
+module.exports = { parseProtection, unprovenProtection, protectionInForce, parseEditRules };

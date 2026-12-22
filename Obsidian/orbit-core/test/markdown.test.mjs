@@ -7,6 +7,7 @@ const {
   MAX_FRONTMATTER_LINE,
   bodyEquivalent,
   parseYamlKeyLine,
+  splitFrontmatter,
 } = require("../markdown/frontmatter.js");
 const {
   digest,
@@ -14,6 +15,7 @@ const {
   scanMarkdown,
   splitTableCells,
   structuralBlocks,
+  blockAnchor,
 } = require("../markdown/markdown.js");
 
 describe("orbit-core markdown & frontmatter", () => {
@@ -25,6 +27,15 @@ describe("orbit-core markdown & frontmatter", () => {
     const a = "\uFEFF---\r\ntitle: One\r\n---\r\nBody line\r\n\r\n";
     const b = "---\ntitle: Changed\n---\nBody line\n";
     assert.equal(bodyEquivalent(a, b), true);
+  });
+
+  it("the reader says where the properties stand in the page itself, whatever its line ends and with a byte order mark", () => {
+    for (const raw of ["---\na: 1\nb: 2\n---\nBody", "\uFEFF---\r\na: 1\r\nb: 2\r\n---\r\nBody", "--- \r\na: 1\nb: 2\r\n...", "---\r\na: 1\r\n\r\n---", "---\n---\n"]) {
+      const { from, to, frontmatter } = splitFrontmatter(raw);
+      assert.equal(raw.slice(from, to).replace(/\r\n/g, "\n"), frontmatter && `${frontmatter}\n`);
+      assert.match(raw.slice(0, from), /^\uFEFF?--- ?\r?\n$/);
+      assert.match(raw.slice(to), /^(?:---|\.\.\.)(?:\r?\n|$)/);
+    }
   });
 
   it("parses GFM pipe tables cleanly and computes safe anchorLine outside fenced code blocks (V3-16, V3-30)", () => {
@@ -52,7 +63,7 @@ describe("orbit-core markdown & frontmatter", () => {
 
     const paragraph = blocks.find(b => b.type === "paragraph" && b.start === 7);
     assert.equal(paragraph.end, 10);
-    assert.equal(paragraph.anchorLine, 7);
+    assert.equal(blockAnchor(md.split("\n"), paragraph).anchorLine, 7);
   });
 
   it("a deeply quoted checkbox and the task after it both stay readable", () => {
@@ -366,7 +377,8 @@ describe("orbit-core shared protected-text rules", () => {
       ["> 1. ~~~", ">", ">    ~~~", "> after"],
       ["* > ~~~", "  > body", "  > ~~~", "  after"],
       ["- ```", "  x", "  y", "- next"],
-      ["- parent", "  ~~~", "  x", "outside"],
+      ["- parent", "  ~~~", "pasted", "- next"],
+      ["- parent", "\t~~~", "", "outside"],
     ];
     for (const lines of cases) {
       const track = fences.fenceTracker();

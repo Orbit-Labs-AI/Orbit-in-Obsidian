@@ -796,7 +796,7 @@ class SyncEngine {
       };
       if (full) await commitStep(MANUAL.has(reason));
       else if (reason !== "hot") this.stats.statusSkipped++;
-      let pushes = 0, dirty = 0, pushed = false, counts = await this.counts(repo);
+      let pushes = 0, dirty = 0, pushed = false, aside = [], counts = await this.counts(repo);
       let fetchNow = this.needsFetch(repo, reason, counts);
       for (;;) {
         await this.checkPause();
@@ -805,11 +805,11 @@ class SyncEngine {
         let { ahead, behind } = counts;
         if (behind) {
           this.working();
-          try { await this.step("integrate", () => this.integrate(repo, ahead, null, dirty < 3)); }
+          try { await this.step("integrate", () => this.integrate(repo, ahead, null, dirty < 3, aside)); }
           catch (err) {
             if (!err?.commitFirst || dirty++ >= 3) throw err;
             this.checkRetired();
-            if (err.changed) await this.setAside(err.changed);
+            if (err.changed) aside = [...aside, ...await this.setAside(err.changed)];
             await commitStep(true); counts = await this.counts(repo); continue;
           }
           counts = await this.counts(repo); ({ ahead, behind } = counts);
@@ -1511,7 +1511,7 @@ class SyncEngine {
     try { return (changed = await this.integrateNow(...args)); }
     finally { void release?.(changed); }
   }
-  async integrateNow(repo, ahead, resumed = null, mayCommit = false) {
+  async integrateNow(repo, ahead, resumed = null, mayCommit = false, aside = []) {
     const before = resumed?.before || this.lastTips.head || await revParseHead(this.git);
     let target = resumed?.target || this.lastTips.remote || repo.tracking;
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges++; }
@@ -1529,12 +1529,13 @@ class SyncEngine {
     const typing = await this.composeWait(list);
     if (typing) throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", typing.join("\n"));
     await this.expectNotes(before, target, incoming.deleted);
-    let held = await this.stageHeldForPull(before, target, list), announced = null, waits = [];
+    let held = await this.stageHeldForPull(before, target, list), announced = null, waits = [], here;
     const lost = this.hooks.turnsLost?.();
     const written = new Map(incoming.entries.map(f => [f.path, f.now?.sha || ""]));
     try {
       const planned = await pullDelta(), changed = mayCommit ? await this.changedFiles(planned.entries) : [];
       if (changed.length) throw Object.assign(new Error("Files of this pull changed since the last commit."), { commitFirst: true, changed });
+      if (!resumed) here = await this.settingsBefore(planned.added, aside);
       this.markSelfWrite(planned.paths, 3000, written);
       announced = { before, target: targetCommit, added: planned.added, modified: planned.modified, deleted: planned.deleted };
       this.announce("pulling", announced);
@@ -1558,7 +1559,10 @@ class SyncEngine {
     try {
       await runAll([
         () => this.settleGoneNotes(),
-        () => this.verifyPulledObsidian(changed, before),
+        async () => {
+          const kept = await this.verifyPulledObsidian(changed, before, here);
+          await this.dropSpareCopies(aside.filter(i => kept.includes(i.path)));
+        },
         () => this.settleHeld(held),
         () => this.meetPulledNotes(changed, before, lost !== undefined && this.hooks.turnsLost() === lost),
       ]);
@@ -1589,13 +1593,28 @@ class SyncEngine {
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   isConfig(p) { return isProtectedConfig(p, this.settings.configDir); }
-  async verifyPulledObsidian(changed, before) {
-    if (!changed.some(p => this.isConfig(p)) || !this.hooks.verifyObsidian) return { verified: [], untrusted: [] };
-    const res = await this.hooks.verifyObsidian({ changed, before, git: this.git });
+  async settingsBefore(added, aside) {
+    const here = new Map(), copies = new Map(aside.map(i => [i.path, i.copy]));
+    for (const p of added.filter(i => this.isConfig(i))) {
+      try { here.set(p, await this.git.trimmed(["hash-object", "-w", "--stdin"], { input: await this.fs.readFile(this.workFile(copies.get(p) || p)) })); }
+      catch (err) { if (!["ENOENT", "ENOTDIR"].includes(err?.code)) here.set(p, null); }
+    }
+    return here;
+  }
+  async dropSpareCopies(aside) {
+    for (const { path: p, copy } of aside) {
+      const [own, spare] = await Promise.all([p, copy].map(i => this.fs.readFile(this.workFile(i)).catch(() => null)));
+      if (!own || !spare?.equals(own) || !await this.fs.unlink(this.workFile(copy)).then(() => true, () => false)) continue;
+      this.set({ setAside: this.state.setAside.filter(i => i.copy !== copy) });
+    }
+  }
+  async verifyPulledObsidian(changed, before, here = new Map()) {
+    if (!changed.some(p => this.isConfig(p)) || !this.hooks.verifyObsidian) return [];
+    const res = await this.hooks.verifyObsidian({ changed, before, here, git: this.git });
     const raw = Array.isArray(res) ? res : (res?.rolledBack || res?.untrusted || []);
     const rolled = raw.map(i => (typeof i === "string" ? i : i?.path)).filter(Boolean);
     for (const p of rolled) this.held.add(p);
-    return res;
+    return rolled;
   }
   async composeWait(list) {
     const composing = this.hooks.notes?.composing() || [], pulled = new Set(composing.length ? await list() : []);

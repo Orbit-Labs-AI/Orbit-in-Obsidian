@@ -4,7 +4,6 @@ const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 
-const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const NO_IDENTITY = "Enable Orbit Identity with API v1, then refresh this decision.";
 const NO_DECISION = "No decision matches {id}.";
@@ -58,7 +57,7 @@ const need = (ok, code, msg, values) => { if (!ok) throw coded(code, msg, values
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
 const queued = (plugin, fn) => (typeof plugin?.enqueue === "function" ? plugin.enqueue(fn) : fn());
 const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
-const routerOf = app => app?.[SHARED_KEY]?.router || null;
+const routerOf = app => app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router || null;
 const canPickMembers = api => typeof api?.pickMembers === "function";
 
 function provider(app) {
@@ -87,31 +86,45 @@ function followPage(api, path, options) {
 }
 
 const hasPages = values => Array.isArray(values?.links) && values.links.some(l => l?.kind === "page");
-const followLink = (api, link, options) => link?.kind === "page" ? { ...link, target: followPage(api, link.target, options) } : link;
+const pageLinks = () => require("../../orbit-core/collab/page-links");
+const placesOf = (api, record, options) => pageLinks().linkedPages(record, (path, written) => followPage(api, path, { ...options, ...written }));
+const followLink = (api, places, link, options) => link?.kind === "page" ? { ...link, target: places.get(link.target) ?? followPage(api, link.target, options) } : link;
 
-function followedLinks(api, values, options) {
+const placeOf = (api, record, link) => placesOf(api, record).get(link.target) ?? followPage(api, link.target);
+
+function deletedAt(api, record, link) {
+  const written = pageLinks().whenLinked(record, link.target);
+  try {
+    const { state, path } = written ? api.documentLifecycle.status(link.target, written) : {};
+    return state === "deleted" ? path || link.target : "";
+  } catch { return ""; }
+}
+
+function followedLinks(api, record, options) {
+  const { values } = record;
   if (!hasPages(values)) return values;
-  const seen = new Set(), links = [];
+  const seen = new Set(), links = [], places = placesOf(api, record, options);
   for (const l of values.links) {
-    const next = followLink(api, l, options);
+    const next = followLink(api, places, l, options);
     const k = `${next?.kind}\0${next?.target}`;
     if (!seen.has(k)) { seen.add(k); links.push(next); }
   }
   return { ...values, links };
 }
 
-async function linksForWrite(api, values, remove = []) {
+async function linksForWrite(api, record, remove = []) {
+  const { values } = record;
   if (!hasPages(values)) return { values, remove };
   try {
     if (api.team().decisionFormat !== 2 || !await api.moves?.current?.()) return { values, remove };
   } catch { return { values, remove }; }
-  const options = { sure: true };
-  return { values: followedLinks(api, values, options), remove: remove.map(link => followLink(api, link, options)) };
+  const options = { sure: true }, places = placesOf(api, record, options);
+  return { values: followedLinks(api, record, options), remove: remove.map(link => followLink(api, places, link, options)) };
 }
 
-async function withMovedLinks(api, values, patch) {
+async function withMovedLinks(api, record, patch) {
   if (patch.links || Object.hasOwn(patch, "taskId")) return patch;
-  const { values: f } = await linksForWrite(api, values);
+  const { values } = record, { values: f } = await linksForWrite(api, record);
   return f === values || JSON.stringify(f.links) === JSON.stringify(values.links) ? patch : { ...patch, links: f.links };
 }
 
@@ -192,7 +205,7 @@ const notifyError = error => new Notice(t("Orbit Decisions: {message}", { messag
 module.exports = {
   COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
   MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, BALLOT_CHANGED, VOTES_CHANGED, STALE_DECISION, IDENTITY_CHANGED, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
-  manages, isAdmin, personName, followPage, followedLinks, linksForWrite, withMovedLinks, boardProvider, canOpenTask,
+  manages, isAdmin, personName, followPage, followedLinks, placeOf, deletedAt, linksForWrite, withMovedLinks, boardProvider, canOpenTask,
   openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
   errorMessage, agentError, endRefusal, notifyError,
 };
