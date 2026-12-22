@@ -13,9 +13,9 @@ const C = require("./core-constants");
 const { assertCanEdit, canEdit } = require("./permissions");
 const T = require("./decisions-tally");
 const P = require("./pack");
-const { gitIgnores } = require("../node/git-ignores");
 
 const { has, plain, ensure, validLogin, iso, stable, validId, clone, freeze, inBatches, keyOf, splitKey, namesOf, byId } = C;
+const { pushMap } = P;
 const agentId = () => require("./agent-identity");
 let _ast, _git, _staged;
 const cmpTime = (a, b) => (_ast ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -29,7 +29,6 @@ const OPTS = new Set([
 ]);
 const J_FILE = /^[0-9a-f-]{36}\.json$/;
 const P_FILE = /^[0-9a-f-]{36}(?:\.index)?\.json$/;
-const P_TMP = /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/;
 const SKIP_NAMES = new Set(["README.md", ".DS_Store"]);
 const ENV_KEYS = new Set(["schema", "id", "entity", "entityId", "actor", "at", "parents", "patch", "admin"]);
 const FLAG_KEYS = new Set(["schema", "id", "actor", "at", "flag", "entities", "choice"]);
@@ -39,19 +38,16 @@ const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device 
 const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
 const UUID_COL = "UUID collision: no file was overwritten. Retry the action.";
 const CLOSED = "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.";
-const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.";
 const ADMIN_LOST = "You are no longer an admin of this team, so your change to someone else's item was not saved.";
 const NOT_READABLE = "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.";
 const READ_AGAIN = "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.";
 const UNREAD_STOPS_MS = 120000;
 const DECIDING = new Set(["legacy", "events", "purged", "flags"]);
-const DISAGREE = "Event copies disagree; preserve both and review.";
 const BAD_FLAG = "Unexpected flag filename; keep it for review.";
 const BAD_PACK = "Unexpected history pack filename; keep it for review.";
 const NESTED_EV = "Unexpected nested journal folder. Preserve it and inspect before writing.";
 const PLACES = [["legacy", () => C.LEGACY_ROOT], ["events", C.ROOT_OF], ["purged", C.PURGED_OF], ["flags", C.FLAGS_OF], ["packs", C.PACKS_OF], ["admin", C.ADMIN_OF]];
 
-const pushMap = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(v); };
 const addMulti = (m, k, v) => {
   const c = m.get(k);
   if (c === undefined) m.set(k, v);
@@ -181,25 +177,25 @@ class Journal {
       onChange: o.onChange ?? (() => {}), onRemoved: fn(o.onRemoved, null), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
       _adminOf: fn(o.isAdmin, () => false), storeEvents: o.storeEvents === true, _nextFrame: fn(o.nextFrame, null),
       team: fn(o.team, () => null), _fileStat: fn(o.fileStat, null),
-      _checkIgnore: fn(o.checkIgnore, list => gitIgnores(this._base(), list)),
+      _checkIgnore: fn(o.checkIgnore, undefined),
       limits: Object.freeze({ activeEvents: Number.isSafeInteger(o.limits?.activeEvents) && o.limits.activeEvents > 0 ? o.limits.activeEvents : C.MAX_ACTIVE_EVENTS }),
       configDir: typeof o.configDir === "string" && o.configDir ? o.configDir : ".obsidian",
-      diagnostics: [], notes: [], passNotes: [],
+      diagnostics: [], notes: [],
       generations: { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 },
       counts: { read: 0, cached: 0 },
       _q: Promise.resolve(), _lq: Promise.resolve(), _cq: Promise.resolve(),
       _sEpoch: 0, _uEpoch: 0, _lEpoch: -1, _loads: 0, _cGen: 0, _unver: 0,
       _sig: "", _packList: "", _cLayout: "", _cFail: "",
       _cListed: false, _disposed: false, _verifying: false, _readRetry: storeRetry(() => this._readAgain()),
-      _held: { files: [], records: [], ignored: [] },
+      _held: { files: [], records: [], ignored: [] }, _where: {},
       _stats: { active: 0, hidden: 0, loose: 0, packs: 0 },
     });
     for (const k of [
       "records", "receipts", "adminReceipts", "coldTopicInfo", "loaded", "looseFiles",
       "_metaF", "_stale", "_warmB", "_warmF", "_hiddenBy", "_hidden", "_flagged", "_bodies", "_proj",
-      "_cGroups", "_packF", "_groups", "_loose", "_rootP", "_packed", "_packedT", "_packs", "_recT", "_heldK", "_failF", "_unread",
+      "_cGroups", "_packF", "_groups", "_loose", "_packs", "_recT", "_heldK", "_failF", "_unread",
     ]) this[k] = new Map();
-    for (const k of ["purged", "warm", "_lastIds", "_links", "_skipR", "_thawed", "_legacy", "_heldR", "_heldL", "_askAgain"]) this[k] = new Set();
+    for (const k of ["purged", "warm", "_lastIds", "_links", "_skipR", "_thawed", "_heldR", "_heldL", "_askAgain"]) this[k] = new Set();
     for (const k of ["_ov", "_ver", "_copies", "_listW"]) this[k] = new WeakMap();
     this._adminCheck = l => this.isAdmin(l);
   }
@@ -242,7 +238,7 @@ class Journal {
   serialize(fn) { return this._chain("_q", fn); }
   _assertOpen() { ensure(!this._disposed, CLOSED); }
   _change(fn) { return this.serialize(() => { this._assertOpen(); return fn(); }); }
-  _assertActor(actor) { ensure(this.actor() === actor, ACCOUNT_CHANGED); }
+  _assertActor(actor) { ensure(this.actor() === actor, C.ACCOUNT_CHANGED); }
   _assertOwnerOrAdmin(owner, actor) { ensure(owner === actor || this.isAdmin(actor), ADMIN_LOST); }
   get stats() { return this._stats; }
   errors() { return clone(this.diagnostics); }
@@ -258,19 +254,15 @@ class Journal {
     return a;
   }
   teamSettings() { try { return C.teamOf(this.team()); } catch { return C.teamOf(null); } }
-  notices() { return clone([...this.notes, ...this.passNotes]); }
+  notices() { return clone([...this.notes, ...(this._packer?.notes || [])]); }
+  _ofKind(kind) { return this._idx("_byKind", this.records, r => r.kind).get(kind) || C.NONE; }
   list(kind) {
-    const cache = this._byKindAttr;
-    if (cache && cache.r === this.records && cache.a === this.adminReceipts) {
-      return cache.m.get(kind) || C.NONE;
-    }
-    const by = this._idx("_byKind", this.records, r => r.kind), m = new Map();
-    const hasAdmin = this.adminReceipts.size > 0;
-    for (const [k, arr] of by) {
-      m.set(k, Object.freeze(hasAdmin ? arr.map(r => this.attributed(r)) : arr.map(r => (Object.isFrozen(r) ? r : freeze(r)))));
-    }
-    this._byKindAttr = { r: this.records, a: this.adminReceipts, m };
-    return m.get(kind) || C.NONE;
+    const { records, adminReceipts, _lists: was } = this;
+    const admins = [...this._idx("_byAdmin", adminReceipts, r => r.admin).keys()].filter(l => this.isAdmin(l)).join();
+    if (was?.records !== records || was.adminReceipts !== adminReceipts || was.admins !== admins) this._lists = { records, adminReceipts, admins, kinds: new Map() };
+    const { kinds } = this._lists;
+    if (!kinds.has(kind)) kinds.set(kind, this._ofKind(kind).map(r => this.attributed(r)));
+    return [...kinds.get(kind)];
   }
   revision() {
     if (this._rev?.r !== this.records || this._rev.a !== this.adminReceipts) {
@@ -397,7 +389,7 @@ class Journal {
       if (!within(p, root)) continue;
       if (p.length === root.length) return { place: k, owed: true };
       const rest = p.slice(root.length + 1), parts = rest.split("/"), name = parts.at(-1);
-      if (SKIP_NAMES.has(name) || (k === "admin" && name.startsWith(".")) || (k === "packs" && parts.length === 1 && P_TMP.test(name))) return null;
+      if (SKIP_NAMES.has(name) || (k === "admin" && name.startsWith(".")) || (k === "packs" && parts.length === 1 && P.PACK_TMP.test(name))) return null;
       const shaped = monthly && (k === "events" || k === "admin") ? parts.length === 2 && monthFolder(parts[0]) : parts.length === 1;
       return shaped && (k === "packs" ? P_FILE : J_FILE).test(name) ? { place: k, path: `${root}/${rest}` } : { place: k, owed: true };
     }
@@ -570,8 +562,8 @@ class Journal {
     if (!errors.length && next) {
       Object.assign(this, {
         records: next.records, purged: next.purged, receipts, adminReceipts, _hiddenBy: next.hiddenBy, _hidden: next.hidden, _flagged: flagged,
-        _groups: next.groups, loaded: next.events, _loose: loose.events, _rootP: loose.rootPaths, _legacy: loose.legacy,
-        _packed: next.packed, _packedT: next.packedTopics, _packs: packs, coldTopicInfo: next.cold.topics,
+        _groups: next.groups, loaded: next.events, _loose: loose.events, _packs: packs,
+        _where: { roots: loose.rootPaths, legacy: loose.legacy, packedEvents: next.packed, packedTopics: next.packedTopics }, coldTopicInfo: next.cold.topics,
         _recT: next.cold.byRecord, warm: next.warm, _stats: next.stats,
       });
       this._adoptHeld(held);
@@ -1093,7 +1085,7 @@ class Journal {
     if (list.length) await this._cacheGroup(root, "packs");
     for (const p of list) {
       const f = relName(p, root), m = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(f);
-      if (f && P_TMP.test(f)) continue;
+      if (f && P.PACK_TMP.test(f)) continue;
       if (!f || !m) {
         held ? held.ignored.push({ path: p, reason: BAD_PACK }) : errors.push({ path: p, message: BAD_PACK });
         continue;
@@ -1302,7 +1294,7 @@ class Journal {
         for (const ev of list) {
           this._dedup(events, ev, () => {
             const p = `${C.PACKS_OF()}/${pack}.json`;
-            held ? this._holdKey(held, keyOf(ev), "duplicate", DISAGREE, p) : errors.push({ path: p, message: DISAGREE });
+            held ? this._holdKey(held, keyOf(ev), "duplicate", P.DISAGREE, p) : errors.push({ path: p, message: P.DISAGREE });
           });
           if (!packed.has(ev.id)) packed.set(ev.id, ev);
           const name = listMap?.get(k);
@@ -1523,16 +1515,27 @@ class Journal {
       return names.filter(n => this.warm.has(n)).length;
     });
   }
-  capacity() {
-    const { active, hidden, loose, packs } = this._stats, limit = this.limits.activeEvents;
-    let coldTopics = 0;
-    for (const n of this.coldTopicInfo.keys()) if (!this.warm.has(n)) coldTopics++;
+
+  _state() {
     return {
-      active, limit, hidden, loose, packs, coldTopics,
-      settleDays: P.settleTimes(active, limit).days,
-      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "",
+      records: this.records, hidden: this._hidden, hiddenBy: this._listed?.hiddenBy, receipts: this.receipts, purged: this.purged,
+      heldRefs: this._heldR, heldFiles: this._held.files, loose: this._loose, ...this._where,
+      packs: this._packs, coldTopicInfo: this.coldTopicInfo, recordTopics: this._recT, warm: this.warm,
+      stats: this._stats, team: this.teamSettings(), incomplete: this._isIncomplete(),
     };
   }
+  get _packing() {
+    return (this._packer ||= new (require("./journal-pack").JournalPack)({
+      adapter: this.adapter, limits: this.limits, checkIgnore: this._checkIgnore, state: () => this._state(),
+      inTurn: fn => this.serialize(fn), load: req => this.load(req), actor: () => this.actor(), assertActor: actor => this._assertActor(actor),
+      stat: p => this._stat(p), readFile: (...args) => this._readFile(...args), isTorn: p => this._isTorn(p),
+      publish: change => this._publish(change), remove: p => { this._assertOpen(); return this.adapter.remove(p); },
+      looseCopies: keys => this._looseCopies(keys), packedWith: keys => this._packedWith(keys),
+      wake: async keys => { const names = [...this._coldNames(keys)]; if (names.length) await this._thawNames(names); },
+    }));
+  }
+  capacity() { return this._packing.capacity(); }
+  compact(options) { return this._packing.compact(options); }
 
   _decisionPatch(patch, prev) {
     const fmt = this.teamSettings().decisionFormat, cur = prev?.values || {};
@@ -1560,11 +1563,7 @@ class Journal {
     for (const f of this._flagged.get(`decision/${id}`) || []) if (f.flag === "tiebreak" && f.actor === brk && cmpTime(f.at, since) > 0 && cmpTime(f.at, lat) > 0) lat = f.at;
     return lat;
   }
-  decisionBallots(id) {
-    const out = [];
-    for (const r of this.records.values()) if (r.kind === "ballot" && (r.values.decisionId === id || r.id.startsWith(`${id}--`))) out.push(r);
-    return out;
-  }
+  decisionBallots(id) { return (this._idx("_byDecision", this._ofKind("ballot"), r => r.id.slice(0, 36)).get(id) || C.NONE).map(r => this.attributed(r)); }
   mutate(kind, id, patch, options = {}) {
     return this._change(async () => {
       await this.prepare(() => P.refKeys(kind, id, { ...this.records.get(`${kind}/${id}`)?.values, ...(plain(patch) ? patch : {}) }));
@@ -1939,252 +1938,6 @@ class Journal {
       const file = { kind: "receipt", path: `${C.PURGED_OF()}/${r.id}.json`, text: jsonLine(r) };
       const { files } = await this._looseCopies(this._packedWith(keys));
       return this._settleWrite(await this._publish({ files: [...files, file], right, guard: beforeWrite }), () => keys, () => keys);
-    });
-  }
-
-  _topicMap() {
-    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
-    const add = (name, key) => {
-      if (!topics.has(name)) { const cut = name.indexOf(":"); topics.set(name, { kind: name.slice(0, cut), id: name.slice(cut + 1), keys: [] }); }
-      topics.get(name).keys.push(key); topicOf.set(key, name);
-    };
-    for (const [k, r] of this.records) {
-      if (r.kind === "decision") add(`decision:${r.id}`, k);
-      else if (r.kind === "comment") { comments.push(r); if (r.values.parentId) pushMap(children, r.values.parentId, r); }
-    }
-    for (const [k, r] of this.records) if (r.kind === "ballot") { const d = r.values.decisionId || r.id.slice(0, 36); if (topics.has(`decision:${d}`)) add(`decision:${d}`, k); }
-    for (const r of comments) {
-      const { decisionId, documentId, parentId, taskId } = r.values, k = `comment/${r.id}`;
-      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, k); }
-      else if (documentId) { const root = this.records.get(`comment/${documentId}`); if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, k); }
-      else if (!parentId && taskId) {
-        for (const q = [r]; q.length;) {
-          const cur = q.shift();
-          add(`thread:${r.id}`, `comment/${cur.id}`);
-          for (const ch of children.get(cur.id) || []) if (!topicOf.has(`comment/${ch.id}`) && !ch.values.decisionId && !ch.values.documentId) q.push(ch);
-        }
-      }
-    }
-    for (const [k, r] of this.records) { const n = r.kind === "reaction" && topicOf.get(`comment/${r.values.commentId}`); if (n) add(n, k); }
-    for (const k of this._hidden.keys()) {
-      const id = this._listed?.hiddenBy.get(k);
-      if (!id) continue;
-      const n = `hidden:${id}`;
-      if (!topics.has(n)) topics.set(n, { kind: "hidden", id, keys: [] });
-      topics.get(n).keys.push(k);
-    }
-    return topics;
-  }
-  _retirement(now, settle, { force = false } = {}) {
-    const team = this.teamSettings(), settled = [];
-    for (const [name, topic] of this._topicMap()) {
-      if (topic.keys.some(k => this._heldR.has(k))) continue;
-      const recs = topic.keys.map(k => this.records.get(k) || this._hidden.get(k)), events = recs.flatMap(r => r.history);
-      if (events.some(e => this._legacy.has(e.id))) continue;
-      const last = events.reduce((lat, e) => (cmpTime(e.at, lat) > 0 ? e.at : lat), "");
-      let since = last, threshold = settle.topics, entry;
-      if (topic.kind === "hidden") {
-        const r = this.receipts.get(topic.id);
-        if (!r) continue;
-        since = r.at; threshold = settle.hidden; entry = { kind: "hidden", id: topic.id, last, records: [] };
-      } else {
-        if (recs.some(r => Object.keys(r.conflicts).length)) continue;
-        const headRec = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`), head = headRec.values;
-        if (topic.kind === "thread" && head.taskId) continue;
-        let ended = "";
-        if (topic.kind === "decision") {
-          const st = T.decisionState(headRec, recs.filter(r => r.kind === "ballot"), { team, now });
-          if (st.phase !== "draft" && st.phase !== "closed") {
-            if (st.phase !== "ended" || st.waiting) continue;
-            ended = st.decidedBy === "tiebreak" && cmpTime(headRec.tiebreak.at, st.deadline) > 0 ? headRec.tiebreak.at : st.deadline;
-          }
-          if (head.status === "draft") threshold = Math.max(settle.topics, 30 * C.DAY);
-        } else if (head.resolved !== true && head.deleted !== true) continue;
-        if (ended && cmpTime(ended, since) > 0) since = ended;
-        entry = topic.kind === "decision"
-          ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(C.isReviewDecision(head) ? { review: true } : {}) }
-          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
-      }
-      if (!last || Date.parse(since) > now - threshold) continue;
-      const loose = events.filter(e => this._rootP.has(e.id)).sort(byId);
-      if (loose.length) settled.push({ name, since, threshold, entry, loose });
-    }
-    settled.sort((a, b) => cmpTime(a.since, b.since) || a.name.localeCompare(b.name));
-    const monthNow = new Date(now).toISOString().slice(0, 7), count = settled.reduce((s, t) => s + t.loose.length, 0);
-    if (!settled.length || (!force && count < 20 && !settled.some(t => t.since.slice(0, 7) < monthNow || Date.parse(t.since) <= now - t.threshold - 7 * C.DAY))) return null;
-    const packed = [], fresh = [];
-    for (const t of settled) {
-      const own = new Map();
-      for (const ev of t.loose) {
-        const copy = this._packed.get(ev.id);
-        if (copy && namesOf(this._packedT.get(ev.id)).includes(t.name)) { ensure(stable(copy) === stable(ev), DISAGREE); packed.push(copy); continue; }
-        pushMap(own, keyOf(ev), ev);
-      }
-      if (own.size) fresh.push({ ...t, own });
-    }
-    const packs = [], size = v => Buffer.byteLength(JSON.stringify(v), "utf8") + 1;
-    const BODY = C.MAX_PACK_BYTES - 4096, IDX = C.MAX_INDEX_BYTES - 4096;
-    let pack = null;
-    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], tB: 0, eB: 0 }; packs.push(pack); };
-    const room = (n, eB, tB) => Boolean(pack) && pack.events.length + n <= C.MAX_PACK_EVENTS && pack.tB + tB + pack.eB + eB <= BODY && pack.tB + tB <= IDX;
-    for (const t of fresh) {
-      const base = size(t.entry);
-      for (const [k, evs] of t.own) {
-        const pair = splitKey(k), bs = evs.map(size), cost = () => (pack?.listed.has(k) ? 0 : size(pair)) + (pack?.entries.has(t.name) ? 0 : base);
-        if (!room(evs.length, bs.reduce((s, v) => s + v, 0), cost())) open();
-        for (let s = 0; s < evs.length;) {
-          let e = s, used = 0;
-          while (e < evs.length && room(e - s + 1, used + bs[e], cost())) used += bs[e++];
-          if (e === s) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
-          if (!pack.entries.has(t.name)) { pack.entries.set(t.name, { ...t.entry, records: [] }); pack.tB += base; }
-          if (!pack.listed.has(k)) { pack.entries.get(t.name).records.push(pair); pack.listed.add(k); pack.tB += size(pair); }
-          pack.events.push(...evs.slice(s, e)); pack.eB += used; s = e;
-        }
-      }
-    }
-    const holders = new Set(settled.filter(t => this.coldTopicInfo.has(t.name)).flatMap(t => [...this.coldTopicInfo.get(t.name).packs]));
-    return { topics: settled.length, packed, holders, packs: packs.map(i => ({ topics: [...i.entries.values()], events: i.events.sort(byId) })) };
-  }
-  async _writePack({ topics, events }, actor) {
-    const id = newId(), at = new Date().toISOString();
-    const bTxt = `${JSON.stringify({ schema: C.VERSION, id, actor, at, topics, events })}\n`;
-    const iTxt = `${JSON.stringify({ schema: C.VERSION, id, actor, at, topics, count: events.length, bytes: P.textBytes(bTxt) })}\n`;
-    ensure(P.textBytes(bTxt) <= C.MAX_PACK_BYTES && P.textBytes(iTxt) <= C.MAX_INDEX_BYTES, "History pack is too large.");
-    P.packBody(JSON.parse(bTxt), bTxt, `${id}.json`, P.packIndex(JSON.parse(iTxt), `${id}.index.json`));
-    const bP = `${C.PACKS_OF()}/${id}.json`, iP = `${C.PACKS_OF()}/${id}.index.json`, beside = typeof this.adapter.rename === "function";
-    const pair = [[bP, bTxt], [iP, iTxt]].map(([path, text]) => ({ path, text, ...(beside ? { temporary: `${path}.tmp` } : {}) }));
-    await this._publish({ files: pair, right: () => this._assertActor(actor) });
-    const bB = await this.adapter.read(bP), iB = await this.adapter.read(iP);
-    const body = P.packBody(JSON.parse(bB), bB, `${id}.json`, P.packIndex(JSON.parse(iB), `${id}.index.json`));
-    ensure(body.events.length === events.length && body.events.every((e, i) => stable(e) === stable(events[i])), "The written history pack differs from its events; nothing was removed.");
-    return { id, events: body.events, files: [bP, iP] };
-  }
-  async heal() {
-    const keys = new Set();
-    for (const k of this.records.keys()) {
-      const evs = this._groups.get(k) || [], loose = evs.filter(e => this._loose.has(e.id));
-      if (!loose.length || loose.length === evs.length) continue;
-      const ids = new Set(loose.map(e => e.id));
-      if (!loose.some(e => !e.parents.length) || loose.some(e => e.parents.some(p => !ids.has(p)))) keys.add(k);
-    }
-    for (const t of this._topicMap().values()) if (t.kind !== "hidden") {
-      let fresh = false, packedOnly = false;
-      for (const k of t.keys) for (const ev of this._groups.get(k) || []) { if (!this._loose.has(ev.id)) packedOnly = true; else if (!this._packed.has(ev.id)) fresh = true; }
-      if (fresh && packedOnly) for (const k of t.keys) keys.add(k);
-    }
-    const written = keys.size ? (await this._publish(await this._looseCopies(this._packedWith(keys)))).length : 0;
-    if (written) await this.load();
-    return written;
-  }
-  async repair() {
-    const restored = [...this.coldTopicInfo].filter(([, i]) => i.kind === "hidden" && !this.receipts.has(i.id));
-    if (!restored.length) return 0;
-    const gone = new Set(restored.map(([n]) => n)), keys = new Set();
-    for (const [, i] of restored) for (const k of i.records) if (!this.purged.has(k) && !namesOf(this._recT.get(k)).some(n => !gone.has(n))) keys.add(k);
-    if (!keys.size) return 0;
-    const cold = [...this._coldNames(keys)];
-    if (cold.length) try { await this._thawNames(cold); } catch { return 0; }
-    const written = (await this._publish(await this._looseCopies(keys))).length;
-    if (written) await this.load();
-    return written;
-  }
-  async _sharesPacks(ids) {
-    const shared = await this._checkIgnore([...ids].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])) === false;
-    this.passNotes = shared ? [] : [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }];
-    return shared;
-  }
-  async _dropTorn() {
-    const torn = new Map(this._held.files.filter(f => f.kind === "invalid" && !f.key).map(f => [recordName("events", f.path).slice(0, -5), f.path]).filter(([id]) => isUuid(id)));
-    const holders = new Map();
-    let dropped = 0;
-    for (const [pack, { index, derived }] of torn.size ? this._packs : []) {
-      let events = C.NONE;
-      try {
-        const text = await this._readFile(`${C.PACKS_OF()}/${pack}.json`, C.MAX_PACK_BYTES + 1, C.PACK_MISSING);
-        if ([...torn.keys()].some(id => text.includes(id))) ({ events } = P.packBody(JSON.parse(text), text, `${pack}.json`, derived ? null : index || null));
-      } catch {}
-      for (const ev of events) if (torn.get(ev.id) === C.eventPath(ev)) holders.set(torn.get(ev.id), pack);
-    }
-    if (!holders.size || !await this._sharesPacks(new Set(holders.values()))) return 0;
-    for (const p of holders.keys()) {
-      if (!await this._isTorn(p).catch(() => false)) continue;
-      this._assertOpen();
-      await this.adapter.remove(p);
-      dropped++;
-    }
-    return dropped;
-  }
-  compact({ now = Date.now(), force = false } = {}) {
-    return this.serialize(async () => {
-      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
-      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
-      if (this._isIncomplete()) return { ...summary, reason: "diagnostics" };
-      const actor = this.actor(), base = this._base();
-      if (!validLogin(actor)) return { ...summary, reason: "identity" };
-      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
-      const touched = [];
-      try {
-        for (const [folder, pat] of [[place("staging"), /^(?:event|receipt|flag)-[0-9a-f-]{36}\.json\.tmp$/], [C.PACKS_OF(), P_TMP]]) {
-          if (!await this.adapter.exists(folder)) continue;
-          for (const p of (await this.adapter.list(folder)).files) {
-            if (!pat.test(p.slice(folder.length + 1))) continue;
-            const m = mtimeOf(await this._stat(p));
-            if (!Number.isFinite(m) || !(now - m > C.DAY)) continue;
-            assertPhysicalPath(base, p);
-            this._assertOpen();
-            await this.adapter.remove(p);
-            summary.temporary++;
-          }
-        }
-        summary.healed = await this.heal();
-        summary.repaired = await this.repair();
-        const dropped = await this._dropTorn();
-        summary.temporary += dropped;
-        if (dropped) await this.load();
-        const plan = this._retirement(now, P.settleTimes(this._stats.active, this.limits.activeEvents), { force });
-        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
-        const written = [];
-        for (const pack of plan.packs) written.push(await this._writePack(pack, actor));
-        for (const pack of written) {
-          summary.packs.push(pack.id);
-          summary.events += pack.events.length;
-          touched.push(...pack.files);
-        }
-        if (!await this._sharesPacks([...summary.packs, ...plan.holders])) return { ...summary, reason: "ignored" };
-        const ordered = C.retireOrder([...written.flatMap(p => p.events), ...plan.packed]);
-        const byEntity = new Map();
-        for (const ev of ordered) {
-          const k = `${ev.entity}/${ev.entityId}`;
-          let chain = byEntity.get(k);
-          if (!chain) byEntity.set(k, (chain = []));
-          chain.push(ev);
-        }
-        const retireOne = async ev => {
-          const p = this._rootP.get(ev.id) || C.eventPath(ev);
-          assertPhysicalPath(base, p);
-          let body;
-          try { body = await this.adapter.read(p); }
-          catch (err) {
-            if (!await this.adapter.exists(p)) return;
-            throw err;
-          }
-          ensure(stable(JSON.parse(body)) === stable(ev), DISAGREE);
-          this._assertOpen();
-          await this.adapter.remove(p);
-          touched.push(p);
-          summary.removed++;
-        };
-        await inBatches([...byEntity.values()], C.READ_BATCH, async chain => {
-          for (const ev of chain) await retireOne(ev);
-        });
-        summary.topics = plan.topics;
-        return summary;
-      } finally {
-        if (touched.length || summary.healed || summary.repaired) {
-          const fast = touched.length && !summary.healed && !summary.repaired ? { paths: touched, trustListing: true } : null;
-          try { await this.load(fast); } catch {}
-        }
-      }
     });
   }
 }

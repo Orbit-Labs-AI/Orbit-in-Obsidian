@@ -170,14 +170,14 @@ $$
 $$
 
 1. The amount is the sum of the days, each cut off at the daily cap. A quarter of the reference gives half the points. The score is the sum of the points, rounded, from 0 to 100.
-2. The days are those of the range, without those before the member began or before the first commit among the days this device has counted.
+2. The days are those of the range, without those before the vault's first commit and those before the member began. Quiet days count. A range therefore has the same score before this device has counted the past year as after it.
 3. The score of a single day leaves out `rhythm`, compares with a fifth of the weekly reference, and stretches the other weights to 100.
 4. The trend shows for each day the score of the 7 days that end on it.
 
 ## The average
 
 1. The team's score is the rounded mean of its members' scores, quiet members included. Its parts, the ranks and the average line are taken over the same people.
-2. These are the members of the roster who are no agent accounts and have begun by the end of the range. A member begins with the first event of the member card, or with the first activity this device knows if that is earlier.
+2. These are the members of the roster who are no agent accounts and have begun by the end of the range. A member begins with the first event of the member card, or with the first activity this device knows if that is earlier. As long as the past year is not counted, such an earlier activity shows only that the member began before it: the member then counts for the whole range.
 3. Everybody else stands under **Not in the average**: agent accounts, logins outside the roster, and commits without a login.
 4. The comparison with the period before needs every day of it counted, so 1 year has none.
 

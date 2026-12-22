@@ -221,18 +221,19 @@ class DocumentLifecycle {
     try {
       if (!fr || this.dead) return mk("unknown", fr);
       if (has(app, fr)) return mk("live", fr);
-      const way = this.moves?.way?.(fr) || null, res = way?.at;
+      const way = this.moves?.whereabouts?.(fr) || null, res = way?.at || way?.last;
+      const found = (x, e) => (way?.state === "unread" && mvSt(x) === "moved" ? mk("unknown", fr) : mk(mvSt(x), x, e));
       if (res && res !== fr) {
         let s = null;
         try { s = this.moves.history?.(res)?.at(-1) || null; } catch {}
-        return mk(mvSt(res), res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : null);
+        return found(res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : null);
       }
       const f = this.read ? this.endOf(way, fr) : this.recordedEnd(fr);
-      if (f?.event === "moved" && has(app, f.to)) return mk(mvSt(f.to), f.to, f);
+      if (f?.event === "moved" && has(app, f.to)) return found(f.to, f);
       if (f?.event === "archived") return mk("archived", f.to, f);
       if (f?.event === "deleted") {
         const l = this.liveId(f.documentId || this.bids.get(f.blob) || "", f.path);
-        return l ? mk("moved", l, f) : this.isTrk(f.path) ? mk("deleted", f.path, f) : mk("unknown", fr);
+        return l ? found(l, f) : this.isTrk(f.path) ? mk("deleted", f.path, f) : mk("unknown", fr);
       }
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
@@ -268,7 +269,7 @@ class DocumentLifecycle {
     } catch { return []; }
   }
   deletionsAt(p, since = 0) {
-    return this.passages(p).filter(e => e.event === "deleted" && !e.exit?.to && e.at >= since).map(({ at, commit }) => ({ at, commit }));
+    return this.passages(p).filter(e => e.event === "deleted" && !e.exit?.to && e.at >= since).map(({ at, by, commit }) => ({ at, by, commit }));
   }
   deletedPaths() {
     try {
@@ -305,4 +306,4 @@ class DocumentLifecycle {
   }
 }
 
-module.exports = { DocumentLifecycle, recordId, recordText, documentIdOf };
+module.exports = { DocumentLifecycle, recordId, recordText };

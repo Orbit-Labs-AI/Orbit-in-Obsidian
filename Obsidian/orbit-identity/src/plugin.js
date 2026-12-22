@@ -2,7 +2,6 @@
 
 const { Plugin, Notice, TFolder, setIcon } = require("obsidian");
 const { Journal, readIdentity } = require("../../orbit-core/collab/journal");
-const { enhanceJournal } = require("../../orbit-collab-core/core");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, isReviewDecision } = require("../../orbit-core/collab/core-constants");
 const { inStore, place, placeOf, currentLayout, setLayout, layoutOf, watchLayout } = require("../../orbit-collab-core/store-layout");
@@ -54,6 +53,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
   () => require("../../orbit-core/locales/collab/lifecycle"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/tasks"),
   () => IDENTITY_FALLBACK_ZH,
@@ -249,7 +249,6 @@ class OrbitIdentityPlugin extends Plugin {
       actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
       onRemoved: (path, source) => this.emit("orbit-store:removed", { path, source }),
     });
-    enhanceJournal(this.journal);
     this._reminderService = null;
     this._reviewService = null;
     this._guide = null;
@@ -353,7 +352,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "current"]), ready: () => this.moves.ready === true }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list", "trail", "leftFrom", "current"]), ready: path => this.moves.isRead(path) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -384,7 +383,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns", "endOf"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
@@ -456,7 +455,7 @@ class OrbitIdentityPlugin extends Plugin {
   openDocuments() {
     this.closeDocuments = documentsMod().openTaskStore(this.app, {
       owner: this, logger: this.logger, actor: () => this.getActor(), device: () => this.deviceId(),
-      isAdmin: login => this.isAdmin(login), adminsKnown: () => this.adminsKnown(), adminsUnavailable: () => Boolean(this.issues?.admins),
+      isAdmin: login => this.isAdmin(login), wroteAsAdmin: (login, line) => teamAdminMod().wroteAsAdmin(this, login, line), adminsKnown: () => this.adminsKnown(), adminsUnavailable: () => Boolean(this.issues?.admins),
       moves: () => (this.disposed ? null : this.moves),
       folder: () => (this.layoutConfirmed || currentLayout() === 2 ? place("tasksDb") : ""),
       exclusive: work => this.withStore(work),
@@ -1572,7 +1571,7 @@ class OrbitIdentityPlugin extends Plugin {
         const timer = setTimeout(finish, 20);
         timer?.unref?.();
         if (typeof this.app.workspace?.on === "function") {
-          for (const ev of ["orbit-split-explorer:changed", "orbit-split-explorer:loaded", "layout-ready"]) {
+          for (const ev of ["orbit-split-view:changed", "layout-ready"]) {
             const ref = this.app.workspace.on(ev, () => { if (read() !== null) finish(); });
             if (ref) refs.push(ref);
           }

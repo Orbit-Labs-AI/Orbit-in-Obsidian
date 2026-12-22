@@ -311,7 +311,7 @@ function openRestoreDialog(svc, { path, plan }) {
   const ops = svc.operations().filter(o => (plan?.operations || []).includes(o.id)), moves = _.A(plan?.moves);
   const raw = Array.isArray(plan?.items) ? plan.items : ops.flatMap(o => o.items.filter(i => i.choice === "archive" || i.choice === "delete"));
   const atts = Array.isArray(plan?.attachments) ? plan.attachments : ops.flatMap(o => o.attachments.filter(a => a.done && a.choice === "archive" && a.to));
-  const byK = new Map(), seen = new Set(), pages = moves.reduce((n, x) => n + (x.pages ?? 1), 0);
+  const byK = new Map(), seen = new Set(), moved = moves.reduce((n, x) => n + (x.pages ?? 1), 0), [here, missing, settings] = [plan?.here, plan?.missing, plan?.settings].map(_.A);
   for (const i of raw) {
     const k = i.kind + ":" + i.id;
     if (seen.has(k)) continue;
@@ -326,21 +326,25 @@ function openRestoreDialog(svc, { path, plan }) {
   const backMeta = (to, fr) => [t("Back to {path}", { path: to }), t("now in {path}", { path: fr })];
   return openShell(svc.app, t("Restore {name}", { name: _.stem(path) || _.base(path) || path }), false, {
     dialog: "restore",
-    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: pages }), icon: "archive-restore", variant: "primary" },
+    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: moved + here.length }), icon: "archive-restore", variant: "primary" },
     onConfirm: (m, fin) => { fin(true); m.close(); },
     render: (m, head, body) => {
       const [, ln] = mkHero(head), ro = { cols: "auto minmax(0, 1fr)" };
-      tag(ln, t("{count} page(s) come back", { count: pages }), "green", "archive-restore");
+      if (moved) tag(ln, t("{count} page(s) come back", { count: moved }), "green", "archive-restore");
+      if (here.length) tag(ln, t("{count} page(s) already in place", { count: here.length }), "green", "file-text");
       for (const [k, l] of byK) {
         const [tx, ic] = CAT[KCAT[k]] || [k, "circle"];
         tag(ln, `${l.length} ${t(tx)}`, "gray", ic);
       }
       if (atts.length) tag(ln, t("{count} attachment(s)", { count: atts.length }), "gray", "paperclip");
+      if (settings.length) kit.el(head, "p", "orbit-ui-field-help", t("After this, the earlier permission and priority of {files} apply again.", { files: settings.slice(0, 3).join(", ") + (settings.length > 3 ? " …" : "") }));
+      if (missing.length) kit.el(head, "p", "orbit-ui-field-help", svc.notHere(missing));
       for (const { path: at, why } of _.A(plan?.unsure)) {
         if (why === "other" || why === "added") continue;
-        kit.el(head, "p", "orbit-ui-field-help", why === "changed"
-          ? t("{path} is not word for word what went. Restore it only if it is the same page.", { path: at })
-          : t("An earlier Orbit did not record what {path} held. Restore it only if it is the same page.", { path: at }));
+        kit.el(head, "p", "orbit-ui-field-help", t({
+          changed: "{path} is not word for word what went. Restore it only if it is the same page.",
+          several: "{path} holds the words of more than one page that went from there. This brings back what went with the last of them.",
+        }[why] || "An earlier Orbit did not record what {path} held. Restore it only if it is the same page.", { path: at }));
       }
       drawGroup(m, body, "pages", moves, (el, x) => drawRow(el, {
         title: _.stem(x.to) || _.base(x.to), mark: n => tag(n, t("Page"), "green", "file-text"), meta: backMeta(x.to, x.from),

@@ -11,22 +11,26 @@ const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy, short,
   taskTitle, friendly, fileName, sourceMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
-  changedFields, assertUnchanged, renderConflicts, canShowStatus, errorText, localDay, options, kitControls,
-  adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath, docPolicyOf,
-  noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, isQuarantinedTask,
+  changedFields, changedElsewhere, renderConflicts, canShowStatus, errorText, localDay, options, kitControls,
+  adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath,
+  noteAccessRefusal, taskCreateTargetPath,
 } = require("./ui");
+const { shownOf, asStored } = require("./task-change");
+const { taskRefusal } = require("./task-rights");
+const { writeTask, createTask } = require("./task-write");
 const {
   BoardModal, kitButton, kitField, sortableList, draftTasks, relatedLinkState, removeRelation, relatedTasks,
 } = require("./modals");
 const { breadcrumb, coldRecord, retryCold } = require("./rows");
 const {
-  clampMarkdown, decisionOf, guardTaskWrite, isInlineTask, makeRichField, nextPanelSerial, openSourceById,
+  clampMarkdown, decisionOf, isInlineTask, makeRichField, nextPanelSerial, openSourceById,
   permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn, renderDocList, statusChoices,
   taskListRow, taskRelations, taskRow,
 } = require("./task-parts");
 
 const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "priority", "due", "labels", "project", "cycle"]);
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
+const RICH_FIELDS = ["labels", "project", "cycle"];
 
 const conversionsByPlugin = new WeakMap();
 
@@ -235,7 +239,7 @@ class TaskEditorModal extends BoardModal {
     const hasMore = ["labels", "project", "cycle", "decisionId"].some(f => this.supports(f)) || showPerm;
     more.hidden = !hasMore;
     const moreValues = { labels: [...(initial.labels || [])], project: initial.project || "", cycle: initial.cycle || "" };
-    for (const f of ["labels", "project", "cycle"]) this.field(f, () => moreValues[f], v => { moreValues[f] = f === "labels" ? [...(v || [])] : (v ?? ""); });
+    for (const f of RICH_FIELDS) this.field(f, () => moreValues[f], v => { moreValues[f] = f === "labels" ? [...(v || [])] : (v ?? ""); });
     this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", v => { this.decisionValue = v || ""; this.renderDecision(); });
     let permWrap = null;
     if (showPerm) {
@@ -307,9 +311,7 @@ class TaskEditorModal extends BoardModal {
     });
     form.addEventListener("submit", e => {
       e.preventDefault();
-      if (this.saving) return;
-      const project = this.fields.project?.el;
-      if (project && !project.acceptKnown()) { more.open = true; project.focus(); return; }
+      if (this.saving || !this.acceptTyped()) return;
       void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
     });
     this.updateLive();
@@ -320,6 +322,14 @@ class TaskEditorModal extends BoardModal {
   rawField(f) { return this.fields[f]?.get(); }
   setField(f, v) { this.fields[f]?.set(v); }
   touch(f) { if (!this.resolving && this.resolutions?.[f]?.value) this.resolutions[f].value = "edited"; }
+  acceptTyped() {
+    this.addTypedChild();
+    const open = RICH_FIELDS.map(f => this.fields[f]?.el).find(el => el && !el.acceptDraft());
+    if (!open) return true;
+    this.showMoreFields();
+    open.focus();
+    return false;
+  }
   lock() {
     for (const { el } of Object.values(this.fields)) if (el && "disabled" in el) el.disabled = true;
     this.locked = true;
@@ -371,6 +381,7 @@ class TaskEditorModal extends BoardModal {
 
   renderChildren() {
     if (!this.childrenBox) return;
+    const typed = this.childInput?.value || "";
     this.clearBox(this.childrenBox);
     const byId = taskRelations(this.plugin.snapshot()).byId;
     sortableList(this.plugin, this.childrenBox, {
@@ -379,20 +390,14 @@ class TaskEditorModal extends BoardModal {
       onRemove: this.locked ? null : id => { this.children = this.children.filter((c, i) => (c.id || `new:${i}`) !== id); this.renderChildren(); },
     });
     if (this.locked) return;
-    const line = element(this.childrenBox, "div", "orbit-board-new-child"), title = input(line, "text", "");
+    const line = element(this.childrenBox, "div", "orbit-board-new-child"), title = this.childInput = input(line, "text", typed);
     title.placeholder = t("New subtask title");
+    title.maxLength = 300;
     title.setAttribute("aria-label", title.placeholder);
-    const add = () => {
-      const text = title.value.trim();
-      if (!text) return;
-      this.children = [...this.children, { title: text.slice(0, 300) }];
-      this.renderChildren();
-      this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
-    };
+    const add = () => { if (this.addTypedChild()) this.childInput.focus(); };
     title.addEventListener("keydown", e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); add(); } });
     const adder = qBtn(line, "Add", add);
     const ready = () => { adder.disabled = !title.value.trim(); };
-    this.setChildTitle = text => { title.value = text; ready(); };
     title.addEventListener("input", ready);
     ready();
     qBtn(this.childrenBox, "Choose subtasks", () => {
@@ -404,16 +409,22 @@ class TaskEditorModal extends BoardModal {
     }, { focus: "editor-children-add" });
   }
 
+  addTypedChild() {
+    const title = this.childInput?.value.trim();
+    if (!title) return false;
+    this.children = [...this.children, { title }];
+    this.childInput.value = "";
+    this.renderChildren();
+    return true;
+  }
+
   renderRelated() {
     if (!this.relatedBox) return;
     this.clearBox(this.relatedBox);
-    const snap = this.plugin.snapshot(), byId = taskRelations(snap).byId, api = this.plugin.provider?.() || null;
-    const cur = this.id ? byId.get(this.id) : null;
+    const snap = this.plugin.snapshot(), byId = taskRelations(snap).byId;
+    const cur = this.id ? byId.get(this.id) : null, refusal = cur ? taskRefusal(this.plugin, cur, snap, true) : null;
     const draftRec = { ...(cur || { id: this.id }), values: { ...cur?.values, related: this.related } };
-    const quarantined = Boolean(cur && isQuarantinedTask(snap, cur));
-    const accRef = cur?.source?.path ? noteAccessRefusal(this.app, api, cur.source.path, { action: "edit", actor: snap.actor, doc: docPolicyOf(cur) }) : null;
-    const locked = this.locked || quarantined || Boolean(accRef) || Boolean(cur && !canWriteTask(cur, snap.actor, true, api, this.app));
-    const reason = accRef?.text || (quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }) : "");
+    const locked = this.locked || Boolean(refusal), reason = refusal?.text || "";
     const ownRows = this.related.map(id => {
       const row = taskListRow(byId.get(id), id, null);
       return locked ? { ...row, removeDisabled: true, ...(reason ? { removeHint: reason, hint: row.hint || reason } : {}) } : row;
@@ -516,17 +527,18 @@ class TaskEditorModal extends BoardModal {
       };
       if (!values.title) throw new Error("Enter a title.");
       if (!values.description.trim()) delete values.description;
-      const notes = [], api = await this.plugin.readyProvider(true), live = api.get("task", this.candidate.id);
-      if (!live || conflicted(live)) throw new Error("Source is unavailable.");
-      if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
-      const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), values, { candidate: live });
-      if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
+      const notes = [];
       let reused;
-      const task = await api.workspace.promote(this.candidate.id, values, { notes, onReuse: prior => { reused = prior; } });
+      const create = async (api, { beforeWrite }) => {
+        const live = api.get("task", this.candidate.id);
+        if (!live || conflicted(live)) throw new Error("Source is unavailable.");
+        if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
+        return api.workspace.promote(live.id, values, { notes, onReuse: prior => { reused = prior; }, beforeWrite });
+      };
+      const task = await createTask(this.plugin, { values, candidate: this.candidate, create, actor: this.draftActor });
       if (reused) { this.reused = reused; return; }
       this.created = task;
       this.saved = true;
-      this.plugin.notify();
       if (notes.length && !this.disposed) this.showCreated(notes[0]);
       else this.close();
     } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
@@ -550,40 +562,46 @@ class TaskEditorModal extends BoardModal {
     this.primary.focus();
   }
 
-  reopenDraft() {
+  unsaved() {
     if (!this.initialControls) return null;
-    const { plugin, record, defaults, candidate } = this;
     const values = changedFields(this.initialControls, Object.fromEntries(Object.keys(this.fields).map(f => [f, this.rawField(f) ?? null])));
-    const children = copy(this.children), pending = this.childrenBox?.querySelector(".orbit-board-new-child input")?.value;
-    const unfinished = {};
-    for (const field of ["project", "labels"]) {
-      const input = this.fields[field]?.el?.querySelector("input");
-      if (input && input.value !== (field === "project" ? this.rawField(field) : "")) unfinished[field] = input.value;
+    const typed = Object.fromEntries(RICH_FIELDS.map(f => [f, this.fields[f]?.el?.draft]).filter(([, text]) => text));
+    const children = copy(this.children), childTitle = this.childInput?.value || "";
+    return Object.keys({ ...values, ...typed }).length || children.length || childTitle ? { values, typed, children, childTitle } : null;
+  }
+
+  restore({ values, typed, children, childTitle }) {
+    for (const [field, value] of Object.entries(values)) if (this.fields[field]?.set) this.setField(field, value);
+    if (this.childInput) {
+      this.children = children;
+      this.childInput.value = childTitle;
+      this.renderChildren();
     }
-    if (!Object.keys(values).length && !children.length && !pending && !Object.keys(unfinished).length) return null;
-    const restore = editor => {
-      for (const [field, value] of Object.entries(values)) if (editor.fields[field]?.set) editor.setField(field, value);
-      if (children.length) { editor.children = children; editor.renderChildren(); }
-      if (pending) editor.setChildTitle?.(pending);
-      if (Object.keys(unfinished).length) {
-        editor.showMoreFields();
-        for (const [field, text] of Object.entries(unfinished)) {
-          const input = editor.fields[field]?.el?.querySelector("input");
-          if (input) input.value = text;
-        }
-      }
-      editor.updateDestination();
-      editor.updateLive();
-    };
+    if (Object.keys(typed).length) this.showMoreFields();
+    for (const [field, text] of Object.entries(typed)) if (this.fields[field]?.el) this.fields[field].el.draft = text;
+    this.updateDestination();
+    this.updateLive();
+  }
+
+  takeDraft(draft) {
+    if (this.saving || this.unsaved()) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
+    this.restore(draft);
+  }
+
+  reopenDraft() {
+    const { plugin, record, defaults, options: { reopen } } = this, draft = this.unsaved();
+    if (!draft) return null;
     return () => {
-      if (candidate) { void openConvertTask(plugin, candidate, restore); return; }
+      if (reopen) { reopen(draft); return; }
       const editor = new TaskEditorModal(plugin, record, defaults);
       editor.open();
-      restore(editor);
+      editor.restore(draft);
     };
   }
 
-  onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
+  report() { const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
+  finishSave() { super.finishSave(); if (this.disposed) this.report(); }
+  onClose() { super.onClose(); if (!this.saving) this.report(); }
 
   updateDestination() {
     if (!this.destination) return;
@@ -650,15 +668,14 @@ class TaskEditorModal extends BoardModal {
     }
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snap.available && !live, assignees = [...(this.selectedAssignees || [])];
-    const targetPath = cur?.source?.path || (!this.record && api
+    const targetPath = !this.record && api
       ? taskCreateTargetPath(this.app, api, snap, { assignees, assignee: assignees[0] || "", parentId: String(this.rawField("parentId") || "") }, { candidate: this.candidate })
-      : "");
-    const accRef = targetPath && api ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snap.actor, ...(cur ? { doc: docPolicyOf(cur) } : {}) }) : null;
-    const quarantined = Boolean(cur && isQuarantinedTask(snap, cur));
+      : "";
+    const refusal = cur ? taskRefusal(this.plugin, cur, snap, true) : targetPath && api ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snap.actor }) : null;
     const msg = this.existing ? "This mention is already a task. Your text is still here and was not saved." : this.error
       || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
         : !snap.canWrite ? snap.reason : missing ? "Source is unavailable."
-        : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }) : accRef ? accRef.text
+        : refusal ? refusal.text
         : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving."
         : conflicted(this.record) ? "Normal edits are blocked until all conflicts are explicitly resolved." : "");
     this.setStatus(this.live, msg, this.error ? "error" : "warning");
@@ -674,41 +691,33 @@ class TaskEditorModal extends BoardModal {
     }
     this.reload.hidden = !changed;
     this.reload.disabled = !snap.available || this.saving;
-    this.save.disabled = Boolean(this.existing) || !snap.canWrite || (cur && !canWriteTask(cur, snap.actor, true, api, this.app)) || quarantined || Boolean(accRef) || this.unsupported.length > 0 || this.saving || missing;
+    this.save.disabled = Boolean(this.existing) || !snap.canWrite || Boolean(refusal) || this.unsupported.length > 0 || this.saving || missing;
+  }
+
+  async saveDraft(draft) {
+    const { id, plugin, draftActor: actor, conflictBase: conflicts } = this;
+    if (!this.record) return createTask(plugin, { values: draft, actor, create: api => api.mutate("task", id, draft, { resolve: false }) });
+    const cKeys = Object.keys(conflicts), set = changedFields(this.base, draft);
+    if (this.unsupported.length) throw new Error("This version cannot resolve all conflicting fields.");
+    for (const k of cKeys) if (!this.resolutions[k]?.value) throw new Error(t("Choose a resolution for {field}.", { field: fieldLabel(k) }));
+    for (const k of cKeys) set[k] = draft[k];
+    if (this.inline) for (const k of Object.keys(set)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete set[k];
+    for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete set[f];
+    const shown = shownOf(this.record, Object.keys(set).filter(k => !cKeys.includes(k)));
+    try { return (await writeTask(plugin, id, { set: asStored(this.record, set), shown, conflicts }, { actor })).saved; }
+    catch (error) { throw error.fields?.length ? changedElsewhere(error.fields) : error; }
   }
 
   async submit() {
     this.saving = true;
     try {
       const draft = this.draft();
-      let api, patch = draft, resolve = false, heads = null;
-      if (this.record) {
-        const res = await guardTaskWrite(this.plugin, this.app, this.id, { resolve: true, follow: true, missingMsg: "Task unavailable. Your inputs are kept." });
-        api = res.api;
-        const cur = res.current;
-        if (!same(this.conflictBase, cur.conflicts || {})) throw new Error("The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.");
-        const cKeys = Object.keys(this.conflictBase);
-        if (this.unsupported.length) throw new Error("This version cannot resolve all conflicting fields.");
-        for (const k of cKeys) if (!this.resolutions[k]?.value) throw new Error(t("Choose a resolution for {field}.", { field: fieldLabel(k) }));
-        patch = changedFields(this.base, draft);
-        for (const k of cKeys) patch[k] = draft[k];
-        assertUnchanged(taskFields(this.record), taskFields(cur), Object.keys(patch).filter(k => !cKeys.includes(k)));
-        heads = cur.heads;
-        resolve = cKeys.length > 0;
-        if (this.inline) for (const k of Object.keys(patch)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete patch[k];
-        for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete patch[f];
-      } else {
-        api = await this.plugin.readyProvider(true);
-        const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), patch);
-        if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
-      }
       let result = null;
-      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(heads ? { expectedHeads: heads } : {}) }); }
+      try { result = await this.saveDraft(draft); }
       catch (err) {
-        if ((patch.related || patch.children) && /Unsupported native task field/.test(String(err?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
+        if ((draft.related || draft.children) && /Unsupported native task field/.test(String(err?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
         throw err;
       }
-      this.plugin.notify();
       const failed = Array.isArray(result?.children) ? result.children.filter(i => i && (i.error || i.ok === false)) : [];
       if (failed.length) {
         const byId = taskRelations(this.plugin.snapshot()).byId;
@@ -732,37 +741,43 @@ function announce(plugin, text, tone = "success", action = null) {
   if (view) view.showStatus(text, tone, action); else new Notice(text);
 }
 
-function openConvertTask(plugin, record, restore = null) {
-  const tracked = taskRelations(plugin.snapshot()).converted.get(record.id);
-  if (tracked && !restore) return Promise.resolve(tracked);
-  const open = conversionsOf(plugin), pending = open.get(record.id);
-  if (pending) return pending;
-  const conv = {};
-  conv.promise = new Promise((resolve, reject) => { conv.resolve = resolve; conv.reject = reject; });
-  open.set(record.id, conv.promise);
-  const finish = () => { if (open.get(record.id) === conv.promise) open.delete(record.id); };
+function conversionOf(plugin, record, handled = new Set()) {
+  const open = conversionsOf(plugin), running = open.get(record.id);
+  if (running) {
+    for (const tell of handled) running.handled.add(tell);
+    return running;
+  }
   const defaults = {
     title: record.values.title || "", assignees: [...(record.assignees || [])],
     assignee: record.assignees?.[0] || "", priority: record.values.priority || "none", status: "todo",
   };
-  const done = (task, reused) => {
-    finish();
-    if (task && !reused) {
-      const title = plainTitleOf(task);
-      announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", {
-        label: t("Open details"), run: () => plugin.openTask(task.id),
-      });
-    }
-    conv.resolve(task || null);
-    plugin.notify?.();
-  };
-  try {
-    const editor = new TaskEditorModal(plugin, null, defaults, { convert: record, done });
-    editor.open();
-    restore?.(editor);
-  }
-  catch (err) { finish(); conv.reject(err); }
-  return conv.promise;
+  const conversion = { handled };
+  conversion.result = new Promise(resolve => {
+    const done = (task, reused) => {
+      open.delete(record.id);
+      if (task && !reused) {
+        const title = plainTitleOf(task);
+        announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", {
+          label: t("Open details"), run: () => plugin.openTask(task.id),
+        });
+      }
+      if (task) for (const tell of handled) tell(task);
+      resolve(task || null);
+      plugin.notify?.();
+    };
+    const reopen = draft => conversionOf(plugin, conversion.editor.candidate, handled).editor.takeDraft(draft);
+    conversion.editor = new TaskEditorModal(plugin, null, defaults, { convert: record, done, reopen });
+  });
+  open.set(record.id, conversion);
+  try { conversion.editor.open(); } catch (err) { open.delete(record.id); throw err; }
+  return conversion;
+}
+
+function openConvertTask(plugin, record, onTask = null) {
+  const tracked = taskRelations(plugin.snapshot()).converted.get(record.id);
+  if (tracked) { onTask?.(tracked); return Promise.resolve(tracked); }
+  try { return conversionOf(plugin, record, new Set(onTask ? [onTask] : [])).result; }
+  catch (err) { return Promise.reject(err); }
 }
 
 module.exports = { TaskEditorModal, conversionPending, openConvertTask };

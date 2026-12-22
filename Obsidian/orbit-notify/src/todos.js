@@ -315,8 +315,8 @@ class Lists {
     else this.markTodos([id], true, { quiet: true, actor });
   }
   markDelivered(ids) { markNow(this.store(), ids.map(id => `b:${id}`)); }
-  async markAllTodosRead() {
-    const { api, rows, actor } = await this.snapshot();
+  async markAllTodosRead(member = this.actorNow()) {
+    const { api, rows, actor } = await this.snapshotOf(member);
     const ids = this.todoList(rows, api, actor, Date.now(), { record: false }).open.filter(r => !this.todoRead(r.id, actor)).map(r => r.id);
     if (ids.length) this.markTodos(ids, true, { actor });
   }
@@ -446,7 +446,10 @@ class Lists {
   }
   deleteConfirmed(item, api) {
     const missing = p => typeof p === "string" && Boolean(p) && !fileOf(this.app, p) && !deletedDocument(this.app, p);
-    if (item.kind === "page") { const r = this.livePath(item.targetId, api); return !archivedPath(r, this.app) && !protectedPath(r) && missing(r); }
+    if (item.kind === "page") {
+      const r = this.livePath(item.targetId, api);
+      return api?.moves?.ready?.() !== false && !archivedPath(r, this.app) && !protectedPath(r) && missing(r);
+    }
     if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
     if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
     if (item.kind === "document") {

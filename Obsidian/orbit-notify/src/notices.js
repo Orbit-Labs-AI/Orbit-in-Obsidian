@@ -3,6 +3,7 @@ const { place, recordAt } = require("../../orbit-collab-core/store-layout");
 const { monthOf, monthFolder } = require("../../orbit-core/storage/store-layout");
 const { rowId, activityText } = require("../../orbit-collab-core/notifications");
 const { activitySection } = require("../../orbit-collab-core/notify-sections");
+const { statMtimeMs } = require("../../orbit-core/storage/vault-paths");
 const { DAY, mdFile, errCode, readJsonCached } = require("./common");
 
 const model = () => require("../../orbit-core/collab/notices");
@@ -30,6 +31,10 @@ async function readNoticeFiles(adapter, files, addrFiles, cache = new Map()) {
   });
   const noticeIds = new Set(files.map(p => p.split("/").at(-1).slice(0, -5)));
   return { list, orphans: addressed.filter(i => i && !noticeIds.has(i.record.id)), addressCount: addresses.size };
+}
+
+async function hereSince(adapter, path) {
+  try { return statMtimeMs(await adapter.stat(path)); } catch { return NaN; }
 }
 
 async function removeNotice(adapter, item, logger) {
@@ -166,10 +171,8 @@ class Notices {
     const adapter = this.app?.vault?.adapter, M = model();
     let removed = 0;
     const prune = async (items, orphans) => {
-      const targets = [
-        ...items.filter(({ record: r }) => M.prunable(r, actor, now)),
-        ...orphans.filter(({ record: r }) => r.by === actor && now - Date.parse(r.at) > 2 * DAY),
-      ];
+      const targets = items.filter(({ record: r }) => M.prunable(r, actor, now));
+      for (const orphan of orphans) if (orphan.record.by === actor && now - await hereSince(adapter, orphan.path) > 2 * DAY) targets.push(orphan);
       for (const item of targets) {
         if (this.provider()?.getActor?.() !== actor) return;
         try { await removeNotice(adapter, item, this.logger); removed++; }

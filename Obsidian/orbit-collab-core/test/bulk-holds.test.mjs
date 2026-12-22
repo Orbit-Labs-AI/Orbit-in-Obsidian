@@ -37,29 +37,34 @@ test("normalizing all documents holds sync, reads the notes only then, and chang
   }
 });
 
-function workspaceWith(sync, compact, { prepares = false } = {}) {
+function workspaceWith(sync, compact, { stops = "" } = {}) {
   const workspace = Object.create(WorkspaceService.prototype);
   Object.defineProperty(workspace, "actor", { value: "alice" });
   Object.assign(workspace, {
     app: sync.app, historyStore: { locked: compact }, assertWrite() {}, assertActor() {}, quiet: async () => {}, ensureFolder: async () => {}, audit: async () => {}, warn() {},
   });
-  if (prepares) Object.assign(workspace.historyStore, {
+  if (stops) Object.assign(workspace.historyStore, {
     locked: work => work(), refresh: async () => {}, packs: new Map(), loose: new Map([["a.json", {}]]), saveCacheSoon() {},
     readLooseSized: async () => ({ bytes: 9, raw: "{}", record: { schema: 1, id: "a", action: "task-created", at: "2026-11-02T08:00:00.000Z", observedBy: "alice", taskId: "t" } }),
-    writePack: compact,
+    writePack: stops === "writing" ? compact : async (observer, records) => ({ pack: { id: "p", bytes: 9 }, indexBytes: 9, records }),
+    assertShared: stops === "asking Git" ? compact : async () => {},
+    read: compact, adapter: { exists: async () => true },
   });
   return workspace;
 }
 
-test("a history compaction that stops half way keeps sync waiting and the next one finishes it; one that never began lets sync go on", async () => {
+test("a history compaction that stops while it removes records keeps sync waiting and the next one finishes it; one that has removed nothing yet lets sync go on", async () => {
   const hold = "hold compacting the task history as history-compaction", broken = async () => { throw new Error("The disk is full"); };
   const halfDone = /^Error: History compaction stopped before it finished: The disk is full\. Run the compaction again to finish it\. Sync stays paused until this is finished/;
-  const untouched = syncStandIn();
-  await assert.rejects(workspaceWith(untouched, broken).compactHistory(), /^Error: The disk is full$/);
-  assert.deepEqual(untouched.log, [hold, "release"]);
-  for (const [holds, options] of [[[{ operationId: "history-compaction", dead: true }], {}], [[], { prepares: true }]]) {
+  for (const stops of ["", "writing", "asking Git"]) {
+    const untouched = syncStandIn();
+    await assert.rejects(workspaceWith(untouched, broken, { stops }).compactHistory(), /^Error: The disk is full$/, stops);
+    assert.deepEqual(untouched.log, [hold, "release"]);
+  }
+  const earlier = [{ operationId: "history-compaction", dead: true }];
+  for (const [holds, stops] of [[[], "removing"], [earlier, ""], [earlier, "writing"], [earlier, "asking Git"]]) {
     const sync = syncStandIn({ holds });
-    await assert.rejects(workspaceWith(sync, broken, options).compactHistory(), halfDone);
+    await assert.rejects(workspaceWith(sync, broken, { stops }).compactHistory(), halfDone, stops);
     assert.deepEqual(sync.log, [hold, "leave"]);
   }
   const whole = syncStandIn();

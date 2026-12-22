@@ -14,14 +14,6 @@
       "role=\"button\""
     ]
   },
-  "import-cycle": {
-    "orbit-collab-core/history-compact.js": [
-      "requires ./history-store"
-    ],
-    "orbit-collab-core/history-store.js": [
-      "requires ./history-compact"
-    ]
-  },
   "kit-control-class": {
     "orbit-collab-core/delete-button.js": [
       "orbit-ui-btn-label"
@@ -180,9 +172,6 @@
     ]
   },
   "module-size": {
-    "orbit-collab-core/comments.js": [
-      "more than 1000 lines"
-    ],
     "orbit-collab-core/identity-extension.js": [
       "more than 1000 lines"
     ],

@@ -171,10 +171,12 @@ class ReplicatedState {
         this.fold();
         return this;
       })().then(() => {
-        if (this.loading === loading) this.readCompleted(INITIAL_READ);
+        if (this.loading !== loading) return this.load();
+        this.readCompleted(INITIAL_READ);
         return this;
       }, error => {
-        if (this.loading !== loading || this.disposed) throw unreadable(error);
+        if (this.disposed) throw unreadable(error);
+        if (this.loading !== loading) return this.load();
         this.loading = null;
         throw this.readFailed(INITIAL_READ, error);
       });

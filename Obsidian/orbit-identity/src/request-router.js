@@ -114,8 +114,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     }
     case "review.list": return plugin.reviewService.list();
     case "review.timeline": return plugin.reviewService.timeline(args.path);
-    case "review.revised": await plugin.access?.ready?.(); return plugin.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
-    case "review.request": await plugin.access?.ready?.(); return plugin.reviewService.request(args.path);
+    case "review.revised": return plugin.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
+    case "review.request": return plugin.reviewService.request(args.path);
     case "journal.receipts": try { await plugin.thaw({ hidden: true }); } catch {} return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();

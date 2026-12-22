@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { withState } = require("./lifecycle-records");
+const { isLater, withState } = require("./lifecycle-records");
 
 const FILE = "file", BELONGS = "belongs", REF_CHARS = 400;
 const MAX_DOCUMENTS = 5000, MAX_ITEMS = 20000, ROOM_CHARS = 3e6, ROW_CHARS = 280, ENTRY_CHARS = 130;
@@ -24,6 +24,7 @@ const fieldsIn = ref => Object.fromEntries(ref.split(" ").filter(Boolean).map(pa
 
 const fileRow = (path, evidence, fields, done = false) => ({ ...ROW, kind: FILE, id: path, done, ref: refOf(evidence, fields) });
 const receiptRow = (path, evidence) => fileRow(path, evidence, RECEIVED, true);
+const plannedRow = (path, evidence) => fileRow(path, evidence, PLANNED);
 
 function belongingRows(belongs) {
   return [...belongs].flatMap(([id, numbers]) => {
@@ -276,11 +277,25 @@ async function perform(start, host) {
 
 const begin = operation => ({ operation, problems: [], wait: new Set() });
 
+function rivalOf(operation, entry, now, { claims, restores, sourceOf }) {
+  const was = evidenceFor(operation, entry.path), knew = (one, other) => one.supersedes.includes(other.id), tookAnother = op => knew(op, operation) || knew(operation, op);
+  const others = claims.filter(({ op, entry: theirs }) => op.id !== operation.id && (nfc(theirs.path) !== nfc(entry.path) || tookAnother(op)));
+  if (others.some(({ isBack }) => isBack)) return "given";
+  const isRival = ({ op, entry: { path } }) => isSame(evidenceFor(op, path), now) && sameDocument(was, evidenceFor(op, path)) !== true;
+  if (others.some(isRival)) return isSame(was, now) ? "several" : "given";
+  const isStanding = restore => isLater(restore, operation) && !claims.some(({ op }) => op.id !== operation.id && isLater(op, restore));
+  return restores.some(restore => isStanding(restore) && restore.restores.some(id => tookAnother(sourceOf(id) || operation))) ? "given" : "";
+}
+
 async function whereIs(operation, entry, host) {
-  const was = evidenceFor(operation, entry.path), copy = entry.to ? await host.copyOf(entry) : "";
-  const path = copy || host.placeOf(entry), now = await host.look(path), isKnown = isSame(was, now);
-  const isProof = Boolean(copy) || (Boolean(was.id || was.words !== BLANK) && !host.isOther(path, was));
-  return { entry, path, was, now, isArchived: Boolean(copy), isBack: !copy && Boolean(now), isSure: isKnown && isProof };
+  const was = evidenceFor(operation, entry.path), copy = entry.to ? await host.copyOf(entry) : "", place = () => copy || host.placeOf(entry, operation);
+  let path, now;
+  do { path = place(); now = await host.look(path); } while (!now?.words && place() !== path);
+  if (!now?.words) now = null;
+  const isKnown = isSame(was, now), isProof = Boolean(copy) || (Boolean(was.id || was.words !== BLANK) && !host.isOther(path, was));
+  const rival = now && !copy && !(was.id && isKnown) ? host.rivalOf(operation, entry, path, now) : "";
+  const isItsPlace = Boolean(entry.to) || nfc(path) === nfc(entry.path) || host.isReturned(entry, operation);
+  return { entry, path, was, now, rival, isKnown, isArchived: Boolean(copy), isBack: !copy && Boolean(now) && (isKnown || isItsPlace), isSure: isKnown && isProof && !rival };
 }
 
 function returning(operation, documents) {
@@ -292,5 +307,5 @@ function returning(operation, documents) {
 }
 
 module.exports = {
-  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning,
+  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, plannedRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, rivalOf, whereIs, returning,
 };

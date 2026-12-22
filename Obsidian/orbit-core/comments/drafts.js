@@ -4,6 +4,7 @@ const newId = () => require("../runtime/ids").newId();
 const anchors = () => require("../collab/comment-anchor");
 
 const { safe, filled, ...store } = require("./draft-store");
+const draftPages = () => new (require("./draft-page").DraftPages)();
 const PLACE_CHARS = 400;
 const COMPOSE_KEY = /^(.+)::(?:document|range::(\d+)::(\d+))(?:::\d+)?$/;
 
@@ -24,29 +25,33 @@ function overlapOf(draft, spot, text) {
   const same = !spot.whole && draft.from === spot.from && draft.to === spot.to ? 1 : 0;
   if (text === null) return same;
   if (!draft.place) return same || null;
-  const at = safe(() => anchors().resolveAnchor({ ...draft.place, path: spot.path }, text));
+  const at = safe(() => anchors().resolveAnchor({ ...draft.place, path: spot.bound.path }, text));
   if (at?.status === "ambiguous") return !spot.whole && text.startsWith(draft.place.quote, spot.from) ? 1 : 0;
   if (at?.status !== "attached" || at.to === at.from) return null;
   return spot.whole ? 0 : Math.max(0, Math.min(spot.to, Math.max(at.to, at.from + draft.to - draft.from)) - Math.max(spot.from, at.from));
 }
 
+const byAuthor = ({ bound }, actor) => !actor || !bound.account || bound.account === actor;
+
 class ComposeDrafts {
   constructor(onChange = null) { this.all = new Set(); this.onChange = onChange; }
   get size() { return this.all.size; }
   values() { return this.all.values(); }
+  holds(draft) { return this.all.has(draft) && !draft.sending; }
 
-  open({ anchor, text = null, from = anchor.from, to = anchor.to }, { paths = [anchor.path], landed = () => false } = {}) {
+  open({ anchor, actor = "", text = null, from = anchor.from, to = anchor.to }, { pages = draftPages(), landed = () => false } = {}) {
     const whole = anchor.kind === "document";
-    const spot = { path: anchor.path, whole, from: whole ? 0 : from, to: whole ? 0 : to, place: whole || text === null ? null : placeOf(anchor.path, text, from, to) };
+    const spot = { bound: pages.bind(anchor, actor), whole, from: whole ? 0 : from, to: whole ? 0 : to, place: whole || text === null ? null : placeOf(anchor.path, text, from, to) };
     let best = null, lost = null;
     for (const d of [...this.all]) {
-      if (d.sending || !paths.includes(d.path)) continue;
+      if (d.sending || !byAuthor(d, actor) || pages.isAt(d.bound, anchor.path) === false) continue;
       if (landed(d.id)) { this.drop(d); continue; }
       const overlap = overlapOf(d, spot, text);
       if (overlap === null) { if (!lost || d.at > lost.at) lost = d; }
       else if (overlap > 0 && (!best || overlap > best.overlap || (overlap === best.overlap && d.at > best.draft.at))) best = { draft: d, overlap };
     }
-    return { draft: best?.draft || lost || { id: newId(), text: "", at: 0, ...spot }, spot, lost: !best && Boolean(lost) };
+    const found = best?.draft || lost;
+    return { draft: found || { id: newId(), text: "", at: 0, ...spot }, spot, lost: !best && Boolean(lost), stray: Boolean(found) && pages.isAt(found.bound, anchor.path) === null };
   }
 
   keep(draft, spot = null, now = false) {
@@ -54,15 +59,15 @@ class ComposeDrafts {
     if (filled(draft.text)) this.all.add(draft); else this.all.delete(draft);
     this.onChange?.(now);
   }
-  drop(draft) { if (this.all.delete(draft)) this.onChange?.(); }
-  renamed(from, to) {
-    let moved = false;
-    for (const d of this.all) if (d.path === from || d.path.startsWith(`${from}/`)) { d.path = `${to}${d.path.slice(from.length)}`; moved = true; }
-    if (moved) this.onChange?.();
+  drop(draft) { draft.notice?.close(); if (this.all.delete(draft)) this.onChange?.(); }
+  renamed(from, to, pages = draftPages()) {
+    if ([...this.all].filter(d => pages.follow(d.bound, from, to)).length) this.onChange?.();
   }
-  restore(key, text, { id = newId(), at = 0, place = null } = {}) {
+  restore(key, text, { id = newId(), at = 0, place = null, documentKey = "", since = Date.now(), gone } = {}, account = "") {
+    if ([...this.all].some(d => d.id === id)) return;
     const [, path = key, from, to] = COMPOSE_KEY.exec(key) || [];
-    this.all.add({ id, text, at, path, whole: from === undefined, from: Number(from) || 0, to: Number(to) || 0, place });
+    const bound = { account, documentKey, path, file: null, since, gone };
+    this.all.add({ id, text, at, bound, whole: from === undefined, from: Number(from) || 0, to: Number(to) || 0, place });
   }
   forget() { this.all.clear(); }
 }

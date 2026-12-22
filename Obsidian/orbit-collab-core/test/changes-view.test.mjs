@@ -137,6 +137,7 @@ function harness({ files = [], moves = {}, actor = "bob", git = null } = {}) {
   registerCapabilities(app, { mode: "collab", providerId: "orbit-identity", capabilities: { changes: { lanes: peopleLanes(app) } } });
   const viewModule = loadOrbitModule("collab/changes-view.js", { obsidian, modules: NODE_MODULES });
   const changes = loadOrbitModule("collab/changes.js", { obsidian, modules: NODE_MODULES });
+  const ChangesView = viewModule.changesViewClass(changes);
 
   function makeLeaf(viewState, view = null) {
     const leaf = {
@@ -151,7 +152,7 @@ function harness({ files = [], moves = {}, actor = "bob", git = null } = {}) {
   async function open(state, { reader = git } = {}) {
     const leaf = makeLeaf({ type: "orbit-changes", state });
     leaves.push(leaf);
-    const view = new viewModule.ChangesView(leaf);
+    const view = new ChangesView(leaf);
     leaf.view = view;
     await view.onOpen();
     if (reader) view.git = reader;
@@ -160,7 +161,7 @@ function harness({ files = [], moves = {}, actor = "bob", git = null } = {}) {
     return view;
   }
 
-  return { env, app, workspace, vault, fileSet, storage, notices, leaves, makeLeaf, open, viewModule, changes, saves: () => layoutSaves };
+  return { env, app, workspace, vault, fileSet, storage, notices, leaves, makeLeaf, open, viewModule, changes, ChangesView, saves: () => layoutSaves };
 }
 
 function linearHistory({ path = "Plan.md", editors, start = Date.UTC(2026, 10, 1), gapMinutes = 60, slots = editors.length, head = null }) {
@@ -276,7 +277,7 @@ describe("the changes view", () => {
     assert.deepEqual(state, { path: look.path, since: look.at, look });
     await first.onClose();
     const leaf = h.makeLeaf({ type: "orbit-changes", state });
-    const next = leaf.view = new h.viewModule.ChangesView(leaf);
+    const next = leaf.view = new h.ChangesView(leaf);
     let move;
     next.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
     await next.onOpen();
@@ -536,7 +537,7 @@ describe("rules of the changes view", () => {
 
   it("the view has no own icon property: Obsidian's View keeps its tab icon under that name", () => {
     const h = harness();
-    assert.equal(Object.hasOwn(h.viewModule.ChangesView.prototype, "icon"), false);
+    assert.equal(Object.hasOwn(h.ChangesView.prototype, "icon"), false);
   });
 
   it("a change from a caller that spans several commits, as a row of one member's consecutive edits does, selects all of them", async () => {
@@ -617,6 +618,17 @@ describe("the view's code loads with the first view", () => {
     const changes = loadOrbitModule("collab/changes.js", { obsidian: guarded, modules: NODE_MODULES });
     assert.equal(typeof changes.registerChangesView, "function");
     assert.equal(typeof changes.listChanges, "function");
+  });
+
+  it("the registered factory builds the class only once and supplies the view type", () => {
+    const h = harness();
+    let create;
+    delete h.app.orbitChangesView;
+    h.app.viewRegistry = { registerView(_type, fn) { create = fn; } };
+    assert.equal(h.changes.registerChangesView({ app: h.app, register() {} }), true);
+    const first = create(h.makeLeaf({})), second = create(h.makeLeaf({}));
+    assert.equal(first.getViewType(), "orbit-changes");
+    assert.ok(first.constructor === second.constructor);
   });
 
   it("follows a renamed folder: renamedPath maps the note under it and leaves other paths alone", () => {

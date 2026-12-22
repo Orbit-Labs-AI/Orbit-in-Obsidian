@@ -4,7 +4,6 @@ const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 
-const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const NO_IDENTITY = "Enable Orbit Identity with API v1, then refresh this decision.";
 const NO_DECISION = "No decision matches {id}.";
@@ -58,7 +57,7 @@ const need = (ok, code, msg, values) => { if (!ok) throw coded(code, msg, values
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
 const queued = (plugin, fn) => (typeof plugin?.enqueue === "function" ? plugin.enqueue(fn) : fn());
 const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
-const routerOf = app => app?.[SHARED_KEY]?.router || null;
+const routerOf = app => app?.[require("../../orbit-core/runtime/shared").ORBIT_SHARED_KEY]?.router || null;
 const canPickMembers = api => typeof api?.pickMembers === "function";
 
 function provider(app) {

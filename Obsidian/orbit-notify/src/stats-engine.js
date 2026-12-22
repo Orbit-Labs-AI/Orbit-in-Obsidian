@@ -10,6 +10,7 @@ const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
 const { boardKindOf } = require("../../orbit-core/collab/properties");
 const { notificationVotes, voteInputs } = require("../../orbit-collab-core/notification-votes");
 const { validLogin } = require("../../orbit-core/runtime/login");
+const { STARTUP_REGISTRY_KEY } = require("../../orbit-core/runtime/startup");
 const { safely } = require("./common");
 const { LOOKBACK_MS, skipPage, skipFile, frontMatterInfo, copiesOf, dayBuilder, recordFacts, mapGet } = require("./stats-records");
 const { buildStats } = require("./stats-build");
@@ -21,7 +22,6 @@ const RANGES = Object.freeze([7, 30, 90, 365]), CHUNK_DAYS = 7, HEATMAP_DAYS = 3
 const STATS_PARTIAL_INTERVAL_MS = 250, STATS_IDENTITY_WAIT_MS = 3000, STATS_READ_IDLE_DEADLINE_MS = 60000;
 const STATS_TIMEOUT_CODE = "ORBIT_STATS_TIMEOUT", READ_FAILED_CODE = "ORBIT_STATS_READ_FAILED", GIT_DISPOSED = "ORBIT_GIT_DISPOSED";
 const IDENTITY_MILESTONE = "identity:journal", IDENTITY_SIGNALS = ["identity:actor", "identity:workspace", "identity:reminders"];
-const STARTUP_KEY = Symbol.for("orbit.startup.v1");
 const DAYS_NOTE = "Some days could not be read from Git.", FACTS_NOTE = "Comments, decisions and tasks could not be read.";
 const PROJECT_NOTE = "Project facts could not be read.", IDENTITY_NOTE = "Comments, decisions and tasks follow once Orbit Identity has started.";
 const READ_FAILED = "Statistics could not be read from Git.", IDENTITY_REQUIRED = "Enable Orbit Identity, refresh identity and resolve diagnostics first.";
@@ -151,7 +151,7 @@ class StatsEngine {
     return this.stopError(err, signal) || (err instanceof Error && PUBLIC_MESSAGES.has(err.message) ? err : Object.assign(new Error(READ_FAILED), { code: READ_FAILED_CODE, cause: err }));
   }
   checkAborted(signal) { if (this.stopped(signal)) throw this.stopError(null, signal) || stoppedError(); }
-  scheduler() { return this.schedulerOverride || safely(() => this.host.app?.[STARTUP_KEY] || null, null); }
+  scheduler() { return this.schedulerOverride || safely(() => this.host.app?.[STARTUP_REGISTRY_KEY] || null, null); }
   identityState(api, { waited = false } = {}) {
     if (!api) return "absent";
     const s = this.scheduler();
@@ -206,7 +206,7 @@ class StatsEngine {
     ]);
     return { days, today, members, factsKey, rosterKey };
   }
-  memoKey(ctx, gen) { return JSON.stringify([ctx.days, ctx.today, gen.serial, gen.rules, gen.revision, ctx.factsKey]); }
+  memoKey(ctx, gen) { return JSON.stringify([ctx.days, ctx.today, gen.serial, gen.rules, gen.revision, gen.index.history, ctx.factsKey]); }
   async compute(opts) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try { return await this.computeOnce(opts); }
@@ -391,7 +391,7 @@ class StatsEngine {
     if (!partial) report?.({ phase: "build" });
     this.counters.builds++;
     return buildStats({
-      records: gen.days, facts, roster: this.roster(api, context.members), range: { days, to: today },
+      records: gen.days, history: gen.index.history, facts, roster: this.roster(api, context.members), range: { days, to: today },
       now, marks, project, head, tz: gen.tz, note: own.join(" "),
       measureStamp: `${context.rosterKey}:${this.host.statsVersion || 0}:${this.host.epoch || 0}:${api ? 1 : 0}`,
     });

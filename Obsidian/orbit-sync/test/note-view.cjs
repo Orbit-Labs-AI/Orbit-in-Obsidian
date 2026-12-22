@@ -6,7 +6,7 @@ const { describeApp, describeHost, describeView, printsAs } = require("../../orb
 
 const INTERNAL_CHANGE_MS = 10;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const over = promise => new Promise(resolve => { promise.then(resolve, resolve); });
+const over = promise => new Promise(resolve => { Promise.resolve(promise).then(resolve, resolve); });
 const frontEnd = text => /^---\n[\s\S]*?\n---(?=\n|$)/.exec(text)?.[0].length ?? -1;
 const frontOf = text => text.replace(/\r\n/g, "\n").slice(0, Math.max(0, frontEnd(text.replace(/\r\n/g, "\n"))));
 const ordered = changes => [].concat(changes || []).map(c => ({ from: c.from, to: c.to ?? c.from, insert: c.insert ?? "" })).sort((a, b) => a.from - b.from);
@@ -50,7 +50,12 @@ class NoteView {
       source: "", preview: "", properties: "", cursor: 0, undoSteps: [], refuses: false, timer: null,
     });
     const view = this;
-    this.leaf = { view, working: false, async openFile(file) { if (!this.working) await view.open(file); } };
+    this.leaf = {
+      view, working: false,
+      async work(change) { if (this.working) return; this.working = true; try { await change(); } finally { this.working = false; } },
+      openFile(file) { return this.work(() => view.open(file)); },
+      toggleMode() { return this.work(() => view.setMode(view.mode === "source" ? "preview" : "source")); },
+    };
     this.editor = {
       getValue: () => view.source,
       cm: { composing: false, Transaction: { addToHistory: { of: value => ({ addToHistory: value }) } }, dispatch: spec => view.dispatch(spec) },
@@ -70,14 +75,14 @@ class NoteView {
     if (!(spec.annotations || []).some(a => a.addToHistory === false)) this.undoSteps.push(before);
     if (reload) return;
     this.requestSave();
-    this.timer ||= setTimeout(() => { this.timer = null; this.onInternalDataChange(); }, INTERNAL_CHANGE_MS);
+    this.timer ||= (this.host.clock || globalThis).setTimeout(() => { this.timer = null; this.onInternalDataChange(); }, INTERNAL_CHANGE_MS);
   }
   type(text, at = this.source.length) { this.dispatch({ changes: { from: at, insert: text }, userEvent: "input.type" }); }
   onInternalDataChange() {
     const now = this.getViewData();
     if (this.data === now) return;
     this.data = now;
-    for (const view of this.host.views) if (view.file === this.file) view.setData(now, false);
+    this.host.preview(this.file, now);
     this.properties = frontOf(now);
   }
   setViewData(text, clear) {
@@ -117,12 +122,13 @@ class NoteView {
   async writeData(file, text, before) {
     const { vault } = this.app;
     try { await over(vault.adapter.promise); await vault.modify(file, text); }
-    catch (error) { this.lastSavedData = before; throw error; }
+    catch (error) { this.lastSavedData = before; this.app.fileManager?.storeTextFileBackup(file.path, text); throw error; }
   }
   async open(file) {
+    if (file === this.file) return;
     if (this.file) await this.save(true);
     this.file = file;
-    if (file) await this.loadFileInternal(file, true);
+    if (file) await this.loadFileInternal(file, true).catch(() => { this.file = null; });
   }
   onModify(file) { return this.saving || file !== this.file ? null : this.loadFileInternal(file, false); }
   async onDelete(file) { if (file === this.file) await this.open(null); }
@@ -140,16 +146,48 @@ class NoteView {
   }
 }
 
+class NoteCard {
+  constructor(host, file) { Object.assign(this, { host, app: host.app, file, text: "", data: "", lastSavedData: null, dirty: false, savePromise: null }); }
+  async loadFile() { this.data = await this.app.vault.read(this.file); this.loadFileInternal(this.data); }
+  loadFileInternal(text) {
+    const before = this.lastSavedData;
+    this.lastSavedData = text;
+    if (before && (before === text || (this.dirty && this.data === text))) return;
+    this.loadContents(before && this.dirty && this.data !== before ? this.host.fuzzyMerge(before, this.data, text) : text);
+  }
+  loadContents(text) { this.text = text; }
+  onPreview(file, text) { if (file === this.file && text !== this.data) this.loadContents(text); }
+  onFileChanged(file, text) { if (file === this.file && text !== this.data && !this.dirty) this.loadFileInternal(text); }
+  type(more) { void this.save(this.text + more); }
+  async save(text = this.text, now = false) {
+    Object.assign(this, { text, data: text, dirty: !now });
+    this.host.preview(this.file, text);
+    if (!now) return;
+    while (this.savePromise) await this.savePromise.catch(() => {});
+    const before = this.lastSavedData;
+    if (before === this.data || before === null) return;
+    this.lastSavedData = this.data;
+    this.savePromise = this.writeData(this.file, this.data, before);
+    try { await this.savePromise; } finally { this.savePromise = null; }
+  }
+  async writeData(file, text, before) {
+    const { vault } = this.app;
+    try { await over(vault.adapter.promise); await vault.modify(file, text); }
+    catch (error) { this.lastSavedData = before; this.app.fileManager?.storeTextFileBackup(file.path, text); throw error; }
+  }
+}
+
 class NoteHost {
   constructor(root) {
     const host = this, at = p => path.join(root, ...p.split("/")), disk = p => fs.promises.readFile(at(p), "utf8");
-    Object.assign(this, { root, disk, views: [], handlers: new Set(), files: new Map(), seen: new Map(), loads: new Set(), View: class extends NoteView {} });
+    Object.assign(this, { root, disk, views: [], cards: [], handlers: new Set(), files: new Map(), seen: new Map(), loads: new Set(), View: class extends NoteView {}, Card: class extends NoteCard {} });
     const written = (p, text) => fs.promises.writeFile(at(p), text).finally(() => this.reconcile(p));
     const adapter = {
       promise: Promise.resolve(),
       queue(work) { adapter.promise = adapter.promise.then(work, work); adapter.promise.catch(() => {}); return adapter.promise; },
       read: p => adapter.queue(() => disk(p)),
       write: (p, text) => adapter.queue(() => written(p, text)),
+      mkdir: p => adapter.queue(() => fs.promises.mkdir(at(p), { recursive: true })),
     };
     this.vault = {
       adapter,
@@ -157,10 +195,11 @@ class NoteHost {
       getAbstractFileByPath: p => (fs.existsSync(at(p)) ? this.file(p) : null),
       read: async file => (await adapter.read(file.path)).replace(/^\uFEFF/, ""),
       modify: (file, text) => this.modify(file, text),
-      process: (file, change) => adapter.queue(async () => { const before = await disk(file.path), after = change(before); if (after !== before) await written(file.path, after); return after; }),
+      process: ({ path: p }, change) => adapter.queue(async () => { const before = await disk(p), after = change(before); if (after !== before) await written(p, after); return after; }),
+      create: async (p, text) => { if (fs.existsSync(at(p))) throw new Error("File already exists."); await adapter.write(p, text); return this.file(p); },
     };
     this.app = printsAs({
-      vault: this.vault,
+      vault: this.vault, embedRegistry: { embedByExtension: { md: (context, file) => new host.Card(host, file) } },
       workspace: { activeLeaf: null, getLeavesOfType: () => host.views.map(view => view.leaf), iterateAllLeaves: visit => { for (const view of host.views) visit(view.leaf); } },
     }, describeApp);
   }
@@ -171,12 +210,20 @@ class NoteHost {
   trigger(name, file) { for (const handler of [...this.handlers]) if (handler.name === name) handler.run(file); }
   loading(work) { if (!work) return; const load = Promise.resolve(work).catch(() => {}).finally(() => this.loads.delete(load)); this.loads.add(load); }
   async loaded() { while (this.loads.size) await Promise.all([...this.loads]); }
-  emit(file) { for (const view of [...this.views]) this.loading(view.onModify(file)); this.trigger("modify", file); }
+  preview(file, text) {
+    for (const view of this.views) if (view.file === file) view.setData(text, false);
+    for (const card of this.cards) card.onPreview(file, text);
+  }
+  emit(file, text) {
+    for (const view of [...this.views]) this.loading(view.onModify(file));
+    this.trigger("modify", file);
+    for (const card of this.cards) card.onFileChanged(file, text);
+  }
   async reconcile(p) {
     const text = await this.disk(p).catch(() => null), file = this.file(p);
     if (text === null || this.seen.get(p) === text) return;
     this.seen.set(p, text);
-    this.emit(file);
+    this.emit(file, text);
   }
   async noticed() {
     const known = new Set([...this.seen.keys(), ...this.views.map(view => view.file?.path).filter(Boolean)]);
@@ -191,7 +238,23 @@ class NoteHost {
     this.trigger("delete", file);
     await this.loaded();
   }
+  rename(from, to) {
+    return this.vault.adapter.queue(async () => {
+      const file = this.file(from), at = p => path.join(this.root, ...p.split("/"));
+      await fs.promises.rename(at(from), at(to));
+      this.files.delete(from); this.files.set(to, file); this.seen.set(to, this.seen.get(from)); this.seen.delete(from);
+      file.path = to;
+      this.trigger("rename", file);
+    });
+  }
   hold() { let release; void this.vault.adapter.queue(() => new Promise(resolve => { release = resolve; })); return async () => { await wait(0); release(); }; }
+  async card(p) {
+    const card = this.app.embedRegistry.embedByExtension.md({}, this.file(p));
+    this.cards.push(card);
+    this.seen.set(p, await this.disk(p).catch(() => ""));
+    await card.loadFile();
+    return card;
+  }
   async show(p, mode) {
     const view = new this.View(this, mode);
     this.views.push(view);
@@ -211,4 +274,6 @@ class NoteHost {
 printsAs(NoteView, describeView);
 printsAs(NoteHost, describeHost);
 
-module.exports = { NoteHost, NoteView, INTERNAL_CHANGE_MS, wait };
+printsAs(NoteCard, card => `card of ${card.file?.path}`);
+
+module.exports = { NoteHost, NoteView, NoteCard, INTERNAL_CHANGE_MS, wait };
