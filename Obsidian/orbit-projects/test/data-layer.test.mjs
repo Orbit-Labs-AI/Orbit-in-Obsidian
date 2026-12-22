@@ -525,6 +525,26 @@ test("creating the data layer reads no file, sends no request and starts no time
   await data.dispose();
 });
 
+test("a clock correction invalidates both saved and missing cards and prefers a current answer over a future row", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1", missing = "https://github.com/o/r/pull/2";
+  await data.loadList(PULLS);
+  assert.equal((await data.fetchCard(url)).title, "Pull 1");
+  assert.equal((await data.fetchCard(missing, { status: true })).state, "gone");
+  pulls[0].title = "New title";
+  pulls.push(pullRequest("o/r", 2));
+  fake.reset();
+  clock.shiftWallClock(-3600_000);
+  assert.equal(data.lookup(url).stale, true);
+  assert.equal((await data.fetchCard(url)).title, "New title");
+  assert.equal(data.lookup(url).stale, false);
+  assert.equal((await data.fetchCard(missing))?.title, "Pull 2");
+  await data.fetchCard(url);
+  assert.equal(apiCalls(fake).length, 2);
+});
+
 test("GitHub cards expose the age of rows and refresh after an hour even when GitHub keeps the edit timestamp", async t => {
   const clock = createClock();
   const pull = pullRequest("o/r", 1);

@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
+const { cacheAge } = require("../runtime/cache-age");
 const { optimisticLayer, optimistic } = require("../ui/optimistic");
 const { viewSnapshot } = require("../storage/view-snapshot");
 const entities = require("./entities");
@@ -1385,7 +1386,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => emit("cards")).catch(() => null)));
 
   function cardHit(card, fetchedAt = 0) {
-    return card ? { ...card, fetchedAt, stale: !fetchedAt || now() - fetchedAt >= CARD_REUSE_MS } : null;
+    return card ? { ...card, fetchedAt, stale: cacheAge(fetchedAt, now()) >= CARD_REUSE_MS } : null;
   }
 
   function lookup(url) {
@@ -1403,7 +1404,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
     const card = cardHit(stored?.card, stored?.at);
     if (!card || !hit) return card || hit;
-    return card.updated > hit.updated || (card.updated === hit.updated && card.fetchedAt >= hit.fetchedAt) ? card : hit;
+    const current = now();
+    const newer = card.updated === hit.updated
+      ? cacheAge(card.fetchedAt, current) <= cacheAge(hit.fetchedAt, current)
+      : card.updated > hit.updated;
+    return newer ? card : hit;
   }
 
   async function fetchCard(url, opts = {}) {
@@ -1416,12 +1421,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const key = cardKey(at);
     if (!opts?.force) {
       const m = cardMemo.get(key);
-      if (m?.gone && now() - m.gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
-      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
+      if (m?.gone && cacheAge(m.gone.at, now()) < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
+      if (cacheAge(m?.fetchedAt, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
       syncAccount();
       await ensureCards();
       const s = db.cp(false)?.cards.get(key) || null;
-      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
+      if (s?.card && cacheAge(s.at, now()) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
     }
     if (!valid()) return null;
     const out = await dedupe(running, `C:${key}`, async () => {
@@ -1747,7 +1752,7 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
       ? Promise.resolve([])
       : Promise.allSettled(
         [...touched]
-          .filter(([k]) => (!repo || k === repoKey(repo)) && now() - (model.repos[k]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS)
+          .filter(([k]) => (!repo || k === repoKey(repo)) && cacheAge(model.repos[k]?.fetchedAt, now()) >= REPO_STATE_REUSE_MS)
           .map(([k, orig]) => load(model.repos[k]?.repo || orig, { background: true }))
       )),
     clear() {

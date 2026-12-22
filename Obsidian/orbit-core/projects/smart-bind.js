@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
+const { cacheAge } = require("../runtime/cache-age");
 const { REPO_RE, itemKey } = require("./entities");
 const { GITHUB_WEB, webBase, webUrl } = require("./web-origin");
 
@@ -146,7 +147,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
   }
   function currentScan(folder, key) {
     const current = scanned.get(key);
-    if (current && (current.at === null || now() - current.at < scanTtlMs)) return current;
+    if (current && (current.at === null || cacheAge(current.at, now()) < scanTtlMs)) return current;
     const scan = { at: null };
     scanned.set(key, scan);
     scan.work = scanFolder(folder, key, scan).catch(error => {
@@ -195,7 +196,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
 }
 
 function createLinks({ plugin, now = () => Date.now(), identityError = () => "Sign in first." }) {
-  const index = createLinkIndex({ app: plugin.app });
+  const index = createLinkIndex({ app: plugin.app, now });
   const taskCache = new Map();
   const creating = new Map();
   const taskKey = ref => JSON.stringify([plugin.sessionKey?.() ?? plugin.actor?.(), ref.toLowerCase()]);
@@ -222,7 +223,7 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const ref = `${repo}#${number}`;
     const key = taskKey(ref);
     const cached = taskCache.get(key);
-    if (!fresh && cached && !cached.pending && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
+    if (!fresh && cached && !cached.pending && cacheAge(cached.at, now()) < LINKED_TASKS_REUSE_MS) return cached.tasks;
     const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i");
     const ans = await req({ operation: "workspace.query", text: ref });
     const rows = Array.isArray(ans) ? ans : ans?.records;
@@ -232,8 +233,12 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
       .slice(0, 20)
       .map(taskOf);
     const recent = taskCache.get(key);
-    if (!tasks.length && recent?.pending && now() - recent.at < LINKED_TASKS_REUSE_MS) return recent.tasks;
-    taskCache.set(key, { at: now(), tasks });
+    const at = now();
+    if (!tasks.length && recent?.pending) {
+      if (recent.at > at) recent.at = at;
+      if (cacheAge(recent.at, at) < LINKED_TASKS_REUSE_MS) return recent.tasks;
+    }
+    taskCache.set(key, { at, tasks });
     return tasks;
   }
 
