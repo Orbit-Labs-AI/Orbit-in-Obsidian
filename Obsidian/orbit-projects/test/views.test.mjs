@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const { LIST_POLL_INTERVAL_MS } = require("../src/workspace-view.js");
 const { LIST_PAGE_ROWS } = require("../src/list-view.js");
 const { startupScheduler } = require("../../orbit-core/runtime/startup.js");
+const { teamFileUnavailable } = require("../../orbit-collab-core/team-file.js");
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 async function frames(h, count = 8) {
@@ -343,6 +344,25 @@ async function openItem(h, number) {
 async function confirmShown(h) {
   return until(h, () => h.env.doc.querySelector('.orbit-ui-confirm [data-action="confirm"]'));
 }
+
+test("a comment being written is still there after Orbit Sync could not verify the bindings for a moment", async () => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  try {
+    typeInto(h, (await openItem(h, 3)).querySelector('textarea[data-field="body"]'), "a long review");
+    await h.settle();
+    const verified = h.app._files.get("Tools/obsidian/projects.json");
+    const api = { readTeamFile: async () => { throw teamFileUnavailable(); } };
+    h.app.plugins.plugins["orbit-sync"] = { api };
+    h.app.workspace.trigger("orbit-sync:team-settings");
+    await h.settle();
+    api.readTeamFile = async () => verified;
+    h.plugin.onWindowFocus();
+    await h.settle();
+    assert.equal(itemOf(h).querySelector('textarea[data-field="body"]').value, "a long review");
+  } finally {
+    await h.close();
+  }
+});
 
 test("R-projects-30: every post asks first; the comment then shows at once as pending, one POST goes out and the entry settles", async () => {
   const pulls = [pullRequest("o/r", 3, { author: "bob", requested: ["alice"] })];

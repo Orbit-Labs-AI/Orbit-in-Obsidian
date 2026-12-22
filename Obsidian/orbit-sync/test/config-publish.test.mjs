@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import nodePath from "node:path";
 import { require } from "./config-fixtures.mjs";
 import { createTeam, build, listOf, release, file, syncFile, SYNC, MANIFEST, LIST } from "./held-device.mjs";
 
@@ -21,7 +23,7 @@ function setup(t, extra = {}) {
     await device.cycle();
     assert.equal(engine.state.state, "synced", engine.state.detail);
   };
-  return { s: team.s, dir, config, engine, git, read, write, cycle, remote: team.remote };
+  return { s: team.s, dir, config, engine, git, read, write, cycle, remote: team.remote, push: team.push };
 }
 
 test("an updater's whole build stays local until the team manifest approves it, without holding notes or unlisted plugins", async t => {
@@ -51,6 +53,27 @@ test("a maintainer's pending update survives plugin verification before the firs
   config.resolveRole();
   await config.verifyPluginBuild("example");
   for (const p of paths) assert.equal(read(p), files("v2")[p]);
+});
+
+test("a device that keeps an update back takes the later build that another maintainer's device publishes", async t => {
+  const { read, config, write, cycle, remote, push } = setup(t);
+  write(files("v2"));
+  await cycle();
+  push("approved update", release({ example: "v3" }));
+  await cycle();
+  for (const p of paths) {
+    assert.equal(read(p), files("v3")[p]);
+    assert.equal(remote(p), files("v3")[p]);
+  }
+  assert.ok(!config.status().problems.some(text => /example/.test(text)));
+});
+
+test("a maintainer who removes a listed plugin removes it for the team", async t => {
+  const { dir, write, cycle, remote } = setup(t);
+  write({ [LIST]: JSON.stringify(["other"]) });
+  for (const p of paths) fs.rmSync(nodePath.join(dir, p));
+  await cycle();
+  for (const p of paths) assert.equal(remote(p), null);
 });
 
 test("an older build on a maintainer's device goes back to the approved commit instead of publishing a downgrade", async t => {
