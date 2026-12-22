@@ -3,7 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { voteTeam, refusalOf, MINUTE, HOUR } = require("./helpers/vote-team.cjs");
+const { voteTeam, refusalOf, MINUTE, HOUR, DAY } = require("./helpers/vote-team.cjs");
 
 describe("ending a vote", () => {
   for (const [how, end] of [
@@ -28,6 +28,45 @@ describe("ending a vote", () => {
       }
     });
   }
+
+  for (const mode of ["single", "multiple"]) {
+    it(`a ${mode}-choice close that would discard ballots stops until the device clock catches up`, async t => {
+      const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide({ mode });
+      const bob = await team.device("bob"), carol = await team.device("carol"), dave = await team.device("dave");
+      await dave.vote(id, ["a"]);
+      team.pass(DAY + MINUTE);
+      await bob.vote(id, ["b"]);
+      await carol.vote(id, ["b"]);
+      await team.sync();
+      team.pass(-DAY - MINUTE);
+      const screen = await alice.screen(), before = alice.heads(id);
+      const end = () => screen.request({ operation: "decision.end", id, expectedHeads: before });
+      assert.deepEqual(alice.state(id).tally.counts, { a: 1, b: 2 });
+      await assert.rejects(end(), { code: "CONFLICT", detail: "stale", message: /clock/i });
+      assert.deepEqual([alice.heads(id), alice.get(id).values.status], [before, "open"]);
+      team.pass(MINUTE);
+      await end();
+      await team.sync();
+      for (const device of team.devices) {
+        const { phase, tally, outcome } = device.state(id);
+        assert.deepEqual([phase, tally.counts, outcome], ["closed", { a: 1, b: 2 }, mode === "single" ? "b" : ""]);
+      }
+    });
+  }
+
+  it("the check uses the journal's proposed close time even when the clock changes before the final check", async t => {
+    const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
+    team.pass(DAY + MINUTE);
+    await bob.vote(id, ["a"]);
+    await team.sync();
+    team.pass(-DAY - MINUTE);
+    const screen = await alice.screen(), mutate = alice.api.mutate;
+    alice.api.mutate = (kind, key, patch, opts) => mutate(kind, key, patch, {
+      ...opts, beforeWrite: () => { team.pass(DAY); return opts.beforeWrite(); },
+    });
+    await assert.rejects(screen.plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" }), /clock/i);
+    assert.equal(alice.get(id).values.status, "open");
+  });
 
   for (const [name, { format = 1, tieBreaker = "", mode = "single", votes = [["bob", "a"]], late, refusal, choice, result }] of Object.entries({
     "another winner": { late: [["carol", "b"], ["dave", "b"]], refusal: "stale" },

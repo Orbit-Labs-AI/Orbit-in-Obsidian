@@ -278,21 +278,30 @@ class OrbitDecisionsPlugin extends Plugin {
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
-      const { effective, voteState, teamOf, endPlan, tieBreakerOf } = views();
+      const { effective, voteState, teamOf, endPlan, tieBreakerOf, stable } = views();
       const planned = () => {
         must(this.active && requireIdentity(this.app, me) === api, "Orbit Identity reloaded during this action. Review and try again.");
-        const now = Date.now(), cur = api.get("decision", id), plan = endPlan(effective(this.app, cur), voteState(api, cur, now), {
+        const now = Date.now(), cur = api.get("decision", id), state = voteState(api, cur, now);
+        const plan = endPlan(effective(this.app, cur), state, {
           actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
           stopTie: teamOf(api).decisionFormat >= 2, admin: manages(api, cur, me), now,
         });
         if (!plan.ok) throw P.endRefusal(plan, api);
         need(!choice || plan.choice, "stale", P.VOTES_CHANGED);
-        return plan;
+        return { patch: plan.patch, cur, state, now };
       };
       const { patch } = planned();
+      let pending;
       return api.mutate("decision", id, patch, {
         expectedHeads: d.heads,
-        beforeWrite: () => { const now = planned().patch; need(now.status === patch.status && now.outcome === patch.outcome, "stale", P.VOTES_CHANGED); },
+        onPending: record => { pending = record; },
+        beforeWrite: () => {
+          const { patch: current, cur, state, now } = planned();
+          need(current.status === patch.status && current.outcome === patch.outcome, "stale", P.VOTES_CHANGED);
+          if (patch.status !== "closed") return;
+          const closed = pending && voteState(api, { ...cur, ...pending }, now);
+          need(closed && stable(state.tally.ballots) === stable(closed.tally.ballots), "stale", "Voting stays open because the closing time would change which ballots count. Check the device clocks and try again.");
+        },
       });
     });
   }

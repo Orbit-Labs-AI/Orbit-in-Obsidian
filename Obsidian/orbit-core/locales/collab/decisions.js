@@ -171,6 +171,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Choose one of the tied options: {options}.": "请从平票的选项中选一个：{options}。",
   "The vote cannot end now.": "现在不能结束投票。",
   "The votes changed while you chose. Review them and end the vote again.": "你选择时票数有了变化。请查看后重新结束投票。",
+  "Voting stays open because the closing time would change which ballots count. Check the device clocks and try again.": "按当前时间结束投票会改变计入的选票，投票暂未结束。请核对设备时间后重试。",
   "Edit context": "编辑背景",
   "Add context": "添加背景",
   "Context saved.": "背景已保存。",
