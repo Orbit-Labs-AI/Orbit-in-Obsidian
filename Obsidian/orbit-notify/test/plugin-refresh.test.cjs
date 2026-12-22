@@ -273,7 +273,7 @@ test("sending a page's mentions again reads the access verdict as every writer d
       return [];
     }, app: { vault: { getAbstractFileByPath: () => file, read: async () => vault.files.get(file.path) }, fileManager: { processFrontMatter: async () => { front++; } } } });
     try {
-      const result = await plugin.handleRequest({ operation: "notify.resend", path: file.path }), rows = node.journal.list("comment");
+      const result = await plugin.agentRequests.handleRequest({ operation: "notify.resend", path: file.path }), rows = node.journal.list("comment");
       return { wrote: rows.length, text: rows[0]?.values.text, id: rows[0]?.id, front, result };
     } catch (error) { return { wrote: node.journal.list("comment").length, error: error.message }; }
     finally { disposeDevices(); }

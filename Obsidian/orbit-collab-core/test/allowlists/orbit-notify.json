@@ -42,9 +42,6 @@
     ]
   },
   "module-size": {
-    "orbit-notify/src/plugin.js": [
-      "more than 1000 lines"
-    ],
     "orbit-notify/src/view.js": [
       "more than 1000 lines"
     ]
