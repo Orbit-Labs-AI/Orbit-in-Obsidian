@@ -340,3 +340,40 @@ test("a local-only team file stops being a problem when it no longer needs holdi
   await bob.cycle();
   assert.equal(bob.config.problems.has(`held-${p}`), false);
 }));
+
+const noStyles = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks"]), [MAIN]: V1[MAIN], [file("tasks", "manifest.json")]: V1[file("tasks", "manifest.json")] };
+
+test("a refused new stylesheet stays outside the plugin across restarts until a maintainer supplies it", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  team.push("a member adds a stylesheet", { [STYLES]: ".refused{}\n" }, "carol");
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), null);
+  const kept = ".git/orbit-sync/kept";
+  const folders = fs.readdirSync(path.join(bob.dir, kept));
+  assert.equal(folders.length, 1);
+  assert.equal(bob.read(`${kept}/${folders[0]}/${STYLES}`), ".refused{}\n");
+  assert.match(bob.config.problems.get(`untrusted-${STYLES}`), /orbit-sync\/kept/);
+  await bob.restart();
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), null);
+  assert.equal(team.remote(STYLES), ".refused{}\n");
+  team.push("the maintainer approves a stylesheet", { [STYLES]: ".approved{}\n" });
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), ".approved{}\n");
+  assert.equal(bob.config.problems.has(`untrusted-${STYLES}`), false);
+}));
+
+test("a refused plugin file that could not be moved stays blocked and the next cycle retries", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  team.push("a member adds a stylesheet", { [STYLES]: ".new{}\n" }, "carol");
+  const kept = ".git/orbit-sync/kept";
+  bob.write(kept, "not a directory");
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), ".new{}\n");
+  assert.equal((await bob.config.verifyPluginBuild("tasks")).ok, false);
+  assert.ok(bob.config.problems.has(`restore-${STYLES}`));
+  fs.unlinkSync(path.join(bob.dir, kept));
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), null);
+  assert.equal(bob.config.problems.has(`restore-${STYLES}`), false);
+}));

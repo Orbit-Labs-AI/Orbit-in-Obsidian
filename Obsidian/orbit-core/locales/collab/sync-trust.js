@@ -8,6 +8,8 @@ module.exports = {
   "Orbit Sync could not check who wrote {path}; this device keeps it as it is until it can.": "Orbit Sync 无法确认 {path} 由谁写入；在能确认之前，本设备保留它现在的内容。",
   "Orbit Sync could not check who wrote {path}; this device keeps the version it ran before the pull until it can.": "Orbit Sync 无法确认 {path} 由谁写入；在能确认之前，本设备保留拉取之前使用的版本。",
   "The files of {plugin} differ from the build that the team's plugin list names; this device keeps the build it ran until the two agree.": "{plugin} 的文件与团队插件清单登记的版本不一致；在两者一致之前，本设备继续使用原来的版本。",
+  "Orbit Sync moved {path} to {folder} so Obsidian will not load the unapproved file.": "Orbit Sync 已将 {path} 移到 {folder}，以免 Obsidian 加载未经维护者批准的文件。",
+  "Orbit Sync could not move {path} out of the plugin folder; the file is still there. Ask a maintainer before restarting Obsidian.": "Orbit Sync 无法移出插件文件夹里的 {path}，文件仍在原处。重启 Obsidian 前请先联系维护者。",
   "its folder is a link to a place outside the vault": "它所在的文件夹是一个指向仓库之外的链接",
   "{path} has no version from the maintainers; Orbit Sync checks plugin files without it.": "{path} 没有维护者的版本；Orbit Sync 校验插件文件时不使用它。",
   "{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.": "{path} 没有维护者的版本；在维护者提交它之前，团队设置不会应用。",
