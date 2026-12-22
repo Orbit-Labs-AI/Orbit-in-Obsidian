@@ -23,6 +23,8 @@ const retryAfter = (f) => (
     : Math.min(60e3 * 2 ** ((f.count || 1) - 1), RETRY_MAX)
 );
 
+const cacheable = (id, entry) => !id.startsWith('github:') || entry?.public === true;
+
 const section = (saved, key) => {
   const val = saved?.v === CACHE_VERSION ? saved[key] : null;
   return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
@@ -52,11 +54,12 @@ class CardStore {
       if (!this.heights.has(k) && Number.isFinite(h) && h > 0) this.heights.set(k, h);
     }
     capMap(this.heights, 500);
+    return list.some(([id, entry]) => !cacheable(id, entry));
   }
 
   valid(id, entry) {
     const prov = (this.providers || require('./registry').byId).get(id.slice(0, id.indexOf(':')));
-    return Boolean(prov && entry && Number.isFinite(entry.fetched) && prov.valid(entry.data));
+    return Boolean(prov && entry && cacheable(id, entry) && Number.isFinite(entry.fetched) && prov.valid(entry.data));
   }
 
   recentFailure(id) {
@@ -80,7 +83,9 @@ class CardStore {
     if (force) this.failures.delete(ref.id);
     if (this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
+    const current = () => this.loading.get(ref.id) === job;
     const task = async () => {
+      if (!current()) return { state: 'error' };
       const t0 = Date.now();
       try {
         const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force });
@@ -95,8 +100,9 @@ class CardStore {
       this.queue.push({ task, resolve, reject, ref });
       this.pump();
     })
-      .then((res) => this.settle(ref, res), () => this.fail(ref, 'error'))
-      .finally(() => this.loading.delete(ref.id));
+      .catch(() => ({ state: 'error' }))
+      .then((res) => current() ? this.settle(ref, res) : { state: 'error' })
+      .finally(() => { if (current()) this.loading.delete(ref.id); });
     this.loading.set(ref.id, job);
     return job;
   }
@@ -122,15 +128,17 @@ class CardStore {
       this.fail(ref, 'error');
       return { state: 'ok', data: entry.data };
     }
+    this.failures.delete(id);
+    if (!cacheable(id, res)) return { state: 'ok', data: res.data };
     const saved = {
       data: res.data,
+      ...(res.public ? { public: true } : {}),
       fetched: now,
       used: now,
       ...(res.partial ? { partial: true } : {}),
       ...(res.etag ? { etag: res.etag } : {}),
     };
     touch(this.entries, id, saved);
-    this.failures.delete(id);
     this.trim();
     this.persist();
     return { state: 'ok', data: res.data };
@@ -187,6 +195,12 @@ class CardStore {
     capMap(this.failures, 500);
   }
 
+  invalidateRequests(provider) {
+    for (const map of [this.failures, this.loading]) {
+      for (const id of map.keys()) if (id.startsWith(`${provider}:`)) map.delete(id);
+    }
+  }
+
   forget(ids) {
     let removed = false;
     for (const id of ids) {
@@ -212,6 +226,7 @@ class CardStore {
     const all = [...this.entries.entries()];
     let size = 0;
     for (let i = all.length - 1; i >= 0 && parts.length < this.limit; i -= 1) {
+      if (!cacheable(...all[i])) continue;
       const part = `${JSON.stringify(all[i][0])}:${JSON.stringify(all[i][1])}`;
       if (size + part.length > CACHE_FILE_MAX_CHARS) break;
       size += part.length + 1;

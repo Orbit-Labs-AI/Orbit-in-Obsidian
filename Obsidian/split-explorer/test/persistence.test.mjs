@@ -12,6 +12,7 @@ function fixture({ paths = ["a.md", "X/"], frontmatter = {}, rules = [], history
   const folders = new Set();
   const notes = new Map(Object.entries(structuredClone(frontmatter)));
   const plugin = new SplitExplorerPlugin();
+  plugin.suite.configReady = true;
   const adapter = {
     exists: async (path) => files.has(path) || folders.has(path),
     stat: async (path) => files.has(path) ? { type: "file" } : null,

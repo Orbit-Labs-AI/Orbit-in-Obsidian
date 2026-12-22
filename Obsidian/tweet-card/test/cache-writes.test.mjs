@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fakeWindow, installGlobals } from "./fake-dom.mjs";
-import { loadPlugin } from "./load-plugin.mjs";
+import { fakeWebServer, loadPlugin } from "./load-plugin.mjs";
 import { CACHE_PATH, makeApp, recordingProvider, refOf, settle, startPlugin } from "./plugin-host.mjs";
 
 const { OrbitCardsPlugin, CardStore, CACHE_FILE_MAX_CHARS } = loadPlugin(["OrbitCardsPlugin", "CardStore", "CACHE_FILE_MAX_CHARS"]);
@@ -106,5 +106,27 @@ test("refreshing a note's cards asks again for each card but never covers a card
     assert.equal(host.querySelector(".fake-card")?.textContent, "Fresh");
   } finally {
     restore();
+  }
+});
+
+test("a definitive deletion replaces the card after a manual refresh or a stale cache recheck", async (t) => {
+  t.after(installGlobals());
+  for (const status of [404, 410]) {
+    const { overrides } = fakeWebServer(() => ({ status }));
+    const { OrbitCardsPlugin: Plugin, resolve } = loadPlugin(["OrbitCardsPlugin", "resolve"], { overrides });
+    const plugin = await startPlugin(Plugin, makeApp());
+    try {
+      const ref = resolve("https://example.com/gone", true);
+      const manual = status === 404;
+      const host = document.body.createDiv({ cls: "tweet-card-host" });
+      plugin.store.entries.set(ref.id, { data: { v: 1, title: "Cached" }, fetched: manual ? Date.now() : 0 });
+      plugin.mount(host, ref, null, { view: {} });
+      if (manual) assert.equal(plugin.refreshCardsOf('[Title](' + ref.url + ' "card")'), 1);
+      assert.equal(host.orbitCard.shown?.data?.title, "Cached");
+      await settle();
+      assert.equal(plugin.store.peek(ref)?.state, "gone");
+      assert.equal(host.orbitCard.shown?.state, "gone");
+      assert.ok(host.querySelector(".is-gone"));
+    } finally { plugin.onunload(); }
   }
 });

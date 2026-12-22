@@ -420,6 +420,36 @@ async function runPool(items, limit, work) {
   }));
 }
 
+const sessionChanged = () => Object.assign(new Error(t("The GitHub connection changed. Check the account and try again.")), { code: "session-changed" });
+const emptyList = () => ({ items: null, fetchedAt: 0, complete: false, loading: false, error: null });
+const emptyDetail = () => ({
+  entity: null, body: null, timeline: null, checks: null, files: null, at: 0,
+  reactions: null, threads: null, commits: null, extras: null, failed: [],
+  sections: { item: "idle", comments: "idle", reviews: "idle", checks: "idle", files: "idle" },
+});
+
+function projectStatus(tracker, graphql, account, connected) {
+  const { offline, offlineSince, blockedUntil, ...rate } = tracker.snapshot();
+  return { rate, offline, offlineSince, blockedUntil, graphql, account, connected };
+}
+
+function afterDispose(name) {
+  switch (name) {
+    case "account": case "viewer": return "";
+    case "connected": case "discardFailed": return false;
+    case "lookup": case "item": case "inbox": case "invalidateItem": case "setOnline": return null;
+    case "list": return emptyList();
+    case "detail": return emptyDetail();
+    case "status": return projectStatus(createRateTracker(), "unknown", "", false);
+    case "loadList": return Promise.resolve(emptyList());
+    case "loadDetail": return Promise.resolve(emptyDetail());
+    case "loadFiles": return Promise.resolve([]);
+    case "pullStates": return Promise.resolve(new Map());
+    case "fetchCard": case "client": case "loadExtras": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
+    default: return Promise.reject(sessionChanged());
+  }
+}
+
 function createProjectsData(options) {
   const { session, connection } = options;
   const listeners = new Set();
@@ -438,40 +468,42 @@ function createProjectsData(options) {
     const saved = old.data.dispose().finally(() => pending.delete(saved));
     pending.add(saved);
   };
+  function notify(event) {
+    for (const fn of [...listeners]) {
+      try { fn(event); } catch {}
+    }
+  }
   function current() {
     const config = { ...context() };
     const id = key(config);
-    if (disposed || active?.id === id) return active?.data;
+    if (active?.id === id) return active.data;
     retire();
     const controller = new AbortController();
     const valid = () => !disposed && !controller.signal.aborted && id === key(context());
     const data = sessionData({ ...options, session: config, valid, signal: controller.signal, storageReady: clearing?.catch(() => null) });
     active = { id, data, controller };
-    data.subscribe(event => {
-      if (valid()) for (const fn of [...listeners]) {
-        try { fn(event); } catch {}
-      }
-    });
+    data.subscribe(event => { if (valid()) notify(event); });
     return data;
   }
   const api = Object.fromEntries(Object.entries(current()).map(([name, value]) => [name, typeof value === "function"
-    ? (...args) => current()?.[name](...args) : value]));
+    ? (...args) => disposed ? afterDispose(name) : current()[name](...args) : value]));
   return Object.freeze({
     ...api,
     subscribe(fn) {
       if (typeof fn !== "function") throw new TypeError("subscribe needs a listener function.");
+      if (disposed) return () => {};
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
     clear() {
       if (clearing) return clearing;
+      if (disposed) return Promise.reject(sessionChanged());
       const previous = current();
       revision++;
       retire();
-      clearing = Promise.all([...pending]).then(() => previous?.clear()).finally(() => {
-        clearing = null;
-        if (!disposed) for (const fn of [...listeners]) fn({ reason: "lists", keys: [] });
-      });
+      clearing = Promise.all([...pending]).then(() => previous.clear()).then(() => {
+        for (const reason of ["lists", "items", "cards", "inbox"]) notify({ reason, keys: [] });
+      }).finally(() => { clearing = null; });
       return clearing;
     },
     async dispose() {
@@ -534,7 +566,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
 
   const curSession = () => valid() ? session : {};
   const assertCurrent = () => {
-    if (!valid()) throw Object.assign(new Error(t("The GitHub connection changed. Check the account and try again.")), { code: "session-changed" });
+    if (!valid()) throw sessionChanged();
   };
   const checkRepo = r => { if (!REPO_RE.test(String(r || ""))) throw new GitHubError("invalid"); };
   const checkItem = (r, n) => {
@@ -695,7 +727,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   function list({ repo, kind = "pulls", state = "open" } = {}) {
     syncAccount();
     if (!REPO_RE.test(String(repo || "")) || !LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) {
-      return { items: null, fetchedAt: 0, complete: false, loading: false, error: null };
+      return emptyList();
     }
     const lk = listKey(repo, kind, state);
     if (db.account && !db.rp(repo, false)?.loaded) void db.ready(repo).then(() => emit("lists", lk), () => {});
@@ -1458,10 +1490,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       await Promise.allSettled([ensureCards(), ...wanted.map(r => db.ready(r))]);
       emit("lists", wanted.map(repoKey));
     },
-    status() {
-      const { offline, offlineSince, blockedUntil, ...rate } = tracker.snapshot();
-      return { rate, offline, offlineSince, blockedUntil, graphql: graphqlState, account: db.account, connected: connected() };
-    },
+    status: () => projectStatus(tracker, graphqlState, db.account, connected()),
     setOnline(v) {
       tracker.setOnline(Boolean(v));
       if (v) connection.noteOnline?.();
@@ -1472,7 +1501,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       for (const m of clearables) m.clear();
       cardsLoading = null;
       graphqlState = "unknown";
-      for (const r of ["lists", "items", "cards", "inbox"]) emit(r);
     },
     flush: () => db.flush(),
     async dispose() {

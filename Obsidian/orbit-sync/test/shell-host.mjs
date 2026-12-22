@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { createListenerRegistry, createStubDocument } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -146,12 +147,12 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
     list: async () => ({ files: [], folders: [] }),
   };
   const storage = new Map();
-  return {
+  return printsAs({
     workspace, vault, files,
     plugins: { plugins, enabledPlugins: new Set(Object.keys(plugins)), manifests: {} },
     loadLocalStorage: key => (storage.has(key) ? storage.get(key) : null),
     saveLocalStorage: (key, value) => { if (value) storage.set(key, value); else storage.delete(key); },
-  };
+  }, describeApp);
 }
 
 export function makeEngine(overrides = {}) {

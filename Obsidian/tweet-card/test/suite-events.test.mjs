@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fakeWindow, installGlobals } from "./fake-dom.mjs";
-import { loadPlugin } from "./load-plugin.mjs";
-import { makeApp, settle, startPlugin } from "./plugin-host.mjs";
+import { loadPlugin, network, response } from "./load-plugin.mjs";
+import { explore } from "../../orbit-testkit/schedule.mjs";
+import { CACHE_PATH, makeApp, settle, startPlugin } from "./plugin-host.mjs";
 
 const { OrbitCardsPlugin, resolve, githubProvider } = loadPlugin(["OrbitCardsPlugin", "resolve", "githubProvider"]);
 
@@ -214,4 +215,86 @@ test("the commands' names follow a later change of the interface language", asyn
   } finally {
     restore();
   }
+});
+
+test("only public GitHub responses survive in Cards, even on upgrading an older cache", async (t) => {
+  const restore = installGlobals();
+  const { app, state } = projectsApp({});
+  const ref = resolve(ISSUE_3, true);
+  const legacy = { data: { v: 1, title: "Private legacy" }, fetched: Date.now() };
+  const known = { ...legacy, public: true, data: { v: 1, title: "Public" } };
+  const other = resolve(ISSUE_4, true);
+  app.vault.adapter.files.set(CACHE_PATH, JSON.stringify({ v: 3, entries: { [ref.id]: legacy, [other.id]: known } }));
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  assert.equal(plugin.store.peek(ref), null);
+  assert.equal(plugin.store.peek(other).data.title, "Public");
+  await plugin.writeChain;
+  assert.doesNotMatch(app.vault.adapter.files.get(CACHE_PATH), /Private/);
+  const api = app.plugins.plugins["orbit-projects"].api;
+  api.fetchCard = async () => card(3, "Private fetch");
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, ref, null, { view: {} });
+  await settle();
+  assert.equal(host.orbitCard.shown?.data?.title, "Private fetch");
+  api.lookup = () => card(3, "Private lookup");
+  assert.equal((await plugin.store.load(ref)).data.title, "Private lookup");
+  assert.equal(plugin.store.peek(ref), null);
+  await plugin.writeCache();
+  assert.doesNotMatch(app.vault.adapter.files.get(CACHE_PATH), /Private/);
+  state.connected = false;
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  assert.doesNotMatch(host.textContent, /Private/);
+  assert.equal(host.orbitCard.shown?.data?.title, undefined);
+});
+
+test("an account change separates pending requests and removes the last account's displayed title", async () => {
+  await explore(async ({ step, after, run }) => {
+    after(installGlobals());
+    const { app } = projectsApp({});
+    const plugin = await startPlugin(OrbitCardsPlugin, app);
+    after(() => plugin.onunload());
+    const ref = resolve(ISSUE_3, true);
+    const host = document.body.createDiv({ cls: "tweet-card-host" });
+    const api = app.plugins.plugins["orbit-projects"].api;
+    let account = "first";
+    api.fetchCard = () => {
+      const title = account;
+      return step(title, () => card(3, title));
+    };
+    plugin.mount(host, ref, null, { view: {} });
+    await Promise.resolve();
+    const first = plugin.store.loading.get(ref.id);
+    await run("switch", async () => {
+      account = "second";
+      app.workspace.trigger("orbit-identity:changed");
+      assert.notEqual(host.orbitCard.shown?.data?.title, "first");
+      await Promise.resolve();
+      await plugin.store.loading.get(ref.id);
+    });
+    await first;
+    assert.equal(host.orbitCard.shown?.data?.title, "second");
+    assert.equal(plugin.store.peek(ref), null);
+  }, { timers: false });
+});
+
+test("a public response stays available offline but unloading Cards leaves no Projects title on a mounted host", async (t) => {
+  const restore = installGlobals();
+  const { app, state } = projectsApp({}, { connected: false });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  const handler = network.handler;
+  t.after(() => { if (!plugin.unloaded) plugin.onunload(); network.handler = handler; restore(); });
+  network.handler = async () => response(200, card(3, "Public"));
+  const ref = resolve(ISSUE_3, true);
+  await plugin.store.load(ref);
+  assert.equal(plugin.store.toJSON().entries[ref.id]?.public, true);
+  state.connected = true;
+  app.plugins.plugins["orbit-projects"].api.lookup = () => card(3, "Private");
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, ref, null, { sourcePath: "Note.md" });
+  assert.equal(host.orbitCard.shown.data.title, "Private");
+  plugin.onunload();
+  assert.notEqual(host.orbitCard?.shown?.data?.title, "Private");
+  assert.doesNotMatch(host.textContent, /Private/);
+  assert.equal(plugin.store.peek(ref).data.title, "Public");
 });

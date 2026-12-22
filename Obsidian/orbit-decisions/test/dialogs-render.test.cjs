@@ -81,6 +81,26 @@ describe("decision dialog rendering", () => {
     modal.close();
   });
 
+  it("a local answer stays editable when another device changes the ballot and only an explicit save replaces it", async () => {
+    const host = await withEditors(), key = `${DECISION_ID}--alice`;
+    await host.decision({ mode: "multiple" });
+    const modal = host.openDialog(), child = modal.child;
+    host.click(child.optionElements.get("other").control);
+    host.type(child.otherInput.editor.input, "Local answer");
+    host.click(child.optionElements.get("b").control);
+    await host.ballot(DECISION_ID, ["other"], { otherText: "Updated elsewhere" });
+    child.refresh();
+    child.ballotEl.dispatchEvent(new host.FakeEvent("focusout"));
+    await host.settle(12);
+    assert.equal(child.otherInput.value, "Local answer");
+    assert.match(child.dirtyLabel.textContent, /changed elsewhere/);
+    assert.equal(host.api.get("ballot", key).values.otherText, "Updated elsewhere");
+    host.click(child.saveButton);
+    await host.settle(12);
+    assert.equal(host.api.get("ballot", key).values.otherText, "Local answer");
+    modal.close();
+  });
+
   it("a plain question and plain option labels are drawn in the same task without the Markdown renderer", async () => {
     const host = await dialogHost();
     await host.decision();

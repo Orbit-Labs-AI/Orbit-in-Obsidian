@@ -1,6 +1,7 @@
 "use strict";
 const { afterEach, test } = require("node:test");
 const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
 const md = require("../markdown");
 const { makeHint, hintPath } = require("../anchor-hints");
 const { anchorHash } = require("../comment-anchor");
@@ -44,6 +45,50 @@ test("one unreadable note never keeps the threads of other notes from attaching 
   vault.failing.clear();
   await alice.comments.refresh();
   assert.equal(alice.comments.location(first.id).status, "attached");
+});
+
+test("a thread that cannot be placed never stops the threads of other notes: its last place stays, and the failure is reported once per text", async () => {
+  const vault = twoNotes(), alice = device(vault);
+  const first = await documentThread(alice, vault, { filePath: "Notes/a.md" }), second = await documentThread(alice, vault, { filePath: "Notes/b.md", from: 6, to: 21 });
+  await alice.comments.refresh();
+  const failures = [], placeIn = alice.comments.placeIn, kept = alice.comments.locations.get(first.id);
+  alice.comments.logger = { error: (event, error, data) => failures.push([event, error.message, data?.path]), perf() {}, dispose() {} };
+  alice.comments.placeIn = function (root, ...rest) { if (root.id === first.id) throw new Error("Unexpected structure"); return placeIn.call(this, root, ...rest); };
+  for (const file of ["Notes/a.md", "Notes/b.md"]) vault.put(file, vault.files.get(file) + "One more line.\n");
+  await alice.workspace.scan();
+  for (let pass = 0; pass < 3; pass++) await alice.comments.refresh();
+  assert.equal(alice.comments.location(second.id).status, "attached");
+  assert.equal(alice.comments.location(first.id).status, "pending");
+  assert.ok(alice.comments.locations.get(first.id) === kept, "the last proven place stays");
+  assert.deepEqual(failures, [["comments.place-failed", "Unexpected structure", "Notes/a.md"]]);
+  assert.equal((await alice.comments.threads({})).threads.length, 2);
+  delete alice.comments.placeIn;
+  await alice.comments.refresh();
+  assert.equal(alice.comments.location(first.id).status, "attached");
+});
+
+test("a thread whose passage cannot be described keeps its card, and the list still holds every other thread", async () => {
+  const vault = twoNotes(), alice = device(vault), failures = [];
+  const first = await documentThread(alice, vault, { filePath: "Notes/a.md" }), second = await documentThread(alice, vault, { filePath: "Notes/b.md", from: 6, to: 21 });
+  await alice.comments.refresh();
+  const model = require("../comment-read-model"), threadModel = model.threadModel;
+  alice.comments.logger = { error: (event, error, data) => failures.push([event, data?.path]), perf() {}, dispose() {} };
+  model.threadModel = (root, replies, options) => { if (root.id === first.id && options.text !== null) throw new Error("Unexpected structure"); return threadModel(root, replies, options); };
+  try {
+    const { threads } = await alice.comments.threads({});
+    assert.deepEqual(threads.map(thread => thread.id).sort(), [first.id, second.id].sort());
+    assert.equal(threads.find(thread => thread.id === first.id).comments[0].body, "Please review");
+    assert.equal(threads.find(thread => thread.id === second.id).anchor.quote, "Another passage");
+    assert.deepEqual(failures, [["comments.thread-failed", "Notes/a.md"]]);
+  } finally { model.threadModel = threadModel; }
+});
+
+test("a note with a heading inside a numbered step takes comments like any other note", async () => {
+  const note = "# 步骤\n\n1. 准备环境\n\n   ### 说明\n\n   先装好依赖。\n\n2. 运行\n\n被评论的一段文字。\n", vault = sharedVault({ "Notes/a.md": note }), alice = device(vault);
+  const from = note.indexOf("被评论"), { id } = await documentThread(alice, vault, { from, to: from + 9 });
+  await alice.comments.refresh();
+  assert.equal(alice.comments.location(id).quote, "被评论的一段文字。");
+  assert.deepEqual((await alice.comments.threads({ path: "Notes/a.md" })).threads[0].anchor.headings, ["步骤"]);
 });
 
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {
@@ -133,6 +178,21 @@ test("a reply to a document thread reads and hashes its note twice, not three ti
   vault.reads.length = 0;
   await alice.comments.add({ topicKind: "document", topicId: root.id, parentId: root.id, text: "Reply", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads });
   assert.equal(vault.reads.filter(file => file === "Notes/a.md").length, 2);
+});
+
+test("a comment is written once under the ID its caller chose, as a new thread and as a reply", async () => {
+  const vault = sharedVault(), alice = device(vault), [threadId, replyId] = [randomUUID(), randomUUID()];
+  await alice.workspace.scan();
+  const anchor = await alice.comments.capture({ path: "Notes/a.md", expectedHash: md.digest(vault.files.get("Notes/a.md")), from: 7, to: 25 });
+  const begin = () => alice.comments.add({ id: threadId, topicKind: "document", anchor, text: "Begun once", expectedSourceHash: anchor.documentHash, expectedTopicHeads: [] });
+  const root = await begin();
+  assert.deepEqual([root.id, root.values.documentId], [threadId, threadId]);
+  const answer = () => alice.comments.add({ id: replyId, topicKind: "document", topicId: root.id, parentId: root.id, text: "Answered once", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads });
+  assert.equal((await answer()).id, replyId);
+  await assert.rejects(begin(), /changed/);
+  await assert.rejects(answer(), /changed/);
+  await assert.rejects(alice.comments.add({ id: "not-an-id", topicKind: "document", topicId: root.id, parentId: root.id, text: "Refused", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads }), /ID/);
+  assert.deepEqual(alice.journal.list("comment").map(comment => comment.values.text).sort(), ["Answered once", "Begun once"]);
 });
 
 test("hint cleanup runs again only when hints, comments or a time boundary changed", async () => {

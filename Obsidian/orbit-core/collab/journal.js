@@ -1531,7 +1531,8 @@ class Journal {
     const dl = bFloor ? voteInfo?.(Date.now()).deadline : "";
     if (bFloor && dl && Date.parse(bFloor) >= Date.parse(dl) - 1) bFloor = Date.parse(dl) - 2;
     const tbFloor = kind === "decision" && prev && (patch.status === "open" || C.DEFINITION.some(f => has(patch, f))) ? this._latestTiebreak(id) : "";
-    const at = C.stampAfter(notBefore, tbFloor, bFloor, after?.event.at || "");
+    const ballotTimes = kind === "decision" && prev ? T.timesBeforeEnd(patch, this.decisionBallots(id)) : C.NONE;
+    const at = C.stampAfter(notBefore, tbFloor, bFloor, ...ballotTimes, after?.event.at || "");
     let extFlag = null;
     if (kind === "ballot") {
       ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
@@ -1562,7 +1563,8 @@ class Journal {
       if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) reqRec("decision", values.decisionId);
       walkChain(values.parentId, "Subtasks would form a cycle.", p => reqRec("task", p).values?.parentId);
     }
-    if (kind === "decision" && values.taskId) reqRec("task", values.taskId);
+    const keepsTask = resolve && conflicts.length && expectedHeads !== undefined && !has(patch, "taskId");
+    if (kind === "decision" && values.taskId && !keepsTask) reqRec("task", values.taskId);
     const checkTopic = (v, cid) => {
       const topic = v.documentId ? this.externalDocument(v, cid) : reqRec(v.decisionId ? "decision" : "task", v.decisionId || v.taskId);
       if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createDomHarness, createFakeApp, loadDiagrams } from "./load-plugin.mjs";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -318,4 +319,87 @@ test("unwatch parks popout heatmaps and drops popout mountedHandles, and pruneDe
   } finally {
     env.restore();
   }
+});
+
+async function slicedPane(t) {
+  const env = setUp();
+  const clock = createClock();
+  Object.assign(env.dom.win, clock.globals());
+  const mount = globalThis.pele.mount;
+  globalThis.pele.mount = (...args) => {
+    clock.spend(10);
+    const inner = mount(...args);
+    const update = inner.update;
+    inner.update = (...values) => { clock.spend(10); update(...values); };
+    return inner;
+  };
+  const plugin = new env.DiagramsPlugin(createFakeApp());
+  await plugin.onload();
+  t.after(() => { plugin.onunload(); clock.dispose(); env.restore(); });
+  const view = pane(env.dom);
+  const block = text => {
+    const el = diagramIn(view);
+    el.getBoundingClientRect = () => ({ top: 30, bottom: 130, width: 600 });
+    return globalThis.pele.mount(el, text, {});
+  };
+  const near = (...handles) => env.observers[0].callback(handles.map(({ element }) => ({ target: element, isIntersecting: true })));
+  return { plugin, view, clock, block, near, mounted: env.mounted };
+}
+
+const tasks = "heatmap\n  columns [A]\n  row R [1]";
+
+test("a queued mount skips detached and replaced blocks and a reattached heatmap can start later", async (t) => {
+  const { plugin, view, clock, block, near, mounted } = await slicedPane(t);
+  const first = block("first");
+  const heatmap = block(tasks);
+  const recycled = block("old");
+  near(first, heatmap, recycled);
+  assert.deepEqual(mounted, ["first"]);
+  heatmap.element.remove();
+  plugin.app.workspace.trigger("layout-change");
+  const fresh = globalThis.pele.mount(recycled.element, "new", {});
+  await clock.drain();
+  assert.equal(plugin.heatmaps.size, 0);
+  assert.ok(!heatmap.inner && !recycled.inner);
+  assert.deepEqual(mounted, ["first"]);
+  view.appendChild(heatmap.element);
+  heatmap.refresh();
+  near(heatmap, fresh);
+  await clock.drain();
+  assert.equal(plugin.heatmaps.size, 1);
+  assert.deepEqual(mounted, ["first", "new"]);
+});
+
+test("a new redraw cancels the old frame slices and neither redraw reaches a destroyed mount", async (t) => {
+  const { plugin, clock, block } = await slicedPane(t);
+  const [first, last, removed] = ["first", "last", "removed"].map(block);
+  for (const handle of [first, last, removed]) handle.start();
+  const old = removed.inner;
+  plugin.redrawAll(true);
+  assert.equal(first.inner.updates.length, 1);
+  assert.equal(last.inner.updates.length, 0);
+  removed.destroy();
+  removed.element.remove();
+  plugin.redrawAll(true);
+  await clock.drain();
+  assert.equal(old.updates.length, 0);
+  assert.equal(last.inner.updates.length, 1);
+  assert.ok(!removed.inner);
+});
+
+test("a detached heatmap can render temporarily without retaining an observer and parks again on removal", async (t) => {
+  const { plugin, view } = await slicedPane(t);
+  const el = diagramIn(view);
+  el.remove();
+  const handle = globalThis.pele.mount(el, tasks, {});
+  assert.ok(handle.inner);
+  assert.ok(!handle.inner.observer);
+  assert.equal(plugin.heatmaps.size, 0);
+  view.appendChild(el);
+  handle.refresh();
+  assert.ok(handle.inner.observer.observed.has(el));
+  el.remove();
+  plugin.app.workspace.trigger("layout-change");
+  assert.equal(plugin.heatmaps.size, 0);
+  assert.ok(!handle.inner.observer);
 });

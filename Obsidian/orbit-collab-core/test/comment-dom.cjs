@@ -1,4 +1,5 @@
 "use strict";
+const { describeElement, describeView, printsAs } = require("../../orbit-testkit/print.mjs");
 class Events {
   constructor() { this.listeners = new Map(); }
   addEventListener(name, fn) { if (!this.listeners.has(name)) this.listeners.set(name, new Set()); this.listeners.get(name).add(fn); }
@@ -30,6 +31,7 @@ class Element extends Events {
   querySelectorAll(selector) { return this.children.flatMap(c => [...(selector.split(",").some(s => c.matches(s.trim())) ? [c] : []), ...c.querySelectorAll(selector)]); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
+printsAs(Element, describeElement);
 function documentFixture() {
   const doc = new Events(), win = new Events(); doc.defaultView = win; win.innerWidth = 1000; win.innerHeight = 700;
   win.requestAnimationFrame = fn => setTimeout(fn, 0); win.cancelAnimationFrame = clearTimeout;
@@ -47,7 +49,7 @@ class Component {
 }
 const host = {
   Component, Plugin: class extends Component {}, MarkdownView: class {},
-  ItemView: class extends Component { constructor(leaf) { super(); this.app = leaf.app; this.contentEl = leaf.app.document.createElement("div"); leaf.app.document.body.appendChild(this.contentEl); } },
+  ItemView: printsAs(class extends Component { constructor(leaf) { super(); this.app = leaf.app; this.contentEl = leaf.app.document.createElement("div"); leaf.app.document.body.appendChild(this.contentEl); } }, describeView),
   Modal: class {}, MarkdownRenderChild: class extends Component { constructor(container) { super(); this.containerEl = container; } },
   Notice: class {}, setIcon(el, icon) { el.dataset.icon = icon; },
   MarkdownRenderer: { async render(_app, text, el) { el.textContent = text; } },

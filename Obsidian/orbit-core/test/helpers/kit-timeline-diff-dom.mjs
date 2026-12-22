@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const coreRoot = path.resolve(here, "../..");
@@ -287,6 +288,7 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     set outerHTML(value) { stats.htmlWrites++; throw new Error("outerHTML is not allowed"); }
     insertAdjacentHTML() { stats.htmlWrites++; throw new Error("insertAdjacentHTML is not allowed"); }
   }
+  printsAs(FakeNode, describeElement);
 
   class FakeText extends FakeNode {
     constructor(data) { super(3); this.data = String(data); }
@@ -484,6 +486,8 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
     getSelection: () => win.getSelection(),
     hasFocus: () => true,
   });
+  printsAs(doc, describeDocument);
+  printsAs(win, describeWindow);
   win.document = doc;
   doc.documentElement = doc.createElement("html");
   doc.appendChild(doc.documentElement);

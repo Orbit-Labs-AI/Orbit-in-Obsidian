@@ -166,7 +166,7 @@ export default {
     ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn.maint || drawn.bob ? { ...drawn, callers: { maint: await callers(maint), bob: await callers(bob) }, sources: { before: sourcesBefore, after: { maint: await sources(maint), bob: await sources(bob) } }, lastMoves: { maint: await lastMoves(maint), bob: await lastMoves(bob) } } : drawn);
     for (const host of [maint, bob]) await host.eval(unwatchBoardDraws);
 
-    const limit = createRequire(import.meta.url)('../../../orbit-sync/src/engine.js').MASS_DELETE;
+    const limit = createRequire(import.meta.url)('../../../orbit-sync/src/deletions.js').MASS_DELETE;
     ctx.require(Number.isInteger(limit) && limit > 0, 'Orbit Sync exports no MASS_DELETE limit');
     const old = oldHistory(limit + 1);
     await commitOld(maint, maintDevice, old.files, 'docs(sync): synthetic task history of an older build', 20 * DAY);
