@@ -1,6 +1,6 @@
 "use strict";
 
-const { placeOf, inStore, canonicalPath, markerPath, migratedPath } = require("../../orbit-collab-core/store-layout");
+const { placeOf, inStore, temporaryPath, canonicalPath, markerPath, migratedPath } = require("../../orbit-collab-core/store-layout");
 const { blobOid, lfBytes } = require("./git");
 const { packedIds } = require("../../orbit-core/collab/packed-ids");
 
@@ -38,7 +38,7 @@ function recordFolder(p) {
 
 function doubtful(deleted, tracked) {
   const pages = [], records = [];
-  for (const p of deleted) (inStore(p) ? records : pages).push(p);
+  for (const p of deleted) if (!temporaryPath(p)) (inStore(p) ? records : pages).push(p);
   const held = pages.length > MASS_DELETE ? pages : [];
   if (manyRecords(records)) return [...held, ...records];
   const gone = new Set(records), whole = new Set(records.filter(p => !protectedRecord(p)).map(recordFolder).filter(Boolean));
