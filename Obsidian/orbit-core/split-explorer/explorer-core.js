@@ -468,7 +468,7 @@ class SplitExplorerCorePlugin extends Plugin {
     st.schedule(() => this.syncHidden({ invalidate: false }), idle('hidden'));
     st.schedule(watchIconicAll, idle('iconic'));
     phase('suite', () => this.suite?.onStart?.());
-    this.recovery = this.exclusive(() => this._recoverDrop()).catch((err) => this._journalError(err));
+    this.retryDropRecovery();
     this.register(watchPluginEnable(this.app, () => this.later(() => {
       watchIconicAll();
       this.suite?.onPluginEnabled?.();
@@ -2720,11 +2720,24 @@ class SplitExplorerCorePlugin extends Plugin {
     new Notice(translate('Split View could not save the move record. Check the files and restart before moving more items.'), 10e3);
   }
 
+  retryDropRecovery() {
+    if (this.unloading || (this.recovery && !this.awaitingDrop)) return;
+    this.awaitingDrop = false;
+    this.recovery = this.exclusive(() => this._recoverDrop()).catch((err) => this._journalError(err));
+  }
+
+  _waitForDropPermission() {
+    if (this.suite?.readyForRecovery?.() !== false) return false;
+    this.awaitingDrop = true;
+    new Notice(translate('Split View kept the move record and will finish recovery when permissions are known.'));
+    return true;
+  }
+
   async _recoverDrop() {
     const journal = this._dropJournal();
     const pending = await journal.read((p) => this.kindAt(p));
     if (!pending || this.unloading) return;
-    await Promise.all([this.suite?.readyForRecovery?.(), this.historyWrite]);
+    await this.historyWrite;
     const { paths, id, entry, final, prepared } = pending;
     const history = pending.history && this.settings.history;
     if (history) {
@@ -2739,12 +2752,21 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const items = paths.filter((op) => op.kind === 'path').map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
     const record = { ...entry, id, items };
-    if (this._followHidden(paths)) await this.persistSettings();
-    if (final && history) {
-      if (!await this.record({ ...record, changes: final.changes, links: final.links })) return;
+    if (this._waitForDropPermission()) return;
+    if (this._followHidden(paths)) {
+      if (!await this.persistSettings()) {
+        this.awaitingDrop = true;
+        return;
+      }
+      if (this.unloading || this._waitForDropPermission()) return;
+    }
+    const denied = !final && !this.mayWriteRules();
+    if (final) {
+      if (history && !await this.record({ ...record, changes: final.changes, links: final.links })) return;
     } else {
       const ch = this.beginChange();
       ch.pathsFirst = true;
+      ch.journal = journal;
       ch.paths = paths;
       ch.links = prepared?.links ?? [];
       for (const c of prepared?.rules ?? []) {
@@ -2752,16 +2774,21 @@ class SplitExplorerCorePlugin extends Plugin {
           ch.rules.push({ change: c, saved: Promise.resolve(true) });
         }
       }
-      if (this.mayWriteRules()) {
+      if (!denied) {
         const rules = this._followMoves(paths);
         this.saveRuleChanges(ch, rules);
       }
-      if (history) {
-        if (!await this.endChange(ch, record)) return;
-      } else await this._completedChanges(ch);
+      const changes = await this._completedChanges(ch);
+      if (this.unloading || ch.failed) {
+        this.awaitingDrop = true;
+        return;
+      }
+      if (history && !await this._recordChange(ch, record, changes)) return;
     }
     await journal.clear();
-    new Notice(translate('Split View recovered the completed moves. The remaining items were not moved.'), 10e3);
+    new Notice(denied
+      ? translate('The completed moves are safe, but you do not have permission to update the section rules.')
+      : translate('Split View recovered the completed moves. The remaining items were not moved.'), 10e3);
   }
 
   async _runDrop(picked, target, { section = null, archive = false, notify = false }) {
@@ -2826,6 +2853,7 @@ class SplitExplorerCorePlugin extends Plugin {
       }
     }
     const { kept, ok } = await this.applyOps(plan.ops, change, { archive: Boolean(archive), sources });
+    if (this.unloading && change.journal) return null;
     if (!ok) {
       const left = candidates.filter((i) => i.to !== i.path && this.vaultItem(i.to) !== i.file);
       if (left.length > 1) new Notice(t.notMoved(formatList(left.map((i) => i.path), 5)), 8e3);
@@ -2869,6 +2897,7 @@ class SplitExplorerCorePlugin extends Plugin {
     }).catch((err) => this._journalError(err));
     await this._commitMoves(change, rules, noteMoves, ({ file, section: s }) => this._moveNote(file, s, change), placed.map((x) => x.file));
     await preparing;
+    if (this.unloading && change.journal) return null;
     const rec = await this.endChange(change, {
       ...entry,
       items: placed.map(({ path: pa, to, file }) => ({ path: pa, to, kind: kindOf(file) })),
@@ -3422,8 +3451,11 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   async endChange(ch, entry) {
-    const changes = await this._completedChanges(ch);
-    if (!changes.length) return null;
+    return this._recordChange(ch, entry, await this._completedChanges(ch));
+  }
+
+  async _recordChange(ch, entry, changes) {
+    if (!changes.length || (this.unloading && ch.journal)) return null;
     await ch.journal?.append({ changes, links: ch.links }).catch((err) => this._journalError(err));
     if (ch.baseline) await this.record({ type: 'snapshot', auto: 'first', state: ch.baseline });
     const rec = await this.record({ ...entry, changes, ...(ch.links ? { links: ch.links } : {}) });
@@ -3661,7 +3693,9 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   async _readyHistory() {
+    if (this.awaitingDrop) this.retryDropRecovery();
     await this.recovery;
+    if (this.awaitingDrop) return null;
     const t = getT();
     if (!this.settings.history) {
       new Notice(t.historyOff);

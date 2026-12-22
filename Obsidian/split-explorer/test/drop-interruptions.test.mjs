@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { team, identityWith } from "./vault-device.mjs";
+import { team, identityWith, syncWith } from "./vault-device.mjs";
 
 const RULES = "/Work/Specs\n/Tools\n";
 
@@ -14,6 +14,61 @@ function open(t, { files, ...options } = {}) {
 
 const drop = d => d.plugin.moveToFolder(d.items("Work/Specs", "Work/a.md", "Work/last.md"), d.item("Other"));
 const places = d => ["Work/Specs/n.md", "Work/a.md", "Work/last.md"].map(path => d.text(path));
+
+const pending = d => d.disk.paths().find(path => /\/pending-drop-.*\.jsonl$/.test(path));
+
+async function interrupted(t, options) {
+  const made = await open(t, options);
+  const { d } = made;
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  assert.equal(d.text("Other/Specs/n.md"), "n");
+  return made;
+}
+
+for (const [what, event, unknown, known] of [
+  ["the account", "orbit-identity:changed", state => { state.actor = null; }, state => { state.actor = "maint"; }],
+  ["the access rules", "orbit-access:changed", state => { state.loading = true; }, state => { state.loading = false; }],
+  ["the team settings", "orbit-sync:team-settings", state => { state.editable = false; }, state => { state.editable = true; }],
+]) test("recovery waits for " + what + " without holding up the move queue", async t => {
+  const sync = syncWith();
+  const { d, identity } = await interrupted(t, { sync });
+  const state = what === "the team settings" ? sync.state : identity.state;
+  unknown(state);
+  await d.restart();
+  assert.equal(d.text(".split-explorer"), RULES);
+  assert.ok(pending(d));
+  assert.equal((await d.history()).some(entry => entry.type === "drop"), false);
+  assert.doesNotMatch(d.notices().join(" "), /recovered the completed moves/);
+  assert.ok(await d.on(d.plugin.exclusive(() => true)));
+  known(state);
+  d.app.workspace.trigger(event);
+  d.app.workspace.trigger(event);
+  await d.settle();
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
+  assert.equal(pending(d), undefined);
+  const drops = (await d.history()).filter(entry => entry.type === "drop");
+  assert.deepEqual(drops.map(e => e.author), ["maint"]);
+  await d.on(d.plugin.undoLast());
+  assert.deepEqual(places(d), ["n", "a", "last"]);
+  assert.equal(d.text(".split-explorer"), RULES);
+});
+
+test("recovery keeps the interrupted drop for another try if the rule could not be saved", async t => {
+  const { d } = await interrupted(t);
+  d.faults.fail("writeFile", { path: ".split-explorer", code: "EBUSY" });
+  await d.restart();
+  d.faults.assertUsed();
+  assert.ok(pending(d));
+  assert.doesNotMatch(d.notices().join(" "), /recovered the completed moves/);
+  d.app.workspace.trigger("orbit-access:changed");
+  await d.settle();
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
+  assert.equal((await d.history()).filter(e => e.type === "drop").length, 1);
+  await d.on(d.plugin.undoLast());
+  assert.equal(d.text(".split-explorer"), RULES);
+});
 
 test("a crash between a move and the note that it is done still brings the rule along and leaves one Undo", async t => {
   const { d } = await open(t);

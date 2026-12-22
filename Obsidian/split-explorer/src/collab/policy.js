@@ -318,6 +318,7 @@ class PolicyController {
     this.maintainers = maintainers ?? [];
     this.protection = protection;
     this.configReady = true;
+    this.plugin.retryDropRecovery?.();
   }
 
   _standing() {
@@ -349,7 +350,7 @@ class PolicyController {
 
   policyState() {
     const { team, maintainers, role } = this._standing();
-    return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && (!team.editable || role !== 'maintainer')), maintainers };
+    return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && (!team.editable || role !== 'maintainer')), maintainers, role };
   }
 
   markSetting(s, pol, ...keys) {
@@ -421,11 +422,17 @@ class PolicyController {
   }
   usesNoteRules() { return this._standing().role !== 'none'; }
 
-  mayWriteSetting(key) {
-    const { locked, shared } = this.policyState();
+  mayWriteSetting(key, { locked, shared } = this.policyState()) {
     return !locked || !shared.has(key);
   }
-  mayWriteRules() { return this.mayWriteSetting('rules') && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
+  ruleRefusal() {
+    const policy = this.policyState();
+    const { role } = policy;
+    if (role === 'loading' || role === 'unknown') return { kind: role };
+    if (!this.mayWriteSetting('rules', policy)) return { kind: role === 'maintainer' ? 'loading' : 'protected' };
+    return this.mayChange('edit', '.split-explorer', null, { quiet: true });
+  }
+  mayWriteRules() { return !this.ruleRefusal(); }
   allowRootTarget() { const { role } = this._standing(); return role === 'none' || role === 'maintainer'; }
   topText() { return getT().topOnly(this._maintainers().join(', ')); }
   protectedText() { return getT().protectedOnly(this._maintainers().join(', ')); }
@@ -749,6 +756,7 @@ class CollabSuite extends PolicyController {
   constructor(plugin) {
     super(plugin, {
       onLoginResolved: async () => {
+        plugin.retryDropRecovery?.();
         plugin.applySections?.();
         this.reviews.loadReviews();
         await this.showMemberFolders();
@@ -775,7 +783,7 @@ class CollabSuite extends PolicyController {
   }
 
   readyForRecovery() {
-    return Promise.all([this.teamConfigReady, this.loginPromise]);
+    return !['loading', 'unknown'].includes(this.ruleRefusal()?.kind);
   }
 
   onStart() {
@@ -836,7 +844,7 @@ class CollabSuite extends PolicyController {
       ['orbit-language:changed', () => this._followLang()],
       ['orbit-reviews:changed', (p) => this.reviews.onReviewEvent(p)],
       ['orbit-collab:changed', () => this.reviews.onCollabChanged()],
-      ['orbit-access:changed', () => this.forgetOwners()],
+      ['orbit-access:changed', () => { this.forgetOwners(); this.plugin.retryDropRecovery?.(); }],
       ['orbit-sync:team-settings', () => {
         this.forgetOwners();
         this.loadConfigs();
