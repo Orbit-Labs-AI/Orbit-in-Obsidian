@@ -116,11 +116,15 @@ function fold(entries) {
     if (!entry.doc) put(loose, keyOf(entry.path), entry);
     Object.assign(doc, { time: entry.time, last: entry.id, sign: entry.sign });
     if (entry.op === "delete") {
+      entry.hasMissed = keyOf(entry.path) !== keyOf(doc.path) && !saw(entry, doc.line);
+      if (entry.hasMissed) continue;
       doc.removed ||= Math.max(1, entry.time);
       doc.removers.add(entry.actor);
       release(doc);
-    } else if (entry.op === "move" || entry.op === "restore") place(doc, entry);
-    else if (entry.op === "update") {
+    } else if (entry.op === "move" || entry.op === "restore") {
+      for (const line of doc.lines) if (line.op === "delete" && keyOf(line.path) === entry.left) line.hasMissed = true;
+      place(doc, entry);
+    } else if (entry.op === "update") {
       if (doc.removed ? setsPolicy(entry) : !doc.paths.has(keyOf(entry.path)) || keyOf(entry.path) === keyOf(doc.path) || saw(entry, doc.line)) place(doc, entry);
       Object.assign(doc.raw, entry.patch);
     }
@@ -140,7 +144,7 @@ function follow(place, line, { inCharge, entitled }) {
   const key = keyOf(line.path), fresh = !place.met.has(key), rules = line.op === "update" && inCharge && setsPolicy(line);
   const stand = () => { Object.assign(place, { path: line.path, line }); place.also.delete(key); }, settle = () => { stand(); place.removed = false; };
   place.met.add(key);
-  if (line.op === "delete") place.removed ||= entitled;
+  if (line.op === "delete") place.removed ||= entitled && !line.hasMissed;
   else if (line.op === "restore") { if (place.removed || entitled) settle(); }
   else if (line.op === "move") { if (entitled) { settle(); place.also.delete(line.left); } }
   else if (rules && place.removed) settle();
@@ -268,16 +272,17 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     const went = wentFrom(from, to), rightful = page ? answerFor(from, page, went).found : [];
     return rightful.length ? rightful : claiming(from).filter(doc => !doc.removed && went(doc, doc));
   }
-  function owesLine(doc, op, actor, eventId) {
+  function owesLine(doc, op, path, actor, eventId) {
     if (op === "restore") return doc.removed > 0;
     if (op === "move") return !doc.lines.some(line => line.id === eventId);
-    if (op !== "delete" || !doc.removed) return true;
+    if (op !== "delete") return true;
+    if (!doc.removed) { const end = endOf(doc); return keyOf(end) === keyOf(path) || !exists(end); }
     return doc.lines.some(setsPolicy) && !doc.removers.has(actor) && ![...doc.removers].some(isAdmin);
   }
   function linesFor(op, path, { patch = {}, from = "", to = "", doc = "", page = null } = {}, { actor = "", device = "", eventId = "", seq = 0, now = Date.now() } = {}) {
     let records = doc ? [folded().get(doc)].filter(Boolean) : op === "restore" ? [removedAt(from || path)].filter(Boolean) : op === "move" ? recordsMoved(from, path, page) : recordsAt(path, page);
     if (op === "update") records = [latest(records)];
-    else records = records.filter(record => owesLine(record, op, actor, eventId));
+    else records = records.filter(record => owesLine(record, op, path, actor, eventId));
     const left = op === "delete" ? null : moves.leftFrom(path);
     return records.map((record, index) => {
       let id = record?.id || "";
