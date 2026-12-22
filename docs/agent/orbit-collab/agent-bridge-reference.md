@@ -71,6 +71,8 @@ For example, Identity's `api.memberRoot()`, `api.storeReadiness()` and `api.acce
 
 Split View's [load state, device ID and section queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#orbit-split-view-in-the-suite) are local to Obsidian. They have no request prefix.
 
+Sync's `api.gitBinary()` and `api.hasPendingReloads()` are [local queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#api-requests-and-pause), not fields of `sync.status`.
+
 ## 3. Operations
 
 Each table below is generated from the request routers (which operations a plugin answers, and the parameters it accepts: `Obsidian/orbit-identity/src/operations.js` and `request-fields.js` beside Notify, Sync, Projects, Cards and Decisions) and from the request tables of [CONTRACT.md](../../../Obsidian/orbit-collab-core/CONTRACT.md#agent-querywrite-interface) (what each operation answers and the rules it applies). A rule test (`Obsidian/orbit-collab-core/test/rule-bridge-reference.test.mjs`) fails when this page and the routers disagree. Do not edit the tables by hand: change the router or CONTRACT.md, then run `node Obsidian/orbit-collab-core/test/helpers/bridge-reference.mjs --write`.
