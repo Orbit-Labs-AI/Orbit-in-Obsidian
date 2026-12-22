@@ -21,17 +21,13 @@ async function vaultInLayout1(t, files = FILES) {
     pause: async () => { calls.push("pause"); sync.paused = { until: 0 }; },
     resume: async () => { calls.push("resume"); sync.paused = null; },
   };
-  const host = await createIdentityHost({ login: "alice", files, plugins: { enabledPlugins: new Set(), plugins: { "orbit-sync": { api: sync.api } }, manifests: {} } });
-  t.after(() => { if (!host.plugin.disposed) host.plugin.unload(); });
-  const { files: disk } = host.vault, adapter = host.vault.adapter;
-  adapter.rename = async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); };
-  adapter.remove = async path => { disk.delete(path); };
-  adapter.rmdir = async () => {};
-  await host.plugin.onload();
+  const host = await createIdentityHost(t, { login: "alice", files, plugins: { enabledPlugins: new Set(), plugins: { "orbit-sync": { api: sync.api } }, manifests: {} } });
+  const { disk, vault: { adapter } } = host;
+  await host.plugin.load();
   await host.layout();
   host.plugin.getMembers = () => [{ id: "alice", label: "Alice" }];
   host.plugin.storeReadiness = () => ({ ready: ["alice"], waiting: [], members: [], devices: [] });
-  const moved = () => [...disk.keys()].filter(isNew);
+  const moved = () => disk.paths().filter(isNew);
   return { host, sync, calls, disk, adapter, moved, marker: () => moved().some(path => /store\.json$/.test(path)) };
 }
 
@@ -74,12 +70,11 @@ test("a reload waits while Identity moves the store, writes a record or answers 
 });
 
 test("a request that never ends does not keep updates away for good", async t => {
-  const { host } = await vaultInLayout1(t), now = Date.now;
-  t.after(() => { Date.now = now; });
+  const { host } = await vaultInLayout1(t);
   host.plugin.storeStatus = () => new Promise(() => {});
   void host.plugin.request({ operation: "store.status" });
   assert.equal(host.plugin.hasUnsavedWork(), true);
-  Date.now = () => now() + 11 * 60000;
+  host.clock.setWallClock(host.clock.now() + 11 * 60000);
   assert.equal(host.plugin.hasUnsavedWork(), false);
 });
 
