@@ -148,6 +148,14 @@ Accidental folder drags or misfired external scripts can delete dozens of files 
 - **Restoring a page**: When you bring a page back from the trash or archive, its discussions and votes return for the team too. You do not need to confirm a batch of deletions, even for a page with many discussions.
 - **Bounded recovery journal**: Before applying merges, normalizations, or overwrites, **Orbit Identity** and **Orbit Sync** record content-addressed recovery receipts under `Collaboration/journal/` (automatically compacting older snapshots into cold archives so vault size stays lean). Any receipt can be inspected and restored cleanly.
 
+### Interrupted Syncs and Files in Use
+
+If Obsidian quits or the disk fills up during a pull, the next sync finishes the pull by itself. No page is ever half written, and nothing of the pull goes out as your own edit.
+
+A file that another program keeps open, such as a Word document, does not hold up the sync. The sync status lists it under **Not synced**, and it takes the team's version once you close it. If you saved it in the meantime, a text file is merged, and for any other file both versions stay.
+
+Orbit Sync sends exactly what it has checked. What you save, or stage with Git, at the same moment waits for the next sync and the same checks.
+
 ### Automatic Private Folder Isolation
 
 Every member can keep personal scratch notes, rough drafts, and private references inside the top-level `私有/` folder right inside the same vault:
