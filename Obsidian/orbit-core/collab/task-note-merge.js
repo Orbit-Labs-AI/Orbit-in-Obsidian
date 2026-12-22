@@ -204,6 +204,18 @@ function loopIn(results) {
 
 const byId = note => new Map((note?.tasks || []).map(task => [task.data.id, task]));
 
+function writableTaskNote(before, after) {
+  const next = readNote(after);
+  if (!next) return false;
+  const unfinished = next.tasks.filter(task => task.unfinishedFence);
+  if (!unfinished.length) return true;
+  const previous = byId(readNote(before));
+  return unfinished.every(task => {
+    const old = previous.get(task.data.id);
+    return old?.unfinishedFence && old.description === task.description;
+  });
+}
+
 function mergeTasks(base, ours, theirs, options) {
   const [x, y, z] = [base, ours, theirs].map(byId), results = new Map();
   const settle = (id, pinned) => {
@@ -298,7 +310,7 @@ function mergeTaskNotes(base, ours, theirs, options) {
   const notes = [ours, theirs].map(readNote);
   if (!notes.every(Boolean)) return null;
   const joined = joinNotes(base, ours, theirs, notes, options) ?? options.mergeNote(base, ours, theirs);
-  const { text, conflicts } = readableTaskNote(joined.text) ? joined : { text: ours, conflicts: [{ kind: "frontmatter", from: 0, to: ours.length, base: base ?? "", ours, theirs }] };
+  const { text, conflicts } = writableTaskNote(ours, joined.text) ? joined : { text: ours, conflicts: [{ kind: "frontmatter", from: 0, to: ours.length, base: base ?? "", ours, theirs }] };
   return { text, conflicts: conflicts.map(entry => ([entry.base, entry.ours, entry.theirs].some(part => MANAGED.test(part)) ? { ...entry, kind: "frontmatter" } : entry)) };
 }
 
@@ -341,4 +353,4 @@ function recordedTask(record) {
   return ours && ours.data.id === theirs?.data.id ? { id: ours.data.id, choose: (raw, options) => chooseBlock(raw, ours, theirs, options) } : null;
 }
 
-module.exports = { mergeTaskNotes, taskFieldOf, recordedTask, readableTaskNote };
+module.exports = { mergeTaskNotes, taskFieldOf, recordedTask, readableTaskNote, writableTaskNote };

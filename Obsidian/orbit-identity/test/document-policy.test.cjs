@@ -49,6 +49,14 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   }
 });
 
+test("a restricted page stays restricted after a Mac moves it into a folder whose name ends in a dot", async t => {
+  const alice = await device(t, "alice", VAULT), moved = "Acme Inc./Plan.md";
+  await save(alice, { permission: "owner" });
+  const { can } = alice.plugin.api.access, policy = alice.plugin.access.docOf(PLAN), docOf = alice.plugin.access.docOf.bind(alice.plugin.access);
+  alice.plugin.access.docOf = path => (path === moved ? policy : docOf(path));
+  assert.deepEqual(["bob", "alice"].map(actor => can("edit", moved, { actor }).reason), ["document", ""]);
+});
+
 test("only the owner or a maintainer changes who may edit a page, whatever the dialog lets through", async t => {
   const bob = await device(t, "bob", VAULT), dialog = await save(bob, { permission: "owner" });
   assert.equal(dialog.closed, false);

@@ -46,6 +46,7 @@ function mergeRefusal(status, message) {
 }
 
 const retryDelay = failures => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
+const retryPending = (until, now) => until > now && until - now <= RETRY_MAX_MS;
 
 function loopbackHttpAllowed(flag) {
   if (typeof flag === "boolean") return flag;
@@ -340,6 +341,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
 
 module.exports = {
   DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, PAGE_SIZE, JSON_TYPE, HTML_TYPE,
-  GitHubError, retryDelay, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
+  GitHubError, RETRY_MAX_MS, retryDelay, retryPending, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible,
   createTransport, createClient, parseCardUrl, cardKey, cardSummary,
 };

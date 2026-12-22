@@ -301,6 +301,20 @@ describe("random work of two members on one task note", () => {
 });
 
 describe("notes the task merge does not take", () => {
+  it("a merge never writes a new unfinished example but preserves a member's existing one during unrelated edits", () => {
+    const base = note([task(1, { description: "Example" }), task(2)]);
+    const unfinished = base.replace("Example", "~~~js\nExample");
+    const mine = change(base, 2, { due: "2026-12-30" });
+    const result = merge(base, mine, unfinished);
+    assert.equal(result.text, mine);
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].theirs, unfinished);
+    const kept = merge(base, unfinished, mine);
+    assert.equal(read(kept.text).get(id(1)).description, "~~~js\nExample");
+    assert.equal(read(kept.text).get(id(2)).data.due, "2026-12-30");
+    assert.deepEqual(kept.conflicts, []);
+  });
+
   it("a note without a task region and a side that cannot be read are left to the text merge", () => {
     const base = note([task(1)]), broken = base.replace("<!-- orbit-tasks:end -->", "");
     assert.equal(merge("# A\n", "# A\n\none\n", "# A\n\ntwo\n"), null);

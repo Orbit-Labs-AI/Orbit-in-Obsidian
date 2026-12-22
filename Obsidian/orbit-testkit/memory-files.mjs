@@ -272,6 +272,15 @@ export function createMemoryFiles({ platform = "darwin", ignoresCase = platform 
       announce("rename", source.at);
       announce("rename", path.join(path.dirname(target.at), name));
     },
+    link(from, to) {
+      const source = need(from, "link", { followLast: platform === "darwin" });
+      if (source.entry.node.kind === "folder") throw systemError("EPERM", "link", String(from), String(to));
+      const target = walk(to, "link", { followLast: false });
+      if (target.entry) throw systemError("EEXIST", "link", String(from), String(to));
+      if (/[\\/]$/.test(String(to))) throw systemError("ENOENT", "link", String(from), String(to));
+      attach(target.parent, target.name, source.entry.node);
+      announce("rename", target.at);
+    },
     copyFile(from, to, mode = 0) {
       const source = need(from, "copyfile");
       if (mode & COPYFILE_EXCL && walk(to, "copyfile", { followLast: false }).entry) throw systemError("EEXIST", "copyfile", String(from), String(to));

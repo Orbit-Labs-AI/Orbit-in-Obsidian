@@ -163,6 +163,20 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   await f.cleanup();
 });
 
+test("Rendered Board images come from the current vault, and stay hidden when its root is unavailable", async () => {
+  const { doc } = createDomFixture();
+  const base = "app://" + "k3v9".repeat(9) + "/Users/me/Orbit%20Notes/";
+  const host = createHost({ renderHook: async (_app, _md, box) => { box.innerHTML = '<img src="' + base + 'notes/shot.png?3" alt="shot">'; } });
+  const { uiModule } = loadBoard(host);
+  for (const adapter of [{ getResourcePath: path => base + path }, {}]) {
+    const root = doc.createElement("div");
+    const app = { vault: { adapter } };
+    uiModule.renderMarkdown({ app }, root, "![[shot.png]]", "notes/a.md", new host.Component());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(root.querySelectorAll("img").length, adapter.getResourcePath ? 1 : 0);
+  }
+});
+
 test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown block unsafe HTML, tracking media, and obsidian:// links", async () => {
   const { doc } = createDomFixture();
   const renderedInputs = [];
@@ -217,7 +231,10 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     '<iframe src="https://evil.example"></iframe>',
     '<svg onload="alert(1)"><image href="https://track.example/svg.png"></image></svg>',
     '<img src="https://track.example/pixel.png" alt="tracker" onerror="alert(1)">',
-    '<img src="app://obsidian.md/vault/local.png" alt="local">',
+    '<img src="app://obsidian.md/vault/local.png" alt="program">',
+    '<img src="app://live/Vault/local.png?4" srcset="app://other/Vault/foreign.png 2x" alt="local">',
+    '<img src="app://live/Vault2/other.png" alt="other vault">',
+    '<img src="app://live/Vault/../outside.png" alt="outside">',
     '<video src="https://track.example/v.mp4"></video>',
     '<audio src="https://track.example/a.mp3"></audio>',
     '<a href="obsidian://open?vault=secret" onclick="alert(1)">Bad Obsidian</a>',
@@ -232,12 +249,13 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     '<a href="#heading">Safe Anchor</a>',
     '<a href="notes/todo.md">Safe Relative</a>',
   ].join("");
-  sanitizeBoardMarkdown(root);
+  sanitizeBoardMarkdown(root, { vault: { adapter: { getResourcePath: file => "app://live/Vault/" + file } } });
 
   assert.equal(root.querySelectorAll("script, style, iframe, video, audio, image").length, 0);
   const imgs = root.querySelectorAll("img");
   assert.equal(imgs.length, 1);
-  assert.equal(imgs[0].getAttribute("src"), "app://obsidian.md/vault/local.png");
+  assert.equal(imgs[0].getAttribute("src"), "app://live/Vault/local.png?4");
+  assert.equal(imgs[0].getAttribute("srcset"), null);
   for (const svg of root.querySelectorAll("svg")) {
     assert.equal(svg.getAttribute("onload"), null);
     assert.equal(svg.querySelectorAll("image, script").length, 0);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { assertLinearCost } from "../../orbit-core/test/helpers/cpu-growth.mjs";
 import { createMockApp, installObsidianMock, obsidianState } from "./helpers/mock-env.mjs";
 import { projectModules } from "./helpers/project-session.mjs";
 
@@ -9,11 +10,10 @@ const require = createRequire(import.meta.url);
 const publish = require("../src/publish.js");
 
 test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
-  const hostile = "` `` ``` ```` ".repeat(4000) + " [secret](<Folder/Private Note.md>)";
-  const t0 = performance.now();
-  const res = publish.prepare(hostile);
-  const dt = performance.now() - t0;
-  assert.ok(dt < 500, `Expected linear runtime (<500ms), took ${dt.toFixed(1)}ms`);
+  const res = assertLinearCost("inline code spans", 500, 4000, size => {
+    const hostile = "` `` ``` ```` ".repeat(size) + " [secret](<Folder/Private Note.md>)";
+    return () => publish.prepare(hostile);
+  });
   assert.ok(!res.text.includes("Folder/Private Note.md"));
   assert.equal(res.removed.links, 1);
 

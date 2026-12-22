@@ -29,6 +29,8 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-board --alone --shuffl
   the same Node version. Only this flag needs Node with `--test-random-seed`. `--slowest [n]` prints the longest
   file times in milliseconds (default 10 files).
 
+Never judge an offline test by elapsed wall time: count operations, compare CPU use with `process.cpuUsage()` at two input sizes, or advance a test clock to check a delay.
+
 ## 离线测试
 
 在仓库根目录运行上面的命令。**发布前必须跑全套**：`pnpm --dir Obsidian/orbit-collab-core test` 先检查构建，再跑全部离线测试。直接运行 `run-suites.mjs` 不带参数也会跑全部测试，每项限时 60 秒，并检查资源泄漏。
@@ -36,6 +38,8 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-board --alone --shuffl
 - `--changed [ref]` 比较工作区与指定提交（默认 `HEAD`），包括已暂存、未暂存和未跟踪的文件。`--module <文件或目录>` 接受相对于当前目录的路径或绝对路径。多个条件取并集，包名限定查找范围；加 `--list` 只列出文件，不执行。
 - 第一次可能会选中所有测试。测试文件完整运行并通过后，运行器把各文件及其 Node 子进程加载的模块、读取的文件和列过的目录记在仓库根目录的 `.orbit-test-impact/`，Git 会忽略它。记录缺失、损坏或过期时，运行器会重跑相应测试。失败或按名称筛选的运行不会覆盖记录。改了插件源码也会选中检查构建产物的测试，请先重新构建。记录只反映实际读过的内容，不能涵盖所有代码路径，因此只在开发时筛选。
 - `--alone` 让每个文件在独立的 Node 进程和空目录里运行，临时文件也放在那里，跑完自动清理。`--shuffle [种子]` 打乱文件顺序和文件内的测试顺序；用同一版本的 Node 和输出的种子可以重放。只有这个选项要求 Node 支持 `--test-random-seed`。`--slowest [数量]` 列出耗时最长的测试文件及毫秒数，默认列出 10 个。
+
+离线测试不用实际耗时判定成败：统计操作次数，用 `process.cpuUsage()` 比较两种输入规模下的 CPU 用量，或推进测试时钟来检查延时。
 
 ## Isolated end-to-end harness
 

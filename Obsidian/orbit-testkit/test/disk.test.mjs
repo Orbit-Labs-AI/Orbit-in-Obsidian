@@ -15,7 +15,7 @@ const pendingAfter = async (promise, ms = 10) => {
 };
 
 const NAMES = Object.freeze(["a", "A", "b", "d", "D", "\u00e9.md", "e\u0301.md", "link", "中", "ß", "SS", "İ", "i"]);
-const TWO_PATHS = new Set(["rename", "copyFile"]);
+const TWO_PATHS = new Set(["rename", "link", "copyFile"]);
 const COMMANDS = Object.freeze([
   [6, random => ["writeFile", somePath(random), String(random.int(0, 99))]],
   [2, random => ["writeFile", somePath(random), "x", { flag: "wx" }]],
@@ -23,6 +23,7 @@ const COMMANDS = Object.freeze([
   [4, random => ["mkdir", somePath(random)]],
   [3, random => ["mkdir", somePath(random), { recursive: true }]],
   [5, random => ["rename", somePath(random), somePath(random)]],
+  [4, random => ["link", somePath(random), somePath(random)]],
   [3, random => ["unlink", somePath(random)]],
   [2, random => ["rmdir", somePath(random)]],
   [2, random => ["rm", somePath(random)]],
