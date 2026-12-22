@@ -56,10 +56,10 @@ function marks(line) {
   return count;
 }
 
-function layout(lines) {
+function layout(lines, { bodyOnly = false } = {}) {
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
-  if (opensFrontMatter(lines)) {
+  if (!bodyOnly && opensFrontMatter(lines)) {
     const end = closeFrontMatter(lines);
     if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
   }

@@ -84,9 +84,10 @@ class ItemPanel {
   promptInput(title, placeholder, onSubmit) {
     const { Setting } = require("obsidian");
     let val = "";
+    const check = require("./actions").actionGuard(this.view.plugin);
     dialog(this.view.app, {
       title, size: "narrow", cancel: true,
-      primary: { label: t("Apply"), action: "apply", run: () => this.checkSession() && onSubmit(val.trim()) },
+      primary: { label: t("Apply"), action: "apply", run: () => this.checkSession() && check() && onSubmit(val.trim()) },
       onOpen: h => { new Setting(h.body).setName(title).addText(c => c.setPlaceholder(placeholder).onChange(v => { val = v; })); },
     }).open();
   }
@@ -99,12 +100,13 @@ class ItemPanel {
   openMergeDialog() {
     const { Setting } = require("obsidian");
     const revision = this.reviewRevision;
+    const check = require("./actions").actionGuard(this.view.plugin);
     let method = "squash";
     dialog(this.view.app, {
       title: t("Merge pull request"), size: "narrow", cancel: true,
       primary: {
         label: t("Merge pull request"), action: "merge-confirm",
-        run: () => this.checkSession() && require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, revision, confirmed: true }),
+        run: () => this.checkSession() && check() && require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, revision, confirmed: true }),
       },
       onOpen: h => {
         new Setting(h.body).setName(t("Merge method")).addDropdown(d => d
@@ -524,7 +526,7 @@ class ItemPanel {
       this.composer?.dispose();
       this.composer = null;
       if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
-      let revision;
+      let revision, check;
       this.composer = composer(this.replyEl, {
         app: this.view.app, component: this.view, placeholder: t("Reply on GitHub…"), field: "body",
         submit: { label: t("Comment"), action: "comment" },
@@ -537,9 +539,10 @@ class ItemPanel {
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
         confirm: (act, _, anchor) => {
           revision = this.reviewRevision || null;
+          check = require("./actions").actionGuard(this.view.plugin);
           return this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor);
         },
-        onSubmit: (act, text) => this.post(act, text, revision),
+        onSubmit: (act, text) => this.post(act, text, { revision, check }),
       });
       if (offline) {
         for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
@@ -553,8 +556,18 @@ class ItemPanel {
   confirmPost(act, anchor) {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
-  post(act, text, revision = this.reviewRevision, retryId) {
-    if (this.disposed || this.session !== this.view.plugin.sessionKey?.() || this.posting.has(act)) return Promise.resolve(false);
+  canPost(act, check) {
+    try {
+      this.checkSession();
+      check?.();
+      return !this.posting.has(act);
+    } catch (error) {
+      new (require("obsidian").Notice)(error.message);
+      return false;
+    }
+  }
+  post(act, text, { revision = this.reviewRevision, retryId, check } = {}) {
+    if (!this.canPost(act, check)) return Promise.resolve(false);
     this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
@@ -565,18 +578,19 @@ class ItemPanel {
     }).finally(() => { this.posting.delete(act); });
   }
   canRecover(e) {
-    if (!e || this.disposed || this.session !== this.view.plugin.sessionKey?.() || this.posting.has(actionOfFailed(e))) return false;
+    if (!e || !this.canPost(actionOfFailed(e))) return false;
     const detail = this.detail();
     return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown);
   }
   async retryPost(e, h) {
     if (!this.canRecover(e)) return;
     const act = actionOfFailed(e), revision = this.reviewRevision || null;
+    const check = require("./actions").actionGuard(this.view.plugin);
     const composer = this.composer;
     const draft = composer?.value;
     if (!e.unknown && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
     if (!this.canRecover(e)) return;
-    if (await this.post(act, e.body, revision, e.id) && draft === e.body) composer.acknowledge(draft);
+    if (await this.post(act, e.body, { revision, retryId: e.id, check }) && draft === e.body) composer.acknowledge(draft);
   }
   editFailed(e) {
     if (!this.composer || !this.canRecover(e)) return;

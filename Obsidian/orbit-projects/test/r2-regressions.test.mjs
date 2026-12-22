@@ -300,6 +300,8 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
 
   const gqlCalls = [];
   const makePlugin = gh => ({
+    githubLogin: () => "alice",
+    sessionKey: () => "session",
     confirmGitHub: async () => true,
     afterOwnAction: () => {},
     data: {
@@ -317,7 +319,7 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
       if (query.includes("issueOrPullRequest")) {
         return {
           data: {
-            viewer: { id: "U_alice" },
+            viewer: { id: "U_alice", login: "Alice" },
             u0: variables.u0 === "bob" ? { id: "U_bob" } : null,
             u1: variables.u1 === "carol" ? { id: "U_carol" } : null,
             repository: {
