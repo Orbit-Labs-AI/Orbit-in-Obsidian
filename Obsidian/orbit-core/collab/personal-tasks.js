@@ -4,12 +4,12 @@ const {
   STATUSES, BEGIN, END, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath,
   staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock,
   ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
-  LOGIN, ROLLED_NAME, eolOf, lineEndAfter, commentHash, commentRange, insertBlock,
+  LOGIN, ROLLED_NAME, eolOf, lineEndAfter, commentHash, commentRange, insertBlock, retitled,
 } = require("./task-note-format");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const { MANAGED_NOTICE } = require("./board-page");
 const TASKS_PLUGIN_DATE = /(?:\s+[✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2})+$/;
 const RESERVED_DELIM = /(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/;
 const TEAM_OFFSET_MS = 8 * 3600000;
@@ -75,7 +75,7 @@ function updatePersonalTask(raw, id, patch, ctx = {}) {
   }
   if (patch.title !== undefined || patch.status !== undefined) {
     const box = patch.status === undefined ? task.checkbox : data.status === "done" ? "x" : " ", typed = task.shown === task.data.title ? task.shown : task.shown.replace(TASKS_PLUGIN_DATE, "");
-    const shown = patch.title === undefined ? typed : data.title;
+    const shown = retitled(typed, task.data.title, data.title);
     edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${box}] ${shown} ^orbit-${id}` });
   }
   const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, ctx)), eol);

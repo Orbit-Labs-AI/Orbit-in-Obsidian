@@ -4,12 +4,6 @@ English | [简体中文](./CHANGELOG.zh-CN.md)
 
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
-## Unreleased
-
-### Fixes
-
-- **Notify and reminders** keep your read marks and snoozes if the file is locked at startup or the plugin reloads while reading it.
-
 ## 0.0.8 — 2026-12-03
 
 Orbit Personal takes the cleaned shared core and clears every finding of the static checks; what you see and do stays the same.
