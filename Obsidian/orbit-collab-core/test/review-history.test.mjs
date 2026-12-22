@@ -221,6 +221,7 @@ test("a review asked for on a computer whose clock is behind belongs to the page
   const late = await team.device("carol", { offsetMs: -30 * MINUTE });
   await git.follow(late);
   const { decisionId } = await late.run(reviews => reviews.request(PAGE));
+  assert.ok(decisionId, "the request is bound to the page");
   await git.commit(["M", PAGE]);
-  for (const device of team.devices) assert.equal(device.row().decisionId, decisionId, device.name);
+  for (const device of team.devices) assert.deepEqual([device.row().decisionId, device.row().requester], [decisionId, "carol"], device.name);
 });
