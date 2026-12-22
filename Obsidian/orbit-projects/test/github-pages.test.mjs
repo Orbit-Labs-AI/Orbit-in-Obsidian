@@ -259,3 +259,63 @@ test("checking a lost comment response also looks for a match beyond page one an
   await assert.rejects(h.data.comment({ ...item, body: "sent", retryId }), { code: "post-matched" });
   assert.equal(h.calls.filter(c => c.method === "POST").length, 1);
 });
+
+const requestRow = (number, name = repo) => ({
+  number, title: "Review " + number, repository_url: "https://api.github.com/repos/" + name,
+});
+
+test("review searches use groups of six and revalidate later requests through a 304 without Link", async t => {
+  let latest = 51;
+  const groups = [];
+  const h = await projectSession(t, ({ url, etag }) => {
+    const repos = [...url.searchParams.get("q").matchAll(/repo:([^ ]+)/g)].map(m => m[1]);
+    groups.push(repos.length);
+    if (repos[0] !== repo) return answer({ total_count: 1, items: [requestRow(90, repos[0])] });
+    const n = pageNumber(url);
+    if (n === 1 && etag === "first") return answer(null, 304);
+    const items = n === 1 ? Array.from({ length: 50 }, (_, i) => requestRow(i + 1)) : [requestRow(latest)];
+    return page(url, { total_count: 51, items }, n === 1 ? "first" : "version" + latest, n === 1 ? 2 : 0);
+  });
+  const repos = Array.from({ length: 10 }, (_, n) => n ? repo + n : repo);
+  const first = await h.data.reviewRequests({ repos });
+  assert.equal(first.length, 52);
+  assert.ok(first.some(r => r.id === "o/r#51"));
+  assert.ok(groups.includes(4) && groups.includes(6) && Math.max(...groups) === 6);
+  latest = 52;
+  const updated = await h.data.reviewRequests({ repos });
+  assert.ok(h.calls.some(c => c.etag === "version51"));
+  assert.ok(!updated.some(r => r.id === "o/r#51"));
+  assert.ok(h.data.inbox().rows.some(r => r.id === "o/r#52"));
+});
+
+test("a failed, incomplete or redirected search cannot replace the saved review inbox", async t => {
+  const h = await projectSession(t, () => answer({ items: [requestRow(7)] }));
+  const poll = () => h.data.reviewRequests({ repos: [repo] });
+  await poll();
+  h.request = ({ url }) => pageNumber(url) === 1 ? page(url, { items: [requestRow(1)] }, "one", 2) : answer({}, 503);
+  await assert.rejects(poll(), { status: 503 });
+  h.request = () => answer({ incomplete_results: true, items: [] });
+  await assert.rejects(poll(), { code: "incomplete" });
+  h.request = () => answer({ items: [] }, 200, { link: '<https://other.example/search/issues?page=2>; rel="next"' });
+  await assert.rejects(poll(), { code: "incomplete" });
+  h.request = ({ url }) => {
+    url.searchParams.set("q", "not the same search");
+    return page(url, { items: [requestRow(1)] }, "one", 2);
+  };
+  h.calls.length = 0;
+  await assert.rejects(poll(), { code: "incomplete" });
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.data.inbox().rows.map(r => r.number), [7]);
+});
+
+test("review search stops at Notify's 200 newest rows instead of publishing a partial first page", async t => {
+  const h = await projectSession(t, ({ url }) => {
+    const n = pageNumber(url);
+    const items = Array.from({ length: 50 }, (_, i) => requestRow((n - 1) * 50 + i + 1));
+    return page(url, { total_count: 230, items }, "page" + n, n + 1);
+  });
+  const rows = await h.data.reviewRequests({ repos: [repo] });
+  assert.equal(rows.length, 200);
+  assert.equal(rows.at(-1).number, 200);
+  assert.equal(Math.max(...h.calls.map(c => pageNumber(c.url))), 4);
+});

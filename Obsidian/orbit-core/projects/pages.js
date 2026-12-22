@@ -18,6 +18,18 @@ async function conditional(read, url, cached, { fresh = false, ...options } = {}
 
 const pageOf = url => Number(new URL(url).searchParams.get("page") || 1);
 
+function follows(start, next, index) {
+  const base = new URL(start);
+  let target;
+  try { target = new URL(next); } catch { return false; }
+  if (target.origin !== base.origin || target.username || target.password || target.hash || pageOf(next) !== index + 1) return false;
+  if (target.pathname !== base.pathname) {
+    const alias = target.pathname.replace(/\/repositories\/\d+\//, "/repositories/");
+    if (alias === target.pathname || alias !== base.pathname.replace(/\/repos\/[^/]+\/[^/]+\//, "/repositories/")) return false;
+  }
+  return [...base.searchParams].every(([k, v]) => k === "page" || target.searchParams.get(k) === v);
+}
+
 async function readPages(read, start, {
   maxPages, width = 1, limit = Infinity, truncate = false, previous = () => null,
   field, slim = r => r, key = r => r.id, include, onChunk, ...options
@@ -62,7 +74,7 @@ async function readPages(read, start, {
       }
       next = page.links.next || "";
       if (page.links.last) last = pageOf(page.links.last);
-      if (next && (!page.size || pageOf(next) !== index + 1 || new URL(next).origin !== new URL(start).origin)) throw incomplete();
+      if (next && (!page.size || !follows(start, next, index))) throw incomplete();
       if (!next && last > index) throw incomplete();
       for (const row of page.rows) {
         const id = key(row);

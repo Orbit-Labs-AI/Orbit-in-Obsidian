@@ -18,6 +18,9 @@ const MAX_ISSUE_SCAN_PAGES = 25;
 const MAX_LIST_ITEMS = 500;
 const PAGE_CONCURRENCY = 3;
 const PAGE_SIZE = 100;
+const INBOX_GROUP = 6;
+const INBOX_LIMIT = 200;
+const SEARCH_PAGE_SIZE = 50;
 const CARD_REUSE_MS = 3600000;
 const CARD_GONE_MS = 600000;
 const MAX_SESSION_CARDS = 400;
@@ -1441,18 +1444,18 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         const prev = await ensureInbox();
         const used = {};
         const rows = new Map();
-        for (let i = 0; i < wanted.length; i += 10) {
-          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...wanted.slice(i, i + 10).map(r => `repo:${r}`)].join(" ");
-          const url = gh.url("/search/issues", { q, per_page: 50, sort: "updated", order: "desc" });
-          const st = prev?.validators?.[url];
-          const ans = await gh.conditional(url, { etag: st?.etag || "" });
-          const found = ans.status === 304 && st
-            ? st.rows
-            : (Array.isArray(ans.body?.items) ? ans.body.items : []).map(entities.inboxRowOf).filter(Boolean);
-          used[url] = { etag: ans.etag || "", rows: found };
-          for (const r of found) rows.set(r.id, r);
+        for (let i = 0; i < wanted.length; i += INBOX_GROUP) {
+          const group = wanted.slice(i, i + INBOX_GROUP);
+          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...group.map(r => `repo:${r}`)].join(" ");
+          const url = gh.url("/search/issues", { q, per_page: SEARCH_PAGE_SIZE, sort: "updated", order: "desc" });
+          const result = await readPages(gh.conditional, url, {
+            maxPages: INBOX_LIMIT / SEARCH_PAGE_SIZE, limit: INBOX_LIMIT, truncate: true,
+            field: "items", slim: entities.inboxRowOf, previous: u => prev?.validators?.[u],
+          });
+          for (const page of result.pages) used[page.url] = page;
+          for (const row of result.rows) rows.set(row.id, row);
         }
-        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, INBOX_LIMIT);
         db.putInbox({ rows: sorted, fetchedAt: now(), validators: used });
         if (!sameValue(sorted, prev?.rows || null)) emit("inbox");
         return sorted;
