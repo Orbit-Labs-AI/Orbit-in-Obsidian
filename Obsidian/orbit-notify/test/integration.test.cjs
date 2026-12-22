@@ -1,4 +1,5 @@
 "use strict";
+const { notifyHost } = require("./helpers/notify.cjs");
 const test = require("node:test"), assert = require("node:assert/strict");
 const path = require("node:path"), fs = require("node:fs");
 const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
@@ -165,4 +166,26 @@ test("mentionEntries produces non-circular entries safe for ReminderView dataKey
   assert.equal(entries.length, 1);
   assert.doesNotThrow(() => JSON.stringify(entries[0]));
   assert.notEqual(entries[0].rows[0], entries[0]);
+});
+
+const SHARED_KEY = Symbol.for("orbit.shared.v1");
+
+test("opening a decision forwards ballot, discussion and comment focus to the Board", async t => {
+  const { app, source } = notifyHost(t);
+  const { Navigation } = source("orbit-notify/src/navigate.js");
+  const calls = [];
+  const router = {
+    has: route => route === "board.openDecision",
+    open: async (route, payload, options) => { calls.push({ route, payload, options }); return true; },
+  };
+  const ctx = Object.create(Navigation.prototype);
+  app[SHARED_KEY] = { router };
+  ctx.app = app;
+  ctx.boardApi = () => null;
+  ctx.provider = () => null;
+
+  await ctx.openDecision("dec-42", { ballot: true, discussion: true, commentId: "c-7" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].route, "board.openDecision");
+  assert.deepEqual(calls[0].payload, { id: "dec-42", ballot: true, discussion: true, focusCommentId: "c-7" });
 });

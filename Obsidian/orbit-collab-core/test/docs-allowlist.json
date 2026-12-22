@@ -34,7 +34,6 @@
     "docs/agent/orbit-collab/documentation-maintenance.md": {
       "unknown identifier: MAY": 1,
       "unknown identifier: MUST": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: core_runtime": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1,
@@ -69,7 +68,6 @@
     "docs/human/en-US/orbit-collab/navigation-and-content.md": {
       "build outside Older builds: 0.1.0-dev.19": 1,
       "build outside Older builds: 0.1.0-dev.20": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1
     },
@@ -105,7 +103,6 @@
     "docs/human/zh-CN/orbit-collab/navigation-and-content.md": {
       "build outside Older builds: 0.1.0-dev.19": 1,
       "build outside Older builds: 0.1.0-dev.20": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1
     },
