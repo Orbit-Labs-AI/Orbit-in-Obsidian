@@ -2,6 +2,7 @@
 
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { createSandbox } = require("../../orbit-testkit/loader.cjs");
 
 const { createMockObsidian, createMockDocument, loadDecisionModule } = require("./helpers/mock-env.cjs");
 
@@ -292,7 +293,9 @@ describe("the decision card in a note (card.js)", () => {
 
 describe("the card's place in the plugin bundle", () => {
   it("the decision chip keeps its shape for the dialog's linked decisions", () => {
-    const card = loadDecisionModule("card.js", createMockObsidian());
+    const { source } = createSandbox(createMockObsidian());
+    source("orbit-core/runtime/i18n.js").configureI18n({ language: "en" });
+    const card = source("orbit-decisions/src/card.js");
     assert.deepEqual(card.decisionChip({ archived: { actor: "a" } }, null), { text: "Archived", tone: "gray" });
   });
 });
