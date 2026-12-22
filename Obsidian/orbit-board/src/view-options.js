@@ -657,7 +657,6 @@ const viewOptions = {
       archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true),
       postsKind: kinds.length === 1 ? kinds[0] : "all",
       postsStatus: this.opt("state", "posts"),
-      projectRoot: this.plugin.prefs?.projectRoot,
     };
   },
 

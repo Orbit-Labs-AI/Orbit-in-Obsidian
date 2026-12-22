@@ -103,6 +103,8 @@ module.exports = Object.assign({}, require("../shared/board"), require("../share
   "Save as team default": "设为团队默认",
   "Saved as the team's default view.": "已设为团队默认视图。",
   "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
+  "The team settings cannot be read, so your view stays on this device only.": "无法读取团队设置，当前视图只保留在本机。",
+  "The team settings changed. Your view is kept on this device. Review the settings and try again.": "团队设置有变动，当前视图已保留在本机，请核对后再试。",
   "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
   "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
   "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",

@@ -5,6 +5,7 @@ const permissions = require("../../orbit-collab-core/permissions");
 const { t, configureI18n, registerCatalogs, language, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
+const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
 
 const VIEW_TYPE = "orbit-board";
 const pluginApi = (app, id) => { try { return app?.plugins?.plugins?.[id]?.api || null; } catch { return null; } };
@@ -1020,14 +1021,10 @@ class OrbitBoardPlugin extends Plugin {
     this.labelRibbon();
     this.commands = COMMANDS.map(([id, name, run]) => this.addCommand({ id, name: t(name), callback: () => { void this.run(name, () => run(this)); } }));
     this.api = this.publicApi();
-    const [data] = await Promise.all([this.readData(), followLayout(this, () => this.changed("layout"))]);
-    if (!this.active) return;
-    if (this.boardViews().length) this.applyTeamData(data);
-    else this.data = data;
+    await Promise.all([this.onExternalSettingsChange(), followLayout(this, () => this.changed("layout"))]);
   }
 
   get model() { return this.readModelState ||= new (readModel().ReadModel)(); }
-  async readData() { if (typeof this.loadData !== "function") return null; try { return await this.loadData(); } catch { return null; } }
   get teamPrefs() {
     if (this.teamPrefsMemo?.data !== this.data) this.teamPrefsMemo = { data: this.data, value: viewOptionsMod().teamPrefsFrom(this.data) };
     return this.teamPrefsMemo.value;
@@ -1158,9 +1155,12 @@ class OrbitBoardPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
-    let data;
-    try { data = await this.loadData(); } catch { return; }
-    if (this.active && !sameJson(data, this.data)) this.applyTeamData(data);
+    const read = this.teamRead = readPluginData(this);
+    const { state, data } = await read;
+    if (!this.active || this.teamRead !== read) return;
+    this.teamRead = null;
+    this.settingsUnreadable = state === "unreadable";
+    if (!this.settingsUnreadable && !sameJson(data, this.data)) this.applyTeamData(data);
   }
 
   applyTeamData(data) {
@@ -1171,10 +1171,28 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   async saveTeamPrefs(values) {
-    if (!this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
-    const data = { ...(this.data && typeof this.data === "object" ? this.data : {}), ...values };
-    await this.saveData(data);
-    this.applyTeamData(data);
+    const shown = this.data;
+    const changed = "The team settings changed. Your view is kept on this device. Review the settings and try again.";
+    const checkAccess = () => {
+      if (!this.active || !this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
+    };
+    const check = () => {
+      checkAccess();
+      if (this.settingsUnreadable) throw new Error("The team settings cannot be read, so your view stays on this device only.");
+      if (this.teamRead || this.data !== shown) throw new Error(changed);
+    };
+    checkAccess();
+    await this.onExternalSettingsChange();
+    check();
+    const data = { ...shown, ...values };
+    if (await savePluginData(this, data, { check }) !== "saved") {
+      await this.onExternalSettingsChange();
+      throw new Error(changed);
+    }
+    if (this.teamRead || this.data !== shown || this.settingsUnreadable) {
+      await this.onExternalSettingsChange();
+      if (this.settingsUnreadable || !sameJson(data, this.data)) throw new Error(changed);
+    } else if (this.active) this.applyTeamData(data);
   }
 
   teamEditable() {
