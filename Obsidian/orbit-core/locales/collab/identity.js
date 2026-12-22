@@ -111,6 +111,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Repair local exclusion settings and reload Identity before automatic collaboration starts.": "请修复本机排除设置并重新加载 Orbit Identity，自动协作功能才会启动。",
   "New-note attribution requires an identified creator.": "为新笔记署名需要先识别你的身份。",
   "Orbit could not add properties to {path} in time. Your note is safe; add the properties by hand.": "Orbit 未能及时为 {path} 添加属性，笔记内容已保留，请手动补充属性。",
+  "Orbit could not add properties to these notes in time: {paths}. Your notes are safe; add the properties by hand.": "以下笔记的属性没能及时补上：{paths}。笔记内容已保留，请手动补充属性。",
   "The created note or identity changed before attribution.": "添加署名前，新笔记或身份已改变。",
   "Select a registered member.": "请选择已登记的成员。",
   "The selected Markdown note no longer exists.": "所选的 Markdown 笔记已不存在。",
