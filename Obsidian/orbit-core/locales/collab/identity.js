@@ -421,6 +421,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Choose a vault folder (ending in /) or a note outside hidden, private and store folders.": "请选择库中的文件夹（以 / 结尾）或笔记，不能是隐藏、私有或协作存储中的位置。",
   "A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.": "一条规则包含负责人和编辑者（GitHub 账号；编辑者可以是 [\"*\"]），以及不超过 200 字的职责。",
   "enforce takes true or false.": "enforce 只接受 true 或 false。",
+  "Use a vault-relative path for path and to, such as Notes/Plan.md, with forward slashes and no empty, . or .. segments.": "path 和 to 请填写库内相对路径，例如 Notes/Plan.md。用正斜杠分隔，各段不能为空，也不能是 . 或 ..。",
   "access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to.": "access.check 接受 action（edit、create、rename、move、delete 或 manage）、path，以及可选的 actor 和 to。",
   "{owners} in charge · you cannot edit this note": "由 {owners} 负责 · 你没有编辑权限",
   "You cannot edit this note": "你没有编辑权限",

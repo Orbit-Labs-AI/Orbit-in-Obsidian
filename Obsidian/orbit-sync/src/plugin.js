@@ -7,7 +7,6 @@ const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const kit = new Proxy({}, { get: (_, k) => require("../../orbit-collab-core/ui-kit")[k] });
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { LayoutSync } = require("./layout-sync");
-const { syncDevice } = require("../../orbit-collab-core/sync-device");
 
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const requestFields = () => require("./request-fields");
@@ -594,7 +593,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.inputDocuments = require("./input-windows").watchInput(this, new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS]), e => this.noteInput(e));
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
-    this.device = syncDevice(this.app, this.manifest.dir);
+    this.device = require("../../orbit-collab-core/sync-device").syncDevice(this.app, this.manifest.dir);
     try {
       const local = await this.device.read();
       if (!this.active) return;
@@ -654,8 +653,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async writeLocal(patch) {
     if (this.deviceError) throw new Error(this.deviceError);
-    const local = await this.device.write(patch, this.local);
-    this.local = { ...DEFAULTS, ...local, enabled: local.enabled === true };
+    const previous = this.local, wanted = { ...previous, ...patch };
+    this.local = wanted;
+    try {
+      const saved = await this.device.write(patch, previous);
+      if (this.local === wanted) this.local = { ...DEFAULTS, ...saved, enabled: saved.enabled === true };
+    } catch (err) {
+      if (this.local === wanted) this.local = previous;
+      throw err;
+    }
   }
   async updateLocal(patch) {
     const before = this.local;
@@ -1344,9 +1350,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (entries.some(e => !e)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
     if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
     if (action === "ask") {
-      const a = [];
-      for (const i of wanted) a.push(await this.askToEdit(i));
-      return { ...list(), asked: many ? a : a[0] };
+      const asked = [];
+      for (const p of wanted) {
+        try { asked.push(await this.askToEdit(p)); }
+        catch (err) {
+          if (!many) throw err;
+          const failure = requestErrors().requestError(err);
+          throw requestErrors().requestRefusal(t("Edit requests stopped at {path}: {error}. Already sent: {sent}. Later paths were not tried.", {
+            path: p, error: failure.message, sent: JSON.stringify(wanted.slice(0, asked.length)),
+          }), failure.code, { asked, failed: p, detail: failure.detail });
+        }
+      }
+      return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
     return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };

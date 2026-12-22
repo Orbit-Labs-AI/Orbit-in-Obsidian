@@ -12,6 +12,8 @@ Local GitHub attribution, canonical seven-property document enforcement, folder 
 - **Document lifecycle & attachment manifest**: Scans 12 cross-plugin reference providers before archiving or deleting notes, restores archived bundles transactionally, tracks Git renames (`PathMoves`), and keeps vault attachment registries current automatically.
 - **Text width, onboarding & shared host**: Provides a device-local status-bar text-width slider, role-aware Getting Started checklist, live interactive tour, cache cleanup, sanitized diagnostics, and the `app.orbit.shared` runtime host + Agent Bridge router.
 
+For `access.check`, give both the source and any destination as paths from the vault root, such as `Notes/Plan.md`. **Ask to edit** reports an error if Identity cannot create the task. When restoring Obsidian Git, Identity leaves an unreadable `device.json` untouched.
+
 ## Common commands
 
 | Command under `Orbit Identity` | Action |

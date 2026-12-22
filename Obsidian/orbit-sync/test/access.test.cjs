@@ -284,6 +284,62 @@ const rulesOf = (rules, actor = "bob") => () => ({ rules: access.parseAccess(JSO
 const storeRecords = s => s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflicts\/[^/]+\.json$/i.test(line));
 const heldRecords = dir => { try { return fs.readdirSync(path.join(dir, ".git/orbit-sync/held-conflicts")).filter(name => name.endsWith(".json")); } catch { return []; } };
 
+test("a held edit keeps its age across a restart and only a newly held note triggers another notice", async t => {
+  const s = scratch(), notices = [], first = "产品/规则/说明.md", second = "产品/规则/丢弃页.md";
+  t.after(s.cleanup);
+  let now = Date.now();
+  const start = () => {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), onAccessHeld: report => notices.push(report.paths) });
+    bob.clock = { ...bob.clock, now: () => now };
+    return bob;
+  };
+  const before = start();
+  s.write(s.bob, first, "first draft\n");
+  await before.cycle("manual");
+  const since = before.status().heldAccess[0].since;
+  before.stop();
+  now += 86400000;
+  const after = start();
+  s.write(s.bob, second, "second draft\n");
+  await after.cycle("manual");
+  assert.deepEqual(after.status().heldAccess.map(i => [i.path, i.since]), [[first, since], [second, now]]);
+  assert.deepEqual(notices, [[first], [second]]);
+  assert.equal(s.read(s.bob, ".git/orbit-sync/held-merges.json"), null);
+  await after.discardHeld(first);
+  after.stop();
+  now += 86400000;
+  s.write(s.bob, first, "new draft\n");
+  const again = start();
+  await again.cycle("manual");
+  assert.equal(again.heldEntry(first).since, now);
+  assert.deepEqual(notices, [[first], [second], [first]]);
+  again.stop();
+});
+
+test("a different move source, a different action or a release starts a new hold, never a stale permission", async t => {
+  const s = scratch(), target = "产品/规则/新.md", notices = [];
+  t.after(s.cleanup);
+  const bob = engine(s.env, s.bob, { onAccessHeld: report => notices.push(report.paths) });
+  await bob.locate();
+  let now = 1000;
+  bob.clock = { ...bob.clock, now: () => now };
+  const hold = async (action, from, owner = "alice") => {
+    await bob.settleAccess(new Map([[target, { path: target, action, from, owners: [owner], reason: "rules" }]]));
+    return bob.heldEntry(target).since;
+  };
+  assert.equal(await hold("move", "公开/a.md"), 1000);
+  now = 2000;
+  assert.equal(await hold("move", "公开/a.md", "maint"), 1000);
+  assert.deepEqual(bob.heldEntry(target).owners, ["maint"]);
+  assert.equal(await hold("move", "公开/b.md"), 2000);
+  now = 3000;
+  assert.equal(await hold("create"), 3000);
+  await bob.settleAccess(new Map());
+  now = 4000;
+  assert.equal(await hold("create"), 4000);
+  assert.equal(notices.length, 4);
+});
+
 test("engine: a refused edit stays in place and unpublished; exempt writes, a grant and enforce off publish", async () => {
   const s = scratch();
   try {

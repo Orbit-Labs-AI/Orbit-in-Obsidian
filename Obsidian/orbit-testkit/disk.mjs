@@ -197,16 +197,13 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
       };
       const onEnd = () => { void handle.close().catch(() => {}); };
       openHandles.add(handle);
-      program.endings.add(onEnd);
+      if (program.ended) onEnd(); else program.endings.add(onEnd);
       return handle;
     };
 
     const promises = Object.fromEntries(DISK_OPERATIONS.map(op => [op, (...args) => perform(op, args)]));
-    promises.open = async (target, flags = "r", mode) => wrapHandle(target, await perform("open", [target, flags, mode], async () => {
-      const opened = await backend.call("open", [target, flags, mode]);
-      program.endings.add(() => { void opened.close?.().catch(() => {}); });
-      return opened;
-    }));
+    promises.open = (target, flags = "r", mode) => perform("open", [target, flags, mode], async () =>
+      wrapHandle(target, await backend.call("open", [target, flags, mode])));
     promises.constants = nodeFs.constants;
 
     const facade = { promises, constants: nodeFs.constants };

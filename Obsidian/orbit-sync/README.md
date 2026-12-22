@@ -18,6 +18,8 @@ Orbit Sync uses the vault’s Git repository, including reftable clones. It can 
 
 Orbit Projects can ask which Git program you set on this device. The getting started guide can check whether a plugin update is waiting.
 
+If `device.json` cannot be read at startup, sync stays off. Check the file before reloading Orbit Sync. A held change keeps its original time after a restart. Discard stops on a later save, and **Ask to edit** reports failed requests. The optional Git hook protects the folder name itself and its contents and names any spelling it cannot safely compare.
+
 ## Build and install
 
 ```sh

@@ -144,8 +144,10 @@ class AccessHost {
     for (const b of [...this.blocks]) if (!b.element.isConnected) this.blocks.delete(b); else this.drawBlock(b);
   }
   docOf(p) {
-    const file = this.app.vault.getAbstractFileByPath?.(p);
-    return (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md" ? readDocument(this.app, p) : null;
+    const vault = this.app.vault, name = stripSlash(p), nfc = name.normalize("NFC");
+    const file = vault.getAbstractFileByPath?.(name) || (name !== nfc && vault.getAbstractFileByPath?.(nfc))
+      || vault.getAbstractFileByPathInsensitive?.(nfc);
+    return (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md" ? readDocument(this.app, file.path || name) : null;
   }
   context() {
     return {
@@ -156,9 +158,9 @@ class AccessHost {
   }
   can(action, p, { actor, to, doc } = {}) {
     try {
-      const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(p));
+      const targetDoc = doc !== undefined ? doc : (action === "manage" || !access.validAccessPath(p) ? null : this.docOf(p));
       const login = actor === undefined ? this.plugin.getActor() : actor;
-      const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to: to || null });
+      const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to });
       if (verdict.reason === "document" && targetDoc?.state === "loading") return { ...verdict, reason: "loading", enforced: true };
       if (verdict.reason !== "folder" || to || this.plugin.settingsTrusted === false || !["edit", "create"].includes(action)) return verdict;
       const { boardPageExempt, memberRootOf } = require("../../orbit-core/collab/board-page");
@@ -258,10 +260,13 @@ class AccessHost {
     }).catch(err => this.plugin.logger?.warn?.("access.rename-failed", { from, to, error: err.message }));
   }
   async request(operation, args) {
+    if (operation === "access.check" && (!access.validAccessPath(args.path) || (Object.hasOwn(args, "to") && !access.validAccessPath(args.to)))) {
+      throw refuse(t("Use a vault-relative path for path and to, such as Notes/Plan.md, with forward slashes and no empty, . or .. segments."), "INVALID_ARGUMENT");
+    }
     await this.ready();
     if (operation === "access.get") return { file: this.file, enforce: this.state.enforce, rules: this.rules(), errors: this.state.errors.map(i => ({ ...i })) };
     if (operation === "access.check") {
-      if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) {
+      if (!access.ACTIONS.includes(args.action)) {
         throw refuse(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."), "INVALID_ARGUMENT");
       }
       return { ...this.can(args.action, args.path, { actor: args.actor, to: args.to }), effective: this.effective(args.path) };
@@ -354,7 +359,9 @@ class AccessHost {
         span(bar, "orbit-access-bar-text", verdict.owners.length ? t("{owners} in charge · you cannot edit this note", { owners: names }) : t("You cannot edit this note"));
         if (!locked) span(bar, "orbit-access-bar-note", t("A notice only for now"));
         const p = view.file.path;
-        const ask = button(bar, t("Ask to edit"), () => void runBusy(ask, () => this.askToEdit(p, verdict.owners[0])), { quiet: true, hook: "ask" });
+        const ask = button(bar, t("Ask to edit"), () => {
+          void runBusy(ask, () => this.askToEdit(p, verdict.owners[0])).catch(error => this.plugin.notifyError(error));
+        }, { quiet: true, hook: "ask" });
         button(bar, t("Owners and permissions"), () => this.openDialog(p), { quiet: true, hook: "permissions" });
       }
     }
@@ -367,13 +374,9 @@ class AccessHost {
     }
   }
   async askToEdit(p, owner) {
-    try {
-      if (!owner) fail("Nobody is in charge here; ask a maintainer.");
-      await this.plugin.workspaceService.createTask({ title: `${REQUEST_TITLE}${p.split("/").at(-1).replace(/\.md$/i, "")}`, assignees: [owner], links: [p] });
-      new Notice(t("Asked @{login} for edit access.", { login: owner }), 6000);
-    } catch (error) {
-      this.plugin.notifyError(error);
-    }
+    if (!owner) fail("Nobody is in charge here; ask a maintainer.");
+    await this.plugin.workspaceService.createTask({ title: `${REQUEST_TITLE}${p.split("/").at(-1).replace(/\.md$/i, "")}`, assignees: [owner], links: [p] });
+    new Notice(t("Asked @{login} for edit access.", { login: owner }), 6000);
   }
 
   async history(p, { before } = {}) {
