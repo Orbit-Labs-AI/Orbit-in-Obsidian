@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 151006,
+      "main": 169688,
       "styles": 16659
     },
     "evaluation": {
-      "ratio": 0.39,
+      "ratio": 0.36,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,9 +17,13 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 8
+      "modulesEvaluated": 13
     },
     "bootModules": [
+      "orbit-core/runtime/error-fields.js",
+      "orbit-core/runtime/i18n.js",
+      "orbit-core/runtime/plugin-data.js",
+      "orbit-core/runtime/report.js",
       "tweet-card/src/controls.js",
       "tweet-card/src/links.js",
       "tweet-card/src/live-preview.js",

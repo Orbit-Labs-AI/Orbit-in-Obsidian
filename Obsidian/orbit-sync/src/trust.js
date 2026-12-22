@@ -18,8 +18,10 @@ const SIG_LRU = new Map(), HEAD_LRU = new Map(), MISSING = "missing";
 const GOOD_SIG = /^Good "git" signature for (.+) with \S+ key \S+$/, FP_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const KEY_RE = /(?:^|\s)((?:sk-)?(?:ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9]+)(?:@openssh\.com)?)\s+(AAAA[A-Za-z0-9+/]+={0,3})(?=\s|$)/;
 const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TRUST_RULES_VERSION = 2;
-const SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
+const VERSIONS_MAX = 40, SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
 const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST_MEMO_TEXTS_MAX_BYTES = 1048576, TRUST_MEMO_ENTRIES_MAX = 4096;
+
+const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
 const low = s => String(s || "").trim().toLowerCase();
@@ -366,7 +368,7 @@ async function maintainerChain(git, opts = {}) {
   if (!hs) return emptyChain("no-head");
   if (!syncPaths.length) return emptyChain("no-path");
   const sigPart = signers ? `${signers.compromised ? 1 : 0}:${(signers.roots || []).join(",")}:${signersHash(signers)}` : "";
-  const key = [syncPaths.join("\0"), members.length ? JSON.stringify(members) : "", anchor ? anchor.join(",") : "-", sigPart].join("\x1f");
+  const key = [syncPaths.join("\0"), members.length ? JSON.stringify(members) : "", anchor ? anchor.join(",") : "-", opts.verifiedSync || "", sigPart].join("\x1f");
   if (!hs.chains.has(key)) {
     const p = buildMaintainerChain(git, hs, { ...opts, syncPaths, members, anchor, signers, context: ctx }).catch(e => emptyChain("unreadable", e));
     hs.chains.set(key, p);
@@ -400,14 +402,15 @@ async function buildMaintainerChain(git, hs, opts) {
     const r = touching.get(sha);
     return r && (r.parents?.length || 0) <= 1 && !syncBefore.get(sha) && blobAt(sha).startsWith("blob:") && signed(sha);
   });
-  const decisive = new Set(geneses.length === 1 ? geneses : geneses.filter(sha => anchor?.includes(loginAt(touching.get(sha)))));
+  const known = opts.verifiedSync ? ancestorsOf(graph, opts.verifiedSync) : null;
+  const firstUse = geneses.length === 1 && !anchor && !known;
+  const decisive = new Set(geneses.filter(sha => firstUse || known?.has(sha) || anchor?.includes(loginAt(touching.get(sha)))));
   const lists = await readNamedLists(git, [...touching.values()].filter(r => signed(r.sha.toLowerCase())), {
     decisive, oidOf: r => oidOfTag(blobAt(r.sha)), loginAt,
     parse: t => { const l = parseList(t); return Array.isArray(l) ? l.map(x => String(x).toLowerCase()) : null; },
   });
   const listOfBlob = id => lists.get(oidOfTag(id)) || null;
-  const named = geneses.filter(sha => { const l = loginAt(touching.get(sha)), m = listOfBlob(blobAt(sha)); return Boolean(l) && Array.isArray(m) && m.includes(l) && signed(sha); });
-  const accepted = geneses.length === 1 ? named : named.filter(sha => anchor?.includes(loginAt(touching.get(sha))));
+  const accepted = [...decisive].filter(sha => { const l = loginAt(touching.get(sha)), m = listOfBlob(blobAt(sha)); return Boolean(l) && Array.isArray(m) && m.includes(l); });
   const genesis = accepted.length === 1 ? accepted[0] : null;
   const adopted = genesis ? ancestorsOf(graph, genesis) : new Set(), adoptedList = genesis ? listOfBlob(blobAt(genesis)) || [] : null;
   const versions = [], seenOf = new Map(), beforeOf = new Map(), blobOf = new Map(), allowed = new Set(), empty = new Set(), maxCache = new WeakMap();
@@ -444,7 +447,7 @@ async function buildMaintainerChain(git, hs, opts) {
     maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers }))),
     headTrusted: tipForce.length > 0 && tipForce.every(i => versions[i].blob === headBlob),
     roster: rosterUsed([...touching.values()].map(r => commitOf(r.sha, r.parents.join(" "), r.email, r.name, members))),
-    ambiguous: geneses.length > 1 && !genesis,
+    ambiguous: !genesis && (geneses.length > 1 || (geneses.length === 1 && !decisive.size)),
     allows: c => {
       const s = typeof c?.sha === "string" ? c.sha.toLowerCase() : "";
       if (allowed.has(s)) return true;
@@ -784,6 +787,13 @@ function manifestFactsOf(manifests, part) {
   return { listed: true, expected, unlisted };
 }
 
+async function versionsOf(git, p, opts = {}) {
+  const hs = await resolveHeadState(git, opts.context || null), out = new Set();
+  const raw = await git.text(["log", "--full-history", "-m", "--no-renames", "--raw", "--no-abbrev", "--format=", "-n", String(VERSIONS_MAX), headName(hs), "--", p], { ok: [0] });
+  for (const l of raw.split("\n")) { const oid = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [AM]\t/.exec(l)?.[1]; if (oid) out.add(oid.toLowerCase()); }
+  return [...out];
+}
+
 async function headFactsOf(git, hs, p, hint) {
   const tree = hs ? await loadHeadTree(git, hs) : null;
   const viaBlob = async () => {
@@ -873,5 +883,5 @@ module.exports = {
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,
-  changedPaths, evictPaths, evictAuthority, evictRoster,
+  changedPaths, evictPaths, evictAuthority, evictRoster, versionsOf, UNVERIFIABLE_REASONS, OFF_LIST,
 };

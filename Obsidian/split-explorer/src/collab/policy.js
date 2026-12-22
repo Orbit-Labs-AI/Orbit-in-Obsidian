@@ -2,7 +2,7 @@
 
 const { Notice, TFile, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
-const { CORE_MENU_SOURCES, GIT_ATTRIBUTES, PLUGIN_ID, YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
+const { CORE_MENU_SOURCES, GIT_ATTRIBUTES, PLUGIN_ID, VAULT_RULES_FILE, YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
 const { inside } = require('../../../orbit-core/split-explorer/disk-move');
 const { isRoot } = require('../../../orbit-core/split-explorer/classifier');
 const { CORE_DEFAULTS, addMenuItem, errorInfo, safeVaultPath, sanitizeCoreSettings } = require('../../../orbit-core/split-explorer/settings-core');
@@ -10,10 +10,21 @@ const { STRINGS, extendStrings, getT, prepareKitText } = require('../../../orbit
 const { REVIEW_MENU, ReviewController } = require('./reviews');
 
 const MENU_SOURCES = new Set([...CORE_MENU_SOURCES, REVIEW_MENU]);
-const PROTECTION_FILE = 'protection.json';
+const TEAM_FILE = 'sync.json';
 const DEVICE_KEYS = ['author', 'history'];
 const MEMBER_MARKER = 'orbit-member-folder.json';
 const IDENTITY_PLUGIN = 'orbit-identity';
+const SYNC_PLUGIN = 'orbit-sync';
+const NOT_READY = Object.freeze({
+  loading: 'This change was not made because permissions are not ready. Try again shortly.',
+  unknown: 'Your account is unknown, so this change was not made. Check Orbit Identity.',
+  off: 'Orbit Identity is turned off, so permissions cannot be checked and nothing was changed. Turn it on and try again.',
+});
+const RELOAD_MS = 300;
+const READ_AGAIN_MS = [1000, 5000, 30_000, 60_000];
+const REMIND_AGAIN_MS = 5000;
+const READY_POLL_MS = 100;
+const READY_WAIT_MS = 5000;
 const DEFAULTS = Object.freeze({ ...CORE_DEFAULTS, author: '', memberRoot: '团队' });
 const TEAM_SWITCHER = [
   '公司 = building-2', '团队 = users', '知识与指南 = library', '',
@@ -54,10 +65,7 @@ const COLLAB_PAIRS = {
     (w) => (w ? `${charge(w)}; please contact ${w}` : 'Only folder owners may change this path.'),
     (w) => (w ? `这里由 ${w} 负责，请联系 ${w}` : '仅文件夹负责人可修改此处。'),
   ],
-  accessNotice: [
-    (w) => (w ? `${charge(w)}. Team permissions are advisory.` : 'Team permissions are advisory.'),
-    (w) => (w ? `这里由 ${w} 负责（当前仅提示）。` : '此处权限仅提示。'),
-  ],
+  accessNotice: [(w) => `${charge(w)}. Team permissions are advisory.`, (w) => `这里由 ${w} 负责（当前仅提示）。`],
   ownersTip: [(w, d) => `Owners: ${w}${d ? ` · ${d}` : ''}`, (w, d) => `负责人：${w}${d ? ` · ${d}` : ''}`],
   ownersFrom: [(w, f) => `${w} (inherited from ${f})`, (w, f) => `${w}（继承自 ${f}）`],
   ownersSeparator: ['; ', '；'],
@@ -101,7 +109,7 @@ extendStrings({ en: pickLang(0), zh: pickLang(1) });
 const switcherExamples = (t) => [[TEAM_SWITCHER, t.switcherTeamExample]];
 const memberLoginFromFolderName = (n) => /\(\s*@([^)\s/]+)\s*\)/.exec(String(n ?? ''))?.[1]?.toLowerCase() ?? null;
 const normLogin = (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/^@/, '').toLowerCase() : null);
-const trimStrs = (l) => (Array.isArray(l) ? l.filter((e) => typeof e === 'string' && e.trim()).map((e) => e.trim()) : []);
+const logins = (l) => (Array.isArray(l) ? l : []).map(normLogin).filter(Boolean);
 const cleanRoot = (v) => {
   if (typeof v !== 'string') return null;
   const r = v.trim().replace(/^\/+|\/+$/g, '');
@@ -114,14 +122,10 @@ function resolvePropertyOrder(app) {
   return Array.isArray(ord) && ord.length ? ord : require('../../../orbit-core/collab/property-order').ORDER;
 }
 
-function inProtection(path, prot, login = null) {
-  const clean = prot && typeof path === 'string' ? path.replace(/^\/+|\/+$/g, '') : '';
-  return clean ? require('../../../orbit-core/collab/access').protectedFor(prot, login || '', clean) : false;
-}
-
-function parseProtection(data) {
-  if (!data || typeof data !== 'object' || data.schema !== 1 || !Array.isArray(data.paths)) return null;
-  return { paths: trimStrs(data.paths), allow: trimStrs(data.allow) };
+function namedMaintainers(text) {
+  const { maintainers = [] } = JSON.parse(text);
+  if (!Array.isArray(maintainers)) throw new Error('The maintainers are not a list.');
+  return logins(maintainers);
 }
 
 function sanitizeSettings(saved) {
@@ -175,10 +179,9 @@ class PolicyController {
     this.plugin = plugin;
     this.onLoginResolved = onLoginResolved;
     this.reportTo = report;
-    this.maintainers = [];
     this.configReady = false;
-    this.configGeneration = 0;
-    this.protection = this.login = this.gitLogin = this.loginPromise = this.configTimer = null;
+    this.configGeneration = this.unread = 0;
+    this.maintainers = this.teamFile = this.login = this.gitLogin = this.loginPromise = this.configTimer = null;
     this.teamConfigReady = Promise.resolve();
     this.memberShownLogin = new WeakMap();
     this.memberGeneration = 0;
@@ -190,6 +193,7 @@ class PolicyController {
   report(lvl, ev, ms, d) { this.reportTo?.(lvl, ev, ms, d); }
 
   dispose() {
+    this.configGeneration++;
     cancelTimeout(this.configTimer);
     this.configTimer = null;
     for (const k of ['memberMarkers', 'accessNotices', 'ownerTips', 'ownFolders']) this[k].clear();
@@ -202,7 +206,7 @@ class PolicyController {
   }
 
   identityApi() { return orbitOf(this.app).capability('identity') ?? this._plg(IDENTITY_PLUGIN, true)?.api ?? null; }
-  syncPlugin() { return this._plg('orbit-sync'); }
+  syncPlugin() { return this._plg(SYNC_PLUGIN); }
   syncApi() { return this.syncPlugin()?.api ?? null; }
   projectsApi() { return orbitOf(this.app).capability('projects') ?? this._plg('orbit-projects')?.api ?? null; }
   providers() { return [this.identityApi(), this.syncApi()]; }
@@ -279,68 +283,76 @@ class PolicyController {
     if (typeof path !== 'string' || !path) return;
     if (path.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(path);
     const name = path.slice(path.lastIndexOf('/') + 1);
-    if ((name !== 'sync.json' && name !== PROTECTION_FILE) || path !== this._cfgPath(name)) return;
+    if (name !== TEAM_FILE || path !== this._cfgPath(name)) return;
     this.configReady = false;
     this.configGeneration++;
+    this._loadLater(RELOAD_MS);
+  }
+
+  _loadLater(ms) {
     cancelTimeout(this.configTimer);
     this.configTimer = scheduleTimeout(() => {
       this.configTimer = null;
-      this.forgetOwners();
       this.loadConfigs();
-    }, 300);
+    }, ms);
   }
 
   async loadTeamConfig() {
     const generation = ++this.configGeneration;
     this.configReady = false;
-    const ad = this.app?.vault?.adapter;
-    const vp = require('../../../orbit-core/collab/vault-paths');
-    const read = async (name, candidates, parse) => {
-      for (const p of candidates) {
-        try {
-          if (!(await ad.exists(p))) continue;
-          const value = parse(JSON.parse(await ad.read(p)));
-          if (value !== null) return value;
-          throw new Error('Invalid team configuration.');
-        } catch (e) {
-          this.report('warn', name, undefined, { path: p, error: errorInfo(e) });
-          return undefined;
-        }
-      }
-      return null;
-    };
-    const paths = new Set([this._cfgPath('sync.json'), ...vp.AGENT_FOLDERS.tools.map((t) => `${t}/${vp.TEAM_CONFIG}/sync.json`)]);
-    const [maintainers, protection] = await Promise.all([
-      read('maintainers.read', paths, (data) => Array.isArray(data?.maintainers) ? data.maintainers.map(normLogin).filter(Boolean) : null),
-      read('protection.read', [this._cfgPath(PROTECTION_FILE)], parseProtection),
-    ]);
-    if (generation !== this.configGeneration || maintainers === undefined || protection === undefined) return;
-    this.maintainers = maintainers ?? [];
-    this.protection = protection;
-    this.configReady = true;
+    const read = await this._readTeamFile().catch((error) => ({ state: 'unusable', text: null, error }));
+    if (generation !== this.configGeneration) return;
+    if (read.state === 'unusable') {
+      const closed = read.text === null;
+      if (!closed || !this.unread) this.report('warn', 'maintainers.read', undefined, { path: this._cfgPath(TEAM_FILE), error: errorInfo(read.error) });
+      if (closed) this._loadLater(READ_AGAIN_MS[Math.min(this.unread++, READ_AGAIN_MS.length - 1)]);
+    } else {
+      this.maintainers = read.value ?? [];
+      this.unread = 0;
+    }
+    this.configReady = this.maintainers !== null;
+    this.plugin.retryDropRecovery?.();
+  }
+
+  async _readTeamFile() {
+    const { readRuleFile } = require('../../../orbit-core/storage/rule-file');
+    const { AGENT_FOLDERS, TEAM_CONFIG } = require('../../../orbit-core/collab/vault-paths');
+    const { adapter } = this.app.vault;
+    for (const path of new Set([this._cfgPath(TEAM_FILE), ...AGENT_FOLDERS.tools.map((t) => `${t}/${TEAM_CONFIG}/${TEAM_FILE}`)])) {
+      const had = path === this.teamFile;
+      if (!had && !(await adapter.exists(path))) continue;
+      const read = await readRuleFile(adapter, path, namedMaintainers, { had });
+      this.teamFile = read.state === 'missing' ? null : path;
+      if (read.state !== 'missing') return read;
+    }
+    return { state: 'missing', value: null };
   }
 
   _standing() {
     const identity = this.identityApi();
-    const enabled = this.app?.plugins?.enabledPlugins;
     const login = this.actorLogin();
-    let maintainers = this.maintainers;
-    let role = 'loading';
-    let team = null;
+    const starts = (id, api) => !api && this.app?.plugins?.enabledPlugins?.has?.(id) === true;
+    let info = null;
+    let admins = [];
     try {
-      const info = this.syncApi()?.teamSettings?.(PLUGIN_ID);
-      team = teamSharing(info);
-      const verified = info?.maintainers?.length ? info.maintainers : identity?.admins?.();
-      if (Array.isArray(verified) && verified.length) maintainers = verified.map(normLogin).filter(Boolean);
-      const waiting = (enabled?.has?.(IDENTITY_PLUGIN) && !identity) || (enabled?.has?.('orbit-sync') && !info)
-        || (info && !info.maintainers?.length && (info.managed || (!verified?.length && maintainers.length)));
-      if (this.configReady && !waiting) {
-        role = !maintainers.length ? 'none' : !login ? 'unknown' : maintainers.includes(login) ? 'maintainer' : 'member';
-      }
+      info = this.syncApi()?.teamSettings?.(PLUGIN_ID) ?? null;
+      admins = logins(identity?.admins?.());
     } catch (e) {
       this.report('warn', 'maintainers.read', undefined, { error: errorInfo(e) });
+      return { role: 'loading', login, maintainers: this.maintainers ?? [], team: null, identity };
     }
-    return { role, login, maintainers, team, identity };
+    const listed = logins(info?.maintainers);
+    const maintainers = [listed, admins, this.maintainers ?? []].find((l) => l.length) ?? [];
+    const verified = info ? listed.length > 0 || (!info.managed && admins.length > 0) : !starts(SYNC_PLUGIN);
+    const role = () => {
+      if (starts(IDENTITY_PLUGIN, identity)) return 'loading';
+      if (!maintainers.length) return this.configReady && !info?.managed && (info || verified) ? 'none' : 'loading';
+      if (!identity) return 'off';
+      if (!login) return 'unknown';
+      if (!maintainers.includes(login)) return admins.includes(login) ? 'loading' : 'member';
+      return verified ? 'maintainer' : 'loading';
+    };
+    return { role: role(), login, maintainers, team: teamSharing(info), identity };
   }
 
   _maintainers() { return this._standing().maintainers; }
@@ -349,7 +361,13 @@ class PolicyController {
 
   policyState() {
     const { team, maintainers, role } = this._standing();
-    return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && (!team.editable || role !== 'maintainer')), maintainers };
+    return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team) && !(team.editable && ['maintainer', 'off'].includes(role)), maintainers };
+  }
+
+  settingsRecovery() {
+    const { role, team } = this._standing();
+    if (role === 'loading' || role === 'unknown') return 'wait';
+    return team && (role === 'maintainer' || role === 'off') ? 'sync' : 'local';
   }
 
   markSetting(s, pol, ...keys) {
@@ -415,14 +433,32 @@ class PolicyController {
     void this.showMemberFolders().catch((e) => this.report('warn', 'member.folders', undefined, { error: errorInfo(e) }));
   }
 
-  protects(p) {
-    const { role, login } = this._standing();
-    return Boolean(p) && role !== 'none' && role !== 'maintainer' && inProtection(p, this.protection, login);
+  protects(p) { return Boolean(p) && this.mayChange('edit', p, null, { quiet: true })?.kind === 'protected'; }
+  usesNoteRules() { return this._standing().role !== 'none'; }
+
+  mayWriteSetting(key) {
+    const { locked, shared } = this.policyState();
+    return !locked || !shared.has(key);
   }
-  mayWriteRules() { return !this.policyState().locked && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
+  mayWriteRules() { return this.mayWriteSetting('rules') && !this.mayChange('edit', VAULT_RULES_FILE, null, { quiet: true }); }
   allowRootTarget() { const { role } = this._standing(); return role === 'none' || role === 'maintainer'; }
   topText() { return getT().topOnly(this._maintainers().join(', ')); }
-  protectedText() { return getT().protectedOnly(this._maintainers().join(', ')); }
+  protectedText() { return this.refusalText('protected'); }
+
+  _notReady(path = '') {
+    const kind = this.mayChange('edit', path, null, { quiet: true })?.kind;
+    return NOT_READY[kind] ? kind : null;
+  }
+
+  _settling() {
+    const kind = this._notReady();
+    return kind === 'loading' || (kind === 'unknown' && this.identityApi()?.membersReady?.() !== true);
+  }
+
+  async whenReady() {
+    const until = Date.now() + READY_WAIT_MS;
+    while (this._settling() && Date.now() < until && !this.plugin.unloading) await new Promise((r) => scheduleTimeout(r, READY_POLL_MS));
+  }
 
   mayChange(op, from = null, to = null, opts = {}) {
     const fp = typeof from === 'string' ? from : from?.path ?? '';
@@ -430,20 +466,19 @@ class PolicyController {
     const act = op === 'drop' || op === 'archive' ? 'move' : op;
     const state = this._standing();
     const folder = from instanceof TFolder || from?.folder === true;
-    const restricted = state.role !== 'none' && state.role !== 'maintainer';
-    if (restricted) {
+    if (state.role !== 'none' && state.role !== 'maintainer') {
       if ((folder && fp && !fp.includes('/')) || (act === 'create' && !tp)
         || (tp && !tp.includes('/') && (act === 'move' || act === 'copy' || act === 'mkdir' || (act === 'rename' && fp.includes('/'))))) return { kind: 'top' };
       if (fp === GIT_ATTRIBUTES) return { kind: 'protected' };
     }
+    if (NOT_READY[state.role]) return { kind: state.role };
     const check = (src, dest) => {
-      if (restricted && (inProtection(src, this.protection, state.login) || inProtection(dest, this.protection, state.login))) return { kind: 'protected' };
-      if (state.role === 'loading' || state.role === 'unknown') return { kind: state.role };
-      if (act === 'copy' || act === 'mkdir') return this._askAccess(state, 'create', dest, null, opts);
-      return this._askAccess(state, act, src || dest, src && dest ? dest : null, opts);
+      if (act !== 'copy' && act !== 'mkdir') return this._askAccess(state, act, src || dest, src && dest ? dest : null, opts);
+      const kept = src && this._askAccess(state, 'edit', src, null, { quiet: true })?.kind === 'protected';
+      return kept ? { kind: 'protected' } : this._askAccess(state, 'create', dest, null, opts);
     };
     const refusal = check(fp, tp);
-    if (refusal || !folder || !['move', 'rename', 'delete', 'copy'].includes(act)) return refusal;
+    if (refusal || !folder || state.role === 'maintainer' || !['move', 'rename', 'delete', 'copy'].includes(act)) return refusal;
     const pending = [...(from.children ?? [])];
     while (pending.length) {
       const child = pending.pop();
@@ -462,22 +497,22 @@ class PolicyController {
     if (typeof v?.then === 'function') Promise.resolve(v).catch(() => {});
     const { editRefusal } = require('../../../orbit-core/collab/edit-refusal');
     const refusal = editRefusal(v, { managed: role !== 'none' });
-    if (v?.ok === false && v.reason === 'unknown' && role !== 'none') return { kind: 'unknown' };
-    if (refusal) {
-      if (refusal.pending || refusal.reason === 'protected') return { kind: refusal.reason };
-      return { kind: 'access', who: (refusal.owners.length ? refusal.owners : maintainers).join(', '), enforced: true };
-    }
-    if (v?.ok === false && !opts.quiet) {
-      const now = Date.now();
-      if (now - (this.accessNotices.get(path) ?? 0) >= 5e3) {
-        if (this.accessNotices.size > 64) {
-          for (const [k, ts] of this.accessNotices) if (now - ts >= 5e3) this.accessNotices.delete(k);
-        }
-        this.accessNotices.set(path, now);
-        new Notice(getT().accessNotice((Array.isArray(v.owners) && v.owners.length ? v.owners : maintainers).join(', ')));
-      }
-    }
+    if (v?.ok === false && v.reason === 'unknown') return refusal || role !== 'none' ? { kind: 'unknown' } : null;
+    if (refusal?.pending || refusal?.reason === 'protected') return { kind: refusal.reason };
+    if (v?.ok !== false) return null;
+    const owners = refusal ? refusal.owners : Array.isArray(v.owners) ? v.owners : [];
+    const who = (owners.length ? owners : maintainers).join(', ');
+    if (refusal) return { kind: 'access', who, enforced: true };
+    if (who && !opts.quiet) this._remind(who);
     return null;
+  }
+
+  _remind(who) {
+    const now = Date.now();
+    for (const [name, at] of this.accessNotices) if (now - at >= REMIND_AGAIN_MS) this.accessNotices.delete(name);
+    if (this.accessNotices.has(who)) return;
+    this.accessNotices.set(who, now);
+    new Notice(getT().accessNotice(who));
   }
 
   refusalOf(op, items, toOf = () => null, opts = {}) {
@@ -506,17 +541,13 @@ class PolicyController {
     if (!r) return '';
     const k = typeof r === 'string' ? r : r.kind;
     if (r.path) return `${r.path}: ${this.refusalText({ ...r, path: null })}`;
-    if (['loading', 'unknown', 'paste', 'invalidPath'].includes(k)) {
+    const wait = NOT_READY[k] ? k : (k === 'top' || k === 'protected') && this._notReady();
+    if (wait) {
       prepareKitText();
-      const { t } = require('../../../orbit-core/runtime/i18n');
-      if (k === 'paste') return t('Could not finish pasting. Your original files are safe.');
-      if (k === 'invalidPath') return t('The path is invalid, so no file was created.');
-      return k === 'unknown'
-        ? t('Your account is unknown, so this change was not made. Check Orbit Identity.')
-        : t('This change was not made because permissions are not ready. Try again shortly.');
+      return require('../../../orbit-core/runtime/i18n').t(NOT_READY[wait]);
     }
     if (k === 'top') return this.topText();
-    if (k === 'protected') return this.protectedText();
+    if (k === 'protected') return getT().protectedOnly(this._maintainers().join(', '));
     if (k === 'access' || (typeof r === 'string' && r.startsWith('access:'))) {
       const raw = typeof r === 'string' ? r.slice(7).split(',').map((s) => s.trim()).filter(Boolean).join(', ') : r.who;
       return getT().accessOnly(raw || this._maintainers().join(', '));
@@ -720,13 +751,12 @@ class PolicyController {
       if (!checks.has(op)) checks.set(op, ask(op, true));
       if (checks.get(op) || (picker && !this.allowRootTarget())) {
         mi.setDisabled?.(true);
-      } else if (picker) {
-        mi.onClick?.(() => this.plugin.pickFolder(items));
       } else if (typeof mi.callback === 'function') {
         const run = mi.callback;
         mi.onClick?.((...args) => {
           const ref = ask(op, false);
-          return ref ? this.noticeRefusal(ref) : run(...args);
+          if (ref) return this.noticeRefusal(ref);
+          return picker && !this.allowRootTarget() ? this.plugin.pickFolder(items) : run(...args);
         });
       }
     }
@@ -743,6 +773,7 @@ class CollabSuite extends PolicyController {
   constructor(plugin) {
     super(plugin, {
       onLoginResolved: async () => {
+        plugin.retryDropRecovery?.();
         plugin.applySections?.();
         this.reviews.loadReviews();
         await this.showMemberFolders();
@@ -764,12 +795,19 @@ class CollabSuite extends PolicyController {
   }
   paintRowActions(v, _r, action) { this.reviews.paintRowActions(v, action); }
 
+  async takesArchive(files) {
+    const { references } = this.identityApi() ?? {};
+    const service = typeof references?.intercept === 'function' ? references : this._plg(IDENTITY_PLUGIN, true)?.referencesService?.();
+    return ((await service?.intercept?.('archive', files)) || 'native') !== 'native';
+  }
+
   onLoad() {
     this.logger = require('../../../orbit-core/runtime/diagnostics').createLogger(this.app, { plugin: PLUGIN_ID, build: this.plugin.manifest?.version ?? '' });
   }
 
   readyForRecovery() {
-    return Promise.all([this.teamConfigReady, this.loginPromise]);
+    return !this._notReady(VAULT_RULES_FILE)
+      && (!this.isMaintainer() || (this.mayWriteSetting('rules') && this.mayWriteSetting('hidden')));
   }
 
   onStart() {
@@ -830,7 +868,7 @@ class CollabSuite extends PolicyController {
       ['orbit-language:changed', () => this._followLang()],
       ['orbit-reviews:changed', (p) => this.reviews.onReviewEvent(p)],
       ['orbit-collab:changed', () => this.reviews.onCollabChanged()],
-      ['orbit-access:changed', () => this.forgetOwners()],
+      ['orbit-access:changed', () => { this.forgetOwners(); this.plugin.retryDropRecovery?.(); }],
       ['orbit-sync:team-settings', () => {
         this.forgetOwners();
         this.loadConfigs();
@@ -890,6 +928,6 @@ for (const [m, to] of [
 
 module.exports = {
   STRINGS, DEFAULTS, TEAM_SWITCHER, switcherExamples, sanitizeSettings, teamSharing,
-  gitConfigUserEmail, inProtection, parseProtection, memberLoginFromFolderName,
+  gitConfigUserEmail, memberLoginFromFolderName,
   obsidianMenuOperation, resolvePropertyOrder, PolicyController, CollabSuite,
 };

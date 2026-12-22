@@ -14,6 +14,7 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const EXCERPT_CHARS = 80;
 
 const macrotask = globalThis.setImmediate;
+const microtask = globalThis.queueMicrotask;
 const RealDate = Date;
 
 function msOf(value) {
@@ -111,7 +112,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       return add("idle", callback, IDLE_DELAY_MS, [], { deadlineAt: timeoutMs ? awakeMs + timeoutMs : Infinity });
     },
     cancelIdleCallback: clear(["idle"]),
-    queueMicrotask: callback => globalThis.queueMicrotask(callback),
+    queueMicrotask: microtask,
   };
 
   const throttled = entry => hidden && (entry.kind === "timeout" || entry.kind === "interval");

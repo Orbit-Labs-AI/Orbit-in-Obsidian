@@ -32,6 +32,24 @@ describe("decision tallies", () => {
     assert.equal(tally.heldBallotsOf(null, DECISION), 0);
   });
 
+  it("vote wake-ups follow the effective deadline, then the grace period, and stop at the last boundary", () => {
+    const end = Date.parse(AT), grace = 120000;
+    const active = { phase: "voting", deadline: AT }, counting = { ...active, counting: true }, ended = { ...active, phase: "ended" };
+    assert.equal(tally.voteWakeAt(active), end);
+    assert.equal(tally.voteWakeDelay(active, end - 3600000), 15 * 60000);
+    assert.equal(tally.voteWakeDelay(active, end - 1), 1);
+    for (const vote of [counting, ended]) {
+      assert.equal(tally.voteWakeAt(vote), end + grace);
+      assert.equal(tally.voteWakeDelay(vote, end), grace);
+      assert.equal(tally.voteWakeDelay(vote, end + grace), null);
+      assert.equal(tally.voteWakeDelay(vote, end + grace + 1), null);
+    }
+    for (const vote of [null, { ...active, phase: "draft" }, { ...active, phase: "closed" }, { ...active, deadline: "" }]) {
+      assert.equal(tally.voteWakeAt(vote), Infinity);
+      assert.equal(tally.voteWakeDelay(vote, end), null);
+    }
+  });
+
   it("a cached tally follows a ballot that changed in place in a long list", () => {
     const ballots = manyBallots();
     assert.deepEqual(tally.decisionState(decision, ballots, { team: TEAM }).tally.counts, { a: 3, b: 0 });

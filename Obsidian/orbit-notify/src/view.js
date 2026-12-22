@@ -7,7 +7,7 @@ const { displayName, activityText, reminderText, plainText, plainTitle } = requi
 const { MENTION_CATEGORIES, MENTION_REASONS, SECTION_INFO, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { mentionSpans } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath } = require("../../orbit-core/collab/personal-tasks");
+const { isPersonalTaskPath } = require("../../orbit-core/collab/task-note-format");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PAGE, nextCount, sentinel } = require("../../orbit-core/ui/windowed-list");
@@ -179,6 +179,7 @@ class ReminderView extends ItemView {
   getIcon() { return "bell"; }
   defer(fn, ms) { const id = setTimeout(() => { this.timers.delete(id); if (this.alive) fn(); }, ms); this.timers.add(id); return id; }
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
     this.alive = true;
     this.openedAt = Date.now();
     this.contentEl.classList.add("orbit-notify-inbox");
@@ -315,7 +316,7 @@ class ReminderView extends ItemView {
     const ready = safely(() => this.plugin.current(actor, api), false);
     if (!ready && this.canKeep(actor)) return this.stall();
     if (this.actor && actor !== this.actor) this.resetShell();
-    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data.rows, actor, api, "", true);
+    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data, true, { record: false });
     if (this.reading && this.reading.actor === actor && this.reading.api === api) {
       this.reading.again = true;
       return this.reading.done;
@@ -351,14 +352,14 @@ class ReminderView extends ItemView {
     this.stalled = 0;
     clearTimeout(this.retryTimer);
     if (!error) this.hasLive = true;
-    this.paint(rows, actor, api, error, immediate);
+    this.paint({ rows, actor, api, error }, immediate);
   }
-  paint(rows, actor, api, error, immediate) {
+  paint({ rows, actor, api, error }, immediate, listOptions) {
     const shell = this.ensureShell(), p = this.plugin, now = Date.now(), d = new Date(now);
     const dayStamp = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, rev = p.markRevision || 0;
-    const activity = error ? [] : p.activityEntries(actor, api, rows);
-    const lists = error ? { open: [], archived: [] } : p.todoList(rows, api, actor, now);
-    const seen = error ? new Map() : p.arrivals(actor, lists.open);
+    const activity = error ? [] : p.activityEntries(actor, api, rows, listOptions);
+    const lists = error ? { open: [], archived: [] } : p.todoList(rows, api, actor, now, listOptions);
+    const seen = error ? new Map() : p.arrivals(actor, lists.open, listOptions);
     const tmDeps = [lists, seen, actor, rev];
     let tm = !error && this.todoViewMemo && sameDeps(this.todoViewMemo.deps, tmDeps) ? this.todoViewMemo : null;
     if (!tm) {
@@ -496,7 +497,7 @@ class ReminderView extends ItemView {
     const st = p.bannerState(), [ic, txt, tone] = BANNER_STATUS[st] || BANNER_STATUS.unavailable;
     if (tone === "warning") add(ic, txt, tone);
     const feed = FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle, accErr = p.account?.store?.lastError;
-    if (accErr) add("cloud-off", "Your read marks could not be saved for your other devices", "warning", String(accErr?.message || accErr));
+    if (accErr) add("cloud-off", "Your read marks could not be saved for your other devices", "warning", t(String(accErr?.message || accErr)));
     if (p.feed?.status?.catchingUp) add("history", "Loading the last 30 days of activity…", "", p.feedDetails());
     else if (feed[1] !== "ok") add("git-branch", feed[0], feed[1], p.feedDetails());
     const drawn = JSON.stringify(items);
@@ -667,19 +668,22 @@ class ReminderView extends ItemView {
     const places = built ? new Map() : this.places(list), top = built ? 0 : list.scrollTop;
     const firstPaint = Math.max(1, Math.ceil(24 / Math.max(1, plan.filter(([, , o]) => o).length)));
     let opened = 0;
-    for (const [id, rows, open] of plan) {
-      const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
-      const draw = () => {
+    const draw = () => {
+      for (const [id, rows, open] of plan) {
+        const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
         this.paneState(pane, rows.length, open || emptying);
         if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint, planned.get(id)); }
         else this.clearPane(pane);
-      };
-      if (open && !pane.total && !pane.open && !built && !tabChanged) {
-        pane.keyed ||= this.rowList(pane);
-        pane.keyed.around(draw);
-      } else draw();
-      if (emptying) this.foldWhenLeft(pane);
+        if (emptying) this.foldWhenLeft(pane);
+      }
+    };
+    const opening = [];
+    if (!built && !tabChanged) for (const [id, , open] of plan) {
+      const pane = this.panes.get(id);
+      if (open && !pane.total && !pane.open) opening.push(pane.keyed ||= this.rowList(pane));
     }
+    if (opening.length) opening[0].around(draw, opening.slice(1));
+    else draw();
     this.menus = new Map([...this.panes.values()].flatMap(p => [...p.drawn].map(([id, i]) => [id, i.menus])));
     this.box.classList.toggle("is-collapsed", !opened);
     qs(list, ":scope > .orbit-notify-panes-empty")?.remove();
@@ -1350,7 +1354,7 @@ class ReminderView extends ItemView {
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !p.allowed(path, api) || !fileOf(this.app, path), act((_c, e) => p.openTopic(actor, null, { kind: "page", path, line: 0 }, api, e)));
     if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", () => p.restoreTodo(row.id), { variant: "quiet", action: "restore" }); }
-    else if (!row.held) this.todoActions(bar, row, data, facts, error, menu);
+    else if (!row.held && !facts.vote?.result?.incomplete) this.todoActions(bar, row, data, facts, error, menu);
     if (!arch && !ended) menu.push(archiveItem);
     if (!bar.childElementCount) bar.remove();
     this.finishCard(item, main, bar, error, menu, open);

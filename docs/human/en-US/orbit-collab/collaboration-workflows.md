@@ -27,16 +27,22 @@ Different stages of planning call for different lenses on the exact same task ba
 
 Every view reads and updates the same underlying event log—moving a card on the Kanban board or updating a due date in the Table view reflects everywhere immediately.
 
-**Board and Team activity in one tab.** The Board and Orbit Notify's **Team activity** open in the same tab: the two icons at the start of the toolbar switch between them, and opening either one from a command, the ribbon or the inbox reuses that tab instead of opening a second one. When Obsidian starts while the tab shows the Board, Team activity does not take it over.
+**Board and Team activity in one tab.** The Board and Orbit Notify's **Team activity** open in the same tab: the two icons at the start of the toolbar switch between them, and opening either one from a command, the ribbon or the inbox reuses that tab instead of opening a second one. When Obsidian starts while the tab shows the Board, Team activity does not take it over. Moving the **Team activity** tab to another window or reloading Orbit Notify does not mark activity as seen.
 
 After a restart the Board shows the last task list at once, with placeholder rows while **Orbit Identity** reads the workspace. Changes to status, priority, due date, assignees and archive, and drag-and-drop moves, show at once; a refused change puts the task back and says why. Task rows and cards show only the comment count and load the discussion when you open it.
 
 ### Task Dependencies, Reminders, and Personal Boards
 
+**Project** accepts an existing name when you leave the field. For a new name, press **Enter** to confirm or **Escape** to cancel. The task editor keeps the text and waits for your choice before saving.
+
+If **History** cannot load in a task’s details, select **Retry**. Technical errors go to diagnostics instead of appearing in the task.
+
 - **Typed task relations**: Link tasks with explicit relationships—**parent / subtask**, **prerequisite**, or **related**—with automatic cycle detection so dependency chains stay valid.
 - **Reminders & personal task rollover**: Due-soon and overdue work surfaces in your inbox until completed, while new tasks live as managed blocks in each member's shared task note (automatically rolling closed subtrees untouched for 30 days into sibling quarterly archive pages once the live file exceeds 256 KiB or holds closed items older than 90 days).
 - **Personal board projection**: Each member's personal overview projects their assigned tasks, upcoming deadlines, and linked notes automatically without manual duplication.
 - **Links that every tool can follow**: Links in a member's task note and personal board are relative to that note (`../`, or `./` beside it) and sit in angle brackets when a path holds spaces, so Obsidian and other Markdown tools resolve each one to exactly one note.
+- **Ticking in the task note itself**: Tick or clear a task in a member's task note, and its status, its section and Board follow. The device on which you ticked it does this once, in your name; devices that receive the note through sync no longer rewrite it. You can go on typing: the task is finished once the note is saved. Words you add to a task's line stay there.
+- **Changing one task list at the same time**: When two people change the same member's task note at once, Orbit Sync merges it task by task and field by field. A conflict card appears only when both set the same field of one task differently; it names the task and the field, and choosing a version changes the whole task.
 
 ### Related to Me and the Message Board
 
@@ -104,7 +110,7 @@ While the sidebar is open, the margin beside the note steps aside, and the page'
 
 **See the version a comment was written on.** **Edit history** opens the note's changes in a tab beside the note: one node per change with its author and time, the diff of the selected changes, and a button that highlights the change in the note. Every comment and reply remembers the version and the passage it was written on, so the history marks that version and lists the comments written on it, also for text that was not committed yet.
 
-**Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. **Last 7 days** uses the date of the edit.
+**Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. **Last 7 days** uses the date of the edit. Moving the tab to another window keeps the same comparison, selected changes and member filters.
 
 If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion.
 
@@ -168,13 +174,14 @@ From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and sh
 
 - Board's tabs follow the order of these sections: **Tasks**, **Decisions** and **Reviews**, then **Mentions & requests**, **Discussions** and **Message board** (0.1.0-dev.19).
 - On **Related to me**, a Board tab shows the number its Notify section shows: open to-dos for Tasks, Decisions and Reviews, unread items for Mentions, Discussions and the message board; point at the number to see what it counts.
-- A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote.
+- A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote. You can switch tabs while the inbox refreshes without reopening a review archived on another device.
 - A task or a decision opens where Board opens it: a task kept in a note at its line, a decision at its block in its note; a task Orbit keeps in a member's task document, and every comment, open their details.
 - **Edits**: consecutive edits by one member to one page are one row; clicking it opens the page's edit history at that change, and **Open page** in its menu shows the change in the note.
 - **Comments as cards**: under **Discussions**, a thread is one card, led by its newest comment: the thread's title, who wrote the comment (an agent with its three tags) and when, what they wrote with the passage they selected and where it is (heading path and line), then one line with how many of its other comments you have not read and the participants (as many as fit, then how many more). **Reply** and **Archive** work in the card, and the thread's owner can resolve or reopen it from the card's menu; a resolved thread shows **Resolved**. A click on the card opens the note at the thread, with its card in the Comments sidebar. A comment written on another device or by an agent appears without a refresh. Each open section keeps at least its head and its first card, and the whole inbox scrolls, so a card is never cut off.
+- **Replying in a card**: The draft stays with the thread in memory, even if a new comment takes the lead. **Escape** puts it aside, **Reply** brings it back and **Cancel** discards it. **Send** and **Cmd/Ctrl+Enter** share one send action. If **Send** fails, the button keeps focus and the draft stays in place. If the result is uncertain, check the thread before retrying.
 - **Notices**: a notice reaches each recipient's **Notices** section with a banner and is kept for 30 days. Its card reads sender → recipients: the sender's tags (an agent under three tags, **@harness/model**, **@Agent** and **@member**; a review request from an agent that did not name its model shows the last two), an arrow and the recipients; a notice with several senders reads "A, B → X, Y". Point at the recipients to see the whole list. Read on one device, a notice is read on every device of your account. The Board's **Message board** tab lists the same notices ([Related to Me and the Message Board](#related-to-me-and-the-message-board)).
 - **Who a notice is for**: senders and recipients are identities. An identity is a member, or an agent of a member: the member together with a harness and a model, so the same member with another harness or model is another identity. A notice can go to several identities at once, to every agent of a member, or to everyone. A notice addressed only to your agents is not your message: it stays on the message board and raises no banner. Each identity reads for itself: your agent's acknowledgement never marks your row read, and yours never marks your agent's.
-- Rows move calmly: a row you archive slides aside and fades in its place before the rows below close the gap, and a new row waits for its gap to open before it slides in. With reduced motion nothing moves.
+- Rows move calmly: a row you archive slides aside and fades in its place before the rows below close the gap, and new rows wait for space before sliding in. When several empty sections open together, the rows below move just once. With reduced motion nothing moves.
 
 ### Six-Dimension Calibrated Activity Dashboard
 

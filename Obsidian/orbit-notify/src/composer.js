@@ -2,7 +2,7 @@
 const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText } = require("../../orbit-collab-core/notifications");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { HOUR, ERR, node, rowIds } = require("./common");
+const { HOUR, ERR, node, rowIds, attrs } = require("./common");
 const loading = () => require("../../orbit-core/ui/loading");
 const { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
 
@@ -106,7 +106,8 @@ class ReplyBoxes {
     });
     box.close = () => this.close(box);
     box.sync = (notify = false) => {
-      field.readOnly = send.disabled = cancel.disabled = Boolean(draft.pending);
+      field.readOnly = Boolean(draft.pending);
+      for (const button of [send, cancel]) attrs(button, { "aria-disabled": draft.pending || null });
       reason.textContent = draft.error ? t(draft.error) : "";
       if (notify && draft.error && (!el.isConnected || el.closest(".is-leaving")) && this.view.alive) {
         this.view.viewError = draft.error;
