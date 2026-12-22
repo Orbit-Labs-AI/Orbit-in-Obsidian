@@ -55,6 +55,22 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(paragraph.anchorLine, 7);
   });
 
+  it("checking a wrapped task preserves a standalone block ID or anchors the last line before subtasks", () => {
+    for (const anchor of ["", "\n^numbers", "\n\n^numbers", "\n  ^numbers"]) {
+      const body = "- [ ] Review\n  by Friday", tail = anchor ? "\n- [ ] Next" : "\n  - [ ] Child";
+      const raw = body + anchor + tail;
+      const [task] = scanMarkdown("Notes/a.md", raw);
+      const done = patchBlock(raw, task, { status: "done" });
+      const suffix = anchor ? anchor + "\n\n" + (anchor.endsWith("  ^numbers") ? "  " : "") + "<!-- orbit-id:" + task.id + " -->" : " ^orbit-" + task.id;
+      assert.equal(done, body.replace("[ ]", "[x]") + suffix + tail);
+      const [after] = scanMarkdown("Notes/a.md", done);
+      assert.equal(after.id, task.id);
+      assert.equal(after.source.stable, true);
+      assert.equal(after.source.blockId, anchor ? "numbers" : "orbit-" + task.id);
+      assert.equal(patchBlock(done, after, {}), done);
+    }
+  });
+
   it("never inserts block anchors inside or onto fenced code delimiters and preserves inline comments (V3-16, V3-30)", () => {
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const raw = [

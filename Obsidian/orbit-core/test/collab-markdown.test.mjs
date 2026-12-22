@@ -21,6 +21,52 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(fm.bodyEquivalent(a, b), true);
   });
 
+  it("pinning preserves standalone block links across repeat pins and edits", () => {
+    for (const body of ["Please check @alice", "- [ ] Review @alice", "| Item | Who |\n| --- | --- |\n| Ship | @alice |", "## Plan @alice"]) {
+      for (const gap of ["\n", "\n\n"]) {
+        const raw = body + gap + "^numbers\n\n- [ ] Other ^other\n";
+        const scan = text => md.scanMarkdown("Notes/a.md", text, null, members);
+        const [record] = scan(raw);
+        const pinned = md.patchBlock(raw, record, {});
+        assert.equal(pinned, body + gap + "^numbers\n\n<!-- orbit-id:" + record.id + " -->\n\n- [ ] Other ^other\n");
+        const [again, other] = scan(pinned);
+        assert.equal(again.id, record.id);
+        assert.equal(again.source.blockId, "numbers");
+        assert.equal(again.source.stable, true);
+        assert.equal(other.source.blockId, "other");
+        assert.equal(other.source.stable, false);
+        assert.equal(md.patchBlock(pinned, again, {}), pinned);
+        if (again.nativeKind === "todo") assert.equal(scan(md.patchBlock(pinned, again, { status: "done" }))[0].id, record.id);
+      }
+    }
+  });
+
+  it("a heading keeps its title and gains a separate anchor before the section body", () => {
+    for (const heading of ["## Ship @alice", "Ship @alice\n==="]) {
+      const raw = heading + "\nNext paragraph\n\n- [ ] Next ^own\n";
+      const scan = text => md.scanMarkdown("Notes/h.md", text, null, members);
+      const [record] = scan(raw);
+      const pinned = md.patchBlock(raw, record, {});
+      assert.equal(pinned, heading + "\n^orbit-" + record.id + "\n\nNext paragraph\n\n- [ ] Next ^own\n");
+      const [again] = scan(pinned);
+      assert.equal(again.source.headingLink, "Ship @alice");
+      assert.equal(again.source.blockId, "orbit-" + record.id);
+      assert.equal(again.source.stable, true);
+      assert.equal(md.patchBlock(pinned, again, {}), pinned);
+    }
+  });
+
+  it("an item anchor ends its first own paragraph, not a nested block, second paragraph or code", () => {
+    for (const tail of ["\n  - child", "\n\n  Second", "\n  > quote", "\n  ```\n  code\n  ```"]) {
+      const lead = "- @alice please review\n  before Friday";
+      const raw = lead + tail;
+      const [record] = md.scanMarkdown("Notes/l.md", raw, null, members);
+      const pinned = md.patchBlock(raw, record, {});
+      assert.equal(pinned, lead + " ^orbit-" + record.id + tail);
+      assert.equal(md.scanMarkdown("Notes/l.md", pinned, null, members)[0].id, record.id);
+    }
+  });
+
   it("sets paragraph anchorLine unconditionally to ownEnd (V3-16)", () => {
     const raw = "# Unlisted\n\nLine one\nLine two @bob\nLine three\n";
     const records = md.scanMarkdown("Notes/p.md", raw, null, members);
