@@ -644,3 +644,16 @@ test("evicting an item removes the validators for its body and conversation", as
   assert.equal(reopened.timeline?.[0].bodyHtml, "First comment");
   assert.ok(fake.log.every(entry => !entry.conditional));
 });
+
+test("a malformed last page number cannot complete a GitHub list or leave pagination without a next step", async t => {
+  const fake = { request: async ({ url }) => {
+    if (url.endsWith("/user")) return { status: 200, text: JSON.stringify({ login: "alice" }) };
+    const last = new URL(url);
+    last.searchParams.set("page", "bad");
+    return { status: 200, headers: { link: `<${last}>; rel="last"` }, text: "[]" };
+  } };
+  const { data } = setup({ fake });
+  t.after(() => data.dispose());
+  await assert.rejects(data.loadList(PULLS), { code: "incomplete" });
+  assert.equal(data.list(PULLS).items, null);
+});
