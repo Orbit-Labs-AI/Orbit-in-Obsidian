@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const nodePath = require("node:path");
 const { archivedPath, hiddenPath, stableId } = require("./markdown");
-const { place, recordAt, monthFolder, inStore, temporaryPath, within: sWithin } = require("./store-layout");
+const { place, recordAt, inStore, temporaryPath, within: sWithin } = require("./store-layout");
 const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
 const { teamFileReader } = require("./team-file");
@@ -37,7 +37,7 @@ const promotedKey = (i, bySource) => {
   const id = i.ref || bySource?.(i.id);
   return id ? "task:" + id : "";
 };
-const statK = s => (s?.size !== undefined && s.mtime !== undefined ? s.size + ":" + s.mtime : "");
+const { directories, loadRecords, statK } = require("./lifecycle-load");
 const lsG = (app, k, d = null) => safe(() => app.loadLocalStorage?.(k), d);
 const lsS = (app, k, v) => { try { app.saveLocalStorage?.(k, v); } catch {} };
 const walk = (r, skip) => {
@@ -71,61 +71,6 @@ async function mkdir(app, d, v) {
     c = c ? c + "/" + s : s;
     if (!await ad.exists(c)) try { await (v ? app.vault.createFolder(c) : ad.mkdir(c)); } catch (e) { if (!await ad.exists(c)) throw e; }
   }
-}
-
-async function load(app, { root, dirs, files, records, problems, stamps, parse, onTmp, dead }) {
-  const ad = app?.vault?.adapter;
-  if (dead() || typeof ad?.list !== "function") return null;
-  let list;
-  try {
-    if (!await ad.exists(root)) {
-      const had = Boolean(records.size || problems.size);
-      for (const m of [records, files, problems, stamps]) m.clear();
-      return { changed: had };
-    }
-    list = dirs((await ad.list(root)).folders);
-  } catch { return null; }
-  const seen = new Set(), fresh = [], tmp = [];
-  for (const d of list) {
-    let fs0;
-    try {
-      const ch = app?.vault?.getAbstractFileByPath?.(d)?.children;
-      fs0 = Array.isArray(ch)
-        ? ch.filter(c => !isDir(c)).map(c => ({ path: c.path, size: c.stat?.size, mtime: c.stat?.mtime }))
-        : (await ad.list(d)).files.map(path => ({ path }));
-    } catch { continue; }
-    for (const f of fs0) {
-      const n = base(f.path);
-      if (onTmp && /\.json\.tmp$/.test(n)) { tmp.push(f); continue; }
-      if (!/\.json$/.test(n)) continue;
-      seen.add(f.path);
-      const sm = statK(f);
-      if (!sm || stamps.get(f.path) !== sm || (!files.has(f.path) && !problems.has(f.path))) fresh.push({ ...f, stamp: sm });
-    }
-  }
-  let ch = false;
-  for (let i = 0; i < fresh.length && !dead(); i += 32) {
-    await Promise.all(fresh.slice(i, i + 32).map(async f => {
-      try {
-        const res = await parse(f, ad);
-        if (res.changed) ch = true;
-        records.set(res.id, res.rec);
-        files.set(f.path, res.id);
-        problems.delete(f.path);
-        const sm = f.stamp || res.stamp;
-        if (sm) stamps.set(f.path, sm);
-      } catch (e) {
-        if (!problems.has(f.path)) ch = true;
-        problems.set(f.path, err(e));
-        stamps.delete(f.path);
-      }
-    }));
-  }
-  if (onTmp) for (const f of tmp) await onTmp(f);
-  for (const [m, delRec] of [[files, true], [problems, false]]) {
-    for (const p of [...m.keys()]) if (!seen.has(p)) { if (delRec) records.delete(m.get(p)); m.delete(p); stamps.delete(p); ch = true; }
-  }
-  return { changed: ch };
 }
 
 function returnedIn(op, named, isBack) {
@@ -1006,21 +951,28 @@ class LifecycleService {
     this.aTm = setTimeout(() => { this.aTm = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.rev }); }, 200);
   }
 
+  layoutSwitched() {
+    for (const m of [this.records, this.files, this.problems, this.stamps, this.judged]) m.clear();
+    this.loaded = false;
+    this.bump();
+    this.sched(0);
+  }
   async load() {
-    const res = await load(this.app, {
-      root: place("lifecycle"), dirs: fs0 => fs0.filter(f => monthFolder(base(f))),
+    const res = await loadRecords(this.app, {
+      key: "lifecycle",
       files: this.files, records: this.records, problems: this.problems, stamps: this.stamps, dead: () => this.disposed,
       parse: async (f, ad) => {
         const s = await ad.read(f.path), op = operationAt(f.path, s);
         return { id: op.id, rec: op, changed: !this.records.has(op.id) || operationText(this.records.get(op.id)) !== s };
       },
-      onTmp: async f => {
+      onTmp: async (f, current) => {
         const ad = this.app.vault.adapter, tgt = f.path.slice(0, -4);
         try {
           const s = await ad.read(f.path), op = parseOperation(s, base(tgt));
-          if (op.device !== this.device()) return;
-          const cur = this.records.get(op.id);
-          if (!await ad.exists(tgt) || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
+          if (!current() || op.device !== this.device()) return;
+          const exists = await ad.exists(tgt), cur = this.records.get(op.id);
+          if (!current()) return;
+          if (!exists || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
             await this.putOpFile(f.path, tgt, s);
             this.keepOp(op, tgt);
           } else if (Date.now() - (f.mtime || 0) > DAY) await ad.remove(f.path);
@@ -2023,7 +1975,7 @@ class LifecycleService {
     const tmp = [];
     try {
       const r = place("lifecycle"), ad = this.app.vault.adapter;
-      if (await ad.exists(r)) for (const folder of (await ad.list(r)).folders) for (const p of (await ad.list(folder)).files) {
+      for (const folder of await directories(ad, r)) for (const p of (await ad.list(folder)).files) {
         if (temporaryPath(p) && Date.now() - ((await ad.stat(p))?.mtime || 0) > DAY) tmp.push(p);
       }
     } catch {}
@@ -2101,5 +2053,5 @@ module.exports = {
   createAction, actionLine, actionFile, electDevice, buildRank, compareRank, digestOf, lastStamp,
   parseDeclarations, serialize, planRegistry, countedNote, noteTargets, codePointCompare, compareParts,
   movesOfOperations, removalsOfOperations, forwarder, expiredBatches, resolveFrom, maskBackticks,
-  _: { ..._, load, statK },
+  _: { ..._, statK },
 };

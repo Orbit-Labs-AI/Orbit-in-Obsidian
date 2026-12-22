@@ -3,7 +3,7 @@
 const { stableId, archivedPath, hiddenPath, safePath } = require("./markdown");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { isUuid } = require("../orbit-core/runtime/ids");
-const { place, recordAt, currentLayout, monthFolder, inStore } = require("./store-layout");
+const { place, recordAt, currentLayout, inStore } = require("./store-layout");
 const { movesOf } = require("./git-history");
 const { documentIdOf } = require("./file-evidence");
 const { _p: { nfc, push, has, SHA } } = require("./path-moves");
@@ -179,21 +179,21 @@ class DocumentLifecycle {
     this.rTm = setTimeout(() => { void this.loadRecords().then(() => { if (!this.gR) { this.reindex(); this.chg(); } }).catch(() => {}); }, d);
   }
   async loadRecords() {
-    const { _ } = require("./lifecycle-service"), root = place("documents");
-    const res = await _.load(this.app, {
-      root, dirs: fs => (currentLayout() === 2 ? fs.filter(f => monthFolder(_.base(f))) : [root]),
+    const { loadRecords, statK } = require("./lifecycle-load");
+    const res = await loadRecords(this.app, {
+      key: "documents",
       files: this.files, records: this.records, problems: this.problems, stamps: this.st, dead: () => this.dead,
       parse: async (f, ad) => {
         const st = Number.isFinite(f.size) ? { size: f.size } : await ad.stat?.(f.path);
         if (st?.size > 8192) throw new Error("too large");
         const s = await ad.read(f.path);
         if (s.length > 8192) throw new Error("too large");
-        const r = validRecord(JSON.parse(s), _.base(f.path));
+        const r = validRecord(JSON.parse(s), f.path.split("/").pop());
         if (currentLayout() === 2 && recordAt("documents", r.id, r.at) !== f.path) throw new Error("wrong month");
-        this.wr.add(r.id);
-        return { id: r.id, rec: r, stamp: _.statK(st) };
+        return { id: r.id, rec: r, stamp: statK(st) };
       },
     });
+    if (res) for (const id of this.records.keys()) this.wr.add(id);
     if (res) try { this.onNotice([...this.problems].map(([path, reason]) => ({ path, reason }))); } catch {}
   }
   recEvs() {

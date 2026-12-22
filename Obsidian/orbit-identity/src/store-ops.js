@@ -169,6 +169,7 @@ async function onLayoutSwitched(plugin, layout) {
   plugin.storeChanged();
   if (layout === 2) plugin.scheduleTidy(2000);
   plugin.lifecycle?.layoutSwitched();
+  plugin.references?.layoutSwitched?.();
 }
 
 async function tidyLegacyStore(plugin) {
