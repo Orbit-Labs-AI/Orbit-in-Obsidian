@@ -65,15 +65,14 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 - `--mode personal` sends everything except `notify.*`, `projects.*` and `cards.*` to `orbit-personal`; in `auto` mode an operation whose suite plugin is not installed falls back to `orbit-personal`.
 - A target without `api.request` (not enabled, or an older build) fails with "Enable the current Orbit plugin version first."
 
-These rules apply to bridge requests only. Plugins running in the same window also call [live plugin APIs](../../../Obsidian/orbit-collab-core/CONTRACT.md#live-service). Compatibility with an older plugin there MUST NOT be used to bypass `api.request` or expose additional CLI operations.
+### 2.1 In-Process Methods Are Not Requests
 
-For example, Identity's `api.memberRoot()`, `api.storeReadiness()` and `api.access.askToEdit(path, owner)` serve Board, Notify and Sync respectively. To request access through the bridge, use `sync.access` with `action: "ask"` on a held change.
+Plugins in Obsidian also call [live plugin APIs](../../../Obsidian/orbit-collab-core/CONTRACT.md#live-service). The bridge MUST NOT use their compatibility fallbacks to bypass `api.request`.
 
-Split View's [load state, device ID and section queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#orbit-split-view-in-the-suite) are local to Obsidian. They have no request prefix.
-
-Sync's `api.gitBinary()` and `api.hasPendingReloads()` are [local queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#api-requests-and-pause), not fields of `sync.status`.
-
-Board and Notify return a live tour target from `api.ribbonElement()` in Obsidian. This is not a JSON operation.
+- Identity's `api.memberRoot()`, `api.storeReadiness()` and `api.access.askToEdit(path, owner)` serve Board, Notify and Sync respectively. To request access through the bridge, use `sync.access` with `action: "ask"` on a held change.
+- Split View's [load state, device ID and section queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#orbit-split-view-in-the-suite) have no request prefix.
+- Sync's `api.gitBinary()` and `api.hasPendingReloads()` are [local queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#api-requests-and-pause), not fields of `sync.status`.
+- Board and Notify return a ribbon button for the tour from `api.ribbonElement()`, not a JSON value.
 
 ## 3. Operations
 
