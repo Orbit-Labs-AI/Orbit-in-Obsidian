@@ -1338,6 +1338,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   async _applySettingsChange(prev, { external = false } = {}) {
+    this.suite?.onSettingsChanged?.(prev);
     const hiddenChanged = !sameLines(prev.hidden, this.settings.hidden) || prev.showHidden !== this.settings.showHidden;
     this.applyLanguage();
     if (external) {
