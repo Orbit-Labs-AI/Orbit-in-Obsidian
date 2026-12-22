@@ -51,7 +51,7 @@ A counted day:
 
 ## How an edit becomes one row
 
-1. A change is what one author did on one page without a long break: the commits whose `Orbit-Editing` trailer names the same editing session for the page, or, without that trailer, commits less than 5 minutes apart. A rename continues the change.
+1. A change is one author's work on one page: the commits whose `Orbit-Editing` trailer names the same editing session for it, which is typing under one heading without a break of 2 minutes. Without that trailer it is commits less than 5 minutes apart. A rename continues the change.
 2. A change is read as one difference, from the text before its first commit to the text after its last. What was written and taken back in between leaves nothing.
 3. When others wrote on the page meanwhile, Git's blame says whose line is whose. A row holds the lines of one author.
 4. These are no edits: front matter, white space, Orbit's marks such as `^orbit-…`, link destinations, and a new page as a whole.
@@ -127,9 +127,9 @@ Every change of a page in a commit has one class, the first that fits:
 | Class | When |
 | --- | --- |
 | Assisted | The commit has an `Assisted-by` trailer |
-| Typed | Its `Orbit-Editing` trailer names the page |
+| Typed | Its `Orbit-Editing` trailer names the page: somebody typed or pasted in Obsidian's editor |
 | Small | At most 200 words were added and at most 200 removed |
-| Bulk | Everything else, such as imports, scripts and large pastes |
+| Bulk | Everything else, such as imports and the output of scripts |
 
 1. **Member-written** are typed changes, and small ones on pages that are not an agent's. **Agent-written** are assisted changes, and all changes on an agent's page that were not typed. **Bulk-written** are the bulk changes on all other pages.
 2. A page is an agent's when that version of it says `origin: agent` or has `agent` in `Author`, or when it lies in a folder of the agents, such as `Guides`, `Memory` or `Tools`.
