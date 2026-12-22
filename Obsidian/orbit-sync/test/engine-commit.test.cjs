@@ -303,6 +303,69 @@ test("a file that cannot be read waits by itself, is listed with the reason, and
   assert.equal(s.remoteText(locked), "still recording\n");
 });
 
+test("what is written after sync was switched off at any moment of a commit stays on the device, and what was committed before still goes out", async () => {
+  const s = scratchRepos();
+  try {
+    const counted = device(s), later = "notes/later.md", outcomes = new Set();
+    counted.edit("a\nundisturbed\n");
+    await counted.commit();
+    for (let step = 0; step < counted.ran; step++) {
+      const before = s.remoteText(NOTE), edit = `a\nedit ${step}\n`, bob = device(s);
+      let next = "";
+      bob.edit(edit);
+      await bob.commit(step, args => { next = args[0]; void bob.engine.retire(); s.write(s.bob, NOTE, `${edit}typed later\n`); s.write(s.bob, later, `later ${step}\n`); });
+      const note = s.remoteText(NOTE);
+      assert.ok(note === before || note === edit, `switched off before git ${next}: ${JSON.stringify(note)}`);
+      assert.notEqual(s.remoteText(later), `later ${step}\n`, `switched off before git ${next}`);
+      outcomes.add(note === edit);
+    }
+    assert.deepEqual([...outcomes].sort(), [false, true]);
+    await device(s).commit();
+    assert.deepEqual([NOTE, later].map(s.remoteText), [NOTE, later].map(file => s.read(s.bob, file)), "switched on again, everything arrives");
+  } finally { s.cleanup(); }
+});
+
+test("what is written after sync was switched off during its last fetch stays on the device, also when the team changed the same note", async () => {
+  const s = scratchRepos();
+  try {
+    let engine = null, off = false;
+    const git = gitWith(s.env, s.bob, args => {
+      if (args[0] !== "fetch" || off) return null;
+      off = true;
+      s.commitAs(s.maint, "the team's change", { [NOTE]: "from the team\n" });
+      void engine.retire();
+      s.write(s.bob, NOTE, "typed later\n");
+      s.write(s.bob, "notes/later.md", "later\n");
+      return null;
+    });
+    engine = engineFor(s, s.bob, { git });
+    await engine.start();
+    assert.equal(off, true);
+    assert.deepEqual([NOTE, "notes/later.md"].map(s.remoteText), ["from the team\n", null]);
+    assert.deepEqual([NOTE, "notes/later.md"].map(file => s.read(s.bob, file)), ["typed later\n", "later\n"], "the member's text stays where it is");
+  } finally { s.cleanup(); }
+});
+
+test("a file that is in the way of a pull stays where it is once sync was switched off", async () => {
+  const s = scratchRepos(), FILE = ".scratch/notes.txt";
+  try {
+    let engine = null, off = false;
+    const git = gitWith(s.env, s.bob, args => {
+      if (args[0] !== "fetch" || off) return null;
+      off = true;
+      s.commitAs(s.maint, "a hidden folder by hand", { [FILE]: "the team's\n" });
+      void engine.retire();
+      return null;
+    });
+    engine = engineFor(s, s.bob, { git });
+    s.write(s.bob, FILE, "bob's own\n");
+    await engine.start();
+    assert.equal(off, true);
+    assert.equal(s.read(s.bob, FILE), "bob's own\n");
+    assert.deepEqual(engine.status().setAside, []);
+  } finally { s.cleanup(); }
+});
+
 test("temporary store files stay local even if staged, while a member's own .tmp and completed records go out", async t => {
   const s = scratchRepos();
   t.after(s.cleanup);

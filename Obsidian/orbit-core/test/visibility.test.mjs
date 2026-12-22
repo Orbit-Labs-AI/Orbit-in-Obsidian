@@ -45,7 +45,7 @@ function movableLeaf(host, start, open, { rebuild = true } = {}) {
     getViewState: () => ({ type: "orbit-board", state: leaf.view.state }),
     getEphemeralState: () => ({ scroll: 3 }),
     async setViewState(next, ephemeral) { log.push(["set", next.type, ephemeral]); if (next.type === "empty") close(); else show(next.state); },
-    move(to) { leaf.win = to; if (leaf.view) leaf.view.containerEl.ownerDocument = to.document; for (const look of [...watchers]) look(); },
+    move(to) { leaf.win = to; if (leaf.view) to.document.body.appendChild(leaf.view.containerEl); for (const look of [...watchers]) look(); },
   };
   if (rebuild) leaf.rebuildView = async () => { const state = leaf.view.state; close(); await null; show(state); };
   return Object.assign(leaf, { show });
@@ -61,10 +61,10 @@ describe("orbit-core runtime/visibility", () => {
     for (const target of targets) assert.equal(windowHidden(target), true);
     assert.equal(windowHidden(null), false);
     assert.equal(windowHidden({}), false);
-    assert.equal(windowOf(view), host.win);
-    assert.equal(windowOf(host.win), host.win);
-    assert.equal(documentOf(host.app), host.doc);
-    assert.equal(documentOf(view.containerEl), host.doc);
+    assert.ok(windowOf(view) === host.win, "the view belongs to its window");
+    assert.ok(windowOf(host.win) === host.win, "a window resolves to itself");
+    assert.ok(documentOf(host.app) === host.doc, "the app owns this document");
+    assert.ok(documentOf(view.containerEl) === host.doc, "the element belongs to this document");
   });
 
   it("a view in a pop-out window answers for its own window, never for the main one", () => {
@@ -356,7 +356,7 @@ describe("orbit-core runtime/visibility", () => {
     leaf.show("first");
     const first = leaf.view;
     leaf.view = { cleanups: [], containerEl: createElement(popout.document) };
-    first.containerEl.ownerDocument = host.doc;
+    host.doc.body.appendChild(first.containerEl);
     for (const look of [...leaf.watchers]) look();
     await host.clock.advance(0);
     assert.equal(leaf.log.length, 1);

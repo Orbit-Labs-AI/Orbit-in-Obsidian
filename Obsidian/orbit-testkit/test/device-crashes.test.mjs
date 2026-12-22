@@ -19,7 +19,8 @@ const scenario = {
   start,
   run: ({ bob }) => bob.engine.cycle("manual"),
   check: async ({ team, bob }, { stage }) => {
-    if (stage === "inside") await bob.clearStaleLock();
+    assert.equal(bob.disk.exists(".git/orbit-sync.lock"), true, "the interrupted writer had the vault");
+    if (stage !== "inside" || !await bob.clearStaleLock()) assert.equal((await bob.sync()).state, "synced", "the sync waits for the program that has ended");
     await team.converged();
     team.nothingLost();
     team.noLocks();

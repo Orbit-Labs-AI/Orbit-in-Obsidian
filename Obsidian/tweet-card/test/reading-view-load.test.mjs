@@ -1,111 +1,79 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FakeElement, FakeObserver, installGlobals } from "./fake-dom.mjs";
-import { loadPlugin } from "./load-plugin.mjs";
-import { detachedHost, makeApp, recordingProvider, refOf, settle, startPlugin } from "./plugin-host.mjs";
+import { startCards } from "./cards.mjs";
+import { recordingProvider, refOf } from "./provider.mjs";
 
-const { OrbitCardsPlugin } = loadPlugin(["OrbitCardsPlugin"]);
-
-async function readingViewCard() {
-  const plugin = await startPlugin(OrbitCardsPlugin, makeApp());
+async function readingViewCard(t) {
+  const { plugin, dom, clock } = await startCards(t);
   const provider = recordingProvider();
-  const ref = refOf(provider, "page");
-  const host = detachedHost(globalThis.document);
-  plugin.mount(host, ref, null, { sourcePath: "Note.md" }, null);
-  return { plugin, provider, ref, host };
+  const host = dom.window.createDiv("tweet-card-host");
+  const observer = t.mock.method(dom.window, "IntersectionObserver");
+  plugin.mount(host, refOf(provider, "page"), null, { sourcePath: "Note.md" }, null);
+  return { plugin, provider, host, dom, clock, observer };
 }
 
-const observerOf = (host) => FakeObserver.all.find((observer) => observer.targets.has(host));
+const observed = (dom, host) => dom.observers().some(entry => entry.targets.includes(host));
 
-test("a Reading-view card whose section is still detached when it mounts loads once the section comes near the view", async () => {
-  const restore = installGlobals();
-  try {
-    const { provider, host } = await readingViewCard();
-    assert.equal(provider.calls.fetch, 0, "nothing is requested before the card comes near the view");
-    const observer = observerOf(host);
-    assert.ok(observer, "a detached host is observed");
-    assert.equal(observer.options.rootMargin, observer.options.scrollMargin, "the prefetch margin also applies inside the preview's scroller");
-    host.attached = true;
-    observer.deliver(host, true);
-    await settle();
-    assert.equal(provider.calls.fetch, 1);
-    assert.equal(provider.calls.render.length, 1);
-    assert.ok(host.querySelector(".fake-card"), "the card replaced its skeleton");
-  } finally {
-    restore();
-  }
+test("a Reading-view card whose section is still detached when it mounts loads once the section comes near the view", async (t) => {
+  const { provider, host, dom, clock, observer } = await readingViewCard(t);
+  assert.equal(provider.calls.fetch, 0, "nothing is requested before the card comes near the view");
+  assert.ok(observed(dom, host), "a detached host is observed");
+  const [, options] = observer.mock.calls[0].arguments;
+  assert.equal(options.rootMargin, options.scrollMargin, "the prefetch margin also applies inside the preview's scroller");
+  dom.document.body.appendChild(host);
+  await clock.frame();
+  assert.equal(provider.calls.fetch, 1);
+  assert.equal(provider.calls.render.length, 1);
+  assert.ok(host.querySelector(".fake-card"), "the card replaced its skeleton");
 });
 
-test("a Reading-view card that is reported out of view while detached still loads when it shows later", async () => {
-  const restore = installGlobals();
-  try {
-    const { provider, host } = await readingViewCard();
-    const observer = observerOf(host);
-    observer.deliver(host, false);
-    assert.equal(provider.calls.fetch, 0);
-    assert.ok(observer.targets.has(host), "a host that is not in view stays observed");
-    host.attached = true;
-    observer.deliver(host, true);
-    await settle();
-    assert.equal(provider.calls.fetch, 1);
-  } finally {
-    restore();
-  }
+test("a Reading-view card that is reported out of view while detached still loads when it shows later", async (t) => {
+  const { provider, host, dom, clock } = await readingViewCard(t);
+  await clock.frame();
+  assert.equal(provider.calls.fetch, 0);
+  assert.ok(observed(dom, host), "a host that is not in view stays observed");
+  dom.document.body.appendChild(host);
+  await clock.frame();
+  assert.equal(provider.calls.fetch, 1);
 });
 
-test("an answer that arrives while the card's section is set aside fills the card for when it shows again", async () => {
-  const restore = installGlobals();
-  try {
-    let answer;
-    const plugin = await startPlugin(OrbitCardsPlugin, makeApp());
-    const provider = recordingProvider("fake", { fetch: () => new Promise((resolve) => { answer = resolve; }) });
-    const host = detachedHost(globalThis.document);
-    plugin.mount(host, refOf(provider, "slow"), null, { sourcePath: "Note.md" }, null);
-    host.attached = true;
-    observerOf(host).deliver(host, true);
-    await settle();
-    host.attached = false;
-    answer({ state: "ok", data: { v: 1, title: "Slow page" } });
-    await settle();
-    assert.equal(provider.calls.render.length, 1, "the detached host was rendered");
-    assert.equal(host.querySelector(".fake-loading"), null, "no skeleton is left behind");
-  } finally {
-    restore();
-  }
+test("an answer that arrives while the card's section is set aside fills the card for when it shows again", async (t) => {
+  const { plugin, dom, clock } = await startCards(t);
+  const answer = Promise.withResolvers();
+  const provider = recordingProvider("fake", { fetch: () => answer.promise });
+  const host = dom.window.createDiv("tweet-card-host");
+  plugin.mount(host, refOf(provider, "slow"), null, { sourcePath: "Note.md" }, null);
+  dom.document.body.appendChild(host);
+  await clock.frame();
+  assert.equal(provider.calls.fetch, 1);
+  host.remove();
+  answer.resolve({ state: "ok", data: { v: 1, title: "Slow page" } });
+  await clock.advance(0);
+  assert.equal(provider.calls.render.length, 1, "the detached host was rendered");
+  assert.ok(!host.querySelector(".fake-loading"), "no skeleton is left behind");
 });
 
-test("a change of what cards show re-mounts Reading-view cards in detached sections too, and keeps tracking them", async () => {
-  const restore = installGlobals();
-  try {
-    const plugin = await startPlugin(OrbitCardsPlugin, makeApp());
-    const provider = recordingProvider();
-    const ref = refOf(provider, "cached");
-    plugin.store.entries.set(ref.id, { data: { v: 1, title: "Cached" }, fetched: Date.now(), used: Date.now() });
-    const host = detachedHost(globalThis.document);
-    plugin.mount(host, ref, null, { sourcePath: "Note.md" }, null);
-    assert.equal(provider.calls.render.length, 1);
-    plugin.refreshViews("content");
-    assert.equal(provider.calls.render.length, 2, "the detached card shows the new settings when its section returns");
-    plugin.refreshViews("content");
-    assert.equal(provider.calls.render.length, 3, "and it is still tracked afterwards");
-  } finally {
-    restore();
-  }
+test("a change of what cards show re-mounts Reading-view cards in detached sections too, and keeps tracking them", async (t) => {
+  const { plugin, dom, clock } = await startCards(t);
+  const provider = recordingProvider();
+  const ref = refOf(provider, "cached");
+  plugin.store.entries.set(ref.id, { data: { v: 1, title: "Cached" }, fetched: clock.now(), used: clock.now() });
+  const host = dom.window.createDiv("tweet-card-host");
+  plugin.mount(host, ref, null, { sourcePath: "Note.md" }, null);
+  assert.equal(provider.calls.render.length, 1);
+  plugin.refreshViews("content");
+  assert.equal(provider.calls.render.length, 2, "the detached card shows the new settings when its section returns");
+  plugin.refreshViews("content");
+  assert.equal(provider.calls.render.length, 3, "and it is still tracked afterwards");
 });
 
-test("a Reading-view card host is released when its section unloads, and its window's observer when the window closes", async () => {
-  const restore = installGlobals();
-  try {
-    const { plugin, host } = await readingViewCard();
-    const observer = observerOf(host);
-    plugin.unwatch(host);
-    assert.equal(observer.targets.has(host), false);
-    assert.equal(plugin.waiting.has(host), false);
-    plugin.windowClosed(globalThis.window);
-    assert.equal(observer.disconnected, true);
-  } finally {
-    restore();
-  }
+test("a Reading-view card host is released when its section unloads, and its window's observer when the window closes", async (t) => {
+  const { plugin, dom, host } = await readingViewCard(t);
+  const disconnect = t.mock.method(plugin.nearObservers.get(dom.window), "disconnect");
+  plugin.unwatch(host);
+  assert.ok(!observed(dom, host));
+  assert.equal(plugin.waiting.has(host), false);
+  plugin.windowClosed(dom.window);
+  assert.equal(disconnect.mock.callCount(), 1);
+  assert.ok(!plugin.nearObservers.has(dom.window));
 });
-
-void FakeElement;

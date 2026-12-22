@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 ---
 
 # Documentation Maintenance Specification
@@ -21,7 +21,7 @@ Orbit in Obsidian Team maintains distinct documentation surfaces by audience. Ea
 
 | Surface | Path | Language | Audience and Rules |
 | --- | --- | --- | --- |
-| **Agent specs** | `docs/agent/orbit-collab/*.md`, `Obsidian/orbit-collab-core/CONTRACT.md` | English only | Engineers and AI agents. Controlled technical English, numbered sections, stable anchors, exact schemas, and `MUST` / `MUST NOT` / `MAY` invariants. |
+| **Agent specs** | `docs/agent/orbit-collab/*.md`, `Obsidian/orbit-collab-core/CONTRACT.md` | English first, then a complete Simplified Chinese page `<name>.zh-CN.md` beside it, as soon as the page is rewritten ([policy](../../../CONTRIBUTING.md#language-and-documentation-policy)) | Engineers and AI agents. Controlled technical English, numbered sections, stable anchors, exact schemas, and `MUST` / `MUST NOT` / `MAY` invariants. |
 | **Human product docs (EN)** | `docs/human/en-US/orbit-collab/*.md` | English | End users, evaluators, and maintainers. Task-oriented prose, clean hierarchy, minimal inline code backticks, and full section parity with `zh-CN`. |
 | **Human product docs (ZH)** | `docs/human/zh-CN/orbit-collab/*.md` | Simplified Chinese | End users, evaluators, and maintainers. Natural Chinese prose (not literal machine translation), `“”` quotation marks, and full section parity with `en-US`. |
 | **Package READMEs** | `README.md`, `README.zh-CN.md`, `Obsidian/*/README.md`, `Obsidian/*/README.zh-CN.md` | English and Simplified Chinese | Package visitors and standalone plugin installers. Setup, commands, settings tables, data/privacy summary, and links into `docs/`. |

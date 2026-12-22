@@ -481,7 +481,7 @@ describe("windowTiming: frame.js owns the frame, idle and turn timing of every c
     const clock = createClock();
     const win = createWindow(clock);
     const timing = windowTiming(win);
-    assert.equal(timing.win, win);
+    assert.ok(timing.win === win, "timing uses the given window");
     assert.ok(Object.isFrozen(timing));
     const ran = [];
     const cancelLater = timing.later(() => ran.push("later"), 10);

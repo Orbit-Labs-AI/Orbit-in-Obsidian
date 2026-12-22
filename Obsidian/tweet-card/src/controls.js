@@ -1,9 +1,12 @@
 'use strict';
 
 const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
+const { t, registerCatalogs } = require('../../orbit-core/runtime/i18n');
 const { STRINGS, lang } = require('./strings');
-const { protectedLines, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
+const { uniqueLink, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
+
+registerCatalogs([() => require('../../orbit-core/locales/collab/cards'), () => require('../../orbit-core/locales/shared/common')]);
 
 const EDITOR_BUFFER = Symbol('fileless editor');
 const STEP = 80;
@@ -78,115 +81,103 @@ function refusal(plugin, host) {
   return refusalOf(plugin, target);
 }
 
-async function editLine(plugin, host, accept, edit) {
-  const { ref, where } = host.orbitCard || {};
-  if (!ref || !host.isConnected) return false;
-  let denied = refusal(plugin, host);
-  if (denied) {
-    new Notice(denied);
-    return false;
-  }
-  let change = null;
-  let stale = false;
-  if (where?.view) {
-    const { view } = where;
-    const line = tryGet(() => view.state.doc.lineAt(view.posAtDOM(host)));
-    const link = line && !insideBlock({ getLine: i => view.state.doc.line(i + 1).text }, line.number - 1) && parseLinkLine(line.text);
-    if (link && sameUrl(link.url, ref.url) && accept(link) && (change = edit(line.text))) {
-      view.dispatch({
-        changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
-        userEvent: 'input',
-      });
-    }
-  } else {
-    const file = noteFile(plugin, where?.sourcePath);
-    const sec = where?.section;
-    if (file) {
-      await plugin.app.vault.process(file, (text) => {
-        denied = file.path !== where.sourcePath ? lang.T.noteChanged : refusalOf(plugin, file.path);
-        if (denied) return text;
-        const cur = Boolean(sec) && sectionDigest(lf(text)) === sec.digest;
-        stale = Boolean(sec) && !cur;
-        const lines = text.split('\n');
-        const last = cur ? Math.min(sec.lineEnd, lines.length - 1) : lines.length - 1;
-        const blocked = protectedLines(lines, last + 1);
-        const found = [];
-        for (let i = cur ? sec.lineStart : 0; i <= last; i += 1) {
-          if (blocked[i]) continue;
-          const link = parseLinkLine(lines[i]);
-          if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
-        }
-        change = found.length === 1 ? edit(lines[found[0]]) : null;
-        if (!change) return text;
-        lines[found[0]] = applyChange(lines[found[0]], change);
-        const next = lines.join('\n');
-        if (sec && cur) sec.digest = sectionDigest(lf(next));
-        return next;
-      }).catch(() => {
-        change = null;
-      });
-    }
-  }
-  if (!change) new Notice(denied || (stale ? lang.T.noteChanged : lang.T.lineNotFound));
-  return Boolean(change);
-}
+const refused = message => Object.assign(new Error(message), { code: 'refused' });
+const titleTaken = () => t('This link already has a title, so the note is unchanged.');
+const noMatch = () => t('Cards could not identify a single matching link, so the note is unchanged.');
 
-async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
+async function rewriteNote(plugin, path, find, edit) {
   const file = noteFile(plugin, path);
   if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
   const check = () => {
     const denied = file.path !== path ? lang.T.noteChanged : refusalOf(plugin, path);
-    if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
+    if (denied) throw refused(denied);
   };
   check();
-  let found = false;
-  let change = null;
-  await plugin.app.vault.process(file, (text) => {
+  const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../../orbit-core/storage/open-editor');
+  if (plugin.app.workspace?.getLeavesOfType && await saveOpenNote(plugin.app, file) === 'changed') throw refused(t(OPEN_NOTE_CHANGED));
+  let changed = false;
+  await plugin.app.vault.process(file, text => {
     check();
     const lines = text.split('\n');
-    const line = lines[lineNo - 1];
-    const link = typeof line === 'string' && !insideBlock(lines, lineNo - 1) ? parseLinkLine(line) : null;
-    found = Boolean(link);
-    change = link && accept(link) ? edit(line) : null;
+    const found = find(lines, text);
+    if (!found) throw Object.assign(new Error(noMatch()), { code: 'not-found' });
+    const { index, link, section } = found;
+    const change = edit(lines[index], link);
     if (!change) return text;
-    lines[lineNo - 1] = applyChange(line, change);
-    return lines.join('\n');
+    lines[index] = applyChange(lines[index], change);
+    const next = lines.join('\n');
+    if (section) section.digest = sectionDigest(lf(next));
+    changed = true;
+    return next;
   });
-  if (!found) throw Object.assign(new Error('No link stands alone on this line.'), { code: 'not-found' });
-  return Boolean(change);
+  return changed;
 }
 
-const switchOp = (named, on) => [
-  (l) => isCard(l, named) !== on,
-  (t) => switchLink(t, on, named, shortUrl),
+async function editLine(plugin, host, accept, edit) {
+  const { ref, where } = host.orbitCard || {};
+  if (!ref || !host.isConnected) return false;
+  const matches = link => sameUrl(link.url, ref.url) && accept(link);
+  try {
+    if (!where?.view) {
+      return await rewriteNote(plugin, where?.sourcePath, (lines, text) => {
+        const sec = where.section;
+        const section = sec && sectionDigest(lf(text)) === sec.digest ? sec : null;
+        const found = uniqueLink(lines, section, matches);
+        return found && { ...found, section };
+      }, edit);
+    }
+    const denied = refusal(plugin, host);
+    if (denied) throw refused(denied);
+    const { view } = where;
+    const line = tryGet(() => view.state.doc.lineAt(view.posAtDOM(host)));
+    const link = line && !insideBlock({ getLine: i => view.state.doc.line(i + 1).text }, line.number - 1) && parseLinkLine(line.text);
+    if (!link || !matches(link)) throw refused(noMatch());
+    const change = edit(line.text);
+    view.dispatch({
+      changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
+      userEvent: 'input',
+    });
+    return true;
+  } catch (error) {
+    new Notice(error?.code === 'refused' ? error.message : error?.code === 'not-found' ? noMatch()
+      : t('Cards could not save the change; check the note before trying again.'));
+    return false;
+  }
+}
+
+function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
+  const line = { lineStart: lineNo - 1, lineEnd: lineNo - 1 };
+  return rewriteNote(plugin, path, lines => uniqueLink(lines, line, () => true),
+    (text, link) => accept(link) ? edit(text) : null);
+}
+
+const switchOp = (plugin, on) => [
+  link => isCard(link, plugin.settings.namedLinks) !== on,
+  text => {
+    const change = switchLink(text, on, plugin.settings.namedLinks, shortUrl);
+    if (!change) throw refused(titleTaken());
+    return change;
+  },
 ];
 
-const switchNoteLine = (plugin, path, lineNo, on) => rewriteNoteLine(
-  plugin, path, lineNo, ...switchOp(plugin.settings.namedLinks, on),
+const switchNoteLine = (plugin, path, lineNo, on) => rewriteNoteLine(plugin, path, lineNo, ...switchOp(plugin, on));
+
+const resizeNoteLine = (plugin, path, lineNo, width) => rewriteNoteLine(
+  plugin, path, lineNo,
+  link => isCard(link, plugin.settings.namedLinks) && link.width !== width,
+  text => resizeLink(text, width, shortUrl),
 );
 
-const resizeNoteLine = (plugin, path, lineNo, width) => {
-  const named = plugin.settings.namedLinks;
-  return rewriteNoteLine(
-    plugin, path, lineNo,
-    (l) => isCard(l, named) && l.width !== width,
-    (t) => resizeLink(t, width, shortUrl),
-  );
-};
-
-const switchCard = (plugin, host, on) => editLine(
-  plugin, host, ...switchOp(plugin.settings.namedLinks, on),
-);
+const switchCard = (plugin, host, on) => editLine(plugin, host, ...switchOp(plugin, on));
 
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
   const val = width === null ? null : Math.round(width);
-  const named = plugin.settings.namedLinks;
   const changed = val !== card.width && await editLine(
     plugin, host,
-    (l) => isCard(l, named) && (Boolean(card.where?.view) || l.width === card.width),
-    (t) => resizeLink(t, val, shortUrl),
+    link => isCard(link, plugin.settings.namedLinks) && (Boolean(card.where?.view) || link.width === card.width),
+    text => resizeLink(text, val, shortUrl),
   );
   if (changed) card.width = val;
   setCardWidth(host, card.width, card.ref.provider.minWidth);
@@ -261,7 +252,8 @@ function toggleLine(plugin, checking, editor, info) {
   }
   const named = plugin.settings.namedLinks;
   const change = switchLink(text, !isCard(link, named), named, shortUrl);
-  editor.replaceRange(change.insert, { line: lineNo, ch: change.from }, { line: lineNo, ch: change.to });
+  if (!change) new Notice(titleTaken());
+  else editor.replaceRange(change.insert, { line: lineNo, ch: change.from }, { line: lineNo, ch: change.to });
   return true;
 }
 

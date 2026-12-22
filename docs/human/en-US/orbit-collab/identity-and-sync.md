@@ -54,6 +54,7 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
+- A damaged rules file opens nothing: When `access.json` or `protection.json` cannot be read, for example after a slip in a hand edit, every device keeps the rules it knew and its status names the file. Nobody loses work meanwhile. Once a maintainer has repaired the file, the new rules count from the next sync on; until then **Owners and permissions** changes no rule, so that none gets lost.
 
 Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If the settings file cannot be read, Identity keeps the last known list and tries again.
 
@@ -61,11 +62,13 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
 
+When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
-With edit rules enforced, **Orbit Sync** checks the team’s saved page settings even when the properties include YAML comments or use the older JSON format. If it cannot read the properties of a page that may be restricted, it keeps your edit on this device until it can confirm you may edit.
+With edit rules enforced, **Orbit Sync** checks the team’s saved page settings, whatever else stands among the page's properties. Only if it cannot tell who owns a restricted page, for example because `Owner` appears twice with different names, does every edit stay on this device, the owner's too, until a maintainer corrects the property.
 
 **Orbit Sync** shows these changes as held:
 
@@ -117,7 +120,7 @@ When a note you currently have open receives remote updates during a background 
 - **Sharing plugin settings**: Changes to different fields in the same group merge. A removed entry stays removed, even if its name contains a dot, such as `notes/plan.md`. If a plugin repeatedly writes its own value, Orbit Sync names the setting and keeps that value on this device. A maintainer can list device-specific keys under `local` in `Tools/obsidian/sync.json`. Waiting for a reload does not count as a failed update.
 - **After a manual or interrupted pull**: Orbit Sync also checks themes and snippets on startup and at the next full sync. If a shallow clone lacks the history needed to verify team settings, run `git fetch --unshallow` in the vault and restart Obsidian. Separate edits do not stop Orbit Sync from restoring a team file. Only three undos of the same change in ten minutes pause that undo.
 - **Local settings**: A team update keeps local changes you just saved, such as excluded folders. After reinstalling a plugin, a maintainer's device restores missing settings from the team instead of sharing the defaults.
-- **If the vault history changes**: A device that knows the maintainers keeps its list if the new history starts with a list from someone it does not recognize. Ask a maintainer to check the history before applying updates.
+- **If the vault history changes**: A device that knows the maintainers keeps its list if the new history starts with a list from someone it does not recognize. The protected folders, the edit rules and the private folder it knew stay in force meanwhile. Ask a maintainer to check the history before applying updates.
 
 ### Signed maintainer commits
 
@@ -179,6 +182,10 @@ Most days you never need to touch **Orbit Sync**. The status bar item shows the 
 
 - **Sync Now**: Click the status bar item and choose **Sync now**, or run **Orbit Sync: Sync now** from the command palette, to commit, pull and push immediately.
 - **Pause Before Manual Git Work**: Whenever you or a local coding agent plan to run manual `git commit`, `git merge`, or branch operations in a terminal, pause automatic background sync first (via the status bar menu or `sync.pause` on the CLI bridge, defaulting to 60 minutes, up to 7 days) and resume (`sync.resume`) once your terminal work finishes.
+- **While Orbit Changes Many Files**: Archiving, deleting and restoring documents, moving the shared records, cleaning up shared files and similar work waits until **Orbit Sync** has stopped, so your teammates receive the whole change at once. Meanwhile the status bar shows **Sync paused**, its tooltip says what sync is waiting for, and sync goes on by itself afterwards. If sync cannot stop within half a minute, Orbit changes nothing and asks you to try again. Such work never ends a pause you set yourself, and **Resume** never interrupts it.
+- **If Something Stops Half Way**: When Obsidian quits, a plugin reloads or a file is locked in the middle of an archive, a deletion or a restore, Orbit finishes it by itself, at the next start or within minutes. Sync waits until then, so your teammates never receive half of it. A move of the shared records or a compaction of the task history that stopped half way has to be done again. The sync status says what was not finished, and **Resume** shares the files as they are now.
+- **Two Obsidians on One Vault Folder**: They sync one after the other, and the one that waits says so in its sync status.
+- Switching sync off: When you switch **Orbit Sync** off on a device, or let Obsidian Git sync it, nothing you type afterwards is sent by **Orbit Sync**, also when a sync was still running. Your text stays in your notes and syncs once you switch it on again.
 
 ### How Quickly Changes Reach Teammates
 

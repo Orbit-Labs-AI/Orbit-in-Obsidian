@@ -130,6 +130,7 @@ class CommitPart {
       if (!staged.named.length) return null;
       made = await this.commitTree(staged, index, { hooks, sign: false });
     }
+    this.checkRetired();
     await this.onBranch(repo);
     await this.setIndex(staged.entries.map(e => [e.path, e.now]));
     await this.moveBranch(repo, made.commit, index.parent, `commit: ${made.title}`);
