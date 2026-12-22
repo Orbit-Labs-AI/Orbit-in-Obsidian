@@ -349,6 +349,18 @@ function latestWith(history, field) {
   return latest;
 }
 
+function closedSince(record) {
+  const byEvent = new Map((record.history || []).map(e => [e.id, e]));
+  const earlier = ev => {
+    const seen = new Map(), queue = [...ev.parents];
+    while (queue.length) { const p = byEvent.get(queue.pop()); if (p && !seen.has(p.id)) { seen.set(p.id, p); queue.push(...p.parents); } }
+    return [...seen.values()];
+  };
+  let at = "";
+  for (let ev = latestWith(record.history, "status"); ev?.patch.status === "closed"; ev = latestWith(earlier(ev), "status")) at = ev.at;
+  return at;
+}
+
 function stateTimeBucket(record, settings, time) {
   if (!Number.isFinite(time)) return null;
   const v = record.values || {};
@@ -358,7 +370,7 @@ function stateTimeBucket(record, settings, time) {
     return Number.isFinite(endsMs) ? (time >= endsMs ? "cd:1" : "cd:0") : null;
   }
   if (v.status === "closed") {
-    const closedAt = Date.parse(latestWith(record.history, "status")?.at || "");
+    const closedAt = Date.parse(closedSince(record));
     if (Number.isFinite(closedAt) && closedAt < time) return "closed:after";
     const sub = f2PhaseBucket(record, settings.decisionFormat, time);
     return sub === null ? null : `closed:${sub}`;
@@ -393,9 +405,10 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
     if (state.conflicted) state.waiting = "owner";
     return store(state);
   }
-  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  const closing = values.status === "closed" ? closedSince(record) : "", closedAt = Date.parse(closing);
   Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig, useWeak));
-  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
+  const end = closing && !(state.deadline && compareIsoTime(state.deadline, closing) <= 0) ? closing : state.deadline;
+  state.tally = tallyDecision(record, bucket, time, { deadline: end, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;

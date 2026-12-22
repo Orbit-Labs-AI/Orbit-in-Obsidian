@@ -189,6 +189,7 @@ class DecisionRequests {
   async deleteRequest(api, req, actor) {
     const d = await this.getRecord(api, req.id);
     need(manages(api, d, actor), "not-owner", "Only the owner can delete this decision.");
+    this.needLive(d);
     need(sameHeads(req.expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
     const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { notice: false }));
     let receipt = "";
@@ -227,11 +228,9 @@ class DecisionRequests {
   }
 
   async ownerAction(api, op, req, actor) {
-    const id = await this.resolveDecision(api, req.id), d = api.get("decision", id);
-    need(d && manages(api, d, actor) && !hasConflicts(d), d ? "not-owner" : "not-found", "Only the decision owner can perform this action on a conflict-free record.");
-    need(sameHeads(req.expectedHeads, d.heads), "stale", "Provide the current decision expectedHeads after reviewing it.");
+    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     if (op === "decision.open") return this.reopenVote(api, d, req);
-    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
+    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", d.id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads, notBefore: V.newestBallot(voteState(api, d)) }));
     const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
     ok(req.confirmed === true && settled(state) && d.values.taskId, "Explicit confirmation, a result of an ended vote and a linked task are required.");
     ok(
@@ -311,11 +310,13 @@ class DecisionRequests {
     };
   }
 
+  needLive(d) { need(!d.archived && !V.pageDeleted(this.app, d), "archived", "This decision is archived. Unarchive it before changing it."); }
+
   async ownerRecord(api, rawId, expectedHeads, actor) {
     const d = await this.getRecord(api, rawId);
     need(manages(api, d, actor), "not-owner", "Only the decision owner can change it.");
     need(!hasConflicts(d), "conflict", P.END_ERRORS.conflict);
-    need(!d.archived && !V.pageDeleted(this.app, d), "archived", "This decision is archived. Unarchive it before changing it.");
+    this.needLive(d);
     need(!reviewsByDecision(this.app).has(d.id) && !V.reviewShape(d.values), "review", "A review decision follows its page's review; it is not edited here.");
     need(sameHeads(expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
     return d;
