@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { bundleCommonJs } from "../../orbit-core/build/bundler.mjs";
 import { createEditor } from "../../orbit-testkit/obsidian/editor.mjs";
 import { commentsHost, installIdentity } from "./helpers-host.mjs";
 
@@ -484,4 +487,231 @@ test("A member's own choice of showing resolved threads applies once Identity kn
   await scene.clock.frame();
   assert.equal(plugin.settings.showResolved, true);
   plugin.unload();
+});
+
+test("Note changes read Git through one pooled reader, at most two at a time, only once startup is idle, and release it on unload", async t => {
+  const gitInstances = [];
+  let activeCalls = 0;
+  let maxConcurrent = 0;
+  const pendingResolvers = [];
+  const listCalls = [];
+  const shouldFail = new Set();
+
+  class FakeGitHistory {
+    constructor(opts) {
+      this.opts = opts;
+      this.disposed = false;
+      gitInstances.push(this);
+    }
+    dispose() {
+      this.disposed = true;
+    }
+  }
+
+  const fakeChangesModule = {
+    async readHistory(_app, notePath, options) {
+      activeCalls++;
+      if (activeCalls > maxConcurrent) maxConcurrent = activeCalls;
+      listCalls.push({ path: notePath, git: options?.git || null });
+      return await new Promise((resolve, reject) => {
+        pendingResolvers.push(() => {
+          activeCalls--;
+          if (shouldFail.has(notePath)) reject(new Error(`git failure for ${notePath}`));
+          else resolve({ look: options.look, head: "a".repeat(40), changes: [{ path: notePath, head: "a".repeat(40), editor: "bob", base: "b".repeat(40), at: "2026-11-14T00:00:00Z" }] });
+        });
+      });
+    },
+    async movedPaths() { return { head: "a".repeat(40), paths: null }; },
+    async openChanges() {},
+    lastLook(_app, actor) { return { actor, at: 0 }; },
+    afterLook() { return true; },
+    markSeen() {},
+    registerChangesView() {},
+  };
+
+  const paths = ["a.md", "b.md", "fail.md", "c.md", "d.md"];
+  const scene = commentsHost(t, {
+    files: Object.fromEntries(paths.map(name => [name, "text"])),
+    overrides: {
+      "../../orbit-collab-core/changes": fakeChangesModule,
+      "../../orbit-collab-core/git-history": {
+        GitHistory: FakeGitHistory,
+        gitBinary: async () => "git",
+        watchHead: () => () => {},
+        useGitLogger() {},
+      },
+    },
+  });
+
+  installIdentity(scene);
+  await scene.start();
+  for (const name of paths) await scene.workspace.getLeaf("tab").openFile(scene.vault.getFileByPath(name));
+  const plugin = await scene.boot();
+  assert.ok(!plugin.startup.reached("idle"));
+  const drain = async () => {
+    while (pendingResolvers.length > 0) {
+      for (const resolve of pendingResolvers.splice(0)) resolve();
+      await scene.clock.settle();
+    }
+    assert.equal(activeCalls, 0);
+    assert.equal(plugin.changesQueue.length, 0);
+  };
+
+  shouldFail.add("fail.md");
+  for (const p of paths) assert.equal(plugin.changesOf(p), null);
+  await scene.clock.settle();
+  assert.equal(listCalls.length, 0);
+  assert.equal(gitInstances.length, 0);
+
+  plugin.startup.signal("identity:journal");
+  await scene.clock.until(plugin.startup.when("idle"));
+  await scene.clock.settle();
+  assert.equal(gitInstances.length, 1);
+  assert.equal(activeCalls, 2);
+  await drain();
+
+  assert.equal(maxConcurrent, 2);
+  assert.equal(listCalls.length, 5);
+  for (const call of listCalls) assert.ok(call.git === gitInstances[0]);
+  assert.equal(plugin.changesOf("a.md").others.length, 1);
+  assert.deepEqual(plugin.changesOf("fail.md").all, []);
+
+  plugin.changeCache.delete("a.md");
+  plugin.changesOf("a.md");
+  await scene.clock.settle();
+  assert.equal(listCalls.length, 6);
+  await drain();
+
+  shouldFail.delete("fail.md");
+  plugin.changeCache.delete("fail.md");
+  plugin.changesOf("fail.md");
+  await scene.clock.settle();
+  await drain();
+  assert.equal(listCalls.length, 7);
+  assert.equal(plugin.changesOf("fail.md").others.length, 1);
+
+  plugin.headMoved({ before: "a".repeat(40), after: "c".repeat(40), own: true, added: [], modified: ["a.md"], deleted: [] });
+  assert.equal(plugin.changesHead, "c".repeat(40));
+  assert.ok(plugin.changeCache.has("a.md"));
+  plugin.headMoved({ before: "c".repeat(40), after: "d".repeat(40), own: false, added: [], modified: ["a.md"], deleted: [] });
+  assert.equal(plugin.changeCache.has("a.md"), false);
+  assert.ok(plugin.changeCache.has("b.md"));
+
+  await scene.unload("orbit-comments");
+  assert.equal(gitInstances[0].disposed, true);
+  assert.equal(plugin.changeCache.size, 0);
+  assert.equal(plugin.changesQueue.length, 0);
+  assert.equal(plugin.changesInFlight, 0);
+});
+
+function extractLiteralTranslationKeys(source) {
+  const keys = new Set();
+  const re = /(?:^|[^.$\w])(?:[A-Za-z_$][\w$]*\.)?t\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?:,|\))/g;
+  for (const match of source.matchAll(re)) {
+    const literal = match[1];
+    try {
+      const value = literal.startsWith("\"")
+        ? JSON.parse(literal)
+        : Function(`return (${literal});`)();
+      if (typeof value === "string" && value.length > 0) keys.add(value);
+    } catch {}
+  }
+  return keys;
+}
+
+test("Orbit Comments uses runtime/i18n only, normalizes locales and covers every key in its compiled bundle", async t => {
+  const obsidianRoot = path.resolve(import.meta.dirname, "../..");
+  const srcDir = path.join(obsidianRoot, "orbit-comments/src");
+  const coreDir = path.join(obsidianRoot, "orbit-core/comments");
+  const srcFiles = [srcDir, coreDir].flatMap(dir => fs.readdirSync(dir).filter(name => name.endsWith(".js")).map(name => path.join(dir, name))).sort();
+  assert.ok(srcFiles.length >= 5);
+
+  for (const file of srcFiles) {
+    const text = fs.readFileSync(file, "utf8");
+    assert.equal(text.includes("orbit-collab-core/i18n"), false, `${file} must not import legacy orbit-collab-core/i18n`);
+  }
+
+  const scene = commentsHost(t, { language: "en-US" });
+  const runtimeI18n = scene.box.source("orbit-core/runtime/i18n.js");
+  const instance = await scene.boot();
+  assert.equal(runtimeI18n.language(), "en");
+  assert.equal(runtimeI18n.t("Save comment"), "Save comment");
+
+  scene.dom.navigator.language = "zh-TW";
+  instance.app.workspace.trigger("orbit-language:changed");
+  assert.equal(runtimeI18n.language(), "zh-CN");
+  assert.equal(runtimeI18n.t("Save comment"), "保存评论");
+
+  await scene.unload("orbit-comments");
+
+  const bundled = await bundleCommonJs({
+    entryFile: path.join(srcDir, "plugin.js"),
+    sourceRoot: obsidianRoot,
+    validateSyntax: true,
+  });
+
+  for (const file of srcFiles) {
+    const text = fs.readFileSync(file, "utf8");
+    for (const forbidden of [
+      "orbit-collab-core/i18n",
+      "locales/collab/identity",
+      "locales/collab/decisions",
+      "locales/collab/board\"",
+      "locales/collab/board'",
+      "locales/collab/store",
+    ]) {
+      assert.equal(text.includes(forbidden), false, `${file} must not import ${forbidden}`);
+    }
+  }
+  assert.ok(bundled.modules.includes("orbit-core/runtime/i18n.js"));
+  for (const modKey of bundled.modules) {
+    if (modKey.startsWith("orbit-core/locales/") || modKey.startsWith("orbit-collab-core/locales/") || modKey === "orbit-collab-core/i18n.js" || !modKey.endsWith(".js")) continue;
+    const modSource = fs.readFileSync(path.join(obsidianRoot, modKey), "utf8");
+    const pullsLegacyI18n = /require\(["'](?:\.\.?\/)+orbit-collab-core\/i18n["']\)|require\(["']\.\/i18n["']\)/.test(modSource);
+    assert.equal(pullsLegacyI18n, false, `Unexpected legacy i18n importer: ${modKey}`);
+  }
+
+  const fresh = scene.sandbox(), catalogs = fresh.source("orbit-core/runtime/i18n.js");
+  catalogs.resetCatalogs([]);
+  const freshPluginModule = fresh.source("orbit-comments/src/plugin.js");
+  assert.equal(typeof freshPluginModule, "function");
+
+  const allKeys = new Set();
+  for (const modKey of bundled.modules) {
+    if (modKey.startsWith("orbit-core/locales/") || modKey.startsWith("orbit-collab-core/locales/")) continue;
+    const modSource = fs.readFileSync(path.join(obsidianRoot, modKey), "utf8");
+    for (const key of extractLiteralTranslationKeys(modSource)) allKeys.add(key);
+  }
+  const extraDynamicKeys = [
+    "Source or identity changed. Capture the passage again.",
+    "Team settings · managed by {maintainers}",
+    "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.",
+    "Identity or view changed. Recapture the passage; your text is kept.",
+    "Enter a comment first.",
+    "The commented text was deleted.",
+    "This passage appears more than once in the document.",
+    "The commented text was changed or removed.",
+    "1 reply",
+    "{count} replies",
+    "Like",
+    "Dislike",
+    "Select the new passage in the document, then click “Use as the new range”.",
+    "Cancel",
+    "Change range",
+    "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.",
+    "All",
+    "Unresolved",
+    "The action failed. Refresh and try again.",
+    "Comments need attention. Refresh Identity and review diagnostics.",
+    "Whole document",
+    "Collapse thread",
+    "Comment on the selection or the whole document",
+    "Show all comments on the Board",
+    "Enable Orbit Board to see all comments.",
+    "Show changes by other members",
+  ];
+  for (const key of extraDynamicKeys) allKeys.add(key);
+
+  const missing = [...allKeys].filter(key => !catalogs.hasTranslation(key));
+  assert.deepEqual(missing, [], `Missing translations in orbit-comments bundle: ${missing.join(" | ")}`);
 });
