@@ -182,6 +182,30 @@ function linearHistory({ path = "Plan.md", editors, start = Date.UTC(2026, 10, 1
 }
 
 describe("the changes view", () => {
+  it("a late offline edit is new after a merge, even across a rename; an older commit in the same editing session stays seen", async t => {
+    const history = linearHistory({ editors: ["alice", "alice"], gapMinutes: 1, head: sha(9) });
+    const git = fakeGit(history), h = harness({ files: ["Plan.md"], git });
+    const path = "Plan.md", old = "Old.md", at = Date.UTC(2026, 10, 2);
+    history.commits()[2].paths = [{ status: "R", oldPath: old, path }];
+    git.reachable = async (base, head) => {
+      assert.equal(base, sha(2)); assert.equal(head, sha(9));
+      return new Set([sha(3), sha(8)]);
+    };
+    h.changes.markSeen(h.app, "bob", old, at, sha(2));
+    h.changes.flushSeen(h.app);
+    const view = await h.open({ path, since: at, look: { actor: "bob", at } });
+    t.after(async () => { await view.onClose(); h.changes.flushSeen(h.app); });
+    assert.deepEqual(view.unseen.map(c => c.head), [sha(3)]);
+    assert.deepEqual(view.nodesOf().map(c => c.head), [sha(3)]);
+    assert.deepEqual(view.sinceSteps.map(c => c.head), [sha(3)]);
+    assert.equal(view.sinceChange.base, sha(2));
+    assert.equal(view.sinceChange.oldPath, old);
+    assert.equal(view.sinceChange.head, sha(9));
+    assert.equal(view.selection().since, true);
+    await view.setState({ path, since: at }, {}); await settle();
+    assert.equal(view.unseen.length, 0);
+  });
+
   it("a tab restored after a restart is found again after its note moved: openChanges reuses it instead of opening a second tab", async () => {
     const h = harness({ files: ["Docs/Plan.md"], moves: { "Plan.md": "Docs/Plan.md" } });
     const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 5 } });
