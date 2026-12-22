@@ -10,7 +10,7 @@ const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-c
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
-const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 const restarts = () => require("./restarts");
 const targets = () => require("./reminder-targets");
 
@@ -162,7 +162,7 @@ function computeReminders({
     const v = rec.values, st = v.status === "open" ? votes.of(rec) : null;
     if (st) changesAt(Date.parse(st.deadline || "") + (st.counting ? VOTE_GRACE_MS : 0));
     const start = rst.decisionStart(rec);
-    for (const todo of decisionTodos(rec, st, actor, { team, memberIds, ballot: ballotsById.get(`${rec.id}--${actor}`) || null })) {
+    for (const todo of votes.todos(rec, st, actor, memberIds)) {
       const reason = decisionReason(todo, st, team, v), since = rst.sinceField(rst.decisionSince(start, todo.category, st?.tally?.editedAt));
       add("decision", rec, reason, [rec.id, ...todo.key], todo.category, v.title, todo.category === "draft" || todo.category === "decision-close" ? since
         : { due: todo.due, ...(todo.category === "decision-edited" && v.owner !== actor ? { sender: v.owner } : {}), ...since });

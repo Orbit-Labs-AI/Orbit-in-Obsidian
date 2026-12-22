@@ -248,18 +248,26 @@ test('compares against the current main version to reject stale releases', t => 
   f.git('switch', '-q', 'orbit-personal');
   assert.throws(() => f.check({ base: updatedMain }), /not the next patch/);
 });
-test('Obsidian/orbit-core/ is shared by both lines but cannot be released alone', t => {
+test('a shared core fix needs one edition and even one plugin edit from the other edition blocks release', t => {
   const f = fixture(t);
   f.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 1;\n'); f.commit();
   assert.throws(() => f.check(), /exactly one tool/);
   f.tool('orbit-personal', '0.0.1'); f.commit();
   assert.equal(f.check({ tag: 'orbit-personal-v0.0.1' }).tool, 'orbit-personal');
   const c = collabFixture(t);
+  const personal = 'Obsidian/orbit-personal/plugins/orbit-notify/src/plugin.js';
+  c.write(personal, 'export const retry = false;\n');
+  const base = c.commit();
   c.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 2;\n');
   c.plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
   for (const lang of ['', '.zh-CN']) c.write(`Obsidian/orbit-identity/CHANGELOG${lang}.md`, '## 0.0.3 — 2026-10-09\n\nShared core update.\n');
   c.suite('0.0.3'); c.commit();
-  assert.equal(c.check({ base: c.released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' }).version, '0.0.3');
+  const release = { base, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' };
+  assert.equal(c.check(release).version, '0.0.3');
+  c.write(personal, 'export const retry = true;\n'); c.commit();
+  assert.throws(() => c.check(release), /exactly one tool; found 2/);
+  c.git('restore', '--source', base, '--', personal); c.commit();
+  assert.equal(c.check(release).version, '0.0.3');
   c.tool('orbit-personal', '0.0.1'); c.commit();
-  assert.throws(() => c.check({ base: c.released, branch: 'orbit-collab' }), /exactly one tool/);
+  assert.throws(() => c.check(release), /exactly one tool; found 2/);
 });

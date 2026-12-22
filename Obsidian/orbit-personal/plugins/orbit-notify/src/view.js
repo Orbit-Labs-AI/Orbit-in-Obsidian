@@ -191,7 +191,7 @@ class NotifyView extends ItemView {
     const state = plugin.bannerState(), shown = bannerStatus(state);
     if (shown) item(...shown);
     const stateError = plugin.stateStore?.store?.lastError;
-    if (stateError) item("cloud-off", t(stateError.readingState ? "Orbit will try to read your marks again" : "Your read marks could not be saved for your other devices"), t(String(stateError?.message || stateError)));
+    if (stateError) item("cloud-off", t("Your read marks could not be saved for your other devices"), String(stateError?.message || stateError));
     status.hidden = !status.childElementCount;
     for (const notice of this.notices(data, state)) banner(attention, notice.tone, notice.lines, notice.actions || [], notice.dismiss || null);
   }

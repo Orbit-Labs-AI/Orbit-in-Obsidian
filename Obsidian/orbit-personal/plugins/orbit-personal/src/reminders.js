@@ -162,28 +162,15 @@ class ReminderService {
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     if (!device || !this.app?.vault) return;
     let store;
-    try {
-      store = new ReplicatedState(this.app, {
-        namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(),
-        onError: error => this.plugin.logger?.warn?.("reminders.store-failed", { error: error.code || error.name }),
-        onReadRecovery: () => { if (this.store === store && !this.storeReady && !this.disposed) this.loadStore(store, device); },
-      });
-    }
+    try { store = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: error => console.error("Orbit reminders", error) }); }
     catch (error) { console.error("Orbit reminders", error); return; }
     this.store = store;
-    this.loadStore(store, device);
-  }
-  loadStore(store, device) {
     this.storeLoad = store.load().then(() => {
       if (this.store !== store || this.disposed) return;
-      this.plugin.setIssue?.("reminder-state", null);
       this.migrate(store, device);
       this.storeReady = true;
       this.remoteChanged();
-    }, error => {
-      if (this.store !== store || this.disposed) return;
-      this.plugin.setIssue?.("reminder-state", new Error(t(error.message)));
-    });
+    }).catch(error => console.error("Orbit reminders", error));
   }
   migrate(store, device) {
     const marker = `reminders.migrated:${device}`;
@@ -229,8 +216,7 @@ class ReminderService {
     if (store === PENDING) {
       if (!wait) return false;
       const pending = this.store;
-      await pending.retryLoad();
-      await this.storeLoad;
+      await pending.load();
       store = this.store === pending && this.storeReady ? pending : this.stateStore();
       if (store === PENDING) throw new Error(t("Local reminders are not ready."));
     }
