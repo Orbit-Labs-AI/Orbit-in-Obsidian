@@ -1,6 +1,6 @@
 "use strict";
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
-const { partsOf } = require("../../orbit-core/collab/activity-parts");
+const { partsOf, readHeads, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
@@ -55,7 +55,12 @@ class Lists {
     const before = store.get("feed:readBefore"), legacy = row.at <= store.get("feed:parts");
     const baseline = (isInt(before) && row.at <= before) || row.read === true || outlivesReadMark(row.at);
     return (legacy ? [row.id] : partsOf(row)).every(id => {
-      const mark = store.get(`r:${id}`);
+      const mark = store.get(`r:${id}`), head = row.editHeads?.[id];
+      if (head && !legacy) {
+        const heads = readHeads(store, id);
+        if (heads.length) return heads.includes(head) || (mark !== 0 && baseline);
+        if (mark === 1 && !partsOf(row).includes(row.id)) return store.get(`r:${row.id}`) === 1 || baseline;
+      }
       return mark === 1 || (mark !== 0 && baseline);
     });
   }
@@ -260,8 +265,11 @@ class Lists {
   }
   markActivity(ids, read, actor) {
     const who = this.actorOf(actor), store = this.store(who), vals = {}, target = read ? 1 : 0;
-    const all = new Set(ids);
-    for (const row of this.delivery?.state?.actors?.[who]?.inbox || []) if (all.has(row.id)) for (const id of partsOf(row)) all.add(id);
+    const selected = new Set(ids), all = new Set(selected);
+    for (const row of this.delivery?.state?.actors?.[who]?.inbox || []) if (selected.has(row.id)) {
+      markHeads(store, vals, row, read);
+      for (const id of partsOf(row)) all.add(id);
+    }
     for (const id of all) if (HASH.test(id) && store.get(`r:${id}`) !== target) vals[`r:${id}`] = target;
     if (Object.keys(vals).length) store.setMany(vals);
     if (ids.length) this.changed();

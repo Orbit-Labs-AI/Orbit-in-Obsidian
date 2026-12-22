@@ -53,6 +53,71 @@ it("reading the old edit between analysis and delivery leaves a new edit unread 
   assert.equal(delivery.inbox("bob")[0].change.base, first);
 });
 
+for (const joined of [false, true]) it("reading a " + (joined ? "combined" : "single") + " edit covers only the commits shown, even when another device pulls the whole session", async t => {
+  const team = createTeam(t, { files: plan() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  const lines = [];
+  const write = (text, session = OTHER_SESSION) => {
+    lines.push(text);
+    return team.commit("carol", plan(...lines), { session });
+  };
+  if (joined) {
+    write("First session.", SESSION);
+    await finish(team, desk);
+  }
+  const first = write("Before the pause.");
+  await desk.pulled();
+  await team.clock.advance(85000);
+  await desk.cycle();
+  assert.deepEqual(desk.rows().map(r => r.added), [lines.length]);
+  readAll(desk);
+  await team.share(desk, laptop);
+  const second = write("The price has changed.");
+  for (const device of [desk, laptop]) {
+    await finish(team, device);
+    const unread = device.plugin.activity("bob").filter(r => !r.read);
+    assert.deepEqual(unread.map(r => [r.added, r.change?.base, r.change?.head]), [[1, first, second]], device.name);
+  }
+  assert.equal(desk.rows().filter(r => r.read).length, 1);
+  await desk.restart();
+  readAll(laptop);
+  await team.share(laptop, desk);
+  assert.deepEqual(desk.unread(), []);
+  write("And so has the deadline.");
+  await finish(team, desk);
+  assert.deepEqual(desk.plugin.activity("bob").filter(r => !r.read).map(r => [r.added, r.change?.base]), [[1, second]]);
+});
+
+it("a legacy read mark on the original row does not cover a continuation with its own ID", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  const first = team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, bob);
+  const [row] = bob.rows();
+  bob.plugin.store().set(`r:${row.id}`, 1);
+  bob.plugin.changed();
+  assert.deepEqual(bob.unread(), []);
+  team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  await finish(team, bob);
+  assert.deepEqual(bob.plugin.activity("bob").filter(r => !r.read).map(r => r.change?.base), [first]);
+});
+
+it("a read mark arriving after a longer version of the session never hides the unseen tail", async t => {
+  const team = createTeam(t, { files: plan() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, desk);
+  readAll(desk);
+  team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  await finish(team, laptop);
+  await team.share(desk, laptop);
+  assert.equal(laptop.unread().length, 1);
+  readAll(laptop);
+  await team.share(laptop, desk);
+  await finish(team, desk);
+  assert.deepEqual(desk.unread(), []);
+});
+
 it("a rebuilt stretch of Git history still matches a remembered edit older than six hours", async t => {
   const team = createTeam(t, { files: plan() });
   const bob = await team.ready("bob");
@@ -113,6 +178,37 @@ it("a typo fix after an announcement stays quiet while a rewritten request still
   team.commit("alice", mention("@小鲍 tell Carol to delay the launch."), { session: SESSION });
   await finish(team, bob);
   assert.deepEqual(bob.unread().map(r => r.kind), ["mention"]);
+});
+
+for (const early of [false, true]) it("a typo corrected after a " + (early ? "five-minute" : "finished") + " mention stays read on a device that pulls both versions together", async t => {
+  const team = createTeam(t, { files: mention() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  const first = "@小鲍 please chek the list before noon today.";
+  if (early) {
+    for (let i = 0; i < 9; i++) {
+      team.commit("alice", mention(first, "Word ".repeat(i + 1)), { session: SESSION });
+      await desk.pulled();
+      await team.clock.advance(45000);
+    }
+  } else {
+    team.commit("alice", mention(first), { session: SESSION });
+    await finish(team, desk);
+  }
+  assert.deepEqual(desk.unread().map(r => r.kind), ["mention"]);
+  readAll(desk);
+  if (!early) await team.share(desk, laptop);
+  const corrected = first.replace("chek", "check");
+  team.commit("alice", mention(corrected, "Final."), { session: SESSION });
+  await finish(team, desk);
+  assert.deepEqual(desk.rows().map(r => r.read), [true]);
+  if (early) await team.share(desk, laptop);
+  const banners = laptop.banners.length;
+  await finish(team, laptop);
+  assert.deepEqual(laptop.unread(), []);
+  assert.equal(laptop.banners.length, banners);
+  team.commit("alice", mention(corrected, "@小鲍 revise the offer."), { session: SESSION });
+  await finish(team, laptop);
+  assert.deepEqual(laptop.unread().map(r => r.kind), ["mention"]);
 });
 
 it("a single unread mention row covers every line that joined it when another device pulls the lines separately", async t => {

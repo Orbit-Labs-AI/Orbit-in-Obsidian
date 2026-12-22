@@ -14,9 +14,9 @@ const splitActors = actors => {
   for (const [login, bucket] of Object.entries(isObj(actors) ? actors : {})) {
     const { cursor = null, ...body } = isObj(bucket) ? bucket : {};
     if (Array.isArray(body.inbox)) body.inbox = body.inbox.map(row => {
-      if (!row?.parts && !row?.mentionChange) return row;
-      const { parts, mentionChange, ...legacy } = row;
-      (coverage[login] ||= {})[row.id] = { parts, mentionChange };
+      if (!row?.parts && !row?.mentionChange && !row?.editHeads) return row;
+      const { parts, mentionChange, editHeads, ...legacy } = row;
+      (coverage[login] ||= {})[row.id] = { parts, mentionChange, editHeads };
       return legacy;
     });
     bodies[login] = body;
@@ -85,6 +85,7 @@ class DeliveryStore {
         const info = file.coverage?.[login]?.[row?.id];
         if (info?.parts) row.parts = info.parts;
         if (info?.mentionChange) row.mentionChange = info.mentionChange;
+        if (info?.editHeads) row.editHeads = info.editHeads;
       }
     }
     const base = isObj(data) ? data : this.initial();
