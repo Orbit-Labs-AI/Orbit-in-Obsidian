@@ -447,8 +447,8 @@ describe("kit-styles: one kit stylesheet per document", () => {
   it("returns null for a document without a head", () => {
     const { loadKit } = styleBundles();
     const kit = loadKit();
-    assert.equal(kit.ensureKitStyles({ nodeType: 9, head: null, createElement() {} }), null);
-    assert.equal(kit.ensureKitStyles(null), null);
+    assert.ok(kit.ensureKitStyles({ nodeType: 9, head: null, createElement() {} }) === null);
+    assert.ok(kit.ensureKitStyles(null) === null);
   });
 
   it("leaves no listener, observer, frame or timer behind", () => {

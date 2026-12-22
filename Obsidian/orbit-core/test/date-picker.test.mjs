@@ -33,7 +33,7 @@ describe("date picker on the overlay stack", () => {
     assert.equal(counters.mutationObservers, 0);
     field.remove();
     environment.fireResize();
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
     assert.equal(environment.listenerCount(doc), 0);
     assert.equal(environment.listenerCount(environment.win), 0);
     assert.equal(counters.observers, 0);
@@ -51,7 +51,7 @@ describe("date picker on the overlay stack", () => {
     assert.deepEqual(picked, []);
     key(input, "Enter");
     assert.deepEqual(picked, ["2031-05-06"]);
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("an outside press keeps a complete typed date, and only a complete one", () => {
@@ -96,7 +96,7 @@ describe("date picker on the overlay stack", () => {
     assert.equal(first.getAttribute("aria-expanded"), "false");
     assert.equal(second.getAttribute("aria-expanded"), "true");
     second.click();
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("a field disabled while its picker is open takes no choice", () => {
@@ -108,7 +108,7 @@ describe("date picker on the overlay stack", () => {
     field.disabled = true;
     panelOf(doc).querySelector("button.orbit-ui-pop-row").click();
     assert.deepEqual(changes, []);
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("Escape while a date is being composed leaves the picker open", () => {
@@ -123,7 +123,7 @@ describe("date picker on the overlay stack", () => {
     assert.ok(panelOf(doc));
     environment.event(input, "compositionend");
     escape.handler({ isComposing: false });
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
   });
 
   it("opened from inside a popover, it is that popover's child: a press inside the picker keeps the popover open", () => {
@@ -145,7 +145,7 @@ describe("date picker on the overlay stack", () => {
     picker.openDatePicker(environment.element("button", { text: "Due" }), { owner: plugin, onPick: value => picked.push(value) });
     typeInto(environment, panelOf(doc).querySelector(".orbit-ui-date-picker-input"), "2031-05-06");
     assert.equal(overlay.closeOverlays(plugin), 1);
-    assert.equal(panelOf(doc), null);
+    assert.ok(panelOf(doc) === null);
     assert.deepEqual(picked, []);
   });
 });

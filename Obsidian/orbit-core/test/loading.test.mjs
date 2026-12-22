@@ -339,7 +339,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(content.textContent, "a,b");
     assert.equal(writes.length, 0);
     assert.equal(content.className, "orbit-ui-load-content");
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(host.getAttribute("aria-busy"), null);
     const line = progressOf(host);
     assert.equal(line.hidden, true);
@@ -355,7 +355,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(statusOf(host).textContent, "正在更新…");
     calls[1].resolve(["a", "b", "c"]);
     await settle();
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(content.textContent, "a,b,c");
     assert.equal(env.clock.size, 0);
@@ -372,7 +372,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await settle();
     assert.equal(line.hidden, true);
     assert.equal(line.isConnected, false);
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     await env.clock.advance(5000);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(env.clock.size, 0);
@@ -389,14 +389,14 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(byClass(shape, "orbit-ui-skeleton-row").length, 4);
     assert.equal(host.getAttribute("aria-busy"), "true");
     assert.equal(content.hidden, true);
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     await env.clock.advance(env.loading.SLOW_NOTICE_MS - 1);
     assert.equal(statusOf(host).textContent, "");
     await env.clock.advance(1);
     assert.equal(statusOf(host).textContent, "正在加载…");
     calls[0].resolve(["row"]);
     await settle();
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(host.getAttribute("aria-busy"), null);
     assert.equal(content.hidden, false);
     assert.equal(statusOf(host).textContent, "");
@@ -412,7 +412,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(skeletonOf(host));
     await env.clock.advance(1);
     assert.equal(state.busy, false);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     const box = errorOf(host);
     assert.ok(box);
     assert.ok(!box.classList.contains("mod-inline"));
@@ -422,7 +422,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(retry.textContent, "重试");
     retry.click();
     assert.equal(runs, 2);
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
     assert.ok(skeletonOf(host));
   });
 
@@ -441,7 +441,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(box.textContent.includes("Git 正忙。"));
     retryOf(box).click();
     assert.equal(calls.length, 2);
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
     assert.equal(content.textContent, "kept");
   });
 
@@ -457,7 +457,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     void state.request(run, { quiet: true, coalesce: true });
     calls[0].context.progress({ done: 1, total: 4, partial: ["kept", "part"] });
     await env.clock.advance(env.loading.SLOW_NOTICE_MS * 2);
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(host.getAttribute("aria-busy"), null);
     calls[0].resolve(["kept", "new"]);
@@ -471,10 +471,10 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     calls[1].reject(new Error("offline"));
     await settle();
     assert.equal(state.snapshot.phase, "error");
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(content.textContent, "kept,new");
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.deepEqual(pushed.map(record => [record.level, record.event, record.data.label, record.data.error.message]), [["error", env.loading.LOAD_QUIET_FAILED_EVENT, "Statistics", "offline"]]);
     assert.deepEqual(reported, []);
     state.retry();
@@ -486,7 +486,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     calls[3].reject(new Error("no sink"));
     await settle();
     assert.deepEqual(reported.map(error => error.message), ["no sink"]);
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
   });
 
   it("a system error is never shown: the surface says that it could not load, a failed retry of a save that it was not saved, and diagnostics get the messages", async () => {
@@ -531,12 +531,12 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     void state.request(run, { quiet: true });
     await env.clock.advance(env.loading.SLOW_NOTICE_MS);
     assert.ok(skeletonOf(host));
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     calls[0].reject(new Error("offline"));
     await settle();
-    assert.equal(skeletonOf(host), null);
-    assert.equal(errorOf(host), null);
+    assert.ok(skeletonOf(host) === null);
+    assert.ok(errorOf(host) === null);
     assert.equal(pushed.length, 1);
     assert.equal(env.clock.size, 0);
   });
@@ -565,8 +565,8 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(content.textContent, "day 1,day 2");
     calls[0].resolve(["day 1", "day 2", "day 3", "day 4"]);
     await settle();
-    assert.equal(skeletonOf(host), null);
-    assert.equal(progressOf(host), null);
+    assert.ok(skeletonOf(host) === null);
+    assert.ok(progressOf(host) === null);
   });
 
   it("coalesced refreshes keep one progress line on screen across the joined runs; it is never restarted", async () => {
@@ -585,7 +585,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(line.hidden, false);
     calls[1].resolve(["second"]);
     await settle();
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(oneByClass(host, "orbit-ui-load-content").textContent, "second");
   });
 
@@ -598,7 +598,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await env.clock.advance(3000);
     assert.equal(content.textContent, "first chunk");
     assert.equal(content.hidden, false);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.ok(errorOf(host).classList.contains("mod-inline"));
     assert.ok(errorOf(host).textContent.includes("加载用时过长。"));
   });
@@ -608,7 +608,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     const { host, state, content } = surfaceHarness(env, { value: ["on screen"] });
     void state.request(() => new Promise(() => {}));
     await env.clock.advance(env.loading.SLOW_NOTICE_MS + 10);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(byClass(host, "orbit-ui-spinner").length, 0);
     assert.equal(content.hidden, false);
     const kinds = [...host.children].map(node => node.className.split(" ")[0]);
@@ -638,7 +638,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await state.request(() => "good");
     assert.equal(content.hidden, false);
     assert.equal(content.textContent, "good");
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
   });
 
   it("a loader that changes and returns the same object is drawn again once its request settles, and not on every progress step", async () => {
@@ -666,13 +666,13 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(content.hidden, true);
     const step = Promise.withResolvers();
     void state.request(() => step.promise);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.ok(oneByClass(host, "orbit-ui-load-empty") === empty, "the expected element is still in place");
     await env.clock.advance(env.loading.PROGRESS_DELAY_MS);
     assert.equal(progressOf(host).hidden, false);
     step.resolve(["now there is one"]);
     await settle();
-    assert.equal(oneByClass(host, "orbit-ui-load-empty"), null);
+    assert.ok(oneByClass(host, "orbit-ui-load-empty") === null);
     assert.equal(content.hidden, false);
   });
 
@@ -682,7 +682,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     void state.request(() => new Promise(() => {}), { keepValue: false });
     assert.equal(content.hidden, true);
     assert.ok(skeletonOf(host));
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
   });
 
   it("a custom skeleton, empty state and error renderer receive their hosts and the retry action", async () => {
@@ -714,12 +714,12 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     state.destroy();
     view.destroy();
     assert.equal(env.clock.size, 0);
-    assert.equal(progressOf(host), null);
-    assert.equal(statusOf(host), null);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(progressOf(host) === null);
+    assert.ok(statusOf(host) === null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(countListeners(host), 0);
     view.update({ phase: "loading", value: null, error: null, progress: null, requestId: 9, quiet: false, at: 0 });
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(content.textContent, "kept");
     assert.equal(env.clock.size, 0);
   });
@@ -872,7 +872,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("仍然离线。"));
     loading.markFailed(item);
     assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("未保存。"));
-    assert.equal(retryOf(item), null);
+    assert.ok(retryOf(item) === null);
     loading.clearMark(item);
     assert.equal(item.children.length, 0);
     await clock.advance(loading.BUSY_DELAY_MS * 2);

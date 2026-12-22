@@ -640,7 +640,7 @@ describe("kit search inside a popover", () => {
     assert.equal(handle.el.isConnected, true);
     assert.equal(escape.handler({ isComposing: false }), false);
     assert.equal(handle.el.isConnected, false);
-    assert.equal(doc.querySelector(".orbit-ui-popover"), null);
+    assert.ok(doc.querySelector(".orbit-ui-popover") === null);
   });
 });
 
