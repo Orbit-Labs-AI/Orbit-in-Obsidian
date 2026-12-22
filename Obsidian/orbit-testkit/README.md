@@ -20,6 +20,10 @@ A test imports what it needs by path. The examples below are complete files for 
 | `disk.mjs` | One `fs` over memory or a temporary folder, with faults and changes from outside |
 | `adapter.mjs` | `app.vault.adapter` over any disk |
 | `vault.mjs` | Obsidian's vault over any disk: files, folders, events, cache and settings |
+| `obsidian.mjs`, `obsidian/` | App, plugins, metadata, links, Markdown editors, views, panes and controls |
+| `network.mjs`, `github.mjs` | Offline HTTP routes and GitHub branch state |
+| `contracts/`, `fakes/` | The same cases against providers and consumer fakes |
+| `index.mjs`, `compose.mjs` | One import and a host with checked teardown |
 | `program.mjs` | Clock, disk and loader as one program that can end and start again |
 | `schedule.mjs` | `explore()`: the orders in which pending operations can finish |
 | `crash.mjs` | `everyCrash()`: the end of a program at every write |
@@ -243,6 +247,27 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 ## Plugin and store lifecycles
 
 `pluginCases` runs the same registration and unload checks for all ten Team plugins. `storeCases` writes a value, closes the writer, opens a fresh module cache over the same disk and reads the value twice. The adapters in `test/store-contracts.test.mjs` cover the journal, document policy, legacy document metadata, history, project snapshots, notification delivery, sync conflicts and card heights. A new adapter supplies `read`, `write` and, when applicable, `close`.
+
+## Composition
+
+Import individual parts or use `index.mjs` from ESM or CommonJS. `await compose({ files, plugins, clock, disk, vault, dom, network, git })` supplies the missing test parts and starts the chosen plugins before restoring layout. Git is opt-in: pass a Git lab instead of a disk to work in a fresh clone. Share one clock among supplied parts. Each app has its own window and module registry. `dispose()` closes the host and reports timers, listeners, observers, windows, pending requests, Git processes and locks, file handles and watchers left behind. The caller still owns parts it supplied.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compose } from "../../orbit-testkit/index.mjs";
+
+test("typing in Live Preview changes the note on disk", async t => {
+  const host = await compose({ files: { "note.md": "before" } });
+  t.after(() => host.dispose());
+  const leaf = host.workspace.getLeaf(false);
+  const file = host.vault.getFileByPath("note.md");
+  await leaf.openFile(file);
+  leaf.view.editor.setValue("after");
+  await host.clock.advance(2000);
+  assert.equal(host.disk.text(file.path), "after");
+});
+```
 
 ## Short failures and memory
 

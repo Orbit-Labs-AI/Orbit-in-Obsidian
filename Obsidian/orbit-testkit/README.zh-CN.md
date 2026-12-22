@@ -20,6 +20,10 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `disk.mjs` | 内存或临时文件夹上的同一套 `fs`，可以注入故障，也可以从外部改文件 |
 | `adapter.mjs` | 任意磁盘上的 `app.vault.adapter` |
 | `vault.mjs` | 任意磁盘上的 Obsidian 仓库：文件、文件夹、事件、缓存和设置 |
+| `obsidian.mjs`、`obsidian/` | 应用、插件、元数据、链接、Markdown 编辑器、视图、窗格与控件 |
+| `network.mjs`、`github.mjs` | 离线 HTTP 路由和 GitHub 分支状态 |
+| `contracts/`、`fakes/` | 针对真实实现和调用方替身的共同用例 |
+| `index.mjs`、`compose.mjs` | 统一入口，以及会检查清理结果的宿主 |
 | `program.mjs` | 把时钟、磁盘和加载器合成一个可以结束、再启动的程序 |
 | `schedule.mjs` | `explore()`：未完成的操作可能以哪些顺序结束 |
 | `crash.mjs` | `everyCrash()`：让程序在每一次写入处结束 |
@@ -243,6 +247,27 @@ test("the Enter that ends a composition does not send the reply", () => {
 ## 插件和存储的生命周期
 
 十个团队版插件共用 `pluginCases` 检查注册与卸载。`storeCases` 写入一个值，关闭写入方，换一份模块缓存从同一磁盘重开，再读取两次。`test/store-contracts.test.mjs` 中的适配覆盖日志、页面权限、旧版页面元数据、历史、项目快照、通知投递、同步冲突和卡片高度。新适配需提供 `read`、`write`，如有关闭操作再提供 `close`。
+
+## 组合使用
+
+可以分别导入部件，也可在 ESM 或 CommonJS 中直接使用 `index.mjs`。`await compose({ files, plugins, clock, disk, vault, dom, network, git })` 补齐缺少的测试部件，按指定顺序启动插件，再恢复布局。Git 默认关闭；要在新克隆里测试，用 Git 实验环境代替磁盘。传入的部件应共用一个时钟。每个应用的窗口和模块注册表彼此独立。`dispose()` 关闭宿主，报告遗留的定时器、监听器、观察器、窗口、待处理请求、Git 进程和锁、文件句柄和磁盘监听。调用方仍负责清理自己提供的部件。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compose } from "../../orbit-testkit/index.mjs";
+
+test("typing in Live Preview changes the note on disk", async t => {
+  const host = await compose({ files: { "note.md": "before" } });
+  t.after(() => host.dispose());
+  const leaf = host.workspace.getLeaf(false);
+  const file = host.vault.getFileByPath("note.md");
+  await leaf.openFile(file);
+  leaf.view.editor.setValue("after");
+  await host.clock.advance(2000);
+  assert.equal(host.disk.text(file.path), "after");
+});
+```
 
 ## 简短的失败信息与内存
 

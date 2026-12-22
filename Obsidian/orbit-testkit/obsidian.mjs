@@ -18,7 +18,7 @@ const offline = () => { throw new Error("Supply an offline route or a test proce
 const none = Object.freeze({ request: offline, get: offline, connect: offline, createConnection: offline });
 
 export function createObsidian(options = {}) {
-  const clock = options.clock ?? options.vault?.clock ?? options.dom?.clock ?? createClock();
+  const clock = options.clock ?? options.vault?.clock ?? options.dom?.clock ?? options.disk?.clock ?? options.network?.clock ?? createClock();
   const disk = options.disk ?? options.vault?.disk ?? createMemoryDisk(options.files, { clock });
   const vault = options.vault ?? createVault(disk, { clock });
   const dom = options.dom ?? createDom({ clock, platform: disk.platform });
