@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](rights.md) | 简体中文
 
-所有插件里谁能做什么，在哪里检查，撤销又会收回什么。这些权限用来安排团队的分工，不用来保密：每台设备上都有整个知识库。它们也拦不住手工做的 Git 提交；只有受保护的路径，在开启 `gitHook` 后例外（见 `team-files` 页）。成员看到什么，见指南 `pages` 和 `maintainers`。
+所有插件里谁能做什么，在哪里检查，撤销又会收回什么。这些权限用来安排团队的分工，不用来保密：每台设备上都有整个知识库。它们也拦不住手工做的 Git 提交；只有[受保护的路径](team-files.zh-CN.md#受保护的路径)，在开启 `gitHook` 后例外。成员看到什么，见指南 `pages` 和 `maintainers`。
 
 源码：`Obsidian/orbit-core/collab` 中的 `access.js` 和 `permissions.js`、`Obsidian/orbit-identity/src/access.js`、`Obsidian/orbit-sync/src/engine-access.js`，以及各表中的文件
 
@@ -15,7 +15,7 @@ added: 2026-12-23
 | 谁 | 指的是 |
 | --- | --- |
 | 成员 | 这台设备上的 Git 给出的登录名（见 `people-and-pages` 页） |
-| 维护者、管理员 | 同一批人：`sync.json` 的 `maintainers` 里，经 Orbit Sync 核实的人（见 `team-files` 页）。Orbit Sync 没有给出回答时，以这个文件为准；文件没有写明任何人，就没有管理员 |
+| 维护者、管理员 | 同一批人：`sync.json` 的 `maintainers` 里，经 Orbit Sync [核实](team-files.zh-CN.md#以谁的版本为准)的人。Orbit Sync 没有给出回答时，以这个文件为准；文件没有写明任何人，就没有管理员 |
 | 页面的所有者、编辑者、负责人 | 所有者是页面里的 `Owner`，编辑者和负责人写在页面的共享记录里（见 `people-and-pages` 页） |
 | 文件夹的负责人、编辑者 | `access.json` 里的规则指定的人 |
 | 拍板成员 | 团队设置里的 `tieBreaker`。拍板成员并不因此成为管理员 |
@@ -52,9 +52,9 @@ added: 2026-12-23
 | 层 | 它的答案 | 何时有效 |
 | --- | --- | --- |
 | 路径、规则 | 指向知识库外面的路径会被拒绝（`unknown`）。规则读完之前，所有人都要等（`loading`） | 始终 |
-| 账号 | 还不知道登录名时，所有人都要等（`unknown`） | 在团队知识库里；在其他知识库里，只限要署名的内容 |
+| 账号 | 还不知道登录名时，所有人都要等（`unknown`）；提交时，只有受限的内容要等 | 在团队知识库里；在其他知识库里，只限要署名的内容 |
 | 维护者 | 允许 | 始终 |
-| 受保护的路径 | 拒绝（`protected`；见 `team-files` 页） | 始终 |
+| [受保护的路径](team-files.zh-CN.md#受保护的路径) | 拒绝（`protected`） | 始终 |
 | 文件夹的负责人 | 允许 | 始终 |
 | 页面自己的编辑权限 | `owner` 只让所有者通过，`participants` 还让编辑者和负责人通过。其他人被拒绝（`document`）；记录读完之前，他们要等（`loading`） | 始终；对正文，开启 `enforce` 后才会拒绝 |
 | 页面的所有者和编辑者 | 允许 | 始终 |
@@ -62,11 +62,11 @@ added: 2026-12-23
 
 1. 移动或改名时，原位置和新位置都要问；文件夹还要问其中的全部内容。
 2. 只有 Markdown 页面有自己的编辑权限。
-3. 在下面的表里，*可以改正文*的人通过了这些层。*可以编辑页面*的人还通过了页面自己的编辑权限，不论 `enforce` 是否开启；在这一点上，文件夹的负责人没有特权。
+3. 在下面的表里，“可以改正文”的人通过了这些层；“可以编辑页面”的人还通过了页面自己的编辑权限，不论 `enforce` 是否开启；在这一点上，文件夹的负责人没有特权。
 4. 在成员的任务页上，最后一层不阻止任何人编辑，因为每个任务有自己的编辑权限。替其他成员创建这个页面时，这一层照样有效。
 5. 写入的前一刻会再问一次。权限或账号变了，就什么都不写。
 6. 拉取带来的内容不判断，团队文件除外。[协作存储](store.zh-CN.md)里，提交时只判断对其他成员的页面记录所做的改动；其余内容在读取时检查（[不算数的文件](journal.zh-CN.md#不算数的文件)、`people-and-pages` 页）。
-7. 只属于本人的事，维护者也不能代做：投票、回应，修改评论的文字、成员名片或保存的视图，撤回通知，替审阅人给出意见。
+7. 只属于本人的事，维护者也不能代做：投票、回应，修改评论的文字、成员名片或保存的视图，撤回通知，给出审阅人的意见。
 
 ### `enforce` 改变什么
 
@@ -75,7 +75,7 @@ added: 2026-12-23
 | 文件夹规则或页面自己的编辑权限不让改的页面 | 提示条写明由谁负责，并注明**当前仅提示**。正文仍然可以改 | 编辑器、属性和标题都锁住 |
 | 新建、移动、改名、归档和删除文件；卡片、发布、重新发送提及 | 放行，在文件列表里会提醒 | 拒绝 |
 | Orbit 为页面写的内容，例如人员 | 只看页面自己的编辑权限 | 文件夹规则也要看 |
-| Orbit Sync | 除了受保护的内容，全部提交 | 各层拒绝的修改会暂留；维护者的设备列出越过它们的提交（见 `team-files` 页） |
+| Orbit Sync | 除了受保护的内容，全部提交 | 各层拒绝的修改会[暂留](team-files.zh-CN.md#暂留的修改)；维护者的设备列出越过它们的提交 |
 
 ## 页面和文件夹
 
@@ -84,7 +84,7 @@ added: 2026-12-23
 | 改页面的正文 | 通过各层的人 | `orbit-identity/src/access.js`（`lockView`、`decorate`） | 编辑器、属性、标题 | 无；Agent 先用 `access.check` 询问 | 受保护：另存，并恢复团队的版本（`orbit-sync/src/engine.js`，`protect`）。否则暂留（`engine-access.js`，`verdictOf`），除非 `access-guard.js`（`judgeChange`）放行 |
 | 新建页面 | 同上，按新路径判断 | `orbit-identity/src/plugin.js`（`createAttributedNote`）、`workspace.js`（`createDocument`） | 对话框、文件列表 | `document.create` | 同上 |
 | 在文件列表里移动、改名、复制或删除 | 同上，文件夹里的全部内容都要通过。复制按新位置判断，受保护的文件不能复制。知识库最上层和一级文件夹：[维护者](split-view.zh-CN.md#谁可以改什么) | `policy.js`（`mayChange`） | 拖动、菜单、按键、粘贴 | 无 | 同上；移动的两端一起暂留（`pairMoves`） |
-| 归档、删除或恢复，连同关联内容 | 可以移动或删除每一个文件的人。不能移动的附件留在原处；每个任务、投票和讨论各自检查权限 | `lifecycle-service.js`（`assertMay`） | 对话框、菜单、Obsidian 自己的删除 | `document.archive`、`document.delete`、`document.restore` | 同上 |
+| [归档、删除或恢复](lifecycle.zh-CN.md)，连同关联内容 | 可以移动或删除每一个文件的人。不能移动的附件留在原处；每个任务、投票和讨论各自检查权限 | `lifecycle-service.js`（`assertMay`） | 对话框、菜单、Obsidian 自己的删除 | `document.archive`、`document.delete`、`document.restore` | 同上 |
 | 完成中途停下的操作 | 执行它的成员，或管理员 | `lifecycle-service.js`（`mayFinish`） | 清理对话框 | `lifecycle.retry` | 同上 |
 | 作者、审阅人、属性的顺序 | 可以编辑页面的人；一次处理所有页面，只有维护者可以 | `identity-extension.js`（`assertNoteEdit`、`normalizeAll`） | 属性字段、命令 | `document.author`、`document.authors`、`document.reviewers`、`document.normalize`、`document.normalizeAll` | 同正文 |
 | 把页面交给另一位所有者 | 所有者或管理员；页面没有所有者时，作者也可以 | `identity-extension.js`（`setOwner`） | 属性字段 | `document.owner` | 同正文 |
@@ -145,10 +145,10 @@ added: 2026-12-23
 | 撤销 | 由谁 | 收回什么 | 先检查什么 | 遇到什么就停 | 文件 |
 | --- | --- | --- | --- | --- | --- |
 | 恢复受保护的文件 | 成员设备上的 Orbit Sync | 这次修改；成员的版本放进保留文件夹 | 复制之后，文件没有再变 | 又出现同样的文字，或者 10 分钟内恢复了 3 次：文件保持原样，不提交 | `orbit-sync/src/engine.js`（`protect`） |
-| 恢复团队文件或构建版本（见 `team-files` 页） | Orbit Sync | 成员写的文件版本；启动不了的构建版本 | 从 Git 历史看，这个版本是谁写的；构建版本的文件此后都没有变 | 其他情况，或者没有更早的版本：设备保留现有的 | `config-sync.js`（`filterCommit`）、`held-files.js`（`restoreTrusted`、`putBackBuild`） |
+| 恢复[团队文件](team-files.zh-CN.md)或构建版本 | Orbit Sync | 成员写的文件版本；启动不了的构建版本 | 从 Git 历史看，这个版本是谁写的；构建版本的文件此后都没有变 | 其他情况，或者没有更早的版本：设备保留现有的 | `config-sync.js`（`filterCommit`）、`held-files.js`（`restoreTrusted`、`putBackBuild`） |
 | 放弃暂留的修改 | 使用这台设备的人 | 这次修改；副本放进保留文件夹 | 复制之后，文件没有再变 | 又变过的文件保持原样 | `engine-access.js`（`discardHeld`） |
 | 撤销大量删除 | 使用这台设备的人 | 这次删除，按最近一次提交恢复 | 文件仍然不在 | 已经重新出现的文件 | `orbit-sync/src/engine.js`（`restoreDeletions`） |
-| 采用冲突的另一个版本，或者两个都要 | 可以改这个文件的人 | 留存的那个版本 | 段落还在原处；如果是整个文件，冲突之后没有变过 | 有更新的内容：什么都不替换，冲突保留 | `conflicts.js`（`assertUntouched`、`rewrite`） |
+| 采用冲突的另一个版本，或者两个都要 | 可以改这个文件的人 | 留存的那个版本 | 段落或文件还是冲突留下的样子 | 有更新的内容：它留下，冲突也保留 | `conflicts.js`（`assertUntouched`、`rewrite`） |
 | 恢复永久删除的评论或投票 | 删除它的人，或管理员 | 这次删除，包括一起删除的全部内容 | 删除回执还在 | 另一次删除也包括它 | `journal.js`（`restore`） |
 | 撤销刚开始的投票 | 投票的所有者 | 投票和它的投票块；由列表转成的，列表会回来 | 投票块还在页面里 | 改过的投票块会留下，并告诉成员 | `orbit-decisions/src/plugin.js`（`undoStart`）、`blocks.js`（`removePlacement`） |
 | 恢复已归档的页面，或者随删除的页面一起处理的内容 | 可以把每一个文件移回去的人。如果页面不是用这个命令恢复的：执行那次操作的成员的设备，1 天后还有维护者的 | 移动、附件和记录，各自检查权限；不包括别的操作所做的 | 按 ID 或文字，确实是当时那一页 | 原位置有了另一个页面：恢复到它旁边 | `lifecycle-service.js`（`restore`、`bringBack`、`reconcile`）、`lifecycle-items.js`（`STEP_UNDO`） |

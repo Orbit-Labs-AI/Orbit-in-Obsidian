@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](rights.zh-CN.md)
 
-Who may do what in all plugins, where it is checked, and what an undo takes back. These rights order the work of a team and keep nothing secret: every device holds the whole vault. Nor do they stop a commit made with Git by hand, except on protected paths with `gitHook` (page `team-files`). The guides `pages` and `maintainers` explain what members see.
+Who may do what in all plugins, where it is checked, and what an undo takes back. These rights order the work of a team and keep nothing secret: every device holds the whole vault. Nor do they stop a commit made with Git by hand, except on [protected paths](team-files.md#protected-paths) with `gitHook`. The guides `pages` and `maintainers` explain what members see.
 
 Source: `access.js` and `permissions.js` in `Obsidian/orbit-core/collab`, `Obsidian/orbit-identity/src/access.js`, `Obsidian/orbit-sync/src/engine-access.js`, and the files in the tables
 
@@ -15,7 +15,7 @@ Source: `access.js` and `permissions.js` in `Obsidian/orbit-core/collab`, `Obsid
 | Who | Is |
 | --- | --- |
 | Member | The login that Git names on this device (page `people-and-pages`) |
-| Maintainer, admin | The same people: the `maintainers` of `sync.json` as Orbit Sync has verified them (page `team-files`). Without an answer from Orbit Sync the file decides; if it names nobody, there is no admin |
+| Maintainer, admin | The same people: the `maintainers` of `sync.json` as Orbit Sync has [verified](team-files.md#whose-version-counts) them. Without an answer from Orbit Sync the file decides; if it names nobody, there is no admin |
 | Owner, editors, assignees of a page | `Owner` in the page; the others in its shared record (page `people-and-pages`) |
 | Owners, editors of a folder | The rules in `access.json` |
 | Tie-breaker | `tieBreaker` in the team settings. It makes nobody an admin |
@@ -41,7 +41,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 3. `editors` holds logins, `["*"]` for every member, or `[]` for the owners alone. Without the field the folder above decides; without any, every member may edit.
 4. The file has at most 200 rules and 64 KiB, a list 100 logins, `duty` 200 characters.
 5. A rule with a mistake restricts nothing; the others count.
-6. Only a missing file means that there are no rules. For one that is damaged or has a newer `schema`, the newest version in Git that can be read counts; for one that cannot be opened, the version read last. Without any, a damaged file restricts nothing, and one that cannot be opened lets nobody edit until it can.
+6. Only a missing file means no rules. For one that is damaged or has a newer `schema`, the newest version in Git that can be read counts; for one that cannot be opened, the version read last. Without any, a damaged file restricts nothing, and one that cannot be opened lets nobody edit until it can.
 7. A change is refused while the file cannot be read or holds something unknown, so no rule is lost.
 8. When a maintainer renames or moves a folder or file in Obsidian, its rule goes along.
 
@@ -52,9 +52,9 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Layer | Its answer | In force |
 | --- | --- | --- |
 | Path, rules | A path that leads out of the vault is refused (`unknown`). Everybody waits until the rules are read (`loading`) | Always |
-| Account | Everybody waits until the login is known (`unknown`) | In a team's vault; elsewhere for what is written in a name |
+| Account | Everybody waits until the login is known (`unknown`); at commit only what is restricted | In a team's vault; elsewhere for what is written in a name |
 | Maintainer | Allowed | Always |
-| Protected path | Refused (`protected`; page `team-files`) | Always |
+| [Protected path](team-files.md#protected-paths) | Refused (`protected`) | Always |
 | Owner of the folder | Allowed | Always |
 | Permission of the page | `owner` lets only its owner pass, `participants` also its editors and assignees. The others are refused (`document`); until the record is read they wait (`loading`) | Always; for the text, the refusal only with `enforce` |
 | Owner and editors of the page | Allowed | Always |
@@ -66,16 +66,16 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 4. On a member's task page the last layer keeps nobody from editing, because each task has its own permission. It counts when somebody creates this page for another member.
 5. A right is asked again right before the write. If it or the account has changed, nothing is written.
 6. What a pull brings is not judged, except for team files. Of the [store](store.md), a commit judges only other members' page records; everything else is checked when it is read ([Files that do not count](journal.md#files-that-do-not-count), page `people-and-pages`).
-7. A maintainer cannot do for others what belongs to one person: vote, react, change the words of a comment, a card or a saved view, withdraw a notice, or give the verdict of a reviewer.
+7. A maintainer cannot do for others what belongs to one person: vote, react, change a comment's words, a member's card or a saved view, withdraw a notice, give a reviewer's verdict.
 
 ### What `enforce` changes
 
 | | Off | On |
 | --- | --- | --- |
-| A page closed by a folder rule or its own permission | A bar names who is in charge, with **A notice only for now**. The text can be changed | Editor, properties and title are locked |
+| A page closed by a folder rule or its own permission | A bar names who is in charge, with **A notice only for now**; the text is open | Editor, properties and title are locked |
 | New, moved, renamed, archived and deleted files; cards, publishing, sending mentions again | Go through, in the file lists with a reminder | Are refused |
 | What Orbit writes about the page, such as its people | Only the permission of the page counts | The folder rules count too |
-| Orbit Sync | Commits all that is not protected | Holds what the layers refuse; a maintainer's device lists commits that crossed them (page `team-files`) |
+| Orbit Sync | Commits all that is not protected | [Holds](team-files.md#held-changes) what the layers refuse; a maintainer's device lists commits that crossed them |
 
 ## Pages and folders
 
@@ -84,8 +84,8 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Change the text of a page | Who passes the layers | `orbit-identity/src/access.js` (`lockView`, `decorate`) | Editor, properties, title | None; an agent asks `access.check` first | Protected: put aside, the team's version comes back (`orbit-sync/src/engine.js`, `protect`). Else held (`engine-access.js`, `verdictOf`), unless `access-guard.js` (`judgeChange`) lets it through |
 | Create a page | The same, at the new path | `orbit-identity/src/plugin.js` (`createAttributedNote`), `workspace.js` (`createDocument`) | Dialog, file lists | `document.create` | The same |
 | Move, rename, copy or delete in the file lists | The same, for all that is in a folder. A copy is asked at the new place, and no protected file is copied. The top of the vault and its folders: [maintainers](split-view.md#who-may-change-what) | `policy.js` (`mayChange`) | Drag, menu, keys, paste | None | The same; both ends of a move are held together (`pairMoves`) |
-| Archive, delete or restore with all that belongs to it | Who may move or delete every file. An attachment they may not move stays; each task, vote and thread asks for its own right | `lifecycle-service.js` (`assertMay`) | Dialog, menu, Obsidian's own delete | `document.archive`, `document.delete`, `document.restore` | The same |
-| Finish what stopped half way | The member who ran it, or an admin | `lifecycle-service.js` (`mayFinish`) | Clean-up dialog | `lifecycle.retry` | The same |
+| [Archive, delete or restore](lifecycle.md) with all that belongs to it | Who may move or delete every file. An attachment they may not move stays; each task, vote and thread asks for its own right | `lifecycle-service.js` (`assertMay`) | Dialog, menu, Obsidian's own delete | `document.archive`, `document.delete`, `document.restore` | The same |
+| Finish what stopped halfway | The member who ran it, or an admin | `lifecycle-service.js` (`mayFinish`) | Clean-up dialog | `lifecycle.retry` | The same |
 | Authors, reviewers, order of the properties | Who may edit the page; for all pages at once, maintainers | `identity-extension.js` (`assertNoteEdit`, `normalizeAll`) | Fields, commands | `document.author`, `document.authors`, `document.reviewers`, `document.normalize`, `document.normalizeAll` | As the text |
 | Hand the page to another owner | Its owner or an admin; an author while it has no owner | `identity-extension.js` (`setOwner`) | Field | `document.owner` | As the text |
 | Permission, editors, priority, assignees and linked vote of a page | The first two: its owner or an admin. The others: who may edit the page | `permissions.js` (`assertCanEdit`), `document-store.js` (`saveDocument`) | Dialog, menu, Board | `document.update` | Store. With `enforce` a change in another member's record file is held (`page-policies.js`, `foreignWriter`) |
@@ -97,7 +97,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Action | Who may | Checked in | Interface, commands | Agent bridge | Orbit Sync at commit |
 | --- | --- | --- | --- | --- | --- |
 | Create a task | Who may edit the task page it goes to and, below a restricted task, may change that one too | `workspace.js` (`createOne`), `task-relations.js` (`assertRelations`) | Board, conversions, **Ask to edit** | `task.create`, `task.accept` | Edits of members' task pages go through (`board-page.js`, `boardPageExempt`) |
-| Change, finish or archive a [task](tasks.md#changing-a-task) | Whom the task's permission lets in, if they may edit its page. The permission and its editors: the owner or an admin | `workspace.js` (`_updateTask`, `_toggleTask`) | Board, inbox | `task.update`, `task.toggle`, `task.link`, `task.unlink` | The same; a to-do in another page as its text |
+| Change, finish or archive a [task](tasks.md#changing-a-task) | Whom the task's permission lets in, if they may edit its page. Permission and editors: the owner or an admin | `workspace.js` (`_updateTask`, `_toggleTask`) | Board, inbox | `task.update`, `task.toggle`, `task.link`, `task.unlink` | The same; a to-do in another page as its text |
 | Start a vote, save a draft | Everybody; into a page unless it is protected. To turn a list into a vote: who may change the text | `blocks.js` (`checkPlacement`) | Slash menu, commands | `decision.create`, `decision.propose` | The block of one's own vote goes through (`access-guard.js`, `decisionStretch`) |
 | Edit, end, reopen, link, apply, archive or delete a vote, settle its conflict | Its owner or an admin. Archived, it can only be unarchived; while its page is deleted, nothing changes it. A page review is decided on its page | `owner-gate.js` (`ownerGate`), `orbit-decisions/src/plugin.js` (`endVote`) | Dialog, Board | `decision.edit`, `decision.end`, `decision.open`, `decision.conclude`, `decision.link`, `decision.apply`, `decision.delete`; none to archive | Store |
 | Break a tie | The tie-breaker, in decision format 1 only one who may end the vote. Without a tie-breaker, the owner of the vote | `journal.js` (`tiebreak`), `vote-view.js` (`endPlan`) | Dialog | `decision.tiebreak`, `decision.end` | Store |
@@ -116,7 +116,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Action | Who may | Checked in | Interface, commands | Agent bridge | Orbit Sync at commit |
 | --- | --- | --- | --- | --- | --- |
 | Send or withdraw a notice | Every member in their own name, also with co-senders. Only the sender withdraws it | `orbit-notify/src/notices.js` (`postNotice`, `withdrawNotice`) | Board | `notify.notice`, `notify.review`, `notify.withdraw` | Store |
-| Send the mentions of a page again | Its owner, its authors, maintainers and whom `orbit_notify_senders` lists, if they may change the text | `resend.js` (`mayResend`), `orbit-notify/src/plugin.js` (`resendMentions`) | Command, menu | `notify.resend` | Store |
+| Send the mentions of a page again | Owner, authors, maintainers and whom `orbit_notify_senders` lists, if they may change the text | `resend.js` (`mayResend`), `orbit-notify/src/plugin.js` (`resendMentions`) | Command, menu | `notify.resend` | Store |
 | Announce a release | Maintainers | `releases.js` (`trustedRelease`) | None | None | Store |
 
 ## Team files
@@ -126,7 +126,7 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Folder rules and `enforce` | Maintainers | `orbit-identity/src/access.js` (`write`) | Dialog, settings | `access.set`, `access.remove`; none for `enforce` | A member's version is undone and counts nowhere (`config-sync.js`, `filterCommit`) |
 | Maintainers, protected paths, shared settings, sidebars, Obsidian's settings, builds | Maintainers | `config-policy.js` (`classify`), `trust.js` (`authorship`) | A member's controls are locked | None | The same |
 | Which folder belongs to which repository; registries | Maintainers, the registries by hand | `orbit-projects/src/plugin.js` (`changeBindings`), `lifecycle-monitor.js` (`declarations`) | Settings, menu | `projects.set` | The same |
-| Tie-breaker, format of decisions | Everybody while there is no tie-breaker, then only this member | `team-admin.js` (`saveTeamPatch`) | Settings | `team.set` | Store |
+| Tie-breaker, format of decisions | Everybody while there is none, then only the tie-breaker | `team-admin.js` (`saveTeamPatch`) | Settings | `team.set` | Store |
 | Move the store | The tie-breaker | `store-ops.js` (`moveClaimedStore`) | Settings | `store.migrate` | Store, in one commit |
 | Clean up shared files, compact the history of tasks | Admins | `maintenance.js` (`clean`), `request-router.js` (`dispatchRequest`) | Clean-up dialog | `maintenance.clean` with `shared`, `history.compact` | Store, in one commit |
 | Folders that Orbit reads; places on the whiteboard | Everybody | `workspace.js` (`configure`, `setBoardLayout`) | Board, **Scan scope…** | None; `board.layout.set` | Store |
@@ -145,16 +145,16 @@ The folder rules are the team file `Tools/obsidian/access.json`. Orbit Identity 
 | Undo | Who may | Takes back | Checks first | Stops at | File |
 | --- | --- | --- | --- | --- | --- |
 | A protected file comes back | Orbit Sync on a member's device | The change; the member's version goes to the kept folder | The file is unchanged since the copy | The same text again, or 3 times in 10 minutes: it stays, uncommitted | `orbit-sync/src/engine.js` (`protect`) |
-| A team file or a build comes back (page `team-files`) | Orbit Sync | A member's version of the file; a build that does not start | Who wrote the version, in Git's history; no file of the build has changed since | Otherwise, or if nothing earlier is known, the device keeps what it has | `config-sync.js` (`filterCommit`), `held-files.js` (`restoreTrusted`, `putBackBuild`) |
+| A [team file](team-files.md) or a build comes back | Orbit Sync | A member's version of the file; a build that does not start | Who wrote the version, in Git's history; no file of the build has changed since | Otherwise, or if nothing earlier is known, the device keeps what it has | `config-sync.js` (`filterCommit`), `held-files.js` (`restoreTrusted`, `putBackBuild`) |
 | Discard a held change | Who uses the device | The change; a copy goes to the kept folder | The file is unchanged since the copy | A changed file stays | `engine-access.js` (`discardHeld`) |
 | Undo a mass deletion | Who uses the device | The deletion, from the last commit | The file is still missing | A file that is there again | `orbit-sync/src/engine.js` (`restoreDeletions`) |
-| Take the other version of a conflict, or both | Who may change the file | The kept version | The passage is at its place; a whole file is unchanged since the conflict | Newer work: nothing is replaced, the conflict stays | `conflicts.js` (`assertUntouched`, `rewrite`) |
+| Take the other version of a conflict, or both | Who may change the file | The kept version | The passage or file is as the conflict left it | Newer work stays, and so does the conflict | `conflicts.js` (`assertUntouched`, `rewrite`) |
 | Bring back a comment or vote deleted for good | Who deleted it, or an admin | The deletion with all that went along | Its receipt is still there | Another deletion that names it too | `journal.js` (`restore`) |
 | Undo a vote just started | Its owner | The vote and its block; a list that became the vote returns | The block is in the page | A changed block stays, and the member is told | `orbit-decisions/src/plugin.js` (`undoStart`), `blocks.js` (`removePlacement`) |
 | Restore an archived page, or what belonged to a deleted one | Who may move every file back. If the page came back without this command: a device of the member who ran the operation, after 1 day a maintainer's | The move, the attachments and the records, each with its own right; not what another operation did | It is the page that went, by its ID or its words | Another page at its place: it comes back beside that one | `lifecycle-service.js` (`restore`, `bringBack`, `reconcile`), `lifecycle-items.js` (`STEP_UNDO`) |
 | Undo and Restore in the [file lists](split-view.md#undo-and-restore) | Who may move the item | One entry; Restore takes all newer ones too | The item is where the entry left it | Undo: if one item was moved since, nothing is undone | `move-engine.js` (`undo`, `restore`) |
 
-An edit that is undone also takes back its entry in `Author` and its date (page `people-and-pages`).
+An undone edit also takes back its entry in `Author` and its date (page `people-and-pages`).
 
 ## Errors
 
@@ -174,7 +174,7 @@ A request gets `NOT_READY` for `loading` and `unknown`, otherwise `FORBIDDEN`.
 
 | Name | Gives |
 | --- | --- |
-| `api.access.can(action, path, { actor, to })` | `ok`, `reason`, `owners`, `enforced`. `action` is `edit`, `create`, `rename`, `move`, `delete` or `manage` (to change the rules) |
+| `api.access.can(action, path, { actor, to })` | `ok`, `reason`, `owners`, `enforced`. `action` is `edit`, `create`, `rename`, `move`, `delete` or `manage` (the rules) |
 | `api.access.editRefusal(path)`, `editRefusal(verdict, { managed })` | `null` if the text may be changed, else `reason`, `owners` and `pending`. Every writer asks this; in a team's vault no answer is a refusal |
 | `api.access.effective(path)`, `rules()`, `enforce()` | Owners, editors and duty of a path with their rules; all rules; the switch |
 | `api.access.openDialog(path)`, `askToEdit(path, owner)` | **Owners and permissions**; a task for the owner |
