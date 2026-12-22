@@ -1,6 +1,7 @@
 'use strict';
 
 const { DEFAULTS } = require('./settings');
+const { cacheAge } = require('../../orbit-core/runtime/cache-age');
 
 const CACHE_VERSION = 3;
 const RETRY_MAX = 5 * 60e3;
@@ -69,18 +70,19 @@ class CardStore {
     if (this._offline) this.cancelRequests();
   }
 
-  recentFailure(id) {
+  recentFailure(id, now) {
     const f = this.failures.get(id);
-    return f && Date.now() - f.at < retryAfter(f) ? f : null;
+    return f && cacheAge(f.at, now) < retryAfter(f) ? f : null;
   }
 
   peek(ref) {
     const entry = this.entries.get(ref.id);
-    if (!entry) return this.recentFailure(ref.id);
-    entry.used = Date.now();
+    const now = Date.now();
+    if (!entry) return this.recentFailure(ref.id, now);
+    entry.used = now;
     touch(this.entries, ref.id, entry);
     const ttl = ref.provider.ttl?.(ref.key) ?? this.staleAfter;
-    const stale = !this.offline && Date.now() - entry.fetched > ttl && !this.recentFailure(ref.id);
+    const stale = !this.offline && cacheAge(entry.fetched, now) > ttl && !this.recentFailure(ref.id, now);
     return { state: 'ok', data: entry.data, stale };
   }
 
@@ -154,7 +156,9 @@ class CardStore {
 
   fail(ref, state) {
     const prev = this.failures.get(ref.id);
-    const failure = { state, at: Date.now(), count: prev?.state === state ? prev.count + 1 : 1 };
+    const at = Date.now();
+    const repeated = prev?.state === state && Number.isFinite(cacheAge(prev.at, at));
+    const failure = { state, at, count: repeated ? prev.count + 1 : 1 };
     touch(this.failures, ref.id, failure);
     return failure;
   }
@@ -198,8 +202,8 @@ class CardStore {
   trim() {
     capMap(this.entries, Math.max(this.limit, 50));
     const now = Date.now();
-    for (const [id, f] of this.failures) {
-      if (now - f.at >= retryAfter(f)) this.failures.delete(id);
+    for (const id of this.failures.keys()) {
+      if (!this.recentFailure(id, now)) this.failures.delete(id);
     }
     capMap(this.failures, 500);
   }
