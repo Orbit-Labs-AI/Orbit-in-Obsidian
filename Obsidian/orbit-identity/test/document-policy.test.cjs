@@ -49,6 +49,22 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   }
 });
 
+test("a repeated property leaves the page's owner in charge in both the editor and the permission dialog", async t => {
+  const host = await device(t, "alice", VAULT);
+  const { taskStoreOf } = host.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(host.app).saveDocument(PLAN, { permission: "owner" });
+  assert.equal(verdict(host, "bob"), "document");
+  host.app.metadataCache.getFileCache = () => ({ sections: [{ type: "yaml" }] });
+  const damaged = TEXT.replace("Owner:", "tags: one\ntags: two\nOwner:");
+  host.vault.files.set(PLAN, damaged);
+  host.resolveModule("../../orbit-collab-core/markdown").splitFrontmatter = () => { throw new Error("Duplicate key"); };
+  assert.deepEqual([verdict(host, "alice"), verdict(host, "bob")], ["may edit", "document"]);
+  const dialog = await save(host, { permission: "participants", editors: ["bob"] });
+  assert.equal(dialog.closed, true);
+  assert.deepEqual([verdict(host, "bob"), verdict(host, "dave")], ["may edit", "document"]);
+  assert.equal(host.vault.files.get(PLAN), damaged);
+});
+
 test("a restricted page stays restricted after a Mac moves it into a folder whose name ends in a dot", async t => {
   const alice = await device(t, "alice", VAULT), moved = "Acme Inc./Plan.md";
   await save(alice, { permission: "owner" });
@@ -117,6 +133,49 @@ test("until the permissions have been read, a page is closed to everybody whom t
   await host.layout();
   await host.clock.advance(1000);
   assert.equal(verdict(host, "bob"), "may edit");
+});
+
+for (const enforce of [false, true]) test("a malformed maintainer file only blocks pages whose policy is uncertain and enforced: " + enforce, async t => {
+  const owner = await device(t, "alice", VAULT);
+  await save(owner, { permission: "owner" });
+  const sync = "Tools/obsidian/sync.json", other = "Notes/Other.md";
+  const bob = await device(t, "bob", {
+    ...Object.fromEntries(owner.vault.files), [other]: TEXT, [sync]: '{"maintainers": ["carol"],}',
+    "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce, rules: {} }),
+  });
+  await bob.clock.advance(6000);
+  assert.equal(bob.plugin.adminsKnown(), false);
+  const access = bob.plugin.api.access;
+  assert.equal(access.can("edit", other, { actor: "bob" }).ok, true);
+  assert.equal(Boolean(bob.plugin.access.editRefusal(PLAN, { actor: "bob" })), enforce);
+  assert.equal(bob.plugin.isAdmin("carol"), false);
+  assert.ok(bob.plugin.problems().some(problem => problem.includes(sync)));
+  bob.vault.files.set(sync, VAULT[sync]);
+  await bob.clock.advance(6000);
+  assert.equal(bob.plugin.isAdmin("carol"), true);
+  assert.equal(bob.plugin.problems().some(problem => problem.includes(sync)), false);
+  assert.equal(verdict(bob, "bob"), "document");
+});
+
+test("retrying an editor list applies both members' additions and removals and shows them before saving", async t => {
+  const owner = await device(t, "alice", VAULT);
+  await save(owner, { permission: "participants", editors: ["eve", "frank"] });
+  const mine = await device(t, "carol", Object.fromEntries(owner.vault.files));
+  mine.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = mine.state.modals.at(-1);
+  await mine.settle();
+  form.draft.editors = ["frank", "dave", "grace"];
+  await save(owner, { editors: ["eve", "bob", "grace"] });
+  for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await mine.vault.adapter.write(file, text);
+  const { taskStoreOf, readDocument } = mine.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(mine.app).reload();
+  await form.submit();
+  assert.equal(form.closed, false);
+  const expected = ["bob", "dave", "grace"];
+  assert.deepEqual([...form.draft.editors].sort(), expected);
+  await form.submit();
+  assert.equal(form.closed, true);
+  assert.deepEqual([...readDocument(mine.app, PLAN, { Owner: "alice" }).editors].sort(), expected);
 });
 
 for (const [member, changes, incoming] of [

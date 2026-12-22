@@ -247,7 +247,7 @@ class ProjectsView extends ItemView {
     if (this.search.input.value !== this.view.filter && this.search.input.ownerDocument.activeElement !== this.search.input) this.search.set(this.view.filter);
     for (const id of TAB_IDS) {
       const c = project ? this.countFor(id, project) : null;
-      const txt = c === null ? "" : String(c);
+      const txt = c === null ? "" : `${c}${this.listOf(id, project)?.continues ? "+" : ""}`;
       parts.onceKey(this.drawnKeys, `count:${id}`, txt, null, () => this.tabs.setCount(id, txt));
     }
     this.scopeControl.el.hidden = this.stateControl.el.hidden = tab === "published";
@@ -297,9 +297,11 @@ class ProjectsView extends ItemView {
     return project && scan?.project === project.id && scan.repo === project.repo && scan.folder === project.folder ? scan : null;
   }
 
+  listOf(tab, project) { return project && tab !== "published" ? this.data().list({ repo: project.repo, kind: tab, state: this.view.state }) : null; }
+
   countFor(tab, project) {
     if (tab === "published") return this.publishedFor(project)?.rows.length ?? null;
-    const list = this.data().list({ repo: project.repo, kind: tab, state: this.view.state });
+    const list = this.listOf(tab, project);
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
     const viewer = this.viewer();
@@ -314,6 +316,7 @@ class ProjectsView extends ItemView {
   drawBanners(mode, project) {
     const plugin = this.plugin;
     const s = mode === "list" || mode === "item" ? this.data().status() : null;
+    const { tab, state } = this.view, list = mode === "list" ? this.listOf(tab, project) : null;
     const specs = [
       plugin.bindingsProblem && { key: "bindings", tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) },
       project?.broken && s && {
@@ -327,6 +330,10 @@ class ProjectsView extends ItemView {
       !s?.offline && s?.blockedUntil > Date.now() && {
         key: `limited:${s.blockedUntil}`, tone: "warning", icon: "gauge",
         text: t("GitHub's request limit is reached until {time}; showing the saved list.", { time: new Date(s.blockedUntil).toLocaleTimeString() }),
+      },
+      list?.continues && {
+        key: `newest:${project.repo}|${tab}|${state}`, tone: "info", text: t("Only the newest {count} are loaded here; older ones are on GitHub.", { count: list.items.length }),
+        actions: [{ label: t("Open on GitHub"), icon: "external-link", action: "github", onClick: () => this.openExternal(parts.listUrl(project.repo, tab, state, plugin.settings.apiBase)) }],
       },
     ].filter(Boolean);
     parts.onceKey(this.drawnKeys, "banners", `${specs.map(x => `${x.key}:${x.text}`).join("\n")}|${language()}`, null, () => {
@@ -649,7 +656,7 @@ class ProjectsView extends ItemView {
     if (this.connecting) return this.connecting;
     const hint = this.connectHint;
     const plugin = this.plugin;
-    const fail = e => { hint?.set(e?.message || t("GitHub could not be reached."), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
+    const fail = e => { hint?.set(require("./action-error").projectError(plugin.app, e, "connect-auto"), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); };
     this.connecting = runBusy(this.connectButton?.isConnected ? this.connectButton : null, async () => {
       hint?.set(t("Checking with GitHub…"));
       try { await plugin.connect({ source: "auto" }); hint?.clear(); } catch (e) { fail(e); }

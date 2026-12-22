@@ -193,7 +193,7 @@ test("a rule change while a card edit waits for vault.process leaves the note al
 test("a click on a card checks the rights again inside the write", async (t) => {
   await denyDuringWrite(t, async (plugin, dom, source) => {
     const host = dom.document.body.createDiv("tweet-card-host");
-    host.orbitCard = { ref: source("registry").resolve(note, false), where: { sourcePath: path } };
+    host.orbitCard = { ref: source("registry").resolve(note, false), where: { sourcePath: path, inPage: () => true } };
     assert.equal(await plugin.switchCard(host, false), false);
   });
 });
@@ -210,4 +210,30 @@ test("an agent's edit never lands in a page that moved into a protected folder w
   });
   await assert.rejects(plugin.api.request(request), { code: "refused" });
   assert.equal(disk.text(moved), note);
+});
+
+test("a managed note cannot be switched to a link while Identity is missing, loading or unable to explain a refusal", async (t) => {
+  const { plugin, app, dom, source, menus, vault } = await startCards(t, {
+    files: { "note.md": "https://x.com/a/status/1", [marker]: "{}" }, data: { settings: { language: "en", namedLinks: true } },
+  });
+  const { refusalOf, openMenu } = source("controls");
+  const { STRINGS } = source("strings");
+  const path = "note.md";
+  assert.ok(refusalOf(plugin, path), "missing Identity in a managed vault must refuse edits");
+  app.plugins.plugins["orbit-identity"] = { access: { state: {}, loadedKey: null }, api: null };
+  assert.ok(refusalOf(plugin, path), "loading access in a managed vault must refuse edits");
+  app.plugins.plugins["orbit-identity"] = { api: { access: { can: () => ({ allowed: false, reason: "unknown" }) } } };
+  assert.ok(refusalOf(plugin, path), "an unknown denial reason must fail closed");
+  const host = dom.document.body.createDiv("tweet-card-host");
+  const ref = source("registry").resolve("https://x.com/a/status/1", false);
+  host.orbitCard = { ref, width: null, where: { sourcePath: path } };
+  openMenu(plugin, host, new dom.window.MouseEvent("contextmenu"));
+  const [menu] = menus;
+  const item = menu.items.find(item => item.title === STRINGS.en.showAsLink);
+  assert.ok(item?.disabled, "the switch item is present and disabled");
+  menu.hide();
+  delete app.plugins.plugins["orbit-identity"];
+  await vault.delete(vault.getFileByPath(marker));
+  await plugin.probeManagedVault();
+  assert.equal(refusalOf(plugin, path), null, "a standalone vault allows card edits");
 });

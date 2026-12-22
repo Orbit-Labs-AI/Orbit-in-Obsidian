@@ -74,7 +74,7 @@ describe("reference providers", () => {
           { id: UUID(5), values: { documentId: UUID(4), parentId: UUID(4), owner: "alice" } },
         ],
       },
-      reviews: [{ path: page, title: "Spec", reviewers: ["bob"], state: "requested", decisionId: UUID(3) }],
+      reviews: [{ path: page, title: "Spec", reviewers: ["bob"], state: "pending", decisionId: UUID(3) }],
     });
     const graph = graphOf(ctx, createRegistry(builtInProviders()));
     const result = plan(graph, { paths: [page] });

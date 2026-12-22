@@ -231,7 +231,7 @@ async function assertNoteAccess(app, api, path, opts = {}) {
     try { await api.access.ready(); } catch {}
     ref = noteAccessRefusal(app, api, path, opts);
   }
-  if (ref) throw new Error(ref.text);
+  if (ref) throw require("../../orbit-core/runtime/error-text").memberError(ref.text);
   return null;
 }
 

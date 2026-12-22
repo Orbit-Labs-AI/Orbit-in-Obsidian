@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
 import { createHost, diagnosticsOf } from "./helpers/runtime-host.mjs";
 import {
   FILE_SNAPSHOT_MAX_BYTES,
@@ -16,7 +18,7 @@ const notifyStats = { plugin: "orbit-notify", name: "stats", account: "alice", v
 const statsPath = ".obsidian/plugins/orbit-notify/snapshots/stats.0123abcd.json";
 
 function fileWrites(host, path = statsPath) {
-  return host.adapter.operations.filter(([operation, target]) => operation === "write" && target === path).length;
+  return host.calls.log.filter(call => call.op === "write" && call.path === path).length;
 }
 
 describe("orbit-core storage/view-snapshot", () => {
@@ -46,8 +48,8 @@ describe("orbit-core storage/view-snapshot", () => {
     withAccount.write({ rows: [] });
     withoutAccount.write({ rows: [] });
     await host.clock.idle();
-    assert.deepEqual([...host.storage.keys()].sort(), ["orbit-view-snapshot:orbit-board:tasks", "orbit-view-snapshot:orbit-board:tasks:alice"]);
-    assert.deepEqual(host.adapter.operations, []);
+    assert.deepEqual(Object.keys(host.win.localStorage).sort(), [withoutAccount.key, withAccount.key].map(key => host.app.appId + "-" + key));
+    assert.deepEqual(host.calls.log, []);
   });
 
   it("a snapshot of another version or another account reads as null", async () => {
@@ -58,12 +60,12 @@ describe("orbit-core storage/view-snapshot", () => {
     assert.equal(viewSnapshot(host.app, { ...boardTasks, version: 4 }).read(), null);
     assert.equal(viewSnapshot(host.app, { ...boardTasks, account: "bob" }).read(), null);
     assert.deepEqual(viewSnapshot(host.app, { ...boardTasks, version: "3" }).read()?.model, { rows: ["kept"] });
-    const stored = JSON.parse(host.storage.get(snapshot.key));
-    host.storage.set(snapshot.key, JSON.stringify({ ...stored, account: "bob" }));
+    const stored = host.app.loadLocalStorage(snapshot.key);
+    host.app.saveLocalStorage(snapshot.key, { ...stored, account: "bob" });
     assert.equal(viewSnapshot(host.app, boardTasks).read(), null);
-    host.storage.set(snapshot.key, JSON.stringify({ ...stored, v: 2 }));
+    host.app.saveLocalStorage(snapshot.key, { ...stored, v: 2 });
     assert.equal(viewSnapshot(host.app, boardTasks).read(), null);
-    host.storage.set(snapshot.key, "\"not an envelope\"");
+    host.app.saveLocalStorage(snapshot.key, "not an envelope");
     assert.equal(viewSnapshot(host.app, boardTasks).read(), null);
   });
 
@@ -165,7 +167,7 @@ describe("orbit-core storage/view-snapshot", () => {
     await host.clock.idle();
     snapshot.write({ rows: [2] });
     snapshot.clear();
-    assert.equal(host.storage.has(snapshot.key), false);
+    assert.equal(host.win.localStorage.getItem(host.app.appId + "-" + snapshot.key), null);
     assert.deepEqual(host.clock.pending(), nothingPending);
     assert.equal(snapshot.read(), null);
     snapshot.write({ rows: [1] });
@@ -233,8 +235,8 @@ describe("orbit-core storage/view-snapshot", () => {
     snapshot.write({ tiles: [1, 2] });
     await host.clock.idle();
     await snapshot.flush();
-    assert.ok(host.adapter.folders.has(".obsidian/plugins/orbit-notify/snapshots"));
-    const stored = JSON.parse(host.adapter.files.get(statsPath));
+    assert.ok(host.disk.fs.statSync(host.disk.at(".obsidian/plugins/orbit-notify/snapshots")).isDirectory());
+    const stored = JSON.parse(host.disk.text(statsPath));
     assert.deepEqual({ ...stored, sig: typeof stored.sig }, { v: 1, version: "2", account: "alice", device: "0123abcd", at: 1000, sig: "string", model: { tiles: [1, 2] } });
     const nextSession = fileSnapshot(host.app, notifyStats);
     const reading = nextSession.read();
@@ -260,7 +262,7 @@ describe("orbit-core storage/view-snapshot", () => {
     const desktop = fileSnapshot(host.app, { ...notifyStats, device: "fedc9876" });
     assert.equal(desktop.path, ".obsidian/plugins/orbit-notify/snapshots/stats.fedc9876.json");
     assert.equal(await desktop.read(), null);
-    host.adapter.files.set(desktop.path, host.adapter.files.get(statsPath));
+    host.disk.outside.write(desktop.path, host.disk.text(statsPath));
     assert.equal(await fileSnapshot(host.app, { ...notifyStats, device: "fedc9876" }).read(), null);
     assert.deepEqual(await fileSnapshot(host.app, notifyStats).read(), { model: { tiles: [1] }, at: 1000 });
   });
@@ -272,7 +274,7 @@ describe("orbit-core storage/view-snapshot", () => {
     await snapshot.flush();
     assert.equal(await fileSnapshot(host.app, { ...notifyStats, version: 3 }).read(), null);
     assert.equal(await fileSnapshot(host.app, { ...notifyStats, account: "bob" }).read(), null);
-    host.adapter.files.set(statsPath, host.adapter.files.get(statsPath).slice(0, 30));
+    host.disk.outside.write(statsPath, host.disk.text(statsPath).slice(0, 30));
     assert.equal(await fileSnapshot(host.app, notifyStats).read(), null);
   });
 
@@ -295,35 +297,37 @@ describe("orbit-core storage/view-snapshot", () => {
     await host.clock.idle();
     await snapshot.flush();
     assert.equal(fileWrites(host), 3);
-    assert.deepEqual(JSON.parse(host.adapter.files.get(statsPath)).model, { tiles: [4] });
+    assert.deepEqual(JSON.parse(host.disk.text(statsPath)).model, { tiles: [4] });
   });
 
   it("a file write never starts before the one before it has finished", async () => {
     const host = createHost();
     const snapshot = fileSnapshot(host.app, notifyStats);
-    const release = host.adapter.holdWrites();
+    const { reached, release } = host.calls.faults.hold("write", { path: statsPath });
     snapshot.write({ tiles: [3] });
     void snapshot.flush();
     snapshot.write({ tiles: [4] });
     const bothWritten = snapshot.flush();
+    await reached;
     await host.clock.advance(0);
     assert.equal(fileWrites(host), 1);
-    assert.equal(host.adapter.files.has(statsPath), false);
+    assert.equal(host.disk.exists(statsPath), false);
     release();
     await bothWritten;
     assert.equal(fileWrites(host), 2);
-    assert.deepEqual(JSON.parse(host.adapter.files.get(statsPath)).model, { tiles: [4] });
+    assert.deepEqual(JSON.parse(host.disk.text(statsPath)).model, { tiles: [4] });
   });
 
   it("two snapshots of the same file write one after another, and the last model wins", async () => {
     const host = createHost();
     const firstLeaf = fileSnapshot(host.app, notifyStats);
     const secondLeaf = fileSnapshot(host.app, notifyStats);
-    const release = host.adapter.holdWrites();
+    const { reached, release } = host.calls.faults.hold("write", { path: statsPath });
     firstLeaf.write({ tiles: ["first"] });
     void firstLeaf.flush();
     secondLeaf.write({ tiles: ["second"] });
     const bothWritten = secondLeaf.flush();
+    await reached;
     await host.clock.advance(0);
     assert.equal(fileWrites(host), 1);
     release();
@@ -349,14 +353,14 @@ describe("orbit-core storage/view-snapshot", () => {
   it("a failed file write is reported and the next write of the same model tries again", async () => {
     const host = createHost();
     const snapshot = fileSnapshot(host.app, notifyStats);
-    host.adapter.failNextWrites(1);
+    host.calls.faults.fail("write", { path: statsPath, code: "ENOSPC" });
     snapshot.write({ tiles: [1] });
     await snapshot.flush();
-    assert.equal(host.adapter.files.has(statsPath), false);
+    assert.equal(host.disk.exists(statsPath), false);
     assert.equal(diagnosticsOf(host.app, "snapshot.write-failed").length, 1);
     snapshot.write({ tiles: [1] });
     await snapshot.flush();
-    assert.deepEqual(JSON.parse(host.adapter.files.get(statsPath)).model, { tiles: [1] });
+    assert.deepEqual(JSON.parse(host.disk.text(statsPath)).model, { tiles: [1] });
   });
 
   it("clear removes the snapshot file and cancels a pending write", async () => {
@@ -366,7 +370,7 @@ describe("orbit-core storage/view-snapshot", () => {
     await snapshot.flush();
     snapshot.write({ tiles: [2] });
     await snapshot.clear();
-    assert.equal(host.adapter.files.has(statsPath), false);
+    assert.equal(host.disk.exists(statsPath), false);
     assert.deepEqual(host.clock.pending(), nothingPending);
     assert.equal(await snapshot.read(), null);
     snapshot.write({ tiles: [1] });
@@ -381,7 +385,7 @@ describe("orbit-core storage/view-snapshot", () => {
     await snapshot.dispose();
     snapshot.write({ tiles: [10] });
     await host.clock.idle();
-    assert.deepEqual(JSON.parse(host.adapter.files.get(statsPath)).model, { tiles: [9] });
+    assert.deepEqual(JSON.parse(host.disk.text(statsPath)).model, { tiles: [9] });
     assert.deepEqual(host.clock.pending(), nothingPending);
   });
 
@@ -395,39 +399,19 @@ describe("orbit-core storage/view-snapshot", () => {
     assert.throws(() => fileSnapshot(host.app, { plugin: "orbit-notify", name: "stats", device: "0123abcd" }), TypeError);
   });
 
-  it("fileSnapshot and atomicWriteFile write into .obsidian on a real disk vault while rejecting escapes", async () => {
-    const fs = await import("node:fs");
-    const os = await import("node:os");
-    const path = await import("node:path");
-    const { createRequire } = await import("node:module");
-    const req = createRequire(import.meta.url);
-    const { atomicWriteFile } = req("../storage/vault-paths.js");
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-snap-disk-"));
-    try {
-      const adapter = {
-        getBasePath: () => root,
-        exists: async p => fs.existsSync(path.join(root, p)),
-        read: async p => fs.promises.readFile(path.join(root, p), "utf8"),
-        write: async (p, text) => {
-          const target = path.join(root, p);
-          await fs.promises.mkdir(path.dirname(target), { recursive: true });
-          await fs.promises.writeFile(target, text, "utf8");
-        },
-        remove: async p => fs.promises.rm(path.join(root, p), { force: true }),
-      };
-      const host = createHost();
-      host.app.vault = { configDir: ".obsidian", adapter };
-      const snapshot = fileSnapshot(host.app, notifyStats);
-      snapshot.write({ tiles: [7] });
-      await snapshot.flush();
-      assert.equal(diagnosticsOf(host.app, "snapshot.write-failed").length, 0);
-      assert.deepEqual((await snapshot.read()).model, { tiles: [7] });
-      await atomicWriteFile(adapter, ".obsidian/plugins/orbit-identity/index/maint.json", "{\"schema\":1}\n", { allowHiddenRoots: [".obsidian"] });
-      assert.equal(fs.readFileSync(path.join(root, ".obsidian/plugins/orbit-identity/index/maint.json"), "utf8"), "{\"schema\":1}\n");
-      await assert.rejects(() => atomicWriteFile(adapter, ".obsidian/../escape.json", "x", { allowHiddenRoots: [".obsidian"] }), /outside the vault|protected/i);
-      await assert.rejects(() => atomicWriteFile(adapter, ".git/config", "x", { allowHiddenRoots: [".obsidian"] }), /outside the vault|protected/i);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  it("fileSnapshot and atomicWriteFile write into .obsidian on a real disk vault while rejecting escapes", async t => {
+    const disk = createFolderDisk(t);
+    const host = createHost({ disk });
+    const { adapter } = host;
+    const { atomicWriteFile } = loader.createSandbox({}).source("orbit-core/storage/vault-paths.js");
+    const snapshot = fileSnapshot(host.app, notifyStats);
+    snapshot.write({ tiles: [7] });
+    await snapshot.flush();
+    assert.equal(diagnosticsOf(host.app, "snapshot.write-failed").length, 0);
+    assert.deepEqual((await snapshot.read()).model, { tiles: [7] });
+    await atomicWriteFile(adapter, ".obsidian/plugins/orbit-identity/index/maint.json", "{\"schema\":1}\n", { allowHiddenRoots: [".obsidian"] });
+    assert.equal(disk.text(".obsidian/plugins/orbit-identity/index/maint.json"), "{\"schema\":1}\n");
+    await assert.rejects(() => atomicWriteFile(adapter, ".obsidian/../escape.json", "x", { allowHiddenRoots: [".obsidian"] }), /outside the vault|protected/i);
+    await assert.rejects(() => atomicWriteFile(adapter, ".git/config", "x", { allowHiddenRoots: [".obsidian"] }), /outside the vault|protected/i);
   });
 });

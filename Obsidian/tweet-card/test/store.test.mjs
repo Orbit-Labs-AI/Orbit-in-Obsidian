@@ -46,6 +46,51 @@ test("the store shares requests, caps parallelism, caches and expires failures",
   assert.equal(store.peek(post("13")), null, "and retried after a minute");
 });
 
+test("moving the clock back neither blocks a retry nor extends the next failure's delay", (t) => {
+  const { clock, CardStore, post } = postStore(t);
+  const store = new CardStore(null, () => {});
+  store.fail(post("1"), "error");
+  store.fail(post("2"), "gone");
+  clock.shiftWallClock(-3600e3);
+  clock.advanceSync(120e3);
+  assert.equal(store.peek(post("1")), null);
+  store.fail(post("1"), "error");
+  store.trim();
+  assert.ok(!store.failures.has("x:2"));
+  assert.equal(store.peek(post("1")).state, "error");
+  clock.advanceSync(60e3);
+  assert.equal(store.peek(post("1")), null);
+});
+
+test("moving the clock back keeps saved posts visible but due for refresh when online", async (t) => {
+  const { clock, network, CardStore, post } = postStore(t);
+  network.route("GET", () => true, { json: { ...fixtures.reply, id_str: "21" } });
+  const store = new CardStore(null, () => {});
+  await store.load(post("21"));
+  const reloaded = new CardStore(store.toJSON(), () => {});
+  assert.equal(reloaded.peek(post("21")).stale, false);
+  clock.shiftWallClock(-3600e3);
+  assert.equal(reloaded.peek(post("21")).stale, true);
+  reloaded.offline = true;
+  assert.equal(reloaded.peek(post("21")).stale, false);
+});
+
+for (const field of ["fetchedAt", "checkedAt"]) {
+  test(`moving the clock back marks a Projects ${field} hit stale for both display and fetch`, async (t) => {
+    const { clock, app, source } = cards(t);
+    const ref = source("registry").resolve("https://github.com/acme/tool/issues/1", true);
+    const cached = { title: "Cached", [field]: clock.now(), stale: false };
+    app.plugins.plugins["orbit-projects"] = { api: {
+      connected: () => true, lookup: () => cached, fetchCard: async () => ({ title: "Fresh" }),
+    } };
+    assert.equal(ref.provider.local(ref, app).stale, false);
+    assert.equal((await ref.provider.fetch(ref, { app })).data.title, "Cached");
+    clock.shiftWallClock(-3600e3);
+    assert.equal(ref.provider.local(ref, app).stale, true);
+    assert.equal((await ref.provider.fetch(ref, { app })).data.title, "Fresh");
+  });
+}
+
 test("saved posts survive a reload; other cache schemas are dropped", async (t) => {
   const { network, CardStore, post } = postStore(t);
   network.route("GET", () => true, { json: { ...fixtures.reply, id_str: "21" } });
@@ -89,4 +134,42 @@ test("cached posts older than the refresh interval are reported stale for a refr
   assert.equal(store.peek(post("1")).stale, true, "the cached post still shows at once");
   store.fail(post("1"), "error");
   assert.equal(store.peek(post("1")).stale, false, "not while a recent refresh failed");
+});
+
+test("a failed load allows an immediate forced retry and never delays the next attempt more than five minutes", async (t) => {
+  const { CardStore, CACHE_VERSION, RETRY_MAX, retryAfter } = cards(t).source("store");
+  assert.equal(RETRY_MAX, 5 * 60e3, "transient error backoff capped at 5 minutes, not 60 minutes");
+  assert.equal(retryAfter({ state: "error", count: 10 }), 5 * 60e3);
+
+  let attempts = 0;
+  const fakeProvider = {
+    id: "fake",
+    key: (url) => `fake:${url}`,
+    valid: () => true,
+    fetch: async (_ref, ctx) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("transient network error");
+      assert.equal(ctx.force, true);
+      return { state: "ok", data: { id: "1" } };
+    },
+  };
+  const providers = new Map([["fake", fakeProvider]]);
+  const store = new CardStore(
+    { v: CACHE_VERSION, entries: {} },
+    () => {},
+    providers,
+  );
+  store.limit = 10;
+  store.staleAfter = 24 * 3600e3;
+
+  const ref = { provider: fakeProvider, id: "fake:1", key: "fake:1", url: "https://example.com/1" };
+  const first = await store.load(ref);
+  assert.equal(first.state, "error");
+  assert.equal(store.peek(ref)?.state, "error", "peek returns recent failure");
+  assert.equal(attempts, 1);
+
+  const retried = await store.load(ref, { force: true });
+  assert.equal(retried.state, "ok");
+  assert.equal(store.peek(ref)?.state, "ok");
+  assert.equal(attempts, 2);
 });

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import loader from "../../orbit-testkit/loader.cjs";
 import { PAGE, pageText, reviewTeam } from "../../orbit-collab-core/test/helpers/review-team.mjs";
+import { recordedHistory } from "../../orbit-collab-core/test/helpers/review-history.mjs";
 
 const host = new Proxy({ Platform: { isDesktopApp: true }, setIcon() {}, parseYaml: () => ({}) }, { get: (o, key) => key in o ? o[key] : class {} });
 const { source } = loader.createSandbox(host);
@@ -38,6 +39,21 @@ for (const [step, action] of [["request", "a review request"], ["approved", "an 
     assert.equal(allowed("bob", after.replace("workspace: agent\n", "")), false);
     if (step === "legacy") assert.match(after, /^orbit_review: approved$/m);
     else assert.equal(after.split("\n---\n")[0], before.split("\n---\n")[0]);
+  });
+}
+
+for (const step of ["request", "approved", "changes-requested"]) {
+  test("a review step (" + step + ") on a Windows page with a byte-order mark changes only the status line, and a reviewer without edit rights can sync it", async t => {
+    const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+    if (step !== "request") await bob.run(reviews => reviews.request(PAGE));
+    bob.edit(text => "\uFEFF" + text.replace("Types: []", "Types: []\n标签: 会议").replace(/\n/g, "\r\n"));
+    const before = bob.text(), others = text => text.split("\r\n").filter(line => line.trim() && !line.startsWith("> [!"));
+    if (step === "request") await bob.run(reviews => reviews.request(PAGE));
+    else await bob.step(step);
+    await judge(bob, before);
+    assert.notEqual(bob.text(), before);
+    assert.deepEqual(others(bob.text()), others(before));
+    assert.doesNotMatch(bob.text(), /[^\r]\n/);
   });
 }
 
@@ -84,6 +100,57 @@ test("a reviewer may replace a copy's hook with the copy's own decision, not wit
   await judge(bob, before, copy);
 });
 
+for (const reused of [false, true]) test(`a reviewer may attach a copy's own review after the original loses its line, at ${reused ? "the old" : "a new"} path`, async t => {
+  const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+  const other = "Docs/another.md", copy = reused ? PAGE : other;
+  await bob.run(reviews => reviews.request(PAGE));
+  await bob.step("approved");
+  const before = bob.text(), original = bob.row().decisionId;
+  if (reused) {
+    await team.pass(60000);
+    bob.moves.ready = true;
+    bob.rename(PAGE, other);
+  }
+  bob.write(copy, before);
+  bob.edit(text => text.replace(/^> \[!success.*\n\n/m, ""), reused ? other : PAGE);
+  assert.notEqual((await bob.run(reviews => reviews.request(copy))).decisionId, original);
+  await judge(bob, before, copy);
+});
+
+for (const state of ["still waiting for its review", "already approved"]) test(`a reviewer's verdict on a copy goes out after the original, ${state}, was deleted`, async t => {
+  const team = teamOf(t, { authors: ["alice"] }), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), copy = "Docs/report v2.md";
+  await git.commit(["A", PAGE]);
+  await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  if (state === "already approved") { await bob.step("approved"); await git.commit(["M", PAGE]); }
+  alice.write(copy, alice.text().replace("Body", "Second version"));
+  await git.commit(["A", copy]);
+  alice.remove(PAGE);
+  await git.commit(["D", PAGE]);
+  const before = bob.text(copy);
+  await bob.step("changes-requested", { file: copy, expected: "pending" });
+  await judge(bob, before, copy);
+});
+
+for (const [name, to] of [["waits for its reviewer", ""], ["has a request for changes", "changes-requested"], ["is approved", "approved"]]) {
+  test(`whoever may ask for the review of a renamed page brings its lost line back while it ${name}`, async t => {
+    const team = teamOf(t, { authors: ["agent"] }), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), renamed = "Docs/renamed.md";
+    bob.edit(text => text.replace("  - bob\n", "  - alice\n  - bob\n"));
+    await git.commit(["A", PAGE]);
+    await alice.run(reviews => reviews.request(PAGE));
+    await git.commit(["M", PAGE]);
+    if (to) { await bob.step(to); await git.commit(["M", PAGE]); }
+    alice.rename(PAGE, renamed);
+    await git.commit(["R", PAGE, renamed]);
+    alice.edit(text => text.replace(/^> \[!.*\n\n/m, ""), renamed);
+    await git.commit(["M", renamed]);
+    const before = bob.text(renamed), { state } = await bob.run(reviews => reviews.request(renamed));
+    assert.equal(state, to === "changes-requested" ? to : "pending");
+    const testChange = await judge(bob, before, renamed);
+    assert.equal(testChange("carol", bob.text(renamed)), false, "a member who may not ask for the review");
+  });
+}
+
 test("a replacement review syncs only for a current reviewer missing from the previous voter list", async t => {
   const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
   await bob.run(reviews => reviews.request(PAGE));
@@ -107,6 +174,25 @@ test("a replacement review syncs only for a current reviewer missing from the pr
     return id === old ? { ...decision, values: { ...decision.values, eligible: ["alice"] } } : decision;
   };
   assert.equal(testChange("alice", alice.text()), false, "a live decision that already accepts Alice stays");
+});
+
+test("Sync accepts a new reviewer's decision without resetting the page's earlier review properties", async t => {
+  const team = reviewTeam(t, { files: { [PAGE]: "---\norigin: agent\nstatus: review\norbit_reviewers: [bob]\norbit_review: revised\norbit_review_round: 3\n---\n\nBody\n" }, access: rules });
+  const bob = await team.device("bob");
+  await bob.run(reviews => reviews.request(PAGE));
+  bob.edit(raw => raw.replaceAll("bob", "alice"));
+  await team.sync();
+  const alice = await team.device("alice"), before = alice.text(), mutate = alice.plugin.api.mutate;
+  let bound;
+  alice.plugin.api.mutate = (...args) => {
+    if (args[0] === "ballot") bound = alice.text();
+    return mutate(...args);
+  };
+  await alice.step("changes-requested");
+  const testChange = await judge(alice, before);
+  assert.ok(bound.includes("orbit_review_round: 3"));
+  assert.equal(testChange("alice", bound), true, "the hook can sync before the vote");
+  assert.equal(testChange("alice", bound.replace("orbit_review_round: 3", "orbit_review_round: 1")), false);
 });
 
 test("Sync recognizes a stale approval corrected to the recorded changes request, but not another actor's edits", async t => {

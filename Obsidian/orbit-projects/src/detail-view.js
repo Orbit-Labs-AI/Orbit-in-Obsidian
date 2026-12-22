@@ -589,7 +589,7 @@ class ItemPanel {
       check?.();
       return !this.posting.has(act);
     } catch (error) {
-      new (require("obsidian").Notice)(error.message);
+      new (require("obsidian").Notice)(require("./action-error").projectError(this.view.plugin.app, error, "check-post"));
       return false;
     }
   }
@@ -599,7 +599,7 @@ class ItemPanel {
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
       if (!this.disposed && this.session === this.view.plugin.sessionKey?.()) {
-        new (require("obsidian").Notice)(err?.message || t("Could not be sent."));
+        new (require("obsidian").Notice)(require("./action-error").projectError(this.view.plugin.app, err, act));
       }
       return false;
     }).finally(() => { this.posting.delete(act); });

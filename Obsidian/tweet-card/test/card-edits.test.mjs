@@ -12,7 +12,7 @@ async function reading(t) {
   const kit = await startCards(t, { files: { [path]: card }, data: { settings: { namedLinks: true, language: "en" } } });
   const section = { lineStart: 0, lineEnd: 0, digest: kit.source("links").sectionDigest(card) };
   const host = kit.dom.document.body.createDiv("tweet-card-host");
-  host.orbitCard = { ref: kit.source("registry").resolve(url, true), width: 400, where: { sourcePath: path, section } };
+  host.orbitCard = { ref: kit.source("registry").resolve(url, true), width: 400, where: { sourcePath: path, inPage: () => true, section } };
   return { ...kit, host };
 }
 

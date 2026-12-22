@@ -6,12 +6,12 @@ import { createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
 const MINUTE = 60000;
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function scene({ authors = ["alice"], reopen = () => {} } = {}) {
+function scene({ authors = ["alice"], reopen = () => {}, ...words } = {}) {
   const env = createEnvironment(), owner = { active: true }, log = [];
   let actor = "alice";
   const { offerDraft } = loadOrbitModule("collab/closed-draft.js");
   const run = async action => { try { await action(); } catch (error) { log.push(error.message); } };
-  const offer = { owner, authors, run, actor: () => actor, reopen: () => { log.push("reopened"); return reopen(); }, expired: () => log.push("expired") };
+  const offer = { owner, authors, run, actor: () => actor, reopen: () => { log.push("reopened"); return reopen(); }, expired: () => log.push("expired"), ...words };
   const shown = () => { env.flushFrames(); return env.doc.querySelectorAll(".orbit-ui-toast:not(.is-leaving)"); };
   return {
     env, owner, log, shown,
@@ -65,6 +65,38 @@ describe("a dialog that closed with unsaved words in it", () => {
     fails = false;
     await s.press("toast-action");
     assert.deepEqual([s.shown().length, s.log.slice(2)], [0, ["reopened"]]);
+  });
+
+  it("can be told in the caller's own words, for as long as the caller says, and without an owner", async () => {
+    const s = scene({ text: "Your comment was not saved.", label: "Open", timeoutMs: 0, owner: undefined });
+    s.offer();
+    s.env.tick(MINUTE);
+    assert.equal(s.shown().length, 1);
+    assert.match(s.shown()[0].textContent, /Your comment was not saved\..*Open/);
+    await s.press("toast-action");
+    assert.deepEqual([s.shown().length, s.log], [0, ["reopened"]]);
+  });
+
+  it("can be withdrawn by whoever offered it, also after it was refused, and that is not an expiry", async () => {
+    for (const refused of [false, true]) {
+      const s = scene(), offer = s.offer();
+      if (refused) { s.as("bob"); await s.press("toast-action"); }
+      assert.equal(s.shown().length, 1);
+      offer.close();
+      s.env.tick(MINUTE);
+      assert.deepEqual([s.shown().length, s.log.filter(line => line === "expired")], [0, []]);
+    }
+  });
+
+  it("says whether it still holds them: until they are back, given up or withdrawn, also while a refused one is offered again", async () => {
+    const ways = { "toast-action": s => s.press("toast-action"), "dismiss": s => s.press("dismiss"), "timeout": s => s.env.tick(MINUTE), "withdrawn": (_s, offer) => offer.close() };
+    for (const [way, end] of Object.entries(ways)) {
+      const s = scene(), offer = s.offer();
+      assert.equal(offer.open, true);
+      if (way !== "timeout") { s.as("bob"); await s.press("toast-action"); s.as("alice"); assert.equal(offer.open, true); }
+      await end(s, offer);
+      assert.equal(offer.open, false, way);
+    }
   });
 
   it("lets go of them when the person dismisses the notice, and offers nothing while its plugin is not running", async () => {

@@ -695,7 +695,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (device) {
       try {
         store = new AccountState(this.app, {
-          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, forever: ["visit:", "feed:"],
+          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION,
           onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed(),
           onReadRecovery: () => { if (this.account?.store === store) { this.changed(); this.schedule({ feed: true, releases: true }); } },
         });
@@ -1565,9 +1565,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (!this.current(actor, api)) throw refuse(ERR.changed, "CONFLICT");
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
-    const included = paths.filter(p => !skipped.some(item => item.path === p));
-    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([included, decisions, tasks, summary, recipients.map(I.identityId).sort(), input.title || "", body])).slice(0, 32)}` : undefined);
-    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths: included, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary, recipients.map(I.identityId).sort(), input.title || "", body])).slice(0, 32)}` : undefined);
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients
       ? { recipients: posted.recipients.map(i => I.identityKey(i)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(i => I.identityKey(i)) } : {}) }

@@ -1,113 +1,100 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
 import { installPlugin, installPlugins } from "../build/install-lib.mjs";
 
 describe("orbit-core install-lib", () => {
-  it("installs into custom configDir, enforces --replace, preserves data.json, and rejects symlinks", async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-install-"));
-    try {
-      const src = path.join(tmp, "dist", "orbit-sample");
-      const vault = path.join(tmp, "Vault");
-      const config = path.join(vault, ".obsidian-custom");
-      await mkdir(src, { recursive: true });
-      await mkdir(config, { recursive: true });
+  it("installs into custom configDir, enforces --replace, preserves data.json, and rejects symlinks", async t => {
+    const disk = createFolderDisk(t, {
+      "dist/orbit-sample/manifest.json": JSON.stringify({ id: "orbit-sample", version: "1.2.3" }),
+      "dist/orbit-sample/main.js": "// v1\n",
+      "dist/orbit-sample/styles.css": "/* v1 */\n",
+      "Vault/.obsidian-custom/": "",
+    });
+    const src = disk.at("dist/orbit-sample");
+    const vault = disk.at("Vault");
 
-      await writeFile(path.join(src, "manifest.json"), JSON.stringify({ id: "orbit-sample", version: "1.2.3" }));
-      await writeFile(path.join(src, "main.js"), "// v1\n");
-      await writeFile(path.join(src, "styles.css"), "/* v1 */\n");
+    const first = await installPlugin({
+      sourceDir: src,
+      vaultPath: vault,
+      configDirName: ".obsidian-custom",
+      replace: false,
+    });
+    assert.equal(first.id, "orbit-sample");
+    assert.equal(await readFile(path.join(first.target, "main.js"), "utf8"), "// v1\n");
 
-      const first = await installPlugin({
-        sourceDir: src,
-        vaultPath: vault,
-        configDirName: ".obsidian-custom",
-        replace: false,
-      });
-      assert.equal(first.id, "orbit-sample");
-      assert.equal(await readFile(path.join(first.target, "main.js"), "utf8"), "// v1\n");
+    await writeFile(path.join(first.target, "data.json"), JSON.stringify({ token: "keep-me" }));
+    await writeFile(path.join(first.target, "device.json"), JSON.stringify({ id: "dev-1" }));
 
-      await writeFile(path.join(first.target, "data.json"), JSON.stringify({ token: "keep-me" }));
-      await writeFile(path.join(first.target, "device.json"), JSON.stringify({ id: "dev-1" }));
+    await assert.rejects(
+      installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: false }),
+      /Already installed/,
+    );
 
-      await assert.rejects(
-        installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: false }),
-        /Already installed/,
-      );
+    await writeFile(path.join(src, "main.js"), "// v2\n");
+    await installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: true });
+    assert.equal(await readFile(path.join(first.target, "main.js"), "utf8"), "// v2\n");
+    assert.equal(JSON.parse(await readFile(path.join(first.target, "data.json"), "utf8")).token, "keep-me");
+    assert.equal(JSON.parse(await readFile(path.join(first.target, "device.json"), "utf8")).id, "dev-1");
 
-      await writeFile(path.join(src, "main.js"), "// v2\n");
-      await installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: true });
-      assert.equal(await readFile(path.join(first.target, "main.js"), "utf8"), "// v2\n");
-      assert.equal(JSON.parse(await readFile(path.join(first.target, "data.json"), "utf8")).token, "keep-me");
-      assert.equal(JSON.parse(await readFile(path.join(first.target, "device.json"), "utf8")).id, "dev-1");
+    await assert.rejects(
+      installPlugin({ sourceDir: src, vaultPath: vault, configDirName: "../outside", replace: true }),
+      /single directory name/,
+    );
 
-      await assert.rejects(
-        installPlugin({ sourceDir: src, vaultPath: vault, configDirName: "../outside", replace: true }),
-        /single directory name/,
-      );
+    const linkVault = disk.at("LinkVault");
+    await symlink(vault, linkVault, "junction");
+    await assert.rejects(
+      installPlugin({ sourceDir: src, vaultPath: linkVault, configDirName: ".obsidian-custom", replace: true }),
+      /non-symlink directory/,
+    );
 
-      const linkVault = path.join(tmp, "LinkVault");
-      await symlink(vault, linkVault);
-      await assert.rejects(
-        installPlugin({ sourceDir: src, vaultPath: linkVault, configDirName: ".obsidian-custom", replace: true }),
-        /non-symlink directory/,
-      );
-
-      const symTargetDir = path.join(vault, ".obsidian-custom", "plugins", "orbit-symlink");
-      await symlink(src, symTargetDir);
-      await writeFile(path.join(src, "manifest.json"), JSON.stringify({ id: "orbit-symlink", version: "1.0.0" }));
-      await assert.rejects(
-        installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: true }),
-        /symlink/,
-      );
-    } finally {
-      await rm(tmp, { recursive: true, force: true });
-    }
+    const symTargetDir = path.join(vault, ".obsidian-custom", "plugins", "orbit-symlink");
+    await symlink(src, symTargetDir, "junction");
+    await writeFile(path.join(src, "manifest.json"), JSON.stringify({ id: "orbit-symlink", version: "1.0.0" }));
+    await assert.rejects(
+      installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: true }),
+      /symlink/,
+    );
   });
 });
 
 describe("orbit-core install-lib swap", () => {
-  async function fixture() {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-install-swap-"));
-    const src = path.join(tmp, "dist", "orbit-sample");
-    const vault = path.join(tmp, "Vault");
-    await mkdir(src, { recursive: true });
-    await mkdir(path.join(vault, ".obsidian", "plugins", "orbit-sample"), { recursive: true });
-    await writeFile(path.join(vault, ".obsidian", "plugins", "orbit-sample", "main.js"), "// old\n");
-    await writeFile(path.join(vault, ".obsidian", "plugins", "orbit-sample", "data.json"), "{\"kept\":true}\n");
-    await writeFile(path.join(src, "manifest.json"), JSON.stringify({ id: "orbit-sample", version: "2.0.0" }));
-    await writeFile(path.join(src, "main.js"), "// new\n");
-    await writeFile(path.join(src, "styles.css"), "");
-    return { tmp, src, vault, plugins: path.join(vault, ".obsidian", "plugins") };
+  function fixture(t) {
+    const disk = createFolderDisk(t, {
+      "Vault/.obsidian/plugins/orbit-sample/main.js": "// old\n",
+      "Vault/.obsidian/plugins/orbit-sample/data.json": "{\"kept\":true}\n",
+      "dist/orbit-sample/manifest.json": JSON.stringify({ id: "orbit-sample", version: "2.0.0" }),
+      "dist/orbit-sample/main.js": "// new\n",
+      "dist/orbit-sample/styles.css": "",
+    });
+    t.after(() => disk.faults.assertUsed());
+    const config = disk.at("Vault/.obsidian");
+    const plugins = path.join(config, "plugins");
+    const target = path.join(plugins, "orbit-sample");
+    const options = { sourceDir: disk.at("dist/orbit-sample"), vaultPath: disk.at("Vault"), rename: disk.fs.promises.rename };
+    return { disk, config, plugins, target, options };
   }
 
-  it("never leaves a second folder of the plugin in the plugins folder, during or after the swap", async () => {
-    const { tmp, src, vault, plugins } = await fixture();
-    try {
-      const seen = [];
-      const watchingRename = async (from, to) => { seen.push(await readdir(plugins)); return rename(from, to); };
-      await installPlugin({ sourceDir: src, vaultPath: vault, rename: watchingRename });
-      for (const listing of [...seen, await readdir(plugins)]) assert.deepEqual(listing.filter(name => name !== "orbit-sample"), []);
-      assert.deepEqual((await readdir(path.join(vault, ".obsidian"))).filter(name => name.startsWith(".orbit-install")), []);
-      assert.equal(await readFile(path.join(plugins, "orbit-sample", "data.json"), "utf8"), "{\"kept\":true}\n");
-    } finally { await rm(tmp, { recursive: true, force: true }); }
+  it("never leaves a second folder of the plugin in the plugins folder, during or after the swap", async t => {
+    const { disk, config, plugins, target, options } = fixture(t);
+    const seen = [];
+    disk.faults.before("rename", { times: Infinity }, async () => { seen.push(await readdir(plugins)); });
+    await installPlugin(options);
+    for (const listing of [...seen, await readdir(plugins)]) assert.deepEqual(listing.filter(name => name !== "orbit-sample"), []);
+    assert.deepEqual((await readdir(config)).filter(name => name.startsWith(".orbit-install")), []);
+    assert.equal(await readFile(path.join(target, "data.json"), "utf8"), "{\"kept\":true}\n");
   });
 
   it("keeps every original and names the recovery folder if the disk also refuses a restore", async t => {
-    const { tmp, src, vault, plugins } = await fixture();
-    t.after(() => rm(tmp, { recursive: true, force: true }));
-    const config = path.dirname(plugins);
-    const target = path.join(plugins, "orbit-sample");
+    const { disk, config, target, options } = fixture(t);
     await writeFile(path.join(target, "styles.css"), "old css");
-    let calls = 0;
-    const locked = async (from, to) => {
-      if (++calls > 1) throw new Error("EBUSY");
-      return rename(from, to);
-    };
+    disk.faults.fail("rename", { nth: 2, times: Infinity, code: "EBUSY" });
     let message = "";
-    await assert.rejects(installPlugin({ sourceDir: src, vaultPath: vault, rename: locked }), error => {
+    await assert.rejects(installPlugin(options), error => {
       message = error.message;
       return /EBUSY/.test(message);
     });
@@ -121,55 +108,36 @@ describe("orbit-core install-lib swap", () => {
   });
 
   it("checks the installed bytes and restores the previous build if a move reports success but writes a short file", async t => {
-    const { tmp, src, vault, plugins } = await fixture();
-    t.after(() => rm(tmp, { recursive: true, force: true }));
-    const target = path.join(plugins, "orbit-sample");
-    const short = async (from, to) => {
-      await rename(from, to);
-      if (to.endsWith(path.join("orbit-sample", "styles.css"))) await writeFile(to, "wrong");
-    };
-    await assert.rejects(installPlugin({ sourceDir: src, vaultPath: vault, rename: short }), /verif/i);
+    const { disk, target, options } = fixture(t);
+    disk.faults.after("rename", { path: "Vault/.obsidian/plugins/orbit-sample/styles.css" }, ({ dest }) => writeFile(dest, "wrong"));
+    await assert.rejects(installPlugin(options), /verif/i);
     assert.deepEqual((await readdir(target)).sort(), ["data.json", "main.js"]);
     assert.equal(await readFile(path.join(target, "main.js"), "utf8"), "// old\n");
   });
 
   it("a failed enabled-list move rolls back both new and upgraded plugins, even if the move already took effect", async t => {
-    const { tmp, src, vault, plugins } = await fixture();
-    t.after(() => rm(tmp, { recursive: true, force: true }));
-    const other = path.join(tmp, "other");
-    await mkdir(other);
-    await writeFile(path.join(other, "manifest.json"), '{"id":"other"}');
-    await writeFile(path.join(other, "main.js"), "other");
-    await writeFile(path.join(other, "styles.css"), "");
-    const config = path.dirname(plugins);
+    const { disk, config, plugins, target, options } = fixture(t);
+    disk.outside.write("other/manifest.json", '{"id":"other"}');
+    disk.outside.write("other/main.js", "other");
+    disk.outside.write("other/styles.css", "");
     const enabled = path.join(config, "community-plugins.json");
     await writeFile(enabled, '["kept"]\r\n');
-    let fail = true;
-    const failAfterListMove = async (from, to) => {
-      await rename(from, to);
-      if (fail && path.basename(to) === "community-plugins.json") {
-        fail = false;
-        throw new Error("failed list move");
-      }
-    };
-    const sources = [{ sourceDir: src }, { sourceDir: other }];
-    await assert.rejects(installPlugins({ sources, vaultPath: vault, enable: true, rename: failAfterListMove }), /failed list move.*restored/);
+    disk.faults.after("rename", { path: "Vault/.obsidian/community-plugins.json" }, () => { throw new Error("failed list move"); });
+    const sources = [{ sourceDir: options.sourceDir }, { sourceDir: disk.at("other") }];
+    await assert.rejects(installPlugins({ sources, vaultPath: options.vaultPath, enable: true, rename: options.rename }), /failed list move.*restored/);
     assert.deepEqual((await readdir(config)).sort(), ["community-plugins.json", "plugins"]);
     assert.deepEqual(await readdir(plugins), ["orbit-sample"]);
     assert.equal(await readFile(enabled, "utf8"), '["kept"]\r\n');
-    assert.equal(await readFile(path.join(plugins, "orbit-sample", "main.js"), "utf8"), "// old\n");
-    assert.deepEqual((await readdir(path.join(plugins, "orbit-sample"))).sort(), ["data.json", "main.js"]);
+    assert.equal(await readFile(path.join(target, "main.js"), "utf8"), "// old\n");
+    assert.deepEqual((await readdir(target)).sort(), ["data.json", "main.js"]);
   });
 
-  it("puts the old installation back when the swap fails, and leaves no staging folder", async () => {
-    const { tmp, src, vault, plugins } = await fixture();
-    try {
-      let calls = 0;
-      const failingRename = async (from, to) => { calls++; if (calls === 2) throw Object.assign(new Error("swap failed"), { code: "EBUSY" }); return rename(from, to); };
-      await assert.rejects(installPlugin({ sourceDir: src, vaultPath: vault, rename: failingRename }), /swap failed/);
-      assert.equal(await readFile(path.join(plugins, "orbit-sample", "main.js"), "utf8"), "// old\n");
-      assert.deepEqual(await readdir(plugins), ["orbit-sample"]);
-      assert.deepEqual((await readdir(path.join(vault, ".obsidian"))).filter(name => name.startsWith(".orbit-install")), []);
-    } finally { await rm(tmp, { recursive: true, force: true }); }
+  it("puts the old installation back when the swap fails, and leaves no staging folder", async t => {
+    const { disk, config, plugins, target, options } = fixture(t);
+    disk.faults.fail("rename", { nth: 2, code: Object.assign(new Error("swap failed"), { code: "EBUSY" }) });
+    await assert.rejects(installPlugin(options), /swap failed/);
+    assert.equal(await readFile(path.join(target, "main.js"), "utf8"), "// old\n");
+    assert.deepEqual(await readdir(plugins), ["orbit-sample"]);
+    assert.deepEqual((await readdir(config)).filter(name => name.startsWith(".orbit-install")), []);
   });
 });

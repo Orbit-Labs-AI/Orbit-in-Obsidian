@@ -3,7 +3,7 @@
 const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { MAX_LINE, notePolicy: policyOf } = require("../../orbit-core/collab/note-policy");
 const reviewMod = require("../../orbit-collab-core/review-state");
 const { reviewState, bannerLine, planReview, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = require("../../orbit-core/collab/resend");
@@ -12,13 +12,12 @@ const { layout } = require("../../orbit-core/collab/placement");
 const { lf } = require("./git");
 
 const { boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT } = require("../../orbit-core/collab/board-page");
-const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096, decoder = new TextDecoder("utf-8", { fatal: true });
+const MAX_TEXT = 2 * 1048576, decoder = new TextDecoder("utf-8", { fatal: true });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
 const BLOCK_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*[ \t]*$/, QUOTE_BLANK = /^(?:[ \t]{0,3}>[ \t]?)+$/;
 const RESERVED_MENTIONS = new Set(["all", "everyone"]);
-const OWNER_KEYS = ["Owner", "orbit_owner", "Author", "orbit_author"], POLICY_KEYS = [...OWNER_KEYS, "orbit_permission", "orbit_editors", "orbit_assignees"], UNCLEAR = Symbol("unclear");
 const LINK = /(!?)\[\[([^[\]\n]+)\]\]|(!?)\[([^[\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)|"file"\s*:\s*"((?:[^"\\\n]|\\.)*)"/g;
 
 const managedPath = p => (typeof p !== "string" || !p ? "" : inStore(p) ? "store" : /^attachments\/清单\.json$/i.test(p) ? "index" : "");
@@ -36,22 +35,6 @@ function parsed(text) {
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
 }
 
-function policyFields(lines) {
-  const said = lines.filter(line => !/^[ \t]*(?:#|$)/.test(line)), raw = said.join("\n").trim(), entries = [], fm = {};
-  if (raw.startsWith("{")) { try { return JSON.parse(raw); } catch { return null; } }
-  for (const line of said) {
-    if (/^(?:[ \t]|-(?:[ \t]|$))/.test(line)) { if (!entries.length) return null; entries.at(-1).more.push(line); continue; }
-    const colon = line.search(/:(?:[ \t]|$)/);
-    if (colon < 1 || /^[?&*!|>,[\]{}]/.test(line)) return null;
-    entries.push({ key: line.slice(0, colon).trim().replace(/^(["'])(.*)\1$/, "$2"), inline: line.slice(colon + 1).trim().replace(/^#.*/, ""), more: [] });
-  }
-  for (const key of POLICY_KEYS) {
-    const read = entries.filter(entry => entry.key === key).map(({ inline, more }) => ([inline, ...more].some(l => l.length > MAX_LINE) ? {} : props.readValue(inline, more))), [first] = read;
-    if (first) fm[key] = Object.hasOwn(first, "value") && read.every(({ value }) => JSON.stringify(value) === JSON.stringify(first.value)) ? first.value : UNCLEAR;
-  }
-  return fm;
-}
-
 function frontOf(text) {
   const span = props.span(text);
   if (!span) return { has: false, values: new Map(), raw: "", body: text, fm: {}, lines: 0 };
@@ -65,18 +48,7 @@ function frontOf(text) {
   return { has: true, values, raw, body, fm, lines };
 }
 
-function notePolicy(text, plain = null) {
-  const v = textOf(text), block = v && props.span(v), fm = block && policyFields(block.lines);
-  if (!block && v !== null && !/^---[ \t]*\n/.test(v)) return plain;
-  if (!fm) return null;
-  const named = OWNER_KEYS.find(key => Object.hasOwn(fm, key)), permission = fm.orbit_permission;
-  return {
-    owner: named !== "Author" && fm[named] === UNCLEAR ? null : documentOwner(fm) || "",
-    permission: permission === UNCLEAR ? "owner" : typeof permission === "string" && permission ? permission : "team",
-    editors: documentLogins(fm.orbit_editors),
-    assignees: documentLogins(fm.orbit_assignees),
-  };
-}
+function notePolicy(text, plain) { return policyOf(textOf(text), plain); }
 
 function noteKind(text, page = "") { return boardNoteKind(textOf(text), page); }
 
@@ -97,8 +69,8 @@ function liveReview(d) {
 }
 
 function pageDecision(d, path) {
-  return liveReview(d) && Boolean(path) && (!d.home || d.home === path)
-    && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
+  if (!liveReview(d) || !path || d.isOwn === false) return false;
+  return d.isOwn === true || d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
 }
 
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
@@ -109,7 +81,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
   let info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
-  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
+  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id, path) || null : null; } catch { return null; } };
   const target = frontOf(after);
   const same = change => {
     const planned = planReview(before, path, change);
@@ -118,7 +90,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     return !match.refused && sameValues(match.values, target.values) && match.body === target.body;
   };
   const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
-  const copied = oldDec?.home && oldDec.home !== path && liveReview(oldDec);
+  const copied = liveReview(oldDec) && oldDec.isOwn === false;
   const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
     && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
   if (copied || replacement) {
@@ -127,9 +99,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   }
   const replaceable = !info.decisionId || (oldDec && (!oldDec.exists || oldDec.deleted || oldDec.archived));
   const newDec = id => replaceable && pageDecision(ask(id), path);
-  let asked = "";
-  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
-  if (!legacy && liveReview(oldDec) && oldDec.home === path && nextDec === info.decisionId && oldDec.review
+  const askedBy = review => { try { return String((typeof requester === "function" ? requester(review) : requester) || ""); } catch { return ""; } }, asked = askedBy(info);
+  if (!legacy && liveReview(oldDec) && oldDec.isOwn && nextDec === info.decisionId && oldDec.review
     && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
     const to = oldDec.review.state;
     const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
@@ -142,11 +113,12 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     const patch = legacy ? legacyPatch(to, info.round, id) : null;
     if (same({ patch, banner: bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy }) })) return to;
   }
-  const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
-  const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
-  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    if (same(reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement))) return "request";
-  }
+  const attached = ask(nextDec), isRestored = !legacy && !info.decisionId && attached?.isOwn === true;
+  const allowed = reviewMod.canRequestReview(info, actor, { requester: isRestored ? askedBy({ ...info, decisionId: nextDec }) : asked }) || (legacy && !info.authors.length);
+  const canAttach = allowed && (info.authors.includes(actor) || attached?.owner === actor || isRestored);
+  const states = isRestored && attached.review ? [info.state, attached.review.state] : [info.state];
+  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach
+    && states.some(state => same(reviewMod.reviewAttachment(old.frontmatter, state, nextDec, copied)))) return "request";
   return "";
 }
 

@@ -42,8 +42,6 @@ const IDENTITY_FALLBACK_ZH = Object.freeze({
   "Open team activity": "\u6253\u5f00\u56e2\u961f\u52a8\u6001",
   "The vault is not a Git repository with commits.": "\u6b64\u4ed3\u5e93\u4e0d\u662f\u5df2\u6709\u63d0\u4ea4\u7684 Git \u4ed3\u5e93\u3002",
   "View changes": "\u67e5\u770b\u6539\u52a8",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.":
-    "Git \u5ffd\u7565\u4e86\u5386\u53f2\u8bb0\u5f55\u5305\u6587\u4ef6\u5939 {path}\uff0c\u56e0\u6b64\u6253\u5305\u5728\u79fb\u9664\u4efb\u4f55\u6587\u4ef6\u4e4b\u524d\u5df2\u505c\u6b62\u3002\u8bf7\u5220\u9664\u8fd9\u6761\u5ffd\u7565\u89c4\u5219\uff0c\u8ba9\u5386\u53f2\u8bb0\u5f55\u5305\u80fd\u540c\u6b65\u7ed9\u56e2\u961f\u3002",
 });
 
 registerCatalogs([
@@ -359,6 +357,7 @@ class OrbitIdentityPlugin extends Plugin {
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
         history: p => this.lifecycleCall(() => this.lifecycle.history(p), []),
+        deletionsAt: (p, since) => this.lifecycleCall(() => this.lifecycle.deletionsAt(p, since), []),
         deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []),
       }),
       properties: Object.freeze({
@@ -384,7 +383,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
@@ -444,7 +443,7 @@ class OrbitIdentityPlugin extends Plugin {
       sched("identity:collaboration", "user", () => this.startCollaboration(), ["identity:actor"]);
       sched("identity:sync-bootstrap", "idle", () => this.bootstrapSync());
       if (currentLayout() === 2) sched("identity:legacy-tidy", "idle", () => this.tidyStore());
-      else sched("identity:store-move", "idle", () => this.noteUnfinishedMove());
+      sched("identity:store-move", "idle", () => this.noteUnfinishedMove());
     });
   }
 
@@ -456,7 +455,7 @@ class OrbitIdentityPlugin extends Plugin {
   openDocuments() {
     this.closeDocuments = documentsMod().openTaskStore(this.app, {
       owner: this, logger: this.logger, actor: () => this.getActor(), device: () => this.deviceId(),
-      isAdmin: login => this.isAdmin(login), adminsKnown: () => this.adminsKnown(),
+      isAdmin: login => this.isAdmin(login), adminsKnown: () => this.adminsKnown(), adminsUnavailable: () => Boolean(this.issues?.admins),
       moves: () => (this.disposed ? null : this.moves),
       folder: () => (this.layoutConfirmed || currentLayout() === 2 ? place("tasksDb") : ""),
       exclusive: work => this.withStore(work),
@@ -538,6 +537,14 @@ class OrbitIdentityPlugin extends Plugin {
     }
     const list = arr.filter(f => typeof f?.path === "string" && f.path && !mdMod().archivedPath(f.path, this.app) && !mdMod().hiddenPath(f.path) && !inStore(f.path));
     if (!list.length || list.length !== arr.length || this.disposed || !this.getActor()) return;
+    let isOffered = false;
+    try { isOffered = Boolean(single) && this.referencesService()?.restorable?.(single.path) === true; } catch {}
+    if (isOffered) {
+      menu.addItem(i => {
+        i.setTitle(t("Restore with what went with it…")).setIcon("archive-restore").onClick(() => void this.restoreFromMenu(single));
+        i.setSection?.("action");
+      });
+    }
     menu.addItem(i => {
       i.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
         .setIcon("archive").onClick(() => void this.archiveFromMenu(list));
@@ -547,11 +554,17 @@ class OrbitIdentityPlugin extends Plugin {
   async restoreFromMenu(file) {
     const service = await this.ensureReferencesStarted();
     let plan;
-    try { plan = await service.restore({ path: file.path, dryRun: true }); } catch (err) { new Notice(String(err?.message || err)); return; }
+    try { plan = await service.restoreOffer({ path: file.path }); } catch (err) { new Notice(String(err?.message || err)); return; }
     if (!await require("../../orbit-collab-core/lifecycle-dialog").openRestoreDialog(service, { path: file.path, plan })) return;
     try {
-      await service.restore({ path: file.path, dryRun: false });
-      new Notice(t("Restored {name} with what went with it.", { name: file.name || file.path }));
+      const { operations, left = [] } = await service.restore({ path: file.path, dryRun: false, shown: plan });
+      const name = file.name || file.path, errors = new Set([...operations.flatMap(o => o.errors.map(e => t(e.error))), ...left.map(row => t(row.reason))]);
+      if (errors.size) {
+        const lines = [t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: [...errors].slice(0, 3).join("; ") })];
+        const actors = service.retryActors(operations);
+        if (actors.length) lines.push(t("Orbit on the devices of {people} will try again after syncing. A maintainer’s device can take over after a day.", { people: actors.map(a => "@" + a).join(t(", ")) }));
+        new Notice(lines.join("\n"), 0);
+      } else new Notice(t("Restored {name} with what went with it.", { name }));
     } catch (err) {
       new Notice(String(err?.message || err));
     }
