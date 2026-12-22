@@ -17,6 +17,7 @@ const SIG_LRU = new Map(), HEAD_LRU = new Map(), MISSING = "missing";
 const GOOD_SIG = /^Good "git" signature for (.+) with \S+ key \S+$/, FP_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const KEY_RE = /(?:^|\s)((?:sk-)?(?:ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9]+)(?:@openssh\.com)?)\s+(AAAA[A-Za-z0-9+/]+={0,3})(?=\s|$)/;
 const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TRUST_RULES_VERSION = 2;
+const SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
 const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST_MEMO_TEXTS_MAX_BYTES = 1048576, TRUST_MEMO_ENTRIES_MAX = 4096;
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
@@ -27,6 +28,19 @@ const uniqOids = oids => [...new Set(oids.filter(x => OID_RE.test(x)).map(x => x
 const lruGet = (m, k) => { if (!m.has(k)) return undefined; const v = m.get(k); m.delete(k); m.set(k, v); return v; };
 const lruSet = (m, k, v, max) => { m.delete(k); m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); };
 const clearTrustCaches = () => { SIG_LRU.clear(); HEAD_LRU.clear(); };
+function readOnce(map, key, read) {
+  const known = map.get(key), since = known?.failedAt ? Date.now() - known.failedAt : -1;
+  if (known && !(known.failedAt && (since < 0 || since >= known.waitMs))) return known.promise;
+  const startedAt = Date.now(), entry = { promise: null, failedAt: 0, waitMs: 0 };
+  entry.promise = read();
+  entry.promise.catch(() => {
+    entry.failedAt = Date.now();
+    const tookMs = entry.failedAt - startedAt;
+    entry.waitMs = tookMs < SLOW_READ_MS ? 0 : Math.min(REREAD_MAX_MS, tookMs * REREAD_FACTOR);
+  });
+  map.set(key, entry);
+  return entry.promise;
+}
 const dedupePaths = l => { const s = new Set(); return l.filter(x => typeof x === "string" && x && !s.has(x.toLowerCase()) && s.add(x.toLowerCase())); };
 const activeSigners = t => { const l = String(t || "").split(/\r?\n/).map(x => x.trim()).filter(x => x && !x.startsWith("#")); return l.length ? `${l.join("\n")}\n` : ""; };
 const signersHash = s => (!s?.text ? "" : (s._hash ||= sha256(Buffer.from(s.text, "utf8"))));
@@ -158,7 +172,7 @@ async function resolveHeadState(git, ctx = null) {
   let st = lruGet(HEAD_LRU, key);
   if (!st) {
     st = {
-      headOid, treePromise: null, blobSha256: new Map(), prefixLogs: new Map(), graphs: new Map(),
+      headOid, trees: new Map(), blobSha256: new Map(), prefixLogs: new Map(), graphs: new Map(),
       chains: new Map(), signersCache: new Map(), manifestsCache: new Map(), authorshipCache: new Map(),
     };
     lruSet(HEAD_LRU, key, st, 2);
@@ -168,18 +182,16 @@ async function resolveHeadState(git, ctx = null) {
 
 function loadHeadTree(git, hs) {
   if (!hs) return null;
-  return (hs.treePromise ||= (async () => {
-    try {
-      const map = new Map();
-      for (const e of (await git.run(["ls-tree", "-r", "-z", hs.headOid], { ok: [0] })).stdout.toString("utf8").split("\0")) {
-        const tab = e.indexOf("\t");
-        if (tab <= 0) continue;
-        const m = e.slice(0, tab).trim().split(/\s+/), p = e.slice(tab + 1);
-        if (m.length >= 3 && p) map.set(p, { mode: m[0], type: m[1], oid: m[2].toLowerCase() });
-      }
-      return map;
-    } catch { return null; }
-  })());
+  return readOnce(hs.trees, "head", async () => {
+    const map = new Map();
+    for (const e of (await git.run(["ls-tree", "-r", "-z", hs.headOid], { ok: [0] })).stdout.toString("utf8").split("\0")) {
+      const tab = e.indexOf("\t");
+      if (tab <= 0) continue;
+      const m = e.slice(0, tab).trim().split(/\s+/), p = e.slice(tab + 1);
+      if (m.length >= 3 && p) map.set(p, { mode: m[0], type: m[1], oid: m[2].toLowerCase() });
+    }
+    return map;
+  }).catch(() => null);
 }
 
 function trustPrefixes(opts = {}) {
@@ -196,41 +208,35 @@ function trustPrefixes(opts = {}) {
 
 function loadPrefixHistory(git, hs, prefixes) {
   if (!hs || !prefixes.length) return null;
-  const key = prefixes.join("\0");
-  if (!hs.prefixLogs.has(key)) {
-    hs.prefixLogs.set(key, (async () => {
-      try {
-        const raw = await git.text(["log", "--full-history", "-m", "--root", "--no-renames", "-z", BATCH_FMT, "--name-only", hs.headOid, "--", ...prefixes], { ok: [0] });
-        const byPath = new Map(), seenBy = new Map();
-        for (const blk of String(raw || "").split("\x1e")) {
-          const nul = blk.indexOf("\0");
-          if (nul < 0) continue;
-          const [sha, pStr, email, name] = blk.slice(0, nul).split("\x1f");
-          if (!sha) continue;
-          const rc = { sha, parents: pStr ? pStr.split(" ").filter(Boolean) : [], email: email || "", name: name || "" };
-          for (const tok of blk.slice(nul + 1).split("\0")) {
-            const p = tok.replace(/^\r?\n/, "");
-            if (!p) continue;
-            let seen = seenBy.get(p);
-            if (!seen) seenBy.set(p, (seen = new Set()));
-            if (seen.has(sha)) continue;
-            seen.add(sha);
-            let list = byPath.get(p);
-            if (!list) byPath.set(p, (list = []));
-            list.push(rc);
-          }
-        }
-        return byPath;
-      } catch { return null; }
-    })());
-  }
-  return hs.prefixLogs.get(key);
+  return readOnce(hs.prefixLogs, prefixes.join("\0"), async () => {
+    const raw = await git.text(["log", "--full-history", "-m", "--root", "--no-renames", "-z", BATCH_FMT, "--name-only", hs.headOid, "--", ...prefixes], { ok: [0] });
+    const byPath = new Map(), seenBy = new Map();
+    for (const blk of String(raw || "").split("\x1e")) {
+      const nul = blk.indexOf("\0");
+      if (nul < 0) continue;
+      const [sha, pStr, email, name] = blk.slice(0, nul).split("\x1f");
+      if (!sha) continue;
+      const rc = { sha, parents: pStr ? pStr.split(" ").filter(Boolean) : [], email: email || "", name: name || "" };
+      for (const tok of blk.slice(nul + 1).split("\0")) {
+        const p = tok.replace(/^\r?\n/, "");
+        if (!p) continue;
+        let seen = seenBy.get(p);
+        if (!seen) seenBy.set(p, (seen = new Set()));
+        if (seen.has(sha)) continue;
+        seen.add(sha);
+        let list = byPath.get(p);
+        if (!list) byPath.set(p, (list = []));
+        list.push(rc);
+      }
+    }
+    return byPath;
+  });
 }
 
 async function historyForPath(git, p, members, hs, opts = {}) {
   const pre = trustPrefixes(opts);
   if (hs && pre.some(d => p === d || p.startsWith(`${d}/`))) {
-    const by = await loadPrefixHistory(git, hs, pre);
+    const by = await loadPrefixHistory(git, hs, pre).catch(() => null);
     if (by) return (by.get(p) || []).map(x => commitOf(x.sha, x.parents.join(" "), x.email, x.name, members));
   }
   return parseLog(await git.text(["log", "--full-history", FMT, "--", p], { ok: [0] }), members);
@@ -258,8 +264,7 @@ async function classifyMergesAndBlobs(git, p, commits, headEntry = null) {
     q.add(`${c.sha}:${p}`);
     if ((c.parents?.length || 0) > 1) { merges.push(c); for (const par of c.parents) q.add(`${par}:${p}`); }
   }
-  let ids;
-  try { ids = await resolveBlobIds(git, [...q]); } catch { return { ids: new Map(), passThrough, mergeAuthored }; }
+  const ids = await resolveBlobIds(git, [...q]);
   for (const c of merges) {
     const own = ids.get(`${c.sha}:${p}`);
     if (own) (c.parents.some(par => ids.get(`${par}:${p}`) === own) ? passThrough : mergeAuthored).add(c.sha);
@@ -278,22 +283,16 @@ const mergeCommitsAuthored = async (git, p, shas) => (shas.length ? (await class
 
 function loadHistoryGraph(git, hs, prefixes) {
   if (!hs || !prefixes.length) return null;
-  const key = prefixes.join("\0");
-  if (!hs.graphs.has(key)) {
-    const p = (async () => {
-      const parents = new Map(), newest = [];
-      for (const l of (await git.text(["rev-list", "--full-history", "--topo-order", "--parents", hs.headOid, "--", ...prefixes], { ok: [0] })).split("\n")) {
-        const ids = l.trim().split(" ").filter(x => OID_RE.test(x)).map(x => x.toLowerCase());
-        if (!ids.length || parents.has(ids[0])) continue;
-        parents.set(ids[0], ids.slice(1));
-        newest.push(ids[0]);
-      }
-      return { parents, order: newest.slice().reverse(), tip: newest[0] || null };
-    })();
-    hs.graphs.set(key, p);
-    p.catch(() => { if (hs.graphs.get(key) === p) hs.graphs.delete(key); });
-  }
-  return hs.graphs.get(key);
+  return readOnce(hs.graphs, prefixes.join("\0"), async () => {
+    const parents = new Map(), newest = [];
+    for (const l of (await git.text(["rev-list", "--full-history", "--topo-order", "--parents", hs.headOid, "--", ...prefixes], { ok: [0] })).split("\n")) {
+      const ids = l.trim().split(" ").filter(x => OID_RE.test(x)).map(x => x.toLowerCase());
+      if (!ids.length || parents.has(ids[0])) continue;
+      parents.set(ids[0], ids.slice(1));
+      newest.push(ids[0]);
+    }
+    return { parents, order: newest.slice().reverse(), tip: newest[0] || null };
+  });
 }
 
 async function blobSizes(git, oids) {
@@ -732,7 +731,12 @@ async function loadManifests(git, maintainers, members = [], opts = {}) {
   const cands = dedupePaths([...(opts.manifestPaths || []), ...DEFAULT_MANIFESTS]), hs = await resolveHeadState(git, ctx);
   const signers = await loadSigners(git, maintainers, members, { ...opts, context: ctx });
   const ck = `${authKey(maintainers, members)}\0${signersHash(signers)}\0${signers.compromised ? 1 : 0}\0${cands.join("\0")}`;
-  if (hs?.manifestsCache.has(ck)) return (ctx.manifests = hs.manifestsCache.get(ck));
+  const read = () => readManifests(git, cands, maintainers, members, { ...opts, context: ctx });
+  try { return (ctx.manifests = await (hs ? readOnce(hs.manifestsCache, ck, read) : read())); }
+  catch (e) { if (e?.manifests) return e.manifests; throw e; }
+}
+
+async function readManifests(git, cands, maintainers, members, opts) {
   const byPlugin = new Map(), loaded = [], skipped = [];
   let error = null, roster = false;
   const addAsset = (mp, sha, id, e) => {
@@ -741,12 +745,12 @@ async function loadManifests(git, maintainers, members = [], opts = {}) {
     if (assets) { if (!byPlugin.has(id)) byPlugin.set(id, []); byPlugin.get(id).push({ manifest: mp, trustedCommit: sha, assets }); }
   };
   for (const mp of cands) {
-    const who = await authorship(git, mp, maintainers, members, null, { ...opts, context: ctx });
+    const who = await authorship(git, mp, maintainers, members, null, opts);
     if (who.roster === true) roster = true;
     if (who.untracked) continue;
     if (!who.sha) { skipped.push({ path: mp, reason: "untrusted-manifest", login: who.login }); continue; }
     let text, parsed;
-    try { text = await textAtCommit(git, who.sha, mp); } catch { error = { error: "manifest-read-failed", path: mp, login: who.login }; break; }
+    try { text = await textAtCommit(git, who.sha, mp); } catch { error = { error: MANIFEST_UNREAD, path: mp, login: who.login }; break; }
     if (text === null) continue;
     try { parsed = JSON.parse(text); } catch { error = { error: "manifest-invalid", path: mp, login: who.login }; break; }
     if (isObj(parsed)) {
@@ -757,8 +761,8 @@ async function loadManifests(git, maintainers, members = [], opts = {}) {
     loaded.push({ path: mp, sha: who.sha, trusted: who.trusted });
   }
   const res = { byPlugin, loaded, skipped, ...(error || { error: null }), ...(roster ? { roster } : {}) };
-  hs?.manifestsCache.set(ck, res);
-  return (ctx.manifests = res);
+  if (error?.error === MANIFEST_UNREAD) throw Object.assign(new Error(MANIFEST_UNREAD), { manifests: res });
+  return res;
 }
 
 function assetOf(p, configDir = ".obsidian") {
@@ -794,7 +798,8 @@ async function headFactsOf(git, hs, p, hint) {
   if (hint?.blob === e.oid) { hs.blobSha256.set(e.oid, hint.sha256); return { missing: false, hash: hint.sha256 }; }
   if (hs.blobSha256.has(e.oid)) return { missing: false, hash: hs.blobSha256.get(e.oid) };
   const f = await viaBlob();
-  if (!f.missing) hs.blobSha256.set(e.oid, f.hash);
+  if (f.missing) throw new Error(`git cat-file blob HEAD:${p} failed`);
+  hs.blobSha256.set(e.oid, f.hash);
   return f;
 }
 

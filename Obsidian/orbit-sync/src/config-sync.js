@@ -460,16 +460,18 @@ class ConfigSync {
   }
   async verifyObsidian(p, opts = {}) {
     if (!this.git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
-    const shared = await this.syncTrustHead(opts.context || null);
-    const disk = opts.checkWorktree === false ? undefined : await this.worktreeDigest(p);
-    let who;
-    try { who = await this.authorship(p, shared); } catch { return { trusted: false, reason: "unreadable", login: "", sha: null, untracked: false }; }
-    const asset = opts.checkManifest === false ? null : trust.assetOf(p, this.configDir);
-    const mf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
-    let head = null, manifest = null;
-    if (who.untracked) manifest = asset ? await mf() : null;
-    else if (who.trusted) { head = await this.headFactsFor(p, shared, disk); manifest = asset && !head.missing ? await mf() : null; }
-    return trust.judgeArtifact({ who, head, manifest }, disk, opts);
+    const unreadable = { trusted: false, reason: "unreadable", login: "", sha: null, untracked: false };
+    try {
+      const shared = await this.syncTrustHead(opts.context || null);
+      const disk = opts.checkWorktree === false ? undefined : await this.worktreeDigest(p), who = await this.authorship(p, shared);
+      if (who.superseded) return unreadable;
+      const asset = opts.checkManifest === false ? null : trust.assetOf(p, this.configDir);
+      const mf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
+      let head = null, manifest = null;
+      if (who.untracked) manifest = asset ? await mf() : null;
+      else if (who.trusted) { head = await this.headFactsFor(p, shared, disk); manifest = asset && !head.missing ? await mf() : null; }
+      return trust.judgeArtifact({ who, head, manifest }, disk, opts);
+    } catch { return unreadable; }
   }
   async headFactsFor(p, ctx, disk) {
     const known = this.memo.facts.get(p);
