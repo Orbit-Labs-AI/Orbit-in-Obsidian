@@ -44,6 +44,9 @@ describe("one-step installer for Windows", () => {
     assert.match(cmd, /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install\.ps1" %\*/);
     assert.doesNotMatch(cmd.replace(/"%SystemRoot%[^"]*powershell\.exe"/i, ""), /powershell/i);
   });
+  it("Windows PowerShell 5.1 counts each release, not the whole JSON page as one release", () => {
+    assert.deepEqual(text.split(/\r?\n/).filter(line => /@\(\s*Read-Json\b/i.test(line)), []);
+  });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
     assert.doesNotMatch(text, /\.orbit-new"/, "no fixed staged name");
     assert.match(text, /\[System\.IO\.FileMode\]::CreateNew/);
