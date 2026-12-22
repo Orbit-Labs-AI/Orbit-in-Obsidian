@@ -96,6 +96,7 @@ TAG_PREFIX="$(v_get edition_tag "$edition")"
 OTHER_EDITION="$(v_get edition_other "$edition")"
 OTHER_PRODUCT="$(v_get edition_name "$OTHER_EDITION")"
 REFUSES="$(v_get edition_refuses "$edition")"
+EXCLUSIVE="$(v_get edition_refuses "$OTHER_EDITION")"
 default_list="$(v_get edition_default_plugins "$edition")"
 personal_hint=""
 if [[ "$edition" == "personal" ]]; then personal_hint=" For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead."; fi
@@ -421,7 +422,6 @@ check_paths() {
   checked d "$config_dir"; checked d "$plugins_dir"; checked f "$enabled_file"
   if [[ -f "$enabled_file" ]]; then
     conflict="$(json check "$enabled_file" $REFUSES)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
-    if [[ -n "$conflict" ]]; then refuse_edition "$conflict"; fi
   fi
   for id in $REFUSES; do
     dir="$plugins_dir/$id"
@@ -435,7 +435,9 @@ check_paths() {
   for id in "${plugin_ids[@]}"; do
     checked d "$plugins_dir/$id"
     for name in "${build_files[@]}" data.json; do checked f "$plugins_dir/$id/$name"; done
+    if [[ " $EXCLUSIVE " == *" $id "* && -f "$plugins_dir/$id/main.js" ]]; then conflict=""; fi
   done
+  if [[ -n "$conflict" ]]; then refuse_edition "$conflict"; fi
 }
 
 safe_target() {

@@ -22,6 +22,20 @@ describe("the store catalog", () => {
     }
   });
 
+  it("describes how page settings follow a page rather than treating old Board copies as live tasks", () => {
+    for (const layout of [1, 2]) {
+      const place = catalogOf(layout).places.find(entry => entry.key === "tasksDb");
+      assert.equal(place.lifecycle.owner, place.writer);
+      assert.match(place.holds, /task copies are read-only/);
+      assert.match(place.lifecycle.references, /page.*path/);
+      assert.match(place.lifecycle.rename, /move/);
+      assert.match(place.lifecycle.archive, /move/);
+      assert.match(place.lifecycle.restore, /restore/);
+      assert.match(place.lifecycle.delete, /delete/);
+      assert.match(place.retention, /never rewritten/);
+    }
+  });
+
   it("is the same text whatever the clock and however this device spells the store's root", () => {
     const spelled = storeRootName();
     const first = catalogText(2);

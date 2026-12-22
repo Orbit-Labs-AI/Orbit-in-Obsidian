@@ -325,7 +325,8 @@ async function gitShow(git, spec) {
 }
 
 async function isAncestor(git, a, b) {
-  try { return (await git.run(["merge-base", "--is-ancestor", a, b], { ok: [0, 1, 128] })).code === 0; }
+  const env = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "" };
+  try { return (await git.run(["merge-base", "--is-ancestor", a, b], { ok: [0, 1, 128], env })).code === 0; }
   catch { return false; }
 }
 
