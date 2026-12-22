@@ -78,26 +78,46 @@ function keyExempt(key, before, after, { actor = "", frontmatter = null, maintai
   return Number.isSafeInteger(now) && now === round + 1 && mayResend(actor, frontmatter && typeof frontmatter === "object" ? frontmatter : {}, maintainers);
 }
 
-function pageDecision(d, path) {
-  return Boolean(d?.exists === true && !d.deleted && !d.archived && typeof path === "string" && path)
-    && typeof d.rationale === "string" && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`)
+function liveReview(d) {
+  return d?.exists === true && !d.deleted && !d.archived && typeof d.rationale === "string" && d.rationale.startsWith("审阅 [[")
     && Array.isArray(d.options) && d.options.join(",") === REVIEW_OPTION_IDS;
+}
+
+function pageDecision(d, path) {
+  return liveReview(d) && Boolean(path) && (!d.home || d.home === path)
+    && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
 }
 
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
   if (!actor) return "";
   const old = parsed(before), next = parsed(after);
   if (!old.span || old.refused || !next.span || next.refused) return "";
-  const legacy = legacyReview(old.frontmatter), info = reviewState(old.frontmatter, { callout: readCallout(before) });
+  const legacy = legacyReview(old.frontmatter), callout = readCallout(before);
+  if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
+  let info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
   const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
   const target = frontOf(after);
   const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
-  const replaceable = id => { if (!id) return true; const d = ask(id); return Boolean(d) && (d.exists !== true || d.deleted === true || d.archived === true); };
-  const newDec = id => replaceable(info.decisionId) && pageDecision(ask(id), path);
-  const nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
+  const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
+  const copied = oldDec?.home && oldDec.home !== path && liveReview(oldDec);
+  const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
+    && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
+  if (copied || replacement) {
+    if (nextDec === info.decisionId) return "";
+    info = reviewMod.unboundReview(info);
+  }
+  const replaceable = !info.decisionId || (oldDec && (!oldDec.exists || oldDec.deleted || oldDec.archived));
+  const newDec = id => replaceable && pageDecision(ask(id), path);
   let asked = "";
   try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
+  if (!legacy && liveReview(oldDec) && oldDec.home === path && nextDec === info.decisionId && oldDec.review
+    && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
+    const to = oldDec.review.state;
+    const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
+    const planned = props.plan(before);
+    if (mayWrite && !planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, nextDec)))) return to;
+  }
   for (const to of MOVES[info.state] || []) {
     if (!reviewMod.canStepReview(info, to, actor, { requester: asked })) continue;
     let id = info.decisionId || undefined;
@@ -105,10 +125,12 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
     if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
   }
-  const canAttach = info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDec)?.owner === actor);
+  const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
+  const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
   if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    const planned = props.plan(before, legacy ? { patch: { orbit_review_decision: nextDec } } : {});
-    const txt = planned.refused ? null : legacy ? planned.text : withBanner(planned.text, bannerLine(info.state, info.reviewers, "", nextDec));
+    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement);
+    const planned = props.plan(before, { patch });
+    const txt = planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text;
     if (same(txt)) return "request";
   }
   return "";

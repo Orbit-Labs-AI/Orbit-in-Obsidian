@@ -52,6 +52,40 @@ test("The engine's pull reaches Orbit Sync's events through the plugin's hooks: 
   } finally { done(); }
 });
 
+test("A pull takes its turn in Obsidian's queues: renames wait, Git changes the files between two file operations, and Obsidian knows the pulled files before the next rename", async () => {
+  const s = scratchRepos("orbit-sync-shell-queues-"), app = makeApp(), order = [];
+  const queueOf = name => {
+    let last = Promise.resolve();
+    return work => (last = last.then(async () => { order.push(`${name} begins`); await work(); order.push(`${name} ends`); }));
+  };
+  app.vault.adapter.queue = queueOf("file turn");
+  app.vault.adapter.reconcileInternalFile = async path => { order.push(`Obsidian reads ${path}`); };
+  app.fileManager = { updateQueue: { queue: queueOf("rename turn") } };
+  const plugin = await loadPlugin({ app });
+  try {
+    plugin.claim = () => {};
+    const engine = plugin.createEngine(s.bob, "git"), { land } = engine.git;
+    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env, land });
+    engine.git = { ...git, run: (args, options) => { if (args[0] === "merge") order.push("Git merges"); return git.run(args, options); } };
+    await engine.cycle("manual");
+    s.commitAs(s.maint, "maint", { "notes/a.md": "a, by maint\n" });
+    order.length = 0;
+    await engine.cycle("timer");
+    const rename = app.fileManager.updateQueue.queue(async () => { order.push("a file is renamed"); });
+    await rename;
+    assert.deepEqual(order, [
+      "rename turn begins", "Git merges", "file turn begins", "file turn ends", "file turn begins", "Obsidian reads notes/a.md", "file turn ends", "rename turn ends",
+      "rename turn begins", "a file is renamed", "rename turn ends",
+    ]);
+    assert.equal(s.read(s.bob, "notes/a.md"), "a, by maint\n");
+    const holding = engine.hooks.holdRenames();
+    await holding;
+    plugin.unloadAll();
+    await app.fileManager.updateQueue.queue(async () => { order.push("renamed after the unload"); });
+    assert.equal(order.at(-2), "renamed after the unload", "an unloaded plugin holds no rename back");
+  } finally { plugin.unloadAll(); s.cleanup(); }
+});
+
 test("An own commit and its push reach the bus as delivery and git.head, and api.delivery answers what the engine knows of the path", async () => {
   const { s, plugin, engine, events, bus, done } = await wiredEngine();
   try {
