@@ -384,13 +384,21 @@ class SyncEngine {
   activity() { this.lastActivity = this.clock.now(); }
   privatePath(p) { return typeof p === "string" && this.privateNames.has(pathKey(p.split("/")[0])); }
   async readPrivateNames() {
-    let folder = "";
-    try { folder = String((await this.hooks.privateFolder?.()) || ""); } catch {}
-    this.privateNames = new Set(folder ? [pathKey(folder)] : []);
-    return folder;
+    let folder = null;
+    try { folder = this.hooks.privateFolder ? await this.hooks.privateFolder() : ""; } catch {}
+    this.privateUnknown = typeof folder !== "string";
+    if (!this.privateUnknown) this.privateNames = new Set([PRIVATE_FOLDER, folder].filter(Boolean).map(pathKey));
+    return folder || "";
   }
   sleep(ms) { return new Promise(r => this.clock.setTimeout(r, ms)); }
+  get stopped() { return Boolean(this.retired || this.resting); }
+  set stopped(value) { this.resting = value; }
   start() { this.stopped = false; return this.sync("startup"); }
+  retire() {
+    this.retired = true;
+    this.stop();
+    return Promise.resolve(this.running).then(() => {}, () => {});
+  }
   stop() {
     this.stopped = true;
     for (const k of ["timer", "touchTimer", "lazyTimer", "maintainTimer"]) { this.clock.clearTimeout(this[k]); this[k] = null; }

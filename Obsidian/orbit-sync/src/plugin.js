@@ -63,6 +63,7 @@ const clock = at => {
   try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); }
   catch { return new Date(at).toTimeString().slice(0, 5); }
 };
+const engineSettings = l => JSON.stringify([l.enabled, l.letObsidianGit, l.gitBinary, l.fetchSeconds, l.branch, l.upstream]);
 const shortTime = at => new Date(at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const drawIcon = (el, name) => { try { setIcon(el, name); return true; } catch { el.replaceChildren(); return false; } };
 const meta = (parent, text) => kit.el(parent, "p", "orbit-ui-meta", text);
@@ -626,7 +627,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!this.active) return;
     this.local = { ...DEFAULTS, ...local };
     this.render();
-    void this.scheduler.schedule(() => this.run(() => this.boot()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
+    void this.scheduler.schedule(() => this.run(() => this.restartEngine()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
   }
   onunload() {
     this.unloading?.abort();
@@ -636,7 +637,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     window.clearInterval(this.sessionTimer);
     this.sessionTimer = null;
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
-    this.engine?.stop();
+    void this.engine?.retire();
     void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch {}
     this.api = undefined;
@@ -676,13 +677,28 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     Object.assign(this.local, patch);
     await this.writeLocal();
     if ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled)) {
-      await this.stopEngine();
-      await this.releaseObsidianGit();
+      await this.changeEngine(async () => {
+        this.engineRuns = "";
+        await this.stopEngine();
+        await this.releaseObsidianGit();
+      });
     } else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) {
-      await this.stopEngine();
-      await this.boot();
+      await this.restartEngine();
     }
     this.render();
+  }
+  changeEngine(work) {
+    const run = Promise.resolve(this.engineWork).then(() => (this.active ? work() : undefined));
+    this.engineWork = run.catch(() => {});
+    return run;
+  }
+  restartEngine() {
+    return this.changeEngine(async () => {
+      const wanted = engineSettings(this.local);
+      if (this.engineRuns === wanted) return;
+      this.engineRuns = wanted;
+      try { await this.boot(); } catch (e) { this.engineRuns = ""; throw e; }
+    });
   }
   plugin(id) { return this.app.plugins?.plugins?.[id] || null; }
   conflictFolder() { return spellAs(place("conflicts"), rootNames(this.app)); }
@@ -711,6 +727,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async boot() {
     if (!this.active) return;
+    await this.stopEngine();
     const [team] = await Promise.all([this.readTeamSettings(), this.storeLayoutReady()]);
     if (!this.active) return;
     this.team = team;
@@ -757,9 +774,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async stopEngine() {
     if (!this.engine) return;
-    this.engine.stop();
+    const ended = this.engine.retire();
     this.markActive();
-    try { await this.engine.running; } catch {}
+    await ended;
+    await this.claimDone;
   }
   async findGit(root) {
     const { execFile } = require("node:child_process"), { trustedGit } = require("./config-policy");
@@ -1255,8 +1273,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.claimDone = (async () => {
       try {
         if ((!this.local.branch && status.branch) || (!this.local.upstream && status.upstream)) {
+          const current = this.engineRuns === engineSettings(this.local);
           this.local.branch ||= status.branch;
           this.local.upstream ||= status.upstream;
+          if (current) this.engineRuns = engineSettings(this.local);
           await this.writeLocal();
           if (this.engine) { this.engine.settings.branch = this.local.branch; this.engine.settings.upstream = this.local.upstream; }
         }
@@ -1383,6 +1403,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!this.local.enabled || this.local.letObsidianGit) throw new Error(t("Git sync is off on this device. Turn it on in Orbit Sync's settings."));
   }
   async syncNow() {
+    await this.engineWork;
     this.requireSyncing();
     if (this.engine.state.state === "unsupported") throw new Error(t("Update Git to 2.38 or newer to use Orbit Sync"));
     this.engine.stopped = false;
@@ -1397,6 +1418,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return this.statusInfo();
   }
   async resume() {
+    await this.engineWork;
     this.requireEngine();
     const on = this.local.enabled && !this.local.letObsidianGit && this.engine.state.state !== "unsupported";
     if (on) this.engine.stopped = false;
