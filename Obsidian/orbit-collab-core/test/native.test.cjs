@@ -88,6 +88,28 @@ test("promotion creates a separate task and preserves the original request", asy
   assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), `${raw} ^orbit-${record.id}`);
   assert.equal((await f.service.promote(record.id)).id, next.id);
 });
+test("a task made from a mention in a quoted table links to the quote around it, under the ID the quote already has", async t => {
+  const table = "> [!info] Budget\n> | Item | Who |\n> | --- | --- |\n> | Ship | @alice |\n";
+  for (const [raw, known] of [[table, ""], [table + ">\n> ^numbers\n", "numbers"], [table + "\n^numbers\n", "numbers"]]) {
+    const f = fixture({ "Notes/a.md": raw });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const mention = f.service.list().find(item => item.source.structure === "table"), task = await f.service.promote(mention.id);
+    assert.ok(f.files.get(task.source.path).includes(`(../../../Notes/a.md#^${known || `orbit-${mention.id}`})`), f.files.get(task.source.path));
+    assert.ok(f.files.get("Notes/a.md").split("\n").slice(0, 5).every(line => line.startsWith(">")), "the callout stays in one piece");
+    assert.deepEqual([f.service.get(mention.id).source.stable, (await f.service.promote(mention.id)).id], [true, task.id]);
+  }
+});
+test("giving one item in a quote an ID is no change of its neighbours for the history", async t => {
+  const { observedItem } = require("../history-store"), f = fixture({ "Notes/a.md": "> - [ ] Ship\n> - [ ] Pack\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [ship, pack] = f.service.list().sort((a, b) => a.source.line - b.source.line), before = observedItem(pack);
+  await f.service.pinTask(ship.id);
+  await f.service.scan();
+  assert.deepEqual(observedItem(f.service.get(pack.id)), before);
+  assert.equal(f.service.get(pack.id).source.linkId, `orbit-${ship.id}`);
+});
 test("pinning stabilizes durable references before a note rename or title edit", async () => {
   const f = fixture({ "Notes/a.md": "Please review @bob ^existing" }); await f.service.scan();
   const record = f.service.list()[0]; await f.service.pinTask(record.id);
@@ -192,6 +214,18 @@ test("checking a task changes only that line, including when Tasks inserts a new
     const following = recur ? "\n- [ ] Send ^orbit-" + f.service.list().find(item => item.id !== task.id).id : "";
     assert.equal(f.files.get(path), before + "- [x] Send ^orbit-" + task.id + following + after);
   }
+});
+
+test("a recurring task in a quote adds its next occurrence without taking away the quote's ID", async t => {
+  const path = "Notes/a.md", f = fixture({ [path]: "> [!todo] Weekly ^plan\n> - [ ] Send\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [task] = f.service.list();
+  f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => line.replace("[ ]", "[x]") + "\n" + line } };
+  await f.service.toggleTask(task.id, task.heads);
+  const next = f.service.list().find(item => item.id !== task.id);
+  assert.equal(f.files.get(path), `> [!todo] Weekly ^plan\n> - [x] Send <!-- orbit-id:${task.id} -->\n> - [ ] Send <!-- orbit-id:${next.id} -->\n`);
+  assert.deepEqual([next.source.stable, next.source.linkId], [true, "plan"]);
 });
 
 test("Tasks recurrence keeps the completed identity in either order and preserves existing block links", async () => {

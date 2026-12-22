@@ -1754,7 +1754,7 @@ class WorkspaceService {
   }
   parentLink(id) {
     const parent = id ? this.records.get(id) : null;
-    if (parent) return { title: parent.values.title, path: parent.source.path, blockId: parent.source.blockId || "" };
+    if (parent) return { title: parent.values.title, path: parent.source.path, blockId: parent.source.linkId || "" };
     const legacy = id ? this.journal.get("task", id) : null;
     return legacy ? { title: legacy.values.title, path: "", blockId: "" } : undefined;
   }
@@ -1871,7 +1871,7 @@ class WorkspaceService {
       data.assignees = assignees;
       data.title = values.title.trim();
       if (source) {
-        Object.assign(data, { sourceId: source.id, sourceBlock: source.source.blockId || "", note: source.source.path });
+        Object.assign(data, { sourceId: source.id, sourceBlock: source.source.linkId || "", note: source.source.path });
         if (source.source.headingLink && source.source.headingLink.length <= 1024) data.sourceHeading = source.source.headingLink;
       }
       const content = source ? [values.description, stripMarkers(source.source.text)].filter(s => s?.trim()).join("\n\n") : values.description || "";
@@ -2096,7 +2096,7 @@ class WorkspaceService {
     const anchorOf = l => /\s+\^([\w-]+)\s*$/.exec(l)?.[1], origAnchor = anchorOf(plainLine);
     for (const idx of rows) {
       const nextId = idx === original ? rec.id : newId(), retAnchor = anchorOf(output[idx]);
-      const anchor = idx === original ? origAnchor || retAnchor : retAnchor && retAnchor !== origAnchor ? retAnchor : `orbit-${nextId}`;
+      const anchor = idx === original ? origAnchor || retAnchor : retAnchor && retAnchor !== origAnchor ? retAnchor : quotePrefix ? "" : `orbit-${nextId}`;
       const text = output[idx].replace(/\s*<!--\s*orbit-(?:id:[0-9a-f-]{36}|status:[a-z-]+)\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "").trimEnd();
       output[idx] = `${text}${anchor === `orbit-${nextId}` ? "" : ` <!-- orbit-id:${nextId} -->`}${anchor ? ` ^${anchor}` : ""}`;
     }
