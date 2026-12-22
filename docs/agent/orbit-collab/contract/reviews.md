@@ -63,10 +63,11 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 ## Which page a review belongs to
 
 1. A review belongs to the page that had the name in its decision when it began, and goes with this page when it is renamed.
-2. A copy has no review, even if it shows the green line. The same holds for another page at the old name and for a new version of a deleted page. They wait in round 1, and the first request or verdict gives them a decision of their own.
-3. The review ends when the page is deleted. It goes on if a merge keeps the page all the same, or if the same member puts back the same text within 1 hour.
-4. An approved page that lost its line and got a new one without an ID waits again. The next request opens the next round.
-5. While the history of the pages has not been read, the answer is only a guess, and no approval is confirmed.
+2. A copy has no review, even if it shows the green line. The same holds for another page at the old name, and for the new version of an approved page that was deleted. They wait in round 1, and the first request or verdict gives them a decision of their own.
+3. An approval ends when the page is deleted, unless the same member puts back the same text within 1 hour. If a merge keeps the page all the same, the approval is still shown, but `check` answers `NOT_READY` until the page is approved again.
+4. A review without an approval goes on when its page is deleted and a page is written again at the name that it had last, unless only some other page carries its line. From then on the review belongs to the new page.
+5. An approved page that lost its line and got a new one without an ID waits again. The next request opens the next round.
+6. While the history of the pages has not been read, the answer is only a guess, and no approval is confirmed.
 
 ## Agents
 

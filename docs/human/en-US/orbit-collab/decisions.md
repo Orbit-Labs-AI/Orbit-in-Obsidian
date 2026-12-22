@@ -136,6 +136,8 @@ One approval is enough, also when a page has several reviewers. If two reviewers
 
 When a reviewer asks for changes, the page is among the to-dos of its authors. Revise it, then click **Mark revised**. The next round begins, and the reviewers find the page among their to-dos again. If `Author` names only an agent, it is the turn of the member who asked for the review.
 
+If a page is deleted before its approval and written again under the same name, its review goes on.
+
 ### After the approval
 
 - Later edits do not take the approval away. If the page should be read again, choose **Reopen review** in its menu on the Board. Its reviewers and everybody who may edit it can do this.
