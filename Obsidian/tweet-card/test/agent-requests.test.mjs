@@ -4,7 +4,7 @@ import { installGlobals } from "./fake-dom.mjs";
 import { loadPlugin } from "./load-plugin.mjs";
 import { makeApp, startPlugin } from "./plugin-host.mjs";
 
-const { OrbitCardsPlugin } = loadPlugin(["OrbitCardsPlugin"]);
+const { OrbitCardsPlugin, resolve, sectionDigest } = loadPlugin(["OrbitCardsPlugin", "resolve", "sectionDigest"]);
 
 const NOTE = ["# Links", "", "[acme/widgets#3](https://github.com/acme/widgets/issues/3 \"card\")", "https://example.com/plain", "[Docs|480](https://example.com/docs \"card\")"].join("\n");
 
@@ -49,4 +49,58 @@ test("an agent request names the problem: no link on the line, an unknown field,
   await assert.rejects(plugin.api.request({ operation: "cards.delete", path: "Note.md" }), { code: "UNKNOWN_OPERATION" });
   plugin._managedVault = true;
   await assert.rejects(plugin.api.request({ operation: "cards.switch", path: "Note.md", line: 3, card: false }), { code: "refused" });
+}));
+
+test("commands and bridge edits skip examples in metadata, code, math and comments, including quoted blocks", () => withNote(async (plugin, app) => {
+  const path = "Note.md";
+  const url = "https://x.com/reader/status/34";
+  for (const [before, prefix, after] of [
+    ["\uFEFF---", "  - ", "..."],
+    ["````md\r\n```", "", "````"],
+    ["> > ~~~md", "> > ", "> > ~~~"],
+    ["- [ ] ```", "  ", "  ```"],
+    ["> $$x", "> ", "> x$$"],
+    ["$$", "", "$$"],
+    ["Text %%\r\n```", "", "```\r\n%%"],
+    ["`%%` <!--", "", "-->"],
+  ]) {
+    const text = [before, prefix + url, after, "`%%`", "https://x.com/reader/status/35"].join("\r\n");
+    const lines = text.split("\r\n");
+    const line = lines.indexOf(prefix + url) + 1;
+    app.vault.notes.set(path, text);
+    const command = plugin.registered.commands.find(c => c.id.endsWith(":toggle-line-card"));
+    const editor = { getCursor: () => ({ line: line - 1 }), getLine: n => lines[n], replaceRange: () => assert.fail(before) };
+    assert.equal(command.editorCheckCallback(false, editor, { file: { path } }), false);
+    await assert.rejects(plugin.api.request({ operation: "cards.switch", path, line, card: false }), { code: "not-found" }, before);
+    await assert.rejects(plugin.api.request({ operation: "cards.resize", path, line, width: 400 }), { code: "not-found" }, before);
+    assert.equal(app.vault.notes.get(path), text);
+    plugin.store.entries.set("x:34", { data: {}, fetched: 1 });
+    assert.equal((await plugin.api.request({ operation: "cards.refresh", path })).cards, 1, before);
+    assert.ok(plugin.store.entries.has("x:34"), before);
+    await plugin.api.request({ operation: "cards.switch", path, line: lines.length, card: false });
+    assert.equal(app.vault.notes.get(path), text.replace(/https:.*35$/, '[X @reader](https://x.com/reader/status/35 "nocard")'));
+  }
+}));
+
+test("a Reading view click after a pull cannot switch the remaining fenced copy", () => withNote(async (plugin, app) => {
+  const url = "https://example.com/report";
+  const card = '[Report](' + url + ' "card")';
+  const example = ["```", card, "```"].join("\r\n");
+  const where = { sourcePath: "Note.md", section: { lineStart: 0, lineEnd: 0, digest: sectionDigest(card) } };
+  const host = { isConnected: true, orbitCard: { ref: resolve(url, true), where } };
+  app.vault.notes.set(where.sourcePath, example);
+  assert.equal(await plugin.switchCard(host, false), false);
+  assert.equal(app.vault.notes.get(where.sourcePath), example);
+  app.vault.notes.set(where.sourcePath, example + "\r\n" + card);
+  assert.equal(await plugin.switchCard(host, false), true);
+  assert.equal(app.vault.notes.get(where.sourcePath), example + "\r\n[Report](" + url + ")");
+}));
+
+test("a Live Preview click rechecks the current editor block before dispatching", () => withNote(async (plugin) => {
+  const url = "https://x.com/reader/status/34";
+  const lines = ["%%", url, "%%"];
+  const doc = { line: n => ({ number: n, text: lines[n - 1] }), lineAt: () => doc.line(2) };
+  const view = { state: { doc, field: () => ({ file: { path: "Note.md" } }) }, posAtDOM: () => 3, dispatch: () => assert.fail("edited a comment") };
+  const host = { isConnected: true, orbitCard: { ref: resolve(url, true), where: { view } } };
+  assert.equal(await plugin.switchCard(host, false), false);
 }));

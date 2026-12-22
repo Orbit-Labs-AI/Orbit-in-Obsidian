@@ -146,6 +146,139 @@ describe("a comment stays on its passage", () => {
     assert.equal(result.passage, "被评论的第一行。\n第二行换了说法。");
   });
 
+  const block = { mode: "structure", kind: "paragraph" };
+  const linesOf = (count, name) => Array.from({ length: count }, (_, index) => name + (index + 1) + "行，内容各不相同。").join("\n");
+
+  it("when a paragraph is rewritten and unrelated paragraphs are written beside it, a comment on one of its words goes to none of them", () => {
+    const before = note("# Plan", "我们先访谈用户，再决定价格。", "中间一段保持不变。"), rewrite = "先做市场调研，再决定价格。", appendix = "附录：新用户的注册流程以及联系我们的电话请见另一页。";
+    for (const blocks of [[rewrite, appendix], [appendix, rewrite], [appendix, "另外一段也写着用户两个字，但说的是完全不同的事情。"]]) {
+      for (const options of [{}, block]) {
+        const result = follow(before, options.mode ? "我们先访谈用户，再决定价格。" : "用户", [note("# Plan", ...blocks, "中间一段保持不变。")], options);
+        assert.ok(result.passage === null || result.passage === rewrite, result.passage);
+      }
+    }
+  });
+
+  it("paragraphs that are rewritten one by one in place keep their comments, each its own", () => {
+    const old = ["成功的经验留不住，也看不见。", "模型一更新，调好的方法就要重来。", "效果也不能凭感觉判断。"], anew = ["一次任务做完，有效做法埋在记录里。", "换了工具以后，原来那套还得再验证。", "好不好用，需要拿数据来说话。"];
+    old.forEach((text, index) => {
+      const result = follow(note("# 背景", ...old, "结尾。"), text, [note("# 背景", ...anew, "结尾。")], block);
+      assert.equal(result.passage, anew[index]);
+      assert.equal(result.changed, true);
+    });
+    assert.equal(follow(note("# 背景", ...old, "结尾。"), old[1], [note("# 背景", anew[0], anew[1], "结尾。")], block).state, "ended");
+  });
+
+  it("a passage cut and pasted at two places is ambiguous, also when one copy has a preface or both stand on neighbouring lines, and is followed again once only one is left", () => {
+    const passage = "The project is ready for review.", before = note("Intro.", passage, "Middle part.", "Closing words.");
+    const alone = "Longer preface by the team: " + passage;
+    for (const [needle, options] of [[passage, block], [passage, {}], ["ready for review", {}]]) {
+      for (const blocks of [["Intro.", "Middle part.", passage, "Closing words.", alone], ["Intro.", "Middle part.", passage + "\n" + passage, "Closing words."]]) {
+        const twice = note(...blocks), once = twice.replace(blocks.includes(alone) ? "\n\n" + alone : "\n" + passage, "");
+        const result = follow(before, needle, [twice], options);
+        assert.equal(result.state, "ended", needle);
+        assert.equal(result.reason, "ambiguous", needle);
+        assert.equal(follow(before, needle, [twice, once], options).passage, needle);
+      }
+    }
+  });
+
+  it("two points that swap places keep their comments, also when they open and close with the same lines and are edited on the way", () => {
+    const point = (text, open, close) => [open && "重点如下：", text, close && "请各位确认。"].filter(Boolean).join("\n"), one = "第一点：价格下周再定，先不要写进方案。", three = "第三点：上线前需要三个人一起检查。";
+    for (const [open, close] of [[true, false], [false, true], [true, true]]) {
+      const [a, b, c] = [point(one, open, close), "第二点：先访谈十位用户，再决定做什么。", point(three, open, close)], before = note("背景。", a, b, c, "结尾。");
+      for (const [needle, options] of [[a, block], [a, {}], [one, {}], ["下周再定", {}]]) {
+        const result = follow(before, needle, [note("背景。", c, b, a, "结尾。")], options);
+        assert.equal(result.passage, needle);
+        assert.equal(result.state, "unchanged");
+        assert.equal(result.from, note("背景。", c, b, a, "结尾。").lastIndexOf(needle));
+      }
+      const edited = a.replace("先不要写进方案", "暂时不写进方案"), swapped = note("背景。", c, b, edited, "结尾。");
+      assert.equal(follow(before, a, [swapped], block).passage, edited);
+      assert.equal(follow(before, "下周再定", [swapped]).from, swapped.indexOf("下周再定"));
+    }
+  });
+
+  it("a short untouched line keeps its comment when hundreds of lines around it are replaced, and is followed from there", () => {
+    for (const count of [400, 501, 900]) {
+      const before = note("开头。", "定价。", linesOf(count, "旧的第"), "结尾。"), after = note("开头。", linesOf(count, "新的第"), "定价。", "结尾。"), later = after.replace("定价。", "定价调整。");
+      for (const options of [{}, block]) {
+        assert.equal(follow(before, "定价。", [after], options).from, after.indexOf("定价。"));
+        assert.equal(follow(before, "定价。", [after, later], options).passage.replace("。", ""), "定价调整");
+      }
+    }
+  });
+
+  it("a selection that ends with the note's last line break never reaches beyond the note, and text typed there later stays outside", () => {
+    const before = "Header.  \n\nPassage.\n", trimmed = "Header.\n\nPassage.", result = follow(before, "Passage.\n", [trimmed]);
+    assert.deepEqual([result.from, result.to, result.state], [9, 17, "unchanged"]);
+    assert.equal(follow(before, "Passage.\n", [trimmed, trimmed + " Extra."]).passage, "Passage.");
+    assert.equal(follow(before, "Passage.\n", [trimmed, trimmed + "\n\nExtra paragraph.\n"]).passage.trim(), "Passage.");
+  });
+
+  it("splitting a paragraph and joining two keeps a comment on its words, its sentence and the whole paragraph", () => {
+    const [first, second] = ["我们先访谈十位用户，整理出最常见的问题。", "然后再决定价格，并写进方案。"], apart = note("开头。", first, second, "结尾。"), whole = note("开头。", first + second, "结尾。"), lines = note("开头。", first + "\n" + second, "结尾。");
+    for (const needle of ["用户", "价格", "然后再", "问题。", first, second]) {
+      for (const [from, to] of [[apart, whole], [whole, apart], [whole, lines], [lines, whole], [lines, apart]]) {
+        const result = follow(from, needle, [to]);
+        assert.deepEqual([result.passage, result.from, result.state], [needle, to.indexOf(needle), "unchanged"]);
+      }
+    }
+    assert.equal(follow(whole, first + second, [apart], block).passage, first);
+    assert.equal(follow(apart, second, [whole], block).passage, first + second);
+  });
+
+  it("a list item keeps its comment when items are numbered anew, ticked, indented, quoted or turned into a paragraph", () => {
+    const item = "- [ ] 联系三位设计师", before = note("清单", "1. 先准备环境\n2. 再运行脚本\n3. 最后核对结果", "- [ ] 订会议室\n" + item + "\n- [ ] 发邀请");
+    const after = note("清单", "1. 新增的一步\n2. 先准备环境\n3. 再运行脚本\n4. 最后核对结果", "- [x] 订会议室\n  - [x] 联系三位设计师\n- [ ] 发邀请");
+    assert.equal(follow(before, "2. 再运行脚本", [after], { mode: "structure", kind: "item" }).passage, "3. 再运行脚本");
+    assert.equal(follow(before, item, [after], { mode: "structure", kind: "item" }).passage, "  - [x] 联系三位设计师");
+    assert.equal(follow(before, "三位", [after]).from, after.indexOf("三位"));
+    for (const form of ["> 联系三位设计师", "联系三位设计师"]) assert.equal(follow(before, "三位设计师", [before.replace(item, form)]).passage, "三位设计师");
+  });
+
+  it("a comment on a section goes with its heading, and says that the section is broken when only the heading is removed", () => {
+    const section = "## 二、价格\n\n价格下周再定，先不写进方案。", before = note("# 方案", "## 一、背景", "背景说明。", section, "## 三、上线", "上线前检查。");
+    const heading = { mode: "structure", kind: "heading" }, bare = before.replace("## 二、价格\n\n", "");
+    const broken = follow(before, section, [bare], heading);
+    assert.deepEqual([broken.state, broken.rule], ["ended", "E2"]);
+    assert.equal(follow(before, section, [bare, before], heading).passage, section);
+    assert.equal(follow(before, section, [bare, bare.replace("价格下周", "## 定价\n\n价格下周")], heading).passage, section.replace("二、价格", "定价"));
+    assert.equal(follow(before, section, [before.replace("二、价格", "二、定价与报价").replace("背景说明。", "新的说明。")], heading).passage, section.replace("二、价格", "二、定价与报价"));
+    assert.equal(follow(before, section, [note("# 方案", section, "## 一、背景", "背景说明。", "## 三、上线", "上线前检查。")], heading).passage, section);
+  });
+
+  it("a list that Markdown joins with its neighbour stays the comment's own list, and still grows with new items", () => {
+    const [mine, other] = ["- 完成十位用户的访谈\n- 整理访谈纪要", "- 预订下周的会议室\n- 发出邀请邮件"], list = { mode: "structure", kind: "list" };
+    for (const [blocks, joined] of [[[mine, "中间一段。", other], mine + "\n\n" + other], [[other, "中间一段。", mine], other + "\n\n" + mine]]) {
+      const before = note("开头。", ...blocks, "结尾。"), together = note("开头。", joined, "结尾。");
+      assert.equal(follow(before, mine, [together], list).passage, mine);
+      assert.equal(follow(before, mine, [together, before], list).passage, mine);
+      assert.equal(follow(before, mine, [before.replace("整理访谈纪要", "整理访谈纪要\n- 发给团队确认")], list).passage, mine + "\n- 发给团队确认");
+    }
+  });
+
+  it("a code block or paragraph that is deleted between look-alikes ends, and the look-alikes keep their comments", () => {
+    const code = (...lines) => ["\x60\x60\x60js", ...lines, "\x60\x60\x60"].join("\n"), [first, second] = [code("run(1);", "stop();"), code("walk(2);", "stop();")];
+    for (const [a, b, options] of [[first, second, { mode: "structure", kind: "code" }], ["重点如下：\n价格下周再定。\n请各位确认。", "重点如下：\n上线前要检查。\n请各位确认。", block]]) {
+      const before = note("开头。", a, b, "结尾。");
+      assert.equal(follow(before, a, [note("开头。", b, "结尾。")], options).state, "ended");
+      assert.equal(follow(before, b, [note("开头。", a, "结尾。")], options).state, "ended");
+      assert.equal(follow(before, a, [note("开头。", a, "结尾。")], options).state, "unchanged");
+      assert.equal(follow(before, b, [note("开头。", b, "结尾。")], options).state, "unchanged");
+    }
+  });
+
+  it("of equal lines, a comment stays on the one below the line that it stood below", () => {
+    const before = note("甲：", "待定", "乙：", "待定", "丙：", "待定"), at = (text, label) => text.indexOf("待定", text.indexOf(label));
+    const spot = (label, later) => trackAnchor({ base: { id: "v0", text: before, from: at(before, label), to: at(before, label) + 2 }, versions: [{ id: "v1", text: later }], mode: "text" });
+    const removed = note("甲：", "待定", "丙：", "待定"), added = note("甲：", "待定", "丁：", "待定", "乙：", "待定", "丙：", "待定");
+    assert.equal(spot("甲", removed).from, at(removed, "甲"));
+    assert.equal(spot("丙", removed).from, at(removed, "丙"));
+    assert.equal(spot("乙", removed).state, "ended");
+    for (const label of ["甲", "乙", "丙"]) assert.equal(spot(label, added).from, at(added, label));
+  });
+
   it("a word or a whole paragraph that nobody touches keeps its comment, whatever is written, removed, edited, swapped or trimmed around it", async () => {
     const words = "用户 价格 访谈 上线 数据 模型 需要 确认 方案 问题 下周 完成 指标 增长 review plan launch cost team".split(" ");
     const paragraph = rng => ({ text: `${rng.bool(0.2) ? "## " : ""}${Array.from({ length: rng.int(1, 9) }, () => rng.pick(words)).join("")}${rng.int(100, 999)}` });

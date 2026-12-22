@@ -72,13 +72,17 @@ function repairOf(api, d, { picks: wanted = {}, chosen = {} } = {}) {
   const { conflicts } = d, shared = has(conflicts, "options") ? sharedOptionIds(d.history) : new Map();
   const versions = Object.fromEntries(Object.keys(conflicts).filter(f => !FROM_VOTES.includes(f)).map(f => [f, versionsOf(d, f, shared)]));
   const picks = Object.fromEntries(Object.entries(versions).map(([f, list]) => [f, (list.find(v => has(wanted, f) && stable(v.value) === stable(wanted[f])) || list.at(-1)).value]));
+  const missingTasks = (versions.taskId || []).map(e => e.value).filter(id => id && !V.availableTask(api, id));
+  const unlink = missingTasks.length > 0 && missingTasks.length === versions.taskId.length;
+  if (unlink && wanted.taskId === "") picks.taskId = "";
   const quorum = quorumOf(api, d, picks, (versions.quorum || [{ value: d.values.quorum }]).map(v => v.value), wanted.quorum);
   const deadlines = has(conflicts, "closesAt") ? [...new Set(conflicts.closesAt.map(e => e.value))].sort((a, b) => (Date.parse(a) || 0) - (Date.parse(b) || 0)) : [d.values.closesAt || ""];
   const latest = deadlines.includes("") ? "" : deadlines.at(-1), closesAt = deadlines.includes(chosen.closesAt) ? chosen.closesAt : latest;
   const next = { ...d.values, ...picks, quorum: quorum.value, closesAt }, result = resultOf(api, d, next, shared, chosen);
   const patch = patchOf(d, { ...next, ...result.kept });
   return {
-    versions, picks, quorum, deadlines, values: next, shared: [...shared.values()], asked: result.asked, lost: result.lost, outcomes: result.outcomes, ready: result.ready,
+    versions, picks, quorum, deadlines, values: next, shared: [...shared.values()], asked: result.asked, lost: result.lost, outcomes: result.outcomes,
+    missingTasks, unlink, ready: result.ready && !missingTasks.includes(picks.taskId),
     proposal: { ...result.proposal, closesAt: latest }, kept: { ...result.kept, closesAt }, patch, after: V.voteAfter(api, d, patch),
     fromVotes: result.asked || has(conflicts, "closesAt"),
   };
@@ -91,6 +95,7 @@ function checkRepair(api, d, patch, proposal = null) {
   const plan = repairOf(api, d, { picks: kept, chosen: kept });
   need(!proposal || stable(plan.proposal) === stable(proposal), "stale", "The votes changed while you chose. Look at the new proposal and resolve again.");
   if (has(asked, "quorum") || has(asked, "eligible")) V.checkQuorum(api, kept.quorum, kept.eligible);
+  if (has(asked, "taskId")) V.checkTask(api, asked.taskId);
   need(plan.ready, "invalid", "Choose a result for a closed vote.");
   need(kept.status === "closed" || !kept.outcome, "invalid", "An open vote has no result: choose Closed, or no result.");
   need(stable(plan.patch) === stable(asked), "invalid", NAME_ALL, all);

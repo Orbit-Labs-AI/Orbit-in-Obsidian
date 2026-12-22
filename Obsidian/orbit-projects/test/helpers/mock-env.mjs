@@ -1,6 +1,7 @@
 import Module from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeApp, describeDocument, describeElement, describeView, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_ROOT = path.resolve(here, "../..");
@@ -156,6 +157,7 @@ export class MockElement {
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
+printsAs(MockElement, describeElement);
 
 function matchesSelector(el, selector) {
   for (const part of String(selector).split(",")) {
@@ -194,6 +196,7 @@ export class MockDocument {
   }
   createElement(tag) { return new MockElement(tag, this); }
 }
+printsAs(MockDocument, describeDocument);
 
 let installed = false;
 export const obsidianState = {
@@ -292,6 +295,7 @@ export function installObsidianMock() {
     getState() { return {}; }
     async setState() {}
   }
+  printsAs(ItemView, describeView);
   class Setting {
     constructor(parent) {
       this.settingEl = parent.createDiv("setting-item");
@@ -593,5 +597,6 @@ export function createMockApp({
       requestSaveLayout() {},
     },
   };
+  printsAs(app, describeApp);
   return app;
 }

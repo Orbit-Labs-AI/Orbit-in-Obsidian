@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -91,7 +92,7 @@ export function storageApp(doc, extra = {}) {
   workspace.onLayoutReady = callback => callback();
   workspace.getActiveViewOfType = () => null;
   workspace.trigger = (name, ...args) => { for (const fn of [...(workspace.events.listeners.get(name) || [])]) fn(...args); };
-  return {
+  return printsAs({
     stored,
     document: doc,
     workspace,
@@ -100,7 +101,7 @@ export function storageApp(doc, extra = {}) {
     loadLocalStorage: key => (stored.has(key) ? JSON.parse(stored.get(key)) : null),
     saveLocalStorage: (key, value) => { if (value === null || value === undefined) stored.delete(key); else stored.set(key, JSON.stringify(value)); },
     ...extra,
-  };
+  }, describeApp);
 }
 
 export function identityStub({ actor = "alice", documents = [], query = () => [], extra = {} } = {}) {

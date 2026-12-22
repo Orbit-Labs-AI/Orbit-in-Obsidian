@@ -1,5 +1,6 @@
 import { createClock } from "../../../orbit-testkit/clock.mjs";
 import loader from "../../../orbit-testkit/loader.cjs";
+import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const MOVED_MS = 1000;
 const START = "2026-12-20T08:00:00.000Z";
@@ -111,6 +112,7 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
       workspace: { on: events.on, offref: events.offref, trigger: (event, ...values) => { heard.push([event, ...values]); events.trigger(event, ...values); }, getLeavesOfType: () => leaves },
       plugins: { plugins: {} },
     };
+    printsAs(app, describeApp);
     class Shell { constructor(...values) { if (typeof values[0] === "string") notices.push(values[0]); } }
     const obsidian = { TAbstractFile: place.TAbstractFile, TFile: place.TFile, TFolder: place.TFolder, Notice: Shell, Modal: Shell, Plugin: Shell, parseYaml: () => ({}), setIcon() {} };
     const sandbox = loader.createSandbox(obsidian, { globals: time.globals() });

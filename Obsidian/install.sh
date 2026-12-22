@@ -15,7 +15,7 @@ done
 
 command -v node >/dev/null 2>&1 || { printf 'Orbit installer: node (>=22.19) is required.\n' >&2; exit 1; }
 case "$suite" in
-  collab) exec node "$script_dir/orbit-collab-core/install.mjs" "${forward[@]}" ;;
-  personal) exec node "$script_dir/orbit-personal/install.mjs" "${forward[@]}" ;;
+  collab) exec node "$script_dir/orbit-collab-core/install.mjs" ${forward[@]+"${forward[@]}"} ;;
+  personal) exec node "$script_dir/orbit-personal/install.mjs" ${forward[@]+"${forward[@]}"} ;;
   *) printf 'Orbit installer: unknown --suite %s (expected collab or personal).\n' "$suite" >&2; exit 1 ;;
 esac
