@@ -174,7 +174,7 @@ class ItemPanel {
     if (!key || (!force && key === this.extrasRequested) || !data.connected()) return;
     this.extrasRequested = key;
     void data.loadExtras?.({ repo: this.repo, number: this.number }, { background })
-      .then(found => { if (!found && this.extrasRequested === key) this.extrasRequested = false; }, () => null);
+      .then(state => { if (state === "retry" && this.extrasRequested === key) this.extrasRequested = false; }, () => null);
   }
 
   failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }

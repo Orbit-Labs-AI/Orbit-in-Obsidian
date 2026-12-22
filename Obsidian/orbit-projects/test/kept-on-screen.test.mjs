@@ -116,6 +116,32 @@ test("a list that had loaded only in part is read again after the member's own a
   assert.equal(h.plugin.data.list({ repo: "o/r" }).items.length, 140);
 });
 
+for (const [name, refusal] of [
+  ["GraphQL", { status: 200, text: JSON.stringify({ data: { repository: null }, errors: [{ type: "FORBIDDEN" }] }) }],
+  ["HTTP", { status: 403, text: '{"message":"Resource not accessible"}' }],
+]) test("quiet checks do not repeat a request for reactions refused by " + name + ", but Refresh tries again", async t => {
+  const pull = pullRequest("o/r", 9, { author: "alice" });
+  const fake = createFakeGitHub({ repos: { "o/r": { pulls: [pull] } } }), send = fake.request;
+  let asked = 0;
+  fake.request = async q => {
+    if (!q.body?.includes("issueOrPullRequest")) return send(q);
+    asked++;
+    return refusal;
+  };
+  const h = await createViewEnv({ fake });
+  t.after(() => h.close());
+  h.view.openItem(9);
+  await h.settle();
+  for (let i = 0; i < 3; i++) {
+    await h.view.revalidate({ quiet: true });
+    await h.settle();
+  }
+  assert.equal(asked, 1);
+  await h.view.refresh(true);
+  await h.settle();
+  assert.equal(asked, 2);
+});
+
 test("reactions whose request was lost arrive with the next quiet check and are not asked for again", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const fake = createFakeGitHub({ repos: { "o/r": { pulls: [pull] } } }), send = fake.request;

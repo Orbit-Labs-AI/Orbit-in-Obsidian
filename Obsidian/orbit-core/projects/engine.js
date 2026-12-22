@@ -36,7 +36,8 @@ const FULL_TYPE = "application/vnd.github.full+json";
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
 const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
-const unanswered = (e, background) => background && ["offline", "rate", "not-connected"].includes(errCode(e));
+const unanswered = e => ["offline", "rate", "not-connected"].includes(errCode(e));
+const quietMiss = (e, background) => background && unanswered(e);
 const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".");
 const posInt = k => {
   const n = Number(k);
@@ -502,7 +503,8 @@ function afterDispose(name) {
     case "loadDetail": return Promise.resolve(emptyDetail());
     case "loadFiles": return Promise.resolve([]);
     case "pullStates": return Promise.resolve(new Map());
-    case "fetchCard": case "client": case "loadExtras": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
+    case "loadExtras": return Promise.resolve("unavailable");
+    case "fetchCard": case "client": case "remoteHead": case "reviewRequests": case "preload": case "flush": return Promise.resolve(null);
     default: return Promise.reject(sessionChanged());
   }
 }
@@ -890,7 +892,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         return list({ repo, kind, state });
       } catch (e) {
         if (!current()) return list({ repo, kind, state });
-        if (!unanswered(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
+        if (!quietMiss(e, background) || !(queryOf(repo, kind, state) || listErrors.has(lk))) {
           listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
@@ -1095,7 +1097,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
       if (!current()) return [];
-      if (!unanswered(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
+      if (!quietMiss(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
     }
@@ -1109,7 +1111,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const group = `detail:${repo}`;
       const failed = (e, ...sections) => {
         if (!current()) return;
-        if (!unanswered(e, background)) for (const name of sections) setSec(key, name, "error");
+        if (!quietMiss(e, background)) for (const name of sections) setSec(key, name, "error");
         emit("detail", key);
       };
       const gh = await readyClient(repo, { background, force, group }).catch(e => {
@@ -1252,25 +1254,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
 
   async function loadExtras({ repo, number } = {}, { background = false } = {}) {
     checkItem(repo, number);
-    if (graphqlState === "unavailable") return null;
+    if (graphqlState === "unavailable") return "unavailable";
     syncAccount();
     const revision = revisionKey(entityOf(repo, number));
     try {
-      const gh = await client({ background, group: `extras:${repo}` });
-      if (typeof gh?.graphql !== "function") return null;
+      const gh = await readyClient(null, { background, group: `extras:${repo}` });
+      if (typeof gh.graphql !== "function") return "unavailable";
       const q = entities.pullThreadsQuery(repo, number);
       const parsed = entities.parsePullExtras((await gh.graphql(q.query, q.variables)).data);
-      if (parsed) {
-        const current = entityOf(repo, number);
-        if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
-          || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return null;
-        const k = itemKey(repo, number);
-        remember(detailExtras, k, { ...parsed, revision }, 300);
-        emit("detail", k);
-      }
-      return parsed;
-    } catch {
-      return null;
+      if (!parsed) return "unavailable";
+      const current = entityOf(repo, number);
+      if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
+        || (parsed.baseSha && parsed.baseSha !== current?.base?.sha) || (parsed.baseRef && parsed.baseRef !== current?.base?.ref)) return "unavailable";
+      const k = itemKey(repo, number);
+      remember(detailExtras, k, { ...parsed, revision }, 300);
+      emit("detail", k);
+      return "ready";
+    } catch (e) {
+      return unanswered(e) ? "retry" : "unavailable";
     }
   }
 

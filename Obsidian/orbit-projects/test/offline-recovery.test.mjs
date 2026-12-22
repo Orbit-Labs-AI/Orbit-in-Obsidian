@@ -182,6 +182,24 @@ test("one GitHub card that fails does not stop the cards after it", async t => {
   assert.equal((await h.plugin.fetchCard("https://github.com/o/r/issues/2"))?.number, 2);
 });
 
+test("reactions blocked at zero GraphQL requests are asked for once after the reset", async t => {
+  const fake = createFakeGitHub({ repos: { [repo]: { pulls: [asked(5)] } } }), send = fake.request;
+  fake.state.rate.graphql.remaining = 0;
+  let attempts = 0;
+  fake.request = q => {
+    if (q.body?.includes("issueOrPullRequest")) attempts++;
+    return send(q);
+  };
+  const h = await open(t, {}, { fake });
+  h.view.openItem(5);
+  await h.settle();
+  assert.equal(attempts, 0);
+  fake.state.rate.graphql.remaining = 4000;
+  h.pass(61 * MINUTE);
+  await h.wait(2);
+  assert.equal(attempts, 1);
+});
+
 test("the default branch's check state is asked for again after a dropped connection", async t => {
   const h = await open(t, {}, { open: false });
   const project = h.plugin.projects()[0];
