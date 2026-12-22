@@ -412,8 +412,12 @@ class SyncEngine {
     this.announce("pushed", { paths: [...paths], before, after: this.lastTips.head, at: this.clock.now() });
   }
   announce(hook, detail) {
-    try { this.hooks[hook]?.(detail); }
-    catch (err) { if (!this.failedHooks.has(hook)) { this.failedHooks.add(hook); this._log("warn", "sync.hook-failed", { hook, error: String(err?.name || "Error") }); } }
+    try { this.hooks[hook]?.(detail); } catch (err) { this.hookFailed(hook, err); }
+  }
+  hookFailed(hook, err) {
+    if (this.failedHooks.has(hook)) return;
+    this.failedHooks.add(hook);
+    this._log("warn", "sync.hook-failed", { hook, error: String(err?.name || "Error") });
   }
   wake(reason = "focus") {
     if (this.stopped || this.running || ["offline", "auth", "unsupported", "error", "paused"].includes(this.state.state)) return;
@@ -552,7 +556,8 @@ class SyncEngine {
   idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
-  checkoutHead(paths) { return this.git.chunked(["checkout", "HEAD"], paths); }
+  checkoutHead(paths, opts) { return this.git.chunked(["checkout", "HEAD"], paths, opts); }
+  inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
   workFile(p) { return nodePath.join(this.root, ...p.split("/")); }
@@ -972,12 +977,15 @@ class SyncEngine {
       else if (inHead.has(p) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(p)) === true; } catch { kept = false; } }
       if (kept) { await this.git.run(["checkout", "HEAD", "--", p]); this.held.delete(p); continue; }
       const copy = copyPath(p, login, now), file = this.workFile(p);
-      let safe = false;
-      for (let i = 0; i < 3 && !safe; i++) {
-        try { const b = await this.fs.stat(file); await this.fs.copyFile(file, this.workFile(copy)); const a = await this.fs.stat(file); safe = b.mtimeMs === a.mtimeMs && b.size === a.size; } catch { break; }
-      }
-      if (!safe) continue;
-      if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p]); else await this.fs.unlink(file);
+      const gone = await this.inFileQueue(async () => {
+        let safe = false;
+        for (let i = 0; i < 3 && !safe; i++) {
+          try { const b = await this.fs.stat(file); await this.fs.copyFile(file, this.workFile(copy)); const a = await this.fs.stat(file); safe = b.mtimeMs === a.mtimeMs && b.size === a.size; } catch { break; }
+        }
+        if (safe && inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p], { queued: true }); else if (safe) await this.fs.unlink(file);
+        return safe;
+      });
+      if (!gone) continue;
       this.held.delete(p);
       moved.push({ path: p, copy });
     }
@@ -1283,8 +1291,10 @@ class SyncEngine {
       await this.locate();
       if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then restore the files.");
       const paths = [];
-      for (const p of this.heldDeletions) if (!await this.lexists(p)) paths.push(p);
-      if (paths.length) await this.checkoutHead(paths);
+      await this.inFileQueue(async () => {
+        for (const p of this.heldDeletions) if (!await this.lexists(p)) paths.push(p);
+        if (paths.length) await this.checkoutHead(paths, { queued: true });
+      });
       this.deleteCheck = null;
       this._log("info", "sync.deletions-restored", { count: paths.length }, { keep: true });
       return paths.length;
@@ -1314,7 +1324,13 @@ class SyncEngine {
     return out;
   }
 
-  async integrate(repo, ahead, resumed = null) {
+  async integrate(...args) {
+    let release = null, changed = [];
+    try { release = await this.hooks.holdRenames?.(); } catch (err) { this.hookFailed("holdRenames", err); }
+    try { return (changed = await this.integrateNow(...args)); }
+    finally { void release?.(changed); }
+  }
+  async integrateNow(repo, ahead, resumed = null) {
     const before = resumed?.before || this.lastTips.head || await revParseHead(this.git);
     let target = resumed?.target || this.lastTips.remote || repo.tracking;
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges++; }
@@ -1483,11 +1499,12 @@ class SyncEngine {
             try { written = await session.write(p, out.text, editor, disk); } catch { written = "changed"; }
             if (written === "changed") { changed = true; continue; }
             if (!written && disk !== null) {
-              const raw = await this.fs.readFile(this.workFile(p), "utf8").catch(() => null);
-              if (typeof raw === "string" && lf(raw) === disk) {
+              written = await this.inFileQueue(async () => {
+                const raw = await this.fs.readFile(this.workFile(p), "utf8").catch(() => null);
+                if (typeof raw !== "string" || lf(raw) !== disk) return false;
                 await this.fs.writeFile(this.workFile(p), restoreEnc(out.text, raw), "utf8");
-                written = true;
-              }
+                return true;
+              });
             }
             if (!written) { changed = true; continue; }
             finished = true;
@@ -1758,6 +1775,12 @@ class SyncEngine {
         continue;
       }
       const ext = extension(p);
+      if (ext === "md" && require("../../orbit-core/collab/personal-tasks").isPersonalTaskPath(p)) {
+        const { readableTaskNote } = require("../../orbit-core/collab/task-note-merge");
+        const [base, mine, other] = await Promise.all([mergeBase, ours, theirs].map(rev => this.blobAt(`${rev}:${p}`)));
+        if ([mine, other].every(blob => blob && readableTaskNote(lf(blob.toString("utf8"))))) await merge(p, base, mine, other, "100644");
+        continue;
+      }
       if (!["json", "canvas", "excalidraw.md"].includes(ext)) continue;
       const merged = await read(p);
       if (merged === null) continue;
@@ -1939,21 +1962,22 @@ class SyncEngine {
       } catch (err) { if (err?.code !== "ENOENT") failed.set(p, maintMsg("could not be kept aside")); }
     }
     const restoring = [], ready = [];
-    for (const p of wanted) {
-      const b = copied.get(p);
-      if (b) {
-        const st = await this.fs.stat(this.workFile(p)).catch(() => null);
-        if (st && (st.mtimeMs !== b.mtimeMs || st.size !== b.size)) { if (copiedNow.has(p)) this.keptHash.delete(p); failed.set(p, maintMsg("changed while it was kept aside")); continue; }
+    if (wanted.length) await this.inFileQueue(async () => {
+      for (const p of wanted) {
+        const b = copied.get(p);
+        if (b) {
+          const st = await this.fs.stat(this.workFile(p)).catch(() => null);
+          if (st && (st.mtimeMs !== b.mtimeMs || st.size !== b.size)) { if (copiedNow.has(p)) this.keptHash.delete(p); failed.set(p, maintMsg("changed while it was kept aside")); continue; }
+        }
+        ready.push(p);
       }
-      ready.push(p);
-    }
-    if (ready.length) {
-      try { await this.checkoutHead(ready); restoring.push(...ready); }
+      if (!ready.length) return;
+      try { await this.checkoutHead(ready, { queued: true }); restoring.push(...ready); }
       catch {
         if (ready.length === 1) failed.set(ready[0], maintMsg("could not be restored (locked or read-only)"));
-        else for (const p of ready) { try { await this.git.run(["checkout", "HEAD", "--", p]); restoring.push(p); } catch { failed.set(p, maintMsg("could not be restored (locked or read-only)")); } }
+        else for (const p of ready) { try { await this.git.run(["checkout", "HEAD", "--", p], { queued: true }); restoring.push(p); } catch { failed.set(p, maintMsg("could not be restored (locked or read-only)")); } }
       }
-    }
+    });
     for (const p of restoring) { const e = this.keptHash.get(p); if (e && copied.has(p) && e.sha === hashes.get(p)) e.head = heads.get(p) || ""; }
     if (aside.length) { try { await this.rmCached(aside); } catch { for (const p of aside) failed.set(p, maintMsg("could not be kept aside")); } }
     for (const [p, r] of failed) if (!held.some(i => i.path === p)) held.push({ path: p, reason: r });

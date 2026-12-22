@@ -104,6 +104,7 @@ function makeObsidian(extra = {}) {
   }
   class Plugin {
     constructor() { this.cleanups = []; this.commands = []; }
+    register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => clearInterval(id)); }
     registerDomEvent(el, name, fn) { el?.addEventListener?.(name, fn); this.cleanups.push(() => el?.removeEventListener?.(name, fn)); }
     registerEvent() {}
@@ -902,7 +903,7 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       assert.equal(p2.badgeEl.hidden, false);
       assert.equal(p2.badgeEl.dataset.priority, "high");
     } finally {
-      p2.onunload();
+      p2.unload();
     }
     assert.equal(app2.orbit.mode, "standalone");
     assert.equal(app2.orbit.has("identity"), false);
