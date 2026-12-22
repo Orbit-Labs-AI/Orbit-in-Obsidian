@@ -560,12 +560,15 @@ class BulletinView extends ItemView {
   }
   drawRow(parent, row, { sub = false } = {}) {
     const unitsNow = this.folderUnits || 22;
-    const cacheKey = !sub && row.key ? [
-      language(), row.key,
-      `${row.type}:${row.at}:${row.count || 0}:${row.added || 0}:${row.removed || 0}:${row.sentence || ""}:${row.removedSentence || ""}:${row.members?.length || 0}`,
-      row.path ? feed.pageTitle(row.path, this.repeated || new Set()) : "",
-      row.login ? displayName(row.login, this.data?.roster || []) : "",
-    ].join("\0") : "";
+    const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
+    const actor = row.login ? displayName(row.login, roster) : t("Someone");
+    const isAgent = !sub && row.type !== "files" && row.type !== "attachment" && row.path && safely(() => {
+      const f = fileOf(this.app, row.path);
+      return Boolean(f && require("../../orbit-core/collab/document-metadata").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
+    }, false);
+    const cacheKey = !sub && row.key ? JSON.stringify([
+      language(), row.key, row.type, row.at, row.login, row.id, row.path, actor, isAgent, said,
+    ]) : "";
     if (cacheKey) {
       const cached = this.rowNodes.get(cacheKey);
       if (cached && !cached.isConnected) {
@@ -581,7 +584,6 @@ class BulletinView extends ItemView {
         return cached;
       }
     }
-    const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
     let el;
     const liveRow = () => this.rowData.get(el) || row;
     const opens = said.open === true ? e => this.activate(liveRow(), e) : said.open === "toggle" ? () => this.toggle(liveRow(), el) : null;
@@ -606,15 +608,11 @@ class BulletinView extends ItemView {
     const sentence = kit.cell(el, "mod-title orbit-notify-feed-title"), span = (cls, txt) => kit.el(sentence, "span", cls, txt);
     if (sub) span("orbit-notify-feed-item", feed.pageTitle(row.path, this.repeated));
     else {
-      span("orbit-notify-feed-actor", row.login ? displayName(row.login, roster) : t("Someone"));
+      span("orbit-notify-feed-actor", actor);
       const [before, after = ""] = t(said.verb, { ...said.values, item: "\0" }).split("\0");
       if (before.trim()) span("orbit-notify-feed-verb", before.trim());
       if (said.item) span(`orbit-notify-feed-item${[...said.item].length > 3 ? " is-long" : ""}`, said.item);
       if (after.trim()) span("orbit-notify-feed-verb", after.trim());
-      const isAgent = row.type !== "files" && row.type !== "attachment" && row.path && safely(() => {
-        const f = fileOf(this.app, row.path);
-        return Boolean(f && require("../../orbit-core/collab/document-metadata").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
-      }, false);
       if (isAgent) {
         const mark = span("orbit-notify-feed-agent");
         sa(mark, "aria-label", t("Written by an agent"));
