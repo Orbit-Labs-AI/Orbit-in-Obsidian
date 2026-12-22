@@ -44,6 +44,45 @@ async function followed(source, root, file, text) {
 const probe = root => ({ blob: root.values.origin.version.blob, hash: root.values.anchor.documentHash, at: Date.parse(root.history[0].at), locate: standsIn(root.values.anchor) });
 const filler = Array.from({ length: 12 }, (_, index) => "第" + (index + 1) + "段原文保持不变，这里是它的内容。").join("\n\n");
 
+test("an uncommitted passage is searched once per note history, not once per vault commit", async () => {
+  const r = repo(), file = "Plan.md";
+  r.put(file, "before"); r.commit("base");
+  let searched = 0;
+  const look = { binding: "one", hash: digest("missing"), at: r.now(), locate: text => {
+    searched++;
+    return text === "missing" ? { from: 0, to: 7 } : null;
+  } };
+  assert.ok(await r.source.versions(file, look) === null);
+  const initial = searched;
+  assert.ok(initial > 0);
+  r.put("Other.md", "unrelated"); r.commit("other");
+  assert.ok(await r.source.versions(file, look) === null);
+  assert.equal(searched, initial);
+  await r.source.versions(file, { ...look, binding: "another" });
+  await r.source.versions(file, { ...look, at: look.at + 1 });
+  assert.equal(searched, initial * 3);
+  r.put(file, "missing"); const saved = r.commit("briefly present");
+  r.put(file, "before"); r.commit("back to original text");
+  assert.equal((await r.source.versions(file, look))?.base.id, saved);
+});
+
+test("a temporary failure reading or inspecting a version is not a permanent miss for its anchor", async () => {
+  const r = repo(), file = "Plan.md";
+  r.put(file, "here"); r.commit("base");
+  const read = r.source.git.blobs.bind(r.source.git);
+  let absent = true, throws = false;
+  r.source.git.blobs = async (...args) => absent ? new Map() : read(...args);
+  const probe = { binding: "same", locate: () => {
+    if (throws) throw new Error("scan unavailable");
+    return { from: 0, to: 4 };
+  } };
+  assert.ok(await r.source.versions(file, probe) === null);
+  absent = false; throws = true;
+  assert.ok(await r.source.versions(file, probe) === null);
+  throws = false;
+  assert.equal((await r.source.versions(file, probe))?.base.text, "here");
+});
+
 test("a page that another device moved, edited there and merged is never read as deleted, and a comment on a repeated short word keeps following", async () => {
   const r = repo(), v0 = "# 排期\n\n甲：待定\n\n乙：待定\n\n" + filler + "\n", v1 = v0.replace("# 排期", "# 排期表"), v2 = v1.replace("乙：", "乙和丙："), v3 = v2.replace("第2段原文", "第二段原文"), v4 = v3.replace("第9段原文", "第九段原文");
   r.put("Notes/a.md", v0); r.put("Notes/b.md", "stays\n"); r.commit("base");

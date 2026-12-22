@@ -13,26 +13,13 @@ function recordSlots(rec) {
     const d = v?.decisionId || "", p = ballotPrefix(rec.id);
     if (d) out.push(["ballotsByDecision", d]);
     if (p && p !== d) out.push(["ballotsByDecision", p]);
-  } else if (rec.kind === "comment") {
-    if (v?.decisionId) out.push(["commentsByDecision", v.decisionId]);
-    if (v?.documentId) out.push(["commentsByDocument", v.documentId]);
-    if (v?.parentId) out.push(["childrenByParent", v.parentId]);
-  } else if (rec.kind === "reaction" && v?.commentId) {
-    out.push(["reactionsByComment", v.commentId]);
   }
   return out;
 }
 
 function createIndex(records) {
-  const idx = {
-    records, byKind: new Map(), ballotsByDecision: new Map(), commentsByDecision: new Map(),
-    commentsByDocument: new Map(), childrenByParent: new Map(), reactionsByComment: new Map(),
-    reactionOrder: new WeakMap(), nextOrder: 0,
-  };
-  for (const rec of records.values()) {
-    if (rec.kind === "reaction") idx.reactionOrder.set(rec, idx.nextOrder++);
-    for (const [bag, key] of recordSlots(rec)) addSlot(idx[bag], key, rec);
-  }
+  const idx = { records, byKind: new Map(), ballotsByDecision: new Map() };
+  for (const rec of records.values()) for (const [bag, key] of recordSlots(rec)) addSlot(idx[bag], key, rec);
   return idx;
 }
 
@@ -46,10 +33,7 @@ function updateIndex(prev, nextRecords) {
   for (const [k, cur] of nextRecords) if (!prev.records.has(k)) added.push(cur);
   if (removed.length + added.length > Math.max(32, Math.floor(prev.records.size * 0.25))) return createIndex(nextRecords);
   for (const oldRec of removed) for (const [bag, key] of recordSlots(oldRec)) delSlot(prev[bag], key, oldRec);
-  for (const cur of added) {
-    if (cur.kind === "reaction") prev.reactionOrder.set(cur, prev.nextOrder++);
-    for (const [bag, key] of recordSlots(cur)) addSlot(prev[bag], key, cur);
-  }
+  for (const cur of added) for (const [bag, key] of recordSlots(cur)) addSlot(prev[bag], key, cur);
   prev.records = nextRecords;
   return prev;
 }
@@ -105,34 +89,6 @@ function enhanceJournal(journal) {
   journal.decisionBallots = function indexedDecisionBallots(id) {
     const set = ensureRaw().ballotsByDecision.get(id);
     return set ? [...set].map(attr) : [];
-  };
-  journal.purgeTargets = function indexedPurgeTargets(kind, id) {
-    const raw = ensureRaw(), keys = new Set([`${kind}/${id}`]), cids = [];
-    const addC = cid => { const ck = `comment/${cid}`; if (!keys.has(ck)) { keys.add(ck); cids.push(cid); } };
-    const walk = rootId => {
-      const q = [rootId];
-      for (let i = 0; i < q.length; i++) {
-        addC(q[i]);
-        for (const ch of raw.childrenByParent.get(q[i]) || NONE) if (!keys.has(`comment/${ch.id}`)) q.push(ch.id);
-      }
-    };
-    if (kind === "comment") {
-      if (journal.records.get(`comment/${id}`)?.values?.documentId === id) {
-        for (const c of raw.commentsByDocument.get(id) || NONE) addC(c.id);
-      }
-      if (keys.has(`comment/${id}`) && !cids.includes(id)) cids.push(id);
-      walk(id);
-    } else if (kind === "decision") {
-      for (const b of raw.ballotsByDecision.get(id) || NONE) keys.add(`ballot/${b.id}`);
-      for (const c of raw.commentsByDecision.get(id) || NONE) walk(c.id);
-    }
-    if (cids.length && raw.reactionsByComment.size) {
-      const rx = [];
-      for (const cid of cids) for (const r of raw.reactionsByComment.get(cid) || NONE) rx.push(r);
-      if (rx.length > 1) rx.sort((a, b) => (raw.reactionOrder.get(a) || 0) - (raw.reactionOrder.get(b) || 0));
-      for (const r of rx) keys.add(`reaction/${r.id}`);
-    }
-    return [...keys];
   };
   if (origErrors) journal.errors = () => (!Array.isArray(journal.diagnostics) || !journal.diagnostics.length ? [] : origErrors());
   if (origNotices) journal.notices = () => ((!Array.isArray(journal.notes) || !journal.notes.length) && (!Array.isArray(journal.passNotes) || !journal.passNotes.length) ? [] : origNotices());

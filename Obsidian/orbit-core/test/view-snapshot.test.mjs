@@ -401,7 +401,7 @@ describe("orbit-core storage/view-snapshot", () => {
     const path = await import("node:path");
     const { createRequire } = await import("node:module");
     const req = createRequire(import.meta.url);
-    const { atomicWriteFile } = req("../storage/unified-store.js");
+    const { atomicWriteFile } = req("../storage/vault-paths.js");
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-snap-disk-"));
     try {
       const adapter = {

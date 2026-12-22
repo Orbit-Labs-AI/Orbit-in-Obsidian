@@ -3,7 +3,7 @@
 const { createHash } = require("node:crypto");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const {
-  VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has,
+  VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
 const { decisionState, heldBallotsOf, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
@@ -14,7 +14,7 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { PRIORITY_TONES } = require("../../orbit-core/collab/ui-kit");
 const { el } = require("./ui");
 const { checkVote } = require("./blocks");
-const { provider, personName, need, must, MAX_LINKS_MSG } = require("./providers");
+const { provider, coded, personName, need, must, MAX_LINKS_MSG } = require("./providers");
 
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
@@ -99,10 +99,9 @@ function checkQuorum(api, quorum, eligible) {
 function deadlineIso(date, time = "") {
   const v = String(date || "").trim();
   if (!v) return "";
-  const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?$/.exec(v);
-  const c = /^(\d\d):(\d\d)$/.exec(String(time || "")) || [null, m?.[4] || "23", m?.[5] || "59"];
-  const d = m ? new Date(+m[1], +m[2] - 1, +m[3], +c[1], +c[2]) : new Date(NaN);
-  must(Number.isFinite(d.getTime()), "Choose a valid deadline.");
+  const [day, clock = "23:59", extra] = v.split("T"), hm = time || clock;
+  const d = new Date(`${day}T${hm}`);
+  must(extra === undefined && validDate(day) && localDate(d) === day && localTime(d) === hm, "Choose a valid deadline.");
   return d.toISOString();
 }
 
@@ -148,6 +147,35 @@ function stateNote(s, api, d) {
 
 const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
 const purgedDecision = (app, id) => safely(() => !!provider(app)?.hidden?.("decision", id), false);
+
+function heldDecisionIds(api) {
+  const records = safely(() => api.held?.()?.records, null);
+  return new Set((Array.isArray(records) ? records : []).filter(r => r.kind === "decision").map(r => r.id));
+}
+
+function heldDecisionMessage(api, id) {
+  const held = safely(() => api?.held?.("decision", id), null);
+  return !held ? "" : held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it."
+    : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.";
+}
+
+function needReadable(api, id) {
+  const message = heldDecisionMessage(api, id);
+  if (message) throw coded("NOT_READY", message, {}, { detail: "held" });
+}
+
+function missingDecision(plugin, api, id) {
+  if (!api) return { state: "disabled", message: "Enable Orbit Identity to show this decision." };
+  const message = heldDecisionMessage(api, id);
+  if (message) return { state: "held", message };
+  if (api.errors().length) return { state: "error", message: "Decision unavailable" };
+  if (purgedDecision(plugin.app, id)) return { state: "deleted", message: "This decision was deleted." };
+  if (coldDecision(api, id)) return { state: "cold", message: "Loading this decision from older history…" };
+  const ready = plugin.journalReady?.(api);
+  if (ready === false) return { state: "loading", message: "Loading decision" };
+  return { state: "missing", message: ready ? "This decision was deleted." : "Decision unavailable" };
+}
+
 const coldDecision = (api, id) => safely(() => api?.isCold?.("decision", id) === true, false);
 const olderDecisions = api => safely(() => (typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0), 0);
 const optionLabel = (v, id, miss = "Unavailable option") => (id === "other" ? t("Other") : v?.options?.find(o => o.id === id)?.label || t(miss));
@@ -303,8 +331,24 @@ function outcomeRationale(d) {
 
 const usedOptionIds = d => new Set([...(d?.values?.options || []), ...(d?.history || []).flatMap(e => (Array.isArray(e?.patch?.options) ? e.patch.options : []))].map(o => o?.id).filter(Boolean));
 
+const optionText = label => String(label).trim();
+const wording = label => optionText(label).normalize("NFC").replace(/\s+/g, " ");
+
+function matchOptionId(options, label) {
+  const raw = optionText(label), key = wording(raw);
+  const exact = options.filter(o => optionText(o.label) === raw);
+  const matches = exact.length ? exact : options.filter(o => wording(o.label) === key);
+  need(matches.length < 2, "invalid", "Several options have this wording. Specify the option ID; no changes were saved.");
+  return matches[0]?.id;
+}
+
+function optionRow(options, id, label) {
+  const current = id && options.find(o => o.id === id);
+  return { id, label: current && wording(current.label) === wording(label) ? current.label : optionText(label) };
+}
+
 function newOptionId(label, taken) {
-  const name = `option-${createHash("sha256").update(String(label).normalize("NFC").replace(/\s+/g, " ").trim()).digest("hex").slice(0, 8)}`;
+  const name = `option-${createHash("sha256").update(wording(label)).digest("hex").slice(0, 8)}`;
   let id = name;
   for (let n = 2; taken.has(id); n++) id = `${name}-${n}`;
   taken.add(id);
@@ -365,10 +409,15 @@ function normalizeLogins(list, { clean = false, message = "Use valid GitHub logi
 
 function parseClosesAt(raw, { now = null, futureMessage = "closesAt must be in the future." } = {}) {
   if (raw === undefined || raw === "") return "";
-  const v = typeof raw === "string" ? raw.trim() : null;
+  const v = typeof raw === "string" ? raw.trim() : "";
   let iso = "";
-  if (v) { try { iso = /^\d{4}-\d\d-\d\d$/.test(v) ? deadlineIso(v) : new Date(v).toISOString(); } catch {} }
-  need(v !== null && (!v || iso), "invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
+  if (validDate(v.slice(0, 10))) {
+    if (v.length === 10) iso = safely(() => deadlineIso(v), "");
+    else if (/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/.test(v.slice(10))) {
+      iso = safely(() => new Date(v).toISOString(), "");
+    }
+  }
+  need(validIso(iso), "invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
   need(now === null || !iso || Date.parse(iso) > now, "invalid", futureMessage);
   return iso;
 }
@@ -462,10 +511,10 @@ module.exports = {
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
   availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
-  stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
+  stateNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
   tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, outcomeRationale,
-  withNewOptionIds, assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
+  withNewOptionIds, assignOptionIds, optionText, optionRow, matchOptionId, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 2384900,
+      "main": 2406622,
       "styles": 18896
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 100
+      "modulesEvaluated": 103
     },
     "bootModules": [
       "orbit-collab-core/core.js",

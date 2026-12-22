@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { createGate } from "../../../orbit-testkit/gate.mjs";
-import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
+import { describeApp, describeView, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const { createSandbox } = require("../load.cjs");
@@ -254,6 +254,8 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
       });
       const moves = plugin.moves = new (load("orbit-collab-core/path-moves.js").PathMoves)({ app, actor: () => actor, index: null, git });
       vault.on("rename", (file, old) => moves.noteRename(old, file.path, Array.isArray(file.children)));
+      self.documents = load("orbit-core/collab/document-store.js");
+      self.closeDocuments = self.documents.openTaskStore(app, { owner: plugin, actor: () => actor, device: () => device, isAdmin, moves: () => moves });
       const lifecycle = plugin.lifecycle = new (load("orbit-collab-core/document-lifecycle.js").DocumentLifecycle)({ app, moves, documents: () => workspace.documents, canWrite: () => false, ensureFolder: folder => workspace.ensureFolder(folder) });
       const reviews = plugin.reviewService = new (load("orbit-collab-core/review.js").ReviewService)(plugin);
       plugin.api = {
@@ -261,15 +263,16 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
         get: (kind, id) => (kind === "task" && workspace.get(id)) || journal.get(kind, id),
         list: kind => (kind === "task" ? [...workspace.list(), ...journal.list(kind).filter(record => !workspace.has(record.id))] : journal.list(kind)),
         mutate: (kind, id, patch, options = {}) => (kind === "task" && workspace.get(id) ? workspace.updateTask(id, patch, options) : journal.mutate(kind, id, patch, { ...options, expectedHeads: options.expectedHeads ?? journal.get(kind, id)?.heads ?? [] })),
-        purge: (kind, id, options) => journal.purge(kind, id, options), restore: receipt => journal.restore(receipt), archive: (kind, id, options) => journal.archive(kind, id, options), unarchive: (kind, id) => journal.unarchive(kind, id),
+        purge: (kind, id, options) => journal.purge(kind, id, options), restore: receipt => journal.restore(receipt), archive: (kind, id, options) => journal.archive(kind, id, options), unarchive: (kind, id, options) => journal.unarchive(kind, id, options),
         hidden: (kind, id) => journal.hidden(kind, id), held: (kind, id) => (kind === undefined ? journal.held() : journal.heldRecord(kind, id)), isCold: (kind, id) => journal.isCold(kind, id), thaw: spec => journal.thaw(spec),
       };
       app.plugins.plugins = { "orbit-identity": { api: plugin.api }, ...(sync ? { "orbit-sync": { api: sync } } : {}) };
       Object.assign(self, { plugin, journal, workspace, moves, lifecycle, reviews, service: null });
       return self;
     },
-    async start({ service = true } = {}) {
+    async start({ service = true, documents = true } = {}) {
       if (!self.plugin) self.boot();
+      if (documents) await self.documents.taskStoreOf(app).whenReady();
       await self.plugin.access.load();
       await self.workspace.loadScope();
       await self.journal.refresh();
@@ -294,6 +297,7 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
       self.workspace?.dispose?.();
       self.journal?.dispose?.();
       self.plugin?.access.dispose?.();
+      void self.closeDocuments?.();
       if (self.plugin) self.plugin.disposed = true;
       self.plugin = null;
       place.forgetListeners();
@@ -312,6 +316,31 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
     shows: (kind, id) => { const record = self.journal.get(kind, id); return Boolean(record && !record.archived); },
   };
   return self.boot();
+}
+
+export async function startDevice(t, files, options = {}) {
+  const device = createDevice({ files, ...options });
+  t.after(() => device.dispose());
+  return device.start();
+}
+
+export async function cutAt(device, { op, path: at, stage }, run) {
+  const { gate } = device, ended = new Promise(resolve => gate.program.endings.add(() => resolve("cut")));
+  gate.cutWith(entry => (entry.op === op && entry.path === at ? stage : null));
+  const result = await Promise.race([ended, run().then(() => "done", error => error.message)]);
+  gate.cutWith(null);
+  if (result !== "cut") throw new Error("The program was to end " + stage + " " + op + " " + at + ", but the run went on: " + result);
+}
+
+export function openInEditor(device, file, text) {
+  const editor = { text, getValue: () => editor.text };
+  device.leaves.push({ view: printsAs({ file: device.file(file), editor }, describeView) });
+  return editor;
+}
+
+export function whileWaitingForSync(device, change) {
+  const { service } = device, hold = service.withSync.bind(service);
+  service.withSync = (work, options) => hold(async () => { await change(); return work(); }, options);
 }
 
 export function connect(...devices) {
@@ -341,5 +370,7 @@ export function connect(...devices) {
 const HASH = "0".repeat(64);
 export const uuid = number => "00000000-0000-4000-8000-" + String(number).padStart(12, "0");
 export const pageLink = target => ({ kind: "page", target, relation: "link" });
+export const pageWithId = (number, text) => "---\norbit_document_id: " + uuid(number) + "\n---\n" + text;
+export const taskAbout = page => ({ title: "Prepare it", description: "", status: "todo", assignee: "", priority: "none", labels: [], project: "", cycle: "", due: "", note: page, decisionId: "", blockedBy: [], rank: 0, archived: false, parentId: "", permission: "team", editors: [] });
 export const decisionAbout = (page, values = {}) => ({ title: "Which one?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", links: page ? [pageLink(page)] : [], ...values });
 export const threadOn = (id, page, text = "Please check") => ({ taskId: "", text, deleted: false, decisionId: "", parentId: "", documentId: id, anchor: { kind: "document", path: page, documentKey: "", documentHash: HASH, textHash: HASH, from: 0, to: 0, quote: "", prefix: "", suffix: "" }, resolved: false });

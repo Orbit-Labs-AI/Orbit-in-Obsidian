@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1058642,
+      "main": 1061462,
       "styles": 4373
     },
     "evaluation": {
@@ -17,9 +17,10 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 15
+      "modulesEvaluated": 16
     },
     "bootModules": [
+      "orbit-collab-core/team-file.js",
       "orbit-core/collab/vault-paths.js",
       "orbit-core/runtime/diagnostics.js",
       "orbit-core/runtime/frame.js",
