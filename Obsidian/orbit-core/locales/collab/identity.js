@@ -53,6 +53,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Orbit Identity is unavailable. Enable the plugin and try again.": "Orbit Identity 不可用。请启用插件后重试。",
   "A desktop filesystem vault is required to read Git identity.": "读取 Git 身份需要在桌面端打开本地仓库。",
   "Git identity did not return a valid lowercase GitHub login.": "Git 身份中没有有效的小写 GitHub 用户名。",
+  "The team settings changed while yours were being saved. Nothing was saved; review them and try again.": "保存期间团队设置已经改变，这次没有保存。请查看后重试。",
   "The Git configuration changed while Orbit was reading it. Orbit reads it again in a moment.": "Orbit 读取 Git 配置时，配置正好被修改。稍后会自动再读一次。",
   "The collaboration journal has {count} diagnostic(s). Fix the original records before writing.": "协作日志中有 {count} 个问题。请先修复原始记录，再写入。",
   "The source task disappeared. A guarded update never creates a replacement.": "原任务已不存在。受保护的更新不会新建任务来替代它。",
