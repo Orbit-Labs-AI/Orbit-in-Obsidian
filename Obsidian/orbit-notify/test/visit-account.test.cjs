@@ -8,8 +8,7 @@ const HEAD = "d".repeat(40);
 async function board(t, run, { view: mode = "feed" } = {}) {
   const env = await viewsEnv(t), plugins = env.host.app.plugins.plugins;
   const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: identityApi({ actor: login }), store: accountStore(env, {}, login) }]));
-  const plugin = inboxPlugin(env, { api: people.bob.api });
-  delete plugin.store;
+  const plugin = inboxPlugin(env, people.bob);
   const bind = login => { plugin.account = { login, store: people[login].store }; return people[login].store; };
   plugin.ensureAccount = async login => bind(login);
   plugin.device.bulletin = env.bulletinState({ view: mode });

@@ -9,11 +9,11 @@ const TODOS = { bob: [todo(71)], carol: [todo(72)] };
 async function inbox(t, tab, run) {
   const env = await viewsEnv(t);
   const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: identityApi({ actor: login }), store: accountStore(env, { "ui:tab": tab }, login) }]));
-  const plugin = inboxPlugin(env, { api: people.bob.api, inbox: [activityRow(1)] });
-  delete plugin.store;
-  await plugin.delivery.ingest("carol", { rows: [activityRow(5), activityRow(6)] }, people.carol.api);
+  const plugin = inboxPlugin(env, { ...people.bob, inbox: [activityRow(1)] });
   plugin.snapshot = async () => { const actor = plugin.actorNow(); return { actor, api: people[actor].api, rows: TODOS[actor], signature: actor }; };
   const signIn = login => { env.host.app.plugins.plugins["orbit-identity"] = { api: people[login].api }; plugin.account = { login, store: people[login].store }; };
+  signIn("carol");
+  await plugin.delivery.ingest("carol", { rows: [activityRow(5), activityRow(6)] }, people.carol.api);
   signIn("bob");
   const view = openView(env, env.ReminderView, plugin), find = selector => view.contentEl.querySelector(selector);
   const shown = () => [...view.contentEl.querySelectorAll(".orbit-notify-row:not(.is-leaving)")].map(row => row.dataset.id);
