@@ -8,7 +8,7 @@ English | [简体中文](store.zh-CN.md)
 
 What Orbit keeps in the shared vault and what each device keeps for itself: every place, who writes it, when it goes and who can read it. The page on the [journal](journal.md) explains the events, packs and history that lie here.
 
-Source: `Obsidian/orbit-core/collab/store-layout.js`, `Obsidian/orbit-collab-core/store-catalog.js`, `Obsidian/orbit-collab-core/store-move.js`, `Obsidian/orbit-core/storage/account-state.js`, `Obsidian/orbit-core/runtime/diagnostics.js`, `Obsidian/orbit-identity/src/store-ops.js`, `Obsidian/orbit-identity/src/maintenance.js`
+Source: `Obsidian/orbit-core/collab/store-layout.js`, `Obsidian/orbit-collab-core/store-catalog.js`, `Obsidian/orbit-collab-core/store-move.js`, `Obsidian/orbit-core/storage/account-state.js`, `Obsidian/orbit-core/runtime/diagnostics.js`, `Obsidian/orbit-core/runtime/quit.js`, `Obsidian/orbit-identity/src/store-ops.js`, `Obsidian/orbit-identity/src/maintenance.js`
 
 ## Records
 
@@ -54,6 +54,7 @@ The store is the folder `Collaboration/` at the top of the vault. Orbit Sync sha
 1. A file with `<device>` in its name is written by that device alone; the others read it, and at most remove it. The ID is the one in `orbit-identity-device`; `anchors` takes its first 8 characters, and `explorer` an ID of its own.
 2. A name that ends in `.tmp` belongs to a write that is under way. Orbit Sync never commits such a file from the store.
 3. Orbit reads no tasks or mentions from the store, except from the notes in `tasks`.
+4. When Obsidian quits, writes to `accounts`, `diagnostics` and `boards` that still wait are made first. All of them together get at most 3 seconds.
 
 ## Who can read what
 
@@ -95,7 +96,7 @@ The team's store has layout 2, shown above. Early builds used layout 1, and a va
 6. If a file cannot be moved, the files that have moved go back.
 7. Relative links in moved notes are corrected. `store.json` is written last.
 8. If Obsidian quits in the middle, Orbit Sync stays paused on this device, so the team never receives half a move. `store.migrate` then finishes it; of the checks in rule 2 only the one for the tie-breaker remains.
-9. Files that older devices still put into the old folder are filed by Identity at its start and 10 seconds after they arrive. Of `accounts`, `devices` and `anchors` the newer file wins, of `index`, `members` and `memberFolders` the one in the new place. Any other file that differs from its copy stays, and Identity's status names it.
+9. Files that older devices still put into the old folder are filed by Identity at its start and 10 seconds after they arrive. Of `accounts`, `devices` and `anchors` the newer file wins, of `index`, `members` and `memberFolders` the one in the new place. Both files stay when their times are equal or unknown, when one of them cannot be read, and in every other case in which they differ; Identity's status then names the old one.
 
 ## Files of this device
 
@@ -120,7 +121,7 @@ None of these files is committed. From the configuration folder Orbit Sync commi
 
 ### Settings that cannot be read
 
-Comments, Split View, Diagrams and Cards read and save `data.json` through `plugin-data.js`.
+Board, Comments, Notify, Split View, Diagrams and Cards read and save `data.json` through `plugin-data.js`.
 
 1. A file that cannot be read is tried again after 200 ms. If that fails, its bytes are copied to `data.unreadable-<hash>.json` beside it, the settings in use stay, and a notice names the copy.
 2. Settings that could not be read never turn into defaults that are then saved. When no copy can be kept, nothing is saved.
@@ -146,9 +147,10 @@ An entry is a key with its value and its time in milliseconds.
 2. A member's new choice wins over every version this device has seen, even one from a clock that runs fast. The writer notes the replaced version in an entry `@orbit:clock:<n>`, whose value names its key, its device and its time.
 3. An entry dated more than 24 hours ahead of the device's clock stays in its file, and counts only once it is less than 24 hours ahead.
 4. A device never writes its file before it has read it or knows that there is none. If the file changes meanwhile, it stays and the write is tried again.
-5. Writes wait 1.5 seconds. A failed one is repeated after 5 seconds, 30 seconds, 2 minutes, and then every 5 minutes.
-6. A file takes at most 20,000 entries and 900,000 bytes. After that the oldest entries go, but none that lasts for good. A file above 1 MiB is not read, and its device no longer writes it.
-7. Values hold no text of notes or comments and no titles. Paths of notes do occur.
+5. A file that cannot be read, this device's or another's, is read again after 2 seconds, then after 10, then every 60.
+6. Writes wait 1.5 seconds. A failed one is repeated after 5 seconds, 30 seconds, 2 minutes, and then every 5 minutes.
+7. A file takes at most 20,000 entries and 900,000 bytes. After that the oldest entries go, but none that lasts for good. A file above 1 MiB is not read, and its device no longer writes it.
+8. Values hold no text of notes or comments and no titles. Paths of notes do occur.
 
 ## Diagnostics
 
@@ -176,7 +178,7 @@ Errors, warnings and slow operations of every plugin, one JSON object in each li
 
 1. Nothing is removed while the store moves, while Orbit Sync is synchronizing or while the journal has diagnostics.
 2. For this device it removes what an installer left more than 7 days ago, `*.tmp` files in the store older than 1 day, the history baselines of other accounts, and reminder receipts that have moved to the account state. Then it builds the caches again. It only counts what lies in `.trash`.
-3. The shared step is for maintainers. It removes the files in `index`, the README pages that Orbit generated below the store's own, records of deleted pages that early builds left in `documents`, and the files of silent devices in `devices` and `accounts`. Orbit Sync is paused meanwhile, so the team receives one commit.
+3. The shared step is for maintainers. It removes the files in `index`, the README pages that Orbit generated below the store's own unless they are open, records of deleted pages that early builds left in `documents`, and the files of silent devices in `devices` and `accounts`. When a folder of the store cannot be listed, it removes nothing. Orbit Sync is paused meanwhile, so the team receives one commit.
 4. A device is silent when its record, its newest account state and the times of these files all lie more than 180 days back. A device whose account state cannot be read is not silent.
 5. The files in `index` and the README pages wait while a device used in the last 30 days runs a build that still needs them.
 
@@ -202,7 +204,9 @@ Orbit finds these folders at the top of the vault by any of their names, in any 
 | **Only the tie-breaker @{login} can move the store.** | Moving, rule 1 |
 | **A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.** | Moving, rule 8 |
 | **{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}** | Moving, rule 9 |
-| **Orbit could not read the saved state on this device, so the original file is unchanged.** | Account state, rule 4 |
+| **Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.** | Account state, rule 5 |
+| **Orbit could not read the saved state from another device; the file is unchanged and Orbit will try again.** | Account state, rule 5 |
+| **Orbit could not list all shared folders, so nothing was removed.** | Clean-up, rule 3 |
 | **{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.** | Settings, rule 1 |
 
 ## Interface

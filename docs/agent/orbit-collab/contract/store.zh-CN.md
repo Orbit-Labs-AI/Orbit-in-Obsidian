@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 在共享知识库里保存什么，每台设备自己又留着什么：每个位置放什么、由谁写、何时消失、谁能读到。放在这里的事件、历史记录包和历史，见[协作日志](journal.zh-CN.md)。
 
-源码：`Obsidian/orbit-core/collab/store-layout.js`、`Obsidian/orbit-collab-core/store-catalog.js`、`Obsidian/orbit-collab-core/store-move.js`、`Obsidian/orbit-core/storage/account-state.js`、`Obsidian/orbit-core/runtime/diagnostics.js`、`Obsidian/orbit-identity/src/store-ops.js`、`Obsidian/orbit-identity/src/maintenance.js`
+源码：`Obsidian/orbit-core/collab/store-layout.js`、`Obsidian/orbit-collab-core/store-catalog.js`、`Obsidian/orbit-collab-core/store-move.js`、`Obsidian/orbit-core/storage/account-state.js`、`Obsidian/orbit-core/runtime/diagnostics.js`、`Obsidian/orbit-core/runtime/quit.js`、`Obsidian/orbit-identity/src/store-ops.js`、`Obsidian/orbit-identity/src/maintenance.js`
 
 ## 记录
 
@@ -54,6 +54,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 1. 名称里带 `<device>` 的文件只由那台设备写入；其他设备只读取，最多删除它。这个 ID 就是 `orbit-identity-device` 里的 ID；`anchors` 只取前 8 个字符，`explorer` 用自己的 ID。
 2. 以 `.tmp` 结尾的文件属于正在进行的写入。Orbit Sync 从不提交协作存储里的这种文件。
 3. Orbit 不从协作存储读取任务或提及，只有 `tasks` 里的笔记例外。
+4. Obsidian 退出时，会先写完 `accounts`、`diagnostics` 和 `boards` 里还没写入的内容，全部加起来最多等 3 秒。
 
 ## 谁能读到什么
 
@@ -95,7 +96,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 6. 有文件移不动时，已移动的文件会移回去。
 7. 移动过的笔记里的相对链接会改好。`store.json` 最后写入。
 8. Obsidian 中途退出时，这台设备上的 Orbit Sync 保持暂停，所以团队不会收到半次迁移。之后用 `store.migrate` 完成它；第 2 条的检查只剩拍板成员这一项。
-9. 旧设备之后仍写进旧文件夹的文件，由 Identity 在启动时和文件到达 10 秒后归位。`accounts`、`devices` 和 `anchors` 以较新的文件为准，`index`、`members` 和 `memberFolders` 以新位置的文件为准。其他文件如果和已有副本不同，就留在原处，并在 Identity 的状态里列出。
+9. 旧设备之后仍写进旧文件夹的文件，由 Identity 在启动时和文件到达 10 秒后归位。`accounts`、`devices` 和 `anchors` 以较新的文件为准，`index`、`members` 和 `memberFolders` 以新位置的文件为准。两个文件的时间相同或未知，其中一个读不出来，或者在其他任何情况下内容不同时，两份都保留，旧的那份会在 Identity 的状态里列出。
 
 ## 这台设备自己的文件
 
@@ -120,7 +121,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 
 ### 读不出来的设置
 
-Comments、Split View、Diagrams 和 Cards 通过 `plugin-data.js` 读写 `data.json`。
+Board、Comments、Notify、Split View、Diagrams 和 Cards 通过 `plugin-data.js` 读写 `data.json`。
 
 1. 文件读不出来时，200 毫秒后再读一次。仍然失败，就把原始字节复制到旁边的 `data.unreadable-<hash>.json`，继续使用现在的设置，并用通知说明副本在哪里。
 2. 读不出来的设置不会变成默认值再存回去。连副本都存不下时，什么都不保存。
@@ -146,9 +147,10 @@ Comments、Split View、Diagrams 和 Cards 通过 `plugin-data.js` 读写 `data.
 2. 成员的新选择优先于这台设备见过的所有版本，即使那个版本来自时钟偏快的设备。写入时用条目 `@orbit:clock:<n>` 记下被取代的版本，它的值写明键、设备和时间。
 3. 时间比本机时钟早到 24 小时以上的条目留在文件里，等到只提前不足 24 小时时才生效。
 4. 设备先读过自己的文件，或确定没有这个文件，才会写入。期间文件有变化，就保留文件，稍后再写。
-5. 写入前等待 1.5 秒。失败后依次在 5 秒、30 秒、2 分钟后重试，之后每 5 分钟一次。
-6. 一个文件最多 20,000 个条目、900,000 字节。超出后先删最旧的条目，长期保留的除外。超过 1 MiB 的文件不读取，它的设备也不再写入。
-7. 值里没有笔记或评论的文字，也没有标题；但会出现笔记的路径。
+5. 读不出来的文件，不论属于这台设备还是别的设备，都会在 2 秒后重读，再隔 10 秒重读，之后每 60 秒一次。
+6. 写入前等待 1.5 秒。失败后依次在 5 秒、30 秒、2 分钟后重试，之后每 5 分钟一次。
+7. 一个文件最多 20,000 个条目、900,000 字节。超出后先删最旧的条目，长期保留的除外。超过 1 MiB 的文件不读取，它的设备也不再写入。
+8. 值里没有笔记或评论的文字，也没有标题；但会出现笔记的路径。
 
 ## 诊断记录
 
@@ -176,7 +178,7 @@ Comments、Split View、Diagrams 和 Cards 通过 `plugin-data.js` 读写 `data.
 
 1. 协作存储正在迁移、Orbit Sync 正在同步，或协作日志有诊断问题时，不删除任何内容。
 2. 在这台设备上，它删除安装程序 7 天前留下的内容、协作存储里超过 1 天的 `*.tmp` 文件、其他账户的历史基准，以及已移入账户状态的提醒回执，然后重新生成缓存。`.trash` 里的内容只计数。
-3. 共享部分只有维护者能做。它删除 `index` 里的文件、Orbit 在协作存储首页以下生成的 README 页面、早期版本留在 `documents` 里的页面删除记录，以及 `devices` 和 `accounts` 里沉默设备的文件。期间 Orbit Sync 暂停，所以团队只收到一次提交。
+3. 共享部分只有维护者能做。它删除 `index` 里的文件、Orbit 在协作存储首页以下生成的 README 页面（正打开着的除外）、早期版本留在 `documents` 里的页面删除记录，以及 `devices` 和 `accounts` 里沉默设备的文件。协作存储里只要有一个文件夹无法列出内容，就什么都不删除。期间 Orbit Sync 暂停，所以团队只收到一次提交。
 4. 设备的记录、最新的账户状态和这些文件的时间都在 180 天以前，才算沉默。账户状态读不出来的设备不算沉默。
 5. 只要最近 30 天用过的设备里还有构建版本需要它们，`index` 里的文件和 README 页面就先保留。
 
@@ -202,7 +204,9 @@ Comments、Split View、Diagrams 和 Cards 通过 `plugin-data.js` 读写 `data.
 | **只有拍板成员 @{login} 可以迁移存储。** | 迁移第 1 条 |
 | **存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。** | 迁移第 8 条 |
 | **{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}** | 迁移第 9 条 |
-| **Orbit 无法读取这台设备保存的状态，原文件未改动。** | 账户状态第 4 条 |
+| **Orbit 暂时读不到这台设备保存的状态，原文件未改动，稍后会自动重试。** | 账户状态第 5 条 |
+| **Orbit 暂时读不到另一台设备保存的状态，原文件未改动，稍后会自动重试。** | 账户状态第 5 条 |
+| **未能列出所有共享文件夹的内容，因此没有删除任何文件。** | 清理第 3 条 |
 | **{plugin}：设置文件读不出来，继续使用现在的设置。原文件已另存为 {path}。** | 设置第 1 条 |
 
 ## 接口

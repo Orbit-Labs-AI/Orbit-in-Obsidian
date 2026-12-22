@@ -108,7 +108,7 @@ One bad file never stops the others.
 
 1. In this table a record may be changed by its owner, by an admin and, unless it is a comment or a reaction, by everybody whom its `permission` lets edit. A vote belongs to the voter alone.
 2. A held record is in no list and takes no change. It comes back by itself when its files are in order.
-3. While a vote or its decision is held, the decision has no result.
+3. While a vote is held, its decision has no result, unless its owner has already closed it.
 4. [Packing](#packing) leaves held events and their topics where they are.
 5. `journal.held` gives the held records and the listed and ignored files with their reasons, and for a file the Git author who added it. **Rebuild caches and clean up** shows the same list, and maintainers see a hint in Identity's status. Notices appear in this status for every member.
 6. While `events`, `purged`, `flags` or `packs` cannot be listed, nothing can be written. While `admin` cannot be listed, or holds a folder that is not a month, no admin receipt counts.
