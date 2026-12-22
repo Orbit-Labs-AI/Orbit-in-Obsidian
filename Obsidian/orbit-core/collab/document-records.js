@@ -260,6 +260,12 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     return { ...rights, revision: found.length ? digest(JSON.stringify([found.map(doc => doc.id), rights])).slice(0, 16) : "" };
   }
 
+  function restricts(path, page = {}) {
+    const docs = claiming(path), owners = new Set(["", ...docs.flatMap(doc => doc.lines.flatMap(line => (line.op === "owner" ? [line.actor, line.to] : [line.actor])))]);
+    if (!docs.some(doc => doc.lines.some(setsPolicy))) return (page.permission || "team") !== "team";
+    return [...owners].some(owner => read(path, { ...page, owner }).permission !== "team");
+  }
+
   function idTaken(id, path) {
     pinned ||= [...folded().values()].reduce((found, doc) => { if (doc.raw.documentId) put(found, doc.raw.documentId, doc); return found; }, new Map());
     return (pinned.get(id) || []).some(doc => !placed().get(keyOf(path))?.docs.includes(doc));
@@ -329,11 +335,10 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     drop(file) { if (files.delete(file)) changed(); },
     replace: replaced,
     knows: path => claiming(path).length > 0,
-    restricts: path => claiming(path).some(doc => doc.lines.some(setsPolicy)),
     writers: () => [...new Set([...folded().values()].flatMap(doc => doc.lines.map(line => line.actor)))].sort(),
     removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.raw.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
     taskLines: () => [...files.values()].flatMap(file => file.tasks),
-    read, idTaken, linesFor, picture,
+    read, restricts, idTaken, linesFor, picture,
   };
 }
 

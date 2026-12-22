@@ -365,22 +365,20 @@ function scalarOf(text, flow = false) {
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
 const commentOnly = rest => /^[ \t]*#/.test(rest);
-const finishValue = (rest, value) => (commentOnly(rest) ? { comment: true } : rest.trim() ? {} : { value });
-function valueOf(inline, more) {
+const finishValue = (rest, value) => (commentOnly(rest) ? { comment: true, value } : rest.trim() ? {} : { value });
+function readValue(inline, more) {
   const text = inline.trim();
   if (!text) {
     if (!more.length) return { value: null };
-    const items = [];
+    const items = [], noted = {};
     for (const line of more) {
-      const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
-      if (!m) return {};
-      const item = m[1] === undefined ? { value: null, rest: "" } : scalarOf(m[1]);
-      if (!item) return {};
-      const checked = finishValue(item.rest, item.value);
-      if (!has(checked, "value")) return checked;
+      const m = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line), item = m && (m[1] === undefined ? { value: null, rest: "" } : scalarOf(m[1]));
+      const checked = item ? finishValue(item.rest, item.value) : {};
+      if (checked.comment) noted.comment = true;
+      if (!has(checked, "value")) return noted;
       items.push(item.value);
     }
-    return { value: items };
+    return { ...noted, value: items };
   }
   if (more.length) return {};
   if (text.startsWith("[")) {
@@ -467,10 +465,10 @@ function parse(text) {
   for (const entry of result.entries) {
     if (seen.has(entry.key)) { result.refused = "duplicate"; return finish(); }
     seen.add(entry.key);
-    const read = valueOf(entry.inline, entry.lines.slice(1).filter(l => l.trim()));
+    const read = readValue(entry.inline, entry.lines.slice(1).filter(l => l.trim()));
     delete entry.inline;
     if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return finish(); }
-    entry.known = has(read, "value");
+    entry.known = has(read, "value") && !read.comment;
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
   return finish();
@@ -551,5 +549,5 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 module.exports = {
   ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES,
   ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
-  normalizeValues, span, parse, serialize, plan, REFUSALS,
+  normalizeValues, span, parse, readValue, serialize, plan, REFUSALS,
 };

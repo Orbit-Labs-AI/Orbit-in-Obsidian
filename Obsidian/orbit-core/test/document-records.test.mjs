@@ -178,6 +178,14 @@ describe("what the records say about a page", () => {
     assert.equal(canEdit(alice.page(), "bob"), false);
   });
 
+  it("until Obsidian has read a page's properties, the page waits only when somebody it may belong to restricts it now", async t => {
+    for (const [permissions, state] of [[["owner"], "loading"], [["owner", "team"], "ready"], [["team", "participants"], "loading"]]) {
+      const vault = createVault({ files: { [fileOf("alice", at(0))]: permissions.map((permission, minute) => line("alice", minute, { permission })).join("") } });
+      const { page } = await open(t, vault, "bob");
+      assert.deepEqual([page().state, page().permission], state === "ready" ? ["ready", "team"] : ["loading", "owner"], permissions.join(" then "));
+    }
+  });
+
   it("an empty decision or document ID in the records replaces the one in the page's old properties", () => {
     const page = { owner: "alice", decisionId: IDS[0], documentId: IDS[1] }, { decisionId, documentId } = readAs(files({ alice: line("alice", 0, { decisionId: "", documentId: "" }) })).read(PLAN, page);
     assert.deepEqual([decisionId, documentId], ["", ""]);
