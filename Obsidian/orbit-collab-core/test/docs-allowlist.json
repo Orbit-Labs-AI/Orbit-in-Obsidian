@@ -1,0 +1,276 @@
+{
+  "pairs": {
+    ".github/ISSUE_TEMPLATE/bug_report.md": {
+      "missing .github/ISSUE_TEMPLATE/bug_report.zh-CN.md": 1
+    },
+    ".github/ISSUE_TEMPLATE/feature_request.md": {
+      "missing .github/ISSUE_TEMPLATE/feature_request.zh-CN.md": 1
+    },
+    ".github/pull_request_template.md": {
+      "missing .github/pull_request_template.zh-CN.md": 1
+    },
+    "AGENTS.md": {
+      "missing AGENTS.zh-CN.md": 1
+    },
+    "CONTRIBUTING.md": {
+      "missing CONTRIBUTING.zh-CN.md": 1
+    },
+    "Obsidian/diagrams/docs/development.md": {
+      "missing Obsidian/diagrams/docs/development.zh-CN.md": 1
+    },
+    "Obsidian/orbit-board/CHANGELOG-0.0.md": {
+      "code: [\"@names\"] / [\"@名字\"]": 1,
+      "numbers: [3] / []": 1
+    },
+    "Obsidian/orbit-board/README.md": {
+      "code: [\"OC-39\",\"任务与待办.md\"] / [\".md\",\"OC-39\",\"任务与待办.md\"]": 1,
+      "numbers: [1:1 1:1 37 38] / [1:1 37 38]": 1,
+      "numbers: [2] / []": 1
+    },
+    "Obsidian/orbit-collab-core/CHANGELOG-0.0.md": {
+      "code: [\"@login · time：text\",\"评论：\"] / [\"@login · 时间：内容\",\"评论：\"]": 1,
+      "code: [\"EXTENSION_DAYS\",\"Journal.tiebreak\",\"TALLY_FIELDS\",\"closed\",\"decisionState(record, ballots, {team, now})\",\"draft\",\"ended\",\"mutate\",\"outcome\",\"phase\",\"tallyDecision(..., {deadline})\",\"voteDeadline\",\"voting\",\"{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}\"] / [\"EXTENSION_DAYS\",\"Journal.tiebreak\",\"TALLY_FIELDS\",\"closed\",\"decisionState(record, ballots, {team, now})\",\"draft\",\"ended\",\"mutate\",\"outcome\",\"outcome\",\"phase\",\"tallyDecision(..., {deadline})\",\"voteDeadline\",\"voting\",\"{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}\"]": 1,
+      "numbers: [2] / []": 1,
+      "numbers: [3] / []": 1
+    },
+    "Obsidian/orbit-collab-core/CHANGELOG.md": {
+      "code: [\"+0 -0\",\"User-Agent\",\"closed\",\"error\",\"merged\",\"stalePlan\",\"viewBox\"] / [\"+0 -0\",\"User-Agent\",\"error\",\"stalePlan\",\"viewBox\"]": 1,
+      "code: [\"--version\",\"--with-network\",\"Obsidian/installer/\"] / [\"--with-network\",\"Obsidian/installer/\"]": 1,
+      "code: [\"-100%\",\"-97.7%\",\"-97.9%\",\"-99.8%\",\"0\",\"10.0x\",\"108x\",\"11.2x\",\"2.39x\",\"2.86x\",\"21.9x\",\"245x\",\"3.28x\",\"3.73x\",\"41.1x\",\"47.2x\",\"58.1x\",\"Journal\",\"UnifiedStore\",\"app.orbit.shared\",\"catBlobs\",\"doc-ast\",\"git cat-file --batch\",\"git show\",\"history.compact.2k\",\"reminders.5k\",\"smart-bind\",\"store.query.10k\",\"upsertMany\",\"~45x\"] / [\"-100%\",\"-97.7%\",\"-97.9%\",\"-99.8%\",\"10.0\",\"108\",\"11.2\",\"2.39\",\"2.86\",\"21.9\",\"245\",\"3.28\",\"3.73\",\"41.1\",\"45\",\"47.2\",\"58.1\",\"Journal\",\"UnifiedStore\",\"app.orbit.shared\",\"catBlobs\",\"doc-ast\",\"git cat-file --batch\",\"git show\",\"history.compact.2k\",\"reminders.5k\",\"smart-bind\",\"store.query.10k\",\"upsertMany\"]": 1,
+      "code: [\"-12.6%\",\"-13.9%\",\"-132\",\"-96.3%\",\"0\",\"0.1.0-dev.19\",\"1.27 MB → 46.8 KB\",\"180 / 180\",\"531 → 461\",\"7 / 7\",\"82 / 82\",\"827 → 78 / -90.6%\",\"9df24a1f\",\">220\",\"orbit-personal\"] / [\"-12.6%\",\"-13.9%\",\"0\",\"0.1.0-dev.19\",\"1.27 MB → 46.8 KB\",\"132\",\"180 / 180\",\"531 → 461\",\"7 / 7\",\"82 / 82\",\"827 → 78 / -90.6%\",\"96.3%\",\"9df24a1f\",\">220\"]": 1,
+      "code: [\"-2.13 MB / -14.9%\",\"-20.6%\",\"-31.4%\",\"-45.3%\",\"-64.9%\",\"0\",\"0/10\",\"1.47x\",\"12.13 MB\",\"14.26 MB\",\"145.9 KB\",\"212.8 KB\",\"221.7 ms → 150.4 ms\",\"bootModules\",\"kit-styles.js\",\"main.js\",\"onload\",\"styles.css\"] / [\"-2.13 MB / -14.9%\",\"-20.6%\",\"-31.4%\",\"0/10\",\"1.47\",\"12.13 MB\",\"14.26 MB\",\"145.9 KB\",\"212.8 KB\",\"221.7 → 150.4 ms\",\"45.3%\",\"64.9%\",\"bootModules\",\"kit-styles.js\",\"main.js\",\"onload\",\"styles.css\"]": 1,
+      "code: [\"-81%\",\"-85%\",\"-99.8%\",\"15.9x\",\"18x–29x\",\"23.0x\",\"365x\",\"400.20 → 25.17 ms\",\"50×100\",\"51.12 → 0.14 ms\",\"resolveAnchor\",\"resolveStructure\"] / [\"-81%\",\"-85%\",\"-99.8%\",\"15.9\",\"18–29\",\"23.0\",\"365\",\"400.20 → 25.17 ms\",\"50×100\",\"51.12 → 0.14 ms\",\"resolveAnchor\",\"resolveStructure\"]": 1,
+      "code: [\".git/orbit-sync/kept/\",\".gitattributes\",\".gitattributes\",\"OC-34 B\",\"REWRITE_ATTRIBUTES\",\"access.json\",\"filter\",\"protection.json\",\"sync.json\"] / [\".git/orbit-sync/kept/\",\".gitattributes\",\".gitattributes\",\"OC-34 B\",\"access.json\",\"filter\",\"protection.json\",\"sync.json\"]": 1,
+      "code: [\".tmp\",\"@\",\"@mentions\",\"AccountState\",\"Agent/collaboration/\",\"comment.*\",\"commondir\",\"mtime\",\"orbit-identity:loaded\",\"orbit_*\",\"reftable\"] / [\".tmp\",\"@\",\"@提及\",\"AccountState\",\"Agent/collaboration/\",\"Date\",\"comment.*\",\"mtimeMs\",\"orbit-identity:loaded\",\"orbit_*\",\"reftable\"]": 1,
+      "code: [\"0\",\"10 / 10\",\"12/12\",\"15/15\",\"15/15\",\"26/26\",\"3,905 / 3,905\",\"30/30\",\"32 / 32\",\"43 / 43\",\"61/61\",\"72/72\",\"81/81\",\"95-journey-team-full.mjs\",\"ORBIT_REQUIRE_DEV20=1\",\"board\",\"board-message-board\",\"board-tabs\",\"build.mjs --check\",\"comments-sidebar\",\"corner-cases.test.mjs\",\"formal-*.test.mjs\",\"journey-team-full\",\"kit\",\"notify-senders\",\"qa-bridge\",\"qa-visual\",\"require\",\"split-view\",\"stress-perf.test.mjs\",\"新手指南\"] / [\"10 / 10\",\"12/12\",\"15/15\",\"15/15\",\"26/26\",\"3,905 / 3,905\",\"30/30\",\"32 / 32\",\"43 / 43\",\"61/61\",\"72/72\",\"81/81\",\"9 / 9\",\"95-journey-team-full.mjs\",\"ORBIT_REQUIRE_DEV20=1\",\"board\",\"board-message-board\",\"board-tabs\",\"build.mjs --check\",\"comments-sidebar\",\"corner-cases.test.mjs\",\"formal-*.test.mjs\",\"journey-team-full\",\"kit\",\"notify-senders\",\"qa-bridge\",\"qa-visual\",\"require\",\"split-view\",\"stress-perf.test.mjs\"]": 1,
+      "code: [\"Checks\",\"Commits\",\"Conversation\",\"Files Changed\",\"OC-94\",\"orbit-core/projects/\"] / [\"OC-94\",\"orbit-core/projects/\"]": 1,
+      "code: [\"Cmd/Ctrl+Z\"] / []": 1,
+      "code: [\"OC-13\",\"flashComment\",\"localStorage\",\"queueHint\",\"renderMapping\",\"s.kind\"] / [\"--no-merges\",\"OC-13\",\"flashComment\",\"localStorage\",\"queueHint\",\"renderMapping\",\"s.kind\"]": 1,
+      "code: [\"Obsidian/installer/editions.mjs\",\"SHA256SUMS\",\"node Obsidian/installer/package-release.mjs --out <folder> --label <version> [--edition team|personal]\"] / [\"Obsidian/installer/editions.mjs\",\"SHA256SUMS\",\"node Obsidian/installer/package-release.mjs --out <文件夹> --label <版本> [--edition team|personal]\"]": 1,
+      "code: [\"derived\",\"lifecycle.health\",\"lifecycle.scan\",\"orbit-member-folder.json\",\"protection.json\",\"unused-file\"] / [\"derived\",\"lifecycle.health\",\"lifecycle.scan\",\"orbit-member-folder.json\",\"protection.json\",\"unused-file\",\"written\"]": 1,
+      "code: [\"dnd-moves\",\"getBoundingClientRect\",\"history-ops\",\"pane-layout\",\"switcher\"] / [\"dnd-moves\",\"history-ops\",\"pane-layout\",\"switcher\"]": 1,
+      "numbers: [0 0 1.47 10 10 12.13 14.26 14.9 145.9 150.4 2.13 20 20 20.6 212.8 221.7 31.4 45.3 64.9] / [0 1.47 10 12.13 14.26 14.9 145.9 150.4 2.13 20 20 20.6 212.8 221.7 31.4 45.3 64.9]": 1,
+      "numbers: [0 0.1.0 1 1 1.27 10 12.6 13.9 132 180 180 19 2 2 2 20 20 22 220 24 305 368 46.8 461 53 531 68 7 7 78 82 82 827 9 90.6 96.3] / [0 0.1.0 1 1.27 10 12.6 13.9 132 180 180 19 20 20 22 220 24 305 368 46.8 461 53 531 68 7 7 78 82 82 827 9 90.6 96.3]": 1,
+      "numbers: [0 1 10 10 10 10 10 100 12 12 15 15 15 15 2 2 2 20 20 20 26 26 30 30 32 32 365 3905 3905 43 43 5 61 61 72 72 8 81 81 9 9 9 95 952] / [1 10 10 100 12 12 15 15 15 15 20 20 20 26 26 30 30 32 32 365 3905 3905 4 43 43 5 5 56 61 61 72 72 8 81 81 9 9 9 95 952]": 1,
+      "numbers: [0 1 10 10.0 100 108 11.2 2 2.39 2.86 20 20 21.9 245 3.28 3.73 41.1 45 47.2 5 5 58.1 97.7 97.9 99.8] / [1 10 10.0 100 108 11.2 2 2.39 2.86 20 20 21.9 245 3.28 3.73 41.1 45 47.2 5 5 58.1 97.7 97.9 99.8]": 1,
+      "numbers: [0.1.0 0.1.0 12 13 14 2 21 21 21 8] / [0.1.0 0.1.0 12 13 14 21 21 21 8]": 1,
+      "numbers: [1 105 20 20 64] / [105 20 20 64]": 1,
+      "numbers: [20 20 200 500 8] / [20 20 200 500]": 1,
+      "numbers: [20 20 4 40 94] / [20 20 40 94]": 1,
+      "numbers: [20 20] / [15 20 20]": 1
+    },
+    "Obsidian/orbit-collab-core/CONTRACT.md": {
+      "missing Obsidian/orbit-collab-core/CONTRACT.zh-CN.md": 1
+    },
+    "Obsidian/orbit-collab-core/README.md": {
+      "code: [\"Obsidian/orbit-core\",\"build.mjs\",\"install.mjs\",\"main.js\",\"src/\",\"styles.css\",\"suite.json\"] / [\"Obsidian/orbit-core\",\"build.mjs\",\"install.mjs\",\"main.js\",\"styles.css\",\"suite.json\"]": 1,
+      "numbers: [12] / []": 1
+    },
+    "Obsidian/orbit-collab-core/docs/development.md": {
+      "missing Obsidian/orbit-collab-core/docs/development.zh-CN.md": 1
+    },
+    "Obsidian/orbit-collab-core/docs/testing.md": {
+      "missing Obsidian/orbit-collab-core/docs/testing.zh-CN.md": 1
+    },
+    "Obsidian/orbit-collab-core/e2e/guide/README.md": {
+      "missing Obsidian/orbit-collab-core/e2e/guide/README.zh-CN.md": 1
+    },
+    "Obsidian/orbit-comments/CHANGELOG-0.0.md": {
+      "code: [] / [\".docx\"]": 1,
+      "numbers: [0.1.0 20 2026] / [0.1.0 10 20 2026]": 1
+    },
+    "Obsidian/orbit-comments/README.md": {
+      "numbers: [15] / []": 1
+    },
+    "Obsidian/orbit-core/README.md": {
+      "code: [\"--check\",\"--fix\",\".css\",\"<suite version>+<BUILD>\",\"BUILD\",\"BUILD\",\"ascii.mjs\",\"build/\",\"bundler.mjs\",\"comments.mjs\",\"install-lib.mjs\",\"outputs.mjs\",\"readBuildLabel\",\"styles.css\"] / [\"--check\",\"--fix\",\".css\",\"<套件版本>+<BUILD>\",\"BUILD\",\"BUILD\",\"ascii.mjs\",\"build/\",\"bundler.mjs\",\"comments.mjs\",\"install-lib.mjs\",\"outputs.mjs\",\"readBuildLabel\",\"styles.css\"]": 1,
+      "code: [\"doc-ast.js\",\"fences.js\",\"frontmatter.js\",\"markdown.js\",\"markdown/\",\"safe-markdown.js\"] / [\"%%\",\"doc-ast.js\",\"fences.js\",\"frontmatter.js\",\"markdown.js\",\"markdown/\",\"safe-markdown.js\"]": 1
+    },
+    "Obsidian/orbit-core/comments/README.md": {
+      "missing Obsidian/orbit-core/comments/README.zh-CN.md": 1
+    },
+    "Obsidian/orbit-decisions/CHANGELOG-0.0.md": {
+      "code: [] / [\".docx\"]": 1,
+      "numbers: [2] / []": 1,
+      "numbers: [3] / []": 1
+    },
+    "Obsidian/orbit-decisions/README.md": {
+      "numbers: [2] / []": 1
+    },
+    "Obsidian/orbit-identity/CHANGELOG-0.0.md": {
+      "code: [\"@\",\"@\",\"@al\",\"@all\",\"@all\",\"@所有人\"] / [\"@\",\"@\",\"@al\",\"@all\",\"@all\"]": 1,
+      "code: [\"@login · time：content\",\"评论：\"] / [\"@login · 时间：内容\",\"评论：\"]": 1,
+      "numbers: [2 2] / [2]": 1,
+      "numbers: [3] / []": 1
+    },
+    "Obsidian/orbit-identity/README.md": {
+      "code: [\"Archive this document with what belongs to it\",\"Restore this archived document with what went with it\"] / [\"连同关联内容一起归档当前文档\",\"连同关联内容一起恢复此归档文档\"]": 1,
+      "code: [\"Create attributed Markdown note\"] / [\"创建带署名的 Markdown 笔记\"]": 1,
+      "code: [\"Edit my alias\"] / [\"编辑我的别名\"]": 1,
+      "code: [\"Make text narrower\",\"Make text wider\",\"Reset text width\"] / [\"加宽正文\",\"缩窄正文\",\"重置正文宽度\"]": 1,
+      "code: [\"Normalize all document properties\",\"Normalize document properties\"] / [\"规范化全部文档属性\",\"规范化当前文档属性\"]": 1,
+      "code: [\"Open identity and collaboration status\"] / [\"打开身份与协作状态\"]": 1,
+      "code: [\"Open the getting started guide\",\"Show me around: a tour of the interface\"] / [\"带我逛逛：界面导览\",\"打开新手指南\"]": 1,
+      "code: [\"Owners and permissions of this note\"] / [\"当前笔记的负责人与权限\"]": 1,
+      "code: [\"Rebuild caches and clean up\"] / [\"重建缓存与清理\"]": 1,
+      "code: [\"Set document priority and permission\"] / [\"设置文档优先级与权限\"]": 1,
+      "numbers: [12] / []": 1
+    },
+    "Obsidian/orbit-notify/CHANGELOG-0.0.md": {
+      "code: [\"Agent/collaboration/accounts/<login>/notify--<device>.json\"] / [\"Agent/collaboration/accounts/<login>/notify--<设备>.json\"]": 1,
+      "numbers: [1] / [1 1]": 1,
+      "numbers: [24] / [1 24]": 1,
+      "numbers: [] / [1 4]": 1
+    },
+    "Obsidian/orbit-notify/README.md": {
+      "code: [\"stats-cache/days-v1.json\"] / [\".gitignore\",\"stats-cache/days-v1.json\"]": 1,
+      "numbers: [0.1.0 20 6] / [0.1.0 20]": 1,
+      "numbers: [1 12 6] / [1]": 1
+    },
+    "Obsidian/orbit-projects/README.md": {
+      "code: [\"/\",\"0.1.0-dev.20\",\"1\",\"3\",\"Checks\",\"Commits\",\"Conversation\",\"Esc\",\"Files Changed\",\"j\",\"k\",\"r\"] / [\"/\",\"0.1.0-dev.20\",\"1\",\"3\",\"Esc\",\"j\",\"k\",\"r\"]": 1,
+      "numbers: [1 4 94] / [1 94]": 1
+    },
+    "Obsidian/orbit-sync/README.md": {
+      "code: [\"*.tmp\",\".gitignore\",\"OC-33 A\",\"私有/\"] / [\"*.tmp\",\"OC-33 A\",\"私有/\"]": 1,
+      "numbers: [3] / []": 1
+    },
+    "Obsidian/orbit-testkit/README.md": {
+      "code: [\"\\\"preview\\\"\",\"\\\"source\\\"\",\"await createMarkdownView(vault, file, { mode: \\\"live\\\" })\",\"merge(base, draft, outside)\",\"obsidian/views.mjs\",\"requestSave()\",\"setViewData(text, false)\",\"view.save()\",\"view.unload()\"] / [\"\\\"preview\\\"\",\"\\\"source\\\"\",\"await createMarkdownView(vault, file, { mode: \\\"live\\\" })\",\"await view.save()\",\"merge(base, draft, outside)\",\"obsidian/views.mjs\",\"requestSave()\",\"setViewData(text, false)\",\"view.unload()\"]": 1,
+      "code: [\"\\\"window\\\"\",\"await vault.clock.advance(0)\",\"await workspace.getLeaf(\\\"tab\\\").openFile(file)\",\"await workspace.loadLayout()\",\"createWorkspace(vault, { dom })\",\"loadIfDeferred()\",\"obsidian/workspace.mjs\",\"revealLeaf(leaf)\",\"workspace.app.viewRegistry\",\"workspace.dispose()\"] / [\"\\\"window\\\"\",\"await vault.clock.advance(0)\",\"await workspace.dispose()\",\"await workspace.getLeaf(\\\"tab\\\").openFile(file)\",\"await workspace.loadLayout()\",\"createWorkspace(vault, { dom })\",\"loadIfDeferred()\",\"obsidian/workspace.mjs\",\"revealLeaf(leaf)\",\"workspace.app.viewRegistry\"]": 1,
+      "code: [\"explore()\",\"followed: false\",\"replay: [...]\"] / [\"explore()\",\"false\",\"followed\",\"replay: [...]\"]": 1
+    },
+    "Obsidian/split-explorer/CHANGELOG-0.0.md": {
+      "code: [\"(archived YYYY-MM-DD)\",\"(归档 YYYY-MM-DD)\",\"Archive\",\"Archive/<their path>\"] / [\"(archived YYYY-MM-DD)\",\"(归档 YYYY-MM-DD)\",\"Archive\",\"Archive/<原路径>\"]": 1,
+      "numbers: [3 6] / [3]": 1
+    },
+    "Obsidian/tweet-card/CHANGELOG-0.0.md": {
+      "code: [\"[text](post link)\"] / [\"[文字](帖子链接)\"]": 1
+    },
+    "docs/README.md": {
+      "missing docs/README.zh-CN.md": 1
+    },
+    "docs/agent/README.md": {
+      "missing docs/agent/README.zh-CN.md": 1
+    },
+    "docs/agent/orbit-collab/README.md": {
+      "missing docs/agent/orbit-collab/README.zh-CN.md": 1
+    },
+    "docs/agent/orbit-collab/agent-bridge-reference.md": {
+      "missing docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md": 1
+    },
+    "docs/agent/orbit-collab/architecture-and-contracts.md": {
+      "missing docs/agent/orbit-collab/architecture-and-contracts.zh-CN.md": 1
+    },
+    "docs/agent/orbit-collab/documentation-maintenance.md": {
+      "missing docs/agent/orbit-collab/documentation-maintenance.zh-CN.md": 1
+    },
+    "docs/agent/orbit-collab/platform-notes.md": {
+      "missing docs/agent/orbit-collab/platform-notes.zh-CN.md": 1
+    },
+    "docs/human/en-US/README.md": {
+      "numbers: [10] / []": 1
+    },
+    "docs/human/en-US/orbit-collab/architecture.md": {
+      "code: [\".obsidian/plugins/\"] / []": 1,
+      "code: [\"Collaboration/state/accounts/<login>/\",\"identity--<device>.json\",\"notify--<device>.json\",\"workspace--<device>.json\"] / [\"Collaboration/state/accounts/<登录名>/\"]": 1,
+      "code: [\"\\\"auto\\\"\",\"Collaboration/\",\"Tools/obsidian/\"] / [\"Collaboration/\",\"Tools/obsidian/\"]": 1,
+      "code: [\"innerHTML\"] / []": 1,
+      "code: fence mermaid 52d68dc2bc33 / fence mermaid 4a80fabb68fa": 1,
+      "code: fence mermaid d9aaefdf6476 / fence mermaid 70cb6ea876ad": 1,
+      "code: fence mermaid f468190466e2 / fence mermaid 983540641fcd": 1,
+      "numbers: [1 1 2 2 3 3] / [1 2 3]": 1,
+      "numbers: [2] / []": 1
+    },
+    "docs/human/en-US/orbit-collab/collaboration-workflows.md": {
+      "code: [\"@all\",\"@login\"] / [\"@all\",\"@登录名\"]": 1,
+      "code: [\"Archive/<date>-<topic>/\"] / [\"Archive/<日期>-<主题>/\"]": 1,
+      "code: [\"Assisted-by\"] / []": 1,
+      "numbers: [1 1 2 2] / []": 1,
+      "numbers: [2] / []": 1
+    },
+    "docs/human/en-US/orbit-collab/features.md": {
+      "code: [\" ```orbit-access \",\"<Tools>/obsidian/access.json\",\"Orbit Identity: Owners and permissions of this note\"] / [\" ```orbit-access \",\"<Tools>/obsidian/access.json\",\"Orbit Identity: 当前笔记的负责人与权限\"]": 1,
+      "code: [\"#number\"] / [\"#编号\"]": 1,
+      "code: [\"+\",\"Author\"] / [\"Author\"]": 1,
+      "code: [\".git/orbit-sync/kept/\",\".gitattributes\",\"0.1.0-dev.20 Upgrade\",\"OC-34 B\",\"access.json\",\"projects.json\",\"protection.json\",\"sync.json\"] / [\".git/orbit-sync/kept/\",\".gitattributes\",\"0.1.0-dev.20 升级\",\"OC-34 B\",\"Tools/obsidian/protection.json\",\"access.json\",\"projects.json\",\"sync.json\"]": 1,
+      "code: [\".gitattributes\",\".obsidian\"] / [\".\",\".gitattributes\",\".obsidian\"]": 1,
+      "code: [\".split-explorer\",\".split-explorer\"] / [\".split-explorer\"]": 1,
+      "code: [\"0\",\"10 px\",\"100\",\"1700 px\",\"700 px\",\"orbit-identity-text-width\"] / []": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"0.1.0-dev.23\",\"Collaboration/records/tasks-db/\",\"HistoryStore\",\"Journal\",\"OC-36 B\",\"PathMoves\",\"log/\",\"records/\",\"reports/\",\"state/\",\"team/\"] / [\"0.1.0-dev.20 升级\",\"0.1.0-dev.23\",\"Collaboration/records/tasks-db/\",\"HistoryStore\",\"Journal\",\"OC-36 B\",\"PathMoves\",\"log/\",\"records/\",\"reports/\",\"state/\",\"team/\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"OC-25\",\"orbit-personal\"] / [\"0.1.0-dev.20 升级\",\"OC-25\",\"orbit-personal\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"OC-38 B\"] / [\"0.1.0-dev.20 升级\",\"OC-38 B\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"OC-39\"] / [\".md\",\"0.1.0-dev.20 升级\",\"OC-39\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"OC-39\"] / [\"0.1.0-dev.20 升级\",\"OC-39\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"Orbit Identity\",\"Symbol.for(\\\"orbit.shared.v1\\\")\",\"app.orbit\",\"app.orbit.shared\",\"change-bus\"] / [\"0.1.0-dev.20 升级\",\"Orbit Identity\",\"Symbol.for(\\\"orbit.shared.v1\\\")\",\"app.orbit\",\"app.orbit.shared\",\"change-bus\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"Orbit Personal\",\"Settings → Orbit Identity\",\"collab\",\"personal\",\"shared\"] / [\"0.1.0-dev.20 升级\",\"collab\",\"personal\",\"shared\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"Orbit/\"] / [\"0.1.0-dev.20 升级\",\"Orbit/\"]": 2,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"Orbit/data/choices/\"] / [\"0.1.0-dev.20 升级\",\"Orbit/data/choices/\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\",\"SHA256SUMS\"] / [\"0.1.0-dev.20 升级\",\"SHA256SUMS\"]": 1,
+      "code: [\"0.1.0-dev.20 Upgrade\"] / [\"0.1.0-dev.20 升级\"]": 5,
+      "code: [\"0.1.0-dev.20\",\"0.1.0-dev.20 Upgrade\"] / [\"0.1.0-dev.20 升级\"]": 1,
+      "code: [\"0–100\",\"editor-width\"] / [\"editor-width\"]": 1,
+      "code: [\"<Tools>/obsidian/projects.json\",\"Projects/ExampleApp\"] / [\"<Tools>/obsidian/projects.json\",\"项目/示例产品\"]": 1,
+      "code: [\"@\",\"@\",\"@alias\",\"@all\",\"@everyone\",\"@login\",\"@{alias with spaces}\",\"@所有人\"] / [\"@\",\"@\",\"@all\",\"@everyone\",\"@login\",\"@{带空格的别名}\",\"@别名\",\"@所有人\"]": 1,
+      "code: [\"@\"] / [\"@提及\"]": 1,
+      "code: [\"@you\"] / [\"@你\"]": 1,
+      "code: [\"Orbit Identity: Archive this document with what belongs to it\"] / [\"Orbit Identity: 连同关联内容一起归档当前文档\"]": 1,
+      "code: [\"Orbit Identity: Create attributed Markdown note\"] / [\"Orbit Identity: 创建带署名的 Markdown 笔记\"]": 1,
+      "code: [\"Orbit Identity: Edit my alias\",\"Orbit · <alias>\"] / [\"@旧别名\",\"Orbit Identity: 编辑我的别名\",\"Orbit · <别名>\"]": 1,
+      "code: [\"Orbit Identity: Make text narrower\",\"Orbit Identity: Make text wider\",\"Orbit Identity: Reset text width\"] / [\"Orbit Identity: 加宽正文\",\"Orbit Identity: 缩窄正文\",\"Orbit Identity: 重置正文宽度\"]": 1,
+      "code: [\"Orbit Identity: Normalize all document properties\",\"Orbit Identity: Normalize document properties\"] / [\"Orbit Identity: 规范化全部文档属性\",\"Orbit Identity: 规范化当前文档属性\"]": 1,
+      "code: [\"Orbit Identity: Open the getting started guide\",\"guidePage\"] / [\"Orbit Identity: 打开新手指南\",\"guidePage\"]": 1,
+      "code: [\"Orbit Identity: Rebuild caches and clean up\"] / [\"Orbit Identity: 重建缓存与清理\"]": 1,
+      "code: [\"Orbit Identity: Restore this archived document with what went with it\"] / [\"Orbit Identity: 连同关联内容一起恢复此归档文档\"]": 1,
+      "code: [\"Orbit Identity: Set document priority and permission\"] / [\"Orbit Identity: 设置文档优先级和权限\"]": 1,
+      "code: [\"Orbit Identity: Show me around: a tour of the interface\"] / [\"Orbit Identity: 带我逛逛：界面导览\"]": 1,
+      "code: [\"PathMoves\",\"moves-index\"] / [\"moves-index\"]": 1,
+      "code: [\"Tools/obsidian/sync.json\",\"local\",\"onExternalSettingsChange\",\"shared\"] / [\"Tools/obsidian/sync.json\",\"local\",\"shared\"]": 1,
+      "numbers: [0.1.0 12 20] / [0.1.0 20]": 1,
+      "numbers: [10 2 6] / [2 6]": 1,
+      "numbers: [12 6] / []": 2,
+      "numbers: [12] / []": 2,
+      "numbers: [1] / []": 2,
+      "numbers: [2 6] / []": 1,
+      "numbers: [2] / []": 2,
+      "numbers: [3 3] / []": 1,
+      "numbers: [3] / []": 2,
+      "numbers: [4 4 6] / []": 1,
+      "numbers: [6 7] / [7]": 1,
+      "numbers: [] / [3]": 2
+    },
+    "docs/human/en-US/orbit-collab/identity-and-sync.md": {
+      "code: [\"git commit\",\"git merge\",\"sync.pause\",\"sync.resume\"] / [\"git commit\",\"git merge\"]": 1,
+      "code: [\"status\"] / []": 1,
+      "code: [] / [\"main.js\"]": 1,
+      "numbers: [20 3.5 4.7 40 5 5.1 6.9] / [20 3 3.5 4.7 40 5 5.1 6.9]": 1,
+      "numbers: [30] / [3 30 5]": 1
+    },
+    "docs/human/en-US/orbit-collab/index.md": {
+      "code: [\"1.14.0+\",\"1.5.0+\",\"collab\"] / [\"1.14.0\",\"1.5.0\",\"collab\"]": 1,
+      "numbers: [2] / []": 1,
+      "numbers: [3] / []": 1,
+      "numbers: [6] / []": 1
+    },
+    "docs/human/en-US/orbit-collab/navigation-and-content.md": {
+      "code: [\"Sync[\\\"Orbit Sync\\\"]\"] / [\"Sync[\\\"Orbit Sync 同步引擎\\\"]\"]": 1,
+      "code: [\"classDiagram\",\"erDiagram\",\"flowchart\",\"heatmap\",\"orbit-folders\",\"sequenceDiagram\",\"stateDiagram-v2\",\"xychart-beta\"] / [\"classDiagram\",\"erDiagram\",\"flowchart\",\"sequenceDiagram\",\"stateDiagram-v2\",\"xychart-beta\"]": 1,
+      "code: [\"style\",\"themeVariables\"] / [\"style\"]": 1,
+      "code: fence text f522c4530677 / fence text 949d36d0db2e": 1,
+      "numbers: [] / [26]": 1
+    },
+    "docs/human/en-US/orbit-collab/projects-and-github.md": {
+      "code: [\"--user <login>\",\"gh\",\"gh\",\"gh auth token\"] / [\"--user <登录名>\",\"gh\",\"gh\",\"gh auth token\"]": 1,
+      "code: [\"Review owner/repo#12\"] / [\"审阅 owner/repo#12\"]": 1,
+      "code: [\"editRefusal\"] / []": 1,
+      "code: [\"git credential fill\"] / []": 1,
+      "code: fence json 343c864ebf80 / fence json 19417be1e2ac": 1
+    },
+    "docs/releases.md": {
+      "missing docs/releases.zh-CN.md": 1
+    },
+    "docs/repository-history.md": {
+      "missing docs/repository-history.zh-CN.md": 1
+    }
+  }
+}
