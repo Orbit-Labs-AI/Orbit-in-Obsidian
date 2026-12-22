@@ -29,6 +29,10 @@ const missing = error => error?.code === "ENOENT" || error?.code === "ENOTDIR" |
 const segment = value => String(value || "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
 const textOf = value => (typeof value === "string" ? value : "");
 
+function assertPolicyRevision(expected, doc) {
+  if (expected !== undefined && expected !== doc.revision) throw refusal(CHANGED_MEANWHILE, "CONFLICT");
+}
+
 function checkedPatch(path, patch) {
   const keys = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch) : [];
   if (typeof path !== "string" || !path || !keys.length || keys.some(key => !Object.hasOwn(FIELD_CHECKS, key) || !FIELD_CHECKS[key](patch[key]))) {
@@ -262,7 +266,7 @@ class DocumentStore {
       const rights = POLICY_FIELDS.some(field => Object.hasOwn(fields, field)), inCharge = facts.owner === actor || this.isAdmin(actor);
       if (before.state !== "ready" || (rights && !facts.known)) throw refusal(NOT_LOADED, "NOT_READY");
       if (!this.app.vault.getAbstractFileByPath?.(path)) throw refusal(NOTE_GONE, "CONFLICT");
-      if (revision !== undefined && revision !== before.revision) throw refusal(CHANGED_MEANWHILE, "CONFLICT");
+      assertPolicyRevision(revision, before);
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
       if (rights && (fields.permission || before.permission) === "participants") fields.assignees ||= [...before.assignees];
@@ -400,4 +404,4 @@ function readDocument(app, path, frontmatter) {
   return Object.freeze({ state: "absent", ...page, revision: "" });
 }
 
-module.exports = { DOCUMENTS_CHANGED, openTaskStore, taskStoreOf, readDocument };
+module.exports = { DOCUMENTS_CHANGED, openTaskStore, taskStoreOf, readDocument, assertPolicyRevision };

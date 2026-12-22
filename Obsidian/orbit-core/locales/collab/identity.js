@@ -161,6 +161,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Priority: {priority} · Permissions: {permission}": "优先级：{priority} · 编辑权限：{permission}",
   "Document priority and permission": "文档优先级与权限",
   "This note's priority or permission changed meanwhile. Review the current values and save again.": "此文档的优先级或权限刚刚被修改。请查看当前值后重新保存。",
+  "The note was saved, but Orbit could not confirm the shared settings; review both before trying again.": "笔记已保存，但无法确认共享设置是否已写入，请先核对笔记和设置再重试。",
   "Legacy orbit_author must be a single GitHub login; review it before changing contributors.": "旧版 orbit_author 只能是单个 GitHub 用户名；请检查后再修改作者。",
   "Author must contain GitHub logins, or an explicit empty list.": "Author 必须是 GitHub 用户名列表，或明确的空列表。",
   "Document is missing or outside the allowed scope.": "文档不存在或不在允许的范围内。",
