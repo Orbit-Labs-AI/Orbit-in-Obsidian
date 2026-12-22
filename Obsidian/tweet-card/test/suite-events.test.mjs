@@ -320,6 +320,28 @@ test("an account change separates pending requests and removes the last account'
   }, { timers: false });
 });
 
+test("a late deletion notice for the last account never hides the card from the next one", async (t) => {
+  const restore = installGlobals();
+  const { app } = projectsApp({});
+  const answers = [];
+  app.plugins.plugins["orbit-projects"].api.fetchCard = () => new Promise((resolve) => { answers.push(resolve); });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const ref = resolve(ISSUE_3, true);
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, ref, null, { view: printsAs({}, describeView) });
+  await settle();
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  await settle();
+  assert.equal(answers.length, 2);
+  answers[1](card(3, "Visible to me"));
+  await settle();
+  answers[0]({ state: "gone" });
+  await settle();
+  assert.equal(host.orbitCard.shown.data.title, "Visible to me");
+  assert.equal(plugin.store.peek(ref), null);
+});
+
 test("a public response stays available offline but unloading Cards leaves no Projects title on a mounted host", async (t) => {
   const restore = installGlobals();
   const { app, state } = projectsApp({}, { connected: false });
