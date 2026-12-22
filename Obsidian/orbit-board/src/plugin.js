@@ -5,7 +5,7 @@ const permissions = require("../../orbit-collab-core/permissions");
 const { t, configureI18n, registerCatalogs, language, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
-const { readPluginData, savePluginData } = require("../../orbit-core/runtime/plugin-data");
+const pluginData = () => require("../../orbit-core/runtime/plugin-data");
 
 const VIEW_TYPE = "orbit-board";
 const pluginApi = (app, id) => { try { return app?.plugins?.plugins?.[id]?.api || null; } catch { return null; } };
@@ -1194,7 +1194,7 @@ class OrbitBoardPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
-    const read = this.teamRead = readPluginData(this);
+    const read = this.teamRead = pluginData().readPluginData(this);
     const { state, data } = await read;
     if (!this.active || this.teamRead !== read) return;
     this.teamRead = null;
@@ -1224,7 +1224,7 @@ class OrbitBoardPlugin extends Plugin {
     await this.onExternalSettingsChange();
     check();
     const data = { ...shown, ...values };
-    if (await savePluginData(this, data, { check }) !== "saved") {
+    if (await pluginData().savePluginData(this, data, { check }) !== "saved") {
       await this.onExternalSettingsChange();
       throw new Error(changed);
     }
