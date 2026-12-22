@@ -171,17 +171,38 @@ function sameBlock(map, x, y) {
   return x.block !== null && [x.r0 - 1, x.r1].some(row => mine[row] === x.block && map.image[row] >= 0 && theirs[map.image[row]] === y.block);
 }
 
+function duosOf(piece) {
+  if (piece.duos) return piece.duos;
+  const chars = Array.from(piece.text.replace(/[^\p{L}\p{N}]+/gu, "")), duos = (piece.duos = new Map());
+  for (let n = 1; n < chars.length; n++) {
+    const duo = chars[n - 1] + chars[n], known = duos.get(duo);
+    if (known) known.count++; else duos.set(duo, { count: 1, weight: letters(chars[n]) });
+  }
+  return duos;
+}
+
+function mostKept(x, y) {
+  const [few, many] = [duosOf(x), duosOf(y)].sort((p, q) => p.size - q.size);
+  let most = BREAK;
+  for (const [duo, { count, weight }] of few) most += Math.min(count, many.get(duo)?.count || 0) * weight;
+  return most;
+}
+
 function compared(x, y) {
-  const runs = commonRuns(x.text, y.text), parts = runs.map(r => letters(x.text.slice(r.a, r.a + r.size))).filter(Boolean), weight = Math.max(0, parts.reduce((sum, part) => sum + part, 0) - BREAK * Math.max(0, parts.length - 1));
+  const runs = mostKept(x, y) * 2 < Math.min(x.weight, y.weight) * NEAR_SHARE ? [] : commonRuns(x.text, y.text), parts = runs.map(r => letters(x.text.slice(r.a, r.a + r.size))).filter(Boolean), weight = Math.max(0, parts.reduce((sum, part) => sum + part, 0) - BREAK * Math.max(0, parts.length - 1));
   return { x, y, like: 2 * weight / (x.weight + y.weight), weight, runs: runs.map(r => ({ a: x.from + r.a, b: y.from + r.b, size: r.size })) };
 }
 
 function linked(map, x, y) {
   const near = x.gap === y.gap;
   if (!x.weight || !y.weight || !resembles(x, y) || (!near && y.text.length > 3 * x.text.length + 20) || y.text.indexOf(x.text) !== y.text.lastIndexOf(x.text)) return null;
-  const link = compared(x, y), { like, weight: kept } = link, own = kept / x.weight, theirs = kept / y.weight, much = kept >= TEXT_EVIDENCE;
-  const proven = near ? (Math.max(own, theirs) >= OWN_SHARE && (much || like >= OWN_SHARE)) || (much && own >= NEAR_SHARE) || (kept >= LINE_EVIDENCE / 2 && sameBlock(map, x, y)) : much && own >= OWN_SHARE;
-  return proven ? link : null;
+  const proven = kept => {
+    const own = kept / x.weight, theirs = kept / y.weight, much = kept >= TEXT_EVIDENCE;
+    if (!near) return much && own >= OWN_SHARE;
+    return (Math.max(own, theirs) >= OWN_SHARE && (much || 2 * kept / (x.weight + y.weight) >= OWN_SHARE)) || (much && own >= NEAR_SHARE) || (kept >= LINE_EVIDENCE / 2 && sameBlock(map, x, y));
+  };
+  const link = proven(mostKept(x, y)) ? compared(x, y) : null;
+  return link && proven(link.weight) ? link : null;
 }
 
 function claimsSame(p, q) {
@@ -205,9 +226,8 @@ function chosen(links) {
 
 function holds(x, y) {
   if (y.text.includes(x.text)) return true;
-  if (!resembles(x, y)) return false;
-  const { weight } = compared(x, y);
-  return weight >= LINE_EVIDENCE / 2 && weight >= OWN_SHARE * x.weight;
+  const enough = weight => weight >= LINE_EVIDENCE / 2 && weight >= OWN_SHARE * x.weight;
+  return resembles(x, y) && enough(mostKept(x, y)) && enough(compared(x, y).weight);
 }
 
 function placed(map, gap, old, now) {
