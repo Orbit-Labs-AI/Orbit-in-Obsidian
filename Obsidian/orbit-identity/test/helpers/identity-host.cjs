@@ -179,13 +179,9 @@ function fakeServices(state, { RealJournal }) {
     dispose() {}
     accountStore() { return state.accountStore || null; }
   }
-  class PathMoves {
-    constructor() { state.moves = this; }
+  class PathMoves extends require("../../../orbit-collab-core/path-moves").PathMoves {
+    constructor(options) { super({ ...options, index: null }); state.moves = this; }
     async start() { state.calls.push("moves.start"); }
-    resolve(value) { return value; }
-    history() { return []; }
-    list() { return []; }
-    dispose() {}
   }
   class DocumentLifecycle {
     async start() { state.calls.push("lifecycle.start"); }
@@ -235,6 +231,12 @@ function memoryVault(state, files) {
         return { files: [...fileMap.keys()].filter(item => item.startsWith(prefix) && !item.slice(prefix.length).includes("/")), folders: [...folders].filter(item => item && item.startsWith(prefix) && !item.slice(prefix.length).includes("/")) };
       },
       async stat(filePath) { return fileMap.has(filePath) ? { type: "file", size: fileMap.get(filePath).length, mtime: 1 } : folders.has(filePath) ? { type: "folder" } : null; },
+    },
+    async create(filePath, text) {
+      if (fileMap.has(filePath)) throw new Error("File already exists.");
+      fileMap.set(filePath, String(text));
+      addFolders(filePath);
+      return new TFile(filePath);
     },
     on(name, handler) {
       const ref = { name, handler, offref: () => handlers.get(name)?.delete(ref) };
@@ -318,7 +320,7 @@ async function createIdentityHost(options = {}) {
     "../../orbit-collab-core/path-moves": { PathMoves: services.PathMoves },
     "../../orbit-collab-core/document-lifecycle": { DocumentLifecycle: services.DocumentLifecycle },
     "../../orbit-collab-core/review": { ReviewService: services.ReviewService },
-    "./git-identity": { identityStamp: async () => { state.stampReads = (state.stampReads || 0) + 1; return state.stamp; } },
+    "./git-identity": { identityStamp: async () => { state.stampReads = (state.stampReads || 0) + 1; if (state.stampFailure) throw new Error(state.stampFailure); return state.stamp; } },
     "../../orbit-collab-core/git-history": { watchHead: ({ onChange }) => { state.headChanged = onChange; return () => { state.headChanged = null; }; }, useGitLogger() {}, GitHistory: class {}, gitBinary: async () => "git" },
   };
   const source = fs.readFileSync(path.join(SOURCE_DIR, "plugin.js"), "utf8");

@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = Object.assign({}, require("../shared/common"), {
+  "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
   "Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.": "Orbit Sync 暂时无法验证团队设置，未做任何更改，请稍后重试。",
   "Board": "看板",
   "Team activity": "团队动态",
