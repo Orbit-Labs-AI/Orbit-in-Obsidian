@@ -99,7 +99,8 @@ export function createKeymap(dom) {
       scope.win = null;
     },
   };
-  keymap.registerWindow(dom.window);
+  for (const win of dom.windows()) keymap.registerWindow(win);
+  const forgetWindows = dom.onWindow(win => { keymap.registerWindow(win); });
   const isMod = event => event[mod === "Meta" ? "metaKey" : "ctrlKey"];
 
   return {
@@ -107,6 +108,9 @@ export function createKeymap(dom) {
     Scope: AppScope,
     isModEvent: event => (!event ? false : event.button === 1 ? "tab" : !isMod(event) ? false : !event.altKey ? "tab" : event.shiftKey ? "window" : "split"),
     openScopes: () => [...stacks.values()].flatMap(({ scope, prevScopes }) => [...prevScopes, scope]).filter(scope => scope !== rootScope),
-    dispose() { for (const release of [...registered]) release(); },
+    dispose() {
+      forgetWindows();
+      for (const release of [...registered]) release();
+    },
   };
 }

@@ -49,7 +49,6 @@ export function createObsidian(options = {}) {
   }, describeHost);
   const dialogs = createDialogs(dom, host, { keymap, Scope });
   const workspace = createWorkspace(vault, { ...options, dom, app, notice: message => new dialogs.Notice(message) });
-  const newWindows = workspace.on("window-open", (root, win) => keymap.registerWindow(win));
   const plugins = createPlugins(host);
   const { Component } = vault.classes;
   class Suggest extends Component {
@@ -104,7 +103,6 @@ export function createObsidian(options = {}) {
       for (const menu of host.menus) menu.hide();
       for (const notice of [...host.notices]) notice.hide();
       await workspace.dispose();
-      workspace.offref(newWindows);
       releaseKeys();
       await metadataCache.dispose();
       vault.adapter.unwatch();
