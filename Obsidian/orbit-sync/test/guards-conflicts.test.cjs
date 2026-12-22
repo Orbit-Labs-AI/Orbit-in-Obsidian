@@ -34,7 +34,7 @@ function vaultOf(files, { folders = [FOLDER], list } = {}) {
     adapter,
     getAbstractFileByPath: fileOf,
     delete: async file => { files.delete(file.path); deleted.push(file.path); },
-    process: async (file, change) => { const next = change(files.get(file.path)); files.set(file.path, next); processed.push(file.path); return next; },
+    process: async (file, change) => { const before = files.get(file.path), next = change(before); if (next !== before) { files.set(file.path, next); processed.push(file.path); } return next; },
     readBinary: async file => Buffer.from(files.get(file.path)),
     modifyBinary: async (file, data) => { files.set(file.path, Buffer.from(data).toString("latin1")); },
     createBinary: async (name, data) => { files.set(name, Buffer.from(data).toString("latin1")); },

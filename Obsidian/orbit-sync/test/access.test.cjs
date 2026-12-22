@@ -936,7 +936,7 @@ test("editor session: the read keeps a save only when a reload from outside came
 
 class PaneStandIn {
   constructor(host, root, file, text) {
-    Object.assign(this, { host, root, file: { path: file }, text, lastSavedData: text, mode: "source", containerEl: { isConnected: true }, log: [], saves: 0 });
+    Object.assign(this, { host, root, file: host.panes.find(pane => pane.file.path === file)?.file || { path: file }, text, lastSavedData: text, mode: "source", containerEl: { isConnected: true }, log: [], saves: 0 });
     const pane = this;
     this.editor = {
       cm: { composing: false, dispatch(spec) { const { from, to, insert } = spec.changes; pane.text = pane.text.slice(0, from) + insert + pane.text.slice(to); pane.log.push({ how: "dispatch", from, to, insert, scroll: Boolean(spec.scrollIntoView) }); host.changed(pane); } },
