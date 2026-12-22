@@ -48,9 +48,11 @@ function deviceSettings(app, data, login = "", key = SHOW_RESOLVED) {
   const stored = typeof own === "boolean" ? own : storedChoice(app, key);
   return { showResolved: typeof stored === "boolean" ? stored : settingsFrom(data).showResolved };
 }
+const settingsNotSaved = () => new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") }));
 function saveDeviceSettings(app, settings, login = "", key = SHOW_RESOLVED) {
-  const showResolved = Boolean(settings?.showResolved);
-  safe(() => app?.saveLocalStorage?.(showResolvedKey(login, key), showResolved));
+  const showResolved = Boolean(settings?.showResolved), target = showResolvedKey(login, key);
+  safe(() => app?.saveLocalStorage?.(target, Object(showResolved)));
+  if (storedChoice(app, target) !== showResolved) settingsNotSaved();
   return { showResolved };
 }
 
@@ -857,7 +859,7 @@ class CommentsCorePlugin extends Plugin {
       this.applySettings();
     }).catch(() => {
       if (!this.active) return;
-      new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") }));
+      settingsNotSaved();
       if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
     });
     return this.saving;

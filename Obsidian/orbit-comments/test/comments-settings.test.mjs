@@ -75,18 +75,22 @@ test("if Obsidian drops a save Comments reports it, and if another save wins Com
   assert.deepEqual(shown(), disk.replaced);
 });
 
-function storage(initial = {}) {
-  const stored = new Map(Object.entries(initial));
-  return { stored, app: { loadLocalStorage: key => (stored.has(key) ? stored.get(key) : null), saveLocalStorage: (key, value) => stored.set(key, value) } };
-}
+test("a full device store cannot silently lose the resolved-thread choice", async t => {
+  const { plugin, notices, writes } = await settingsScene(t);
+  plugin.app.storageLimit = 0;
+  await plugin.updateSettings({ showResolved: true });
+  assert.ok(notices.some(message => message.includes("Comments settings were not saved.")));
+  assert.equal(writes.length, 0);
+});
 
 test("Each account keeps its own choice of showing resolved threads, and the installed build's choice is its first default", () => {
   const settings = loadLocal(path.join(srcDir, "plugin.js"), host);
-  const { app, stored } = storage({ "orbit-comments-show-resolved": true });
+  const app = storageApp(documentFixture());
+  app.saveLocalStorage("orbit-comments-show-resolved", true);
   assert.equal(settings.deviceSettings(app, null, "alice").showResolved, true);
   settings.saveDeviceSettings(app, { showResolved: false }, "alice");
-  assert.equal(stored.get("orbit-comments-show-resolved:alice"), false);
-  assert.equal(stored.get("orbit-comments-show-resolved"), true);
+  assert.equal(app.loadLocalStorage("orbit-comments-show-resolved:alice"), false);
+  assert.equal(app.loadLocalStorage("orbit-comments-show-resolved"), true);
   assert.equal(settings.deviceSettings(app, null, "alice").showResolved, false);
   assert.equal(settings.deviceSettings(app, null, "bob").showResolved, true);
   settings.saveDeviceSettings(app, { showResolved: true }, "bob");
