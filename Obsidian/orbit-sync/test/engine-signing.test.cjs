@@ -5,6 +5,46 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { scratchRepos, engineFor, fakeClock } = require("./engine-helpers.cjs");
 
+test("one failed Git signing configuration read holds protected files but not ordinary notes", async t => {
+  const s = scratchRepos(), settings = ".obsidian/core-plugins.json", note = "notes/a.md";
+  t.after(s.cleanup);
+  const engine = engineFor(s, s.maint, { hooks: { signingRequired: () => true, signedOnly: p => p === settings } });
+  t.after(() => engine.stop());
+  s.commitAs(s.maint, "team settings", { [settings]: '["daily-notes"]\n' });
+  s.write(s.maint, settings, "[]\n");
+  s.write(s.maint, note, "local note\n");
+  const text = engine.git.text;
+  let failed = false;
+  engine.git.text = (args, opts) => {
+    if (!failed && args[0] === "config" && args[2]?.includes("signingkey")) {
+      failed = true;
+      return Promise.reject(new Error("Git timed out: git config"));
+    }
+    return text(args, opts);
+  };
+  await engine.cycle("startup");
+  assert.ok(failed);
+  assert.equal(s.remoteText(settings), '["daily-notes"]\n');
+  assert.equal(s.read(s.maint, settings), "[]\n");
+  assert.ok(engine.status().skipped.some(i => i.path === settings && i.reason.includes("signing")));
+  assert.equal(s.remoteText(note), "local note\n");
+});
+
+test("a protection check that throws keeps the edit here until the check can run again", async t => {
+  const s = scratchRepos(), note = "notes/a.md", original = s.head(s.bob);
+  t.after(s.cleanup);
+  const engine = engineFor(s, s.bob, { hooks: { protection() { throw new Error("read failed"); } } });
+  t.after(() => engine.stop());
+  s.write(s.bob, note, "local edit\n");
+  await engine.cycle("startup");
+  assert.equal(s.head(s.bob), original);
+  assert.equal(s.read(s.bob, note), "local edit\n");
+  assert.match(engine.status().message, /protection rules/);
+  engine.hooks.protection = () => null;
+  await engine.cycle("timer");
+  assert.equal(s.remoteText(note), "local edit\n");
+});
+
 function keyOf(s, name) {
   const key = path.join(s.root, `${name}_ed25519`);
   execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key], { stdio: "pipe" });
