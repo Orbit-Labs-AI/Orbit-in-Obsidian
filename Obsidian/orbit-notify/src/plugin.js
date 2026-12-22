@@ -177,6 +177,13 @@ class NotifySettings extends PluginSettingTab {
     this.errorEl.textContent = "";
     void Promise.resolve().then(action).catch(e => { this.errorEl.textContent = t(e?.message || ERR.unavailable); });
   }
+  waitingForStore() {
+    return safely(() => {
+      const identity = this.plugin.app.plugins?.plugins?.["orbit-identity"];
+      const state = typeof identity?.api?.storeReadiness === "function" ? identity.api.storeReadiness() : identity?.storeReadiness?.();
+      return state?.waiting || [];
+    }, []);
+  }
   display() {
     const c = this.containerEl, p = this.plugin;
     c.replaceChildren();
@@ -197,7 +204,7 @@ class NotifySettings extends PluginSettingTab {
         ? t("Team settings · managed by {maintainers}", { maintainers: names || t("the maintainers") })
         : t("Team settings: your changes here apply to every member."));
     }
-    const waiting = safely(() => this.app.plugins?.plugins?.["orbit-identity"]?.storeReadiness?.()?.waiting || [], []);
+    const waiting = this.waitingForStore();
     const held = k => k === "task" && st.kinds.task !== false && waiting.length > 0;
     head("System banners");
     toggle("Show system banners",
@@ -306,6 +313,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }));
     this.api = Object.freeze({
       version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
+      ribbonElement: () => this.ribbon || null,
       snooze: (id, ms) => this.snooze(id, ms), refresh: () => this.refresh(), request: i => this.request(i),
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       actions: id => this.menuActions(id), runAction: (id, a) => this.runMenuAction(id, a), mentionTimes: ids => this.mentionTimes(ids),

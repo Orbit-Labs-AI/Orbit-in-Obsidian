@@ -364,6 +364,12 @@ test("onload registers the ribbon before it reads anything, under a title that d
     assert.deepEqual(order[0], ["ribbon", "bell", "Orbit Notify"]);
     assert.equal(order.findIndex(([name]) => name === "loadData") > 0, true);
     assert.equal(plugin.ribbon.attributes["aria-label"], "Orbit 通知");
+    assert.ok(plugin.api.ribbonElement() === plugin.ribbon);
+    const identity = { storeReadiness: () => ({ waiting: ["bob"] }) };
+    app.plugins.plugins["orbit-identity"] = identity;
+    assert.deepEqual(plugin.settingsTab.waitingForStore(), ["bob"]);
+    identity.api = { storeReadiness: () => ({ waiting: [] }) };
+    assert.deepEqual(plugin.settingsTab.waitingForStore(), []);
     assert.equal(typeof plugin.api.provide, "function");
     assert.equal(typeof plugin.api.withdraw, "function");
     assert.ok(plugin.delivery, "the delivery starts from the one batch of reads");

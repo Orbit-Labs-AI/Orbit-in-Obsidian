@@ -73,7 +73,7 @@ Split View's [load state, device ID and section queries](../../../Obsidian/orbit
 
 Sync's `api.gitBinary()` and `api.hasPendingReloads()` are [local queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#api-requests-and-pause), not fields of `sync.status`.
 
-Board's `api.ribbonElement()` is a live tour target in Obsidian, not a JSON operation.
+Board and Notify return a live tour target from `api.ribbonElement()` in Obsidian. This is not a JSON operation.
 
 ## 3. Operations
 

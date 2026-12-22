@@ -276,7 +276,7 @@ api.access.askToEdit(path, owner)     // ask this owner for edit access via a ta
 api.access.editRefusal(path, { actor }) // 0.1.0-dev.12: null (write) or { reason, owners, pending } (the core's editRefusal over can)
 ```
 
-Board's `api.ribbonElement()` returns its current ribbon button or `null` for the getting started tour. The caller MUST query again after a reload.
+Board and Notify each expose `api.ribbonElement()` for the getting started tour. It returns the plugin's current ribbon button or `null`. The caller MUST query again after a reload.
 
 Subscribe using lifecycle-cleaned `app.workspace.on` registrations:
 
