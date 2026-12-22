@@ -374,11 +374,18 @@ class ActivityFeed {
     for (const sha of chain.reverse()) { if (held.has(sha)) break; found = sha; }
     return found;
   }
+  eventNotice(actor, { path, eventId, commentId }) {
+    return { id: rowId(actor, "notice", "git-failed", path, eventId), kind: "notice", reason: "git-failed", path, ...(commentId ? { commentId } : {}), at: this.clock() };
+  }
   async events(actor, api, git, analyze, from, head, quiet, commits) {
     const batch = (a, b, limits, given) => analyze(a, b, { scope: { pages: false }, limits, ...(given ? { commits: given } : {}) });
     const take = (part, a, b) => {
-      for (const f of part.failed || []) this.postpone(`event\0${f.path}`, f.error, { path: f.path, eventId: f.eventId, commentId: f.commentId, from: a, to: b, quiet });
-      return this.ingest(actor, api, { rows: part.rows, notices: part.notices, quiet });
+      const notices = [...(part.notices || [])];
+      for (const { path, eventId, commentId, error } of part.failed || []) {
+        const event = { path, eventId, commentId, from: a, to: b, quiet };
+        if (!this.postpone(`event\0${path}`, error, event)) notices.push(this.eventNotice(actor, event));
+      }
+      return this.ingest(actor, api, { rows: part.rows, notices, quiet });
     };
     const whole = await batch(from, head, LIMITS, commits);
     if (!whole.tooLarge) return take(whole, from, head);
@@ -406,10 +413,10 @@ class ActivityFeed {
       try { part = await analyze(e.from, e.to, { scope: { pages: false, eventPaths: [e.path] }, limits: UNLIMITED, final: retries.last(key) }); error = part.failed?.[0]?.error; }
       catch (err) { error = err; }
       if (error && this.postpone(key, error, e)) continue;
+      const rows = part?.rows || [], notices = [...(part?.notices || [])];
+      if (error && !rows.length) notices.push(this.eventNotice(actor, e));
+      await this.ingest(actor, api, { rows, notices, quiet: e.quiet });
       retries.drop(key);
-      const notices = [...(part?.notices || [])];
-      if (error) notices.push({ id: rowId(actor, "notice", "git-failed", e.path, e.eventId), kind: "notice", reason: "git-failed", path: e.path, ...(e.commentId ? { commentId: e.commentId } : {}), at: this.clock() });
-      await this.ingest(actor, api, { rows: part?.rows || [], notices, quiet: e.quiet });
     }
   }
   async splitPoint(git, from, rest, budget, head) {

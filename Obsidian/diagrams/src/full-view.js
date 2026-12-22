@@ -121,6 +121,9 @@ class FullView extends Modal {
   rect() { return this.stage.getBoundingClientRect(); }
 
   onOpen() {
+    if (this.plugin.unloaded) return this.close();
+    this.closeOnUnload = () => this.close();
+    this.plugin.lifetime.signal.addEventListener('abort', this.closeOnUnload, { once: true });
     const t = this.plugin.t();
     const stage = this.stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
     const svg = this.view = this.svg.cloneNode(true);
@@ -224,7 +227,12 @@ class FullView extends Modal {
 
   apply() { this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`; }
 
-  onClose() { this.cancelFit?.(); this.cancelFit = null; this.contentEl.empty(); }
+  onClose() {
+    this.plugin.lifetime.signal.removeEventListener('abort', this.closeOnUnload);
+    this.cancelFit?.();
+    this.cancelFit = null;
+    this.contentEl.empty();
+  }
 }
 
 module.exports = { isolateIds, isolateCopy, isolateSvgText, FullView };
