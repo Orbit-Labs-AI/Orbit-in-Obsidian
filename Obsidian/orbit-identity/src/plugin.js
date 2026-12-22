@@ -1619,7 +1619,7 @@ class OrbitIdentityPlugin extends Plugin {
     for (const name of IDENTITY_MILESTONES) this.unloadStep("milestones", () => this.startup?.reset(name));
     const logger = this.logger, sink = logger?.sink;
     const steps = [
-      ["diagnostics", () => { if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } }); }],
+      ["diagnostics", () => void sink?.detachHost(this).catch(() => {})],
       ["logger", () => void logger?.dispose().catch(() => {})],
       ...DISPOSABLE_FIELDS.map(field => [field, () => this[field]?.dispose?.()]),
       ["journal", () => void this.journal?.dispose?.()?.catch?.(() => {})],
