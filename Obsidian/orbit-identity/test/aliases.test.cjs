@@ -301,6 +301,23 @@ test("safe alias changes use Obsidian renameFile and preserve personal notes and
   assert.ok(f.files.get(next.boardPath).raw.includes("&member=alice&panel=tasks"));
 });
 
+test("a new alias renames the member folder and finds the weekly folder that moved with it in the same try", async () => {
+  for (const [weeklyFolder, before, after, renames] of [
+    ["{member}/周报", "团队/Alice Chen (@alice)/周报", "团队/Alicia (@alice)/周报", 1],
+    ["{member}/周报/{name}", "团队/Alice Chen (@alice)/周报/Alice Chen (@alice)", "团队/Alicia (@alice)/周报/Alicia (@alice)", 2],
+  ]) {
+    const f = fixture();
+    f.app.vault.getFiles = () => [...f.files.values()].filter(file => !file.children).map(file => Object.assign(file, { name: file.path.split("/").at(-1) }));
+    Object.assign(f.plugin.settings, { memberRoot: "团队", weeklyFolder });
+    assert.equal((await f.helper.ensure("alice")).weeklyFolder, before);
+    f.state.members[0].label = "Alicia";
+    const done = await f.helper.ensure("alice");
+    assert.deepEqual([done.memberFolder, done.weeklyFolder, f.renames.length], ["团队/Alicia (@alice)", after, renames]);
+    const { folders } = JSON.parse(f.files.get(`${MAP_ROOT}/alice.json`).raw);
+    assert.deepEqual(folders, { member: { path: done.memberFolder, pending: null }, weekly: { path: after, pending: null } });
+  }
+});
+
 test("an alias change saves a dirty second tab before retrying, never its stale copy or a hidden reading editor", async () => {
   const f = fixture(), old = await f.helper.ensure("alice");
   const link = await f.app.vault.create("Link.md", "Original"), draft = "Edited [[Note]]";
