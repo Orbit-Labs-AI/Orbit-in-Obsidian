@@ -79,6 +79,10 @@ const authorsUnreadable = fm => {
   try { L.meta().canonicalAuthors(fm); return false; } catch { return true; }
 };
 const controlButton = c => c.querySelector(":scope > button.orbit-person") || c.querySelector("button.orbit-person") || c.querySelector("button");
+function removePeopleControls(root) {
+  root?.querySelectorAll?.(".orbit-author-control").forEach(el => el.remove());
+  root?.querySelectorAll?.(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
+}
 function focusControl(c) {
   const b = controlButton(c);
   if (!b) return false;
@@ -1278,9 +1282,9 @@ class IdentityExtension {
     if (this.disposed || !view) return false;
     const root = view.containerEl;
     if (!(view instanceof MarkdownView) || !view.file || !this.allowed(view.file.path)) {
-      const cs = [...(root?.querySelectorAll(".orbit-author-control") || [])], rs = [...(root?.querySelectorAll(".orbit-property-person") || [])];
-      if (!dry) { cs.forEach(el => el.remove()); rs.forEach(el => el.classList.remove("orbit-property-person")); }
-      return cs.length > 0 || rs.length > 0;
+      if (dry) return Boolean(root?.querySelector?.(".orbit-author-control, .orbit-property-person"));
+      removePeopleControls(root);
+      return false;
     }
     const p = view.file.path, fm = this.shownFrontmatter(view), { documentAuthors, documentPolicy } = L.meta();
     const authors = documentAuthors(fm), members = this.members(), actor = this.actor(), docPolicy = documentPolicy(fm, "team");
@@ -1509,8 +1513,7 @@ class IdentityExtension {
     for (const [el, h] of this.keyContainers || []) el.removeEventListener("keydown", h, true);
     this.keyContainers?.clear();
     this.focusReturn = null;
-    this.app.workspace.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
-    this.app.workspace.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
+    for (const { view } of this.mdLeaves()) removePeopleControls(view?.containerEl);
   }
 }
 
