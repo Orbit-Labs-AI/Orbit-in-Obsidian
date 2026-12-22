@@ -15,8 +15,8 @@ const {
 const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
-const { isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
-const { evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
+const { isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
+const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 
@@ -137,31 +137,46 @@ function returnedIn(op, named, isBack) {
   return back;
 }
 
-function restoreProgress(valid, isAlive) {
-  const recorded = new Map(), revived = new Map(), filesBack = new Map(), pending = new Map();
+function restoreProgress(valid) {
+  const recorded = new Map(), revived = new Map(), filesBack = new Map();
   for (const o of valid) if (o.action === "restore") for (const id of o.restores) {
     for (const d of o.documents) add(recorded, id, nfc(d.path));
     for (const i of o.items) if (i.done || !STEP_UNDO[i.step]) add(revived, id, ik(i));
     for (const a of o.attachments) if (a.done) add(filesBack, id, a.to);
   }
-  for (const o of valid) if (o.action === "restore" && o.state === "partial" && o.documents.some(d => isAlive(d.to || d.path))) for (const id of o.restores) {
-    const keys = new Set(o.items.filter(i => i.choice === "restore" && !i.done && STEP_UNDO[i.step] && !revived.get(id)?.has(ik(i))).map(ik));
-    const linked = new Set(o.attachments.filter(a => !a.done && a.to && !filesBack.get(id)?.has(a.to)).map(a => a.to));
+  return { recorded, revived, filesBack };
+}
+
+function openRestores(valid, { revived, filesBack, backOf, byI, pageNow }) {
+  const pending = new Map(), byId = new Map(valid.map(o => [o.id, o]));
+  for (const o of valid) if (o.action === "restore" && o.state === "partial") for (const id of o.restores) {
+    const source = byId.get(id), isLater = x => x.action !== "restore" && byIso(x, o) > 0;
+    const isTakenAgain = key => (byI.get(key) || []).some(e => isLater(e.op) && e.item.choice !== "keep");
+    const items = o.items.filter(i => i.choice === "restore" && !i.done && STEP_UNDO[i.step] && !revived.get(id)?.has(ik(i)) && !isTakenAgain(ik(i)));
+    const files = o.attachments.filter(a => !a.done && a.to && !filesBack.get(id)?.has(a.to));
+    if (!source || !(items.length || files.length)) continue;
+    const here = o.documents.filter(d => {
+      const now = pageNow(d, o), same = now && sameDocument(evidenceFor(source, d.path), now);
+      return Boolean(now) && (same ?? !valid.some(x => isLater(x) && holds(x, now.path, p => backOf.get(x.id).has(p))));
+    });
+    const part = here.length === o.documents.length ? source : returning(source, here), theirs = new Set([...part.items.map(ik), ...part.attachments.map(a => a.to)]);
+    const keys = new Set(items.map(ik).filter(k => theirs.has(k))), linked = new Set(files.map(a => a.to).filter(k => theirs.has(k)));
     if (!keys.size && !linked.size) continue;
     if (!pending.has(id)) pending.set(id, new Map());
-    pending.get(id).set(o.id, { documents: o.documents, keys, linked });
+    pending.get(id).set(o.id, { documents: here, keys, linked });
   }
-  return { recorded, revived, filesBack, pending };
+  return pending;
 }
 
 const unfinished = (o, f) => o.state === "partial" && (o.action === "restore" ? o.restores.some(id => f.pending.get(id)?.has(o.id)) : !f.reverted.has(o.id));
 
-function resolveFacts(list, { docLive = () => false, isAlive = docLive, docBack = d => docLive(d.path), bySource, device = "" } = {}) {
+function resolveFacts(list, { docLive = () => false, pageNow = d => (docLive(d.to || d.path) ? { path: d.to || d.path } : null), docBack = d => docLive(d.path), bySource, device = "" } = {}) {
   const valid = A(list).filter(o => o && (live(o) || (o.state === "planned" && o.device === device)));
-  const progress = restoreProgress(valid, isAlive), { recorded, revived } = progress;
-  const reverted = new Set(), returned = new Map(), byI = new Map(), tombstones = new Map(), tracked = new Set();
+  const progress = restoreProgress(valid), { recorded, revived } = progress;
+  const reverted = new Set(), returned = new Map(), byI = new Map(), tombstones = new Map(), tracked = new Set(), backOf = new Map();
   for (const o of valid) if (o.action !== "restore") {
     const ds = recorded.get(o.id) || new Set(), back = returnedIn(o, ds, docBack), hm = o.documents.filter(d => back.has(nfc(d.path)));
+    backOf.set(o.id, back);
     if (hm.length === o.documents.length) { reverted.add(o.id); continue; }
     for (const d of o.documents) { tracked.add(nfc(d.path)); if (d.to) tracked.add(nfc(d.to)); }
     if (hm.length) returned.set(o.id, hm.map(d => d.path));
@@ -190,7 +205,7 @@ function resolveFacts(list, { docLive = () => false, isAlive = docLive, docBack 
     if (st0 === "kept") kept.add(k); else if (go.some(e => e.item.step === "fact")) archived.add(k);
     states.set(k, { state: st0, ops: dc.map(e => e.op.id).sort(), at: top.op.at, actor: top.op.actor, concurrent: hs.length > 1 });
   }
-  return { kept, archived, states, tombstones, reverted, returned, tracked, ...progress };
+  return { kept, archived, states, tombstones, reverted, returned, tracked, ...progress, pending: openRestores(valid, { ...progress, backOf, byI, pageNow }) };
 }
 
 function undoDue(o, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
@@ -1073,6 +1088,14 @@ class LifecycleService {
     const now = this.exists(path) || !to ? "" : this.follow(to);
     return now && now !== to && this.docLive(now) ? now : path;
   }
+  pageSince({ path, to }, restore) {
+    const p = to || path, ends = safe(() => this.plugin.moves?.trail?.(p, { since: Date.parse(restore.at) }), null) || [p];
+    return ends.find(e => this.exists(e)) || this.follow(p);
+  }
+  pageNow(d, restore) {
+    const p = this.pageSince(d, restore);
+    return this.docLive(p) ? { path: p, id: documentIdIn(this.app.metadataCache?.getFileCache?.(this.fileAt(p))?.frontmatter), doc: this.recordAtPath(p) } : null;
+  }
   docBack(d, op) {
     const known = this.judged.get(op.id + "\0" + nfc(d.path));
     return Boolean(known?.isBack && this.docLive(known.file.path) && known.file === this.fileAt(known.file.path));
@@ -1194,7 +1217,9 @@ class LifecycleService {
       return await this.withLock(() => this.withSync(async () => {
         await this.current();
         this.assertGoing(actor);
-        return this.finishRestore(source, op.id, { isConfirmed: true });
+        const open = await this.stillOpen(source, op.id);
+        chk(open, t("Only an unfinished archive, deletion or restore can be tried again."));
+        return this.finishRestore(source, open, { isConfirmed: true });
       }, { operationId: source }));
     } finally { this.notePartial(); }
   }
@@ -1205,7 +1230,7 @@ class LifecycleService {
   }
   view() {
     return {
-      docLive: p => this.docLive(p), isAlive: p => this.docLive(this.follow(p)), docBack: (d, o) => this.docBack(d, o),
+      docLive: p => this.docLive(p), pageNow: (d, o) => this.pageNow(d, o), docBack: (d, o) => this.docBack(d, o),
       bySource: id => this.plugin.workspaceService?.promotedTask?.(id)?.id, device: this.device(),
     };
   }
@@ -1420,6 +1445,7 @@ class LifecycleService {
     chk(!late, t("Obsidian is still reading {path}. Wait a moment and try again; nothing was changed.", { path: late }));
   }
   async current() {
+    await this.load();
     await this.plugin.access?.load?.();
     await this.plugin.journal?.refresh?.();
   }
@@ -1618,7 +1644,10 @@ class LifecycleService {
         }
         if (back.length < work.documents.length) this.bump();
         if (back.length) await this.recordUndo(op, await this.undo(op, { documents: back, places, ...await this.partOf(op, back, [...places.values()]) }));
-        for (const restore of this.undoWork(op).pending) await this.recordUndo(op, await this.finishRestore(op.id, restore));
+        for (const restore of this.undoWork(op).pending) {
+          const open = await this.stillOpen(id, restore);
+          if (open) await this.recordUndo(op, await this.finishRestore(id, open));
+        }
       }, { operationId: id }));
       return !this.facts().pending.has(id);
     } catch (e) {
@@ -1637,14 +1666,21 @@ class LifecycleService {
       undo: `Archive again: ${ps.slice(0, 3).join(", ")}`, changes: [{ operation: op.id, restore: restore.id, documents: ps.slice(0, 50) }],
     });
   }
-  async finishRestore(source, id, { isConfirmed = false } = {}) {
-    const op = this.records.get(source), open = this.facts().pending.get(source)?.get(id);
-    chk(open, t("Only an unfinished archive, deletion or restore can be tried again."));
+  async stillOpen(source, id) {
+    const op = this.records.get(source), restore = this.records.get(id), open = this.facts().pending.get(source)?.get(id), documents = [];
+    for (const d of open?.documents || []) {
+      const was = evidenceFor(op, d.path), p = this.pageSince(d, restore), now = was.id ? await evidenceOf(this.app, p) : await this.onDisk(p) && {};
+      if (now && sameDocument(was, { id: now.id, doc: this.recordAtPath(p) }) !== false) documents.push(d);
+    }
+    if (!documents.length) return null;
+    const part = documents.length === open.documents.length ? op : returning(op, documents), items = part.items.filter(i => open.keys.has(ik(i))), attachments = part.attachments.filter(a => open.linked.has(a.to));
+    return items.length || attachments.length ? { documents, items, attachments } : null;
+  }
+  async finishRestore(source, open, { isConfirmed = false } = {}) {
+    const op = this.records.get(source);
     chk(this.mayFinish(op), t("Only the member who ran it or a maintainer can try it again."));
     this.plugin.workspaceService.assertWrite();
-    return this.undo(op, {
-      documents: open.documents, items: op.items.filter(i => open.keys.has(ik(i))), attachments: op.attachments.filter(a => open.linked.has(a.to)), isWhole: false, isConfirmed,
-    });
+    return this.undo(op, { ...open, places: new Map(open.documents.map(d => [nfc(d.path), d.to || d.path])), isWhole: false, isConfirmed });
   }
   async readable(items) {
     await readForUndo(this.plugin.api, items);
@@ -1697,7 +1733,7 @@ class LifecycleService {
     }), fresh.length && errs.length ? "partial" : "applied", fresh.length ? errs : []);
     await this.writeOp(w);
     if (fresh.length || returned.length) await this.monitor()?.finalize(w, { parse: w.documents.map(d => d.to || d.path) });
-    notes.push(...w.documents.filter(d => d.to && this.exists(d.path)).map(d => taken(d.path, d.to)));
+    if (fresh.length) notes.push(...w.documents.filter(d => d.to && this.exists(d.path)).map(d => taken(d.path, d.to)));
     if (notes.length) this.tell(notes.slice(0, 3).join("\n"));
     if (!fresh.length && errs.length) throw new Error(errs[0].error);
     return w;

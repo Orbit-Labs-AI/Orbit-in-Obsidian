@@ -98,6 +98,19 @@ function pagesOf(operation, key) {
 const isPlanned = ({ to }, was, now) => Boolean(now) && (to ? Boolean(was.words) && was.words === now.words : Boolean(was.bytes) && was.bytes === now.bytes);
 const isSame = (was, now) => Boolean(now) && (was.id || now.id ? was.id === now.id : Boolean(was.words) && was.words === now.words);
 
+function sameDocument(was, now) {
+  if (was.id && now.id) return was.id === now.id;
+  if (was.doc && now.doc) return was.doc.split("+").some(doc => now.doc.split("+").includes(doc));
+  return null;
+}
+
+function holds(operation, path, isBack) {
+  const { entries } = shapeOf(operation), place = nfc(path), isAway = at => isTaken(operation, at) && !isBack(at);
+  let at = place;
+  while (at && !entries.has(at)) at = parentOf(at);
+  return at ? isAway(at) : [...entries.keys()].some(inside => isAt(inside, place) && isAway(inside));
+}
+
 function changedFiles(operation, path, now) {
   const place = nfc(path), { rows } = shapeOf(operation), files = now?.files || new Map(), known = [...rows].filter(([at]) => at !== place && isAt(at, place));
   const names = known.filter(([at, row]) => files.get(at)?.words !== fieldsIn(row.ref).words).map(([at]) => at);
@@ -279,5 +292,5 @@ function returning(operation, documents) {
 }
 
 module.exports = {
-  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, shapeOf, evidenceFor, isTaken, isSame, begin, byFacts, byPerson, perform, abandoned, whereIs, returning,
+  BLANK, hashOf, nfc, isAt, isRow, isPage, keyOf, attachmentKey, planOf, receiptRow, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning,
 };

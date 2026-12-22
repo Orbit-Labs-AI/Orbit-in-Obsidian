@@ -1,17 +1,19 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 
-import { connect, decisionAbout, startDevice, taskAbout, threadOn, uuid, whileWaitingForSync } from "./helpers/lifecycle-devices.mjs";
+import { connect, decisionAbout, pageLink, pageWithId, startDevice, taskAbout, threadOn, uuid, whileWaitingForSync } from "./helpers/lifecycle-devices.mjs";
 
 const PLAN = "Notes/plan.md", OTHER = "Notes/other.md", DECISION = uuid(1), TASK = uuid(2);
 const files = { [PLAN]: "Plan\n", [OTHER]: "Other\n" };
 const team = { members: ["alice", "bob", "maint"].map(id => ({ id })), admins: ["maint"] };
 const partials = async device => (await device.service.scan()).counts["partial-operation"] || 0;
+const leaks = async device => (await device.service.scan()).counts.leak || 0;
+const archiveAgain = async (device, path = PLAN) => (await device.service.apply({ action: "archive", paths: [path] })).operation;
 
-async function archive(t, paths = [PLAN]) {
-  const alice = await startDevice(t, files, team), bob = await startDevice(t, files, { ...team, login: "bob" });
+async function archive(t, paths = [PLAN], { text = files[PLAN], links = [pageLink(PLAN)], git = null } = {}) {
+  const start = { [PLAN]: text, [OTHER]: files[OTHER] }, alice = await startDevice(t, start, { ...team, git }), bob = await startDevice(t, start, { ...team, login: "bob" });
   const sync = connect(alice, bob);
-  await alice.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+  await alice.journal.mutate("decision", DECISION, decisionAbout(PLAN, { links }));
   const { operation } = await alice.service.apply({ action: "archive", paths });
   sync();
   await bob.settle();
@@ -167,6 +169,123 @@ it("an open step of a restore waits while its page is away again, and is finishe
   sync();
   await alice.settle();
   assert.deepEqual([alice.has(PLAN), alice.shows("decision", DECISION), await partials(alice)], [true, true, 0]);
+});
+
+it("an open step waits for its own page: the other page of the same restore does not stand in for it", async t => {
+  const { alice, bob, sync, operation } = await archive(t, [PLAN, OTHER]);
+  const { operations: [partial] } = await bob.service.restore({ operation: operation.id });
+  assert.deepEqual([partial.state, partial.documents.length], ["partial", 2]);
+  const second = await archiveAgain(bob);
+  sync();
+  await alice.restart();
+  assert.deepEqual([alice.has(OTHER), alice.has(PLAN), alice.shows("decision", DECISION), await leaks(alice), await partials(alice)], [true, false, false, 0, 0]);
+  await assert.rejects(alice.service.retry(partial.id), /Only an unfinished/);
+  await bob.service.restore({ operation: second.id });
+  sync();
+  await alice.settle();
+  assert.deepEqual([alice.has(PLAN), alice.shows("decision", DECISION), await partials(alice)], [true, true, 0]);
+});
+
+it("a decision of two pages comes back with the one that is still there", async t => {
+  const { alice, bob, sync, operation } = await archive(t, [PLAN, OTHER], { links: [pageLink(PLAN), pageLink(OTHER)] });
+  await bob.service.restore({ operation: operation.id });
+  await archiveAgain(bob);
+  sync();
+  await alice.settle();
+  assert.deepEqual([alice.has(PLAN), alice.shows("decision", DECISION), await leaks(alice), await partials(alice)], [false, true, 0, 0]);
+});
+
+it("an open step never goes to another page at the place of its page", async t => {
+  const own = pageWithId(11, "Plan\n"), other = pageWithId(12, "Unrelated\n"), plain = "Unrelated\n";
+  const leave = { "archived again": archiveAgain, deleted: device => device.service.apply({ action: "delete", paths: [PLAN] }), "deleted outside Orbit": device => device.drop(PLAN) };
+  for (const [how, away, text, next] of [
+    ["another ID after a second archive", "archived again", own, other], ["another ID after a deletion", "deleted", own, other], ["another ID, and nothing recorded", "deleted outside Orbit", own, other],
+    ["no ID after a second archive", "archived again", files[PLAN], plain], ["no ID after a deletion", "deleted", files[PLAN], plain], ["the ID is gone after a second archive", "archived again", own, plain],
+  ]) {
+    const { alice, bob, sync, path } = await archive(t, [PLAN], { text });
+    await bob.service.restore({ path });
+    await leave[away](bob);
+    bob.put(PLAN, next);
+    sync();
+    await alice.restart();
+    assert.deepEqual([alice.textOf(PLAN), alice.shows("decision", DECISION), await partials(alice), alice.issues.has("lifecycle-partial")], [next, false, 0, false], how);
+  }
+});
+
+it("an older record of a folder does not say whose step is open, so the step waits until every page of the folder is back", async t => {
+  const { alice, bob, sync, operation } = await archive(t, ["Notes"]);
+  await alice.service.writeOp({ ...operation, documents: [{ ...operation.documents[0], documentId: "" }], items: operation.items.filter(item => item.kind === "decision") });
+  sync();
+  await bob.settle();
+  await bob.service.restore({ operation: operation.id, accept: ["plan.md", "other.md"].map(name => operation.documents[0].to + "/" + name) });
+  const second = await archiveAgain(bob, OTHER);
+  sync();
+  await alice.settle();
+  assert.deepEqual([alice.has(PLAN), alice.has(OTHER), alice.shows("decision", DECISION), await partials(alice)], [true, false, false, 0]);
+  await bob.service.restore({ operation: second.id });
+  sync();
+  await alice.settle();
+  assert.deepEqual([alice.has(OTHER), alice.shows("decision", DECISION), await partials(alice)], [true, true, 0]);
+});
+
+it("an open step follows its page to a new name, and does not take the next page of the old name for it", async t => {
+  const git = { available: async () => true, head: async () => "a".repeat(40), isAncestor: async () => true, changes: async () => [] };
+  for (const isArchived of [false, true]) {
+    const device = await startDevice(t, files, { git }), { unarchive } = device.plugin.api;
+    await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+    const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] });
+    device.plugin.api.unarchive = async () => { throw new Error("Read only"); };
+    await device.service.restore({ operation: operation.id });
+    device.plugin.api.unarchive = unarchive;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await device.vault.rename(device.file(PLAN), "Notes/better name.md");
+    if (isArchived) await archiveAgain(device, "Notes/better name.md");
+    device.put(PLAN, "Unrelated\n");
+    device.service.waits.clear();
+    await device.settle();
+    assert.deepEqual([device.shows("decision", DECISION), await partials(device)], [!isArchived, 0], String(isArchived));
+  }
+});
+
+it("a page that is replaced while Orbit waits for the sync to stop, or that the metadata cache still knows as the old one, gets nothing", async t => {
+  const { alice, bob, sync, path } = await archive(t);
+  await bob.service.restore({ path });
+  sync();
+  await alice.service.load();
+  await archiveAgain(bob);
+  bob.put(PLAN, "Unrelated\n");
+  whileWaitingForSync(alice, sync);
+  await alice.service.reconcile();
+  assert.deepEqual([alice.textOf(PLAN), alice.shows("decision", DECISION), alice.operations()], ["Unrelated\n", false, ["archive:applied", "restore:partial", "archive:applied"]]);
+
+  const cached = await archive(t, [PLAN], { text: pageWithId(11, "Plan\n") }), device = cached.alice, { metadataCache } = device.app, read = metadataCache.getFileCache;
+  const { operations: [partial] } = await cached.bob.service.restore({ path: cached.path });
+  cached.sync();
+  const stale = read(device.file(PLAN));
+  metadataCache.getFileCache = file => (file.path === PLAN ? stale : read(file));
+  device.put(PLAN, pageWithId(12, "Unrelated\n"));
+  await device.settle();
+  await assert.rejects(device.service.retry(partial.id), /Only an unfinished/);
+  metadataCache.getFileCache = read;
+  await device.settle();
+  assert.deepEqual([device.shows("decision", DECISION), await partials(device), device.operations().length], [false, 0, 2]);
+});
+
+it("a task that a later operation archived with its new page stays with it, although an older record does not say who archived it", async t => {
+  const device = await startDevice(t, files), { mutate } = device.plugin.api;
+  await device.journal.mutate("task", TASK, taskAbout(PLAN));
+  const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] });
+  await device.service.writeOp({ ...operation, documents: operation.documents.map(entry => ({ ...entry, documentId: "" })), items: operation.items.filter(item => item.kind === "task").map(item => ({ ...item, ref: "" })) });
+  device.plugin.api.mutate = async () => { throw new Error("Offline"); };
+  const { operations: [partial] } = await device.service.restore({ operation: operation.id, accept: [operation.documents[0].to] });
+  assert.equal(partial.state, "partial");
+  device.plugin.api.mutate = mutate;
+  await mutate("task", TASK, { archived: false, note: OTHER });
+  const later = await archiveAgain(device, OTHER);
+  await assert.rejects(device.service.retry(partial.id), /Only an unfinished/);
+  assert.deepEqual([device.has(PLAN), device.journal.get("task", TASK).values.archived, await partials(device)], [true, true, 0]);
+  await device.service.restore({ operation: later.id });
+  assert.equal(device.journal.get("task", TASK).values.archived, false);
 });
 
 it("a step that cannot be finished does not stop Orbit Sync again at every new note", async t => {

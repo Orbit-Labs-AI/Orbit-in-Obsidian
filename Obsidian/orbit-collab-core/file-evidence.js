@@ -17,10 +17,15 @@ const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
 const decoded = url => { try { return decodeURIComponent(url); } catch { return url; } };
 const isMissing = ({ code }) => code === "ENOENT" || code === "ENOTDIR";
 
+function documentIdIn(properties) {
+  const id = String(properties?.orbit_document_id || "").trim().toLowerCase();
+  return isUuid(id) ? id : "";
+}
+
 function documentIdOf(s) {
   const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(s || ""));
   const m = fm && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/mi.exec(fm[1]);
-  return m && isUuid(m[1].toLowerCase()) ? m[1].toLowerCase() : "";
+  return documentIdIn({ orbit_document_id: m?.[1] });
 }
 
 function nameIn(target) {
@@ -141,4 +146,4 @@ async function takeInOneTurn(app, { path, to = "" }, isRight, { mayGo, go, putBa
   return { now: await evidenceOf(app, path) };
 }
 
-module.exports = { documentIdOf, wordsOf, filesBelow, evidenceOf, takeInOneTurn };
+module.exports = { documentIdIn, documentIdOf, wordsOf, filesBelow, evidenceOf, takeInOneTurn };
