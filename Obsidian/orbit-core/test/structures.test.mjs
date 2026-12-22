@@ -754,69 +754,12 @@ function createHost(state) {
     onOpen() {}
     onClose() {}
   }
-  class MenuItem {
-    setTitle(title) {
-      this.title = title;
-      return this;
-    }
-    setIcon(icon) {
-      this.icon = icon;
-      return this;
-    }
-    setDisabled(disabled) {
-      this.disabled = disabled;
-      return this;
-    }
-    onClick(handler) {
-      this.handler = handler;
-      return this;
-    }
-  }
-  class Menu {
-    constructor() {
-      this.items = [];
-      state.menus.push(this);
-    }
-    addItem(build) {
-      const item = new MenuItem();
-      build(item);
-      this.items.push(item);
-      return this;
-    }
-    addSeparator() {
-      this.items.push("separator");
-      return this;
-    }
-    showAtMouseEvent(event) {
-      this.shown = { event };
-    }
-    showAtPosition(position) {
-      this.shown = { position };
-    }
-  }
-  const MarkdownRenderer = {
-    async render(app, markdown, element, sourcePath, component) {
-      state.renders.push({ markdown, sourcePath, component });
-      const gate = state.renderGates.get(markdown);
-      if (gate) await gate;
-      const paragraph = state.dom.doc.createElement("p");
-      paragraph.textContent = markdown;
-      element.appendChild(paragraph);
-      if (markdown.includes("[[unsafe]]")) {
-        element.appendChild(state.dom.doc.createElement("script")).textContent = "alert(1)";
-        const link = element.appendChild(state.dom.doc.createElement("a"));
-        link.setAttribute("href", "javascript:alert(1)");
-        link.setAttribute("onclick", "alert(1)");
-        link.textContent = "link";
-      }
-    },
-  };
   function setIcon(element, name) {
     const svg = element.ownerDocument.createElementNS(SVG_NAMESPACE, "svg");
     svg.setAttribute("data-icon", name);
     element.replaceChildren(svg);
   }
-  return { Component, Scope, Modal, Menu, MarkdownRenderer, setIcon, Platform: { isMobile: false, isMacOS: true } };
+  return { Component, Scope, Modal, setIcon, Platform: { isMobile: false, isMacOS: true } };
 }
 
 const STUBS = {
@@ -853,7 +796,7 @@ const STUBS = {
 };
 
 function loadKit() {
-  const state = { dom: null, components: [], menus: [], renders: [], renderGates: new Map(), busyRuns: [], notices: [] };
+  const state = { dom: null, components: [], busyRuns: [], notices: [] };
   const host = Object.assign(createHost(state), { Notice: class { constructor(text) { state.notices.push(text); } } });
   const cache = new Map();
   const load = file => {
@@ -1013,92 +956,28 @@ function stylesheetRules(text) {
 }
 
 describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
-  it("each helper asks for the structures layer of its own document, and a list also asks for the lists layer", () => {
+  it("each helper asks for the structures layer of its own document", () => {
     const first = setup();
     const firstLayers = ["tokens", "base", "loading", "overlay", "controls"];
-    first.s.card(first.doc.body, { title: "One" });
+    first.s.props(first.doc.body, [{ label: "One", value: "1" }]);
     assert.deepEqual(kitLayers(first.doc), [...firstLayers, "structures"]);
-    first.s.list(first.doc.body, { rows: [] });
-    assert.deepEqual(kitLayers(first.doc), [...firstLayers, "structures", "lists"]);
     const popout = createDom();
     first.state.dom = popout;
     first.s.meta(popout.doc.body, ["Two"]);
     assert.deepEqual(kitLayers(popout.doc), [...firstLayers, "structures"]);
-    assert.ok(popout.doc.head.children.find(node => node.getAttribute("data-orbit-kit") === "structures").textContent.includes(".orbit-ui-card"));
+    assert.ok(popout.doc.head.children.find(node => node.getAttribute("data-orbit-kit") === "structures").textContent.includes(".orbit-ui-dialog-title"));
   });
 
-  it("builders read no layout while they draw", async () => {
+  it("builders read no layout while they draw", () => {
     const env = setup();
     const app = { loadLocalStorage: () => null, saveLocalStorage() {} };
     env.dom.resetReads();
     const body = env.doc.body;
-    env.s.card(body, { title: "Card", meta: ["a", "b"], actions: [{ icon: "pencil", label: "Edit" }], body: "text", onOpen() {} });
     env.s.dialog(app, { title: "Dialog", hero: "Lead", cancel: true, primary: { label: "Save", run() {} } }).open();
     env.s.props(body, [{ label: "State", value: "Open", action: { icon: "copy", label: "Copy", onClick() {} } }]);
-    env.s.field(body, { label: "Name", help: "Help" });
     env.s.disclosure(body, { title: "More", open: true, build: slot => slot.append("built") });
     env.s.meta(body, ["one", "two"]);
-    const rendered = env.s.markdown(body, "Some *text*", { clamp: { lines: 4 } });
-    env.s.list(body, { rows: [{ id: "a", title: "A" }, { id: "b", title: "B" }], onMove() {}, onRemove() {} });
-    env.s.panes(body, { panes: [{ id: "a", title: "A" }, { id: "b", title: "B" }] });
-    await rendered.ready;
     assert.equal(env.dom.reads, 0, env.dom.readLog.join(", "));
-  });
-
-  describe("card", () => {
-    it("a card is named by its title and draws its lead, meta line, actions and body", () => {
-      const env = setup();
-      const lead = env.doc.createElement("span");
-      let edited = 0;
-      const made = env.s.card(env.doc.body, { title: "Weekly sync", level: 4, lead, meta: ["alice", "2h ago"], actions: [{ icon: "pencil", label: "Edit", action: "edit", onClick: () => edited++ }], body: "Notes" });
-      assert.equal(made.el.localName, "article");
-      assert.equal(made.el.getAttribute("aria-labelledby"), made.title.id);
-      assert.equal(made.title.getAttribute("role"), "heading");
-      assert.equal(made.title.getAttribute("aria-level"), "4");
-      assert.equal(made.title.textContent, "Weekly sync");
-      assert.equal(made.lead.firstChild, lead);
-      assert.equal(made.meta.el.textContent, "alice2h ago");
-      const edit = made.actions.querySelector("[data-action='edit']");
-      assert.equal(edit.getAttribute("aria-label"), "Edit");
-      edit.click();
-      assert.equal(edited, 1);
-      assert.equal(made.body.textContent, "Notes");
-    });
-
-    it("a card with onOpen opens on click and Enter, but not from its own controls or from a text selection", () => {
-      const env = setup();
-      const opened = [];
-      const made = env.s.card(env.doc.body, { title: "Task", actions: [{ icon: "x", label: "Close" }], body: true, onOpen: event => opened.push(event.type) });
-      assert.ok(made.el.classList.contains("is-action"));
-      assert.equal(made.el.tabIndex, 0);
-      fire(made.body, "click");
-      made.actions.querySelector("button").click();
-      fire(made.el, "keydown", { key: "Enter" });
-      env.doc.selection = { isCollapsed: false, anchorNode: made.title.firstChild };
-      fire(made.title, "click");
-      assert.deepEqual(opened, ["click", "keydown"]);
-      made.dispose();
-      env.doc.selection = { isCollapsed: true, anchorNode: null };
-      fire(made.body, "click");
-      assert.equal(opened.length, 2);
-    });
-
-    it("set() switches title, unread, highlight, muted, compact and tone in place, and ignores tones outside the palette", () => {
-      const env = setup();
-      const made = env.s.card(env.doc.body, { title: "A", tone: "green", compact: true });
-      assert.equal(made.el.dataset.tone, "green");
-      assert.ok(made.el.classList.contains("is-toned") && made.el.classList.contains("mod-compact"));
-      const node = made.el;
-      made.set({ title: "B", unread: true, highlight: true, muted: true, compact: false, tone: "neon" });
-      assert.equal(made.el, node);
-      assert.equal(made.title.textContent, "B");
-      for (const name of ["is-unread", "is-highlight", "is-muted"]) assert.ok(node.classList.contains(name), name);
-      assert.ok(!node.classList.contains("mod-compact"));
-      assert.equal(node.dataset.tone, undefined);
-      assert.ok(!node.classList.contains("is-toned"));
-      made.set({ meta: ["x"] });
-      assert.equal(made.meta.el.textContent, "x");
-    });
   });
 
   describe("dialog", () => {
@@ -1320,7 +1199,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     });
   });
 
-  describe("props and field", () => {
+  describe("props", () => {
     it("props draws one label column of text, node and built values with an optional action, and set() redraws only what changed", () => {
       const env = setup();
       let copied = 0;
@@ -1351,51 +1230,6 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       assert.deepEqual(made.el.children.map(node => node.dataset.key), ["people", "people", "state", "state"]);
       assert.ok(made.row("state").term.hidden && made.row("state").detail.hidden);
       assert.equal(made.row("state").detail.textContent, "Closed");
-    });
-
-    it("a field labels its single form control with a real label, describes it with its help and gives the control its data-field hook", () => {
-      const env = setup();
-      const made = env.s.field(env.doc.body, { label: "Name", help: "Shown to the team", field: "name", required: true, wide: true });
-      assert.equal(made.control.localName, "input");
-      assert.equal(made.label.localName, "label");
-      assert.equal(made.label.htmlFor, made.control.id);
-      assert.equal(made.control.getAttribute("aria-describedby"), made.help.id);
-      assert.equal(made.control.dataset.field, "name");
-      assert.equal(made.el.dataset.field, undefined);
-      assert.ok(made.control.required);
-      assert.ok(made.el.classList.contains("is-wide"));
-      assert.equal(made.el.firstChild, made.label);
-      assert.equal(made.control.type, "text");
-      const select = env.s.field(env.doc.body, { label: "Status", control: "select" });
-      assert.ok(select.control.classList.contains("dropdown"));
-    });
-
-    it("a field around a composite control is a group named by its label", () => {
-      const env = setup();
-      const made = env.s.field(env.doc.body, { label: "Folder", field: "folder", control: slot => {
-        const box = slot.appendChild(env.doc.createElement("div"));
-        box.appendChild(env.doc.createElement("input"));
-        return box;
-      } });
-      assert.equal(made.label.localName, "span");
-      assert.equal(made.el.getAttribute("role"), "group");
-      assert.equal(made.el.getAttribute("aria-labelledby"), made.label.id);
-      assert.equal(made.el.dataset.field, "folder");
-    });
-
-    it("setError marks the control invalid and shows the message in place of the help, and clearing it brings the help back", () => {
-      const env = setup();
-      const made = env.s.field(env.doc.body, { label: "Path", help: "Ends in .md" });
-      made.setError("Not a Markdown file");
-      assert.equal(made.help.textContent, "Not a Markdown file");
-      assert.ok(made.help.classList.contains("is-error"));
-      assert.equal(made.control.getAttribute("aria-invalid"), "true");
-      made.setError("");
-      assert.equal(made.help.textContent, "Ends in .md");
-      assert.ok(!made.help.classList.contains("is-error"));
-      assert.equal(made.control.getAttribute("aria-invalid"), null);
-      made.setHelp("");
-      assert.ok(made.help.hidden);
     });
   });
 
@@ -1510,502 +1344,17 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     });
   });
 
-  describe("markdown and clamp", () => {
-    it("markdown renders through the safe path: raw HTML reaches the renderer escaped and unsafe nodes are removed", async () => {
-      const env = setup();
-      const owner = new env.host.Component();
-      owner.load();
-      const made = env.s.markdown(env.doc.body, "Hello <img src=x onerror=alert(1)> [[unsafe]]", { owner, sourcePath: "Notes/A.md" });
-      await made.ready;
-      const render = env.state.renders.at(-1);
-      assert.ok(!render.markdown.includes("<img"));
-      assert.ok(render.markdown.includes("&lt;img"));
-      assert.equal(render.sourcePath, "Notes/A.md");
-      assert.equal(made.content.querySelectorAll("script").length, 0);
-      assert.equal(made.content.querySelector("a")?.getAttribute("onclick") ?? null, null);
-      assert.equal(made.content.querySelector("a")?.getAttribute("href") ?? null, null);
-      assert.ok(made.content.classList.contains("orbit-ui-markdown"));
-    });
-
-    it("a render that a newer text superseded never overwrites it, and dispose() unloads the component it made", async () => {
-      const env = setup();
-      let openGate;
-      env.state.renderGates.set("old *text*", new Promise(resolve => { openGate = resolve; }));
-      const made = env.s.markdown(env.doc.body, "old *text*");
-      const newer = made.update("new *text*");
-      await newer;
-      openGate();
-      await settle();
-      assert.equal(made.content.textContent, "new *text*");
-      assert.ok(env.state.components.some(component => component.loaded));
-      made.dispose();
-      assert.ok(env.state.components.every(component => !component.loaded));
-    });
-
-    it("clamp shows More only when the content is taller than its cap, measured from resize observations without layout reads", () => {
-      const env = setup();
-      const content = env.doc.body.appendChild(env.doc.createElement("div"));
-      const made = env.s.clamp(content, { lines: 6 });
-      assert.equal(made.el.parentNode, env.doc.body);
-      assert.equal(made.content.parentNode, made.box);
-      assert.ok(made.box.classList.contains("mod-lines"));
-      assert.equal(made.box.style.getPropertyValue("--orbit-ui-clamp-lines"), "6");
-      assert.ok(made.more.hidden);
-      env.dom.resetReads();
-      const ruler = made.box.querySelector(".orbit-ui-clamp-ruler");
-      env.dom.place(ruler, { height: 150 });
-      env.dom.place(content, { height: 400 });
-      env.dom.deliver();
-      assert.equal(made.more.hidden, false);
-      assert.equal(made.more.textContent, catalog["Show more"]);
-      assert.equal(made.more.getAttribute("aria-expanded"), "false");
-      assert.equal(made.more.getAttribute("aria-controls"), made.box.id);
-      assert.ok(!made.box.classList.contains("is-fit"));
-      env.dom.resize(content, { height: 152 });
-      assert.ok(made.more.hidden);
-      assert.ok(made.box.classList.contains("is-fit"));
-      assert.equal(env.dom.reads, 0);
-      made.dispose();
-    });
-
-    it("More toggles the expansion, reports it, and keeps its label and aria-expanded in step", () => {
-      const env = setup();
-      const reported = [];
-      const content = env.doc.body.appendChild(env.doc.createElement("div"));
-      const made = env.s.clamp(content, { onToggle: open => reported.push(open) });
-      env.dom.place(made.box.querySelector(".orbit-ui-clamp-ruler"), { height: 100 });
-      env.dom.place(content, { height: 300 });
-      env.dom.deliver();
-      made.more.click();
-      assert.deepEqual(reported, [true]);
-      assert.ok(made.box.classList.contains("is-expanded"));
-      assert.equal(made.more.textContent, catalog["Show less"]);
-      assert.equal(made.more.getAttribute("aria-expanded"), "true");
-      made.set(false);
-      assert.deepEqual(reported, [true]);
-      assert.ok(!made.box.classList.contains("is-expanded"));
-      made.dispose();
-    });
-
-    it("clamps share one ResizeObserver per window, and leave none when disposed or when their content leaves the document", () => {
-      const env = setup();
-      const first = env.s.clamp(env.doc.body.appendChild(env.doc.createElement("div")));
-      const second = env.s.clamp(env.doc.body.appendChild(env.doc.createElement("div")));
-      assert.equal(env.dom.liveObservers().length, 1);
-      assert.equal(env.dom.observationCount(), 4);
-      first.dispose();
-      assert.equal(env.dom.observationCount(), 2);
-      second.el.remove();
-      env.dom.deliver();
-      assert.equal(env.dom.observationCount(), 0);
-      assert.equal(env.dom.liveObservers().length, 0);
-      env.doc.body.appendChild(second.el);
-      second.measure();
-      assert.equal(env.dom.observationCount(), 2);
-      second.dispose();
-      assert.equal(env.dom.observationCount(), 0);
-    });
-
-    it("markdown with a clamp measures again after each render", async () => {
-      const env = setup();
-      const made = env.s.markdown(env.doc.body, "short", { clamp: { lines: 3 } });
-      await made.ready;
-      assert.ok(made.clamp);
-      assert.equal(made.el, made.clamp.el);
-      const observer = env.dom.liveObservers()[0];
-      observer.fresh.clear();
-      await made.update("longer text");
-      assert.equal(observer.fresh.size, 2);
-      made.dispose();
-      assert.equal(env.dom.observationCount(), 0);
-    });
-  });
-
-  describe("list", () => {
-    const sampleRows = handlers => [
-      { id: "a", title: "Doc A", meta: "Notes", icon: "file-text", hint: "Notes/Doc A", onOpen: handlers.open, chip: { text: "Deleted", tone: "gray" } },
-      { id: "b", title: "Doc B", check: { checked: false, label: "Done", onChange: handlers.check }, trail: slot => slot.append("@bob") },
-      { id: "c", title: "Doc C", sortable: false, removable: false },
-    ];
-
-    it("a list draws rows with grip, check or icon, title, meta, chip, trail and remove, with stable data-id and data-action hooks", () => {
-      const env = setup();
-      const opened = [];
-      const checks = [];
-      const made = env.s.list(env.doc.body, { rows: sampleRows({ open: id => opened.push(id), check: value => checks.push(value) }), onMove() {}, onRemove() {}, empty: "Nothing" });
-      assert.equal(made.list.getAttribute("role"), "list");
-      const rows = made.list.querySelectorAll(".orbit-ui-list-row");
-      assert.deepEqual(rows.map(row => row.dataset.id), ["a", "b", "c"]);
-      assert.ok(rows.every(row => row.getAttribute("role") === "listitem"));
-      const grip = rows[0].querySelector("[data-action='drag']");
-      assert.equal(grip.title, catalog["Drag to reorder"]);
-      assert.ok(rows[2].querySelector(".orbit-ui-list-grip").classList.contains("is-placeholder"));
-      assert.equal(rows[0].querySelector(".orbit-ui-list-chip").textContent, "Deleted");
-      assert.equal(rows[0].querySelector(".orbit-ui-list-meta").textContent, "Notes");
-      assert.equal(rows[1].querySelector(".orbit-ui-list-trail").textContent, "@bob");
-      assert.equal(rows[0].querySelector("[data-action='more']").getAttribute("aria-label"), catalog["More actions"]);
-      assert.equal(rows[0].querySelector("[data-action='remove']").getAttribute("aria-label"), "移除 Doc A");
-      assert.equal(rows[2].querySelector("[data-action='remove']"), null);
-      assert.equal(rows[2].querySelector("[data-action='more']"), null);
-      rows[0].querySelector("[data-action='open']").click();
-      assert.deepEqual(opened, ["a"]);
-      rows[1].querySelector("[data-action='check']").click();
-      assert.deepEqual(checks, [true]);
-      assert.ok(made.el.querySelector(".orbit-ui-list-empty").hidden);
-      made.set([]);
-      assert.equal(made.el.querySelector(".orbit-ui-list-empty").hidden, false);
-      made.dispose();
-    });
-
-    it("set() keeps unchanged rows, rebuilds a changed row in place and keeps the focus on the same control", () => {
-      const env = setup();
-      const handlers = { open() {}, check() {} };
-      const made = env.s.list(env.doc.body, { rows: sampleRows(handlers), onMove() {}, onRemove() {} });
-      const [a, b, c] = made.list.querySelectorAll(".orbit-ui-list-row");
-      a.querySelector("[data-action='open']").focus();
-      const next = sampleRows(handlers);
-      next[0] = { ...next[0], title: "Doc A2" };
-      made.set([next[2], next[0], next[1]]);
-      const after = made.list.querySelectorAll(".orbit-ui-list-row");
-      assert.deepEqual(after.map(row => row.dataset.id), ["c", "a", "b"]);
-      assert.equal(after[0], c);
-      assert.equal(after[2], b);
-      assert.notEqual(after[1], a);
-      assert.equal(env.doc.activeElement, after[1].querySelector("[data-action='open']"));
-      made.dispose();
-    });
-
-    it("a pointer drag reads layout only at its start, moves one drop line and the lifted row by transform, and calls onMove with the new order", async () => {
-      const env = setup();
-      const moves = [];
-      const made = env.s.list(env.doc.body, { rows: ["a", "b", "c", "d"].map(id => ({ id, title: id })), onMove: (order, id) => moves.push([order, id]) });
-      const rows = made.list.querySelectorAll(".orbit-ui-list-row");
-      env.dom.place(made.list, { top: 100, height: 144 });
-      rows.forEach((row, index) => env.dom.place(row, { top: 100 + 36 * index, height: 36 }));
-      const idleListeners = env.dom.listenerCount();
-      const grip = rows[0].querySelector("[data-action='drag']");
-      env.dom.resetReads();
-      fire(grip, "pointerdown", { pointerId: 7, clientY: 118, button: 0 });
-      assert.equal(env.dom.reads, 4);
-      assert.ok(grip.hasPointerCapture(7));
-      assert.ok(rows[0].classList.contains("is-lifted"));
-      env.dom.resetReads();
-      for (const clientY of [150, 175, 200]) fire(grip, "pointermove", { pointerId: 7, clientY });
-      assert.equal(env.dom.reads, 0);
-      assert.equal(rows[0].style.transform, "translateY(82px)");
-      const line = made.dropLine.el;
-      assert.equal(line.hidden, false);
-      assert.equal(line.style.transform, "translateY(107px)");
-      fire(grip, "pointerup", { pointerId: 7, clientY: 200 });
-      assert.deepEqual(moves, [[["b", "c", "a", "d"], "a"]]);
-      assert.equal(env.dom.listenerCount(), idleListeners);
-      assert.equal(grip.hasPointerCapture(7), false);
-      assert.ok(line.hidden);
-      assert.equal(rows[0].style.transform, "");
-      assert.ok(!rows[0].classList.contains("is-lifted"));
-      await settle();
-      assert.equal(made.el.querySelector(".orbit-ui-sr").textContent, "已移到第 3 位，共 4 个");
-      made.dispose();
-    });
-
-    it("a drag that ends where it began, or is cancelled by Escape or pointercancel, moves nothing and leaves no listener", () => {
-      const env = setup();
-      const moves = [];
-      const made = env.s.list(env.doc.body, { rows: ["a", "b", "c"].map(id => ({ id, title: id })), onMove: order => moves.push(order) });
-      const rows = made.list.querySelectorAll(".orbit-ui-list-row");
-      env.dom.place(made.list, { top: 0, height: 108 });
-      rows.forEach((row, index) => env.dom.place(row, { top: 36 * index, height: 36 }));
-      const idleListeners = env.dom.listenerCount();
-      const grip = rows[1].querySelector("[data-action='drag']");
-      fire(grip, "pointerdown", { pointerId: 1, clientY: 50 });
-      fire(grip, "pointermove", { pointerId: 1, clientY: 60 });
-      assert.ok(made.dropLine.el === null || made.dropLine.el.hidden);
-      fire(grip, "pointerup", { pointerId: 1, clientY: 60 });
-      fire(grip, "pointerdown", { pointerId: 2, clientY: 50 });
-      fire(grip, "pointermove", { pointerId: 2, clientY: 100 });
-      fire(env.doc, "keydown", { key: "Escape" });
-      fire(grip, "pointerup", { pointerId: 2, clientY: 100 });
-      fire(grip, "pointerdown", { pointerId: 3, clientY: 50 });
-      fire(grip, "pointermove", { pointerId: 3, clientY: 100 });
-      fire(grip, "pointercancel", { pointerId: 3 });
-      assert.deepEqual(moves, []);
-      assert.equal(env.dom.listenerCount(), idleListeners);
-      assert.equal(env.dom.captures.size, 0);
-      made.dispose();
-    });
-
-    it("a drag follows a scrolling container with one layout read per scroll, never per move", () => {
-      const env = setup();
-      const moves = [];
-      const made = env.s.list(env.doc.body, { rows: ["a", "b", "c"].map(id => ({ id, title: id })), onMove: order => moves.push(order) });
-      const rows = made.list.querySelectorAll(".orbit-ui-list-row");
-      env.dom.place(made.list, { top: 100, height: 108 });
-      rows.forEach((row, index) => env.dom.place(row, { top: 100 + 36 * index, height: 36 }));
-      const grip = rows[0].querySelector("[data-action='drag']");
-      fire(grip, "pointerdown", { pointerId: 4, clientY: 110 });
-      env.dom.place(made.list, { top: 40 });
-      env.dom.resetReads();
-      fire(env.doc, "scroll", { bubbles: false });
-      assert.equal(env.dom.reads, 1);
-      fire(grip, "pointermove", { pointerId: 4, clientY: 110 });
-      assert.equal(env.dom.reads, 1);
-      assert.equal(rows[0].style.transform, "translateY(60px)");
-      fire(grip, "pointerup", { pointerId: 4, clientY: 110 });
-      assert.deepEqual(moves, [["b", "a", "c"]]);
-      made.dispose();
-    });
-
-    it("inside Obsidian a drag holds a keymap scope, so Escape cancels the drag before a dialog sees it, and the scope goes with the drag", () => {
-      const env = setup();
-      const stack = [];
-      env.win.app = { scope: new env.host.Scope(null), keymap: { pushScope: scope => stack.push(scope), popScope: scope => stack.splice(stack.indexOf(scope), 1) } };
-      const moves = [];
-      const made = env.s.list(env.doc.body, { rows: ["a", "b"].map(id => ({ id, title: id })), onMove: order => moves.push(order) });
-      const grip = made.list.querySelector("[data-action='drag']");
-      fire(grip, "pointerdown", { pointerId: 1, clientY: 0 });
-      assert.equal(stack.length, 1);
-      assert.equal(stack[0].press([], "Escape"), false);
-      assert.equal(stack.length, 0);
-      assert.ok(!made.list.classList.contains("is-sorting"));
-      fire(grip, "pointerdown", { pointerId: 2, clientY: 0 });
-      fire(grip, "pointerup", { pointerId: 2, clientY: 0 });
-      assert.equal(stack.length, 0);
-      const sections = env.s.panes(env.doc.body, { panes: [{ id: "a" }, { id: "b" }] });
-      env.dom.place(sections.pane("a").el, { height: 200 });
-      env.dom.place(sections.pane("b").el, { height: 200 });
-      fire(sections.el.querySelector("[data-action='divider']"), "pointerdown", { pointerId: 4, clientY: 0 });
-      assert.equal(stack.length, 1);
-      sections.dispose();
-      assert.equal(stack.length, 0);
-      assert.deepEqual(moves, []);
-      made.dispose();
-    });
-
-    it("dispose() during a drag releases every listener, the pointer and the drop line", () => {
-      const env = setup();
-      const made = env.s.list(env.doc.body, { rows: ["a", "b"].map(id => ({ id, title: id })), onMove() {} });
-      const grip = made.list.querySelector("[data-action='drag']");
-      fire(grip, "pointerdown", { pointerId: 9, clientY: 0 });
-      fire(grip, "pointermove", { pointerId: 9, clientY: 80 });
-      made.dispose();
-      assert.equal(env.dom.listenerCount(), 0);
-      assert.equal(env.dom.captures.size, 0);
-      assert.equal(made.list.querySelector(".orbit-ui-drop-line"), null);
-    });
-
-    it("Alt+ArrowUp and Alt+ArrowDown move the focused row and announce its new position once the move succeeded", async () => {
-      const env = setup();
-      const moves = [];
-      const made = env.s.list(env.doc.body, { rows: ["a", "b", "c"].map(id => ({ id, title: id, onOpen() {} })), onMove: (order, id) => moves.push([order, id]) });
-      const title = made.list.querySelector("[data-id='b'] [data-action='open']");
-      const down = fire(title, "keydown", { key: "ArrowDown", altKey: true });
-      assert.ok(down.defaultPrevented);
-      fire(title, "keydown", { key: "ArrowUp", altKey: true });
-      fire(made.list.querySelector("[data-id='a'] [data-action='open']"), "keydown", { key: "ArrowUp", altKey: true });
-      fire(title, "keydown", { key: "ArrowDown" });
-      assert.deepEqual(moves, [[["a", "c", "b"], "b"], [["b", "a", "c"], "b"]]);
-      await settle();
-      assert.equal(made.el.querySelector(".orbit-ui-sr").textContent, "已移到第 1 位，共 3 个");
-      made.dispose();
-      const failing = env.s.list(env.doc.body, { rows: ["a", "b"].map(id => ({ id, title: id, onOpen() {} })), onMove: () => Promise.reject(new Error("Conflict")) });
-      fire(failing.list.querySelector("[data-id='a'] [data-action='open']"), "keydown", { key: "ArrowDown", altKey: true });
-      await settle();
-      assert.equal(failing.el.querySelector(".orbit-ui-sr").textContent, "");
-      assert.equal(failing.el.querySelector(".orbit-ui-list-error").textContent, `${catalog["Change order"]}：Conflict`);
-      failing.dispose();
-    });
-
-    it("the row menu offers Move up, Move down and Remove, disabled at the ends, and opens under its button from the keyboard", async () => {
-      const env = setup();
-      const removed = [];
-      const moves = [];
-      const made = env.s.list(env.doc.body, { rows: ["a", "b"].map(id => ({ id, title: id })), onMove: order => moves.push(order), onRemove: id => removed.push(id) });
-      const more = made.list.querySelector("[data-id='a'] [data-action='more']");
-      env.dom.place(more, { top: 10, left: 30, height: 24, width: 24 });
-      more.click();
-      const menu = env.state.menus.at(-1);
-      assert.deepEqual(menu.items.map(item => (item === "separator" ? item : [item.title, Boolean(item.disabled)])), [[catalog["Move up"], true], [catalog["Move down"], false], "separator", [catalog.Remove, false]]);
-      assert.deepEqual(menu.shown.position, { x: 30, y: 38 });
-      menu.items[1].handler();
-      await settle();
-      menu.items[3].handler();
-      await settle();
-      assert.deepEqual(moves, [["b", "a"]]);
-      assert.deepEqual(removed, ["a"]);
-      assert.equal(env.dom.timers.size, 0);
-      assert.equal(more.getAttribute("aria-disabled"), null);
-      made.dispose();
-    });
-
-    it("a failed action is reported in the list's own status line, and a caller's run() receives every action instead", async () => {
-      const env = setup();
-      const made = env.s.list(env.doc.body, { rows: [{ id: "a", title: "A" }], onRemove: () => { throw new Error("Locked"); } });
-      made.list.querySelector("[data-action='remove']").click();
-      await settle();
-      const error = made.el.querySelector(".orbit-ui-list-error");
-      assert.equal(error.hidden, false);
-      assert.equal(error.textContent, `${catalog.Remove}：Locked`);
-      assert.equal(env.dom.timers.size, 0);
-      made.dispose();
-      const runs = [];
-      const routed = env.s.list(env.doc.body, { rows: [{ id: "a", title: "A" }], removeLabel: "Unlink", onRemove() {}, run: (label, action, control) => runs.push([label, typeof action, control?.dataset.action]) });
-      routed.list.querySelector("[data-action='remove']").click();
-      assert.deepEqual(runs, [["Unlink", "function", "remove"]]);
-      routed.dispose();
-    });
-
-    it("dropLine is created on first use, placed by transform, hidden, and removed by dispose()", () => {
-      const env = setup();
-      const host = env.doc.body.appendChild(env.doc.createElement("div"));
-      const line = env.s.dropLine(host);
-      assert.equal(line.el, null);
-      line.place(41.6);
-      assert.equal(line.el.parentNode, host);
-      assert.equal(line.el.style.transform, "translateY(42px)");
-      assert.equal(line.el.getAttribute("aria-hidden"), "true");
-      line.hide();
-      assert.ok(line.el.hidden);
-      line.dispose();
-      assert.equal(host.childNodes.length, 0);
-    });
-  });
-
-  describe("panes", () => {
-    const threePanes = env => env.s.panes(env.doc.body, { panes: [{ id: "a", title: "Tasks", count: 3 }, { id: "b", title: "Mentions", tone: "accent" }, { id: "c", title: "Read", open: false }] });
-
-    it("panes draw each header as a button with aria-expanded and aria-controls, and a folded or empty pane keeps only its header", () => {
-      const env = setup();
-      const toggled = [];
-      const made = env.s.panes(env.doc.body, { panes: [{ id: "a", title: "Tasks", count: 3, actions: slot => slot.append("new") }, { id: "b", title: "Mentions", tone: "accent" }, { id: "c", title: "Read", open: false }], onToggle: (id, open) => toggled.push([id, open]) });
-      const a = made.pane("a");
-      assert.equal(a.header.localName, "button");
-      assert.equal(a.header.dataset.action, "pane");
-      assert.equal(a.header.getAttribute("aria-expanded"), "true");
-      assert.equal(a.header.getAttribute("aria-controls"), a.body.id);
-      assert.equal(a.count.textContent, "3");
-      assert.equal(a.actions.textContent, "new");
-      assert.equal(a.actions.parentNode, a.header.parentNode);
-      assert.ok(made.pane("b").title.classList.contains("orbit-ui-chip"));
-      assert.equal(made.pane("c").header.getAttribute("aria-expanded"), "false");
-      assert.ok(made.pane("c").el.classList.contains("is-folded"));
-      assert.equal(made.el.querySelectorAll("[data-action='divider']").length, 2);
-      made.pane("c").header.click();
-      assert.deepEqual(toggled, [["c", true]]);
-      assert.equal(made.pane("c").el.style.flexGrow, "1");
-      made.setEmpty("a", true);
-      assert.equal(a.header.getAttribute("aria-disabled"), "true");
-      assert.equal(a.header.tabIndex, -1);
-      a.header.click();
-      assert.deepEqual(toggled, [["c", true]]);
-      made.setCount("a", 0);
-      assert.equal(a.count.textContent, "0");
-      made.dispose();
-    });
-
-    it("a divider resizes the open panes on both sides with two layout reads at its start and none per move, and reports the shares at the end", () => {
-      const env = setup();
-      const shares = [];
-      const made = env.s.panes(env.doc.body, { panes: [{ id: "a" }, { id: "b" }], onResize: value => shares.push(value) });
-      env.dom.place(made.pane("a").el, { height: 200 });
-      env.dom.place(made.pane("b").el, { height: 200 });
-      const line = made.el.querySelector("[data-action='divider']");
-      const idle = env.dom.listenerCount();
-      env.dom.resetReads();
-      fire(line, "pointerdown", { pointerId: 3, clientY: 300 });
-      assert.equal(env.dom.reads, 2);
-      env.dom.resetReads();
-      fire(line, "pointermove", { pointerId: 3, clientY: 320 });
-      fire(line, "pointermove", { pointerId: 3, clientY: 350 });
-      assert.equal(env.dom.reads, 0);
-      assert.equal(made.pane("a").el.style.flexGrow, "1.25");
-      assert.equal(made.pane("b").el.style.flexGrow, "0.75");
-      assert.equal(line.getAttribute("aria-valuenow"), "63");
-      fire(line, "pointermove", { pointerId: 3, clientY: 2000 });
-      assert.equal(made.pane("a").share, (2 * (400 - 104)) / 400);
-      fire(line, "pointerup", { pointerId: 3, clientY: 2000 });
-      assert.deepEqual(shares, [{ a: 1.48, b: 2 - 1.48 }]);
-      assert.equal(env.dom.listenerCount(), idle);
-      made.dispose();
-    });
-
-    it("Escape or pointercancel puts the shares back and leaves no listener", () => {
-      const env = setup();
-      const shares = [];
-      const made = env.s.panes(env.doc.body, { panes: [{ id: "a" }, { id: "b" }], onResize: value => shares.push(value) });
-      env.dom.place(made.pane("a").el, { height: 200 });
-      env.dom.place(made.pane("b").el, { height: 200 });
-      const line = made.el.querySelector("[data-action='divider']");
-      const idle = env.dom.listenerCount();
-      for (const cancel of [() => fire(env.doc, "keydown", { key: "Escape" }), () => fire(line, "pointercancel", { pointerId: 1 })]) {
-        fire(line, "pointerdown", { pointerId: 1, clientY: 0 });
-        fire(line, "pointermove", { pointerId: 1, clientY: 60 });
-        cancel();
-        assert.equal(made.pane("a").el.style.flexGrow, "1");
-        assert.equal(env.dom.listenerCount(), idle);
-        assert.ok(!made.el.classList.contains("is-resizing"));
-      }
-      assert.deepEqual(shares, []);
-      made.dispose();
-    });
-
-    it("arrow keys step a divider by PANE_STEP_PX and a double click shares the height equally", () => {
-      const env = setup();
-      const shares = [];
-      const made = env.s.panes(env.doc.body, { panes: [{ id: "a" }, { id: "b", share: 3 }], onResize: value => shares.push(value) });
-      env.dom.place(made.pane("a").el, { height: 100 });
-      env.dom.place(made.pane("b").el, { height: 300 });
-      const line = made.el.querySelector("[data-action='divider']");
-      fire(line, "keydown", { key: "ArrowDown" });
-      assert.equal(shares.length, 1);
-      assert.equal(shares[0].a, (4 * (100 + env.s.PANE_STEP_PX)) / 400);
-      fire(line, "dblclick");
-      assert.deepEqual(shares[1], { a: 2, b: 2 });
-      made.dispose();
-    });
-
-    it("a divider without an open pane on one side is inert and leaves the tab order", () => {
-      const env = setup();
-      const made = threePanes(env);
-      const [first, second] = made.el.querySelectorAll("[data-action='divider']");
-      assert.ok(second.classList.contains("is-inert"));
-      assert.equal(second.tabIndex, -1);
-      assert.equal(second.getAttribute("aria-hidden"), "true");
-      assert.equal(first.tabIndex, 0);
-      made.setOpen("a", false);
-      assert.ok(first.classList.contains("is-inert"));
-      made.setOpen("c", true);
-      assert.ok(!second.classList.contains("is-inert"));
-      assert.equal(second.getAttribute("aria-label"), catalog["Drag to resize the sections"]);
-      made.dispose();
-    });
-
-    it("dispose() removes every listener the panes added, also in the middle of a drag", () => {
-      const env = setup();
-      const made = threePanes(env);
-      const line = made.el.querySelector("[data-action='divider']");
-      env.dom.place(made.pane("a").el, { height: 200 });
-      env.dom.place(made.pane("b").el, { height: 200 });
-      fire(line, "pointerdown", { pointerId: 5, clientY: 0 });
-      made.dispose();
-      assert.equal(env.dom.listenerCount(), 0);
-      assert.equal(env.dom.captures.size, 0);
-    });
-  });
-
   describe("strings and the stylesheet", () => {
     it("the module's strings come from its own catalog in Simplified Chinese", () => {
       const env = setup();
-      const made = env.s.list(env.doc.body, { rows: ["a", "b"].map(id => ({ id, title: id })), onMove() {}, onRemove() {} });
-      const shown = [made.list.querySelector("[data-action='drag']").title, made.list.querySelector("[data-action='more']").getAttribute("aria-label")];
-      assert.deepEqual(shown, [catalog["Drag to reorder"], catalog["More actions"]]);
+      assert.equal(env.i18n.t("Cancel"), catalog.Cancel);
       for (const [key, value] of Object.entries(catalog)) {
         assert.equal(typeof value, "string", key);
         assert.notEqual(value, key, `${key} is translated`);
         assert.ok(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(value), `${key} is written in Chinese`);
         assert.deepEqual(value.match(/\{[a-z]+\}/gi) || [], key.match(/\{[a-z]+\}/gi) || [], `${key} keeps its placeholders`);
       }
-      assert.equal(env.i18n.hasTranslation("Moved to position {index} of {count}"), true);
-      made.dispose();
+      assert.ok(env.i18n.hasTranslation("Still working. This window closes when it is done."));
     });
 
     it("the structures layer has no comment and no :has(), and moves only allowed properties for token durations", () => {
@@ -2042,20 +1391,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       }
     });
 
-    it("every focusable part the layer styles shows a focus ring drawn with the focus tokens", () => {
-      const rules = stylesheetRules(stylesheet);
-      const focusRules = rules.filter(rule => rule.prelude.includes(":focus-visible"));
-      for (const selector of [".orbit-ui-card.is-action", "button.orbit-ui-pane-header", ".orbit-ui-pane-divider"]) {
-        const rule = focusRules.find(item => item.prelude.includes(selector));
-        assert.ok(rule, selector);
-        assert.match(rule.body, /var\(--orbit-ui-focus-(color|ring|ring-inset)\)/, selector);
-      }
-      for (const rule of focusRules) {
-        if (/outline:\s*none/.test(rule.body)) assert.match(rule.body, /box-shadow:\s*var\(--orbit-ui-focus-ring/, rule.prelude);
-      }
-    });
-
-    it("a rule of the layer that overrides a base or lists rule on the same element out-specifies it, and never ties with one", () => {
+    it("the structures layer overrides no property of the base or lists layer on the same element", () => {
       const env = setup();
       const declared = body => body.split(";").map(part => part.split(":")[0].trim()).filter(Boolean);
       const clash = (left, right) => left === right || left.startsWith(`${right}-`) || right.startsWith(`${left}-`);
@@ -2080,7 +1416,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
           }
         }
       }
-      assert.ok(compared > 10, `compared ${compared} overrides`);
+      assert.equal(compared, 0, "the remaining builders need no overrides");
     });
 
     it("every class of the layer that sets display is in the final [hidden] rule", () => {
