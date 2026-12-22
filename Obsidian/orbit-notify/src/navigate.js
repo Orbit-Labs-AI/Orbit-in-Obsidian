@@ -2,7 +2,7 @@
 const { openPlace, clickMode } = require("../../orbit-core/collab/reveal");
 const { PROVIDED_KIND } = require("./providers");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, rowIds } = require("./common");
+const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, activityRows } = require("./common");
 
 const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const nav = () => require("../../orbit-collab-core/reminder-targets");
@@ -25,7 +25,7 @@ class Navigation {
   sameIdentity(actor, api) { return safely(() => this.active && this.provider() === api && api?.getActor() === actor, false); }
   requireSame(actor, api, msg = ERR.changed) { if (!this.sameIdentity(actor, api)) throw new Error(msg); }
   openMode(event = null) { return clickMode(event, this.device?.openIn || "reuse"); }
-  headRow(e) { const rows = e.rows || [e]; return rows.find(r => r.kind === e.kind && r.reason === e.reason && (r.line || 0) === (e.line || 0)) || rows[0]; }
+  headRow(e) { const rows = activityRows(e); return rows.find(r => r.kind === e.kind && r.reason === e.reason && (r.line || 0) === (e.line || 0)) || rows[0]; }
   nearNote(path) { return t("{page} opened near where it was: that text has changed since.", { page: basename(path || "") || t("The page") }); }
   noted(res, note) { return note ? { ...(isObj(res) ? res : {}), note } : res; }
   async openHistory(path) { await reviewUi().openTrajectory(this.app, path); }
@@ -59,14 +59,14 @@ class Navigation {
   async openMention(actor, entry, api, event = null) {
     const res = await this.openReminder(actor, entry.id, api, entry.reminder, event);
     this.requireSame(actor, api);
-    this.markActivity([entry.id], true);
+    this.markActivity(activityRows(entry), true, actor);
     return res;
   }
   async openProvided(actor, entry, api, event = null) {
     this.requireSame(actor, api);
     const res = await this.provided.open(entry.id, event);
     this.requireSame(actor, api);
-    this.markActivity([entry.id], true);
+    this.markActivity(activityRows(entry), true, actor);
     return res;
   }
   requirePage(p, api, md = false) {
@@ -74,8 +74,8 @@ class Navigation {
     return p;
   }
   editSpan(actor, entry, api) {
-    const inbox = new Map((this.delivery?.inbox(actor) || []).map(r => [r.id, r]));
-    const rows = (typeof entry === "string" ? [entry] : rowIds(entry)).map(id => inbox.get(id)).filter(r => r?.kind === "edit" && r.change);
+    const selected = typeof entry === "string" ? [this.delivery?.inbox(actor).find(r => r.id === entry)] : activityRows(entry);
+    const rows = selected.filter(r => r?.kind === "edit" && r.change);
     if (!rows.length) return null;
     const newest = rows.reduce((a, b) => (b.at > a.at ? b : a)), oldest = rows.reduce((a, b) => (b.at < a.at ? b : a));
     const heads = [...new Set([...rows].sort((a, b) => a.at - b.at).map(r => r.change.head).filter(h => typeof h === "string" && h))].slice(-50);
@@ -90,16 +90,17 @@ class Navigation {
   async openActivity(actor, entry, api, event = null, { page = false } = {}) {
     this.requireSame(actor, api);
     const id = typeof entry === "string" ? entry : this.headRow(entry).id;
-    const ids = typeof entry === "string" ? [entry] : rowIds(entry);
-    const row = this.liveRow(this.delivery?.inbox(actor).find(i => i.id === id), api);
+    const inbox = new Map((this.delivery?.inbox(actor) || []).map(r => [r.id, r]));
+    const row = this.liveRow(inbox.get(id), api);
     if (!row) throw new Error("This notification is no longer in the inbox.");
-    const mode = this.openMode(event), span = row.kind === "edit" && !page ? this.editSpan(actor, entry, api) : null;
+    const rows = typeof entry === "string" ? [row] : activityRows(entry).map(r => inbox.get(r.id)).filter(Boolean);
+    const mode = this.openMode(event), span = row.kind === "edit" && !page ? this.editSpan(actor, { rows }, api) : null;
     const res = row.kind === "release" ? await this.openRelease(row.path, "notes", event)
       : row.kind === "notice" ? null
       : span ? await this.openEditHistory(span, api)
       : await this.goActivity(row, api, mode);
     this.requireSame(actor, api);
-    this.markActivity(ids, true);
+    this.markActivity(rows, true, actor);
     return res;
   }
   async thawed(api, kind, id) {

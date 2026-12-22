@@ -37,6 +37,25 @@ it("reading one row for three edits covers all three after a restart and on a de
   assert.ok(laptop.rows().length > 0 && laptop.rows().every(row => !row.read));
 });
 
+it("opening edit history marks only the version it shows even if the same row grows while it opens", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  const first = team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, bob);
+  const [opened] = bob.plugin.delivery.inbox("bob");
+  const second = team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  bob.plugin.openEditHistory = async span => {
+    assert.equal(span.change.head, first);
+    await finish(team, bob);
+  };
+  await bob.plugin.openActivity("bob", opened.id, bob.api);
+  const [current] = bob.plugin.activity("bob");
+  assert.deepEqual([current.id, current.change.head, current.read], [opened.id, second, false]);
+  assert.equal(bob.plugin.activityRead(opened), true);
+  await bob.restart();
+  assert.deepEqual(bob.unread().map(row => row.id), [opened.id]);
+});
+
 it("reading the old edit between analysis and delivery leaves a new edit unread and opens it at its own base", async t => {
   const team = createTeam(t, { files: plan() });
   const bob = await team.ready("bob");

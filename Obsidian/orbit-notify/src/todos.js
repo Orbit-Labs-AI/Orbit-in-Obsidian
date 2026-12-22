@@ -264,16 +264,23 @@ class Lists {
     if (row.kind === "agent" && isArr(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
   }
-  markActivity(ids, read, actor) {
+  markActivity(items, read, actor) {
     const who = this.actorOf(actor), store = this.store(who), vals = {}, target = read ? 1 : 0;
-    const selected = new Set(ids), all = new Set(selected);
-    for (const row of this.delivery?.state?.actors?.[who]?.inbox || []) if (selected.has(row.id)) {
+    const all = new Set();
+    let inbox;
+    for (const item of items) {
+      let row = item;
+      if (typeof item === "string") {
+        inbox ||= new Map((this.delivery?.state?.actors?.[who]?.inbox || []).map(r => [r.id, r]));
+        row = inbox.get(item) || { id: item };
+      }
+      all.add(row.id);
       markHeads(store, vals, row, read);
       for (const id of partsOf(row)) all.add(id);
     }
     for (const id of all) if (HASH.test(id) && store.get(`r:${id}`) !== target) vals[`r:${id}`] = target;
     if (Object.keys(vals).length) store.setMany(vals);
-    if (ids.length) this.changed();
+    if (items.length) this.changed();
   }
   noteSince(rows) { this.todoSince = new Map((rows || []).map(r => [r.id, sinceOf(r)]).filter(([id, t]) => Number.isFinite(t) && HASH.test(id))); }
   todoRead(id, actor = this.account?.login, after = 0) {

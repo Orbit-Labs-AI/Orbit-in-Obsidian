@@ -14,7 +14,7 @@ const { PAGE, nextCount, sentinel } = require("../../orbit-core/ui/windowed-list
 const {
   VIEW, HOUR, DAY, SHARE_MIN, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS,
   EPOCH_EVENTS, ERR, workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, reviewUi,
-  dueText, safely, sameDeps, commentRef, attrs, rowIds, BoundedMap,
+  dueText, safely, sameDeps, commentRef, attrs, activityRows, BoundedMap,
 } = require("./common");
 const { PROVIDED_KIND } = require("./providers");
 const { ReplyBoxes } = require("./composer");
@@ -43,6 +43,10 @@ const PANE_LABELS = {
 const ACT_CHIPS = {
   comment: ["Comment", "pink"], edit: ["Changed", "yellow"], summary: ["Changed", "yellow"], assignment: ["Assigned", "blue"],
   task: ["Completed", "green"], decision: ["Decision", "purple"], agent: ["Agent", "accent"], release: ["Update", "accent"], notice: ["Notice", "gray"],
+};
+const activityMarks = (plugin, actor, row) => {
+  const rows = activityRows(row);
+  return { archive: () => plugin.markActivity(rows, true, actor), unread: () => plugin.markActivity(rows, false, actor) };
 };
 const isMentionRow = r => MENTION_CATEGORIES.includes(r.category) || MENTION_REASONS.includes(r.reason);
 const actChip = r => (isMentionRow(r) ? (r.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"]) : ACT_CHIPS[r.kind] || ["Notice", "gray"]);
@@ -846,7 +850,7 @@ class ReminderView extends ItemView {
       const src = record(data.api, "task", rem.targetId)?.source;
       return src?.path && Number.isSafeInteger(src.line) ? `mention:${src.path}:${src.line + 1}` : `entry:${row.id}`;
     }
-    const first = (row.rows || [row]).at(-1);
+    const first = activityRows(row).at(-1);
     if (first.kind === "comment" && first.commentId) return `comment:${first.commentId}`;
     if (first.kind === "mention" && first.path && first.line > 0) return `mention:${first.path}:${first.line}`;
     return `entry:${first.id}`;
@@ -905,13 +909,13 @@ class ReminderView extends ItemView {
     return title;
   }
   commentCard(row, data, thread) {
-    const { actor, api } = data, p = this.plugin, idsList = rowIds(row), ref = commentRef(row);
+    const { actor, api } = data, p = this.plugin, count = activityRows(row).length, ref = commentRef(row);
     const target = { ...row, topicKind: "document", topicId: ref.topicId, commentId: ref.commentId };
     const c = thread.comments.find(i => i.id === ref.commentId), a = thread.anchor || {};
     const { item, main, top, meta, error, bar, open, archive, unread } = this.cardShell(row, data, {
       cls: "is-comment", section: row.read ? "read" : activitySection(row), kind: actKind(row), read: row.read, slot: false,
       open: (_c, e) => p.openCommentThread(actor, target, api, e),
-      archive: () => p.markActivity(idsList, true), unread: () => p.markActivity(idsList, false),
+      ...activityMarks(p, actor, row),
     });
     Object.assign(item.dataset, { thread: thread.id, comment: c.id });
     const doc = thread.document && docState().DOCUMENT_STATE_LOOKS[thread.document.state] ? thread.document : null;
@@ -929,9 +933,9 @@ class ReminderView extends ItemView {
     const heads = (a.headings || []).map(e => (typeof e === "string" ? e : e?.text || "")).filter(Boolean);
     const place = [heads.join(" › "), Number.isInteger(a.startLine) ? t("Line {line}", { line: a.startLine }) : ""].filter(Boolean).join(" · ");
     if (place) put("div", place, "orbit-ui-meta orbit-notify-comment-place");
-    if (idsList.length > 1 || people.length > 1) {
+    if (count > 1 || people.length > 1) {
       const line = put("div", undefined, "orbit-ui-meta orbit-notify-thread-line");
-      if (idsList.length > 1) node(line, "span", t("+{count} more", { count: idsList.length - 1 }), "orbit-notify-more");
+      if (count > 1) node(line, "span", t("+{count} more", { count: count - 1 }), "orbit-notify-more");
       if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
     }
     if (c.body) commentCopy().copyCommentButton(bar, () => c.body);
@@ -953,7 +957,7 @@ class ReminderView extends ItemView {
     if (th) {
       const c = th.comments.find(i => i.id === commentRef(row).commentId), a = th.anchor || {};
       return JSON.stringify([
-        "c", language(), data.dayStamp, row.id, Boolean(row.read), (row.rows || []).map(i => i.id), th.path, th.state || "",
+        "c", language(), data.dayStamp, row.id, Boolean(row.read), activityRows(row).map(i => i.id), th.path, th.state || "",
         c.body, c.author, c.authors, c.agent, c.createdAt, a.quote || a.original || "", a.headings || [], a.startLine ?? null,
         displayName(c.author, data.roster), th.document?.state || "", th.document?.path || "", th.comments.map(i => [i.author, i.authors, i.agent, Boolean(i.deleted)]),
       ]);
@@ -964,7 +968,7 @@ class ReminderView extends ItemView {
     const notice = nr ? [nr.id, p.noticeRecipientsOf(nr).map(i => ids().identityKey(i)), p.noticeSendersOf(nr).map(i => ids().identityKey(i))] : "";
     return JSON.stringify([
       "a", language(), data.dayStamp, row.id, row.kind, row.reason, row.category, Boolean(row.read), row.at, row.count, row.path, row.line,
-      row.delivery, row.summary, row.title, row.added, row.removed, (row.rows || []).map(i => i.id), rem?.id || "", rem?.title || "",
+      row.delivery, row.summary, row.title, row.added, row.removed, activityRows(row).map(i => [i.id, i.head, i.parts, i.editHeads, i.mentionChange]), rem?.id || "", rem?.title || "",
       rem?.reason || "", facts.item, facts.note, facts.section, facts.title, facts.outcome, facts.archived, facts.target?.unavailable,
       facts.target?.gone, facts.target?.held, facts.target?.state?.state, facts.target?.state?.path, facts.context, sender,
       rem ? "" : row.rows ? p.headRow(row)?.id || "" : row.id, notice,
@@ -1222,11 +1226,11 @@ class ReminderView extends ItemView {
     const thread = row.kind !== PROVIDED_KIND && row.kind !== "message" ? this.commentThreadOf(row) : null;
     if (thread) return this.commentCard(row, data, thread);
     const prov = row.kind === PROVIDED_KIND, msg = row.kind === "message", rem = row.reminder || null;
-    const idsList = rowIds(row), target = facts.target || { kind: rem?.kind || "none" }, gone = Boolean(target.gone);
+    const target = facts.target || { kind: rem?.kind || "none" }, gone = Boolean(target.gone);
     const { item, main, top, meta, error, bar, open, archive, unread } = this.cardShell(row, data, {
       cls: gone ? "is-gone" : "", section: row.read ? "read" : activitySection(row), kind: actKind(row), read: row.read, slot: !prov,
       open: (_c, e) => (prov ? p.openProvided(actor, row, api, e) : rem ? p.openMention(actor, row, api, e) : p.openActivity(actor, row, api, e)),
-      archive: () => p.markActivity(idsList, true), unread: () => p.markActivity(idsList, false),
+      ...activityMarks(p, actor, row),
     });
     const toggleItem = menuToggle(row.read, archive, unread);
     if (prov) {

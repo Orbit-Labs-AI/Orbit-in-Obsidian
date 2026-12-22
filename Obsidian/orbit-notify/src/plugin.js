@@ -21,7 +21,7 @@ const {
   SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR,
   COUNT_SOON_MS, SNOOZE_SLACK_MS,
   workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
-  errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
+  errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, activityRows, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
 const { DeliveryStore, deliveryFolder, UNREADABLE_STATE, STATE_UNREADABLE } = require("./delivery-store");
@@ -778,7 +778,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (e.read) continue;
       const sec = activitySection(e), found = new Set();
       actCounts[sec]++;
-      for (const r of e.rows || [e]) {
+      for (const r of activityRows(e)) {
         for (const k of activityKeysOf(r)) { keys[sec].add(k); found.add(k); (rows[sec][k] ||= []).push(r.id); }
       }
       entries[sec].push(this.sectionEntry(e, true, rApi, [...found], roster));
@@ -879,7 +879,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return act(api, thread, meta, () => this.markThreadRead(actor, identity, row));
   }
   markThreadRead(actor, api, row) {
-    if (this.sameIdentity(actor, api)) this.markActivity(rowIds(row), true, actor);
+    if (this.sameIdentity(actor, api)) this.markActivity(activityRows(row), true, actor);
   }
   replyToComment(row, text) {
     return this.withCommentTarget(row, "add", "Enable Orbit Comments to reply.", async (api, thread, meta, mark) => {
@@ -1027,8 +1027,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async markAllRead() {
     const { actor, api, rows } = await this.needSnapshot();
-    const ids = this.activityEntries(actor, api, rows).flatMap(e => e.rows).filter(r => !r.read).map(r => r.id);
-    if (ids.length) this.markActivity(ids, true, actor);
+    const unread = this.activityEntries(actor, api, rows).flatMap(activityRows).filter(r => !r.read);
+    if (unread.length) this.markActivity(unread, true, actor);
   }
   async snooze(id, ms, expectedActor) {
     const { actor, api, rows } = await this.needSnapshot();
@@ -1471,7 +1471,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return [...new Set(ids)];
   }
-  activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(e => e.rows).map(r => [r.id, r])); }
+  activityMap(actor, api, rem) { return new Map(this.activityEntries(actor, api, rem, { record: false }).flatMap(activityRows).map(r => [r.id, r])); }
   async batchIds(ids, fn) {
     const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot();
     return { updated: fn(list, actor, api, rows, this.activityMap(actor, api, rows)) };
