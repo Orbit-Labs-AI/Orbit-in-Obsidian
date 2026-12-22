@@ -74,6 +74,12 @@ function t(template, vars) {
 
 const hasTranslation = template => hasChineseText(String(template ?? ""));
 
+function catalogText(message) {
+  if (hasTranslation(message)) return t(message);
+  if (language() !== "en") for (const text of chineseTexts.values()) if (message === text) return message;
+  return "";
+}
+
 function obsidianLanguageOf(app) {
   try { const tag = require("obsidian")?.getLanguage?.(); if (typeof tag === "string" && tag) return tag; } catch {}
   try { const tag = app?.vault?.getConfig?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
@@ -85,7 +91,13 @@ function languageResolver(app, { preferredBy = "" } = {}) {
   let seen = null, resolved = "";
   return () => {
     let pref = "";
-    if (preferredBy) { try { const v = app?.plugins?.plugins?.[preferredBy]?.settings?.language; if (typeof v === "string") pref = v; } catch {} }
+    if (preferredBy) {
+      try {
+        const owner = app?.plugins?.plugins?.[preferredBy];
+        const v = typeof owner?.api?.preferences === "function" ? owner.api.preferences()?.language : owner?.settings?.language;
+        if (typeof v === "string") pref = v;
+      } catch {}
+    }
     if (resolved && pref === seen) return resolved;
     seen = pref;
     resolved = normalizeLanguage(pref || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
@@ -93,4 +105,4 @@ function languageResolver(app, { preferredBy = "" } = {}) {
   };
 }
 
-module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, languageResolver, normalizeLanguage };
+module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, catalogText, languageResolver, normalizeLanguage };

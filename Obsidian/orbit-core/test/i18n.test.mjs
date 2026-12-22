@@ -135,6 +135,9 @@ describe("orbit-core runtime/i18n", () => {
     assert.equal(resolve(), "en");
     settings.language = "zh-CN";
     assert.equal(resolve(), "zh-CN");
+    const owner = app.plugins.plugins["orbit-identity"];
+    owner.api = { preferences: () => ({ language: "en" }) };
+    assert.equal(resolve(), "en", "the API takes priority over the earlier settings field");
     delete app.plugins.plugins["orbit-identity"];
     assert.equal(resolve(), "en");
     for (let index = 0; index < 10; index++) resolve();

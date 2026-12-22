@@ -6,7 +6,8 @@ const {
   ADMIN_KINDS, MAX_BYTES, has, plain, stable, isReviewDecision,
 } = require("./core-constants");
 const { storePath, recordPath, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
-const { digest, safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
+const { rowId, MAX_PARTS } = require("./activity-parts");
+const { safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { voteFenceLine } = require("./mentions");
 const { documentAuthors, documentOwner, agentAuthored } = require("./document-metadata");
 const { boardKindOf } = require("./properties");
@@ -56,7 +57,6 @@ const mentionText = line => line.replace(MARKERS, " ").replace(/\s+/g, " ").trim
 const squash = keys => keys.join("").replace(/\s+/g, "");
 const linkless = key => key.replace(LINKS, (m, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
 const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
-const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const roundLine = prefix => {
   const i = String(prefix || "").split("\n").findIndex(t => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(t));
   return i < 0 ? 0 : i + 1;
@@ -312,7 +312,7 @@ async function analyzeBatch({
     const token = {};
     const packedOf = async (ev, key) => {
       try { const copy = await journal?.packedEvent?.(ev.id, key, token); return Boolean(copy) && stable(copy) === stable(ev); }
-      catch (err) { if (!final) eventFails(ev, err); return false; }
+      catch (err) { eventFails(ev, err); return false; }
     };
     for (const { change } of fresh) {
       const ev = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
@@ -329,7 +329,7 @@ async function analyzeBatch({
     if (candidates.length) {
       let receipts = new Map();
       try { receipts = await git.blobs(candidates.map(e => `${head}:${receiptHome(paths.get(e.id), e)}`)); }
-      catch (err) { if (fatal(err)) throw err; if (!final) for (const e of candidates) eventFails(e, err); }
+      catch (err) { for (const e of candidates) eventFails(e, err); }
       for (const e of candidates) {
         const blob = receipts.get(`${head}:${receiptHome(paths.get(e.id), e)}`);
         if (typeof blob?.text !== "string") continue;
@@ -354,11 +354,14 @@ async function analyzeBatch({
         try { await journal.thaw({ keys }); }
         catch (err) {
           if (keys.length > 1) for (const k of keys.filter(cold)) await thaw([k]);
-          else if (err?.code === "ORBIT_PACK" && !final) for (const e of users.get(keys[0])) eventFails(e, err);
+          else if (err?.code === "ORBIT_PACK") for (const e of users.get(keys[0])) eventFails(e, err);
         }
       };
       const list = [...users.keys()];
-      for (let at = 0; at < list.length; at += 1000) await thaw(list.slice(at, at + 1000));
+      for (let at = 0; at < list.length; at += 1000) {
+        const keys = list.slice(at, at + 1000);
+        if (!scope?.eventPaths || keys.some(cold)) await thaw(keys);
+      }
     }
     records.clear();
     histories.clear();
@@ -416,7 +419,7 @@ async function analyzeBatch({
   };
 
   for (const ev of loaded.sort(byTime)) {
-    if (failed.has(paths.get(ev.id)) || senderOf(ev) === actor) continue;
+    if ((!final && failed.has(paths.get(ev.id))) || senderOf(ev) === actor) continue;
     try {
       if (ev.entity === "comment") {
         const id = ev.entityId, creation = !ev.parents.length, values = creation ? { ...ev.patch, owner: ev.actor } : valuesOf("comment", id);
@@ -567,14 +570,14 @@ async function analyzeBatch({
     const significant = all.filter(h => squash(oldPlain.slice(h.a0, h.a1)) !== squash(newPlain.slice(h.b0, h.b1)));
     if (significant.length) changedPages.add(p);
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
-    const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
+    const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "", parts }) => {
       if (!fromChange(author)) return;
       const sender = author?.login || "", at = only?.at || latestAt(who, author);
       const chInfo = kind === "edit" && sender && since ? { change: { path: p, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({
         id, group: `doc:${p}:${sender}`, kind, reason, sender, path: p, line, agent: agent || assistedBy(who, author),
         request, at, ...(added ? { added } : {}), ...(removed ? { removed } : {}), ...(endLine > line ? { endLine } : {}),
-        ...keys, ...(since ? { base: since } : {}), ...chInfo,
+        ...keys, ...(since ? { base: since } : {}), ...chInfo, ...(parts ? { parts } : {}),
       });
     };
 
@@ -654,23 +657,23 @@ async function analyzeBatch({
         const occ = counted.get(item.key) || 0;
         counted.set(item.key, occ + 1);
         if (item.author.login === actor) continue;
-        const sender = item.author.login || "", found = mentioned.get(sender);
-        if (!found || item.j < found.item.j) {
-          mentioned.set(sender, {
-            item, occurrence: occ,
-            request: req || Boolean(found?.request),
-            direct: item.entry.direct > 0 || Boolean(found?.direct),
-          });
-        } else {
-          found.request ||= req;
-          found.direct ||= item.entry.direct > 0;
+        const sender = item.author.login || "";
+        const found = mentioned.get(sender) || { lines: [], request: false, direct: false };
+        found.request ||= req;
+        found.direct ||= item.entry.direct > 0;
+        if (found.lines.length < MAX_PARTS) {
+          const id = rowId(actor, "mention", p, item.key, occ, ...(!item.isNew && resend ? [resend.round] : []));
+          found.lines.push({ id, item });
         }
+        mentioned.set(sender, found);
       }
     }
-    for (const { item, occurrence, request, direct } of mentioned.values()) {
+    for (const { lines, request, direct } of mentioned.values()) {
+      lines.sort((a, b) => a.item.j - b.item.j);
+      const unread = only?.mentionRead ? lines.filter(l => !only.mentionRead(l.id)) : lines;
+      const selected = unread.length ? unread : lines, { id, item } = selected[0];
       docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, {
-        id: rowId(actor, "mention", p, item.key, occurrence, ...(!item.isNew && resend ? [resend.round] : [])),
-        line: item.line, request, keys: keysAt(item.line),
+        id, line: item.line, request, keys: keysAt(item.line), parts: only && selected.length > 1 ? selected.map(l => l.id) : null,
       });
     }
     if (edits.length) {
@@ -881,6 +884,7 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
     if (u.type !== "change") continue;
     const age = now - (Number(arrived(u.last)) || now), hold = u.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
     u.finished = Boolean(u.closed) || now - u.at >= STALE_MS || age >= hold;
+    if (!u.finished && now - (Number(arrived(u.first)) || now) >= GROUP_GAP_MS) u.early = true;
     if (!u.firstAt) u.firstAt = commits[u.index]?.at || u.at;
     delete u.closed;
     delete u.pushed;

@@ -166,6 +166,7 @@ function agentError(error) {
 }
 
 function endRefusal(plan, api) {
+  if (plan.code === "held") return require("../../orbit-core/collab/decisions-tally").heldVoteError();
   const key = plan.pageDeleted ? "page-deleted" : plan.other && (plan.code === "choose" || plan.code === "choice") ? `other-${plan.code}` : plan.code;
   return coded(
     plan.code, END_ERRORS[key] || "The vote cannot end now.",

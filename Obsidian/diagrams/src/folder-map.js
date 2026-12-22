@@ -296,41 +296,52 @@ async function validateChart(plugin, src, line, count, isFile) {
   } else {
     const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
     tmp.style.cssText = 'width:700px;visibility:hidden;position:absolute';
+    const remove = () => tmp.remove();
+    plugin.lifetime.signal.addEventListener('abort', remove, { once: true });
     try {
       const type = plugin.mermaid.detectType(src);
       await plugin.mermaid.render(`mcheck${Math.random().toString(16).slice(2, 12)}`, src, tmp);
       rec = { eng, ok: true, type };
     } catch (err) {
       rec = { eng, ok: false, error: String(err?.message || err).split('\n').slice(0, 3).join(' ') };
-    } finally { tmp.remove(); }
+    } finally {
+      plugin.lifetime.signal.removeEventListener('abort', remove);
+      remove();
+    }
   }
-  C.lruSet(cache, key, rec, 256);
+  if (!plugin.unloaded) C.lruSet(cache, key, rec, 256);
   return toEntry(rec, line, count, isFile);
 }
 
 function runCheck(plugin, pathOrText) {
   const input = String(pathOrText ?? '');
-  const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
-  const setReport = (val) => {
-    (typeof window !== 'undefined' ? window : globalThis).orbitDiagramsCheck = val;
-  };
-  setReport({ status: 'running', runId, path: input });
+  const runId = plugin.checkRunId + 1;
+  const failure = error => ({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const cancelled = { status: 'cancelled', runId, ...failure('Diagrams was unloaded.') };
+  if (plugin.unloaded) return Promise.resolve(cancelled);
+  plugin.checkRunId = runId;
+  const target = typeof window !== 'undefined' ? window : globalThis;
+  const running = target.orbitDiagramsCheck = { status: 'running', runId, path: input };
   const finish = (result) => {
-    const full = { status: 'done', runId, ...result };
-    if (plugin.checkRunId === runId) setReport(full);
+    const full = plugin.unloaded ? cancelled : { status: 'done', runId, ...result };
+    if (target.orbitDiagramsCheck === running) target.orbitDiagramsCheck = full;
     return full;
   };
-  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const fail = (error) => finish(failure(error));
 
   const run = async () => {
+    if (plugin.unloaded) return cancelled;
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
     if (file && !('extension' in file)) return fail('Folder, not a note.');
     if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('Note not found.');
     if (!(await plugin.loadRenderer())) return fail('Renderer unavailable.');
+    if (plugin.unloaded) return cancelled;
     if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Vault not trusted.');
+    const source = file ? await vault.cachedRead(file) : input;
+    if (plugin.unloaded) return cancelled;
     const blocks = file
-      ? fencedBlocks(await vault.cachedRead(file)).flatMap((b) => {
+      ? fencedBlocks(source).flatMap((b) => {
         const lang = String(b.info || '').trim().split(/\s+/)[0].toLowerCase();
         return lang === 'mermaid' || lang === C.FOLDER_MAP ? [{ line: b.line + 1, lang, src: b.body, n: b.body.split('\n').length }] : [];
       })
@@ -339,6 +350,7 @@ function runCheck(plugin, pathOrText) {
     const lookup = file ? vaultLookup(vault) : null;
     const results = [];
     for (const block of blocks) {
+      if (plugin.unloaded) return cancelled;
       if (block.lang !== C.FOLDER_MAP) {
         results.push(await validateChart(plugin, block.src, block.line, block.n, Boolean(file)));
         continue;
@@ -357,7 +369,15 @@ function runCheck(plugin, pathOrText) {
   };
 
   const settled = () => run().catch((err) => fail(firstLine(err)));
-  return (plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled));
+  const { signal } = plugin.lifetime;
+  let cancel;
+  const stopped = new Promise(resolve => {
+    cancel = () => resolve(finish());
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  const queued = plugin.checkQueue.then(settled, settled);
+  plugin.checkQueue = Promise.race([queued, stopped]).finally(() => signal.removeEventListener('abort', cancel));
+  return plugin.checkQueue;
 }
 
 module.exports = { parseFolderMap, validateFolderMapSource, folderByName, folderMapText, folderMapTextFor, FolderMap, runCheck };

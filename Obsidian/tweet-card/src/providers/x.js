@@ -40,27 +40,27 @@ const emptyPost = (id, url) => ({
   edited: false, latest: null, replies: null, likes: null,
 });
 
-async function fetchX(url, deadlineAt) {
+async function fetchX(url, deadlineAt, signal) {
   const { fixedHostRequest, jsonOf } = require('../fetch');
-  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now() });
+  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now(), signal });
   return { status: res.status, json: res.status === 200 ? jsonOf(res) : null };
 }
 
-async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS) {
+async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS, signal) {
   const url = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`;
-  const { status, json } = await fetchX(url, deadlineAt);
+  const { status, json } = await fetchX(url, deadlineAt, signal);
   if (status === 404) return { state: 'gone' };
   const raw = unwrap(json);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
-  const fallback = await fetchOEmbed(id, deadlineAt).catch(() => null);
+  const fallback = await fetchOEmbed(id, deadlineAt, signal).catch(() => null);
   if (fallback) return fallback;
   throw new Error(`syndication HTTP ${status}`);
 }
 
-async function fetchOEmbed(id, deadlineAt) {
+async function fetchOEmbed(id, deadlineAt, signal) {
   const url = `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(id))}`;
-  const { status, json: data } = await fetchX(url, deadlineAt);
+  const { status, json: data } = await fetchX(url, deadlineAt, signal);
   if (status === 404) return { state: 'gone' };
   if (typeof data?.html !== 'string') return null;
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
@@ -592,8 +592,8 @@ const provider = {
   minWidth: 280,
   match: postIdOf,
   valid: (d) => d?.v === SCHEMA,
-  async fetch(ref) {
-    const r = await fetchPost(ref.key);
+  async fetch(ref, { signal } = {}) {
+    const r = await fetchPost(ref.key, undefined, signal);
     return r.state === 'ok' ? { state: 'ok', data: r.post, partial: r.partial } : r;
   },
   render: renderPost,

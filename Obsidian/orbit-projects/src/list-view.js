@@ -6,7 +6,7 @@ const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
 const { keyedList } = require("../../orbit-core/ui/keyed-list");
 const { rowNav } = require("../../orbit-core/ui/row-nav");
-const { isBusyPhase } = require("../../orbit-core/ui/load-state");
+const { isBusyPhase, LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
 const { loadSurface, runBusy } = require("../../orbit-core/ui/loading");
 const { diffBarWidget } = require("../../orbit-core/projects/widgets");
 const parts = require("./view-parts");
@@ -16,6 +16,7 @@ const LIST_FIRST_PAINT_ROWS = 24;
 const LIST_SKELETON_ROWS = 8;
 const PULL_STATE_ROWS = 100;
 const REVALIDATE_AFTER_MS = 30000;
+const PASSING_FAILURES = new Set(["offline", "rate", "failed", "incomplete", LOAD_TIMEOUT_CODE]);
 
 class ListPanel {
   constructor(view, kind, parent) {
@@ -112,12 +113,19 @@ class ListPanel {
     return models;
   }
 
+  failure(stored, own) {
+    const known = stored?.error || null;
+    if (own?.phase !== "error" || own.quiet) return known;
+    return known && [known.code, LOAD_TIMEOUT_CODE].includes(own.error?.code) ? known : own.error;
+  }
+
   snapshot() {
     const stored = this.stored();
     const models = this.models(stored?.items ?? null);
     const own = this.ownSnap();
-    const busy = Boolean(own && isBusyPhase(own.phase)) || Boolean(stored?.loading);
-    const error = own?.phase === "error" && !own.quiet ? own.error : !busy ? stored?.error : null;
+    const failure = this.failure(stored, own);
+    const busy = !(own?.quiet && failure) && Boolean((own && isBusyPhase(own.phase)) || stored?.loading);
+    const error = busy && own?.phase !== "error" ? null : failure;
     const inc = busy && !stored?.complete;
     const phase = !models ? (busy ? "loading" : error ? "error" : "idle")
       : !models.length ? (inc ? "loading" : error ? "error" : "empty")
@@ -133,7 +141,7 @@ class ListPanel {
     const own = this.ownSnap();
     return {
       busy: Boolean(own && isBusyPhase(own.phase) && !own.quiet) || Boolean(stored?.loading && !stored?.items),
-      error: own?.phase === "error" && !own.quiet ? own.error : stored?.error || null,
+      error: this.failure(stored, own),
       fetchedAt: stored?.fetchedAt || 0,
     };
   }
@@ -161,9 +169,9 @@ class ListPanel {
   loadNow({ quiet = false, force = false } = {}) {
     const project = this.disposed ? null : this.view.current();
     if (!project) return Promise.resolve(null);
-    const cold = quiet && !Array.isArray(this.stored()?.items);
-    if (cold && (this.kind === "published" || !["offline", "rate", "failed"].includes(this.ownSnap()?.error?.code)
-      || this.view.data().status().offline)) return Promise.resolve(null);
+    const stored = quiet ? this.stored() : null;
+    if (quiet && !Array.isArray(stored?.items)
+      && (this.kind === "published" || !PASSING_FAILURES.has(this.failure(stored, this.ownSnap())?.code))) return Promise.resolve(null);
     const key = this.key();
     const data = this.view.data();
     this.loadKey = this.requestedKey = key;
@@ -173,9 +181,9 @@ class ListPanel {
       return this.scanPublished(project, quiet);
     }
     const q = this.query();
-    return this.load.request(async ({ signal, progress }) => {
+    return this.load.request(async ({ progress }) => {
       if (force) await data.client({ force: true });
-      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
+      const shown = await data.loadList(q, { background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
       if (q.kind === "pulls") {
         const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
         if (nums.length) {
@@ -184,7 +192,7 @@ class ListPanel {
         }
       }
       return shown;
-    }, { quiet: quiet && !cold, coalesce: quiet });
+    }, { quiet, coalesce: quiet });
   }
 
   show(shown) { this.el.hidden = !shown; }
@@ -210,9 +218,10 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const text = kept && ["failed", "incomplete"].includes(error?.code)
-      ? t("GitHub did not return a consistent list; saved results are unchanged.")
-      : error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const reason = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const text = !kept ? reason
+      : this.stored()?.partial ? t("Only part of this list was loaded. {reason}", { reason })
+      : ["failed", "incomplete"].includes(error?.code) ? t("Could not refresh; what you see is from the last successful load.") : reason;
     const reconnect = ["not-connected", "auth", "identity-required", "actor-mismatch", "no-credential"].includes(error?.code);
     if (kept) {
       const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e.currentTarget || null, () => this.loadNow({ force: true })); } }];

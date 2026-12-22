@@ -5,7 +5,7 @@ const { digest, mentions, archivedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
 const kit = () => require("./ui-kit");
 const { reviewState, reviewRequester, waitsFor } = require("./review-state");
-const { decisionState } = require("../orbit-core/collab/decisions-tally");
+const { notificationVotes, voteInputs } = require("./notification-votes");
 const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-constants");
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
@@ -99,7 +99,7 @@ function membersSignature(members) {
 }
 
 function computeReminders({
-  actor, tasks = [], decisions = [], ballots = [], comments = [], members = [],
+  actor, tasks = [], decisions = [], ballots = [], heldBallots = null, comments = [], members = [],
   documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
 }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
@@ -108,15 +108,10 @@ function computeReminders({
   const soonKey = dateKey(soon), nowMs = now.getTime();
   let nextChangeAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
   const changesAt = at => { if (Number.isFinite(at) && at > nowMs && at < nextChangeAt) nextChangeAt = at; };
-  const tasksById = new Map(), decsById = new Map(), ballotsById = new Map(), ballotsByDec = new Map();
+  const tasksById = new Map(), decsById = new Map();
+  const votes = notificationVotes(ballots, { team, heldBallots, now }), ballotsById = votes.byId;
   for (const r of tasks) if (r?.id) tasksById.set(r.id, r);
   for (const r of decisions) if (r?.id) decsById.set(r.id, r);
-  for (const r of ballots) {
-    if (!r?.id) continue;
-    ballotsById.set(r.id, r);
-    const dId = r.values?.decisionId || String(r.id).split("--")[0];
-    if (dId) { let b = ballotsByDec.get(dId); if (!b) ballotsByDec.set(dId, (b = [])); b.push(r); }
-  }
   const memberIds = members.filter(m => m && m.agent !== true && m.id && m.id !== "agent").map(m => m.id);
   const rows = [], assignedDocs = assignedDocumentsOf(tasks, actor);
   const reviews = pages.filter(p => typeof p?.path === "string").map(p => ({ page: p, info: p.info || reviewState(p.frontmatter) })).filter(({ info }) => info);
@@ -164,7 +159,7 @@ function computeReminders({
   }
   for (const rec of decisions) {
     if (!clean(rec) || rec.archived || isRevDec(rec) || bound(rec)) continue;
-    const v = rec.values, st = v.status === "open" ? decisionState(rec, ballotsByDec.get(rec.id) || [], { team, now }) : null;
+    const v = rec.values, st = v.status === "open" ? votes.of(rec) : null;
     if (st) changesAt(Date.parse(st.deadline || "") + (st.counting ? VOTE_GRACE_MS : 0));
     const start = rst.decisionStart(rec);
     for (const todo of decisionTodos(rec, st, actor, { team, memberIds, ballot: ballotsById.get(`${rec.id}--${actor}`) || null })) {
@@ -392,7 +387,7 @@ class ReminderService {
     return computeReminders({
       actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"),
       comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
-      team: api.team?.() || {}, bound, history: id => this.historyOf(id), now: new Date(now),
+      ...voteInputs(api), bound, history: id => this.historyOf(id), now: new Date(now),
     });
   }
   reviewPages() {
