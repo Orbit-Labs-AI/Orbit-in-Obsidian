@@ -74,7 +74,7 @@ All ten plugins share a unified design system and capability bus while remaining
 Depending on what you want to accomplish today, jump straight to the matching deep dive:
 
 - **Browse every capability across Team and Personal editions in plain language**: Read [Complete Feature Catalog](features.md).
-- **Understand how the pieces fit together and how your data stays safe**: Read [Architecture & Trust Model](architecture.md).
+- To understand how the plugins work together, read [Architecture](../../../agent/orbit-collab/architecture.md).
 - **Set up member permissions, troubleshoot sync holds, or recover a previous version**: Read [Identity & Sync Guide](identity-and-sync.md).
 - **Navigate Human vs. Agent folders, write portable diagrams, or embed rich link cards**: Read [Navigation & Rich Content](navigation-and-content.md).
 - **Track tasks on boards, comment in page margins, run a team vote, or read activity stats**: Read [Collaboration Workflows](collaboration-workflows.md).
