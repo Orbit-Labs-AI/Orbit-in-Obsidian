@@ -1134,25 +1134,26 @@ class SyncEngine {
       ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } })
       : { stage: list.map(i => i.path), revert: [] };
     const named = items => (items || []).map(i => (typeof i === "string" ? i : i?.path)).filter(p => candidates.has(p));
-    let reverting = named(filtered?.revert);
-    if (filtered?.checkedReverts) reverting = await this.recheckReverts(reverting, parent, filtered.checkedReverts);
-    const revert = reverting.filter(p => tracked.has(p)), unstage = reverting.filter(p => !tracked.has(p));
-    const attrsReverting = reverting.filter(isGitattributes);
-    if (attrsReverting.length) {
-      const keptRoot = this._gitRel(keptFolder(this.clock.now()));
-      for (const p of attrsReverting) await this._backupKept(p, keptRoot).catch(() => {});
-    }
-    if (revert.length) {
-      this.markSelfWrite(revert, 2000, await this.headBlobs(revert));
-      await this.checkoutHead(revert, { head: filtered?.checkedReverts ? parent : "HEAD" });
-      await this.hooks.afterRevert?.(revert);
-    }
-    if (unstage.length) {
-      const removedAttrs = [];
-      for (const p of unstage) if (isGitattributes(p)) { removedAttrs.push(p); await this._removeWorkFile(p).catch(() => {}); }
-      if (removedAttrs.length) { this.markSelfWrite(removedAttrs, 2000, new Map(removedAttrs.map(p => [p, ""]))); await this.hooks.afterRevert?.(removedAttrs); }
-      await this.rmCached(unstage);
-    }
+    let reverting = named(filtered?.revert), revert = [];
+    const removedAttrs = [];
+    if (reverting.length) await this.inFileQueue(async () => {
+      if (filtered.checkedReverts) reverting = await this.recheckReverts(reverting, parent, filtered.checkedReverts);
+      const attrs = reverting.filter(isGitattributes);
+      if (attrs.length) {
+        const keptRoot = this._gitRel(keptFolder(this.clock.now()));
+        for (const p of attrs) await this._backupKept(p, keptRoot).catch(() => {});
+      }
+      revert = reverting.filter(p => tracked.has(p));
+      if (revert.length) {
+        this.markSelfWrite(revert, 2000, await this.headBlobs(revert));
+        await this.checkoutHead(revert, { head: filtered.checkedReverts ? parent : "HEAD", queued: true });
+      }
+      for (const p of attrs) if (!tracked.has(p)) { removedAttrs.push(p); await this._removeWorkFile(p).catch(() => {}); }
+    });
+    if (revert.length) await this.hooks.afterRevert?.(revert);
+    if (removedAttrs.length) { this.markSelfWrite(removedAttrs, 2000, new Map(removedAttrs.map(p => [p, ""]))); await this.hooks.afterRevert?.(removedAttrs); }
+    const unstage = reverting.filter(p => !tracked.has(p));
+    if (unstage.length) await this.rmCached(unstage);
     if (filtered?.skipped?.length) { skipped.push(...filtered.skipped); this.setSkipped(skipped); }
     let stage = named(filtered?.stage).filter(p => !reverting.includes(p));
     const stageMap = new Map(stage.map(p => [p, candidates.get(p)]));
