@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { TASK_PAGE, periodPage, taskId, taskPages } from "./helpers/task-pages.mjs";
+
+const HOUR = 3600000, DAY = 24 * HOUR;
+const filesOf = f => new (f.source("orbit-collab-core/task-files.js").TaskFiles)(f.workspace);
+
+test("finished tasks go once a day into the page of the quarter in which they last changed in UTC+08:00, also around midnight of the last night of a year", async t => {
+  const f = await taskPages(t, { now: "2026-12-31T15:59:00Z", pages: { [TASK_PAGE]: [
+    { id: 1, title: "last second of Q2", status: "done", at: "2026-06-30T15:59:59Z" }, { id: 2, title: "first second of Q3", status: "canceled", at: "2026-06-30T16:00:00Z" },
+    { id: 3, title: "a minute short of 30 days", status: "done", at: "2026-12-01T16:00:00Z" }, { id: 4, title: "open", at: "2026-01-01T00:00:00Z" },
+  ] } });
+  const files = filesOf(f), kept = ["a minute short of 30 days", "open"];
+  const night = await files.tidyTaskFiles();
+  assert.deepEqual([night.rolled, night.failed, night.pages.sort()], [2, 0, [periodPage("2026 Q2"), periodPage("2026 Q3")]]);
+  assert.deepEqual([periodPage("2026 Q2"), periodPage("2026 Q3"), TASK_PAGE].map(f.titles), [["last second of Q2"], ["first second of Q3"], kept]);
+  await f.clock.advance(2 * 60000);
+  assert.equal((await files.tidyTaskFiles()).skipped, "nothing-due", "it is 2027 now, but the last look was two minutes ago");
+  assert.deepEqual(f.titles(TASK_PAGE), kept);
+  await f.clock.advance(DAY);
+  assert.equal((await files.tidyTaskFiles()).skipped, "nothing-due", "no task has been closed for 90 days");
+  await f.clock.advance(60 * DAY);
+  assert.deepEqual((await files.tidyTaskFiles()).pages, [periodPage("2026 Q4")]);
+  assert.deepEqual([f.titles(periodPage("2026 Q4")), f.titles(TASK_PAGE)], [["a minute short of 30 days"], ["open"]]);
+  assert.deepEqual([f.told.audits, f.told.explained.sort()], [["tasks-rolled", "tasks-rolled", "tasks-rolled"], [1, 2, 3].map(taskId)]);
+});
+
+test("the day of the last look survives a restart", async t => {
+  const f = await taskPages(t, { now: "2026-12-31T15:59:00Z", pages: { [TASK_PAGE]: [{ id: 1, status: "done", at: "2026-06-01T00:00:00Z" }] } });
+  assert.equal((await filesOf(f).tidyTaskFiles()).rolled, 1);
+  f.disk.outside.write(TASK_PAGE, f.disk.text(periodPage("2026 Q2")).replaceAll(taskId(1), taskId(2)));
+  await f.clock.advance(23 * HOUR);
+  await f.workspace.scan();
+  assert.equal((await filesOf(f).tidyTaskFiles()).skipped, "nothing-due");
+  await f.clock.advance(HOUR);
+  assert.equal((await filesOf(f).tidyTaskFiles()).rolled, 1);
+  assert.deepEqual(f.titles(periodPage("2026 Q2")), ["Task 1", "Task 1"]);
+});
+
+test("when the task page cannot be written, the period page is as it was before: gone if it was new, with its old text if not", async t => {
+  const old = { id: 1, title: "old", status: "done", at: "2026-06-01T00:00:00Z" }, earlier = { id: 2, title: "moved long ago", status: "done", at: "2026-05-01T00:00:00Z" };
+  for (const pages of [{ [TASK_PAGE]: [old] }, { [TASK_PAGE]: [old], [periodPage("2026 Q2")]: [earlier] }]) {
+    const f = await taskPages(t, { now: "2026-12-23T00:00:00Z", pages }), files = filesOf(f), before = [TASK_PAGE, periodPage("2026 Q2")].map(path => (f.disk.exists(path) ? f.disk.text(path) : null));
+    f.disk.faults.fail("writes", { path: TASK_PAGE, times: 1, code: "ENOSPC" });
+    const result = await files.tidyTaskFiles();
+    f.disk.faults.assertUsed();
+    assert.deepEqual([result.rolled, result.failed, f.told.warnings, f.told.audits], [0, 1, ["tasks.rollover-failed"], []]);
+    assert.deepEqual([TASK_PAGE, periodPage("2026 Q2")].map(path => (f.disk.exists(path) ? f.disk.text(path) : null)), before);
+    assert.equal(await files.tidyTaskFiles(), null, "the next try waits ten minutes");
+  }
+});
+
+test("a task that is opened again comes back with the whole tree it stands in", async t => {
+  const at = "2026-06-01T00:00:00Z", now = "2026-12-23T00:00:00Z", f = await taskPages(t, { now, pages: {
+    [TASK_PAGE]: [{ id: 9, title: "open", at }],
+    [periodPage("2026 Q2")]: [{ id: 1, title: "parent", status: "done", at }, { id: 2, title: "child", parentId: taskId(1), at }, { id: 3, title: "sibling", status: "done", parentId: taskId(1), at }, { id: 4, title: "other", status: "done", at }],
+  } });
+  f.disk.outside.write(f.workspace.localFile("rollover.json"), JSON.stringify({ schema: 1, last: { alice: Date.parse(now) } }));
+  assert.equal((await filesOf(f).tidyTaskFiles()).returned, 3);
+  assert.deepEqual([f.titles(TASK_PAGE), f.titles(periodPage("2026 Q2"))], [["child", "open", "parent", "sibling"], ["other"]]);
+});
+
+test("a stale line in a member's own page is repaired 2.5 seconds after the last reason to look, and never after the end", async t => {
+  const at = "2026-12-01T00:00:00Z", f = await taskPages(t, { now: "2026-12-23T00:00:00Z", pages: { [TASK_PAGE]: [{ id: 1, title: "linked", links: ["Notes/old.md"], at }] } });
+  f.workspace.staleRelations = data => (data.links?.includes("Notes/old.md") ? { links: ["Notes/new.md"] } : null);
+  const files = filesOf(f), links = () => f.workspace.records.get(taskId(1)).values.links, look = () => files.maybeScheduleRepair(f.workspace.records, f.workspace.documents, new Map(), f.workspace.files.get(TASK_PAGE));
+  look();
+  await f.clock.advance(2000);
+  files.scheduleRepair();
+  await f.clock.advance(2000);
+  assert.deepEqual(links(), ["Notes/old.md"]);
+  await f.clock.advance(600);
+  assert.deepEqual(links(), ["Notes/new.md"]);
+  files.scheduleRepair();
+  files.dispose();
+  f.workspace.scan = async () => assert.fail("nothing runs after the end");
+  await f.clock.advance(5000);
+});

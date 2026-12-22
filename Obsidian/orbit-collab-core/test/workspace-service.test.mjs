@@ -764,7 +764,7 @@ test("narrowing the shared scope never deletes a stored task relation", async ()
   await f.service.updateTask(task.id, { related: [docId] }, { expectedHeads: f.service.get(task.id).heads });
   f.service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: ["Notes/Project"] });
   await f.service.scan();
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   const stored = personal.parsePersonalTasks(f.files.get(memberPath("alice"))).tasks.find(entry => entry.data.id === task.id).data.related;
   assert.deepEqual(stored, [docId]);
   assert.deepEqual(f.service.get(task.id).relatedIds, []);
@@ -783,7 +783,7 @@ async function linkedTask(t, pages, link) {
   return Object.assign(f, {
     shown: () => f.service.get(id).values.links,
     stored: () => personal.parsePersonalTasks(f.files.get(note)).tasks[0].data.links,
-    async settle() { f.service.vaultGeneration++; await f.service.scan(); await f.service.repairRelations(); },
+    async settle() { f.service.vaultGeneration++; await f.service.scan(); await f.service.taskFiles.repairRelations(); },
     write: edit => f.put(note, edit(f.files.get(note))),
   });
 }
@@ -943,12 +943,12 @@ test("while a pull lands, a task shows and stores the link that it was given whe
   await moves.refresh();
   assert.deepEqual(shown(), [BUDGET, WORK]);
   await f.service.updateTask(budget.id, { title: "Read this year's budget" });
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   assert.deepEqual(stored(), [BUDGET, PLAN], "nothing is stored while the files land");
   moves.git.head = head;
   f.fireWorkspace("orbit-sync:pulled", { before: commitOf(3).sha, after: commitOf(5).sha });
   await moves.refresh();
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   assert.deepEqual([shown(), stored()], [[BUDGET, WORK], [BUDGET, WORK]]);
 });
 
@@ -1018,7 +1018,7 @@ test("a member's note stays editable when a colleague removes the parent of one 
   const whole = f.files.get(f.A);
   await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
   assert.deepEqual(f.place(f.child), [0, [], 0, f.parent], "the subtask stands at the top and keeps its stored parent");
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   await f.look(() => f.put(f.A, whole));
   assert.deepEqual([f.place(f.parent), f.place(f.child)], [[0, [f.child], 1, ""], [1, [], 0, f.parent]], "it hangs under its parent again");
   assert.ok(f.files.get(f.B) === note, "nothing was written into bob's note meanwhile");
@@ -1092,7 +1092,7 @@ test("a history record renamed from its temporary name causes no repair, no reli
   f.fire("rename", { path: record, extension: "json" }, `${record}.tmp`);
   assert.equal(f.service.historyStore.stale, true, "an event in the history folders makes the reader list them again");
   assert.equal(f.service.vaultGeneration, generation);
-  assert.equal(f.service.repairTimer, null);
+  assert.equal(f.service.taskFiles.repairTimer, null);
   assert.equal(f.changes().length, events);
 });
 
@@ -1403,7 +1403,7 @@ test("the clean-up of a task that a merge left in two notes removes a copy only 
   for (const [inPage, kept] of [["Numbers of the first week.\n\nResult: 412 sign-ups.", true], ["Numbers of the first week.", false]]) {
     const f = workspaceFixture({ [live]: note("Numbers of the first week."), [page]: note(inPage) });
     await f.service.scan();
-    await f.service.tidyTaskFiles({ now: Date.parse("2026-12-22T00:00:00Z") });
+    await f.service.taskFiles.tidyTaskFiles({ now: Date.parse("2026-12-22T00:00:00Z") });
     assert.equal(f.files.get(page).includes(id), kept, inPage);
     assert.equal(f.files.get(page).includes("412 sign-ups"), kept, inPage);
     assert.ok(f.files.get(live).includes(id));

@@ -39,18 +39,15 @@ const fail = msg => { throw new Error(msg); };
 const clone = v => JSON.parse(JSON.stringify(v));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const isClosed = s => s === "done" || s === "canceled";
 const isCand = r => r?.nativeKind === "mention" || r?.nativeKind === "request";
 const editorHashOf = (raw, h) => (raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(openEditorMod().plain(raw)) : h);
 const dirOf = p => p.slice(0, p.lastIndexOf("/") + 1);
 const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
-const toTime = v => { const at = Date.parse(v || ""); return Number.isFinite(at) ? at : 0; };
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
 const storedLinks = (shown, moved) => [...new Set(shown.flatMap(p => (moved && has(moved, p) ? moved[p] : [p])))];
 const stampOf = s => { const ms = statMtimeMs(s); return ms > 0 ? `${s.size}:${ms}:${s.ctime ?? 0}` : null; };
 
-const DAY_MS = 86400000;
 const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
 const VOLATILE_KEYS = ["documentHash", "editorHash", "line", "endLine", "primaryLine"];
 const EMPTY_RECORDS = Object.freeze({ changed: Object.freeze([]), removed: Object.freeze([]), headsOnly: Object.freeze([]) });
@@ -100,15 +97,6 @@ function deepFreeze(v) {
   Object.freeze(v);
   for (const k of Object.keys(v)) deepFreeze(v[k]);
   return v;
-}
-
-function buildChildMap(records, filter = null) {
-  const map = new Map();
-  for (const r of records) {
-    const pid = r.values?.parentId;
-    if (pid && (!filter || filter(pid))) pushMap(map, pid, r);
-  }
-  return map;
 }
 
 function recordsDelta(prev, next, derivedBefore) {
@@ -222,7 +210,7 @@ class WorkspaceService {
       storeReadyFor: "", writtenParses: new Map(), sourceCacheTimer: null, sourceCacheDirty: false, sourceCacheWrite: null,
       quarantine: new Map(), vaultGeneration: 0, relationMemo: new WeakMap(), projections: new WeakMap(),
       recorded: { archived: new Set(), deleted: new Set() }, packTimer: null, packStarted: false, packResult: null,
-      repairTimer: null, movesSeen: 0, parentTitles: null, outdated: new Set(),
+      movesSeen: 0, outdated: new Set(),
     });
     this.firstPublication = new Promise(resolve => { this.firstPublished = resolve; });
   }
@@ -244,6 +232,7 @@ class WorkspaceService {
   syncDiscussionProjections() { return this.discussions.syncDiscussionProjections(); }
   syncTaskComments(taskId) { return this.discussions.syncTaskComments(taskId); }
   projectDiscussionsAgain() { this.discussions.again(); }
+  get taskFiles() { return (this._taskFiles ||= new (require("./task-files").TaskFiles)(this)); }
   get unsettled() { return (this._unsettled ||= new (unsettledMod().UnsettledTasks)()); }
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
@@ -624,7 +613,7 @@ class WorkspaceService {
       if (oldPath === place("scope") || f.path === place("scope")) return onScope();
       if (hiddenPath(oldPath) && hiddenPath(f.path)) return;
       if ((!this.couldHoldSources(f.path, f) && !this.couldHoldSources(oldPath, f)) || (inStore(oldPath) && inStore(f.path))) return;
-      if (validLogin(this.actor)) this.scheduleRepair();
+      if (validLogin(this.actor)) this.taskFiles.scheduleRepair();
       if (this.allowedSource(Array.isArray(f.children) ? `${f.path}/orbit-scope-probe.md` : f.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, f.path, f)) this.schedule();
     }));
@@ -642,7 +631,7 @@ class WorkspaceService {
           paths: [...new Set(changed.map(id => this.records.get(id)?.source?.path).filter(Boolean))],
         });
       }
-      if (validLogin(this.actor)) this.scheduleRepair();
+      if (validLogin(this.actor)) this.taskFiles.scheduleRepair();
     }));
   }
   pulled(detail) {
@@ -1097,32 +1086,8 @@ class WorkspaceService {
       this.recorded.deleted.delete(id);
     }
     this.relationRowsShown = this.relationRows();
-    this.maybeScheduleRepair(next, documents, failed, key);
+    this.taskFiles.maybeScheduleRepair(next, documents, failed, key);
     return change;
-  }
-
-  maybeScheduleRepair(next, documents, failed, key) {
-    const { isLiveTaskPath, isRolledTaskPath } = personalMod();
-    const vals = [...next.values()];
-    const pIds = [...new Set(vals.filter(r => r.source.personal && r.values.parentId).map(r => r.values.parentId))].sort();
-    const titles = stable(pIds.map(id => [id, next.get(id)?.values.title ?? null]));
-    const canAct = validLogin(this.actor);
-    const ownLive = canAct ? [...documents.keys()].find(p => isLiveTaskPath(p) && documents.get(p)?.values.owner === this.actor && !failed.has(p)) : "";
-    const needsOwn = canAct && vals.some(r => (
-      r.source.personal && documents.get(r.source.path)?.values.owner === this.actor
-      && canEdit(r, this.actor, { admin: false }) && this.needsRepair(r.values, r.source.text, r.source.path, next.get(r.values.parentId)?.values.title)
-    ));
-    const hasDup = [...failed.entries()].some(([p, prob]) => prob.stage === "duplicate-id" && isRolledTaskPath(p));
-    const liveHeavy = Boolean(ownLive && ((documents.get(ownLive)?.file?.stat?.size || 0) > 262144 || vals.some(r => r.source.path === ownLive && isClosed(r.values.status))));
-    const needsStartup = this.parentTitles === null && canAct && (needsOwn || hasDup || liveHeavy);
-    if ((this.parentTitles !== null && titles !== this.parentTitles && canAct) || needsStartup || (needsOwn && this.repairScheduledFor !== key)) {
-      this.repairScheduledFor = key;
-      this.scheduleRepair();
-    }
-    this.parentTitles = titles;
-    if (canAct && vals.some(r => r.source.personal && isRolledTaskPath(r.source.path) && !isClosed(r.values.status) && documents.get(r.source.path)?.values.owner === this.actor)) {
-      this.scheduleRepair();
-    }
   }
 
   orderSources(files, rank) {
@@ -1500,9 +1465,10 @@ class WorkspaceService {
   async audit(data) {
     this.assertWrite();
     const observer = this.actor, id = await this.appendHistory(observer, data, () => this.assertActor(observer));
-    if (typeof data.taskId === "string" && /-completed$/.test(data.action || "")) this.explained.set(data.taskId, this.flushes);
+    if (typeof data.taskId === "string" && /-completed$/.test(data.action || "")) this.explain([data.taskId]);
     return id;
   }
+  explain(ids) { for (const id of ids) this.explained.set(id, this.flushes); }
   async appendHistory(observer, data, check) {
     const adapter = this.adapter, id = newId(), rec = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
     const p = recordAt("history", id, rec.at), tmp = `${p}.tmp`, text = `${JSON.stringify(rec)}\n`;
@@ -1601,6 +1567,9 @@ class WorkspaceService {
     if (typeof this.plugin.extension?.ensureMemberFolders !== "function") fail("Identity member folders are unavailable; reload Identity before creating tasks.");
     const folders = await this.plugin.extension.ensureMemberFolders(login), p = folders?.tasksPath;
     if (!safePath(p) || !folders.memberFolder || !within(p, folders.memberFolder)) fail("Identity returned an unsafe member task path.");
+    return this.admitTaskPage(p);
+  }
+  admitTaskPage(p) {
     this.plugin.validateNotePath(p);
     this.personalPaths.add(p);
     if (!this.allowedSource(p)) fail("The member task note is explicitly excluded.");
@@ -2082,369 +2051,6 @@ class WorkspaceService {
     );
   }
 
-  scheduleRepair() { if (!this.disposed) armTimer(this, "repairTimer", 2500, () => { void this.repairRelations().catch(() => {}); }); }
-  needsRepair(data, text, p, title) { return Boolean(this.staleRelations(data, this.metaHints(text, p))) || personalMod().staleParentLabel(text, title); }
-  async repairRelations() {
-    const actor = this.actor;
-    if (this.disposed || !validLogin(actor)) return;
-    await this.scan();
-    return this.enqueue(async () => {
-      try { this.assertActor(actor); } catch { return; }
-      await this.readyAccess();
-      if (this.diagnostics.length) return;
-      if (!(await this.movesRead())) { this.repairScheduledFor = null; return; }
-      const files = new Map(), title = id => this.records.get(id)?.values.title;
-      for (const r of this.records.values()) {
-        if (!r.source?.personal || this.documents.get(r.source.path)?.values.owner !== actor || !canEdit(r, actor, { admin: false })) continue;
-        if (this.needsRepair(r.values, r.source.text, r.source.path, title(r.values.parentId))) pushMap(files, r.source.path, r.id);
-      }
-      let wrote = false;
-      for (const [p, ids] of files) {
-        const rec = this.records.get(ids[0]);
-        try {
-          const file = this.fileAt(p);
-          this.assertSourceEditor(rec, file, actor);
-          this.assertEditDoc(p, this.documents.get(p), actor);
-          await this.queueEdit(p, () => processNote(this.vault, file, raw => {
-            this.assertSourceEditor(rec, file, actor);
-            if (digest(raw) !== rec.source.documentHash) fail("Member task note changed; the next run repairs it.");
-            const liveDoc = this.documentSnapshot(p, raw);
-            assertCanEdit(liveDoc, actor);
-            this.assertEditDoc(p, liveDoc, actor);
-            const { parsePersonalTasks, updatePersonalTask } = personalMod();
-            let next = raw;
-            for (const id of ids) {
-              const task = parsePersonalTasks(next)?.tasks.find(i => i.data.id === id);
-              if (!task || !this.needsRepair(task.data, task.text, p, title(task.data.parentId))) continue;
-              const patch = this.staleRelations(task.data, this.metaHints(task.text, p)) || {};
-              next = updatePersonalTask(next, id, patch, this.taskContext(p, { ...task.data, ...patch }));
-            }
-            this.prepareWritten(p, next);
-            wrote ||= next !== raw;
-            return next;
-          }));
-        } catch {}
-      }
-      if (wrote) await this.scan();
-    }).then(() => this.tidyTaskFiles());
-  }
-  isFolderRolled(p, folder) { return personalMod().isRolledTaskPath(p) && p.startsWith(folder) && !p.slice(folder.length).includes("/"); }
-  quarantinedDuplicatePages(live) {
-    const folder = dirOf(live);
-    return [...this.quarantine.entries()].filter(([p, q]) => q.stage === "duplicate-id" && this.isFolderRolled(p, folder)).map(([p]) => p);
-  }
-  async healRolledDuplicates(actor, live) {
-    const pages = this.quarantinedDuplicatePages(live);
-    if (!pages.length) return 0;
-    await this.readyAccess();
-    const liveFile = this.fileAt(live);
-    if (!(liveFile instanceof TFile) || !this.allowedSource(live)) return 0;
-    const liveRec = [...this.records.values()].find(r => r.source.path === live);
-    if (liveRec) this.assertSourceEditor(liveRec, liveFile, actor);
-    const { parsePersonalTasks, removeBlocks, sameTaskBlock } = personalMod();
-    const rawLive = await this.vault.read(liveFile), liveParsed = parsePersonalTasks(rawLive);
-    if (!liveParsed || this.documentSnapshot(live, rawLive).values.owner !== actor) return 0;
-    const liveTasks = new Map(liveParsed.tasks.map(task => [task.data.id, task]));
-    let healed = 0;
-    for (const page of pages) {
-      const pageFile = this.fileAt(page);
-      if (!(pageFile instanceof TFile) || !this.allowedSource(page)) continue;
-      try {
-        this.assertActor(actor);
-        if (pageFile.path !== page || this.fileAt(page) !== pageFile || !this.allowedSource(page)) continue;
-        this.plugin.validateNotePath(page);
-        const rawPage = await this.vault.read(pageFile), snap = this.documentSnapshot(page, rawPage);
-        if (snap.values.owner !== actor) continue;
-        assertCanEdit(snap, actor);
-        this.assertEditDoc(page, snap, actor);
-        this.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
-        const parsed = parsePersonalTasks(rawPage);
-        if (!parsed) continue;
-        const dupIds = parsed.tasks.filter(t => liveTasks.has(t.data.id) && sameTaskBlock(liveTasks.get(t.data.id), t)).map(t => t.data.id);
-        if (!dupIds.length) continue;
-        const nextPage = removeBlocks(rawPage, dupIds).raw;
-        if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
-        scanMarkdown(page, nextPage, parseYaml, this.members());
-        await this.queueEdit(page, () => processNote(this.vault, pageFile, cur => {
-          this.assertActor(actor);
-          this.assertEditDoc(page, this.documentSnapshot(page, cur), actor);
-          if (digest(cur) !== digest(rawPage)) fail("Rolled task note changed during duplicate cleanup.");
-          return nextPage;
-        }));
-        await this.audit({ action: "tasks-deduplicated", actor, ids: dupIds, path: page, live });
-        healed += dupIds.length;
-        await this.scan();
-      } catch {}
-    }
-    return healed;
-  }
-  async tidyTaskFiles({ now = Date.now() } = {}) {
-    if (this.tidying) return this.tidying;
-    this.tidying = (async () => {
-      const actor = this.actor;
-      if (this.disposed || !validLogin(actor) || this.diagnostics.length || Date.now() < (this.tidyAfter || 0)) return null;
-      const span = this.plugin.logger?.span?.("tasks.rollover"), result = { returned: 0, rolled: 0, pages: [], failed: 0, skipped: "" };
-      let deduplicated = 0;
-      try {
-        const live = this.ownTaskFile(actor);
-        if (!live) { result.skipped = "no-task-file"; return result; }
-        const back = this.returnPlan(actor, live), dupPages = this.quarantinedDuplicatePages(live);
-        const due = !back.size ? await this.rollDue(actor, live, now) : false;
-        if (!back.size && !due && !dupPages.length) { result.skipped = "nothing-due"; return result; }
-        if (!back.size && !dupPages.length && !(await this.rollPlan(actor, live, now)).size) {
-          await this.markRolled(actor, now);
-          result.skipped = "nothing-eligible";
-          return result;
-        }
-        const { withSyncHold, whyNotSettled } = holdMod(), unsettled = await whyNotSettled(this.app);
-        if (unsettled) { result.skipped = unsettled; this.tidyAfter = Date.now() + 600000; return result; }
-        await withSyncHold(this.app, { reason: "moving finished tasks" }, async () => {
-          await this.scan();
-          await this.enqueue(async () => {
-            this.assertActor(actor);
-            if (this.diagnostics.length) fail("Resolve workspace diagnostics before moving tasks.");
-            deduplicated += await this.healRolledDuplicates(actor, live);
-            const move = async (from, to, ids, action) => {
-              try { await this.moveTaskBlocks(actor, from, to, ids, action); await this.scan(); return true; }
-              catch (e) { result.failed++; this.warn("tasks.rollover-failed", { path: to, error: errName(e) }); await this.scan(); return false; }
-            };
-            for (const [page, ids] of this.returnPlan(actor, live)) if (await move(page, live, ids, "tasks-returned")) result.returned += ids.length;
-            if (!await this.rollDue(actor, live, now)) return;
-            const p = await this.rollPlan(actor, live, now);
-            await this.markRolled(actor, now);
-            for (const [page, ids] of p) if (await move(live, page, ids, "tasks-rolled")) { result.rolled += ids.length; result.pages.push(page); }
-          });
-          if (result.failed) this.tidyAfter = Date.now() + 600000;
-          await this.scan();
-        });
-        return result;
-      } catch (e) {
-        result.skipped = e?.beforeWork ? "sync-busy" : "failed";
-        this.tidyAfter = Date.now() + 600000;
-        if (!e?.beforeWork) this.warn("tasks.rollover-failed", { error: errName(e) });
-        return result;
-      } finally {
-        span?.end({ returned: result.returned, rolled: result.rolled, deduplicated, pages: result.pages.length, failed: result.failed, skipped: result.skipped });
-      }
-    })().finally(() => { this.tidying = null; });
-    return this.tidying;
-  }
-  ownTaskFile(actor) {
-    const { isLiveTaskPath } = personalMod();
-    const paths = [...this.documents].filter(([p, doc]) => isLiveTaskPath(p) && doc.values.owner === actor && !this.quarantine.has(p)).map(([p]) => p);
-    return paths.length === 1 ? paths[0] : "";
-  }
-  returnPlan(actor, live) {
-    const folder = dirOf(live), p = new Map();
-    const rolled = [...this.records.values()].filter(r => {
-      const rp = r.source?.path;
-      return Boolean(r.source?.personal && this.isFolderRolled(rp, folder) && this.documents.get(rp)?.values.owner === actor && !this.quarantine.has(rp));
-    });
-    if (!rolled.length) return p;
-    const byId = new Map(rolled.map(r => [r.id, r])), children = buildChildMap(rolled, pid => byId.has(pid));
-    const roots = new Set(), added = new Set();
-    for (const r of rolled) {
-      if (isClosed(r.values.status)) continue;
-      let root = r;
-      const seen = new Set([root.id]);
-      while (root.values.parentId && byId.has(root.values.parentId) && !seen.has(root.values.parentId)) {
-        seen.add(root.values.parentId);
-        root = byId.get(root.values.parentId);
-      }
-      roots.add(root.id);
-    }
-    for (const rootId of roots) {
-      const stack = [byId.get(rootId)];
-      while (stack.length) {
-        const cur = stack.pop();
-        if (!cur || added.has(cur.id)) continue;
-        added.add(cur.id);
-        pushMap(p, cur.source.path, cur.id);
-        for (const child of [...(children.get(cur.id) || [])].reverse()) stack.push(child);
-      }
-    }
-    return p;
-  }
-  async changeTimes(records) {
-    let touched = new Map();
-    try { touched = await this.historyStore.touched(records.map(r => r.id)); } catch { touched = new Map(); }
-    return new Map(records.map(r => {
-      const rank = Number(r.values.rank), ranked = Number.isFinite(rank) && Math.abs(rank) >= 1e11 ? Math.abs(rank) : 0;
-      return [r.id, Math.max(toTime(r.values.updatedAt), toTime(r.values.createdAt), ranked, toTime(touched.get(r.id)))];
-    }));
-  }
-  async rollDue(actor, live, now) {
-    if (now - (await this.rolledAt(actor)) < DAY_MS) return false;
-    if ((this.fileAt(live)?.stat?.size || 0) > 262144) return true;
-    const closed = [...this.records.values()].filter(r => r.source.path === live && r.source.personal && isClosed(r.values.status));
-    if (!closed.length) return false;
-    const times = await this.changeTimes(closed);
-    return closed.some(r => times.get(r.id) > 0 && times.get(r.id) < now - 90 * DAY_MS);
-  }
-  async rolledAt(actor) {
-    if (!this.rollTimes) {
-      this.rollTimes = {};
-      try {
-        const p = this.localFile("rollover.json");
-        if (await this.adapter.exists(p)) {
-          const s = JSON.parse(await this.adapter.read(p));
-          if (s?.schema === 1 && s.last && typeof s.last === "object") this.rollTimes = s.last;
-        }
-      } catch { this.rollTimes = {}; }
-    }
-    return Number(this.rollTimes[actor]) || 0;
-  }
-  async markRolled(actor, now) {
-    await this.rolledAt(actor);
-    this.rollTimes[actor] = now;
-    try {
-      await atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
-        allowHiddenRoots: this.localHiddenRoots(),
-      });
-    } catch {}
-  }
-  async linkedBlocks(path) {
-    const cache = this.app.metadataCache, resolved = cache?.resolvedLinks, adapter = this.adapter;
-    if (!resolved || typeof resolved !== "object") return null;
-    const linked = new Set();
-    try {
-      const folder = place("canvases");
-      for (const f of await adapter.exists(folder) ? (await adapter.list(folder)).files.filter(n => /\.canvas$/i.test(n)) : []) {
-        const nodes = JSON.parse(await adapter.read(f))?.nodes;
-        for (const node of Array.isArray(nodes) ? nodes : []) {
-          const b = /^#\^(orbit-[0-9a-f-]{36})$/.exec(String(node?.subpath || ""));
-          if (node?.type === "file" && node.file === path && b) linked.add(b[1]);
-        }
-      }
-    } catch { return null; }
-    for (const [source, targets] of Object.entries(resolved)) {
-      if (source === path || !/\.md$/i.test(source) || !targets || !has(targets, path)) continue;
-      let refs = null;
-      try { refs = typeof cache.getCache === "function" ? cache.getCache(source) : cache.getFileCache?.(this.fileAt(source)); } catch { refs = null; }
-      if (!refs) return null;
-      for (const ref of [...(refs.links || []), ...(refs.embeds || []), ...(refs.frontmatterLinks || [])]) {
-        const b = /#\^(orbit-[0-9a-f-]{36})\s*$/.exec(String(ref?.link || ""));
-        if (b) linked.add(b[1]);
-      }
-    }
-    return linked;
-  }
-  async rollPlan(actor, live, now) {
-    const p = new Map(), linked = await this.linkedBlocks(live);
-    if (!linked) return p;
-    const all = [...this.records.values()], own = all.filter(r => r.source.path === live && r.source.personal);
-    const times = await this.changeTimes(own), children = buildChildMap(all), byId = new Map(all.map(r => [r.id, r]));
-    const settled = r => r.source.path === live && r.source.personal === true && isClosed(r.values.status)
-      && times.get(r.id) > 0 && times.get(r.id) < now - 30 * DAY_MS && !linked.has(r.source.blockId) && canEdit(r, actor, { admin: false });
-    const whole = new Map(), visiting = new Set();
-    const movable = r => {
-      if (whole.has(r.id)) return whole.get(r.id);
-      if (visiting.has(r.id)) return false;
-      visiting.add(r.id);
-      const res = settled(r) && (children.get(r.id) || []).every(movable);
-      visiting.delete(r.id);
-      whole.set(r.id, res);
-      return res;
-    };
-    const moving = new Set(own.filter(movable).map(r => r.id));
-    for (let again = true; again;) {
-      again = false;
-      for (const r of all) if (!moving.has(r.id)) {
-        for (const id of Array.isArray(r.values?.blockedBy) ? r.values.blockedBy : []) {
-          for (let up = byId.get(id); up && moving.has(up.id); up = byId.get(up.values.parentId)) { moving.delete(up.id); again = true; }
-        }
-      }
-    }
-    for (const root of own.filter(r => moving.has(r.id) && !moving.has(r.values.parentId))) {
-      const ids = [], stack = [root];
-      let newest = 0;
-      while (stack.length) {
-        const r = stack.pop();
-        ids.push(r.id);
-        newest = Math.max(newest, times.get(r.id));
-        stack.push(...(children.get(r.id) || []).filter(c => moving.has(c.id)).reverse());
-      }
-      const page = personalMod().rolledTaskPath(live, newest);
-      if (!p.has(page)) p.set(page, []);
-      p.get(page).push(...ids);
-    }
-    return p;
-  }
-  rolledDocument(member, p, eol) {
-    const { MANAGED_NOTICE, rolledTitle, emptyRegion } = personalMod();
-    return `${serialize({ added: todayIso(), updated: todayIso(), ...pageProperties(member) })}\n${MANAGED_NOTICE}\n\n# ${rolledTitle(p)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
-  }
-  async moveTaskBlocks(actor, from, to, ids, action) {
-    this.assertActor(actor);
-    await this.readyAccess();
-    if (!ids.length) return;
-    const { isRolledTaskPath, parsePersonalTasks, removeBlocks, insertBlocks, sameTaskBlock, updatePersonalTask } = personalMod();
-    const fromFile = this.fileAt(from), toFile = this.fileAt(to), first = this.records.get(ids[0]), members = this.members();
-    if (!first || ids.some(id => this.records.get(id)?.source.path !== from)) fail("A task to move is no longer in its note.");
-    this.assertSourceEditor(first, fromFile, actor);
-    if (toFile && !(toFile instanceof TFile)) fail("The member task path is not a Markdown file.");
-    if (!toFile && !isRolledTaskPath(to)) fail("The member task note is missing.");
-    this.plugin.validateNotePath(to);
-    this.personalPaths.add(to);
-    if (!this.allowedSource(to)) fail("The member task note is explicitly excluded.");
-    this.assertEditDoc(from, this.documents.get(from), actor);
-    this.assertAccess(toFile ? "edit" : "create", to, { ...(toFile ? { doc: this.accessDoc(this.documents.get(to)) } : {}), actor });
-    await this.queueEdits([from, to], async () => {
-      const rawFrom = await this.vault.read(fromFile), rawTo = toFile ? await this.vault.read(toFile) : null;
-      if (digest(rawFrom) !== this.files.get(from) || (toFile && digest(rawTo) !== this.files.get(to))) fail("A member task note changed; the next run moves the tasks.");
-      const fromDoc = this.documentSnapshot(from, rawFrom), toDoc = toFile ? this.documentSnapshot(to, rawTo) : null;
-      assertCanEdit(fromDoc, actor);
-      this.assertEditDoc(from, fromDoc, actor);
-      if (toFile) { this.assertSourceEditor(toDoc, toFile, actor); assertCanEdit(toDoc, actor); this.assertEditDoc(to, toDoc, actor); }
-      else this.assertAccess("create", to, { actor });
-      const base = rawTo ?? this.rolledDocument(fromDoc.values.owner || actor, to, rawFrom.includes("\r\n") ? "\r\n" : "\n");
-      const there = new Map((parsePersonalTasks(base)?.tasks || []).map(t => [t.data.id, t])), taken = removeBlocks(rawFrom, ids);
-      for (const b of taken.blocks) if (there.has(b.data.id) && !sameTaskBlock(there.get(b.data.id), b)) {
-        fail("A task is in both member task notes with different data; both are kept for review.");
-      }
-      const fresh = taken.blocks.filter(b => !there.has(b.data.id)), moved = new Set(ids), title = id => this.records.get(id)?.values.title;
-      const ctx = (p, data, inside) => ({
-        path: p,
-        parent: !data.parentId ? null
-          : inside(data.parentId) ? { title: title(data.parentId), path: p, blockId: `orbit-${data.parentId}` }
-            : moved.has(data.parentId) ? { title: title(data.parentId), path: to, blockId: `orbit-${data.parentId}` }
-              : this.parentLink(data.parentId) || null,
-      });
-      let nextTo = insertBlocks(base, fresh);
-      for (const b of fresh) nextTo = updatePersonalTask(nextTo, b.data.id, {}, ctx(to, b.data, id => moved.has(id) || there.has(id)));
-      let nextFrom = taken.raw;
-      for (const t of parsePersonalTasks(nextFrom)?.tasks || []) if (moved.has(t.data.parentId)) nextFrom = updatePersonalTask(nextFrom, t.data.id, {}, ctx(from, t.data, () => false));
-      for (const [p, text] of [[to, nextTo], [from, nextFrom]]) this.prepareWritten(p, text, members, "Member task note exceeds 1 MiB; no text was written.");
-      const check = () => { this.assertActor(actor); if (!this.allowedSource(to) || !this.allowedSource(from)) fail("The member task note left the allowed scope."); };
-      check();
-      let created = null;
-      if (toFile) {
-        await processNote(this.vault, toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
-      } else {
-        if (this.fileAt(to)) fail("Member task note appeared; retry without replacing it.");
-        created = await this.vault.create(to, nextTo);
-      }
-      try {
-        await processNote(this.vault, fromFile, cur => {
-          this.assertSourceEditor(first, fromFile, actor);
-          check();
-          if (digest(cur) !== digest(rawFrom)) fail("A member task note changed; the next run moves the tasks.");
-          return nextFrom;
-        });
-      } catch (err) {
-        try {
-          const f = created || toFile;
-          if (digest(await this.vault.read(f)) === digest(nextTo)) {
-            if (created) { if (typeof this.vault.delete === "function") await this.vault.delete(f); else await this.adapter.remove(to); }
-            else await processNote(this.vault, f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
-          }
-        } catch (undo) { this.warn("tasks.rollover-undo-failed", { path: to, error: errName(undo) }); }
-        throw err;
-      }
-    });
-    for (const id of ids) this.explained.set(id, this.flushes);
-    await this.audit({ action, actor, ids, path: from, to });
-  }
   movedBetweenTaskFiles([before, after]) {
     const only = s => Object.keys(s).every(k => k === "id" || k === "source") && s.source && Object.keys(s.source).length === 1 && typeof s.source.path === "string";
     if (!only(before) || !only(after)) return false;
@@ -2601,8 +2207,9 @@ class WorkspaceService {
   }
   dispose() {
     this.disposed = true;
-    clearTimers(this, "timer", "settleTimer", "packTimer", "repairTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer");
+    clearTimers(this, "timer", "settleTimer", "packTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer");
     this._boards?.dispose();
+    this._taskFiles?.dispose();
     void this.writeSourceCache();
     void this.flushHistory({ final: true }).catch(() => {}).finally(() => this.flushBaseline());
     void this._historyStore?.dispose?.()?.catch?.(() => {});

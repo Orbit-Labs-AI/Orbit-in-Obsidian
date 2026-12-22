@@ -304,7 +304,7 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
   await f.service.scan();
   assert.equal(f.service.list().length, 30);
   assert.equal(f.parseYamlCalls(), 30);
-  assert.equal(f.service.repairTimer, null);
+  assert.equal(f.service.taskFiles.repairTimer, null);
 
   f.resetParseYamlCalls();
   const readCountBefore = f.reads.length;
@@ -517,7 +517,7 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
     [rolledPath("alice")]: frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, cleanQ1),
   });
   await treeFx.service.scan();
-  const plan = treeFx.service.returnPlan("alice", memberPath("alice"));
+  const plan = treeFx.service.taskFiles.returnPlan("alice", memberPath("alice"));
   assert.deepEqual(plan.get(rolledPath("alice")), [parentId, childId, grandchildId]);
 
   const dupFx = createServiceFixture({
@@ -531,7 +531,7 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   assert.equal("stage" in q[0], false);
   assert.ok(dupFx.service.get(dupId));
 
-  const tidy = await dupFx.service.tidyTaskFiles({ now: Date.parse("2026-11-14T12:00:00.000Z") });
+  const tidy = await dupFx.service.taskFiles.tidyTaskFiles({ now: Date.parse("2026-11-14T12:00:00.000Z") });
   assert.equal(dupFx.service.quarantined().length, 0);
   assert.equal(tidy.returned, 3);
   assert.ok(dupFx.service.get(parentId)?.source.path === memberPath("alice"));
@@ -559,7 +559,7 @@ test("a finished task that was opened again moves back only while a settled Orbi
       },
     } };
     await f.service.scan();
-    const tidy = await f.service.tidyTaskFiles();
+    const tidy = await f.service.taskFiles.tidyTaskFiles();
     assert.deepEqual([tidy.skipped, tidy.returned, calls, warned], [skipped, skipped ? 0 : 1, log, []]);
     assert.equal(f.files.get(memberPath("alice")).includes("Opened again"), !skipped);
   }
@@ -672,7 +672,7 @@ test("a relation is stored on the task that was edited, goes from both tasks whe
   await f.service.quiet();
   assert.deepEqual(f.service.get(a.id).relatedIds, [bOwnerOnly.id]);
 
-  await f.service.repairRelations();
+  await f.service.taskFiles.repairRelations();
   assert.deepEqual(f.service.get(a.id).values.related, [bOwnerOnly.id]);
 });
 
@@ -1162,7 +1162,7 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   const aliceTasks = memberPath("alice");
   const movedTarget = rolledPath("alice", "2026 Q1");
   deniedFolders.add(movedTarget);
-  await assert.rejects(f.service.moveTaskBlocks("alice", aliceTasks, movedTarget, [localTask.id], "tasks-rolled"), /Access rules restrict/);
+  await assert.rejects(f.service.taskFiles.moveTaskBlocks("alice", aliceTasks, movedTarget, [localTask.id], "tasks-rolled"), /Access rules restrict/);
   deniedFolders.delete(movedTarget);
 
   f.plugin.access.can = () => ({ ok: false, reason: "loading", owners: ["bob"], enforced: false });
