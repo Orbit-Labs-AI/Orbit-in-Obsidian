@@ -19,6 +19,11 @@ function expected(info, to, actor, { requester, canEditPage }) {
 }
 
 describe("review steps", () => {
+  it("the review ballot keeps its two choices in protocol order", () => {
+    const { OPTIONS } = require("../collab/review-options.js");
+    assert.deepEqual(OPTIONS.map(o => [o.id, o.label]), [["approve", "通过"], ["revise", "需修改"]]);
+  });
+
   it("one rule decides every step: reviewers give verdicts, writers report revisions, and an approved page reopens for its people", () => {
     let checked = 0;
     for (const roster of ROSTERS) for (const state of STATES) for (const to of STATES) for (const actor of ACTORS) for (const requester of ["", "quinn"]) for (const canEditPage of [false, true]) {

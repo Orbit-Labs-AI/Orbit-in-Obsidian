@@ -57,10 +57,10 @@ Use this matrix to identify every file that MUST update before finishing a code 
 
 | Change Category | Required Repository Updates | Required Team-Vault Updates (when authorized) |
 | --- | --- | --- |
-| **Plugin UI control, menu item, view, or workflow** | Affected guide in `docs/human/{en-US,zh-CN}/orbit-collab/`, `Obsidian/<plugin>/README.md` + `README.zh-CN.md`, and `docs/agent/orbit-collab/architecture-and-contracts.md` if behavior contracts changed | Member usage guide for that workflow + refreshed UI screenshots when visual layout changed |
+| **Plugin UI control, menu item, view, or workflow** | Affected guide in `docs/human/{en-US,zh-CN}/orbit-collab/`, `Obsidian/<plugin>/README.md` + `README.zh-CN.md`, and the contract page of the subject in `docs/agent/orbit-collab/contract/` if behavior contracts changed | Member usage guide for that workflow + refreshed UI screenshots when visual layout changed |
 | **Plugin setting or `sync.json` policy behavior** | Affected guide in `docs/human/{en-US,zh-CN}/orbit-collab/`, `Obsidian/<plugin>/README.md` + `README.zh-CN.md`, and `Obsidian/orbit-collab-core/CONTRACT.md` | Member guide or admin guide covering the setting |
 | **`agent.mjs` operation, input field, or error code** | `docs/agent/orbit-collab/agent-bridge-reference.md`, `Obsidian/orbit-collab-core/CONTRACT.md`, and `Obsidian/<plugin>/README.md` + `README.zh-CN.md` | Vault collaboration interface reference and agent guides |
-| **Shared `orbit-core` / `orbit-collab-core` boundary, bundler, or `app.orbit` capability** | `docs/agent/orbit-collab/architecture-and-contracts.md`, `docs/human/{en-US,zh-CN}/orbit-collab/architecture.md`, `Obsidian/orbit-core/README*.md`, `Obsidian/orbit-collab-core/README*.md` | Suite architecture / the team's suite maintenance guide |
+| **Shared `orbit-core` / `orbit-collab-core` boundary, bundler, or `app.orbit` capability** | `docs/agent/orbit-collab/architecture.md`, `docs/agent/orbit-collab/architecture.zh-CN.md`, `Obsidian/orbit-core/README*.md`, `Obsidian/orbit-collab-core/README*.md` | Suite architecture / the team's suite maintenance guide |
 | **New plugin or suite version bump** | `docs/human/{en-US,zh-CN}/orbit-collab/index.md`, root `README.md` + `README.zh-CN.md`, `AGENTS.md`, `docs/releases.md`, `Obsidian/orbit-collab-core/CHANGELOG.md` + `CHANGELOG.zh-CN.md`, and per-plugin `CHANGELOG`s | Member overview, installation/update guide, and changelog announcement |
 
 ## 5. Pre-Completion Verification Checklist
