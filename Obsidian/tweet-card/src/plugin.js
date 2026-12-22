@@ -470,10 +470,14 @@ class TweetCardPlugin extends Plugin {
 
   refreshCardsOf(text) {
     const ids = this.cardIdsOf(text);
-    this.store.forget([...ids]);
+    const unmounted = new Set(ids);
     for (const h of this.mountedHosts()) {
-      if (ids.has(h.orbitCard.ref.id)) this.remount(h, { force: true, keep: h.orbitCard.shown });
+      const { ref, shown } = h.orbitCard;
+      if (!ids.has(ref.id)) continue;
+      unmounted.delete(ref.id);
+      this.remount(h, { force: true, keep: shown });
     }
+    this.store.forget(unmounted);
     return ids.size;
   }
 
