@@ -33,7 +33,7 @@ Orbit runs in the desktop app of Obsidian, version 1.14 or newer, on macOS, Wind
 | The Team edition in a vault of your own | Download the installer from the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases) and start it. See [Install Orbit in your own vault](docs/human/en-US/orbit-collab/index.md#install-orbit-in-your-own-vault) |
 | The Personal edition | Follow [its guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md#install) |
 
-To install the Team edition from the source instead, you need Node.js 22.19 or newer. Take a vault without the Personal edition, because this way does not check it, and close it. Then run this in a clone of the branch `orbit-collab`. To update an earlier installation, add `--replace`:
+To install the Team edition from the source instead, you need Node.js 22.19 or newer. This way does not notice the Personal edition, so take a vault without it, and close that vault first. Then run this in a clone of the branch `orbit-collab`. To update an earlier installation, add `--replace`:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs

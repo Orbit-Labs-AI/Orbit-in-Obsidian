@@ -33,7 +33,7 @@ Orbit 在 Obsidian 桌面版里运行，需要 1.14 或更新的版本，支持 
 | 在自己的知识库里使用团队协作版 | 从[发布页面](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载安装程序并启动它。见[在自己的知识库里安装 Orbit](docs/human/zh-CN/orbit-collab/index.md#在自己的知识库里安装-orbit) |
 | 使用个人效率版 | 按[它的指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md#安装)操作 |
 
-也可以从源码安装团队协作版，需要 Node.js 22.19 或更高版本。这种方式不检查知识库里有没有个人效率版，请选一个没有它的知识库，并先关闭。然后在 `orbit-collab` 分支的克隆里运行下面的命令。要更新以前安装的版本，加上 `--replace`：
+也可以从源码安装团队协作版，需要 Node.js 22.19 或更高版本。这种方式不会发现知识库里的个人效率版，所以请选一个没有它的知识库，并先把它关闭。然后在 `orbit-collab` 分支的克隆里运行下面的命令。要更新以前安装的版本，加上 `--replace`：
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
