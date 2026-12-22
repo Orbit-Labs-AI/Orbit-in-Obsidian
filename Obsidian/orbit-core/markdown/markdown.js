@@ -4,7 +4,6 @@ const { createHash } = require("node:crypto");
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
 const { parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock, obsidianCommentMarks, startsObsidianComment } = require("./fences");
 const { splitFrontmatter, bodyEquivalent, parseSimpleFrontmatterYaml } = require("./frontmatter");
-const { parentsOf } = require("../tasks/task-tree");
 let _docAst = null;
 const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeSlice(text, start, end);
 
@@ -375,7 +374,7 @@ function linkChildren(records) {
       if (other && TASK_KINDS.has(other.nativeKind)) relate(other, r.id);
     }
   }
-  const parents = parentsOf(records);
+  const parents = require("../tasks/task-tree").parentsOf(records);
   for (const r of records) {
     const p = byId.get(parents.get(r.id));
     if (!p) continue;

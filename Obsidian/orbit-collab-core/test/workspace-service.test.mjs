@@ -763,12 +763,14 @@ test("a member's note stays editable when a colleague removes the parent of one 
   const whole = f.files.get(f.A);
   await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
   assert.deepEqual(f.place(f.child), [0, [], 0, f.parent], "the subtask stands at the top and keeps its stored parent");
+  await f.service.repairRelations();
   await f.look(() => f.put(f.A, whole));
   assert.deepEqual([f.place(f.parent), f.place(f.child)], [[0, [f.child], 1, ""], [1, [], 0, f.parent]], "it hangs under its parent again");
   assert.ok(f.files.get(f.B) === note, "nothing was written into bob's note meanwhile");
   await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
   await f.service.updateTask(f.own, { status: "in-progress" });
   await f.service.updateTask(f.child, { title: "Write a better text" });
+  assert.equal(f.place(f.child)[3], f.parent, "an edit of the subtask keeps its stored parent");
   await f.service.updateTask(f.child, { parentId: "" });
   const next = await f.service.createTask({ title: "Bob's next task", assignees: ["bob"] });
   assert.deepEqual([f.service.get(f.own).values.status, f.service.get(f.child).values.title, f.place(f.child)[3], f.service.has(next.id)], ["in-progress", "Write a better text", "", true]);

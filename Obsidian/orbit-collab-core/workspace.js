@@ -17,7 +17,6 @@ const { canonicalAuthors, documentAuthors, documentOwner } = require("./document
 const { DOCUMENTS_CHANGED, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { todayIso } = require("../orbit-core/runtime/dates");
-const { parentsOf, depthIn } = require("../orbit-core/tasks/task-tree");
 
 const storePagesMod = () => require("./store-pages");
 const canvasMod = () => require("./canvas");
@@ -28,6 +27,7 @@ const accountStateMod = () => require("./account-state");
 const relevanceMod = () => require("./relevance");
 const compactMod = () => require("./history-compact");
 const taskGraphMod = () => require("./task-graph");
+const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
 const stable = v => historyMod().stable(v);
 
@@ -1176,7 +1176,7 @@ class WorkspaceService {
     const key = keyOf(), since = new Date().toISOString();
     const prevRecs = this.records, prevDocs = this.documents, derivedBefore = new Map();
     for (const r of next.values()) if (prevRecs.get(r.id) === r) derivedBefore.set(r, derivedKey(r));
-    const tasks = [...next.values()].filter(r => r.source.managed), parents = parentsOf(tasks, id => next.get(id) || this.journal.get("task", id));
+    const { parentsOf, depthIn } = taskTreeMod(), tasks = [...next.values()].filter(r => r.source.managed), parents = parentsOf(tasks, id => next.get(id) || this.journal.get("task", id));
     for (const r of tasks) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
     linkChildren([...next.values()]);
     const hasQTask = [...failed.keys()].some(p => personalMod().isPersonalTaskPath(p) || within(p, place("tasks")));
