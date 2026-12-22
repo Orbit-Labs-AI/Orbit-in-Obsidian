@@ -410,6 +410,19 @@ describe("an option that the owner removes while it is ticked", () => {
     assert.deepEqual([host.api.get("ballot", KEY).values.choices, told(child)], [["c"], 0]);
   });
 
+  it("brings the saved ballot back when it was the only new tick, and nothing withdraws that ballot", async t => {
+    const { host, id, modal, child } = await openVote(t, { values });
+    await host.ballot(id, ["a"]);
+    await redraw(host);
+    tick(host, child, "a", "b");
+    assert.deepEqual(ticked(child), ["b"]);
+    await removeSecond(host);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [["a"], 1, true, null]);
+    modal.close();
+    await host.settle(20);
+    assert.deepEqual([host.api.get("ballot", KEY).values.choices, host.api.get("ballot", KEY).values.withdrawn], [["a"], false]);
+  });
+
   it("leaves a ballot that was saved with it as it is: it is void, nothing counts as unsaved, and closing the vote writes nothing", async t => {
     const { host, id, modal, child } = await openVote(t, { values });
     await host.ballot(id, ["b"]);

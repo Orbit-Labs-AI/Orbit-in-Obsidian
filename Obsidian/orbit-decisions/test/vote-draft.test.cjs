@@ -251,6 +251,8 @@ describe("the ballot follows the same rules", () => {
       [null, ["b", "c"], ["c"], true],
       [own("r1", ["a"]), ["a", "b"], ["a"], false],
       [own("r1", ["b"]), ["b", "c"], ["c"], true],
+      [own("r1", ["a"]), ["b"], ["a"], false],
+      [own("r1", ["other"], "Tea"), ["b"], ["other"], false],
       [own("r1", ["b"]), null, ["b"], false],
       [own("r1", ["b"], "", { conflicts: { choices: [] } }), null, ["b"], false],
     ]) {

@@ -117,7 +117,7 @@ class Ballot extends Section {
     this.noOther = !options.has("other");
     const left = this.choices.filter(id => options.has(id) || (id === "other" && this.written));
     if (left.length === this.choices.length || !this.dirty || this.saving) return false;
-    this.answer({ choices: left });
+    if (left.length) this.answer({ choices: left }); else this.restore();
     return true;
   }
 
