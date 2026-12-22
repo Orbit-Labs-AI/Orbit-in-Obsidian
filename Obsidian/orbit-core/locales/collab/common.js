@@ -1,6 +1,13 @@
 "use strict";
 
 module.exports = Object.assign({}, require("../shared/common"), {
+  "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.": "保存完成前你的账户发生了变化，因此没有做任何改动。请在 Orbit Identity 中确认当前账户后重试。",
+  "You are no longer an admin of this team, so your change to someone else's item was not saved.": "你已不是这个团队的管理员，因此没有保存你对他人内容的修改。",
+  "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.": "保存完成前 Orbit 被关闭或更新了，因此没有做任何改动。请重试。",
+  "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.": "共享日志里有一个文件暂时无法读取，因此没有做任何改动。请稍后重试。",
+  "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.": "共享日志里有一个文件暂时无法读取，Orbit 会自动重新读取。",
+  "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
+  "Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.": "Orbit Sync 暂时无法验证团队设置，未做任何更改，请稍后重试。",
   "Board": "看板",
   "Team activity": "团队动态",
   "Board and team activity": "看板与团队动态",

@@ -128,7 +128,7 @@ export function loadPlugin(overrides = {}) {
   return loadLocal(path.join(srcDir, "plugin.js"), host, { overrides: { ...cm, ...overrides } });
 }
 
-export async function bootPlugin(Plugin, app) {
+export async function bootPlugin(Plugin, app, { loadData = async () => null, saveData = async () => {} } = {}) {
   const plugin = new Plugin();
   plugin.app = app;
   plugin.manifest = { id: "orbit-comments", version: "0.0.0-test" };
@@ -137,8 +137,8 @@ export async function bootPlugin(Plugin, app) {
   plugin.registerView = () => {};
   plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   plugin.addSettingTab = () => {};
-  plugin.loadData = async () => null;
-  plugin.saveData = async () => {};
+  plugin.loadData = loadData;
+  plugin.saveData = saveData;
   plugin.loaded = true;
   await plugin.onload();
   return plugin;

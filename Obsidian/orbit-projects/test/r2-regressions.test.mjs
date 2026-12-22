@@ -286,7 +286,7 @@ test("R2 P1-7, P1-10 & #144 O(1): smart-bind filters forbidden folders, normaliz
   assert.equal(walkCount, 2);
 });
 
-test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs user, validate GraphQL resolveThread, and github.js surfaces 409 message", async () => {
+test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs user, validate GraphQL resolveThread, and a merge conflict explains the changed head locally", async () => {
   const err409 = github.createClient({
     apiBase: BASE,
     token: "ghp_1234567890",
@@ -294,7 +294,7 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
   });
   await assert.rejects(() => err409.mergePull("o/r", 1, { method: "squash", sha: "a".repeat(40) }), e => {
     assert.equal(e.status, 409);
-    assert.match(e.message, /Head branch was modified/);
+    assert.equal(e.message, require("../../orbit-core/runtime/i18n").t("Head branch was modified. Review and try the merge again."));
     return true;
   });
 

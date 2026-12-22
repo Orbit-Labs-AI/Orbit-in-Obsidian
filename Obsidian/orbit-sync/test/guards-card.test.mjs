@@ -98,6 +98,18 @@ test("The panes mark only the words that differ, with one line of context withou
   assert.deepEqual(panes.map(pane => pane.querySelectorAll(".orbit-sync-pane-context").map(item => item.textContent)), [["Schedule\n", "\nnext"], ["Schedule\n", "\nnext"]]);
 });
 
+test("a double rename names both saved versions without offering to discard either one", () => {
+  const rec = passage({ kind: "special", base: "notes/Plan.md", path: "notes/Summer.md", ours: "notes/Summer.md", theirs: "notes/Winter.md" });
+  const card = renderConflictCard(page().host, rec, { viewer: "bob" });
+  const meta = card.querySelector(".orbit-sync-card-meta span").textContent;
+  assert.match(meta, /Summer\.md/);
+  assert.match(meta, /Winter\.md/);
+  assert.doesNotMatch(meta, /notes\//);
+  assert.deepEqual(actions(card), [["keep", t("Got it"), ""]]);
+  const link = renderConflictCard(page().host, { ...rec, base: "", ours: "", theirs: "" });
+  assert.equal(link.querySelector(".orbit-sync-card-meta span").textContent, t("The link or submodule changed on both sides; this version stays."));
+});
+
 test("Files and settings speak in plain words: no raw JSON, and a deleted file offers keep or delete", () => {
   const structured = page();
   const json = renderConflictCard(structured.host, passage({ kind: "json", path: "s/app.json", pointer: ["layout"], ours: "{\n  \"a\": 1\n}", theirs: "{\n  \"a\": 2\n}" }), { viewer: "bob" });
@@ -165,5 +177,23 @@ test("A card whose member may choose, or whose rules cannot be read yet, keeps i
     await settle();
     assert.deepEqual([...card.querySelectorAll("button")].map(button => button.disabled), [false, false, false]);
     assert.equal(card.querySelector(".orbit-sync-card-note"), null);
+  }
+});
+
+test("A disputed field of a task is named and shown in plain words, and a list or a whole task only as different", () => {
+  const field = (key, quote, theirs) => passage({ kind: "frontmatter", pointer: [{ id: "00000001-0000-4000-8000-000000000000", title: "Ship it" }, key], quote, ours: quote, theirs, prefix: '<!-- orbit-task:{"assignees":["bob"],', suffix: ',"id":"1"} -->' });
+  const shown = rec => {
+    const card = renderConflictCard(page().host, rec, { viewer: "bob" });
+    return [card.querySelector(".orbit-sync-card-field")?.textContent ?? "", [...card.querySelectorAll(".orbit-sync-pane-text")].map(pane => pane.textContent), card.querySelector(".orbit-sync-card-note")?.textContent ?? "", card.textContent];
+  };
+  const task = label => [t("Task"), "Ship it", t(label)].join(" · ");
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', '"due":"2026-12-31"')).slice(0, 3), [task("Due date"), ["2026-12-30", "2026-12-31"], ""]);
+  assert.deepEqual(shown(field("status", '"status":"in-progress"', '"status":"done"')).slice(0, 3), [task("Status"), [t("in-progress"), t("done")], ""]);
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', "")).slice(1, 2), [["2026-12-30", t("(removed in this version)")]]);
+  const differs = t("A structured value differs; open the file to compare.");
+  for (const rec of [field("labels", '"labels":["a"]', '"labels":["b"]'), field("parentId", '"parentId":"00000002-0000-4000-8000-000000000000"', '"parentId":""'), passage({ kind: "frontmatter", quote: '<!-- orbit-task:{"id":"1"} -->\n', theirs: '<!-- orbit-task:{"id":"2"} -->\n' })]) {
+    const [, panes, note, all] = shown(rec);
+    assert.deepEqual([panes, note], [[], differs]);
+    assert.doesNotMatch(all, /[{}"]|orbit-task/);
   }
 });

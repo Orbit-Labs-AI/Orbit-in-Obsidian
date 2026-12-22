@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 ---
 
 # Orbit in Obsidian Team Agent Bridge Reference
@@ -65,6 +65,15 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 - `--mode personal` sends everything except `notify.*`, `projects.*` and `cards.*` to `orbit-personal`; in `auto` mode an operation whose suite plugin is not installed falls back to `orbit-personal`.
 - A target without `api.request` (not enabled, or an older build) fails with "Enable the current Orbit plugin version first."
 
+### 2.1 In-Process Methods Are Not Requests
+
+Plugins in Obsidian also call [live plugin APIs](../../../Obsidian/orbit-collab-core/CONTRACT.md#live-service). The bridge MUST NOT use their compatibility fallbacks to bypass `api.request`.
+
+- Identity's `api.memberRoot()`, `api.storeReadiness()` and `api.access.askToEdit(path, owner)` serve Board, Notify and Sync respectively. To request access through the bridge, use `sync.access` with `action: "ask"` on a held change.
+- Split View's [load state, device ID and section queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#orbit-split-view-in-the-suite) have no request prefix.
+- Sync's `api.gitBinary()` and `api.hasPendingReloads()` are [local queries](../../../Obsidian/orbit-collab-core/CONTRACT.md#api-requests-and-pause), not fields of `sync.status`.
+- Board and Notify return a ribbon button for the tour from `api.ribbonElement()`, not a JSON value.
+
 ## 3. Operations
 
 Each table below is generated from the request routers (which operations a plugin answers, and the parameters it accepts: `Obsidian/orbit-identity/src/operations.js` and `request-fields.js` beside Notify, Sync, Projects, Cards and Decisions) and from the request tables of [CONTRACT.md](../../../Obsidian/orbit-collab-core/CONTRACT.md#agent-querywrite-interface) (what each operation answers and the rules it applies). A rule test (`Obsidian/orbit-collab-core/test/rule-bridge-reference.test.mjs`) fails when this page and the routers disagree. Do not edit the tables by hand: change the router or CONTRACT.md, then run `node Obsidian/orbit-collab-core/test/helpers/bridge-reference.mjs --write`.
@@ -94,7 +103,7 @@ Notes that hold for many operations:
 | `comment.edit` | checked by Orbit Comments; see the answer | `id`, `patch` (`text`, or `deleted` for its owner or an admin), `expectedHeads` and the topic and source revisions, optional `agent` |
 | `comment.open` | checked by Orbit Comments; see the answer | `id`, optional `source` (`true` opens the source note) and `anchor`: opens the comment's topic in Obsidian |
 | `comment.post` | checked by Orbit Comments; see the answer | 0.1.0. `path`, `selector`, `text` and `agent` (`{harness, model}`, required); anchors a new thread with the operator's rights (the same checks as a member's comment), records `authors: ["agent", <operator>]`, the agent, the origin and the extended anchor in the comment's [record](../../../Obsidian/orbit-collab-core/CONTRACT.md#comment-authorship-and-agents-010) and returns the thread |
-| `comment.query` | checked by Orbit Comments; see the answer | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. A document thread's `path` is its page's current path, and so is every record's `values.anchor.path` (also in its `history`); `originalPath` is the path the thread was written on. A `path` that names a page's earlier path finds that page's threads through the move; they come back with the current `path`. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
+| `comment.query` | checked by Orbit Comments; see the answer | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. Deleting a decision's page hides its discussion here. Until the page is restored, adding or editing comments, replying, resolving and reacting return `archived`. A document thread's `path` is its page's current path, and so is every record's `values.anchor.path` (also in its `history`); `originalPath` is the path the thread was written on. A `path` that names a page's earlier path finds that page's threads through the move; they come back with the current `path`. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
 | `comment.react` | checked by Orbit Comments; see the answer | `id`, `value`, the own reaction's `expectedHeads`, `expectedCommentHeads`, the topic and source revisions, optional `resolve: true` |
 | `comment.reactions` | checked by Orbit Comments; see the answer | `id`: the reaction summary of the comment `{counts, mine}` |
 | `comment.reattach` | checked by Orbit Comments; see the answer | `id`, `anchor` (from `comment.capture`) and the revisions: moves a detached document thread to a new anchor |
@@ -117,7 +126,7 @@ Notes that hold for many operations:
 | `document.owner` | `path`, `to` | 0.1.0-dev.17. `path`, registered member `to`; only the page's owner (or, on a page without an owner, one of its authors) or a maintainer hands the page over, and only where that member may edit the page (protected paths and enforced folder rules hold here too, 0.1.0-dev.23); writes `Owner` and `updated`, records intent and completion history; returns `{path,owner}` |
 | `document.restore` | `path`, `operationId`, `dryRun` | 0.1.0. `path` (the original or the archived path) or `operationId`, `dryRun` (default `true`: `{dryRun, operations, moves, missing}`). Moves archived documents back and writes a `restore` operation; a deleted document must come back from the trash or Git first |
 | `document.reviewers` | `path`, `set` | 0.1.0-dev.17. `path`, `set`, the whole list (registered members or present reviewers, never `agent`; `[]` removes all; a request without it is refused, 0.1.0-dev.23); anyone who may edit the page sets its `Reviewer`; returns `{path,reviewers}` |
-| `document.update` | `path`, `patch`, `expectedHash` | `path`, nonempty task-property `patch`, current `expectedHash`; guarded frontmatter-only update preserving `Author` (including `[]`), without appending the audit actor; execution fields require `orbit_kind: document-task`; returns `{path,documentHash}` |
+| `document.update` | `path`, `patch`, `expectedHash` | `path`, nonempty task-property `patch`, current `expectedHash`; assignment, priority, permission, editors and decision link go to the page's shared record and leave the page alone, execution fields require `orbit_kind: document-task` and go into its front matter, preserving `Author` (including `[]`), without appending the audit actor; returns `{path,documentHash,policyRevision}` |
 | `history.compact` | `dryRun` | 0.1.0-dev.5. `dryRun` (default `true`); maintainers only; Workspace's `compactHistory` ([compaction](../../../Obsidian/orbit-collab-core/CONTRACT.md#index-snapshots-and-observation-history)), refused with "History compaction is unavailable" on a build without it |
 | `history.query` | `id`, `limit` | Optional `id`, `limit` (1–500, default 50); `id` also matches compact `moved-to-archive` observations that list it in `ids`; newest first from loose records and packs, without a capacity limit ([reader](../../../Obsidian/orbit-collab-core/CONTRACT.md#index-snapshots-and-observation-history)) |
 | `identity.get` | none | Actor and merged member roster |
@@ -152,7 +161,7 @@ Notes that hold for many operations:
 | `task.link` | `id`, `taskId`, `expectedHeads` | Candidate `id`, member task `taskId`, `expectedHeads` of the task from a fresh query; links the mention or request to the task (its `mentions` list) or removes the link. `task.link` returns the task (unchanged when already linked) and fails when the task is not in a member task note, the member may not edit it, the candidate is not a mention or request, or the candidate is converted (`sourceId`) or linked to another task; `task.unlink` also works when the mention is gone |
 | `task.toggle` | `id`, `expectedHeads`, `done` | `id`, **current `expectedHeads`**; native/Tasks completion |
 | `task.unlink` | `id`, `taskId`, `expectedHeads` | Candidate `id`, member task `taskId`, `expectedHeads` of the task from a fresh query; links the mention or request to the task (its `mentions` list) or removes the link. `task.link` returns the task (unchanged when already linked) and fails when the task is not in a member task note, the member may not edit it, the candidate is not a mention or request, or the candidate is converted (`sourceId`) or linked to another task; `task.unlink` also works when the mention is gone |
-| `task.update` | `id`, `patch`, `expectedHeads` | `id`, `patch`, **current `expectedHeads`**; missing/stale tasks fail |
+| `task.update` | `id`, `patch`, `expectedHeads` | `id`, `patch`, **current `expectedHeads`**; missing/stale tasks fail. `related` is the list this task stores; a relation that the answer's `relatedIds` still shows is stored on the other task ([related tasks](../../../Obsidian/orbit-collab-core/CONTRACT.md#member-task-documents)) |
 | `team.get` | none | Team settings `{tieBreaker,decisionFormat,decisionFormatBy,decisionFormatAt,changedBy,changedAt,problem,readiness:{ready,waiting,devices,members},admins,adminReadiness:{ready,waiting,devices}}` ([team settings](../../../Obsidian/orbit-collab-core/CONTRACT.md#team-settings-and-decision-format-2), [admins](../../../Obsidian/orbit-collab-core/CONTRACT.md#admins-and-admin-events)) |
 | `team.set` | `tieBreaker`, `decisionFormat`, `force` | Optional `tieBreaker` (a login or `""`), `decisionFormat` (1 or 2, never back to 1) and `force`; writes `team.json` and returns the settings. Only the tie-breaker the file names may change it (anyone while it names none). Switching to format 2 is refused while a member has no ready device, unless `force: true`, and always while Orbit knows no members or the journal has diagnostics; use it only at the maintainer's request |
 | `workspace.canvas` | `ids`, `title` | `ids` (1–200 unique queried IDs), optional `title`; creates a new Canvas and returns `{path,count,snapshot:true}` |

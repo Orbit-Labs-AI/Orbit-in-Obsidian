@@ -18,6 +18,7 @@ const storePages = require("../store-pages");
 const { moveStore } = require("../store-move");
 const { settleTimes } = require("../../orbit-core/collab/pack.js");
 const { captureAnchor } = require("../../orbit-core/collab/comment-anchor.js");
+const { openTaskStore } = require("../../orbit-core/collab/document-store.js");
 
 const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 const DAY_MS = 86400000;
@@ -81,6 +82,7 @@ function createServiceFixture(entries = {}, options = {}) {
       put(p, raw, true);
       writes.push(p);
     },
+    append: async (p, text) => { put(p, (files.get(p) || "") + text, true); writes.push(p); },
     remove: async (p) => {
       drop(p);
     },
@@ -186,6 +188,7 @@ function createServiceFixture(entries = {}, options = {}) {
     },
   };
 
+  openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin);
   plugin.journal = new core.Journal({
     adapter,
@@ -601,7 +604,7 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   await assert.rejects(f.service.updateTask(a.id, { priority: "urgent" }, { expectedHeads: latestHeadsA }), /Task changed after display/);
 });
 
-test("S4-03: bilateral related persistence across edits, owner/quarantined safety, and archived/deleted cleanup", async () => {
+test("a relation is stored on the task that was edited, goes from both tasks where an earlier build stored it twice, and drops archived and deleted tasks", async () => {
   const f = createServiceFixture();
   const a = await f.service.createTask({ title: "Alice Task", assignees: ["alice"] });
   f.as("bob");
@@ -611,8 +614,9 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
 
   await f.service.updateTask(a.id, { related: [b.id] }, { expectedHeads: a.heads });
   assert.deepEqual(f.service.get(a.id).values.related, [b.id]);
-  assert.deepEqual(f.service.get(b.id).values.related, [a.id]);
+  assert.deepEqual([f.service.get(b.id).values.related || [], f.service.get(b.id).relatedIds], [[], [a.id]]);
 
+  await f.service.updateTask(b.id, { related: [a.id] }, { expectedHeads: f.service.get(b.id).heads });
   await f.service.updateTask(a.id, { related: [] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, []);
   assert.deepEqual(f.service.get(b.id).values.related, []);

@@ -36,7 +36,8 @@ test("A text that cannot be rendered shows a note in its own place, whether rend
   };
   const f = await failingFixture(t);
   f.host.MarkdownRenderer.render = (app, text, el) => failures[text] ? failures[text](app, text, el) : void (el.textContent = text);
-  const targets = [...Object.keys(failures), "fine"].map(text => f.uiModule.renderMarkdown(f.app, f.doc.body, text, "", null));
+  delete f.app.plugins.plugins["orbit-board"];
+  const targets = [...Object.keys(failures), "fine"].map(text => f.uiModule.renderMarkdown(f.plugin, f.doc.body, text, "", null));
   await settle(f);
   assert.deepEqual(targets.map(target => target.textContent), [PREVIEW_NOTE, PREVIEW_NOTE, PREVIEW_NOTE, "fine"]);
   assert.ok(!targets[2].querySelector("img"), "HTML that was not cleaned never stays");

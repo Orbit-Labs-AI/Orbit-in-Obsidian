@@ -1,6 +1,8 @@
 "use strict";
 
 module.exports = {
+  "Orbit could not read the saved state on this device, so the original file is unchanged.": "Orbit 无法读取这台设备保存的状态，原文件未改动。",
+  "The saved state on this device changed during the save, so Orbit kept the file and will try again.": "保存时这台设备上的状态文件发生了变化，Orbit 已保留原文件，稍后会重试。",
   "Tasks": "任务",
   "Task": "任务",
   "Backlog": "待规划",

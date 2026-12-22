@@ -10,13 +10,19 @@ const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const canon = v => (Array.isArray(v) ? `[${v.map(canon).join(",")}]` : isObj(v) ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}` : JSON.stringify(v ?? null));
 const prefsOf = v => ({ schema: v?.schema, ...(isObj(v) ? Object.fromEntries(PREFERENCE_KEYS.filter(k => Object.hasOwn(v, k)).map(k => [k, v[k]])) : {}), actors: {} });
 const splitActors = actors => {
-  const bodies = {}, cursors = {};
+  const bodies = {}, cursors = {}, coverage = Object.create(null);
   for (const [login, bucket] of Object.entries(isObj(actors) ? actors : {})) {
     const { cursor = null, ...body } = isObj(bucket) ? bucket : {};
+    if (Array.isArray(body.inbox)) body.inbox = body.inbox.map(row => {
+      if (!row?.parts && !row?.mentionChange) return row;
+      const { parts, mentionChange, ...legacy } = row;
+      (coverage[login] ||= {})[row.id] = { parts, mentionChange };
+      return legacy;
+    });
     bodies[login] = body;
     cursors[login] = cursor;
   }
-  return { bodies, cursors };
+  return { bodies, cursors, coverage };
 };
 const validMeta = v => isObj(v) && v.format === 1 && Number.isSafeInteger(v.seq) && v.seq >= 0 && isObj(v.cursors);
 const deliveryFolder = ({ basePath, pluginDir, device }) => (
@@ -71,8 +77,16 @@ class DeliveryStore {
     this.seq = Math.max(file.seq, okCurs ? curs.value.seq : 0);
     this.moved = file.moved;
     const split = splitActors(actors);
-    this.written.bodies = JSON.stringify(split.bodies);
+    this.written.bodies = JSON.stringify([split.bodies, file.coverage || {}]);
     this.written.cursors = JSON.stringify(split.cursors);
+    for (const [login, body] of Object.entries(actors)) {
+      if (!Array.isArray(body.inbox)) continue;
+      for (const row of body.inbox) {
+        const info = file.coverage?.[login]?.[row?.id];
+        if (info?.parts) row.parts = info.parts;
+        if (info?.mentionChange) row.mentionChange = info.mentionChange;
+      }
+    }
     const base = isObj(data) ? data : this.initial();
     if (legacyText && mark !== file.moved) {
       this.pendingMove = true;
@@ -88,11 +102,15 @@ class DeliveryStore {
     return run;
   }
   async write(state) {
-    if (this.mode !== "device") return void await this.writeData(state);
-    const { bodies, cursors } = splitActors(state?.actors), bText = JSON.stringify(bodies), cText = JSON.stringify(cursors);
+    const { bodies, cursors, coverage } = splitActors(state?.actors);
+    if (this.mode !== "device") {
+      for (const [login, body] of Object.entries(bodies)) body.cursor = cursors[login];
+      return void await this.writeData({ ...state, actors: bodies });
+    }
+    const bText = JSON.stringify([bodies, coverage]), cText = JSON.stringify(cursors);
     if (this.pendingMove || bText !== this.written.bodies) {
       const seq = this.seq + 1;
-      await this.writeFile(DELIVERY_STATE_FILE, `{"format":1,"seq":${seq},"moved":${JSON.stringify(this.moved)},"actors":${bText},"cursors":${cText}}\n`);
+      await this.writeFile(DELIVERY_STATE_FILE, `${JSON.stringify({ format: 1, seq, moved: this.moved, actors: bodies, coverage, cursors })}\n`);
       Object.assign(this, { seq, pendingMove: false });
       Object.assign(this.written, { bodies: bText, cursors: cText });
     } else if (cText !== this.written.cursors) {

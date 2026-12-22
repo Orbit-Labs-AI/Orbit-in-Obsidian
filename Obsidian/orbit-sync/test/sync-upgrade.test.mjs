@@ -202,7 +202,7 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
     const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
     assert.equal(diskTamper.trusted, false);
-    assert.equal(diskTamper.reason, "manifest-mismatch", "working tree tamper against manifest-tracked plugin fails manifest SHA-256 check");
+    assert.equal(diskTamper.reason, "worktree-mismatch", "only the working copy differs; the manifest still approves the committed build");
 
     s.write(s.maint, ".obsidian/app.json", "{}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
@@ -320,6 +320,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     const bobConfig = new ConfigSync(bobPlugin);
     const bobEng = s.engineFor(s.bob, {
       verifyObsidian: input => bobConfig.verifyPulledObsidian(input.changed, input.before),
+      settleConfig: input => bobConfig.settleConfig(input),
       afterIntegrate: () => {
         if (String(s.read(s.bob, pluginPath) || "").includes("PWNED")) sawTamperInAfterIntegrate = true;
       },
@@ -329,7 +330,9 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
     assert.equal(sawTamperInAfterIntegrate, false, "untrusted .obsidian/ file must be rolled back BEFORE afterIntegrate activation");
     assert.equal(s.read(s.bob, pluginPath), safeText, "local working tree restored to last maintainer-trusted content");
-    assert.ok(bobEng.localRolledBack.has(pluginPath), "rolled back path tracked to keep out of commits/resets");
+    await bobEng.cycle("manual");
+    assert.deepEqual(bobEng.status().skipped, [{ path: pluginPath, reason: "untrusted configuration rolled back locally" }], "the rolled back path stays out of commits and undos, and the status says so");
+    assert.equal(s.read(s.bob, pluginPath), safeText);
     assert.match(s.git(s.remote, "show", `collab:${pluginPath}`), /PWNED/, "member device never pushed back to protected branch");
   } finally {
     restoreWindow();
@@ -587,7 +590,7 @@ test("V3-10: writeThroughEditor emits ChangeSpec[] for multi-hunk updates and at
       },
     };
     const host = {
-      app: { vault: { adapter: { read: async () => fs.readFileSync(path.join(root, file), "utf8") } } },
+      app: { vault: { process: async (note, change) => change(fs.readFileSync(path.join(root, file), "utf8")) } },
     };
     const result = await SyncPlugin.prototype.writeThroughEditor.call(host, pane, after, before, [pane]);
     assert.equal(result, true);

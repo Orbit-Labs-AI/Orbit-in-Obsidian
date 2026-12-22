@@ -71,6 +71,24 @@ test("what data.json keeps after the move is a state the installed build reads: 
   } finally { f.cleanup(); }
 });
 
+test("the device remembers a row's component IDs without changing the inbox format read by older builds", async () => {
+  const f = fixture();
+  try {
+    const store = f.make(), delivery = await persist(store, await store.load());
+    const id = "1".repeat(64), parts = [id, "2".repeat(64)], mentionChange = "3".repeat(64);
+    await delivery.ingest("bob", { rows: [{ id, kind: "mention", reason: "mention", parts, mentionChange }] });
+    const stored = f.read(DELIVERY_STATE_FILE).actors.bob.inbox[0];
+    assert.ok(!("parts" in stored) && !("mentionChange" in stored));
+    const again = (await f.make().load()).actors.bob.inbox[0];
+    assert.deepEqual(again.parts, parts);
+    assert.equal(again.mentionChange, mentionChange);
+    let legacy;
+    const fallback = new DeliveryStore({ writeData: async data => { legacy = data; } });
+    await fallback.save(delivery.state);
+    assert.deepEqual(legacy.actors.bob.inbox[0], stored);
+  } finally { f.cleanup(); }
+});
+
 test("a change of the cursor alone writes only the small cursors file, never data.json and never the large state file", async () => {
   const f = fixture();
   try {

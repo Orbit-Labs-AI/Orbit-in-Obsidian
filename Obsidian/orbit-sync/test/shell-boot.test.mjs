@@ -120,6 +120,16 @@ test("Loaded before Obsidian reads its layout, Orbit Sync installs its one-shot 
   delete Object.getPrototypeOf(app.workspace).readWorkspaceFile;
 });
 
+test("the team file API refuses reads before verification is available", async t => {
+  const plugin = new SyncPlugin(makeApp(), manifest);
+  plugin.boot = async () => {};
+  await plugin.onload();
+  t.after(() => plugin.unloadAll());
+  await assert.rejects(plugin.api.readTeamFile("projects.json"));
+  plugin.configSync = { readTeamFile: async name => name };
+  assert.equal(await plugin.api.readTeamFile("registries.json"), "registries.json");
+});
+
 test("onload reads only device.json, after registering every command; the team settings are read when the engine starts", async () => {
   const app = makeApp();
   const reads = [];
@@ -161,4 +171,27 @@ test("On macOS the Git behind Xcode's /usr/bin/git shim is used directly once it
     answers.delete("/usr/bin/xcrun --find git");
     assert.equal(await plugin.withoutGitShim("/usr/bin/git", VERSION, ask), "/usr/bin/git", "xcrun that cannot answer keeps the shim");
   } finally { obsidian.Platform.isMacOS = previous; }
+});
+
+test("activity in existing and new pop-outs counts until the window or Orbit Sync closes", async () => {
+  const { app, plugin } = bootablePlugin();
+  const first = new EventTarget(), second = new EventTarget();
+  app.workspace.floatingSplit = { children: [{ doc: first }] };
+  await plugin.onload();
+  try {
+    plugin.lastInput = 0;
+    first.dispatchEvent(new Event("keydown"));
+    assert.ok(plugin.lastInput > 0);
+    app.workspace.trigger("window-open", { doc: second }, { document: second });
+    plugin.lastInput = 0;
+    second.dispatchEvent(new Event("wheel"));
+    assert.ok(plugin.lastInput > 0);
+    app.workspace.trigger("window-close", { doc: first }, { document: first });
+    plugin.lastInput = 0;
+    first.dispatchEvent(new Event("pointerdown"));
+    assert.equal(plugin.lastInput, 0);
+  } finally { plugin.unloadAll(); }
+  plugin.lastInput = 0;
+  second.dispatchEvent(new Event("keydown"));
+  assert.equal(plugin.lastInput, 0);
 });

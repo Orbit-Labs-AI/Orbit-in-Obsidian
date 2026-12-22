@@ -266,7 +266,7 @@ export default {
 
     await commitOld(maint, ctx.device('maint'), REVIEW_FILES, 'docs: synthetic pages for the 待审阅 switch', 10 * 60000);
     await syncNow(maint); await syncNow(bob);
-    const mine = { upper: [REVIEW.root, REVIEW.plain], middle: [...WAITING, REVIEW.revise, REVIEW.round, ...BULK] };
+    const mine = { upper: [REVIEW.root, REVIEW.plain], middle: [...WAITING, REVIEW.agent, REVIEW.revise, REVIEW.round, ...BULK] };
     const nobody = [REVIEW.other, REVIEW.approved, REVIEW.archived, ADR];
     const arrived = await settles(bob, s => mine.upper.every(path => s.upper.paths.includes(path)) && mine.middle.every(path => s.middle.paths.includes(path)), Date.now(), 60000);
     const settledAt = Date.now();
@@ -278,16 +278,15 @@ export default {
       { upper: first.upper.count, middle: first.middle.count });
     const counted = [...first.upper.paths, ...first.middle.paths];
     ctx.check('pages that wait for maint only, are approved, archived or not under review are not counted', !nobody.some(path => counted.includes(path)), nobody.filter(path => counted.includes(path)));
-    ctx.check('the page in the Agent section stays out of 待审阅, as the code behaves until the maintainer decides (contract 12)', !counted.includes(REVIEW.agent), { agent: REVIEW.agent, counted: counted.length });
+    ctx.check('the page in the Agent section is listed in its own pane for review', first.middle.paths.includes(REVIEW.agent), { agent: REVIEW.agent, counted: counted.length });
     const caught = await boardCatchUp(bob, settledAt);
     const board = caught.first;
     ctx.require(board, 'Orbit Board lacks reviewCount or reviewMatches, or Identity its review service');
-    const agentOnBoard = board.paths.includes(REVIEW.agent) ? 1 : 0;
     ctx.check('at every read the Board\'s Reviews number is Notify\'s Reviews number (one set)', caught.first.count === caught.first.notify && caught.read.count === caught.read.notify, { first: { board: caught.first.count, notify: caught.first.notify }, last: { board: caught.read.count, notify: caught.read.notify } });
     ctx.check('within 5,000 ms after Split View settled, the Board\'s Reviews number reaches its pages plus the pull-request reviews (nothing is archived here)', caught.ms !== null, { ms: caught.ms, first: caught.first.count, count: caught.read.count, pages: caught.read.pages, requests: caught.read.requests });
-    ctx.check('the two counts add up to the pages of the Board\'s Reviews tab on bob1, less the Agent-section page', board.pages === first.upper.count + first.middle.count + agentOnBoard && board.outside.length === 0,
+    ctx.check('the two counts add up to the pages of the Board\'s Reviews tab on bob1', board.pages === first.upper.count + first.middle.count && board.outside.length === 0,
       { pages: board.pages, upper: first.upper.count, middle: first.middle.count, outside: board.outside, requests: board.requests });
-    ctx.check('the two lists hold exactly the pages the Board lists as waiting for bob, less the Agent-section page', JSON.stringify(board.paths.filter(path => path !== REVIEW.agent)) === JSON.stringify([...counted].sort()),
+    ctx.check('the two lists hold exactly the pages the Board lists as waiting for bob', JSON.stringify(board.paths) === JSON.stringify([...counted].sort()),
       { onlyBoard: board.paths.filter(path => !counted.includes(path)), onlySplitView: counted.filter(path => !board.paths.includes(path)) });
     const maintFirst = (await settles(maint, s => s.upper.paths.includes(REVIEW.other), Date.now(), 30000)).state;
     ctx.check('on maint the switch counts the page that waits for maint, and the one with two reviewers', maintFirst.upper.paths.includes(REVIEW.other) && maintFirst.upper.paths.includes(REVIEW.plain), maintFirst.upper.paths);
@@ -445,12 +444,11 @@ export default {
     ctx.check('its row carries 第 2 轮', (await reviewList(bob, MIDDLE, true)).chips[REVIEW.round] === '第 2 轮');
 
     const last = await reviewState(bob), caughtLast = await boardCatchUp(bob, secondAt), boardLast = caughtLast.first, all = [...last.upper.paths, ...last.middle.paths];
-    const agentOnBoardLast = boardLast.paths.includes(REVIEW.agent) ? 1 : 0;
-    ctx.check('the counts still add up to the pages of the Board\'s Reviews tab, less the Agent-section page', boardLast.pages === last.upper.count + last.middle.count + agentOnBoardLast && boardLast.outside.length === 0,
+    ctx.check('the counts still add up to the pages of the Board\'s Reviews tab', boardLast.pages === last.upper.count + last.middle.count && boardLast.outside.length === 0,
       { pages: boardLast.pages, upper: last.upper.count, middle: last.middle.count, outside: boardLast.outside });
     ctx.check('after the pull too, the Board\'s Reviews number is Notify\'s at every read and reaches its pages plus the pull-request reviews within 5,000 ms of Split View', caughtLast.first.count === caughtLast.first.notify && caughtLast.read.count === caughtLast.read.notify && caughtLast.ms !== null,
       { ms: caughtLast.ms, first: { board: caughtLast.first.count, notify: caughtLast.first.notify }, last: { board: caughtLast.read.count, notify: caughtLast.read.notify, pages: caughtLast.read.pages, requests: caughtLast.read.requests } });
-    ctx.check('and the lists still hold exactly the Board\'s pages, less the Agent-section page', JSON.stringify(boardLast.paths.filter(path => path !== REVIEW.agent)) === JSON.stringify([...all].sort()),
+    ctx.check('and the lists still hold exactly the Board\'s pages', JSON.stringify(boardLast.paths) === JSON.stringify([...all].sort()),
       { onlyBoard: boardLast.paths.filter(path => !all.includes(path)), onlySplitView: all.filter(path => !boardLast.paths.includes(path)) });
 
     await clickReview(bob, MIDDLE);

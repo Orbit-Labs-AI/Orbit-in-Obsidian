@@ -131,6 +131,54 @@ test("a data.json that cannot be read leaves the plugin on defaults and is never
   }
 });
 
+test("a readable settings file restores saving, even if the recovered settings are unchanged", async (t) => {
+  const restore = installGlobals();
+  const app = makeApp();
+  app.orbitDiagnostics = { push() {} };
+  const plugin = new OrbitCardsPlugin(app, { ...MANIFEST });
+  t.after(() => { plugin.onunload(); restore(); });
+  const load = plugin.loadData.bind(plugin);
+  plugin.loadData = async () => { throw new Error("read failed"); };
+  plugin.onload();
+  await plugin.ready;
+  app.pluginData = { settings: { ...plugin.settings } };
+  plugin.loadData = load;
+  await plugin.onExternalSettingsChange();
+  plugin.settings.width = 600;
+  await plugin.saveSettings();
+  assert.equal(app.pluginData.settings.width, 600);
+  plugin.loadData = async () => undefined;
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.settings.width, 600);
+  plugin.settings.width = 400;
+  await plugin.saveSettings();
+  assert.equal(app.pluginData.settings.width, 600);
+  plugin.loadData = load;
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.settings.width, 600);
+});
+
+test("a silent save failure is reported and a concurrent external settings write is read back", async (t) => {
+  const restore = installGlobals();
+  const notices = [];
+  const host = { Notice: class { constructor(text) { notices.push(text); } } };
+  const { OrbitCardsPlugin } = loadPlugin(["OrbitCardsPlugin"], { host });
+  const app = makeApp({ data: { settings: { width: 500, language: "en" } } });
+  app.orbitDiagnostics = { push() {} };
+  const plugin = new OrbitCardsPlugin(app, { ...MANIFEST });
+  t.after(() => { plugin.onunload(); restore(); });
+  plugin.onload();
+  await plugin.ready;
+  plugin.settings.width = 600;
+  plugin.saveData = async () => {};
+  await plugin.saveSettings();
+  assert.match(notices[0], /not saved/);
+  plugin.saveData = async () => { app.pluginData = { settings: { width: 700 } }; };
+  await plugin.saveSettings();
+  assert.equal(plugin.settings.width, 700);
+  assert.equal(notices.length, 1);
+});
+
 test("a view drawn before hydration is drawn again once the settings are known", async () => {
   const restore = installGlobals();
   try {

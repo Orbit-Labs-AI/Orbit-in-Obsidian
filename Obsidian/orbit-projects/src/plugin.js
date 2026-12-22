@@ -6,6 +6,7 @@ const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
+const { teamFileReader } = require("../../orbit-collab-core/team-file");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
 const github = () => require("./github");
@@ -53,7 +54,10 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this._connection) {
       const g = github();
       this._connection = auth().createConnection(this.app, {
-        gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
+        gitBinary: () => {
+          const sync = this.app.plugins?.plugins?.["orbit-sync"];
+          return typeof sync?.api?.gitBinary === "function" ? sync.api.gitBinary() : sync?.local?.gitBinary || "";
+        },
         cwd: () => this.app.vault.adapter?.getBasePath?.(),
         allowLoopbackHttp: () => g.loopbackHttpAllowed(),
         http: (...a) => this.http(...a),
@@ -204,7 +208,7 @@ class OrbitProjectsPlugin extends Plugin {
     const ws = this.app.workspace;
     const win = this.mainWindow();
     for (const [ev, fn] of [
-      ["orbit-sync:team-settings", () => this.redrawSettings()],
+      ["orbit-sync:team-settings", () => { void this.loadBindings(); this.redrawSettings(); }],
       ["orbit-sync:changed", () => { void this.detectManagedVault(); }],
       ["orbit-identity:changed", () => this.onIdentityChanged()],
       ["orbit-notify:changed", () => { this.collab?.provide(); }],
@@ -267,10 +271,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (this.managedVault === null) void this.detectManagedVault();
     if (this.bindingsProblem) void this.loadBindings();
     void this.collab?.poll();
-    if (this.hasOpenView()) {
-      void this.repoStateStore?.revalidate();
-      for (const v of this.openViews()) v.onWindowFocus?.();
-    }
+    for (const v of this.openViews()) v.onWindowFocus?.();
   }
 
   onOnline(online) {
@@ -291,6 +292,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.dataLayer = require("../../orbit-core/projects/engine").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
         pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
+        onCacheError: () => { if (this.active) new Notice(t("The offline copy could not be saved; your work on GitHub is unchanged.")); },
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
@@ -314,7 +316,9 @@ class OrbitProjectsPlugin extends Plugin {
     const bound = this.projectOf(file.path);
     if (bound) {
       const openLabel = t("Open project workspace");
-      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase() && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
+      const split = this.app?.plugins?.plugins?.["orbit-split-explorer"];
+      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase()
+        && (typeof split?.api?.isSplitActive === "function" ? split.api.isSplitActive() : Boolean(split?.splitActive));
       const dupTitles = [openLabel, "Open the project workspace", "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a"];
       const dup = Array.isArray(menu.items) && menu.items.some(e => dupTitles.includes(String(e?.title ?? e?.titleEl?.textContent ?? "")));
       if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });
@@ -349,14 +353,16 @@ class OrbitProjectsPlugin extends Plugin {
   canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
   async readBindingsText() {
+    const sync = teamFileReader(this.app);
+    if (sync) return sync.readTeamFile(bindings.FILE);
     const p = this.bindingsPath();
     const a = this.app.vault.adapter;
     return (await a.exists(p)) ? await a.read(p) : null;
   }
-  applyBindings(text, { announce = true, unreadable = false } = {}) {
+  applyBindings(text, { announce = true, unreadable = false, waiting = "" } = {}) {
     this.bindingRead = null;
-    const { projects, problem } = unreadable ? { projects: {}, problem: bindingsUnreadable() } : bindings.parse(text);
-    if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
+    const { projects, problem } = unreadable ? { projects: {}, problem: waiting || bindingsUnreadable() } : bindings.parse(text);
+    if (problem && !waiting && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
     const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
     this.projectsMap = projects;
     this.bindingsProblem = problem;
@@ -371,10 +377,10 @@ class OrbitProjectsPlugin extends Plugin {
   async loadBindings({ announce = true } = {}) {
     if (!this.active) return;
     const token = this.bindingRead = Symbol();
-    let text, unreadable = false;
+    let text, unreadable = false, waiting = "";
     try { text = await this.readBindingsText(); }
-    catch { unreadable = true; }
-    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, unreadable });
+    catch (e) { unreadable = true; if (e?.code === "NOT_READY") waiting = e.message; }
+    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, unreadable, waiting });
   }
   async checkBinding(page, plan) {
     let text;
@@ -427,9 +433,11 @@ class OrbitProjectsPlugin extends Plugin {
       if (!this.identity()) await this.detectManagedVault();
       check();
       if (this.bindingsProblem) throw new Error(this.bindingsProblem);
-      const v = this.app.vault;
+      const v = this.app.vault, sync = teamFileReader(this.app);
+      const verified = sync ? await sync.readTeamFile(bindings.FILE) : null;
       const transform = raw => {
         check();
+        if (sync && raw !== verified) throw bindingConflict();
         const { projects, problem } = bindings.parse(raw);
         if (problem) throw new Error(problem);
         const next = change(projects);
