@@ -43,20 +43,27 @@ function fold(lists, options = {}) {
   }
   return [...found.values()].sort((a, b) => cmp(a.id, b.id));
 }
-function advanceClockSkew(own, nodes, peers = [], { maxSkewMs = MAX_SKEW_MS } = {}) {
-  const base = new Map(fold([own, peers]).map(e => [e.id, e]));
+function samePosition(a, b) {
+  return a && b ? a.x === b.x && a.y === b.y && a.at === b.at : a === b;
+}
+function advanceClockSkew(own, nodes, peers = [], { maxSkewMs = MAX_SKEW_MS, onConflict, now } = {}) {
+  const base = new Map(fold([own, peers], { now }).map(e => [e.id, e]));
   return (Array.isArray(nodes) ? nodes : []).map(item => {
     const e = node(item);
     if (!e) return item;
-    const ref = base.get(e.id);
+    const ref = base.get(e.id) || null;
+    if (item.base !== undefined && !samePosition(item.base, ref)) {
+      if (!samePosition(e, ref)) onConflict?.(e.id, ref);
+      return null;
+    }
     if (!ref) return e;
     const em = Date.parse(e.at), rm = Date.parse(ref.at);
     if (!Number.isFinite(em) || !Number.isFinite(rm) || rm < em || rm - em > maxSkewMs) return e;
     return { ...e, at: new Date(rm + 1).toISOString() };
   });
 }
-function merge(own, nodes, exists = () => true, { peers = [], maxSkewMs = MAX_SKEW_MS } = {}) {
-  let kept = fold([own, advanceClockSkew(own, nodes, peers || [], { maxSkewMs })]).filter(e => exists(e.id));
+function merge(own, nodes, exists = () => true, { peers = [], ...options } = {}) {
+  let kept = fold([own, advanceClockSkew(own, nodes, peers, options)], options).filter(e => exists(e.id));
   if (kept.length > MAX_NODES) kept = kept.sort((a, b) => cmpTime(b.at, a.at)).slice(0, MAX_NODES).sort((a, b) => cmp(a.id, b.id));
   return kept;
 }

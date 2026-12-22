@@ -114,3 +114,34 @@ test("a retiring account's snapshot retry cannot overwrite the new account's off
   await h.data.dispose();
   assert.equal(JSON.parse([...h.app._configFiles.values()][0]).entities[1].title, "bob");
 });
+
+test("a full disk is reported once until a save works again, and a removed snapshot folder is made again", async t => {
+  let title = "First";
+  const h = await projectSession(t, () => answer([{ number: 1, title }]));
+  const adapter = h.app.vault.adapter, write = adapter.write, warnings = [];
+  let folder = false, full = false;
+  h.plugin.logger.warn = (event, data) => warnings.push(data.code);
+  adapter.mkdir = async () => { folder = true; };
+  adapter.write = async (...args) => {
+    if (full || !folder) throw Object.assign(new Error("synthetic"), { code: full ? "ENOSPC" : "ENOENT" });
+    return write(...args);
+  };
+  const save = async next => {
+    title = next;
+    await h.data.loadList({ repo }, { fresh: true });
+    await h.data.flush();
+    return JSON.parse([...h.app._configFiles.values()][0]).entities[1].title;
+  };
+  assert.equal(await save("Second"), "Second");
+  full = true;
+  assert.equal(await save("Third"), "Second");
+  assert.equal(await save("Fourth"), "Second");
+  assert.deepEqual(warnings, ["ENOSPC"]);
+  full = false;
+  assert.equal(await save("Fifth"), "Fifth");
+  folder = false;
+  h.app._configFiles.clear();
+  await assert.rejects(save("Sixth"), SyntaxError);
+  assert.equal(await save("Sixth"), "Sixth");
+  assert.deepEqual(warnings, ["ENOSPC", "ENOENT"]);
+});
