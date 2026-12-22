@@ -1,6 +1,6 @@
 "use strict";
 
-const { parsePersonalTasks, isPersonalTaskPath } = require("./personal-tasks");
+const { parsePersonalTasks, isPersonalTaskPath } = require("./task-note-format");
 const { documentAuthors, documentLogins, documentOwner } = require("./document-metadata");
 const { inStore, place, currentLayout } = require("./store-layout");
 const { agentFolderOf, within: withinFolder } = require("./vault-paths");

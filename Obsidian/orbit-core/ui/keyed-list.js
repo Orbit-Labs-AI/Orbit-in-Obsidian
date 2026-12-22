@@ -16,11 +16,12 @@ const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
   Object.freeze({ opacity: 0, transform: "translateY(4px)" }),
 ]);
 const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
-const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
+const KEYED_LIST_TALL_EASING = "cubic-bezier(.33, .5, .55, 1)";
 const KEYED_LIST_GLIDE_LONGEST_MS = 280;
 const KEYED_LIST_MOTION = Object.freeze({ leaveMs: 100, glideMs: 100, enterMs: 100, slide: 24, ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
 const LEAVING = "is-leaving";
 const END = Symbol("orbit.keyedList.end");
+const glideScopes = new WeakMap();
 
 const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
 const countOpt = (v, fb) => (v === Infinity ? Infinity : Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : fb);
@@ -99,7 +100,7 @@ function keyedList(container, options = {}) {
   const entries = new Map(), detached = new Map(), leaving = new Map(), glides = new Map();
   const timing = windowTiming(win);
   const followersOf = typeof motion?.followers === "function" ? motion.followers : () => [];
-  let removals = null, cancelRemovals = null, order = [], target = windowed ? windowed.page : Infinity, surrounding = null;
+  let removals = null, cancelRemovals = null, order = [], target = windowed ? windowed.page : Infinity;
   let generation = 0, pass = null, lastContext, disposed = false;
   const end = windowed ? sentinel(container, { root: windowed.root, margin: windowed.margin, label: windowed.label, anchor, more: () => grow() }) : null;
 
@@ -175,12 +176,18 @@ function keyedList(container, options = {}) {
     });
   }
 
-  function around(change) {
+  function around(change, opening = []) {
     if (typeof change !== "function") throw new TypeError("keyedList().around needs a function");
-    if (disposed || surrounding || !moving()) return change();
-    const scope = surrounding = { before: measureWatched(), arrivals: [] };
-    try { return change(); }
-    finally { surrounding = null; glideAfterChange(scope.before, scope.arrivals); }
+    if (disposed || glideScopes.has(set) || !moving()) return change();
+    const scope = { before: measureWatched(), arrivals: [] };
+    const members = [set, ...opening.map(list => list.set)].filter(member => !glideScopes.has(member));
+    try {
+      for (const member of members) glideScopes.set(member, scope);
+      return change();
+    } finally {
+      for (const member of members) glideScopes.delete(member);
+      glideAfterChange(scope.before, scope.arrivals);
+    }
   }
 
   function finishLeaving(rec) {
@@ -364,6 +371,7 @@ function keyedList(container, options = {}) {
       next.push(e);
     }
     const nextTarget = windowed ? (overlap ? Math.max(windowed.page, Math.min(target, Math.max(windowed.page, next.length))) : windowed.page) : Infinity;
+    const surrounding = glideScopes.get(set);
     let before = null, arrivals = [];
     if ((shownBefore.length || surrounding) && moving()) {
       const known = new Set(order.map(e => e.key)), drawn = new Set(shownBefore), staying = new Set(next.map(e => e.key));

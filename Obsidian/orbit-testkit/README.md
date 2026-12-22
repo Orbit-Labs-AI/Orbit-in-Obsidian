@@ -173,7 +173,7 @@ test("two members who change different lines of a note keep both changes", async
 });
 ```
 
-`team.random({ seed, steps })` lets the devices edit and sync at random and prints the story when a check fails. `device.faults.fail("git push", { code: GIT_FAILURES.offline })` breaks a command, `device.restart()` quits and starts, `team.unchanged(path, text)` checks what a member may not change. `nothingLost()` looks for lines written through `write` and `edit` in notes, conflict records and kept copies. The devices run the engine only, without Orbit Sync's shell, an editor or the edit rules.
+`team.random({ seed, steps })` lets the devices edit and sync at random and prints the story when a check fails. `device.faults.fail("git push", { code: GIT_FAILURES.offline })` breaks a command, `device.restart()` quits and starts, `team.unchanged(path, text)` checks what a member may not change. `createTeam(t, { land: (device, work) => adapterOf(device).queue(work) })` lets the Git commands that change a device's files take their turn in its file queue, as Orbit Sync does in Obsidian. `nothingLost()` looks for lines written through `write` and `edit` in notes, conflict records and kept copies. The devices run the engine only, without Orbit Sync's shell, an editor or the edit rules.
 
 ## DOM
 

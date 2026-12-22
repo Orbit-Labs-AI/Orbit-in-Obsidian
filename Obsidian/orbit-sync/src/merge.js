@@ -11,7 +11,7 @@ const CODE = new Set((
   "js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql "
   + "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base"
 ).split(" "));
-const JSON_EXT = new Set(["json", "canvas"]), LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
+const JSON_EXT = new Set(["json", "canvas"]), TASK_REGION = "<!-- orbit-tasks:", LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
 const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(k => k.toLowerCase()));
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
 const LATEST = new Set(properties.LATEST_KEYS.map(k => k.toLowerCase()));
@@ -29,10 +29,20 @@ const extension = path => {
   return d > 0 ? n.slice(d + 1) : d === 0 ? n.slice(1) : "";
 };
 
+function slidDown(hunks, a, b) {
+  let endA = a.length, endB = b.length;
+  return hunks.map(h => ({ ...h })).reverse().map(h => {
+    const slides = () => (h.a0 === h.a1 ? b[h.b0] === b[h.b1] : h.b0 === h.b1 && a[h.a0] === a[h.a1]);
+    while (h.a1 < endA && h.b1 < endB && slides()) { h.a0++; h.a1++; h.b0++; h.b1++; }
+    endA = h.a0; endB = h.b0;
+    return h;
+  }).reverse();
+}
+
 function matches(a, b) {
   const pairs = [];
   let i = 0, j = 0;
-  for (const h of diffKeys(a, b, MAX_D)) {
+  for (const h of slidDown(diffKeys(a, b, MAX_D), a, b)) {
     while (i < h.a0 && j < h.b0) pairs.push([i++, j++]);
     i = h.a1;
     j = h.b1;
@@ -63,6 +73,7 @@ function chunks(base, ours, theirs) {
   return res;
 }
 
+const holds = (all, part) => all.some((_, at) => at + part.length <= all.length && part.every((v, i) => v === all[at + i]));
 const settle = c => (same(c.ours, c.base) || same(c.ours, c.theirs) ? c.theirs : same(c.theirs, c.base) ? c.ours : null);
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
 
@@ -113,7 +124,7 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
     const hunk = { base: join(c.base), ours: join(c.ours), theirs: join(c.theirs) };
     const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
     if (prose && !c.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
-      add(hunk.ours.startsWith(hunk.theirs) ? hunk.ours : hunk.theirs.startsWith(hunk.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
+      add(holds(c.ours, c.theirs) ? hunk.ours : holds(c.theirs, c.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
       continue;
     }
     const m = prose ? mergeTokens(hunk.base, hunk.ours, hunk.theirs) : null;
@@ -381,15 +392,28 @@ function isCopyOf(copy, path) {
   return copy.startsWith(before) && copy.endsWith(after) && /^[^/]+ \d{4}-\d\d-\d\d \d{4}$/.test(copy.slice(before.length, copy.length - after.length));
 }
 
-function locate(text, from, to) {
-  from = Math.min(from, text.length);
-  to = Math.min(Math.max(from, to), text.length);
+function passageAt(text, from, to) {
   return {
-    line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
+    from, to, quote: text.slice(from, to),
     prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT),
   };
 }
+
+function locate(text, from, to) {
+  from = Math.min(from, text.length);
+  to = Math.min(Math.max(from, to), text.length);
+  return { line: text.slice(0, from).split("\n").length - 1, ...passageAt(text, from, to) };
+}
 const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", ...extra });
+
+function mergeNote(base, ours, theirs, { words = true } = {}) {
+  const baseText = base ?? syntheticBase(ours, theirs), fo = words && splitFrontMatter(ours), ft = words && splitFrontMatter(theirs);
+  const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
+  const parts = fb && [fb, fo, ft].every(p => plainYaml(p.yaml)) ? [fb, fo, ft] : null, [b, o, th] = parts ? parts.map(p => p.body) : [baseText, ours, theirs];
+  const head = parts ? mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml) : { yaml: "", conflicts: [] }, body = mergeText(b, o, th, { words }), pre = parts ? `---\n${head.yaml}---\n` : "";
+  const placed = (kind, list, at) => list.map(x => ({ kind, from: at + x.from, to: at + x.to, base: x.base, ours: x.ours, theirs: x.theirs }));
+  return { text: pre + body.text, conflicts: [...placed("frontmatter", head.conflicts, 4), ...placed("text", body.conflicts, pre.length)] };
+}
 
 function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
   if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
@@ -404,7 +428,8 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   }
   const crlf = /\r\n/.test(o), bom = o.startsWith("\uFEFF"), clean = s => (s === null ? null : lf(s));
   const co0 = clean(o), finalNl = co0.endsWith("\n") || co0 === "", withNl = s => (s === null || s === "" || s.endsWith("\n") ? s : `${s}\n`);
-  const cb = withNl(clean(b)), co = withNl(co0), ct = withNl(clean(th)), trim = s => (!finalNl && s.endsWith("\n") ? s.slice(0, -1) : s);
+  const texts = [withNl(clean(b)), withNl(co0), withNl(clean(th))], trim = s => (!finalNl && s.endsWith("\n") ? s.slice(0, -1) : s);
+  const [cb, co, ct] = ext === "md" && texts[0]?.includes("|orbit-review-") ? require("./review-merge").alignReviewBanners(texts) : texts;
   const finish = (text, conflicts) => ({ content: Buffer.from((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text), "utf8"), conflicts, copies: [] });
   if (JSON_EXT.has(ext)) {
     const m = mergeJson(cb, co, ct);
@@ -413,19 +438,10 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
     try { JSON.parse(text); return finish(text, lined.conflicts.map(x => mkConflict("json", { pointer: null, ...locate(text, x.from, x.to), base: x.base, ours: x.ours, theirs: x.theirs }))); }
     catch { return finish(trim(co), [mkConflict("json", { pointer: null, base: cb ?? "", ours: trim(co), theirs: trim(ct) })]); }
   }
-  const words = !CODE.has(ext), baseText = cb ?? syntheticBase(co, ct);
-  const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
-  const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
-  if (fb && [fb, fo, ft].every(p => plainYaml(p.yaml))) {
-    const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
-    const pre = `---\n${head.yaml}---\n`, text = trim(pre + body.text);
-    return finish(text, [
-      ...head.conflicts.map(x => mkConflict("frontmatter", { ...locate(text, 4 + x.from, 4 + x.to), base: x.base, ours: x.ours, theirs: x.theirs })),
-      ...body.conflicts.map(x => mkConflict("text", { ...locate(text, pre.length + x.from, pre.length + x.to), base: x.base, ours: x.ours, theirs: x.theirs })),
-    ]);
-  }
-  const m = mergeText(baseText, co, ct, { words }), text = trim(m.text);
-  return finish(text, m.conflicts.map(x => mkConflict("text", { ...locate(text, x.from, x.to), base: x.base, ours: x.ours, theirs: x.theirs })));
+  const words = !CODE.has(ext), tasks = words && [co, ct].every(s => s.includes(TASK_REGION));
+  const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches })) || mergeNote(cb, co, ct, { words });
+  const text = trim(m.text);
+  return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
 
-module.exports = { mergeFile, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, passageAt, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

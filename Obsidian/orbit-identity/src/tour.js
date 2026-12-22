@@ -2,7 +2,10 @@
 
 const { t } = require("../../orbit-core/runtime/i18n");
 
-const ribbon = id => app => app.plugins?.plugins?.[id]?.ribbon || null;
+const ribbon = id => app => {
+  const plugin = app.plugins?.plugins?.[id];
+  return typeof plugin?.api?.ribbonElement === "function" ? plugin.api.ribbonElement() : plugin?.ribbon || null;
+};
 const cmd = id => app => app.commands.executeCommandById(id);
 
 const TOUR_STEPS = Object.freeze([

@@ -99,18 +99,20 @@ function outcomeText(id, options, fallback) {
   if (found) return found;
   return OUTCOME_FALLBACK[id] ? t(OUTCOME_FALLBACK[id]) : fallback !== undefined ? fallback : plainTitle(id || "", 40);
 }
-async function readJsonCached(adapter, cache, path, maxBytes, parse) {
+async function readJsonCached(adapter, cache, path, maxBytes, parse, onReadError) {
   try {
     const st = await adapter.stat(path), stamp = `${st?.mtime}:${st?.size}`;
     let entry = cache.get(path);
     if (entry?.stamp !== stamp) {
-      if (!(st?.size <= maxBytes)) throw new Error("Record too large.");
+      if (!st) throw new Error("Record not found.");
+      if (!(st.size <= maxBytes)) { cache.delete(path); return null; }
       const text = await adapter.read(path);
-      entry = { stamp, text, record: parse(JSON.parse(text), path) };
+      try { entry = { stamp, text, record: parse(JSON.parse(text), path) }; }
+      catch { cache.delete(path); return null; }
       cache.set(path, entry);
     }
     return entry.record ? entry : null;
-  } catch { cache.delete(path); return null; }
+  } catch (error) { cache.delete(path); onReadError?.(error); return null; }
 }
 function bulletinState(v) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
@@ -139,15 +141,6 @@ function glyph(parent, name, cls = "") {
   el.setAttribute("aria-hidden", "true");
   kit().fillIcon(el, name);
   return el;
-}
-
-function ballotsByDecision(list) {
-  const index = new Map();
-  for (const b of Array.isArray(list) ? list : []) {
-    const k1 = b?.values?.decisionId, k2 = typeof b?.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.lastIndexOf("--")) : "";
-    for (const k of new Set([k1, k2].filter(v => typeof v === "string" && v))) mapGet(index, k, () => []).push(b);
-  }
-  return index;
 }
 
 function snapshotOf(id, item) {
@@ -225,6 +218,6 @@ module.exports = {
   FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi,
   workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
-  commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph, ballotsByDecision,
+  commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph,
   snapshotOf, shareable, dueText, leadingEdge, cycleRunner,
 };

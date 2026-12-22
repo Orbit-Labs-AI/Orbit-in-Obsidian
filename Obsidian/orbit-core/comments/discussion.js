@@ -3,7 +3,7 @@
 const { Component, setIcon, Menu, Scope } = require("obsidian");
 const { liveMarkdown } = require("../collab/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
-const { safe, noteName, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
+const { safe, noteName, moveNode, placeInOrder, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
 const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
 const { hiddenOf, landed, joined } = require("./drafts");
@@ -12,7 +12,7 @@ const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
 const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = require("./edition");
-const { boundDecision } = require("../collab/notification-links");
+const { decisionFrozen } = require("../collab/notification-links");
 
 const loadingKit = () => require("../ui/loading");
 const agentTags = () => require("../collab/agent-tags");
@@ -122,15 +122,6 @@ function relativeTime(at, now = Date.now()) {
   return safe(() => (fmt ? fmt.format(Math.round(sec / span), unit) : new Date(time).toLocaleString()), new Date(time).toLocaleString());
 }
 
-function placeInOrder(container, nodes) {
-  const kids = [...container.children];
-  if (kids.length === nodes.length && kids.every((c, i) => c === nodes[i])) return;
-  const wanted = new Set(nodes);
-  for (const c of kids) if (!wanted.has(c)) c.remove();
-  if (typeof container.insertBefore !== "function") { for (const n of nodes) container.appendChild(n); return; }
-  nodes.forEach((n, i) => { const at = container.children[i]; if (at !== n) container.insertBefore(n, at || null); });
-}
-
 const action = (parent, icon, label, onClick, cls = "") => iconAction(parent, icon, label, onClick, `orbit-discussion-action ${cls}`.trim());
 
 function openMenu(btn, entries) {
@@ -174,11 +165,12 @@ function settleAt(app, until) {
       else if (ts < soonest) soonest = ts;
     }
     if (!Number.isFinite((state.next = soonest))) return;
+    const events = eventsOf("thread"), changed = eventsOf("posted").find(name => events.includes(name)) || events[0];
     const timer = setTimeout(() => {
       if (state.timer === timer) { state.timer = null; state.next = Infinity; }
       const tNow = Date.now();
       for (const ts of [...state.times]) if (ts <= tNow + 80) state.times.delete(ts);
-      safe(() => app.workspace.trigger("orbit-comments:changed"));
+      if (changed) safe(() => app.workspace.trigger(changed));
       arm();
     }, Math.max(0, soonest - now) + 80);
     timer?.unref?.();
@@ -364,13 +356,13 @@ function renderDiscussion(parent, options = {}) {
   };
   const isArchived = api => safe(() => {
     const r = topicKind === "decision" ? api?.get("decision", topicId) : null;
-    return Boolean(r?.archived || (r && boundDecision(app, r)));
+    return decisionFrozen(app, r);
   }, false);
   const noErrors = api => !(typeof api.errors === "function" ? api.errors() : []).length && !(api.workspace?.diagnostics || []).length;
   const available = api => {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
-    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && noErrors(api));
+    return Boolean(allows("edit", target, api?.getActor()) && !(topicKind === "decision" ? decisionFrozen(app, target) : target?.archived) && noErrors(api));
   };
   const healthyLifecycle = api => Boolean(api && !isArchived(api) && noErrors(api) && !(topicKind === "document" && typeof api.comments?.healthy === "function" && !api.comments.healthy()));
   const canWriteLifecycle = api => {
@@ -1262,7 +1254,8 @@ function renderDiscussion(parent, options = {}) {
       }
       nodes.push(st.el);
     }
-    placeInOrder(S.ui.thread, nodes);
+    const composing = S.composer?.composing ? S.ui.editorBox : S.edit?.editor?.composing ? S.edit.form : undefined;
+    placeInOrder(S.ui.thread, nodes, composing);
     for (const m of [rows, articles, undoButtons, moreButtons]) m.clear();
     S.confirmBox = null;
     S.clamps = [];

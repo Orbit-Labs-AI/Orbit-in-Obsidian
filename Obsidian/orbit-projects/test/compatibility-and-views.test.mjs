@@ -385,6 +385,10 @@ test("S9-04: TFolder right-click file-menu opens project workspace (bound folder
     const menuSplitSub = createMockMenu();
     plugin.onFileMenu(menuSplitSub, subFolder);
     assert.deepEqual(menuSplitSub.items.map(i => i.title), ["Open project workspace", "Bind GitHub repository…"]);
+    app.plugins.plugins["orbit-split-explorer"].api = { isSplitActive: () => false };
+    const inactive = createMockMenu();
+    plugin.onFileMenu(inactive, boundFolder);
+    assert.deepEqual(inactive.items.map(i => i.title), ["Open project workspace", "Edit repository binding…"]);
     delete app.plugins.plugins["orbit-split-explorer"];
 
     isAdmin = false;
@@ -405,11 +409,22 @@ test("S9-04: TFolder right-click file-menu opens project workspace (bound folder
   }
 });
 
-test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and ProjectsView auto-connect + cross-account chip + tab counts", async () => {
-  const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-empty-bin-"));
-  const prevPath = process.env.PATH;
-  const nonExistentGit = path.join(emptyBin, "no-git");
-  process.env.PATH = emptyBin;
+test("Projects queries Sync for the device's Git program on each use, including older builds", t => {
+  t.mock.method(auth, "createConnection", (_app, options) => options);
+  const sync = { local: { gitBinary: "/old/git" } };
+  const app = createMockApp({ plugins: { "orbit-sync": sync } });
+  const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects" });
+  const connection = plugin.connection;
+  assert.equal(connection.gitBinary(), "/old/git");
+  sync.api = { gitBinary: () => "/new/git" };
+  assert.equal(connection.gitBinary(), "/new/git");
+  sync.api.gitBinary = () => "";
+  assert.equal(connection.gitBinary(), "");
+});
+
+test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and ProjectsView auto-connect + cross-account chip + tab counts", async t => {
+  const nonExistentGit = "/synthetic/no-git";
+  const unavailable = t.mock.method(require("node:child_process"), "execFile", () => { throw Object.assign(new Error(), { code: "ENOENT" }); });
 
   const app = createMockApp({
     files: {
@@ -493,6 +508,7 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.deepEqual(manualSources, ["token", "gh", "git"]);
     connectModal.contentEl.querySelector('[data-action="connect-auto"]').click();
     const allowMismatchBtn = await waitEl(() => connectModal.contentEl.querySelector('[data-action="allow-mismatch"]'));
+    assert.ok(unavailable.mock.calls.some(call => call.arguments[0] === nonExistentGit), "auto-connect tried the program configured in the earlier Sync build");
     assert.ok(allowMismatchBtn, "Offers explicit cross-account authorization button when viewer !== actor");
     allowMismatchBtn.click();
     await waitEl(() => plugin.connection.state().login === "owner-work");
@@ -524,8 +540,6 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.equal(plugin.projects().length, 0);
   } finally {
     await h.close();
-    process.env.PATH = prevPath;
-    fs.rmSync(emptyBin, { recursive: true, force: true });
   }
 });
 
