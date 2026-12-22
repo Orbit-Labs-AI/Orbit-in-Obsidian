@@ -2,18 +2,19 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { createProgram } from "../../orbit-testkit/program.mjs";
+import { forAll } from "../../orbit-testkit/random.mjs";
 import { createVault } from "../../orbit-testkit/vault.mjs";
 
 const NOW = 1_800_000_000_000, DAY = 864e5, FUTURE = DAY;
 const LOCAL = "11111111-1111-4111-8111-111111111111", THIRD = "33333333-3333-4333-8333-333333333333", PEER = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 
-const fileOf = (namespace, entries) => JSON.stringify({ schema: 1, login: "al", namespace, device: PEER, entries });
+const fileOf = (namespace, entries, device = PEER) => JSON.stringify({ schema: 1, login: "al", namespace, device, entries });
 
 function accounts(t, namespace = "notify") {
   const program = createProgram(), { clock, disk } = program, app = { vault: createVault(disk, { clock }) };
   const { AccountState, accountFileExpired, accountPath } = program.source("orbit-collab-core/account-state.js");
   const { validateStateFile } = program.source("orbit-core/storage/account-state.js");
-  const states = [], peerPath = accountPath("al", namespace, PEER);
+  const states = [], pathOf = device => accountPath("al", namespace, device), peerPath = pathOf(PEER);
   clock.setWallClock(NOW);
   t.after(async () => {
     for (const state of states) await state.dispose();
@@ -27,10 +28,10 @@ function accounts(t, namespace = "notify") {
       await state.load();
       return state;
     },
-    send: entries => disk.outside.write(peerPath, fileOf(namespace, entries)),
-    async pull(state, entries) {
-      this.send(entries);
-      await state.read(peerPath);
+    send: (entries, device = PEER) => disk.outside.write(pathOf(device), fileOf(namespace, entries, device)),
+    async pull(state, entries, device = PEER) {
+      this.send(entries, device);
+      await state.read(pathOf(device));
     },
   };
 }
@@ -192,6 +193,31 @@ describe("account state that a member's devices share", () => {
     assert.equal(judge(whole, peerPath.replace("/al/", "/bo/")), false, "in another member's folder");
     assert.equal(judge(whole, peerPath.replace(".json", " 2.json")), false, "a copy under another name");
   });
+
+  it("shows the same entries in whatever order the files of the other devices arrive, deleted and permanent keys included", t => forAll({
+    name: "order of the devices' files",
+    trials: 25,
+    gen: random => {
+      const files = Array.from({ length: 3 }, (_, index) => {
+        const entries = {};
+        for (let turn = 0; turn < 12; turn++) {
+          const key = random.bool(0.3) ? `visit:k${random.int(0, 4)}` : `read:k${random.int(0, 8)}`;
+          entries[key] = [random.bool(0.25) ? null : `v-${index}-${turn}`, NOW - 500_000 + (turn * 3 + index) * 1000];
+        }
+        return { device: random.uuid(index), entries };
+      });
+      return [random.shuffle(files), random.shuffle(files)];
+    },
+    async check(orders) {
+      const [one, other] = await Promise.all(orders.map(async files => {
+        const account = accounts(t), state = await account.open();
+        for (const { device, entries } of files) await account.pull(state, entries, device);
+        return [...state.entries()].map(([key, { value, at, device }]) => [key, value, at, device]).sort();
+      }));
+      assert.ok(one.length > 0);
+      assert.deepEqual(one, other);
+    },
+  }));
 
   it("folds a write of many keys once, not once per key", async t => {
     const state = await accounts(t).open(), fold = state.applyFold.bind(state);
