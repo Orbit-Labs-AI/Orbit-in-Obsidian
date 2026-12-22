@@ -11,18 +11,149 @@ const saved = (now, entries = {}) => JSON.stringify({ schema: 1, namespace: "not
 function deviceState(t) {
   const program = createProgram(), { disk, clock } = program;
   const { ReplicatedState } = program.source("orbit-core/storage/account-state.js");
-  const adapter = createAdapter(disk, { clock: program.time }), app = { vault: { adapter } };
+  const adapter = createAdapter(disk, { clock: program.time }), listeners = new Map(), changes = [], recoveries = [];
+  const app = { vault: { adapter, on(name, fn) { listeners.set(name, fn); return name; }, offref: name => listeners.delete(name) } };
+  const emit = (name, value) => listeners.get(name)?.(value);
   const now = clock.now(), errors = [], folder = { name: "state" };
   disk.outside.write(path, saved(now));
   const stores = [];
   const open = () => {
-    const store = new ReplicatedState(app, { namespace: "notify", device, folder: () => folder.name, onError: error => errors.push(error) });
+    const store = new ReplicatedState(app, { namespace: "notify", device, folder: () => folder.name,
+      onError: error => errors.push(error), onChange: keys => changes.push([...keys]), onReadRecovery: () => recoveries.push(clock.now()) });
     stores.push(store);
     return store;
   };
   t.after(async () => { for (const store of stores) await store.dispose(); program.end(); });
-  return { store: open(), open, folder, disk, clock, adapter, errors, now, entries: (p = path) => JSON.parse(disk.text(p)).entries };
+  return { store: open(), open, folder, disk, clock, adapter, errors, changes, recoveries, emit, now, entries: (p = path) => JSON.parse(disk.text(p)).entries };
 }
+
+const laptop = "22222222-2222-4222-8222-222222222222";
+const laptopPath = `state/notify--${laptop}.json`;
+const elsewhere = now => JSON.stringify({ schema: 1, namespace: "notify", device: laptop, entries: { archived: [true, now] } });
+
+describe("busy state files", () => {
+  it("repeats a failed load by itself, sharing one error with readers until the file is free", async t => {
+    const { store, clock, disk, errors, recoveries } = deviceState(t);
+    const reads = () => disk.gate.log.filter(entry => entry.op === "readFile" && entry.path === path).length;
+    disk.faults.fail("readFile", { path, code: "EBUSY", times: 3 });
+    await assert.rejects(store.load(), { code: "EBUSY" });
+    for (const delay of [2000, 10000, 60000]) {
+      const before = reads();
+      await clock.advance(delay - 1);
+      await assert.rejects(store.load(), e => e === errors[0]);
+      assert.equal(reads(), before);
+      await clock.advance(1);
+      assert.equal(reads(), before + 1);
+    }
+    assert.equal(errors.length, 1);
+    assert.equal(recoveries.length, 1);
+    assert.equal(store.get("read"), 1);
+    assert.equal(store.lastError, null);
+    await store.load();
+    clock.assertIdle();
+  });
+
+  for (const when of ["at startup", "during a pull"]) it(`keeps a local change and restores a laptop's marks after a read fails ${when}`, async t => {
+    const { store, clock, disk, now, errors, changes, entries, emit } = deviceState(t);
+    if (when === "during a pull") await store.load();
+    disk.outside.write(laptopPath, elsewhere(now));
+    disk.faults.fail("readFile", { path: laptopPath, code: "EPERM", times: 2 });
+    if (when === "at startup") await store.load();
+    else { emit("create", { path: laptopPath }); await clock.advance(50); }
+    assert.equal(store.get("archived"), undefined);
+    store.set("new", true);
+    await store.flush();
+    assert.equal(entries().new[0], true);
+    assert.equal(store.lastError?.code, "EPERM");
+    await clock.advance(11999);
+    assert.equal(store.get("archived"), undefined);
+    await clock.advance(1);
+    assert.equal(store.get("archived"), true);
+    assert.equal(store.get("new"), true);
+    assert.deepEqual(changes, [["archived"]]);
+    assert.equal(errors.length, 1);
+    assert.equal(store.lastError, null);
+    disk.faults.assertUsed();
+    clock.assertIdle();
+  });
+
+  it("does not mistake a failed access check for the loss of a laptop's marks", async t => {
+    const { store, disk, now } = deviceState(t);
+    disk.outside.write(laptopPath, elsewhere(now));
+    disk.faults.fail("access", { path: "state", code: "EPERM" });
+    await store.load();
+    assert.equal(store.get("archived"), true);
+  });
+
+  it("forgets a warning from the previous folder when switching to a readable one", async t => {
+    const { store, disk, now, folder, clock } = deviceState(t);
+    disk.outside.write(laptopPath, elsewhere(now));
+    disk.faults.fail("readFile", { path: laptopPath, code: "EBUSY" });
+    await store.load();
+    assert.ok(store.lastError);
+    folder.name = "moved";
+    await store.reload();
+    assert.equal(store.lastError, null);
+    clock.assertIdle();
+  });
+
+  it("an older read that finishes after a newer failure cannot cancel the retry", async t => {
+    const { store, disk, now, clock, adapter } = deviceState(t);
+    await store.load();
+    disk.outside.write(laptopPath, elsewhere(now));
+    const read = adapter.read, seen = Promise.withResolvers(), go = Promise.withResolvers();
+    adapter.read = async p => { const text = await read(p); seen.resolve(); await go.promise; return text; };
+    const earlier = store.read(laptopPath);
+    await seen.promise;
+    adapter.read = read;
+    disk.faults.fail("readFile", { path: laptopPath, code: "EBUSY" });
+    await store.read(laptopPath);
+    go.resolve();
+    await earlier;
+    await clock.advance(2000);
+    assert.equal(store.get("archived"), true);
+    assert.equal(store.lastError, null);
+    clock.assertIdle();
+  });
+
+  it("keeps the last marks through a failed pull and stops retrying a removed file", async t => {
+    const { store, clock, disk, now, emit } = deviceState(t);
+    disk.outside.write(laptopPath, elsewhere(now));
+    await store.load();
+    disk.faults.fail("readFile", { path: laptopPath, code: "EBUSY", times: Infinity });
+    emit("modify", { path: laptopPath });
+    await clock.advance(50);
+    assert.equal(store.get("archived"), true);
+    assert.equal(store.lastError?.code, "EBUSY");
+    disk.outside.remove(laptopPath);
+    emit("delete", { path: laptopPath });
+    assert.equal(store.get("archived"), undefined);
+    assert.equal(store.lastError, null);
+    clock.assertIdle();
+  });
+
+  it("reads a changed file on this device again even if no other change follows", async t => {
+    const { store, clock, disk, now, emit } = deviceState(t);
+    await store.load();
+    disk.outside.write(path, saved(now, { more: [1, now] }));
+    disk.faults.fail("readFile", { path, code: "EBUSY" });
+    emit("modify", { path });
+    await clock.advance(50);
+    assert.equal(store.lastError?.code, "EBUSY");
+    await clock.advance(2000);
+    assert.equal(store.get("more"), 1);
+    assert.equal(store.lastError, null);
+    clock.assertIdle();
+  });
+
+  it("cancels the retry when the device closes", async t => {
+    const { store, disk, clock } = deviceState(t);
+    disk.faults.fail("readFile", { path, code: "EBUSY" });
+    await assert.rejects(store.load());
+    await store.dispose();
+    clock.assertIdle();
+  });
+});
 
 describe("the marks saved by this device", () => {
   it("survive a failed first read and a new mark before the next load", async t => {

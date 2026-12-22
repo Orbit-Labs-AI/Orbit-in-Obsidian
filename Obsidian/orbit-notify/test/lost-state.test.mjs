@@ -37,6 +37,8 @@ it("an unreadable account is not a new inbox and retries before setting the firs
   await assert.rejects(team.clock.until(bob.plugin.ensureAccount("bob", bob.api)), /could not read/i);
   assert.equal(bob.disk.text(path), before);
   assert.equal(bob.plugin.store().get("feed:parts"), undefined);
+  await assert.rejects(team.clock.until(bob.plugin.ensureAccount("bob", bob.api)), /could not read/i);
+  await team.clock.advance(2000);
   const store = await team.clock.until(bob.plugin.ensureAccount("bob", bob.api));
   assert.equal(store.get("feed:readBefore"), stamp);
   assert.ok(store.get("feed:parts") > stamp);

@@ -51,10 +51,13 @@ describe("saved marks on this device", () => {
   }
 
   it("Notify retries a failed read instead of treating earlier notices as new", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const { app, plugin } = lockedOnce("notify");
     const notify = Object.assign(Object.create(OrbitNotifyPlugin.prototype), { app, changed() {} });
     t.after(() => notify.stateStore?.store.dispose());
     await assert.rejects(notify.ensureStore(plugin));
+    await assert.rejects(notify.ensureStore(plugin), { code: "EBUSY" });
+    t.mock.timers.tick(2000);
     assert.equal((await notify.ensureStore(plugin)).get("seen"), 1);
   });
 
@@ -67,7 +70,8 @@ describe("saved marks on this device", () => {
     reminders.stateStore();
     await reminders.storeLoad;
     assert.equal(reminders.storeReady, false);
-    t.mock.timers.tick(5000);
+    t.mock.timers.tick(2000);
+    await new Promise(resolve => setImmediate(resolve));
     await reminders.storeLoad;
     assert.equal(reminders.stateStore()?.get("seen"), 1);
   });

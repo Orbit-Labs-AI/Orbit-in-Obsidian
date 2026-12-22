@@ -162,7 +162,13 @@ class ReminderService {
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     if (!device || !this.app?.vault) return;
     let store;
-    try { store = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: error => this.plugin.logger?.warn?.("reminders.store-failed", { error: error.code || error.name }) }); }
+    try {
+      store = new ReplicatedState(this.app, {
+        namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(),
+        onError: error => this.plugin.logger?.warn?.("reminders.store-failed", { error: error.code || error.name }),
+        onReadRecovery: () => { if (this.store === store && !this.storeReady && !this.disposed) this.loadStore(store, device); },
+      });
+    }
     catch (error) { console.error("Orbit reminders", error); return; }
     this.store = store;
     this.loadStore(store, device);
@@ -177,7 +183,6 @@ class ReminderService {
     }, error => {
       if (this.store !== store || this.disposed) return;
       this.plugin.setIssue?.("reminder-state", new Error(t(error.message)));
-      this.storeRetryTimer = setTimeout(() => this.loadStore(store, device), LOAD_WAIT_MS);
     });
   }
   migrate(store, device) {
@@ -224,7 +229,8 @@ class ReminderService {
     if (store === PENDING) {
       if (!wait) return false;
       const pending = this.store;
-      await pending.load();
+      await pending.retryLoad();
+      await this.storeLoad;
       store = this.store === pending && this.storeReady ? pending : this.stateStore();
       if (store === PENDING) throw new Error(t("Local reminders are not ready."));
     }
@@ -284,7 +290,7 @@ class ReminderService {
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
   dispose() {
-    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.storeRetryTimer);
+    this.disposed = true; clearTimeout(this.timer);
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const modal of [...this.modals]) modal.close(); this.status?.remove();
   }

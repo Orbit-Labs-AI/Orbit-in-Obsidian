@@ -302,7 +302,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try {
       store = new ReplicatedState(this.app, { namespace: "notify", device, folder: () => place("state"),
         retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"],
-        onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() });
+        onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed(),
+        onReadRecovery: () => { this.changed(); this.schedule(); } });
     } catch (error) { this.logger?.warn("notify.state-failed", { error: error?.message || "Error" }); return Promise.resolve(this.store()); }
     this.stateStore = { store };
     return store.load().then(() => { this.changed(); return store; });

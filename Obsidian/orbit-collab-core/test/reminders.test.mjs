@@ -26,6 +26,7 @@ class FakeStore {
     this.loads = 0; this.touches = 0; this.flushes = 0; this.disposed = false;
     FakeStore.instances.push(this);
   }
+  retryLoad() { return this.load(); }
   load() {
     this.loads++;
     if (FakeStore.plan.neverLoads) return new Promise(() => {});
@@ -58,7 +59,7 @@ class Modal {
 
 const host = { Modal, setIcon() {} };
 const reminders = loadLocal(path.join(testDir, "../reminders.js"), host, { overrides: { "./account-state": { AccountState: FakeStore } } });
-const { ReminderService, computeReminders, STORE_FIRST_LOAD_WAIT_MS, STORE_RETRY_MS, BOUNDARY_RECHECK_MAX_MS } = reminders;
+const { ReminderService, computeReminders, STORE_FIRST_LOAD_WAIT_MS, BOUNDARY_RECHECK_MAX_MS } = reminders;
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -261,7 +262,7 @@ test("a reminder acknowledged in the account is not pending in the first listing
   service.dispose();
 });
 
-test("an account store that fails to load is retried after a while, and an acknowledgement retries it at once", async () => {
+test("an account store that failed to load signals recovery, and an acknowledgement retries it at once", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: new Date(2026, 10, 22, 9, 0).getTime() });
   try {
     FakeStore.reset({ failLoads: 1 });
@@ -274,7 +275,10 @@ test("an account store that fails to load is retried after a while, and an ackno
     assert.equal(store.loads, 1);
     assert.equal(service.storeReady, false);
     assert.deepEqual(f.warnings, ["reminders.store-load-failed"]);
-    mock.timers.tick(STORE_RETRY_MS); await settle(); mock.timers.tick(0); await settle();
+    mock.timers.tick(60000); await settle();
+    assert.equal(store.loads, 1);
+    store.options.onReadRecovery();
+    await settle(); mock.timers.tick(0); await settle();
     assert.equal(store.loads, 2);
     assert.equal(service.storeReady, true);
     service.dispose();
