@@ -188,10 +188,10 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths) {
+async function lsTreeBlobs(git, tree, paths, { ok = [0, 128] } = {}) {
   const out = new Map();
   for (const batch of chunksOf(paths)) {
-    for (const entry of (await git.text(["ls-tree", "-z", tree, "--", ...batch], { ok: [0, 128] })).split("\0")) {
+    for (const entry of (await git.text(["ls-tree", "-z", tree, "--", ...batch], { ok })).split("\0")) {
       const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
       if (m) out.set(m[3], { mode: m[1], sha: m[2] });
     }

@@ -235,8 +235,11 @@ test("REV-1: a second forged change of a file that this maintainer device rolled
     const BUILD = ".obsidian/plugins/demo/main.js", TRUSTED = "trusted\n";
     s.commitAs(s.maint, "trusted build", { [BUILD]: TRUSTED });
     const restore = () => fs.writeFileSync(path.join(s.maint, ...BUILD.split("/")), TRUSTED);
+    let held = false;
     const maint = engineFor(s, s.maint, { hooks: {
-      verifyObsidian: ({ changed }) => { if (!changed.includes(BUILD)) return { rolledBack: [] }; restore(); return { rolledBack: [BUILD] }; },
+      verifyObsidian: ({ changed }) => { if (!changed.includes(BUILD)) return { rolledBack: [] }; restore(); held = true; return { rolledBack: [BUILD] }; },
+      keepsLocal: path => held && path === BUILD,
+      settleConfig: ({ lent }) => (held && !lent.has(BUILD) ? [{ path: BUILD, reason: "untrusted configuration rolled back locally" }] : []),
       afterRevert: paths => { if (paths.includes(BUILD)) restore(); },
     } });
     await maint.cycle("manual");

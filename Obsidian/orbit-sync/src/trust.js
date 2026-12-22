@@ -233,13 +233,15 @@ function loadPrefixHistory(git, hs, prefixes) {
   });
 }
 
+const headName = hs => hs?.headOid || "HEAD";
+
 async function historyForPath(git, p, members, hs, opts = {}) {
   const pre = trustPrefixes(opts);
   if (hs && pre.some(d => p === d || p.startsWith(`${d}/`))) {
     const by = await loadPrefixHistory(git, hs, pre).catch(() => null);
     if (by) return (by.get(p) || []).map(x => commitOf(x.sha, x.parents.join(" "), x.email, x.name, members));
   }
-  return parseLog(await git.text(["log", "--full-history", FMT, "--", p], { ok: [0] }), members);
+  return parseLog(await git.text(["log", "--full-history", FMT, headName(hs), "--", p], { ok: [0] }), members);
 }
 
 async function resolveBlobIds(git, specs) {
@@ -253,18 +255,19 @@ async function resolveBlobIds(git, specs) {
   return map;
 }
 
-async function classifyMergesAndBlobs(git, p, commits, headEntry = null) {
+async function classifyMergesAndBlobs(git, p, commits, headEntry = null, head = "HEAD") {
   const passThrough = new Set(), mergeAuthored = new Set();
   if (commits.length === 1 && (commits[0].parents?.length || 0) <= 1 && headEntry?.type === "blob" && OID_RE.test(headEntry.oid)) {
     const tag = `blob:${headEntry.oid}`;
     return { ids: new Map([[`HEAD:${p}`, tag], [`${commits[0].sha}:${p}`, tag]]), passThrough, mergeAuthored };
   }
-  const q = new Set([`HEAD:${p}`]), merges = [];
+  const q = new Set([`${head}:${p}`]), merges = [];
   for (const c of commits) {
     q.add(`${c.sha}:${p}`);
     if ((c.parents?.length || 0) > 1) { merges.push(c); for (const par of c.parents) q.add(`${par}:${p}`); }
   }
   const ids = await resolveBlobIds(git, [...q]);
+  ids.set(`HEAD:${p}`, ids.get(`${head}:${p}`));
   for (const c of merges) {
     const own = ids.get(`${c.sha}:${p}`);
     if (own) (c.parents.some(par => ids.get(`${par}:${p}`) === own) ? passThrough : mergeAuthored).add(c.sha);
@@ -551,8 +554,8 @@ async function signerVersionTexts(git, p, ordered) {
   return texts;
 }
 
-async function judgeSigners(git, graph, p, commits, headEntry, { authority, pin, undecided }) {
-  const { passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry);
+async function judgeSigners(git, graph, p, commits, headEntry, { authority, pin, undecided, head }) {
+  const { passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry, head);
   const rank = new Map(graph.order.map((s, i) => [s, i]));
   const ordered = commits.filter(c => !passThrough.has(c.sha)).map(c => ({ ...c, sha: c.sha.toLowerCase() }))
     .filter(c => rank.has(c.sha)).sort((a, b) => rank.get(a.sha) - rank.get(b.sha));
@@ -625,7 +628,7 @@ async function loadSigners(git, maintainers, members = [], opts = {}) {
     if (!commits.length) continue;
     if (!graph) { res = signersResult({ basis, active: true, compromised: true, state: "unreadable", path: p }); break; }
     let j;
-    try { j = await judgeSigners(git, graph, p, commits, headTree?.get(p), { authority, pin, undecided }); }
+    try { j = await judgeSigners(git, graph, p, commits, headTree?.get(p), { authority, pin, undecided, head: headName(hs) }); }
     catch { res = signersResult({ basis, active: true, compromised: true, state: "unreadable", path: p }); break; }
     if (j.state === "pinned") {
       const text = j.textOf(j.tip) || "", fps = signerFingerprints(text);
@@ -651,10 +654,10 @@ async function loadSigners(git, maintainers, members = [], opts = {}) {
   return res;
 }
 
-async function checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headEntry, exempt) {
+async function checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headEntry, exempt, head = "HEAD") {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
   const authority = authorityOf(maintainers), settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true } : r);
-  const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry);
+  const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry, head);
   const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
   let own = cand;
   if (signers?.active && cand.length) {
@@ -671,12 +674,12 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   if (commits.some(c => !ownSet.has(c.sha))) {
     const ownShas = own.map(c => c.sha);
     const lt = ownShas.length > 200
-      ? await git.text(["log", "--full-history", FMT, "--stdin", "--", p], { input: `${["HEAD", ...ownShas.map(s => `^${s}`)].join("\n")}\n`, ok: [0] })
-      : await git.text(["log", "--full-history", FMT, "HEAD", "--not", ...ownShas, "--", p], { ok: [0] });
+      ? await git.text(["log", "--full-history", FMT, "--stdin", "--", p], { input: `${[head, ...ownShas.map(s => `^${s}`)].join("\n")}\n`, ok: [0] })
+      : await git.text(["log", "--full-history", FMT, head, "--not", ...ownShas, "--", p], { ok: [0] });
     looseRaw = parseLog(lt, members).filter(c => !ownSet.has(c.sha));
     const seen = new Set(commits.map(c => c.sha)), extraM = looseRaw.filter(c => (c.parents?.length || 0) > 1 && !seen.has(c.sha));
     if (extraM.length) {
-      const ex = await classifyMergesAndBlobs(git, p, extraM);
+      const ex = await classifyMergesAndBlobs(git, p, extraM, null, head);
       for (const s of ex.passThrough) passThrough.add(s);
       for (const [k, v] of ex.ids) if (!ids.has(k)) ids.set(k, v);
     }
@@ -709,7 +712,7 @@ async function authorship(git, p, maintainers, members = [], list = null, opts =
   const [headTree, commits] = await Promise.all([!list && hs ? loadHeadTree(git, hs) : null, list || historyForPath(git, p, members, hs, opts)]);
   const res = !commits.length
     ? { trusted: true, login: "", sha: null, untracked: true }
-    : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts));
+    : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts), headName(hs));
   if (ck) hs.authorshipCache.set(ck, res);
   return res;
 }
@@ -788,7 +791,7 @@ function manifestFactsOf(manifests, part) {
 async function headFactsOf(git, hs, p, hint) {
   const tree = hs ? await loadHeadTree(git, hs) : null;
   const viaBlob = async () => {
-    const r = await git.run(["cat-file", "blob", `HEAD:${p}`], { ok: [0, 128] });
+    const r = await git.run(["cat-file", "blob", `${headName(hs)}:${p}`], { ok: [0, 128] });
     return r.code === 0 ? { missing: false, hash: sha256(r.stdout) } : { missing: true, hash: "" };
   };
   if (!tree) return viaBlob();
@@ -798,7 +801,7 @@ async function headFactsOf(git, hs, p, hint) {
   if (hint?.blob === e.oid) { hs.blobSha256.set(e.oid, hint.sha256); return { missing: false, hash: hint.sha256 }; }
   if (hs.blobSha256.has(e.oid)) return { missing: false, hash: hs.blobSha256.get(e.oid) };
   const f = await viaBlob();
-  if (f.missing) throw new Error(`git cat-file blob HEAD:${p} failed`);
+  if (f.missing) throw new Error(`git cat-file blob ${headName(hs)}:${p} failed`);
   hs.blobSha256.set(e.oid, f.hash);
   return f;
 }
@@ -863,7 +866,7 @@ async function listHeadPathsUnder(git, prefix, ctx = null) {
   if (!git || typeof prefix !== "string" || !prefix) return new Set();
   const clean = prefix.replace(/\/+$/, ""), hs = await resolveHeadState(git, ctx), tree = hs ? await loadHeadTree(git, hs) : null;
   if (tree) { const out = new Set(), slash = `${clean}/`; for (const f of tree.keys()) if (f === clean || f.startsWith(slash)) out.add(f); return out; }
-  try { return new Set(await git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", clean], { ok: [0, 128] })); } catch { return new Set(); }
+  try { return new Set(await git.fields(["ls-tree", "-r", "-z", "--name-only", headName(hs), "--", clean], { ok: [0, 128] })); } catch { return new Set(); }
 }
 
 module.exports = {

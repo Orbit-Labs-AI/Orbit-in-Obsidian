@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createTeam, build, release, listOf, file, notices, syncFile, SYNC, LIST } from "./held-device.mjs";
+import { configApply } from "./config-fixtures.mjs";
+
+const SELF = "orbit-sync", OWN = file(SELF), MAIN = file("tasks"), STYLES = file("tasks", "styles.css");
+const team1 = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks", SELF]) };
+const unlisted = { ...team1, ...build("tasks", "v1").files, ...release({ [SELF]: "v1" }) }, listed = { ...team1, ...release({ tasks: "v1", [SELF]: "v1" }) };
+const failing = (...versions) => how => (id, version) => (versions.includes(version) ? how : "");
+const running = (device, id = "tasks") => { const plugin = device.plugins.plugins[id]; return plugin?.started ? plugin.version : "off"; };
+
+async function withTeam(files, work) {
+  const team = createTeam(files);
+  try { await work(team); } finally { team.cleanup(); }
+}
+
+for (const [login, files, how] of [["bob", unlisted, "throws in onload"], ["maint", unlisted, "broken file"], ["bob", listed, "broken file"], ["maint", listed, "throws in onload"]]) {
+  test(`an update that does not start on this device leaves the previous build running here, and only here, also after restarts (${login}, ${files === listed ? "in" : "not in"} the plugin list, ${how})`, () => withTeam(files, async team => {
+    const device = await team.device("device", { login, enabled: ["tasks"], fails: failing("v2")(how) }).start();
+    team.push("the update", { ...build("tasks", "v2").files, ...(files === listed ? listOf({ tasks: "v2", [SELF]: "v1" }) : {}) });
+    await device.cycle();
+    assert.equal(running(device), "v1");
+    assert.ok(notices.some(text => /tasks/.test(text)));
+    for (let start = 1; start <= 2; start++) {
+      await device.restart();
+      assert.deepEqual([running(device), device.read(MAIN), team.remote(MAIN)], ["v1", "tasks v1\n", "tasks v2\n"], `start ${start}`);
+    }
+    assert.deepEqual(device.engine.status().skipped.map(item => item.path).sort(), Object.keys(build("tasks", "v2").files).sort());
+  }));
+}
+
+for (const how of ["broken file", "throws in onload"]) {
+  test(`an update that was never seen starting, because Obsidian quit before the reload, still falls back at the next start (${how})`, () => withTeam(unlisted, async team => {
+    const bob = await team.device("bob", { enabled: ["tasks"], fails: failing("v2")(how) }).start();
+    team.push("the update", build("tasks", "v2").files);
+    await bob.cycle("manual", { reloads: false });
+    assert.equal(bob.read(MAIN), "tasks v2\n");
+    await bob.restart();
+    assert.deepEqual([running(bob), bob.read(MAIN)], ["v1", "tasks v1\n"]);
+    assert.equal(bob.record().paths[MAIN].reason, "load-failed");
+  }));
+}
+
+test("a held build is tried again by another Obsidian, and every file of it goes with the next update", () => withTeam(unlisted, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"], fails: failing("v2")("throws in onload") }).start();
+  team.push("the update", build("tasks", "v2").files);
+  await bob.cycle();
+  bob.appVersion = "1.16.0";
+  await bob.restart("engine first");
+  assert.deepEqual([running(bob), bob.record().paths[MAIN].app], ["v1", "1.16.0"], "tried, and failed again");
+  const { [STYLES]: styles, ...rest } = build("tasks", "v3").files;
+  team.push("the next update changes no style", rest);
+  await bob.cycle();
+  await bob.cycle();
+  assert.deepEqual([running(bob), bob.read(STYLES), bob.record().paths, bob.status()], ["v3", build("tasks", "v2").files[STYLES], {}, []]);
+}));
+
+test("when the previous build does not start either, the update stays on the disk and nothing is held", () => withTeam(unlisted, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  bob.fails = failing("v1", "v2")("throws in onload");
+  team.push("the update", build("tasks", "v2").files);
+  await bob.cycle();
+  assert.deepEqual([bob.read(MAIN), bob.record().paths, bob.status()], ["tasks v2\n", {}, []]);
+}));
+
+test("a build that throws while it unloads still makes way for its update", async () => {
+  const plugins = { plugins: { tasks: { version: "v1" } }, loadingPluginId: null, async loadManifests() {}, async disablePlugin() {}, async enablePlugin(id) { plugins.plugins[id] ||= { version: "v2" }; return true; } };
+  const app = { plugins, workspace: {}, vault: { configDir: ".obsidian", adapter: {} } };
+  assert.equal((await configApply.reloadPlugin(app, "tasks")).reloaded, true);
+  assert.equal(plugins.plugins.tasks.version, "v2");
+});
+
+test("Orbit Sync's own update waits beside the running build until the reload, and a quit before it loses nothing", () => withTeam(listed, async team => {
+  const bob = await team.device("bob").start();
+  team.push("the next Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));
+  await bob.cycle("manual", { reloads: false });
+  assert.deepEqual([bob.read(OWN), bob.record().paths[OWN].reason, [...bob.config.reloads.keys()]], [`${SELF} v1\n`, "waiting", [SELF]]);
+  assert.deepEqual(bob.engine.status().skipped, [], "a file that only waits is not named as not synced");
+  await bob.cycle("manual", { reloads: false });
+  assert.equal(team.remote(OWN), `${SELF} v2\n`);
+  await bob.restart();
+  assert.deepEqual([bob.read(OWN), running(bob, SELF), bob.record().paths, bob.status()], [`${SELF} v2\n`, "v2", {}, []], "the next start finishes the update at once");
+}));
+
+for (const how of ["broken file", "throws in onload"]) {
+  test(`an update of Orbit Sync that does not start goes back to the build that ran, in the session and after restarts (${how})`, () => withTeam(listed, async team => {
+    const bob = await team.device("bob", { fails: (id, version) => (id === SELF && version === "v2" ? how : "") }).start();
+    team.push("a broken Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));
+    await bob.cycle();
+    assert.deepEqual([running(bob, SELF), bob.read(OWN), bob.record().paths[OWN].reason], ["v1", `${SELF} v1\n`, "load-failed"]);
+    await bob.restart();
+    assert.deepEqual([bob.read(OWN), team.remote(OWN)], [`${SELF} v1\n`, `${SELF} v2\n`]);
+    team.push("the repaired Orbit Sync", release({ tasks: "v1", [SELF]: "v3" }));
+    await bob.cycle();
+    assert.deepEqual([running(bob, SELF), bob.read(OWN), bob.record().paths], ["v3", `${SELF} v3\n`, {}]);
+  }));
+}
+
+test("an own update that cannot be written stays waiting, and Orbit Sync does not restart for nothing", () => withTeam(listed, async team => {
+  const bob = await team.device("bob").start();
+  team.push("the next Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));
+  await bob.cycle("manual", { reloads: false });
+  await bob.quit();
+  bob.open();
+  bob.config.putFile = async () => { throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); };
+  await bob.loadPlugins();
+  await bob.config.ensureState();
+  assert.equal(await bob.config.finishOwnUpdate(), false);
+  assert.deepEqual([bob.plugins.evaluated.filter(item => item.startsWith(SELF)), bob.read(OWN), fs.existsSync(`${bob.dir}/.git/orbit-sync/held-config.json`)], [[], `${SELF} v1\n`, true]);
+}));
