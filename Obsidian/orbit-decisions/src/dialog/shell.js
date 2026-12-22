@@ -18,7 +18,7 @@ const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
-const { needLive, ownerGate, writeTiebreak } = require("../owner-gate");
+const { needLive, ownerGate, writeTiebreak, writeOwner } = require("../owner-gate");
 const { repairOf } = require("../conflict-repair");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
@@ -63,7 +63,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   mutate(api, d, patch, move = true) {
     const gate = ownerGate(this.plugin, api, this.id, this.actor, { reviewed: Object.keys(patch).every(f => REVIEW_FIELDS.has(f)), notOwner: P.OWNER_ONLY });
-    return queued(this.plugin, () => { gate(); return api.mutate("decision", this.id, move ? withMovedLinks(api, d.values, patch) : patch, { expectedHeads: d.heads, beforeWrite: gate }); });
+    return queued(this.plugin, () => writeOwner(api, d, move ? withMovedLinks(api, d.values, patch) : patch, gate));
   }
 
   async withBusy(fn, fin) {
@@ -250,7 +250,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.closeButton = kb(end, "Start voting", () => {
       const phase = this.vote?.phase, otherWaits = phase === "ended" && this.vote.waiting === "owner" && !!this.vote.result?.other;
       if (phase === "voting" || otherWaits) void this.act(this.closeButton, () => this.endVoting());
-      else if (phase === "draft") void this.act(this.closeButton, () => this.saveOwner("open"));
       else this.startReopen();
     }, "p", "", "owner-step");
     this.editActions = el(this.footerEl, "div", "od-fgrp od-flex", undefined, { hidden: true });
@@ -1215,7 +1214,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
       ? V.endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: V.tieBreakerOf(api), review: !!this.review, stopTie: !!this.format2, admin: !!this.asAdmin }) : null;
     if (this.choosing && plan?.code !== "choose") this.choosing = false;
-    if (this.reopening && phase !== "ended" && phase !== "closed") this.reopening = false;
+    if (this.reopening && phase !== "ended" && phase !== "closed" && phase !== "draft") this.reopening = false;
     const definable = owner && !!this.format2 && (status === "draft" || status === "open") && !frozen && !unavailable;
     this.canEditDefinition = definable && this.canManage;
     const eb = this.editButton, db = this.deleteButton, ab = this.archiveButton, cb = this.closeButton, ap = this.applyButton;
@@ -1308,22 +1307,23 @@ class DecisionRenderChild extends MarkdownRenderChild {
   startReopen() {
     const vote = this.vote, past = !!vote?.deadline && Date.parse(vote.deadline) <= Date.now();
     if (past && this.format2) { this.reopening = true; this.refresh(); this.reopenDate?.focus?.(); this.reopenEl?.scrollIntoView?.({ block: "nearest" }); }
-    else if (vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner("reopen"));
+    else if (vote?.phase === "draft" || vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner(vote.phase === "draft" ? "open" : "reopen"));
   }
 
   renderReopen(vote) {
-    const show = !!this.reopening && !!this.format2 && (vote?.phase === "ended" || vote?.phase === "closed") && this.canManage;
+    const draft = vote?.phase === "draft", label = draft ? "Start voting" : "Reopen voting";
+    const show = !!this.reopening && !!this.format2 && (draft || vote?.phase === "ended" || vote?.phase === "closed") && this.canManage;
     if (!show) this.reopenDate = null;
     memo(this, "reopen", this.reopenEl, show, show && [vote.phase, vote.deadline], box => {
-      heading(box, "Reopen voting");
-      help(box, "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.");
+      heading(box, label);
+      help(box, draft ? "Choose a deadline in the future." : "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.");
       const row = el(box, "div", "od-flex");
       this.reopenDate = dateField(row, { value: V.localDate(new Date(Date.now() + 3 * 86400000).toISOString()), label: t("Deadline") });
       this.reopenTime = el(row, "input", "", undefined, { type: "time", value: "23:59", "aria-label": t("Time") });
       const actions = el(box, "div", "od-flex");
       spacer(actions);
       kb(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.focusClose(); }, "qs");
-      const btn = kb(actions, "Reopen voting", () => this.act(btn, () => this.saveReopen()), "ps", "", "reopen");
+      const btn = kb(actions, label, () => this.act(btn, () => this.saveReopen()), "ps", "", "reopen");
     });
   }
 
@@ -1334,7 +1334,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     await this.editMutation(async (api, d) => {
       await this.mutate(api, d, { ...(d.values.status !== "open" ? { status: "open" } : {}), ...(d.values.outcome ? { outcome: "" } : {}), closesAt });
       this.reopening = false;
-      this.say("Voting reopened until {date}.", { date: dateLabel(closesAt) });
+      this.say(d.values.status === "draft" ? "Voting started." : "Voting reopened until {date}.", { date: dateLabel(closesAt) });
     });
   }
 

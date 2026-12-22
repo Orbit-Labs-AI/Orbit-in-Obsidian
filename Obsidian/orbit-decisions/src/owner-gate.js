@@ -41,4 +41,19 @@ function ownerGate(plugin, api, id, actor, { heads = null, conflicted = false, r
   };
 }
 
-module.exports = { needLive, ownerGate, writeTiebreak };
+const EXPIRED_DRAFT = "Your draft is saved, but its deadline has passed; create a new vote with a future deadline.";
+
+function writeOwner(api, d, patch, gate) {
+  const beforeWrite = () => {
+    const live = gate();
+    if (live.values.status !== "draft" || patch.status !== "open") return;
+    const deadline = patch.closesAt || live.values.closesAt;
+    if (!deadline || Date.parse(deadline) > Date.now()) return;
+    need(V.teamOf(api).decisionFormat >= 2, "format", EXPIRED_DRAFT);
+    throw P.coded("deadline", "Choose a deadline in the future.");
+  };
+  beforeWrite();
+  return api.mutate("decision", d.id, patch, { expectedHeads: d.heads, beforeWrite });
+}
+
+module.exports = { needLive, ownerGate, writeTiebreak, writeOwner, EXPIRED_DRAFT };

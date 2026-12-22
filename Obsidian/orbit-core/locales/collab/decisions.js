@@ -194,6 +194,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Keep each option under 200 characters.": "每个选项最多 200 个字符。",
   "Each option needs its own wording.": "选项不能重复。",
   "Choose a deadline in the future.": "请选择晚于现在的截止时间。",
+  "Your draft is saved, but its deadline has passed; create a new vote with a future deadline.": "草稿已保留，但截止时间已过，请新建投票并选择未来的截止时间。",
   "Choose a valid deadline.": "请选择有效的截止时间。",
   "Turn into a vote": "转为投票",
   "Turn into a vote: {reason}": "转为投票：{reason}",

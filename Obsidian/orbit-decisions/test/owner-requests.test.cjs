@@ -68,6 +68,40 @@ describe("what an agent may do with a decision in its owner's name", () => {
     assert.equal(alice.get(id), null);
   });
 
+  for (const format of [1, 2]) it(`a draft never starts past its deadline, even in the queue (format ${format})`, async t => {
+    const team = voteTeam(t, { format }), alice = await team.device("alice");
+    const id = await alice.decide({ status: "draft", closesAt: new Date(Date.now() + MINUTE).toISOString() });
+    const screen = await alice.screen(), { request, host } = screen, expectedHeads = alice.heads(id);
+    const release = await holdWrites(screen);
+    const open = { operation: "decision.open", id, expectedHeads };
+    const refused = refusalOf(() => request(open));
+    await host.settle();
+    team.pass(MINUTE);
+    release();
+    assert.equal(await refused, format === 1 ? "format" : "deadline");
+    assert.deepEqual(alice.heads(id), expectedHeads);
+    const modal = host.openDialog(id);
+    await host.settle();
+    host.click(modal.child.closeButton);
+    await host.settle();
+    assert.deepEqual(alice.heads(id), expectedHeads);
+    if (format === 1) assert.match(modal.child.ownerStatus.textContent, /new vote/i);
+    else {
+      assert.ok(modal.child.reopenDate);
+      host.click(modal.child.reopenEl.querySelector("[data-action=reopen]"));
+      await host.settle();
+      assert.equal(alice.state(id).phase, "voting");
+      assert.equal(alice.state(id).extensions, 0);
+      assert.ok(Date.parse(alice.get(id).values.closesAt) > Date.now());
+    }
+    modal.close();
+    const other = await alice.decide({ status: "draft", closesAt: new Date(Date.now()).toISOString() });
+    const closesAt = new Date(Date.now() + HOUR).toISOString();
+    const result = await refusalOf(() => request({ ...open, id: other, expectedHeads: alice.heads(other), closesAt }));
+    assert.equal(result, format === 1 ? "format" : "accepted");
+    assert.equal(alice.state(other).phase, format === 1 ? "draft" : "voting");
+  });
+
   it("an owner's agent still opens a draft, concludes a vote and reopens it, and a stale or foreign request names its reason", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
     const id = await alice.decide({ status: "draft" });

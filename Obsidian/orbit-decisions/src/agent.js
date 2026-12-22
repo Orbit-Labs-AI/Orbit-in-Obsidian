@@ -11,7 +11,7 @@ const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
 const { decisionBlock, editRefusal } = require("./blocks");
-const { needLive, ownerGate, writeTiebreak } = require("./owner-gate");
+const { needLive, ownerGate, writeTiebreak, writeOwner, EXPIRED_DRAFT } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
@@ -308,7 +308,7 @@ class DecisionRequests {
   async ownerRecord(api, rawId, expectedHeads, actor, rules = {}) {
     const { id } = await this.getRecord(api, rawId), gate = ownerGate(this, api, id, actor, rules), d = gate();
     need(sameHeads(expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
-    return { d, write: patch => this.enqueue(() => { gate(); return api.mutate("decision", id, patch, { expectedHeads: d.heads, beforeWrite: gate }); }) };
+    return { d, write: patch => this.enqueue(() => writeOwner(api, d, patch, gate)) };
   }
 
   async editVote(api, req, actor) {
@@ -393,7 +393,7 @@ class DecisionRequests {
     const state = voteState(api, d), f2 = teamOf(api).decisionFormat >= 2, v = d.values;
     let closesAt = "";
     if (req.closesAt !== undefined && req.closesAt !== "") {
-      need(f2, "format", V.EDITING_OFF);
+      need(f2, "format", v.status === "draft" && Date.parse(v.closesAt) <= Date.now() ? EXPIRED_DRAFT : V.EDITING_OFF);
       closesAt = V.parseClosesAt(req.closesAt, { now: Date.now() });
     }
     const past = state?.phase !== "draft" && !!state?.deadline && Date.parse(state.deadline) <= Date.now();
