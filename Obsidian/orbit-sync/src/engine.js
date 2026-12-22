@@ -461,7 +461,7 @@ class SyncEngine {
     this.clock.clearTimeout(this.lazyTimer);
     this.lazyTimer = null;
   }
-  touch(p = "") { this.onEdit(p, () => this.noteEdit(p)); }
+  touch(p = "") { if (!layoutMod.temporaryPath(p)) this.onEdit(p, () => this.noteEdit(p)); }
   noteEdit(p) {
     this.dirty = true;
     if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
@@ -932,21 +932,8 @@ class SyncEngine {
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
     return { args, paths: out.paths, before: remote, after: head };
   }
-  async gitIdentityStamp() {
-    if (typeof this.fs?.stat !== "function") return "";
-    const env = this.git?.configEnv || this.git?.env || process.env, home = env.HOME || homeDir(), cands = [];
-    if (this.gitDir) cands.push(await this.configFile());
-    else if (this.git?.cwd) cands.push(nodePath.join(this.git.cwd, ".git", "config"));
-    const g = env.GIT_CONFIG_GLOBAL || (env.GIT_CONFIG_NOGLOBAL === "1" || !home ? "" : nodePath.join(home, ".gitconfig"));
-    const xdg = env.XDG_CONFIG_HOME || (home ? nodePath.join(home, ".config") : "");
-    const xc = env.GIT_CONFIG_NOGLOBAL === "1" || !xdg ? "" : nodePath.join(xdg, "git", "config");
-    for (const f of [g, xc]) if (f) cands.push(f);
-    let hits = 0;
-    const parts = await Promise.all(cands.map(f => this.fs.stat(f).then(s => { hits++; return `${s.ino || 0}:${s.mtimeMs}:${s.ctimeMs || 0}:${s.size}`; }, () => "-")));
-    return hits > 0 && (this.gitDir || parts[0] !== "-") ? parts.join("|") : "";
-  }
   async readGitConfig() {
-    const stamp = await this.gitIdentityStamp(), cached = this.gitCfgCache;
+    const stamp = await this.git.identityStamp?.(this.fs) || "", cached = this.gitCfgCache;
     if (cached && (stamp ? cached.stamp === stamp : this.cycleToken > 0 && cached.cycle === this.cycleToken)) return cached.cfg;
     const cfg = {}, raw = await this.git.text(["config", "--get-regexp", "^(user\\.(email|name|signingkey)|gpg\\.format|gpg\\.ssh\\.defaultkeycommand|commit\\.gpgsign|core\\.hookspath|hook\\..+\\.(event|command))$"], { ok: [0, 1] });
     for (const l of raw.split(/\r?\n/)) { const sp = l.indexOf(" "); if (sp > 0) cfg[l.slice(0, sp).toLowerCase()] = l.slice(sp + 1).trim(); }
@@ -1626,9 +1613,14 @@ class SyncEngine {
   }
   async changedSince(records, p) {
     const env = { GIT_OPTIONAL_LOCKS: "0" };
-    const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H", "HEAD", "--", ...records], { env });
-    const first = added.trim().split("\n").at(-1);
-    return first ? (await this.git.run(["diff", "--quiet", "--no-ext-diff", first, "--", p], { env, ok: [0, 1] })).code === 1 : null;
+    const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H %P", "HEAD", "--", ...records], { env });
+    const [first, parent] = added.trim().split("\n").at(-1).split(" ");
+    if (!first) return null;
+    if (!parent) {
+      const raw = await this.git.text(["cat-file", "commit", first], { env });
+      if (!/^tree [0-9a-f]+\nauthor /.test(raw)) return null;
+    }
+    return (await this.git.run(["diff", "--quiet", "--no-ext-diff", first, "--", p], { env, ok: [0, 1] })).code === 1;
   }
   capConflictItem(item, theirs, at) {
     if (!CAP_FIELDS.some(k => capText(item[k]) === null)) return false;

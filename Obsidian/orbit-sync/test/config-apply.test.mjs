@@ -76,6 +76,29 @@ test("a plugin reload waits for a draft in an embedded live editor and for an op
   } finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
 });
 
+test("a lasting draft notice blocks only its plugin, while a timed notice blocks every reload", async t => {
+  const { createEnvironment, loadOrbitModule } = await import("../../orbit-core/test/helpers/kit-dom.mjs");
+  const screen = createEnvironment(), { toast } = loadOrbitModule("ui/overlay.js");
+  const { config, plugins } = reloadDevice(t, ["comments", "other"]);
+  delete config.idle;
+  config.plugin.inputDocuments = [screen.doc];
+  const draft = toast(screen.doc.body, { text: "Not sent", timeoutMs: 0 });
+  plugins.plugins.comments.hasUnsavedWork = () => draft.el.isConnected;
+  for (const id of ["comments", "other"]) config.reloads.set(id, { settings: false });
+  screen.flushFrames();
+  toast(screen.doc.body, { text: "Undo" });
+  assert.equal(config.idle(null), false);
+  screen.tick(5000);
+  assert.ok(draft.el.isConnected);
+  await config.runReloads();
+  assert.deepEqual(plugins.enabled, ["other"]);
+  assert.ok(config.reloads.has("comments"));
+  draft.close("dismiss");
+  screen.tick(5000);
+  await config.runReloads();
+  assert.deepEqual(plugins.enabled, ["other", "comments"]);
+});
+
 test("a data.json that Orbit Sync itself just wrote is not applied again as the member's change", async () => {
   const s = scratch();
   const restore = installWindow();

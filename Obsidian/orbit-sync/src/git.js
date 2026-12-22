@@ -475,11 +475,8 @@ function createGit({
     try { real = fs.realpathSync(root); } catch {}
     return found.some(x => inside(x) || x === real || x.startsWith(`${real}/`));
   }
-  const configEnv = Object.freeze({
-    GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
-    GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
-  });
-  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
+  const identityStamp = files => require("../../orbit-core/node/git-config-stamp").identityStamp(cwd, { files, env: base }).catch(() => "");
+  return { run: inTurn, text, trimmed, fields, chunked, running, land, cwd, binary, identityStamp };
 }
 
 module.exports = {

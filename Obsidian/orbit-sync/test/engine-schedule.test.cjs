@@ -35,6 +35,18 @@ test("a record of the store commits after its 400 ms window, a note after the 3 
   assert.deepEqual(cycles.at(-1), ["change", 3400]);
 });
 
+test("staging a journal entry neither starts a commit nor slows down the published record", async () => {
+  const { clock, engine, cycles } = scheduled();
+  const staging = "Collaboration/log/staging/event-" + EVENT.split("/").at(-1) + ".tmp";
+  engine.touch(staging);
+  assert.deepEqual(clock.delays(), []);
+  engine.touch(EVENT);
+  await clock.advance(100);
+  engine.touch(staging);
+  await clock.advance(300);
+  assert.deepEqual(cycles, [["change", 400]]);
+});
+
 test("more record writes inside the window join it, and a note written meanwhile turns the window into the normal debounce", async () => {
   const { clock, engine, cycles } = scheduled();
   engine.touch(EVENT);
