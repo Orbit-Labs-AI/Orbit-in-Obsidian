@@ -202,7 +202,8 @@ elif op == "compare":
     a, b = vkey(args[0]), vkey(args[1]); print("?" if a is None or b is None else (a > b) - (a < b))
 elif op == "manifest":
     v = load(args[0], {}) or {}; print(f"{v.get('id', '')}\t{v.get('version', '')}")
-elif op == "check": plist(args[0])
+elif op == "check":
+    it = plist(args[0]); print(next((x for x in args[1:] if x in it), ""))
 elif op in ("enable", "disable"):
     it = plist(args[0])
     if op == "enable":
@@ -279,7 +280,7 @@ function run(argv) {
   }
   if (op === "compare") { const a = vkey(args[0]), b = vkey(args[1]); return a && b ? String(Math.sign(cmp(a, b))) : "?"; }
   if (op === "manifest") { const v = load(args[0], {}) || {}; return (v.id || "") + "\t" + (v.version || ""); }
-  if (op === "check") { plist(args[0]); return ""; }
+  if (op === "check") { const it = plist(args[0]); return args.slice(1).find(x => it.includes(x)) || ""; }
   if (op === "enable") {
     const ex = read(args[0]) !== null;
     const it = plist(args[0]);
@@ -405,10 +406,32 @@ team_vault_reason() {
   return 1
 }
 
+refuse_edition() {
+  local id="$1" hint=""
+  if [[ "$edition" == "personal" && "$id" == "orbit-identity" ]]; then
+    hint=" (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)"
+  fi
+  die "this vault runs $OTHER_PRODUCT: it has the plugin $id$hint. $PRODUCT is never installed beside $OTHER_PRODUCT, "\
+"and removing it here would delete plugins that both editions share. Nothing was changed. "\
+"Keep $OTHER_PRODUCT in this vault, or remove it first with its own installer (--edition $OTHER_EDITION --uninstall) and run this one again."
+}
+
 check_paths() {
+  local id name dir conflict=""
   checked d "$config_dir"; checked d "$plugins_dir"; checked f "$enabled_file"
-  if [[ -f "$enabled_file" ]]; then json check "$enabled_file" >/dev/null || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."; fi
-  local id name
+  if [[ -f "$enabled_file" ]]; then
+    conflict="$(json check "$enabled_file" $REFUSES)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+    if [[ -n "$conflict" ]]; then refuse_edition "$conflict"; fi
+  fi
+  for id in $REFUSES; do
+    dir="$plugins_dir/$id"
+    checked d "$dir"
+    [[ -d "$dir" ]] || continue
+    [[ -x "$dir" ]] || die_u "cannot check $dir."
+    for name in "${build_files[@]}"; do
+      if [[ -e "$dir/$name" || -L "$dir/$name" ]]; then refuse_edition "$id"; fi
+    done
+  done
   for id in "${plugin_ids[@]}"; do
     checked d "$plugins_dir/$id"
     for name in "${build_files[@]}" data.json; do checked f "$plugins_dir/$id/$name"; done
@@ -539,22 +562,11 @@ choose_vault
 config_dir="$vault/.obsidian"
 plugins_dir="$config_dir/plugins"
 enabled_file="$config_dir/community-plugins.json"
-check_paths
 team_reason="$(team_vault_reason || true)"
 if [[ -n "$team_reason" && "$edition" != "team" ]]; then
   die_u "this is a team vault ($team_reason): $PRODUCT is for one person's vault and is never mixed with Orbit in Obsidian Team."
 fi
-for id in $REFUSES; do
-  if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then
-    hint=""
-    if [[ "$edition" == "personal" && "$id" == "orbit-identity" ]]; then
-      hint=" (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)"
-    fi
-    die "this vault runs $OTHER_PRODUCT: it has the plugin $id$hint. $PRODUCT is never installed beside $OTHER_PRODUCT, "\
-"and removing it here would delete plugins that both editions share. Nothing was changed. "\
-"Keep $OTHER_PRODUCT in this vault, or remove it first with its own installer (--edition $OTHER_EDITION --uninstall) and run this one again."
-  fi
-done
+check_paths
 if [[ -n "$team_reason" ]]; then
   if [[ $uninstall -ne 0 ]]; then
     die_u "this is a team vault ($team_reason): Orbit Sync shares its plugins with the whole team, "\

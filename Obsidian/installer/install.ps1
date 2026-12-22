@@ -187,7 +187,21 @@ function Team-Reason([string]$v) {
 
 function Assert-Vault {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
-  $null = Read-Plugins $enabledFile
+  $enabled = Read-Plugins $enabledFile
+  foreach ($id in $Refuses) {
+    $dir = P $pluginsDir $id
+    Assert-Path $dir $true
+    $present = $enabled -ccontains $id
+    foreach ($name in $BuildFiles) {
+      if (Has (P $dir $name)) { $present = $true; break }
+    }
+    if ($present) {
+      $hint = if ($Edition -eq 'personal' -and $id -eq 'orbit-identity') { ' (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)' } else { '' }
+      $tail = "and removing it here would delete plugins that both editions share. Nothing was changed. " +
+        "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
+      Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
+    }
+  }
   foreach ($id in $Plugins) {
     Assert-Path (P $pluginsDir $id) $true
     foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $pluginsDir $id $n) $false }
@@ -403,17 +417,9 @@ try {
   $configDir = P $vaultPath '.obsidian'
   $pluginsDir = P $configDir 'plugins'
   $enabledFile = P $configDir 'community-plugins.json'
-  Assert-Vault
   $teamReason = Team-Reason $vaultPath
   if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
-  foreach ($id in $Refuses) {
-    if (Has (P $pluginsDir $id)) {
-      $hint = if ($Edition -eq 'personal' -and $id -eq 'orbit-identity') { ' (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)' } else { '' }
-      $tail = "and removing it here would delete plugins that both editions share. Nothing was changed. " +
-        "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
-      Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
-    }
-  }
+  Assert-Vault
   if ($teamReason) {
     if ($Uninstall) {
       Stop-U (
