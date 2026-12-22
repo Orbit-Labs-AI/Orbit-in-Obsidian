@@ -247,7 +247,7 @@ The procedures below combine the operations of section 3 for the tasks that agen
 ### 4.2 Comment, Reply and Resolve as an Agent
 
 1. Choose a selector: `{quote, prefix?, suffix?, occurrence?}`, `{start, end}` (two quotes), `{lines: {from, to}}`, `{heading: [titles]}`, `{block: {kind, heading?, occurrence?}}` or `{document: true}`.
-2. Send `comment.select` with `path` and the selector. It writes nothing; a selector that matches several places or none fails with up to ten candidates. Orbit guesses nothing.
+2. Send `comment.select` with `path` and the selector. It writes nothing; a selector that matches several places or none fails with up to ten candidates. This limit applies only to the error message. A quote can match anywhere in the note, and `occurrence` counts matches after applying `prefix` and `suffix`. Orbit guesses nothing.
 3. Send `comment.post` with `path`, `selector`, `text` and `agent: {harness, model}`. People see the tags `@<harness>/<model>`, `@Agent` and `@<operator>` on the comment.
 4. To answer, read the thread again (`comment.thread`) and send `comment.reply` with `threadId`, `text`, `agent` and the fresh `expectedHeads`.
 5. To resolve or reopen a thread, or delete or restore a comment, send `comment.state` with `id`, `resolved` or `deleted`, `agent` and `expectedHeads`. A `CONFLICT` means the thread changed: read it again before you decide.
