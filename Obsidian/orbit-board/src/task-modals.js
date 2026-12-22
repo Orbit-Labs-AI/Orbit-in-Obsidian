@@ -657,7 +657,10 @@ class TaskEditorModal extends BoardModal {
     this.save.type = "submit";
     form.addEventListener("submit", e => {
       e.preventDefault();
-      if (!this.saving) void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
+      if (this.saving) return;
+      const project = this.fields.project?.el;
+      if (project && !project.acceptKnown()) { more.open = true; project.focus(); return; }
+      void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
     });
     this.updateLive();
     title.focus();

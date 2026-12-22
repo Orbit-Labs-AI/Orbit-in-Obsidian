@@ -33,6 +33,8 @@ After a restart the Board shows the last task list at once, with placeholder row
 
 ### Task Dependencies, Reminders, and Personal Boards
 
+**Project** accepts an existing name when you leave the field. For a new name, press **Enter** to confirm or **Escape** to cancel. The task editor keeps the text and waits for your choice before saving.
+
 - **Typed task relations**: Link tasks with explicit relationships—**parent / subtask**, **prerequisite**, or **related**—with automatic cycle detection so dependency chains stay valid.
 - **Reminders & personal task rollover**: Due-soon and overdue work surfaces in your inbox until completed, while new tasks live as managed blocks in each member's shared task note (automatically rolling closed subtrees untouched for 30 days into sibling quarterly archive pages once the live file exceeds 256 KiB or holds closed items older than 90 days).
 - **Personal board projection**: Each member's personal overview projects their assigned tasks, upcoming deadlines, and linked notes automatically without manual duplication.

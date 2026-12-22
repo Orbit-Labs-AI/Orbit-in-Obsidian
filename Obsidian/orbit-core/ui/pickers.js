@@ -394,7 +394,18 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   clear.classList.add("orbit-picker-combo-clear");
   const list = new Suggestions(input, { label, owner, onPick: item => choose(item.value), onDismiss: () => { input.setAttribute("aria-expanded", "false"); show(); } });
   input.setAttribute("aria-controls", list.id);
-  const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
+  const hint = kit.el(el, "span", "orbit-ui-field-help", t("Press Enter to confirm the new name or Escape to cancel."));
+  hint.id = `${list.id}-hint`;
+  hint.setAttribute("role", "status");
+  const display = () => current ? format(current) : "";
+  const knownValues = () => [...new Set((options() || []).map(String).filter(Boolean))];
+  function pending(active) {
+    hint.hidden = !active;
+    if (active) input.setAttribute("aria-describedby", hint.id);
+    else input.removeAttribute?.("aria-describedby");
+    clear.hidden = (!current && !active) || el.disabled;
+  }
+  const show = () => { input.value = display(); pending(false); };
   function choose(next) {
     next = String(next ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
     list.hide();
@@ -406,19 +417,27 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   }
   function suggest(all = false) {
     if (el.disabled) return;
-    const typed = all ? "" : input.value.trim(), test = matcher(typed), known = [...new Set((options() || []).map(String).filter(Boolean))];
+    const typed = all ? "" : input.value.trim(), test = matcher(typed), known = knownValues();
     const items = known.filter(x => test(x) || test(format(x))).slice(0, 12).map(x => ({ label: format(x), value: x, icon: x === current ? "check" : "folder" }));
     list.show(rankSuggestions(items, typed, known, typed ? { label: t(createLabel, { name: typed }), value: typed, icon: "plus" } : null));
     input.setAttribute("aria-expanded", String(list.open));
   }
-  input.addEventListener("focus", () => { input.select?.(); suggest(true); });
-  input.addEventListener("input", () => suggest());
-  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); show(); });
+  el.acceptKnown = () => {
+    const typed = input.value.trim();
+    if (!typed || typed === display()) { show(); return true; }
+    const known = knownValues(), exact = known.includes(typed) ? typed : known.find(x => fold(x) === fold(typed));
+    if (exact) { choose(exact); return true; }
+    pending(true);
+    return false;
+  };
+  input.addEventListener("focus", () => { input.select?.(); suggest(input.value === display()); });
+  input.addEventListener("input", () => { pending(false); suggest(); });
+  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); el.acceptKnown(); });
   input.addEventListener("keydown", e => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!list.move(e.key === "ArrowDown" ? 1 : -1)) suggest(true); }
-    else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); const item = list.current(); if (item) choose(item.value); else if (!input.value.trim()) choose(""); }
-    else if (e.key === "Escape" && list.open) { e.preventDefault(); e.stopPropagation(); list.hide(); show(); }
+    else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); const item = list.current(); if (item) choose(item.value); else if (!input.value.trim()) choose(""); else if (!el.acceptKnown()) choose(input.value); }
+    else if (e.key === "Escape" && (list.open || input.value !== display())) { e.preventDefault(); e.stopPropagation(); list.hide(); show(); }
   });
   clear.addEventListener("click", () => { choose(""); input.focus(); });
   controlProps(el, () => current, next => { current = String(next ?? ""); show(); }, off => { input.disabled = off; show(); });
