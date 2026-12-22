@@ -1712,6 +1712,7 @@ class Journal {
   archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
   hidden(kind, id) { const r = this.receipts.get(this._hiddenBy.get(`${kind}/${id}`)); return r ? { receipt: r.id, actor: r.actor, at: r.at } : null; }
   hiddenRecord(kind, id) { return this._hidden.get(`${kind}/${id}`) || null; }
+  written(kind, id, name) { return this.receipts.get(name) || (this._flagged.get(`${kind}/${id}`) || []).find(f => f.id === name) || null; }
   receiptList() {
     return [...this.receipts.values()].sort((a, b) => cmpTime(b.at, a.at) || a.id.localeCompare(b.id)).map(r => {
       const entities = r.entities.map(([kind, id]) => {
@@ -1785,32 +1786,33 @@ class Journal {
       });
     });
   }
-  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
+  archive(kind, id, { expectedHeads, beforeWrite, flag = newId() } = {}) {
     return this._recOp(kind, id, {
       check: () => ensure(C.FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived."),
       ownerMsg: "You can archive only your own decisions.", heads: expectedHeads, headsMsg: "This item changed during your action. Review it before archiving.",
     }, async (actor, rec) => {
       ensure(!rec.archived, "This decision is already archived.");
-      const f = { schema: C.VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
+      const f = { schema: C.VERSION, id: flag, actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
       C.flagEnvelope(f);
       const p = await this._writeMeta(C.FLAGS_OF(), f.id, f, actor, beforeWrite, "Identity changed before archiving.");
       return this._settleWrite([p], () => this.get(kind, id), () => freeze({ ...rec, archived: { flag: f.id, actor: f.actor, at: f.at } }));
     });
   }
-  unarchive(kind, id, { beforeWrite } = {}) {
+  unarchive(kind, id, { beforeWrite, flag = "" } = {}) {
     return this._recOp(kind, id, { needRec: false }, async (actor, rec) => {
-      ensure(rec?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(rec.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
+      const named = flag ? this.written(kind, id, flag) : rec?.archived;
+      ensure(named, "This decision is not archived. Refresh to see the current list.");
+      ensure((flag && named.actor === actor) || rec?.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before restoring.");
       const removed = [];
-      for (const f of this._flagged.get(`${kind}/${id}`) || []) if (f.flag === "archived") {
+      for (const f of this._flagged.get(`${kind}/${id}`) || []) if (f.flag === "archived" && (!flag || f.id === flag)) {
         const p = `${C.FLAGS_OF()}/${f.id}.json`;
         assertPhysicalPath(this._base(), p);
         if (await this.adapter.exists(p)) await this.adapter.remove(p);
         removed.push(p);
       }
-      return this._settleWrite(removed, () => this.get(kind, id), () => freeze(Object.fromEntries(Object.entries(rec).filter(([k]) => k !== "archived"))));
+      return this._settleWrite(removed, () => this.get(kind, id), () => rec && freeze(Object.fromEntries(Object.entries(rec).filter(([k]) => k !== "archived"))));
     });
   }
   tiebreak(id, choice, { beforeWrite } = {}) {
@@ -1853,12 +1855,12 @@ class Journal {
       return this._settleWrite([p], out, out);
     });
   }
-  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
+  purge(kind, id, { expectedHeads, beforeWrite, receipt = newId() } = {}) {
     return this._recOp(kind, id, {
       check: () => ensure(C.PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted."),
       ownerMsg: "You can delete only your own comments and decisions.", heads: expectedHeads, headsMsg: "This item changed during your action. Review it before deleting.",
     }, async actor => {
-      const keys = this.purgeTargets(kind, id), r = { schema: C.VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map(splitKey) };
+      const keys = this.purgeTargets(kind, id), r = { schema: C.VERSION, id: receipt, actor, at: new Date().toISOString(), entities: keys.map(splitKey) };
       C.receiptEnvelope(r);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");

@@ -339,7 +339,7 @@ class OrbitIdentityPlugin extends Plugin {
       mutate: (kind, id, patch, opts = { resolve: false }) => this.mutate(kind, id, patch, opts),
       receipts: active(() => this.journal.receiptList()),
       archive: (kind, id, opts) => this.flagRecord("archive", kind, id, opts),
-      unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
+      unarchive: (kind, id, opts) => this.flagRecord("unarchive", kind, id, opts),
       held: active((kind, id) => (kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id))),
       heldFiles: active(() => this.heldWithAuthors()),
       readiness: active(() => this.readiness()),
@@ -1108,7 +1108,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
   tiebreak(id, choice, opts) { return this.withWritableJournal(() => this.withJournal(() => this.journal.tiebreak(id, choice, opts))); }
   flagRecord(action, kind, id, opts = {}) {
-    return this.withWritableJournal(() => this.withJournal(() => (action === "archive" ? this.journal.archive(kind, id, opts) : this.journal.unarchive(kind, id))));
+    return this.withWritableJournal(() => this.withJournal(() => this.journal[action](kind, id, opts)));
   }
 
   async bootstrapSync() {
