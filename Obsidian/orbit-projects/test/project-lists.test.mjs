@@ -104,3 +104,37 @@ test("mentions and requests naming an issue are not linked tasks and cannot bloc
   h.rows.push({ nativeKind: "todo", id: "todo", values: { title: "Check o/r#2" } });
   assert.equal((await h.create(2)).task.id, "todo");
 });
+
+test("two panes share one task creation and reuse it while the workspace index catches up", async () => {
+  const h = boardLinks();
+  const gate = Promise.withResolvers();
+  h.wait = gate.promise;
+  const first = h.create();
+  const second = h.create();
+  gate.resolve();
+  const both = await Promise.all([first, second]);
+  assert.equal(h.writes.length, 1);
+  assert.equal(h.reads, 1);
+  assert.equal(both.filter(r => r.created).length, 1);
+  assert.equal((await h.create()).task.id, "task1");
+  assert.equal((await h.links.tasksFor(repo, 1, { fresh: true }))[0].id, "task1");
+  assert.equal(h.writes.length, 1);
+  h.rows = [both[0].task];
+  assert.equal((await h.create()).created, false);
+  h.rows = [];
+  assert.equal((await h.create()).task.id, "task2");
+});
+
+test("a task lookup cannot create for a replacement actor or leave a failed item locked", async () => {
+  const h = boardLinks();
+  const first = h.create();
+  h.actor = "bob";
+  await assert.rejects(first);
+  assert.equal(h.writes.length, 0);
+  assert.equal((await h.create()).created, true);
+  h.actor = "alice";
+  h.wait = Promise.reject(new Error("offline"));
+  await assert.rejects(h.create(), /offline/);
+  h.wait = null;
+  assert.equal((await h.create()).created, true);
+});

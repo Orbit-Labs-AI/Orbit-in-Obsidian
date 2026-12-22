@@ -220,6 +220,7 @@ module.exports = Object.assign({}, require("./common"), {
     "Orbit Identity 无法确认你在这台设备上的身份。请把 Git 的 user.email 设为你的 GitHub noreply 地址，然后刷新 Git 身份。",
   "Post": "发表",
   "A task for this item already exists.": "这个条目已经有任务了。",
+  "Could not check for an existing task; no task was created.": "无法确认条目是否已有任务，这次没有创建任务。",
   "Review {ref}": "审阅 {ref}",
   "Follow up {ref}": "跟进 {ref}",
   "@{author} asks for your review.": "@{author} 请你审阅。",
