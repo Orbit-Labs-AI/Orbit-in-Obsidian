@@ -1775,7 +1775,7 @@ test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor
   assert.match(pluginSrc, /registerCatalogs\(\[/);
 });
 
-test("ReviewService.request refuses uneditable approved page with reviewers-only message", async () => {
+test("ReviewService.request names the owner who can request a review of an uneditable approved page", async () => {
   const obsidian = makeObsidian();
   const overrides = makeOverrides();
   const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
@@ -1814,7 +1814,7 @@ test("ReviewService.request refuses uneditable approved page with reviewers-only
 
   await assert.rejects(
     () => service.request("知识与指南/不可编辑.md"),
-    /Only the page's reviewers|审阅人/,
+    { code: "FORBIDDEN", message: /@maint/ },
   );
   assert.equal(mutated, false);
   assert.equal(await app.vault.read(app.vault.getAbstractFileByPath("知识与指南/不可编辑.md")), closedDoc);
