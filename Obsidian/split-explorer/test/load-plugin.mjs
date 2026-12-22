@@ -1,9 +1,5 @@
 import { createSandbox } from "../../orbit-testkit/loader.cjs";
 
-export function loadPluginSource(obsidian) {
-  return createSandbox(obsidian).source("split-explorer/src/plugin.js");
-}
-
 class TAbstractFile {}
 class TFile extends TAbstractFile {}
 class TFolder extends TAbstractFile {
@@ -39,13 +35,8 @@ function stubs(locale) {
 }
 
 export function loadPlugin(names, { locale = "en" } = {}) {
-  const Plugin = loadPluginSource(stubs(locale).obsidian);
-  const bag = Plugin.__exports;
-  const result = {};
-  for (const name of names) {
-    result[name] = name === "SplitExplorerPlugin" ? Plugin : bag[name];
-  }
-  return result;
+  const Plugin = createSandbox(stubs(locale).obsidian).source("split-explorer/src/plugin.js");
+  return Object.fromEntries(names.map((name) => [name, name === "SplitExplorerPlugin" ? Plugin : Plugin.__exports[name]]));
 }
 
 export function vault(paths) {
