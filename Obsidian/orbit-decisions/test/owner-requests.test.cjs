@@ -161,6 +161,18 @@ describe("an owner's change that waits for its turn", () => {
 });
 
 describe("a decision whose page was deleted", () => {
+  it("a ballot in flight cannot be cast after its page was deleted", async t => {
+    const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
+    const screen = await bob.screen(), gate = bob.holdNextWrite();
+    const vote = refusalOf(() => screen.plugin.vote(id, ["a"]));
+    await screen.host.settle();
+    assert.equal(bob.counts.mutate, 1);
+    deletePageOf(screen, id);
+    gate.resolve();
+    assert.match(await vote, /Restore the page/);
+    assert.equal(bob.journal.list("ballot").length, 0);
+  });
+
   it("asks for the page to be restored, for unarchiving it is impossible, while an archived one asks to be unarchived", async t => {
     const team = voteTeam(t, { format: 2, tieBreaker: "alice" }), alice = await team.device("alice"), bob = await team.device("bob");
     const id = await alice.decide(), theirs = await bob.decide();

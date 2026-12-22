@@ -23,6 +23,8 @@ describe("ending a vote", () => {
       for (const device of team.devices) {
         const { phase, outcome, tally } = device.state(id, Date.now() + HOUR);
         assert.deepEqual([phase, outcome, tally.counts, tally.void], ["closed", "a", { a: 1, b: 0 }, []]);
+        const close = device.get(id).history.find(event => event.patch.status === "closed");
+        assert.ok(Date.parse(close.at) > Date.parse(tally.ballots[0].at), "closing follows the counted ballot");
       }
     });
   }

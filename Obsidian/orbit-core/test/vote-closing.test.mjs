@@ -113,7 +113,9 @@ describe("a ballot that changed after the vote had ended", () => {
   }
 
   it("names no late change when the voter only saved the same choice again", () => {
-    assert.deepEqual(counted(stateOf([created(), end], [ballotOf("bob", [0, [], 1, ["a"]], [1, [0], 4, ["a"]])])), ["bob a"]);
+    const state = stateOf([created(), end], [ballotOf("bob", [0, [], 1, ["a"]], [1, [0], 4, ["a"]])]);
+    assert.deepEqual(counted(state), ["bob a"]);
+    assert.equal(state.tally.ballots[0].at, at(1), "the time of the counted ballot stays the same");
   });
 
   it("a second device of the voter that voted differently after the end puts no conflict into the ballot that was counted", () => {
