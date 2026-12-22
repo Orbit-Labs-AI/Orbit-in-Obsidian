@@ -51,7 +51,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` runs what is due and waits for promises and files in between; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends.
+`advance(ms)` runs what is due and waits for promises and files in between; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends. `queueMicrotask` still shares the native microtask queue with promise callbacks and needs no clock advance.
 
 ## Disk and faults
 
@@ -78,7 +78,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` has `fail`, `tear`, `delay`, `hold`, `before` and `after`. A filter takes `path` (text or pattern), `nth` and `times`; the operation is a name such as `"rename"`, or `"writes"`. `disk.outside` changes files as another program does, also with `{ eol: "\r\n", bom: true }`.
 
-`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps.
+`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps. A rejected `adapter.read()` does not trigger a `raw` event, so a plugin must arrange its own retry. A rejected `adapter.readBinary()` queues a file check that emits `raw`.
 
 ## Orders of operations
 
@@ -110,6 +110,8 @@ test("a write and a refresh at the same time show both what was written and what
   }, { runs: 60 });
 });
 ```
+
+For slow scenarios, register `for (const [name, run] of oneSwapCases(scenario, { runs: 8, seed: 17 })) test(name, run);`. Each case has its own timeout. The same seed selects the same orders as `explore` with `swaps: 1`: two initial orders, then six swaps. A swap run alone first records the baseline. The cases share only the plan, so create the test devices inside the scenario. If there are too few swaps, the missing cases fail.
 
 A failure prints the order and a `replay: [...]` option. Paste it into the options of `explore()` and the test runs exactly this order: a regression test. If the repaired code can no longer reach the order, the replay passes and its result says `followed: false`, so keep the exploration beside it.
 

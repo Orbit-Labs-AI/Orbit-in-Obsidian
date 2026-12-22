@@ -4,11 +4,6 @@ const { safeVaultPath, sameValue } = require('./settings-core');
 const { HISTORY_VERSION, PLUGIN_ID } = require('./constants');
 const { actionableEntry } = require('./history');
 
-function journalPath(vault, manifest, device) {
-  const base = manifest?.dir || `${vault.configDir}/plugins/${manifest?.id || PLUGIN_ID}`;
-  return `${base}/pending-drop-${device}.jsonl`;
-}
-
 function witness(file) {
   if (!file) return null;
   if (file.children) return file.children.map((c) => c.name).sort();
@@ -17,12 +12,21 @@ function witness(file) {
 
 function openJournal(vault, manifest, device) {
   const { adapter } = vault;
-  const path = journalPath(vault, manifest, device);
+  const base = manifest?.dir || `${vault.configDir}/plugins/${manifest?.id || PLUGIN_ID}`;
+  const path = `${base}/pending-drop-${device}.jsonl`;
   const exists = () => adapter.exists(path);
   const append = (data) => adapter.append(path, JSON.stringify(data) + '\n');
   const clear = () => adapter.remove(path);
-  const begin = async (ops, entry, history) => {
-    if (await exists()) throw new Error('An interrupted drop still needs recovery.');
+  const setAside = async () => {
+    const damaged = `${base}/damaged-drop-${device}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}.jsonl`;
+    await adapter.rename(path, damaged);
+    return { damaged };
+  };
+  const begin = async (ops, entry, history, recover) => {
+    if (await exists()) {
+      await recover();
+      if (await exists()) throw new Error('An interrupted drop still needs recovery.');
+    }
     const time = Date.now();
     const id = `${time.toString(36)}-${device}-drop-${Math.random().toString(36).slice(2)}`;
     const proof = ops.map((op) => op.kind === 'path' ? witness(vault.getAbstractFileByPath(op.from)) : null);
@@ -33,17 +37,15 @@ function openJournal(vault, manifest, device) {
   const read = async (kind) => {
     if (!await exists()) return null;
     const text = await adapter.read(path);
-    if (!text.includes('\n')) {
-      await clear();
-      return null;
-    }
+    if (!text.includes('\n')) return setAside();
     const lines = text.slice(0, text.lastIndexOf('\n')).split('\n');
-    const header = JSON.parse(lines.shift());
-    const { id, entry, ops, proof, history } = header;
+    let header;
+    try { header = JSON.parse(lines.shift()); } catch { return setAside(); }
+    const { id, entry, ops, proof, history } = header ?? {};
     const valid = (changes) => actionableEntry({ ...header, type: 'drop', changes });
-    if (header.device !== device || !valid(ops) || entry?.type !== 'drop' || !Array.isArray(proof)
+    if (header?.device !== device || !valid(ops) || entry?.type !== 'drop' || !Array.isArray(proof)
       || ops.some((o) => !['path', 'mkdir', 'rmdir'].includes(o.kind) || (o.into && !safeVaultPath(o.into)))) {
-      throw new Error('Unrecognized pending drop.');
+      return setAside();
     }
     const done = new Set();
     let next = 0;
@@ -52,6 +54,7 @@ function openJournal(vault, manifest, device) {
     for (const line of lines) {
       let part;
       try { part = JSON.parse(line); } catch { break; }
+      if (!part) break;
       if (Number.isInteger(part.step)) {
         next = part.step + 1;
         if (part.done) done.add(part.step);

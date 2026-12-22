@@ -14,6 +14,7 @@ module.exports = {
   "Only part of the change could be reversed. Check the history before trying again.": "只撤回了部分更改，请先核对历史记录再重试。",
   "Partially completed": "部分完成",
   "Split View could not save the move record. Check the files and restart before moving more items.": "分区视图未能保存移动记录，请核对文件并重启后再继续移动。",
+  "Split View kept the damaged move record at {path} and moved no files during recovery.": "分区视图已将损坏的移动记录保留在 {path}，恢复时没有移动任何文件。",
   "No move could be verified after the interruption. No files were moved on restart.": "上次移动中断，无法确认哪些项目已移动，本次启动没有移动任何文件。",
   "Split View recovered the completed moves. The remaining items were not moved.": "已补记上次中断前完成的移动，其余项目仍留在原处。",
 };
