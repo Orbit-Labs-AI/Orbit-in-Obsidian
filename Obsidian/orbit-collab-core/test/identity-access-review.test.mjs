@@ -680,6 +680,7 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   const fakePlugin = {
     app: makeMemoryApp({ "Notes/doc.md": "---\n---\n" }),
     assertActive() {},
+    validateNotePath() {},
     access: {
       async ready() {},
       assert(action, targetPath) {
