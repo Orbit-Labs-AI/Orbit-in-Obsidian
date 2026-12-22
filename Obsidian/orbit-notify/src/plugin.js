@@ -12,7 +12,7 @@ const { inStore, place, recordFile, followLayout } = require("../../orbit-collab
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
-const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
+const { useGitLogger } = require("../../orbit-collab-core/git-history");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { changeBus } = require("../../orbit-core/runtime/change-bus");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
@@ -154,7 +154,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const { ActivityFeed } = feedMod();
     return new ActivityFeed({
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
-      parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
+      parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.git.drop(),
       headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
       readHead: (actor, id, head) => require("../../orbit-core/collab/activity-parts").headMark(this.store(actor), id, head) === 1,
       markAliases: (actor, ids) => {
@@ -168,6 +168,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       },
     });
   }
+  get git() { return (this._git ||= new (require("./git-reader").GitReader)({ app: this.app, active: () => this.active })); }
+  gitReader() { return this.git.open(); }
+  readBlobs(specs) { return this.git.blobs(specs); }
   get refreshCycle() {
     return (this._refreshCycle ||= new (cycleMod().RefreshCycle)({
       active: () => this.active, identity: () => this.identityNow(), actorNow: () => this.actorNow(), ensureAccount: (actor, api) => this.ensureAccount(actor, api),
@@ -1112,24 +1115,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return bases.get(spec);
   }
-  readBlobs(specs) {
-    const batch = (this.blobBatch ||= { specs: new Set(), promise: null });
-    for (const s of specs) batch.specs.add(s);
-    return (batch.promise ||= new Promise(r => setTimeout(r, 0)).then(async () => {
-      if (this.blobBatch === batch) this.blobBatch = null;
-      return (await this.gitReader()).blobs([...batch.specs]);
-    }));
-  }
-  gitReader() {
-    return (this.readerPromise ||= (async () => {
-      const root = this.app.vault.adapter?.getBasePath?.();
-      if (!root) throw new Error("Git activity needs a desktop vault folder.");
-      const git = new GitHistory({ root, gitPath: await gitBinary(this.app), remember: true });
-      if (!this.active) { git.dispose(); throw new Error(ERR.unloading); }
-      return (this.reader = git);
-    })().catch(e => { this.readerPromise = null; throw e; }));
-  }
-  dropReader() { const git = this.reader; this.reader = this.readerPromise = null; safely(() => git?.dispose()); }
   async eventPatch(row, entity, id) {
     const f = typeof row.eventId === "string" && row.eventId ? recordFile(this.app, "events", row.eventId) : null;
     if (f?.extension !== "json") return null;
@@ -1364,7 +1349,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     for (const n of this.notifiers?.values() || []) n.dispose();
     this.notifiers = this.api = this.bases = null;
     if (this.statsRuntime) this.dropStats();
-    this.dropReader();
+    this._git?.drop();
     this.announce?.cancel();
     void this.account?.store?.dispose?.();
     this.account = null;
