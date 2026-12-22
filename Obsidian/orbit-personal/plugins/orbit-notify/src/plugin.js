@@ -148,7 +148,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         delivered: ids => { try { this.store().setMany(Object.fromEntries(ids.map(id => [`b:${id}`, 1]))); } catch {} },
         archived: row => this.archivedAt(row) !== undefined,
       } });
-    void this.ensureStore();
+    void this.run(() => this.ensureStore(), false);
     this.registerView(VIEW, leaf => new NotifyView(leaf, this));
     this.registerView(ACTIVITY, leaf => new ActivityView(leaf, this));
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
@@ -293,7 +293,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   store() { return this.stateStore?.store || (this.memory ||= memoryStore()); }
   ensureStore(api = this.provider()) {
-    if (this.stateStore) return this.stateStore.ready;
+    if (this.stateStore) return this.stateStore.store.load();
     let device = null;
     try { device = api?.deviceId?.() || null; } catch { device = null; }
     device ||= deviceIdOf(this.app);
@@ -304,10 +304,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"],
         onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() });
     } catch (error) { this.logger?.warn("notify.state-failed", { error: error?.message || "Error" }); return Promise.resolve(this.store()); }
-    const entry = { store, ready: null };
-    entry.ready = store.load().catch(() => {}).then(() => { this.changed(); return store; });
-    this.stateStore = entry;
-    return entry.ready;
+    this.stateStore = { store };
+    return store.load().then(() => { this.changed(); return store; });
   }
   tab() { return this.store().get("ui:tab") === "notices" ? "notices" : "todo"; }
   setTab(id) { this.store().set("ui:tab", id === "notices" ? "notices" : "todo"); this.changed(); }

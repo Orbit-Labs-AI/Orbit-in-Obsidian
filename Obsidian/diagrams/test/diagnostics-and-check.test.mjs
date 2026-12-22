@@ -134,6 +134,40 @@ test("a check whose note cannot be read ends as done with the error, so a pollin
   }
 });
 
+test("unloading cancels a running check and its queue without letting late results replace another report", async (t) => {
+  const dom = createDomHarness();
+  const render = Promise.withResolvers();
+  let draws = 0;
+  const mermaid = {
+    detectType: () => "flowchart-v2", initialize() {}, registerExternalDiagrams() {},
+    render() { draws++; return render.promise; },
+  };
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom, mermaid });
+  const file = ["```mermaid", "flowchart LR", "A --> B", "```"].join("\n");
+  const app = createFakeApp({ files: { "Slow.md": file + "\n" + file.replace("A --> B", "C --> D") } });
+  const plugin = new DiagramsPlugin(app);
+  t.after(() => { render.resolve({ svg: "<svg/>" }); if (!plugin.unloaded) plugin.onunload(); restoreGlobals(); });
+  await plugin.onload();
+  const active = plugin.api.check("Slow.md");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(draws, 1);
+  const queued = plugin.api.check("flowchart LR\nE --> F");
+  plugin.onunload();
+  assert.equal(dom.win.orbitDiagramsCheck.status, "cancelled");
+  assert.equal(dom.doc.body.querySelectorAll(".orbit-diagrams-temp").length, 0);
+  const stopped = [];
+  for (const pending of [active, queued]) pending.then(result => stopped.push(result.status));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(stopped, ["cancelled", "cancelled"]);
+  dom.win.orbitDiagramsCheck = { status: "running", path: "New.md" };
+  render.resolve({ svg: "<svg/>" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await plugin.api.check("flowchart LR\nG --> H")).status, "cancelled");
+  assert.equal(draws, 1);
+  assert.equal(plugin.checkCache.size, 0);
+  assert.equal(dom.win.orbitDiagramsCheck.path, "New.md");
+});
+
 test("a check in Obsidian 1.14 renders nothing in a vault this device does not trust", async () => {
   const dom = createDomHarness();
   let renders = 0;

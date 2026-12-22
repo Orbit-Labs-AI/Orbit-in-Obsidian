@@ -1,17 +1,36 @@
 {
+  "event-without-sender": {
+    "orbit-identity/src/plugin.js": [
+      "waits for orbit-split-explorer:changed",
+      "waits for orbit-split-explorer:loaded"
+    ]
+  },
   "hand-made-button": {
     "orbit-identity/src/plugin.js": [
       "role=\"button\""
     ]
   },
-  "installer-safety": {
-    "orbit-identity/install.sh": [
-      "refuses a symlinked vault"
+  "module-only-reexports": {
+    "orbit-identity/src/git-identity.js": [
+      "only re-exports"
+    ]
+  },
+  "module-size": {
+    "orbit-identity/src/plugin.js": [
+      "more than 1000 lines"
     ]
   },
   "onload-await-before-registration": {
     "orbit-identity/src/plugin.js": [
       "OrbitIdentityPlugin.onload: await this.loadData"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-identity/src/guide.js": [
+      "reads configSync of orbit-sync"
+    ],
+    "orbit-identity/src/tour.js": [
+      "reads ribbon of [id]"
     ]
   },
   "private-control-style": {

@@ -144,6 +144,7 @@ Accidental folder drags or misfired external scripts can delete dozens of files 
 Every member can keep personal scratch notes, rough drafts, and private references inside the top-level `私有/` folder right inside the same vault:
 
 - **Orbit Sync** automatically excludes `私有/` from Git staging and commits so private files stay strictly on your local machine.
+- Orbit Sync leaves `*.tmp` files in the collaboration store on this device, even if you stage them in Git. If a save fails, the temporary copy stays out of the team’s history. This rule does not apply to your own files outside the store.
 - **Orbit Identity**, **Orbit Notify**, and the agent bridge refuse automated reads, searches, and link indexing inside `私有/`, ensuring personal notes never leak into shared summaries or team statistics.
 
 ## Everyday Controls and Pause Workflows

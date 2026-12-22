@@ -509,7 +509,11 @@ export function loadDiagrams(names = [], {
     setDesc(d) { this.descEl.textContent = d; return this; }
     setHeading() { return this; }
     setDisabled(v) { this.disabled = v; return this; }
-    addToggle(cb) { cb({ setValue() { return this; }, onChange() { return this; } }); return this; }
+    addToggle(cb) {
+      const row = this.settingEl;
+      cb({ setValue() { return this; }, onChange(fn) { row.toggle = fn; return this; } });
+      return this;
+    }
     addSlider(cb) { cb({ setLimits() { return this; }, setValue() { return this; }, setDynamicTooltip() { return this; }, onChange() { return this; } }); return this; }
     addDropdown(cb) { cb({ addOptions() { return this; }, setValue() { return this; }, setDisabled() { return this; }, onChange() { return this; } }); return this; }
     addButton(cb) { const b = this.controlEl.createEl("button"); cb({ buttonEl: b, setButtonText() { return this; }, onClick() { return this; } }); return this; }

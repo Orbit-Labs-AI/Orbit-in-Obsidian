@@ -637,7 +637,7 @@ test("an offline first login shows the outage, not a token rejection, and return
   assert.deepEqual(numbers(h), ["42"]);
 });
 
-test("a quiet revalidation that fails leaves the stored rows on screen without an error, and a failed first load keeps its error and Retry until the member acts", async () => {
+test("a quiet revalidation that fails leaves the stored rows on screen without an error, and a failed first load keeps its error and the same Retry button while it waits for its next try", async () => {
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 2, { author: "alice" })] } } });
   try {
     h.fake.state.offline = true;
@@ -654,11 +654,12 @@ test("a quiet revalidation that fails leaves the stored rows on screen without a
     failing.view.onOpen();
     await failing.settle();
     assert.equal(listSurface(failing).dataset.loadPhase, "error");
+    const retry = listSurface(failing).querySelector('[data-action="retry"]');
     failing.fake.reset();
     failing.env.advance(LIST_POLL_INTERVAL_MS);
     await failing.settle();
-    assert.equal(listRequests(failing.fake).length, 0, "nothing stored: no quiet retry behind the error");
-    assert.ok(listSurface(failing).querySelector('[data-action="retry"]'));
+    assert.equal(listRequests(failing.fake).length, 0, "no time has passed since the failure");
+    assert.ok(retry && listSurface(failing).querySelector('[data-action="retry"]') === retry);
   } finally {
     await failing.close();
   }

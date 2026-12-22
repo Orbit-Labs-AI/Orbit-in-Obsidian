@@ -79,7 +79,7 @@ What if you share a workstation, switch Git identities, or intentionally access 
 ### GitHub Enterprise Host Confirmation and Clear Error Diagnostics
 
 - **Device-local API endpoint with host confirmation**: Custom GitHub Enterprise API URLs stay strictly in device-local storage (never synced via vault config) and require an explicit confirmation dialog before any token is sent to a non-default host.
-- **Actionable 403 & network diagnostics**: Every GitHub request sends a compliant `User-Agent` header, and a 403 answer is told apart as SAML SSO authorization, fine-grained token scope gaps, secondary rate limits, or missing repository permission. After a brief network drop, the connection is tried again after 15 seconds, then less often, at most every 5 minutes.
+- **Actionable 403 & network diagnostics**: Every GitHub request sends a compliant `User-Agent` header, and a 403 answer is told apart as SAML SSO authorization, fine-grained token scope gaps, secondary rate limits, or missing repository permission. After a dropped connection, lists, checks, cards and review requests are read again by themselves: after 15 seconds, then less often, at most every 5 minutes; **Retry** asks at once.
 
 ## Triaging Issues and Reviewing Pull Requests
 
@@ -89,7 +89,7 @@ Opening the **Orbit Projects** view gives you a responsive workspace built for l
 
 - **Shown from your device first**: A project opens with the list your device saved last and updates it in the background; with nothing saved, placeholders show until the first page arrives. Open it from the ribbon button **Open Orbit Projects**, the command or a bound folder; the item you were reading stays open.
 - **One toolbar**: The first row holds the project switcher, the **Pull requests**, **Issues** and **Published** tabs with their counts, the filter, the update state and **New pull request** or **New issue**; the second row holds **Related to me** or **Everyone**, **Open**, **Closed** or **All**, and the state of the default branch's checks.
-- **Conditional HTTP `ETag` caching**: Every list page is asked with `If-None-Match`, so unchanged lists cost no GitHub API rate limit, and answers arrive compressed. While the view is visible it checks its list every minute and when you return to the window; it sends nothing while hidden. Offline, or once GitHub's request limit is reached, a banner says so and the saved list stays.
+- **Conditional HTTP `ETag` caching**: Every list page is asked with `If-None-Match`, so unchanged lists cost no GitHub API rate limit, and answers arrive compressed. While the view is visible it checks its list every minute and when you return to the window; it sends nothing while hidden. Offline, or once GitHub's request limit is reached, a banner says so and the saved list stays. A list that changes while it is read is read again, so no row is missing or counted twice; if a first load fails halfway, the rows that arrived stay, with a note that the list is not complete.
 - **Pre-indexed instant search**: Filtering by title, number, label, author, or participant runs against precomputed search keys with zero typing lag. The arrow keys move between rows, Enter opens one, `/` jumps to the filter and `r` refreshes.
 - **Sanitized untrusted HTML**: External issue descriptions and pull request comments pass through a strict DOM allowlist that preserves code blocks, tables, and task lists while stripping scripts, inline event handlers, and unsafe URL schemes.
 
@@ -98,6 +98,7 @@ Opening the **Orbit Projects** view gives you a responsive workspace built for l
 Inside any issue or pull request detail pane, human members can participate without leaving Obsidian:
 
 - Post formatted Markdown replies directly to the thread. Every post asks once before it goes to GitHub, shows at once as pending, and stays with **Retry** and **Edit** if GitHub refuses it; an unsent draft is kept on your device.
+- When a refresh fails, what you are reading stays, and the reply you are typing keeps its place. A conversation of more than 500 comments or a pull request with more than 1,000 files shows its first part and links to the rest on GitHub.
 - Inspect the state, reviewers, assignees, labels, branch and changes, the files as a diff view, and the Board tasks and vault notes that refer to the item.
 - Submit pull request review verdicts (**Comment**, **Approve**, or **Request changes**) using your verified GitHub account.
 - Use the item's menu for one-step actions, each confirmed first: **Assign to me**, **Request review**, **Mark ready for review**, closing or reopening, **Add label** and **Remove label**. **Create a task** files a Board task with a neutral title such as `Review owner/repo#12` and a live card link, never the GitHub title.
