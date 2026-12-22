@@ -15,16 +15,16 @@ const PLUGIN_WAIT_MS = 30000, PLUGIN_TIMEOUT = "ORBIT_PLUGIN_TIMEOUT";
 async function pluginCall(app, id, action, signal) {
   let busy = pendingCalls.get(app);
   if (!busy) pendingCalls.set(app, (busy = new Set()));
-  const timeout = () => Object.assign(new Error("Plugin did not respond"), { code: PLUGIN_TIMEOUT });
+  const timeout = pending => Object.assign(new Error("Plugin did not respond"), { code: PLUGIN_TIMEOUT, pending });
   if (busy.has(id) || signal?.aborted) throw timeout();
   busy.add(id);
+  const work = Promise.resolve().then(action).finally(() => busy.delete(id));
   let timer, abort;
   const limit = new Promise((_, reject) => {
-    abort = () => reject(timeout());
+    abort = () => reject(timeout(work));
     timer = setTimeout(abort, PLUGIN_WAIT_MS);
     signal?.addEventListener("abort", abort, { once: true });
   });
-  const work = Promise.resolve().then(action).finally(() => busy.delete(id));
   try { return await Promise.race([work, limit]); }
   finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
 }
@@ -140,9 +140,10 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
   const extra = set && settled ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
   if (!missing.length && !extra.length && !unverified.length) return res;
   if (missing.length) await plugins.loadManifests?.();
+  const failedCall = (id, e) => res.failed.push(e?.code === PLUGIN_TIMEOUT ? { id, error: "timeout", pending: e.pending } : { id, error: String(e?.message || e) });
   for (const id of extra) {
     try { await pluginCall(app, id, () => plugins.disablePlugin(id), signal); res.disabled.push(id); }
-    catch (e) { res.failed.push({ id, error: e?.code === PLUGIN_TIMEOUT ? "timeout" : String(e?.message || e) }); }
+    catch (e) { failedCall(id, e); }
   }
   for (const id of missing) {
     const m = plugins.manifests?.[id];
@@ -159,7 +160,7 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
     try { ({ ok, rolledBack } = await enableBuild(app, id, { attempt, signal })); }
     catch (e) {
       if (e?.code !== PLUGIN_TIMEOUT) throw e;
-      res.failed.push({ id, error: "timeout" });
+      failedCall(id, e);
       continue;
     }
     if (rolledBack) res.rolledBack.push(id);

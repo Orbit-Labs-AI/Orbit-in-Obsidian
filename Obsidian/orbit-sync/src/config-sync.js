@@ -38,6 +38,7 @@ const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers"]);
 const SIGNED_TEAM_FILES = new Set([...TRUST_AUTHORITY_NAMES, ...trust.MANIFEST_FILES]);
 const MANIFEST_NAMES = new Set(trust.MANIFEST_FILES), SIGNERS_NAMES = new Set(["allowed_signers"]);
 const msgOf = e => String(e?.message || e || "");
+const timeoutMessage = id => t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
 const errTag = e => String(e?.code || e?.name || "Error");
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
@@ -1440,7 +1441,7 @@ class ConfigSync {
     this._setProblem("plugins-unverified", idsOf("unverified") && t("{plugins} could not be verified and stay off on this device until they can.", { plugins: idsOf("unverified") }));
     const failed = res.failed.filter(i => i.error !== "timeout");
     this._setProblem("plugins-failed", failed.length && t("Could not turn on {plugins}.", { plugins: failed.map(i => i.id).join(", ") }));
-    for (const item of res.failed) if (item.error === "timeout") this.pluginTimeout(item.id);
+    for (const item of res.failed) if (item.error === "timeout") this.pluginTimeout(item.id, item.pending);
     if (res.enabled.includes(GIT_PLUGIN)) await this.retakeObsidianGit();
     return res.enabled;
   }
@@ -1494,8 +1495,18 @@ class ConfigSync {
     return { ...merged, ...TAKEOVER };
   }
   async retakeObsidianGit() { try { await this.plugin.retakeObsidianGit?.(); } catch (e) { this.warnOnce("takeover.failed", { error: scrubText(msgOf(e)).slice(0, 200) }); } }
-  pluginTimeout(id) {
-    const text = t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
+  pluginAnswered(id, text = timeoutMessage(id)) {
+    const key = `reload-${id}`;
+    if (!this.running || this.problems.get(key) !== text) return;
+    this.problems.delete(key);
+    this.plugin.render?.();
+  }
+  pluginTimeout(id, pending) {
+    const text = timeoutMessage(id);
+    pending?.then(result => {
+      if (result === false || (!this.app.plugins?.plugins?.[id] && this.sharedList?.includes(id) !== false)) return;
+      this.pluginAnswered(id, text);
+    }).catch(() => {});
     this.problems.set(`reload-${id}`, text);
     this._notice(`timeout:${id}`, text);
     this._log("warn", "sync.plugin-timeout", { plugin: id });
@@ -1516,9 +1527,11 @@ class ConfigSync {
       }
       if (!res.changed) return;
       if (plugin) {
-        try { await pluginCall(this.app, id, () => plugin.onExternalSettingsChange(), this.plugin.unloading?.signal); }
-        catch (e) {
-          if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id); }
+        try {
+          await pluginCall(this.app, id, () => plugin.onExternalSettingsChange(), this.plugin.unloading?.signal);
+          this.pluginAnswered(id);
+        } catch (e) {
+          if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id, e.pending); }
           else console.error("Orbit Sync: plugin settings", id, e);
         }
       }
@@ -1614,7 +1627,7 @@ class ConfigSync {
             resume: job.lost, signal: this.plugin.unloading?.signal,
           });
         } catch (e) {
-          if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id); return; }
+          if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id, e.pending); return; }
           res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) };
         }
         if (res.error === "gone") return;
@@ -1681,7 +1694,7 @@ class ConfigSync {
           await app.plugins.loadManifests?.();
           ({ ok, rolledBack } = await enableBuild(app, id, { attempt }));
         } catch (e) {
-          if (e?.code === PLUGIN_TIMEOUT) { delete globalThis[RELOADING]; this.pluginTimeout(id); return; }
+          if (e?.code === PLUGIN_TIMEOUT) { delete globalThis[RELOADING]; this.pluginTimeout(id, e.pending); return; }
           console.error("Orbit Sync: reload", e);
         }
         if (rolledBack) new Notice(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }), 10000);

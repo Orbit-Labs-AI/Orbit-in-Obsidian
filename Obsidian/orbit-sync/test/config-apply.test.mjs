@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createClock } from "../../orbit-testkit/clock.mjs";
-import { scratch, countingGit, installWindow, configSyncFor, pluginManager, configApply, syncFile, deviceEngine, require } from "./config-fixtures.mjs";
+import { createAdapter } from "../../orbit-testkit/adapter.mjs";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+import { scratch, countingGit, installWindow, configSyncFor, pluginManager, configApply, policy, syncFile, deviceEngine, require } from "./config-fixtures.mjs";
 import { createStubDocument, createListenerRegistry } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 
 const { applyCommunityPlugins, applyAppConfig, pluginBusy, APP_CONFIG_RELOAD_WAIT_MS } = configApply;
@@ -370,6 +372,79 @@ test("Apply team settings now retries a failed enable even when the build did no
   config.renderSettings({ createDiv: () => ({ empty() {}, createEl() {} }) });
   await apply();
   assert.deepEqual([attempts, Boolean(plugins.plugins.alpha), config.problems.has("plugins-failed")], [2, true, false]);
+});
+
+test("a late live settings reply clears only its timeout, and the next successful update clears a rejected timeout", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t);
+  const path = ".obsidian/plugins/alpha/data.json", disk = createMemoryDisk({ [path]: '{"size":1}' });
+  t.after(() => disk.end());
+  config.app.vault.adapter = createAdapter(disk);
+  config.role = "member";
+  config.sync = policy.parseSync(syncFile(["maint"], { alpha: { policy: "shared" } }));
+  let size = 1;
+  config.trustedJson = async () => ({ size });
+  const apply = () => { size++; return config.serial(() => config.applySettings("alpha")); };
+  const late = async () => {
+    const started = Promise.withResolvers(), reply = Promise.withResolvers();
+    plugins.plugins.alpha.onExternalSettingsChange = () => { started.resolve(); return reply.promise; };
+    const updating = apply();
+    await started.promise;
+    await clock.advance(31000);
+    await updating;
+    assert.ok(config.problems.has("reload-alpha"));
+    return reply;
+  };
+  (await late()).resolve();
+  await clock.advance(1);
+  assert.equal(config.problems.has("reload-alpha"), false);
+  (await late()).reject(new Error("failed"));
+  await clock.advance(1);
+  assert.ok(config.problems.has("reload-alpha"));
+  plugins.plugins.alpha.onExternalSettingsChange = async () => {};
+  await apply();
+  assert.equal(config.problems.has("reload-alpha"), false);
+  const last = await late();
+  config.problems.set("reload-alpha", "new failure");
+  last.resolve();
+  await clock.advance(1);
+  assert.equal(config.problems.get("reload-alpha"), "new failure");
+  assert.equal(JSON.parse(disk.text(path)).size, size);
+});
+
+test("a plugin that finishes loading after the deadline no longer asks for a restart", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t);
+  const reply = Promise.withResolvers(), start = plugins.enablePlugin;
+  delete plugins.plugins.alpha;
+  config._verifyConfig = async () => ({ ok: true, val: ["alpha"] });
+  plugins.enablePlugin = async id => { await reply.promise; return start(id); };
+  const enabling = config.applyCommunity();
+  await clock.advance(31000);
+  await enabling;
+  assert.ok(config.problems.has("reload-alpha"));
+  reply.resolve();
+  await clock.advance(1);
+  assert.deepEqual(plugins.enabled, ["alpha"]);
+  assert.equal(config.problems.has("reload-alpha"), false);
+});
+
+test("a late unload is not a successful reload if the wanted plugin is still off", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t);
+  const reply = Promise.withResolvers(), disable = plugins.disablePlugin;
+  plugins.disablePlugin = async id => { await reply.promise; return disable(id); };
+  config.reloads.set("alpha", { settings: false });
+  const reloading = config.runReloads();
+  await clock.advance(31000);
+  await reloading;
+  reply.resolve();
+  await clock.advance(1);
+  assert.equal(Boolean(plugins.plugins.alpha), false);
+  assert.ok(config.problems.has("reload-alpha"));
 });
 
 test("a plugin that never finishes loading cannot block another reload or start twice", async t => {
