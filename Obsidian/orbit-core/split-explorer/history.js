@@ -338,6 +338,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       } else if (c.kind === 'path') {
         const op = back.get(c);
         if (op.from === op.to) continue;
+        if (e.archive === true || c.archive === true) op.archive = true;
         const moved = parentOf(op.from) !== renames.path(parentOf(c.to));
         const r = !force && moved ? 'changed' : checkOp(ops, op, kind);
         if (r) refused.push({ path: op.from, reason: r });

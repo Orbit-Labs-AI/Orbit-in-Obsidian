@@ -2466,7 +2466,7 @@ class SplitExplorerCorePlugin extends Plugin {
     if (this.kindAt(to) || await this.app.vault.adapter.exists(to)) throw new Error(`${to} is taken.`);
     if (this.kindAt(parentOf(to)) !== 'folder') throw new Error(`${parentOf(to)} is missing.`);
     const arch = this.archivePath();
-    const preserveLinks = !(archive || Boolean(arch && inside(to, arch) && !inside(from, arch)));
+    const preserveLinks = !(archive || op.archive || Boolean(arch && inside(to, arch) && !inside(from, arch)));
     const check = () => {
       this._checkItem(expected ?? item, from);
       requireChange(this._opRefusal(op, item));
@@ -3122,7 +3122,7 @@ class SplitExplorerCorePlugin extends Plugin {
         } else if (op.kind === 'path') {
           await this._captureLinks(ch.linkSources, sources?.get(op)?.file ?? this.vaultItem(op.from));
           await this.moveOnDisk(op, { archive, expected: sources?.get(op)?.file });
-          ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder });
+          ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder, ...(op.archive ? { archive: true } : {}) });
         }
       } catch (err) {
         if (!this._blockedWrite(err)) {
