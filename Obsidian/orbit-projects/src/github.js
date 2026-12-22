@@ -227,7 +227,9 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
     catch (e) {
       if (e?.code === "session-changed" || e?.name === "AbortError" || e?.code === "ABORT_ERR" || signal?.aborted) throw e;
-      throw new GitHubError("offline");
+      const error = new GitHubError("offline");
+      if (["ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e?.code)) error.notSent = true;
+      throw error;
     }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;

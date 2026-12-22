@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createGate } from "../../orbit-testkit/gate.mjs";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { runStateMachine } from "../../orbit-testkit/random.mjs";
 import { createFakeGitHub, pullRequest } from "./helpers/fake-github.mjs";
 import { obsidianState } from "./helpers/mock-env.mjs";
@@ -211,6 +212,7 @@ test("no review and no merge leaves the device without the commit it is for", as
 test("until a new commit's own checks arrive, the old commit's result is not shown for it", async t => {
   let current = pull(a);
   const h = await session(t, ({ path }, held) => {
+    if (path.endsWith("/status")) return answer({ statuses: [] });
     if (path.endsWith("/check-runs")) return held(path.includes(a) ? "old checks" : "new checks", answer({ check_runs: [{ id: 1, status: "completed", conclusion: path.includes(a) ? "success" : "failure" }] }));
     return answer(path.endsWith("/pulls") ? [current] : path.endsWith("/pulls/1") ? current : []);
   });
@@ -263,18 +265,27 @@ test("after a push the open Files section draws the new diff and nothing of the 
   assert.match(panel.headerEl.textContent, /bbbbbbbb/, "the header names the commit");
 });
 
-test("Retry posts again at once only after an answer that rules out delivery; otherwise it asks GitHub first", async t => {
-  const outcomes = { POST: [answer({}, 403), answer({}, 404), answer({}, 422), answer({}, 429)], GET: [answer({}, 408), answer({}, 500), answer({}, 502), answer({}, 201), null] };
-  for (const [first, replies] of Object.entries(outcomes)) for (const reply of replies) {
+test("Retry posts again only after a definite refusal; an uncertain answer triggers only a delivery check", async t => {
+  const clock = createClock();
+  t.mock.method(Date, "now", clock.now);
+  const outcomes = { refused: [answer({}, 302), answer({}, 403), answer({}, 404), answer({}, 422), answer({}, 429), unreachable()],
+    uncertain: [answer({}, 408), answer({}, 500), answer({}, 502), answer({}, 201), lost()] };
+  for (const [state, replies] of Object.entries(outcomes)) for (const reply of replies) {
     const h = await session(t, ({ method }) => {
       if (method === "GET") return answer([]);
-      if (reply) return reply;
-      throw lost();
+      if (reply instanceof Error) throw reply;
+      return reply;
     });
     await assert.rejects(h.data.comment({ ...item, body: "once" }));
     const from = h.calls.length;
+    assert.equal(h.failed()[0].unknown, state === "uncertain", String(reply.status || reply.code));
+    if (reply.status === 429) {
+      await h.retry();
+      assert.equal(h.calls.length, from, "rate limiting blocks even a confirmed retry");
+      clock.advanceSync(61000);
+    }
     await h.retry();
-    assert.equal(h.calls[from]?.method, first, `after ${reply ? `status ${reply.status}` : "no answer"}`);
+    assert.deepEqual(h.calls.slice(from).map(q => q.method), state === "refused" ? ["GET", "POST"] : ["GET"], String(reply.status || reply.code));
   }
 });
 

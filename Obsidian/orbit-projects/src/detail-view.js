@@ -542,7 +542,11 @@ class ItemPanel {
         confirm: (act, _, anchor) => {
           revision = this.reviewRevision || null;
           check = require("./actions").actionGuard(this.view.plugin);
-          return this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor);
+          if (this.view.data().status().offline) {
+            new (require("obsidian").Notice)(t("You are offline. Your draft is still here. Refresh before sending."));
+            return false;
+          }
+          return this.posting.has(act) ? false : this.confirmPost(act, anchor);
         },
         onSubmit: (act, text) => this.post(act, text, { revision, check }),
       });
@@ -573,7 +577,7 @@ class ItemPanel {
     this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
-      if (!this.disposed && this.session === this.view.plugin.sessionKey?.() && (err?.code === "post-storage" || err?.code === "pull-changed" || !this.detail()?.failed?.length)) {
+      if (!this.disposed && this.session === this.view.plugin.sessionKey?.()) {
         new (require("obsidian").Notice)(err?.message || t("Could not be sent."));
       }
       return false;
@@ -582,7 +586,7 @@ class ItemPanel {
   canRecover(e) {
     if (!e || !this.canPost(actionOfFailed(e))) return false;
     const detail = this.detail();
-    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown);
+    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown && entry.code === e.code);
   }
   async retryPost(e, h) {
     if (!this.canRecover(e)) return;
@@ -590,7 +594,7 @@ class ItemPanel {
     const check = require("./actions").actionGuard(this.view.plugin);
     const composer = this.composer;
     const draft = composer?.value;
-    if (!e.unknown && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    if (!e.checkOnly && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
     if (!this.canRecover(e)) return;
     if (await this.post(act, e.body, { revision, retryId: e.id, check }) && draft === e.body) composer.acknowledge(draft);
   }
