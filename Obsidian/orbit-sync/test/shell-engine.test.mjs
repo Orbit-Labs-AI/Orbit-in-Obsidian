@@ -52,7 +52,7 @@ test("The engine's pull reaches Orbit Sync's events through the plugin's hooks: 
   } finally { done(); }
 });
 
-test("A pull takes its turn in Obsidian's queues: renames wait, Git changes the files between two file operations, and Obsidian knows the pulled files before the next rename", async () => {
+test("A pull takes its turn in Obsidian's queues: renames wait, the pulled files land between two file operations, and Obsidian knows them before the next rename", async () => {
   const s = scratchRepos("orbit-sync-shell-queues-"), app = makeApp(), order = [];
   const queueOf = name => {
     let last = Promise.resolve();
@@ -64,9 +64,9 @@ test("A pull takes its turn in Obsidian's queues: renames wait, Git changes the 
   const plugin = await loadPlugin({ app });
   try {
     plugin.claim = () => {};
-    const engine = plugin.createEngine(s.bob, "git"), { land } = engine.git;
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env, land });
-    engine.git = { ...git, run: (args, options) => { if (args[0] === "merge") order.push("Git merges"); return git.run(args, options); } };
+    const engine = plugin.createEngine(s.bob, "git"), { land } = engine.git, disk = engine.fs;
+    engine.git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env, land });
+    engine.fs = { ...disk, link: (from, to) => { if (to.endsWith("a.md")) order.push("the pulled file lands"); return disk.link(from, to); } };
     await engine.cycle("manual");
     s.commitAs(s.maint, "maint", { "notes/a.md": "a, by maint\n" });
     order.length = 0;
@@ -74,7 +74,7 @@ test("A pull takes its turn in Obsidian's queues: renames wait, Git changes the 
     const rename = app.fileManager.updateQueue.queue(async () => { order.push("a file is renamed"); });
     await rename;
     assert.deepEqual(order, [
-      "rename turn begins", "Git merges", "file turn begins", "file turn ends", "file turn begins", "Obsidian reads notes/a.md", "file turn ends", "rename turn ends",
+      "rename turn begins", "file turn begins", "the pulled file lands", "file turn ends", "file turn begins", "Obsidian reads notes/a.md", "file turn ends", "rename turn ends",
       "rename turn begins", "a file is renamed", "rename turn ends",
     ]);
     assert.equal(s.read(s.bob, "notes/a.md"), "a, by maint\n");

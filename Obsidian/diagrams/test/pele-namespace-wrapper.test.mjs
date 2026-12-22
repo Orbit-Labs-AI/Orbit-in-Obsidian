@@ -1,16 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDomHarness, createFakeApp, loadDiagrams } from "./load-plugin.mjs";
+import { createDiagrams } from "./load-plugin.mjs";
 
-test("Obsidian 1.15 regression: installPeleWrapper wraps getter-only ES-module-namespace globalThis.pele without TypeError", async () => {
-  const beforePele = Object.getOwnPropertyDescriptor(globalThis, "pele");
-  const dom = createDomHarness();
+test("Obsidian 1.15 wraps a getter-only Pele module namespace without changing its exports", async t => {
+  const { doc, win, load, unload } = await createDiagrams(t, { apiVersion: "1.15.1" });
   let origMountCalls = 0;
   let origRenderCalls = 0;
 
   const origMount = (el, source) => {
     origMountCalls += 1;
-    const svg = dom.doc.createElement("svg");
+    const svg = doc.createElement("svg");
     svg.setAttribute("class", "pele");
     el.appendChild(svg);
     return {
@@ -37,45 +36,83 @@ test("Obsidian 1.15 regression: installPeleWrapper wraps getter-only ES-module-n
   });
   Object.preventExtensions(namespacePele);
 
-  Object.defineProperty(globalThis, "pele", {
+  Object.defineProperty(win, "pele", {
     value: namespacePele,
     writable: true,
     enumerable: true,
     configurable: true,
   });
 
-  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom });
-  try {
-    const plugin = new DiagramsPlugin(createFakeApp(), { id: "orbit-diagrams", version: "0.1.0-dev.20" });
-    await plugin.onload();
+  const plugin = await load();
+  assert.equal(plugin.peleOriginal, namespacePele);
+  assert.equal(plugin.peleCapabilities.canMount, true);
+  assert.equal(plugin.peleCapabilities.canWrapGlobal, true);
+  assert.notEqual(win.pele, namespacePele);
+  assert.equal(Object.getPrototypeOf(win.pele), namespacePele);
+  assert.notEqual(win.pele.mount, origMount);
+  assert.notEqual(win.pele.render, origRender);
+  assert.equal(win.pele.parse, origParse);
 
-    assert.equal(plugin.peleOriginal, namespacePele);
-    assert.equal(plugin.peleCapabilities.canMount, true);
-    assert.equal(plugin.peleCapabilities.canWrapGlobal, true);
-    assert.notEqual(globalThis.pele, namespacePele);
-    assert.equal(Object.getPrototypeOf(globalThis.pele), namespacePele);
-    assert.notEqual(globalThis.pele.mount, origMount);
-    assert.notEqual(globalThis.pele.render, origRender);
-    assert.equal(globalThis.pele.parse, origParse);
+  const hostDiv = doc.createElement("div");
+  hostDiv.className = "mermaid";
+  doc.body.appendChild(hostDiv);
+  const handle = win.pele.mount(hostDiv, "flowchart LR\n  A --> B", { zoom: false });
+  assert.ok(handle);
+  assert.equal(origMountCalls, 1);
 
-    const hostDiv = dom.doc.createElement("div");
-    hostDiv.className = "mermaid";
-    dom.doc.body.appendChild(hostDiv);
-    const handle = globalThis.pele.mount(hostDiv, "flowchart LR\n  A --> B", { zoom: false });
-    assert.ok(handle);
-    assert.equal(origMountCalls, 1);
+  const r1 = win.pele.render("flowchart LR\n  A --> B", {});
+  const r2 = win.pele.render("flowchart LR\n  A --> B", {});
+  assert.equal(origRenderCalls, 1);
+  assert.match(r1.svg, /<svg/);
+  assert.match(r2.svg, /<svg/);
 
-    const r1 = globalThis.pele.render("flowchart LR\n  A --> B", {});
-    const r2 = globalThis.pele.render("flowchart LR\n  A --> B", {});
-    assert.equal(origRenderCalls, 1);
-    assert.match(r1.svg, /<svg/);
-    assert.match(r2.svg, /<svg/);
+  await unload();
+  assert.equal(win.pele, namespacePele);
+});
 
-    plugin.onunload();
-    assert.equal(globalThis.pele, namespacePele);
-  } finally {
-    restoreGlobals();
-    if (beforePele) Object.defineProperty(globalThis, "pele", beforePele);
-    else delete globalThis.pele;
-  }
+test("checks use read-only Pele directly and a writable non-configurable Pele global can be wrapped and restored", async t => {
+  const files = {
+    "CheckA.md": "```mermaid\nflowchart LR\n  A --> B\n```\n",
+    "CheckB.md": "```mermaid\nflowchart LR\n  X --> Y\n```\n",
+  };
+  const shim = { render: async () => ({}), detectType: () => "flowchart-v2" };
+  const { doc, win, load, unload } = await createDiagrams(t, { files, mermaid: shim });
+  const nonWritablePele = {
+    mount(el, source) { return { source, result: { width: 320, height: 160 }, error: null, update() {}, refresh() {}, destroy() {} }; },
+    render() { return { mermaidType: "flowchart-v2" }; },
+  };
+  Object.defineProperty(win, "pele", { value: nonWritablePele, configurable: true, writable: false });
+
+  const pluginA = await load();
+  assert.equal(pluginA.peleCapabilities.canWrapGlobal, false);
+  assert.equal(pluginA.peleOriginal, nonWritablePele);
+  const resA = await pluginA.check("CheckA.md");
+  assert.equal(resA.blocks, 1);
+  assert.equal(resA.failed, 0);
+  await unload();
+
+  let mountedCount = 0;
+  const writablePele = {
+    mount(el, source) {
+      mountedCount++;
+      const svg = doc.createElement("svg");
+      svg.setAttribute("class", "pele");
+      el.appendChild(svg);
+      return { source, result: { width: 320, height: 160 }, error: null, update() {}, refresh() {}, destroy() {} };
+    },
+    render() { return { mermaidType: "flowchart-v2" }; },
+  };
+  Object.defineProperty(win, "pele", { value: writablePele, configurable: false, writable: true });
+  const pluginB = await load();
+  assert.equal(pluginB.peleCapabilities.canWrapGlobal, true);
+  assert.notEqual(win.pele, writablePele, "a writable global can be wrapped even if it cannot be reconfigured");
+
+  const hostDiv = doc.body.createDiv("mermaid");
+  win.pele.mount(hostDiv, "flowchart LR\n  X --> Y");
+  assert.equal(mountedCount, 1);
+  const resB = await pluginB.check("CheckB.md");
+  assert.equal(resB.blocks, 1);
+  assert.equal(resB.failed, 0);
+  await unload();
+  assert.equal(win.pele, writablePele, "unload restores the original Pele renderer");
 });

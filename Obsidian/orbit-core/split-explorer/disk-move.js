@@ -296,6 +296,20 @@ function linkSources(text, resolve) {
   return result;
 }
 
+function recoveredTargets(text, saved, resolve, moved) {
+  const live = linkSources(text, resolve);
+  const targets = [];
+  for (const pair of saved) {
+    if (!Array.isArray(pair)) continue;
+    const [at, before, target] = pair;
+    const now = live.get(at);
+    if (!now?.target || !safeVaultPath(target) || moved(target) !== now.target.path || before === now.raw) continue;
+    if (typeof before !== 'string' || (at < 0 ? !relativeWikiPath(before) : relativeDestination(before)?.sub !== relativeDestination(now.raw)?.sub)) continue;
+    targets.push([at, before, now.raw]);
+  }
+  return targets;
+}
+
 function relinkMoved(text, from, to, { exists, moved = (p) => p, undo = null, changes, sources, resolve }) {
   const oldDir = parentOf(from);
   const newDir = parentOf(to);
@@ -401,5 +415,5 @@ function rewriteLinks(text, fix) {
 
 module.exports = {
   inside, joinPath, traceOps, kindAfter, checkOp, outermost, outermostItems,
-  planDrop, movesOf, resolveLink, relativeLink, relinkMoved, linkSources, errorInfo,
+  planDrop, movesOf, resolveLink, relativeLink, relinkMoved, linkSources, recoveredTargets, errorInfo,
 };

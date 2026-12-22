@@ -204,6 +204,21 @@ describe("collab changes shared utilities (V3-33b, V2-COMP-04, S6-03, PERF-06)",
 });
 
 describe("seen marks: when the member last looked at a note's changes", () => {
+  it("a history provider without a Git revision updates the time but preserves the last Git look", async t => {
+    const { app } = storageApp(), path = "Notes/Plan.md";
+    const { registerCapabilities } = require("../runtime/capabilities.js");
+    const unregister = registerCapabilities(app, { providerId: "history", capabilities: { changes: { open() {} } } });
+    t.after(() => { unregister(); changes.flushSeen(app); });
+    app.workspace = { getLeavesOfType: () => [], getLeaf: () => ({ setViewState: async () => {} }) };
+    app.viewRegistry = { getViewCreatorByType: () => () => null };
+    changes.markSeen(app, "", path, 200, sha(3));
+    await changes.openChanges(app, path, { since: 100 });
+    changes.flushSeen(app);
+    const look = changes.lastLook(app, "", path);
+    assert.ok(look.at > 200);
+    assert.equal(look.head, sha(3));
+  });
+
   it("reads what another build or tool wrote to local storage, also after this device looked", t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const store = storageApp({ since: 100, notes: { "bob\u0000Plan.md": 500 } });

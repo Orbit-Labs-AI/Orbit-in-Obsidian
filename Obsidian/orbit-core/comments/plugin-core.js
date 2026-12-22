@@ -48,7 +48,7 @@ function deviceSettings(app, data, login = "", key = SHOW_RESOLVED) {
   const stored = typeof own === "boolean" ? own : storedChoice(app, key);
   return { showResolved: typeof stored === "boolean" ? stored : settingsFrom(data).showResolved };
 }
-const settingsNotSaved = () => new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") }));
+const settingsNotSaved = (message = "Comments settings were not saved.") => new Notice(t("{field}: {value}", { field: t("Document comments"), value: t(message) }));
 function saveDeviceSettings(app, settings, login = "", key = SHOW_RESOLVED) {
   const showResolved = Boolean(settings?.showResolved), target = showResolvedKey(login, key);
   safe(() => app?.saveLocalStorage?.(target, Object(showResolved)));
@@ -234,10 +234,18 @@ class CommentsCorePlugin extends Plugin {
   activeView() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || null; }
   async loadRawSettings() {
     if (typeof this.adapter?.loadSettings === "function") return this.adapter.loadSettings();
-    const { data, state } = await require("../runtime/plugin-data").readPluginData(this);
-    return state === "unreadable" ? undefined : data;
+    const { readPluginData, hasUnreadableData } = require("../runtime/plugin-data");
+    const { data, state } = await readPluginData(this);
+    return state === "unreadable" || (state === "missing" && await hasUnreadableData(this)) ? undefined : data;
   }
-  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : require("../runtime/plugin-data").savePluginData(this, v); }
+  saveRawSettings(values) {
+    if (typeof this.adapter?.saveSettings === "function") {
+      if (!this.settingsReadable) throw new Error("Comments settings were not saved.");
+      return this.adapter.saveSettings(values);
+    }
+    const recover = this.settingsReadable ? undefined : () => this.active ? this.settingsRecovery?.() ?? "wait" : "wait";
+    return require("../runtime/plugin-data").savePluginData(this, values, { recover });
+  }
   showsAny(paths) { return !Array.isArray(paths) || this.mdLeaves().some(l => paths.includes(l.view?.file?.path)); }
 
   startViews() {
@@ -851,15 +859,16 @@ class CommentsCorePlugin extends Plugin {
       if (!this.active) return;
       if (!this.settingsReadable) await this.readSettings();
       if (!this.active) return;
-      if (!this.settingsReadable) throw new Error("Comments settings were not saved.");
       const values = storedValues(settingsFrom({ ...this.settings, ...shared }));
       if (await this.saveRawSettings(values) === "changed") return this.readSettings();
       if (!this.active) return;
+      this.settingsReadable = true;
       this.settings = { ...this.settings, ...values };
       this.applySettings();
-    }).catch(() => {
+    }).catch(error => {
       if (!this.active) return;
-      settingsNotSaved();
+      const recoveryError = !this.settingsReadable && error?.code === require("../runtime/plugin-data").SETTINGS_NOT_SAVED;
+      settingsNotSaved(recoveryError ? error.message : undefined);
       if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
     });
     return this.saving;
@@ -1014,7 +1023,7 @@ class CommentsCorePlugin extends Plugin {
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
     for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
-    return draftsMod().repliesBusy(this.drafts, this.draftKeeper);
+    return draftsMod().repliesBusy(this.drafts, this.draftKeeper) || require("../ui/floating").hasLastingToast(this);
   }
 
   onunload() {

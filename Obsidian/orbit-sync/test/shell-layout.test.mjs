@@ -20,7 +20,7 @@ globalThis.window ??= {
 
 const layoutModule = require("../src/layout-sync");
 const { LayoutSync, sameTeamLayout, withTeamLayout, mergeRibbon, captureKey, readVerifiedLayout, rememberVerifiedLayout,
-  VERIFIED_LAYOUT_STORAGE_KEY, LAYOUT_ACCOUNT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS, PRELOAD_WAIT_MS } = layoutModule;
+  VERIFIED_LAYOUT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS } = layoutModule;
 const { place } = require("../../orbit-collab-core/store-layout");
 const accountFolder = login => `${place("accounts")}/${login}`;
 
@@ -75,7 +75,7 @@ function makeApp({ layout = deviceLayout(), stored = null, storage = makeStorage
       configDir: ".obsidian",
       getAbstractFileByPath: path => (path === "Notes/A.md" || path === "Notes/B.md" ? { path } : null),
       adapter: {
-        exists: async path => files.has(path),
+        exists: async path => files.has(path) || [...files.keys()].some(file => file.startsWith(`${path}/`)),
         list: async folder => { calls.lists.push(folder); return { files: [...files.keys()].filter(path => path.startsWith(`${folder}/`)), folders: [] }; },
         read: async path => { calls.reads.push(path); if (!files.has(path)) throw new Error("missing"); return files.get(path); },
       },
@@ -248,7 +248,7 @@ test("Before Obsidian reads its layout, the team sidebars verified in the last s
   assert.equal(loaded["left-ribbon"].hiddenItems["obsidian-git:Open Git source control"], true);
   assert.deepEqual(Object.keys(loaded["left-ribbon"].hiddenItems)[0], "my-plugin:Mine");
   assert.deepEqual(loaded.main, stored.main);
-  assert.deepEqual(sync.preloaded, { team: true, tabs: false });
+  assert.deepEqual(sync.preloaded, { team: true, closed: false });
   assert.equal(parts.calls.changeLayout.length, 0);
 });
 
@@ -260,7 +260,7 @@ test("A stored layout that already matches the team is returned as Obsidian read
   const { sync } = makeSync(parts);
   sync.preload();
   assert.deepEqual(await parts.app.workspace.readWorkspaceFile(), stored);
-  assert.deepEqual(sync.preloaded, { team: false, tabs: false });
+  assert.deepEqual(sync.preloaded, { team: false, closed: false });
 });
 
 test("Orbit Sync loaded after Obsidian read its layout never touches the layout", () => {
@@ -408,45 +408,45 @@ test("The account's tabs are saved at most every ten minutes while they change, 
   assert.equal(saved.length, 4, "unloading saves what changed without waiting");
 });
 
-test("Tabs that another device of the account saved later are merged before Obsidian reads its layout", async () => {
-  const storage = makeStorage({ [LAYOUT_ACCOUNT_STORAGE_KEY]: "alice", "orbit-identity-device": DEVICE, [TABS_APPLIED_STORAGE_KEY]: "100" });
-  const folder = accountFolder("alice");
-  const otherMain = { id: "OM", type: "split", children: [{ id: "OT", type: "tabs", children: [leaf("o1", "markdown", {}, { file: "Notes/B.md" }), leaf("o2", "markdown", {}, { file: "Gone.md" })] }] };
-  const fileOf = (device, at, main) => JSON.stringify({ schema: 1, namespace: "workspace", device, login: "alice", entries: { main: [{ main, active: "o1" }, at] } });
-  const files = new Map([
-    [`${folder}/workspace--${OTHER_DEVICE}.json`, fileOf(OTHER_DEVICE, 500, otherMain)],
-    [`${folder}/workspace--${DEVICE}.json`, fileOf(DEVICE, 900, deviceLayout().main)],
-    [`${folder}/notes--${OTHER_DEVICE}.json`, "{}"],
-  ]);
-  const parts = makeApp({ storage, files });
-  const { sync } = makeSync(parts);
-  sync.preload({ storeReady: Promise.resolve(1) });
-  const loaded = await parts.app.workspace.readWorkspaceFile();
-  assert.deepEqual(loaded.main.children[0].children.map(item => item.state.state.file), ["Notes/B.md"], "tabs of notes this device lacks are dropped");
-  assert.equal(loaded.active, "o1");
-  assert.equal(parts.storage.values.get(TABS_APPLIED_STORAGE_KEY), "500");
-  assert.deepEqual(sync.preloaded, { team: false, tabs: true });
-  assert.equal(parts.calls.reads.filter(path => path.includes(DEVICE)).length, 0, "this device's own file is not read");
-  const again = makeApp({ storage, files });
-  const second = makeSync(again).sync;
-  second.preload({ storeReady: Promise.resolve(1) });
-  assert.deepEqual((await again.app.workspace.readWorkspaceFile()).main, deviceLayout().main, "tabs once applied are not applied again");
-});
-
-test("The account's tabs never hold Obsidian's layout load longer than the pre-load wait", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const storage = makeStorage({ [LAYOUT_ACCOUNT_STORAGE_KEY]: "alice", "orbit-identity-device": DEVICE });
-  const parts = makeApp({ storage });
-  parts.app.vault.adapter.list = () => new Promise(() => {});
-  const { sync } = makeSync(parts);
-  sync.preload({ storeReady: Promise.resolve(1) });
-  const pending = parts.app.workspace.readWorkspaceFile();
-  await new Promise(resolve => setImmediate(resolve));
-  t.mock.timers.tick(PRELOAD_WAIT_MS);
-  const loaded = await pending;
-  assert.deepEqual(loaded.main, deviceLayout().main);
-  assert.deepEqual(sync.preloaded, { team: false, tabs: false });
-});
+for (const [when, offset] of [["just now", 0], ["with the clock three days ahead", 3 * 86400000]]) {
+  test(`Startup keeps this device's tabs when another computer saved its tabs ${when}`, async t => {
+    const clock = createClock();
+    clock.install(t);
+    const saved = Date.now() - 1000, other = Date.now() + offset;
+    const storage = makeStorage({ "orbit-sync-layout-account": "alice", "orbit-identity-device": DEVICE, [TABS_APPLIED_STORAGE_KEY]: String(saved) });
+    const folder = accountFolder("alice"), remote = `${folder}/workspace--${OTHER_DEVICE}.json`;
+    const otherMain = { id: "OM", type: "split", children: [{ id: "OT", type: "tabs", children: [leaf("o1", "markdown", {}, { file: "Notes/B.md" }), leaf("o2", "markdown", {}, { file: "Gone.md" })] }] };
+    const fileOf = (device, at, main) => JSON.stringify({ schema: 1, namespace: "workspace", device, login: "alice", entries: { main: [{ main, active: "o1" }, at] } });
+    const files = new Map([
+      [remote, fileOf(OTHER_DEVICE, other, otherMain)],
+      [`${folder}/workspace--${DEVICE}.json`, fileOf(DEVICE, saved, deviceLayout().main)],
+    ]);
+    const parts = makeApp({ storage, files }), { sync } = makeSync(parts);
+    t.after(() => sync.stop());
+    sync.preload();
+    const loaded = await parts.app.workspace.readWorkspaceFile();
+    assert.deepEqual(loaded.main, deviceLayout().main);
+    assert.equal(loaded.active, deviceLayout().active);
+    assert.deepEqual(parts.calls.lists, [], "layout loading never starts a race with the disk");
+    assert.deepEqual(parts.calls.reads, ["workspace.json"]);
+    sync.start();
+    await sync.startup();
+    assert.ok(parts.calls.reads.includes(remote));
+    assert.equal(parts.calls.changeLayout.length, 0);
+    assert.equal(storage.values.get(TABS_APPLIED_STORAGE_KEY), String(saved));
+    if (offset) {
+      assert.equal(sync.pendingTabs, null, "the account ignores a clock more than a day ahead");
+      return;
+    }
+    assert.equal(sync.pendingTabs?.at, other);
+    await sync.applyTabsNow();
+    const opened = parts.calls.changeLayout[0];
+    assert.deepEqual(opened.main.children[0].children.map(item => item.state.state.file), ["Notes/B.md"], "notes missing here are dropped");
+    assert.equal(opened.active, "o1");
+    assert.equal(storage.values.get(TABS_APPLIED_STORAGE_KEY), String(other));
+    assert.equal(await sync.refreshTabs(), null, "tabs already opened are not offered again");
+  });
+}
 
 test("Newer tabs of the account that arrive after the start wait for the member's click, which opens them once", async () => {
   const parts = makeApp({ layoutReady: true });

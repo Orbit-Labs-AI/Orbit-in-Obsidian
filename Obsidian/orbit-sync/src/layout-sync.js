@@ -8,12 +8,10 @@ const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const LAYOUT_FILE = `${AGENT_FOLDERS.tools[0].toLowerCase()}/${TEAM_CONFIG}/layout.json`;
 const LAYOUT_SCHEMA = 1, LAYOUT_MAX_CHARS = 262144, TABS_MAX_CHARS = 30000, TABS_MAX_LEAVES = 40;
 const LAYOUT_CAPTURE_DELAY_MS = 4000, OWN_APPLY_QUIET_MS = 6000, STARTUP_QUIET_MS = 8000, CAPTURE_DEFERRALS_MAX = 30;
-const TABS_SAVE_INTERVAL_MS = 10 * 60000, TABS_BLUR_SAVE_GAP_MS = 2 * 60000, PRELOAD_WAIT_MS = 0, ENGINE_WAIT_TRIES = 120;
+const TABS_SAVE_INTERVAL_MS = 10 * 60000, TABS_BLUR_SAVE_GAP_MS = 2 * 60000, ENGINE_WAIT_TRIES = 120;
 const TABS_APPLIED_STORAGE_KEY = "orbit-sync-workspace-applied", VERIFIED_LAYOUT_STORAGE_KEY = "orbit-sync-team-layout";
-const LAYOUT_ACCOUNT_STORAGE_KEY = "orbit-sync-layout-account";
 const SIDES = Object.freeze(["left", "right"]), VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
 const CAPTURED_KEYS = ["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"];
-const ACCOUNT_TABS_FILE = /^workspace--([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const RIBBON_ALIASES = Object.freeze({
   "orbit-notify:Orbit 通知": "orbit-notify:Orbit Notify",
   "orbit-notify:Orbit notifications": "orbit-notify:Orbit Notify",
@@ -204,11 +202,6 @@ function rememberVerifiedLayout(app, team, source = null) {
   return true;
 }
 
-function withinWait(promise, ms) {
-  let timer = null;
-  return Promise.race([settled(promise), new Promise(r => { timer = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(timer));
-}
-
 class LayoutSync {
   constructor(plugin) {
     Object.assign(this, {
@@ -232,13 +225,13 @@ class LayoutSync {
     if (e.own) e.target[e.prop] = e.original;
     else delete e.target[e.prop];
   }
-  preload({ storeReady = null } = {}) {
+  preload() {
     const ws = this.app?.workspace;
     if (this.preloadWrapper || !this.desktop || !ws || ws.layoutReady || typeof ws.readWorkspaceFile !== "function") return false;
     const self = this;
     this.wrap("preloadWrapper", ws, "readWorkspaceFile", orig => async function (...args) {
       self.unwrap("preloadWrapper");
-      return self.mergeAtLoad(await orig.apply(this, args), storeReady);
+      return self.mergeAtLoad(await orig.apply(this, args));
     });
     return true;
   }
@@ -256,45 +249,17 @@ class LayoutSync {
     this.resumeCapture = { source, key: captureKey(known.layout) };
     return null;
   }
-  async mergeAtLoad(layout, storeReady = null) {
+  mergeAtLoad(layout) {
     if (this.stopped || !isObj(layout) || !isObj(layout.left) || !isObj(layout.right)) return layout;
-    let merged = layout, team = false, tabs = false, closed = false;
+    let merged = layout, team = false, closed = false;
     try { const v = this.savedSidebars(layout); if (v) { merged = withTeamLayout(layout, v); team = true; } } catch {}
     try {
       const right = sidebarTabs().withoutTabs(merged.right, sidebarTabs().closedTypes(sidebarTabs().readRecord(this.app)));
       if (JSON.stringify(right) !== JSON.stringify(merged.right)) { merged = { ...merged, right }; closed = true; }
     } catch {}
-    const newest = await withinWait(this.newestAccountTabs(storeReady), PRELOAD_WAIT_MS);
-    if (newest && !this.stopped) {
-      merged = { ...merged, main: newest.main };
-      if (newest.active) merged.active = newest.active;
-      else delete merged.active;
-      this.markApplied(newest.at);
-      tabs = true;
-    }
-    this.preloaded = { team, tabs };
-    this.preloadClosedTabs = closed;
-    if (team || tabs || closed) this.note("sync.layout-preloaded", { team, tabs, closed });
+    this.preloaded = { team, closed };
+    if (team || closed) this.note("sync.layout-preloaded", this.preloaded);
     return merged;
-  }
-  async newestAccountTabs(storeReady = null) {
-    const { LOGIN, validateStateFile } = require("../../orbit-core/storage/account-state");
-    const login = readStorage(this.app, LAYOUT_ACCOUNT_STORAGE_KEY);
-    if (typeof login !== "string" || !LOGIN.test(login)) return null;
-    await (typeof storeReady === "function" ? storeReady() : storeReady);
-    const { deviceIdOf } = require("../../orbit-collab-core/account-state"), { place } = require("../../orbit-collab-core/store-layout");
-    const adapter = this.app.vault?.adapter;
-    if (typeof adapter?.list !== "function" || typeof adapter?.read !== "function") return null;
-    const device = deviceIdOf(this.app), applied = this.appliedAt();
-    const names = ((await adapter.list(`${place("accounts")}/${login}`))?.files || []).map(p => [p, String(p).split("/").pop()])
-      .filter(([, n]) => { const owner = ACCOUNT_TABS_FILE.exec(n)?.[1]; return owner && owner !== device; });
-    const files = await Promise.all(names.map(([p, n]) => adapter.read(p).then(t => validateStateFile(JSON.parse(t), n, { requireLogin: true }), () => null).catch(() => null)));
-    let best = null;
-    for (const f of files) {
-      const e = f?.entries?.main;
-      if (Array.isArray(e) && isObj(e[0]?.main) && e[1] > applied && (!best || best.at < e[1])) best = { value: e[0], at: e[1] };
-    }
-    return best ? this.extractTabs(best.value, best.at) : null;
   }
   start() {
     this.startedAt = Date.now();
@@ -340,7 +305,6 @@ class LayoutSync {
     flushDispose(this.state);
     try { this.state = new AccountState(this.app, { login: account, namespace: "workspace", device }); } catch { this.state = null; return null; }
     this.stateKey = key;
-    if (readStorage(this.app, LAYOUT_ACCOUNT_STORAGE_KEY) !== account) writeStorage(this.app, LAYOUT_ACCOUNT_STORAGE_KEY, account);
     await this.state.load();
     return this.state;
   }
@@ -533,8 +497,8 @@ class LayoutSync {
 }
 
 module.exports = {
-  LayoutSync, LAYOUT_SCHEMA, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS, PRELOAD_WAIT_MS,
-  VERIFIED_LAYOUT_STORAGE_KEY, LAYOUT_ACCOUNT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY,
+  LayoutSync, LAYOUT_SCHEMA, TABS_SAVE_INTERVAL_MS, TABS_BLUR_SAVE_GAP_MS,
+  VERIFIED_LAYOUT_STORAGE_KEY, TABS_APPLIED_STORAGE_KEY,
   hasGhostLeaf, sidebarsOf, sameTeamLayout, withTeamLayout, mergeRibbon, captureKey,
   readVerifiedLayout, rememberVerifiedLayout,
 };
