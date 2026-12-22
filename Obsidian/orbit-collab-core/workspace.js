@@ -3,7 +3,6 @@ const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { atomicWriteFile, safeNotePath } = require("../orbit-core/storage/vault-paths");
-const { processNote } = require("../orbit-core/storage/note-text");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
@@ -19,6 +18,7 @@ const { DOCUMENTS_CHANGED, readDocument, taskStoreOf } = require("../orbit-core/
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { todayIso } = require("../orbit-core/runtime/dates");
 
+const processNote = (...args) => require("../orbit-core/storage/note-text").processNote(...args);
 const openEditorMod = () => require("../orbit-core/storage/open-editor");
 const storePagesMod = () => require("./store-pages");
 const canvasMod = () => require("./canvas");

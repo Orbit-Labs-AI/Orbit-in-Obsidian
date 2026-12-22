@@ -5,7 +5,7 @@ const { validLogin } = require("../runtime/login");
 const { getShared, registerShared } = require("../runtime/shared");
 const { startupScheduler } = require("../runtime/startup");
 const { assertPhysicalPath, ensureParentDirs, statMtimeMs } = require("../storage/vault-paths");
-const { factsOf, factsAt, pageFacts } = require("./document-facts");
+const factsMod = () => require("./document-facts");
 const { FIELD_CHECKS, POLICY_FIELDS, createDocumentRecords } = require("./document-records");
 const { NOT_LOADED, canEdit } = require("./permissions");
 const { monthFolder, monthOf, place, within } = require("./store-layout");
@@ -49,13 +49,13 @@ class DocumentStore {
       gatherTimer: null, closing: false, disposed: false, lifetime: new AbortController(), refs: [], reported: new Set(),
     });
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
-    this.pages = pageFacts(app, path => app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }));
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
       moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null },
       isAdmin: login => this.isAdmin(login),
     });
   }
+  get pages() { return (this._pages ||= factsMod().pageFacts(this.app, path => this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }))); }
   get moves() { return this.host.moves?.() || null; }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return typeof this.host.folder === "function" ? this.host.folder() : place("tasksDb"); }
@@ -130,7 +130,7 @@ class DocumentStore {
     if (renames.length) void this.owe(renames.map(rename => ({ ...rename, details: { ...rename.details, page: this.pageAt(rename.path) } }))).catch(() => {});
   }
   pageAt(path) {
-    const facts = factsAt(this.app, path, null, this.pages);
+    const facts = factsMod().factsAt(this.app, path, null, this.pages);
     return facts.known ? facts : null;
   }
 
@@ -207,7 +207,7 @@ class DocumentStore {
     if (this.state !== "ready") return;
     const before = this.shown, now = this.records.picture();
     this.shown = now;
-    if (!before) for (const path of now.keys()) factsAt(this.app, path, null, this.pages);
+    if (!before) for (const path of now.keys()) factsMod().factsAt(this.app, path, null, this.pages);
     this.rights = this.rightsNow();
     const paths = before && [...new Set([...before.keys(), ...now.keys()])].filter(path => before.get(path) !== now.get(path));
     if (!paths || paths.length) this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths });
@@ -226,7 +226,7 @@ class DocumentStore {
     else this.files.delete(file);
   }
 
-  read(path, facts = factsAt(this.app, path, null, this.pages)) {
+  read(path, facts = factsMod().factsAt(this.app, path, null, this.pages)) {
     if (this.renames.length && this.complete) this.noteRenames();
     if (this.state !== "ready" || (facts.known === false && !facts.damaged && this.records.restricts(path))) return whileLoading(facts);
     const rights = this.records.read(path, facts);
@@ -239,7 +239,7 @@ class DocumentStore {
   }
   saveDocument(path, patch, { revision, frontmatter } = {}) {
     return this.runInformed(async () => {
-      const fields = checkedPatch(path, patch), actor = await this.readyFor(), facts = factsAt(this.app, path, frontmatter, this.pages), before = this.read(path, facts);
+      const fields = checkedPatch(path, patch), actor = await this.readyFor(), facts = factsMod().factsAt(this.app, path, frontmatter, this.pages), before = this.read(path, facts);
       const rights = POLICY_FIELDS.some(field => Object.hasOwn(fields, field)), inCharge = facts.owner === actor || this.isAdmin(actor);
       if (before.state !== "ready" || (rights && !facts.known)) throw refusal(NOT_LOADED, "NOT_READY");
       if (!this.app.vault.getAbstractFileByPath?.(path)) throw refusal(NOTE_GONE, "CONFLICT");
@@ -317,7 +317,7 @@ class DocumentStore {
     return this.runInformed(async () => {
       const actor = await this.readyFor();
       if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
-      const facts = factsAt(this.app, path, frontmatter, this.pages);
+      const facts = factsMod().factsAt(this.app, path, frontmatter, this.pages);
       if (!facts.known || facts.owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
       const lines = this.records.linesFor("owner", path, { from, to, page: facts }, { ...this.stamp(), actor });
       if (lines.length) await this.append(lines);
@@ -330,7 +330,7 @@ class DocumentStore {
     this.noteRenames();
     this.closing = true;
     this.lifetime.abort();
-    this.pages.dispose();
+    this._pages?.dispose();
     this.becameReady();
     for (const [source, ref] of this.refs.splice(0)) try { source.offref?.(ref); } catch {}
     clearTimeout(this.gatherTimer);
@@ -374,8 +374,8 @@ const taskStoreOf = app => (app && typeof app === "object" ? getShared(app)[SLOT
 
 function readDocument(app, path, frontmatter) {
   const store = taskStoreOf(app);
-  if (store) return store.read(path, frontmatter ? factsOf(frontmatter) : undefined);
-  const facts = factsAt(app, path, frontmatter);
+  if (store) return store.read(path, frontmatter ? factsMod().factsOf(frontmatter) : undefined);
+  const facts = factsMod().factsAt(app, path, frontmatter);
   const plugins = app?.plugins, starting = plugins?.enabledPlugins?.has?.(HOST_PLUGIN) === true && !plugins.plugins?.[HOST_PLUGIN]?.api;
   if (starting) return whileLoading(facts);
   const { known: _known, ...page } = facts;
