@@ -95,8 +95,8 @@ function liveReview(d) {
 }
 
 function pageDecision(d, path) {
-  return liveReview(d) && Boolean(path) && d.isOwn !== false
-    && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
+  if (!liveReview(d) || !path || d.isOwn === false) return false;
+  return d.isOwn === true || d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`);
 }
 
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
@@ -120,8 +120,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   }
   const replaceable = !info.decisionId || (oldDec && (!oldDec.exists || oldDec.deleted || oldDec.archived));
   const newDec = id => replaceable && pageDecision(ask(id), path);
-  let asked = "";
-  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
+  const askedBy = review => { try { return String((typeof requester === "function" ? requester(review) : requester) || ""); } catch { return ""; } }, asked = askedBy(info);
   if (!legacy && liveReview(oldDec) && oldDec.isOwn && nextDec === info.decisionId && oldDec.review
     && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
     const to = oldDec.review.state;
@@ -136,14 +135,15 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
     if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
   }
-  const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
-  const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
-  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied);
+  const attached = ask(nextDec), isRestored = !legacy && !info.decisionId && attached?.isOwn === true;
+  const allowed = reviewMod.canRequestReview(info, actor, { requester: isRestored ? askedBy({ ...info, decisionId: nextDec }) : asked }) || (legacy && !info.authors.length);
+  const canAttach = allowed && (info.authors.includes(actor) || attached?.owner === actor || isRestored);
+  const states = isRestored && attached.review ? [info.state, attached.review.state] : [info.state];
+  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach && states.some(state => {
+    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, state, nextDec, copied);
     const planned = props.plan(before, { patch });
-    const txt = planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text;
-    if (same(txt)) return "request";
-  }
+    return same(planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text);
+  })) return "request";
   return "";
 }
 

@@ -97,6 +97,25 @@ for (const state of ["still waiting for its review", "already approved"]) test(`
   await judge(bob, before, copy);
 });
 
+for (const [name, to] of [["waits for its reviewer", ""], ["has a request for changes", "changes-requested"], ["is approved", "approved"]]) {
+  test(`whoever may ask for the review of a renamed page brings its lost line back while it ${name}`, async t => {
+    const team = teamOf(t, { authors: ["agent"] }), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), renamed = "Docs/renamed.md";
+    bob.edit(text => text.replace("  - bob\n", "  - alice\n  - bob\n"));
+    await git.commit(["A", PAGE]);
+    await alice.run(reviews => reviews.request(PAGE));
+    await git.commit(["M", PAGE]);
+    if (to) { await bob.step(to); await git.commit(["M", PAGE]); }
+    alice.rename(PAGE, renamed);
+    await git.commit(["R", PAGE, renamed]);
+    alice.edit(text => text.replace(/^> \[!.*\n\n/m, ""), renamed);
+    await git.commit(["M", renamed]);
+    const before = bob.text(renamed), { state } = await bob.run(reviews => reviews.request(renamed));
+    assert.equal(state, to === "changes-requested" ? to : "pending");
+    const testChange = await judge(bob, before, renamed);
+    assert.equal(testChange("carol", bob.text(renamed)), false, "a member who may not ask for the review");
+  });
+}
+
 test("a replacement review syncs only for a current reviewer missing from the previous voter list", async t => {
   const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
   await bob.run(reviews => reviews.request(PAGE));
