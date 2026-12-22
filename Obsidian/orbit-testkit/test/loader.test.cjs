@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { loadLocal, createSandbox, compiledModuleCount, reachedFiles } = require("../loader.cjs");
+const { loadLocal, createSandbox, compiledModuleCount, mergeGlobals, reachedFiles } = require("../loader.cjs");
 
 function moduleTree(t, files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-load-"));
@@ -189,6 +189,32 @@ describe("globals of a sandbox", () => {
     const clocked = createSandbox({}, { globals: { Date: class extends Date {} } }).require(file("src/clocked.js"));
     assert.equal(clocked.sameRealm(), true);
     assert.equal(clocked.hasMap(), true);
+  });
+
+  it("shows a sandbox with its own globals nothing that other code of the process put on globalThis", t => {
+    const key = Symbol.for("orbit.testkit.loader-leak");
+    const file = moduleTree(t, { "src/seen.js": "module.exports = [globalThis[Symbol.for(\"orbit.testkit.loader-leak\")], globalThis.orbitLeak, \"orbitLeak\" in globalThis, \"structuredClone\" in globalThis];\n" });
+    Object.assign(globalThis, { [key]: "from another test", orbitLeak: 1 });
+    t.after(() => { delete globalThis[key]; delete globalThis.orbitLeak; });
+    assert.deepEqual([...createSandbox({}, { globals: {} }).require(file("src/seen.js"))], [undefined, undefined, false, true]);
+  });
+
+  it("asks for a global that has a getter each time a module uses it, and keeps the lines of the module's errors", t => {
+    const file = moduleTree(t, { "src/active.js": "\"use strict\";\nmodule.exports = {\n  title: () => activeWindow.title,\n  fail: () => { throw new Error(\"line 4\"); },\n};\n" });
+    let current = { title: "main" };
+    const live = Object.defineProperty({}, "activeWindow", { get: () => current, enumerable: true });
+    const active = createSandbox({}, { globals: mergeGlobals({ Date }, live) }).require(file("src/active.js"));
+    assert.equal(active.title(), "main");
+    current = { title: "second" };
+    assert.equal(active.title(), "second");
+    assert.throws(() => active.fail(), error => error.stack.includes(`${file("src/active.js")}:4:`));
+  });
+
+  it("uses a window as globalThis when the globals bring one", t => {
+    const file = moduleTree(t, CLOCKED);
+    const window = { Date };
+    createSandbox({}, { globals: { globalThis: window, window } }).require(file("src/clocked.js")).register("mine");
+    assert.deepEqual(window[Symbol.for("orbit.testkit.loader-test")], ["mine"]);
   });
 });
 

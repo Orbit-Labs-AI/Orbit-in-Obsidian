@@ -4,11 +4,14 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 require("./comparisons.mjs");
+const { STANDARD_GLOBALS } = require("./standard-globals.cjs");
 
 const OBSIDIAN_ROOT = path.resolve(__dirname, "..");
 const REACHED_KEY = Symbol.for("orbit.testkit.reached");
 const MODULE_PARAMETERS = Object.freeze(["require", "module", "exports", "__filename", "__dirname"]);
 const NAME = /^[A-Za-z_$][\w$]*$/;
+const LIVE_SCOPE = "__orbitLiveGlobals";
+const STANDARD = new Set(STANDARD_GLOBALS);
 
 const compiledFactories = new Map();
 const resolvedSpecifiers = new Map();
@@ -37,15 +40,23 @@ function resolveRelative(fromFile, specifier) {
   return found;
 }
 
-function compiledFactory(filename, suffix, globalNames, text) {
-  const cacheKey = [filename, suffix, ...globalNames].join("\u0000");
+function compile(source, parameters, isLive, filename) {
+  if (!isLive) return vm.compileFunction(source, parameters, { filename });
+  return vm.compileFunction(`with (${LIVE_SCOPE}) return function (${parameters.join(", ")}) {${source}\n}`, [LIVE_SCOPE], { filename });
+}
+
+function compiledFactory(filename, suffix, { names, live }, text) {
+  const liveNames = live ? Object.keys(live).filter(name => new RegExp(`\\b${name}\\b`).test(text)) : [];
+  const isLive = liveNames.length > 0;
+  const cacheKey = [filename, suffix, isLive, ...names].join("\u0000");
   const source = text + suffix;
-  const cached = compiledFactories.get(cacheKey);
-  if (cached?.source === source) return cached.factory;
-  const factory = vm.compileFunction(source, [...MODULE_PARAMETERS, ...globalNames], { filename });
-  compiledFactories.set(cacheKey, { source, factory });
-  compiledFactoryCount += 1;
-  return factory;
+  let known = compiledFactories.get(cacheKey);
+  if (known?.source !== source) {
+    known = { source, factory: compile(source, [...MODULE_PARAMETERS, ...names], isLive, filename) };
+    compiledFactories.set(cacheKey, known);
+    compiledFactoryCount += 1;
+  }
+  return isLive ? known.factory(live) : known.factory;
 }
 
 function compiledModuleCount() {
@@ -53,10 +64,10 @@ function compiledModuleCount() {
 }
 
 function createRealm(globals = {}) {
-  const own = Object.assign(Object.create(null), globals);
+  const own = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(globals));
   const realm = new Proxy(own, {
-    get: (target, key) => (key === "globalThis" ? realm : key in target ? target[key] : Reflect.get(globalThis, key)),
-    has: (target, key) => key in target || key in globalThis,
+    get: (target, key) => (key === "globalThis" ? realm : key in target ? target[key] : STANDARD.has(key) ? globalThis[key] : undefined),
+    has: (target, key) => key === "globalThis" || key in target || (STANDARD.has(key) && key in globalThis),
     set: (target, key, value) => {
       target[key] = value;
       return true;
@@ -97,10 +108,9 @@ function loadModule(filename, scope, suffix = "") {
     if (name.startsWith(".")) return loadModule(resolveRelative(filename, name), scope);
     return builtinOf(builtins, name) ?? require(name);
   };
-  const { names, values } = scope.globalParameters;
-  const factory = compiledFactory(filename, suffix, names, text);
+  const factory = compiledFactory(filename, suffix, scope.globalParameters, text);
   try {
-    factory(localRequire, loaded, loaded.exports, filename, path.dirname(filename), ...values);
+    factory(localRequire, loaded, loaded.exports, filename, path.dirname(filename), ...scope.globalParameters.values);
   } catch (error) {
     cache.delete(filename);
     throw error;
@@ -109,11 +119,20 @@ function loadModule(filename, scope, suffix = "") {
 }
 
 function globalParametersOf(globals) {
-  if (!globals) return { realm: globalThis, names: [], values: [] };
-  const realm = createRealm(globals);
-  const names = [...new Set(["globalThis", ...Object.keys(globals)])].sort();
-  for (const name of names) if (!NAME.test(name)) throw new Error(`A global needs the name of a variable: ${name}`);
-  return { realm, names, values: names.map(name => realm[name]) };
+  if (!globals) return { realm: globalThis, names: [], values: [], live: null };
+  const realm = globals.globalThis ?? createRealm(globals);
+  const descriptors = Object.getOwnPropertyDescriptors(globals);
+  const isLive = name => typeof descriptors[name]?.get === "function";
+  const all = [...new Set(["globalThis", ...Object.keys(descriptors)])].sort();
+  for (const name of all) if (!NAME.test(name)) throw new Error(`A global needs the name of a variable: ${name}`);
+  const names = all.filter(name => !isLive(name));
+  const live = Object.create(null);
+  for (const name of all.filter(isLive)) Object.defineProperty(live, name, descriptors[name]);
+  return { realm, names, values: names.map(name => (name === "globalThis" ? realm : globals[name])), live: Object.keys(live).length ? live : null };
+}
+
+function mergeGlobals(...parts) {
+  return Object.defineProperties({}, Object.assign({}, ...parts.filter(Boolean).map(part => Object.getOwnPropertyDescriptors(part))));
 }
 
 function scopeOf(host, { overrides = {}, builtins = {}, globals = null, onModule } = {}) {
@@ -135,4 +154,4 @@ function createSandbox(host, options = {}) {
   };
 }
 
-module.exports = { OBSIDIAN_ROOT, REACHED_KEY, loadLocal, createSandbox, compiledModuleCount, reachedFiles };
+module.exports = { OBSIDIAN_ROOT, REACHED_KEY, loadLocal, createSandbox, compiledModuleCount, reachedFiles, mergeGlobals };
