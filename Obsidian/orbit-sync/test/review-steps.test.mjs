@@ -41,6 +41,21 @@ for (const [step, action] of [["request", "a review request"], ["approved", "an 
   });
 }
 
+for (const step of ["request", "approved", "changes-requested"]) {
+  test("a review step (" + step + ") on a Windows page with a byte-order mark changes only the status line, and a reviewer without edit rights can sync it", async t => {
+    const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+    if (step !== "request") await bob.run(reviews => reviews.request(PAGE));
+    bob.edit(text => "\uFEFF" + text.replace("Types: []", "Types: []\n标签: 会议").replace(/\n/g, "\r\n"));
+    const before = bob.text(), others = text => text.split("\r\n").filter(line => line.trim() && !line.startsWith("> [!"));
+    if (step === "request") await bob.run(reviews => reviews.request(PAGE));
+    else await bob.step(step);
+    await judge(bob, before);
+    assert.notEqual(bob.text(), before);
+    assert.deepEqual(others(bob.text()), others(before));
+    assert.doesNotMatch(bob.text(), /[^\r]\n/);
+  });
+}
+
 test("the requester may report a revision of an agent's page after losing folder rights", async t => {
   const team = teamOf(t, { authors: ["agent"] }, false);
   const alice = await team.device("alice"), bob = await team.device("bob");
