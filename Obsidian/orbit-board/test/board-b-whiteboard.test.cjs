@@ -7,6 +7,8 @@ const { dispatch, ticks, validStamp, gridTasks, whiteboard, countingProto, visib
 
 const LOAD_DEADLINE_MS = 15000;
 const SAVE_DELAY_MS = 5000;
+const RETRY_LIMIT_MS = 300000;
+const QUIT_WAIT_MS = 3000;
 const at = (offsetMs = 0) => new Date(Date.parse("2026-11-01T00:00:00.000Z") + offsetMs).toISOString();
 const place = value => value && { x: value.x, y: value.y };
 
@@ -304,6 +306,161 @@ test("Automatic places are never written; moves save 5 seconds after the last mo
   await f.view.onClose();
   await ticks();
   assert.deepEqual(calls.set.at(-1).map(node => node.id), ["t2"]);
+});
+
+function refusedSaves(f) {
+  const calls = layoutRequests(f), original = f.identityApi.request;
+  const store = { calls, attempts: 0, refuse: true };
+  f.identityApi.request = async request => {
+    if (request?.operation !== "board.layout.set") return original(request);
+    store.attempts += 1;
+    if (store.refuse) throw new Error("The store is being read.");
+    return original(request);
+  };
+  return store;
+}
+
+for (const [left, leave] of [
+  ["for the list", f => f.view.setLayout("list")],
+  ["for another tab", f => f.view.selectTab("mentions", "")],
+  ["because the shared data loads again", f => {
+    f.plugin.isLoading = () => true;
+    f.view.renderData(true);
+    delete f.plugin.isLoading;
+  }],
+]) {
+  test(`Moves save 5 seconds after the last move when the whiteboard was left ${left} meanwhile`, async t => {
+    const f = await whiteboard(t, { tasks: linkedTasks });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const calls = layoutRequests(f);
+    f.view.wbMove("t1", 104, 96);
+    t.mock.timers.tick(SAVE_DELAY_MS - 1);
+    leave(f);
+    assert.ok(!f.view.wb.viewport.isConnected, "the whiteboard is no longer drawn");
+    t.mock.timers.tick(1);
+    await ticks();
+    assert.deepEqual(calls.set.map(nodes => nodes.map(node => [node.id, node.x])), [[["t1", 104]]]);
+    assert.equal(f.view.wb.pending.size, 0);
+  });
+}
+
+test("A refused save of the positions says so, is tried again after growing pauses of at most 5 minutes, and the message leaves once it is saved", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = refusedSaves(f);
+  f.view.wbMove("t1", 104, 96);
+  const pauses = [];
+  for (let pause = SAVE_DELAY_MS; pauses.length < 8; pause = Math.min(pause * 2, RETRY_LIMIT_MS)) {
+    t.mock.timers.tick(pause - 1);
+    await ticks();
+    assert.equal(store.attempts, pauses.length, `nothing is written before ${pause} ms`);
+    t.mock.timers.tick(1);
+    await ticks();
+    assert.equal(store.attempts, pauses.push(pause), `one attempt after ${pause} ms`);
+    assert.match(f.view.statusText.textContent, /not saved yet.*The store is being read\./);
+  }
+  assert.equal(pauses.at(-1), RETRY_LIMIT_MS);
+  store.refuse = false;
+  t.mock.timers.tick(RETRY_LIMIT_MS);
+  await ticks();
+  assert.deepEqual(store.calls.set.map(nodes => nodes.map(node => node.id)), [["t1"]]);
+  assert.equal(f.view.statusText.textContent, "");
+  t.mock.timers.tick(10 * RETRY_LIMIT_MS);
+  await ticks();
+  assert.equal(store.calls.set.length, 1, "nothing is written twice");
+});
+
+test("Moves wait for Orbit Identity while it reloads and are saved afterwards", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = layoutRequests(f), identity = f.app.plugins.plugins["orbit-identity"];
+  f.view.wbMove("t1", 104, 96);
+  delete f.app.plugins.plugins["orbit-identity"];
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await ticks();
+  f.app.plugins.plugins["orbit-identity"] = identity;
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await ticks();
+  assert.deepEqual(calls.set.map(nodes => nodes.map(node => node.id)), [["t1"]]);
+});
+
+test("Moves made while Orbit Identity could not store positions are saved once it can", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = layoutRequests(f), supported = f.identityApi.request;
+  f.identityApi.request = async () => { throw new Error("Unknown Identity request operation."); };
+  f.view.wbMove("t1", 104, 96);
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await ticks();
+  assert.equal(f.view.wb.notice.hidden, false, "the header says that the layout is not saved");
+  f.identityApi.request = supported;
+  await f.view.wbLoad();
+  assert.equal(f.view.wb.notice.hidden, true);
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await ticks();
+  assert.deepEqual(calls.set.map(nodes => nodes.map(node => node.id)), [["t1"]]);
+});
+
+test("Moves refused while the Board closes are announced once and saved later without the Board", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = refusedSaves(f);
+  f.view.wbMove("t1", 104, 96);
+  await f.view.onClose();
+  await ticks();
+  assert.equal(store.attempts, 1, "closing saves at once");
+  assert.equal(f.host.Notice.messages.filter(text => /not saved yet.*The store is being read\./.test(text)).length, 1);
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await ticks();
+  assert.equal(store.attempts, 2);
+  store.refuse = false;
+  t.mock.timers.tick(4 * SAVE_DELAY_MS);
+  await ticks();
+  assert.deepEqual(store.calls.set.map(nodes => nodes.map(node => node.id)), [["t1"]]);
+  assert.equal(f.host.Notice.messages.length, 1);
+});
+
+test("Quitting Obsidian saves the moves of the last 5 seconds, and is not held up without any", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = layoutRequests(f), waits = [], quit = () => f.app.workspace.trigger("quit", { addPromise: wait => waits.push(wait) });
+  quit();
+  assert.equal(waits.length, 0, "Obsidian closes at once");
+  f.view.wbMove("t1", 104, 96);
+  quit();
+  assert.equal(waits.length, 1);
+  await waits[0];
+  assert.deepEqual(calls.set.map(nodes => nodes.map(node => node.id)), [["t1"]]);
+  quit();
+  assert.equal(waits.length, 1, "saved moves hold nothing up");
+});
+
+test("A save that does not end holds up quitting Obsidian for 3 seconds at most", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.identityApi.request = () => new Promise(() => {});
+  f.view.wbMove("t1", 104, 96);
+  let closed = false;
+  f.app.workspace.trigger("quit", { addPromise: wait => { void wait.then(() => { closed = true; }); } });
+  t.mock.timers.tick(QUIT_WAIT_MS - 1);
+  await ticks();
+  assert.equal(closed, false);
+  t.mock.timers.tick(1);
+  await ticks();
+  assert.equal(closed, true);
+});
+
+test("Turning Orbit Board off saves waiting moves once and leaves no retry behind", async t => {
+  const f = await whiteboard(t, { tasks: linkedTasks });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = refusedSaves(f);
+  f.view.wbMove("t1", 104, 96);
+  f.plugin.onunload();
+  await ticks();
+  assert.equal(store.attempts, 1);
+  t.mock.timers.tick(10 * RETRY_LIMIT_MS);
+  await ticks();
+  assert.equal(store.attempts, 1);
 });
 
 test("Whiteboard cards draw the kit's chips and take the hooks the e2e harness uses", async t => {

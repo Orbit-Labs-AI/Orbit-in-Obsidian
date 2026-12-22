@@ -131,6 +131,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Tidy layout": "整理布局",
   "Press again to arrange every task shown": "再按一次，整理所有显示的任务",
   "Save layout": "保存布局",
+  "The new card positions are not saved yet; Orbit tries again: {error}": "卡片的新位置还没有保存，Orbit 会自动重试：{error}",
   "Drag to another card to connect them": "拖到另一张卡片上以建立关系",
   "As subtask": "作为子任务",
   "Finish this first": "先完成它",

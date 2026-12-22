@@ -1,6 +1,6 @@
 "use strict";
 
-const { Menu } = require("obsidian");
+const { Menu, Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const graph = require("../../orbit-collab-core/task-graph");
@@ -10,7 +10,7 @@ const { addRelation, removeRelation } = require("./modals");
 
 const CARD = Object.freeze({ width: 240, height: 96 });
 const SNAP = 8, CULL = 240, MIN_Z = 0.25, MAX_Z = 2, Z_STEP = 1.25, WHEEL_Z = 0.002;
-const SAVE_MS = 5000, TIDY_MS = 4000, GAP = 32, COLS = 8, LAYER_GAP = 24, FIT_PAD = 48;
+const SAVE_MS = 5000, SAVE_RETRY_MAX_MS = 300000, TIDY_MS = 4000, GAP = 32, COLS = 8, LAYER_GAP = 24, FIT_PAD = 48;
 const SVG = "http://www.w3.org/2000/svg";
 const CONNECT = Object.freeze([["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]]);
 const EDGE_TITLES = Object.freeze({ parent: "Subtask", blocks: "Prerequisite", related: "Related task" });
@@ -56,7 +56,7 @@ function stateOf(view) {
   if (view.wb) return view.wb;
   const wb = view.wb = {
     x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), saved: new Map(), errors: new Map(),
-    selected: "", unsupported: false, loading: null, timer: 0, tidyTimer: 0,
+    selected: "", unsupported: false, loading: null, timer: 0, saveFailures: 0, saveError: "", tidyTimer: 0,
     nodes: [], byId: new Map(), edges: [], edgesById: new Map(), cycles: new Set(), snapshot: null,
     cards: new Map(), edgeEls: new Map(), edgesBuilt: false, defsEl: null,
     auto: new Map(), autoKey: "", view: null, rect: null, mergedRead: null,
@@ -75,6 +75,35 @@ function stateOf(view) {
     }
   }
   return wb;
+}
+
+function queueMoves(view, nodes) {
+  for (const n of nodes) view.wb.pending.set(n.id, n);
+  view.plugin.unsavedLayouts?.add(view);
+}
+
+function saveAfter(view, delay) {
+  const wb = view.wb;
+  clearTimeout(wb.timer);
+  wb.timer = setTimeout(() => { wb.timer = 0; void view.wbSave(); }, delay);
+}
+
+function layoutSaved(view) {
+  const wb = view.wb;
+  if (!wb.pending.size) view.plugin.unsavedLayouts?.delete(view);
+  if (wb.saveError && view.statusText?.textContent === wb.saveError) view.showStatus("");
+  wb.saveFailures = 0;
+  wb.saveError = "";
+}
+
+function layoutRefused(view, error) {
+  const wb = view.wb, retries = view.plugin.active !== false, value = errorText(error);
+  const text = retries ? t("The new card positions are not saved yet; Orbit tries again: {error}", { error: value }) : t("{field}: {value}", { field: t("Save layout"), value });
+  if (!view.board?.isConnected) { if (wb.saveError !== text) new Notice(text); }
+  else if (view.statusText?.textContent !== text) view.showStatus(text);
+  wb.saveError = text;
+  wb.saveFailures += 1;
+  if (retries) saveAfter(view, Math.min(SAVE_MS * 2 ** wb.saveFailures, SAVE_RETRY_MAX_MS));
 }
 
 function scheduleFrame(view, key, run, shouldMeasure = false) {
@@ -426,7 +455,7 @@ function build(view, doc) {
       if (label) label.textContent = t("Tidy layout");
       const places = arrange(wb, wb.nodes);
       const at = stampAfter(...wb.nodes.map(i => wb.folded.get(i.id)?.at), ...wb.nodes.map(i => wb.pending.get(i.id)?.at));
-      for (const task of wb.nodes) { const p = places.get(task.id); if (p) wb.pending.set(task.id, { id: task.id, x: p.x, y: p.y, at }); }
+      queueMoves(view, wb.nodes.filter(task => places.has(task.id)).map(({ id }) => ({ id, ...places.get(id), at })));
       view.wbApply();
       void view.wbSave();
     },
@@ -508,8 +537,7 @@ const whiteboardPanel = {
     wb.frames.clear();
     wb.wheel = null;
     clearTimeout(wb.tidyTimer);
-    clearTimeout(wb.timer);
-    wb.tidyTimer = wb.timer = 0;
+    wb.tidyTimer = 0;
     wb.resizeObserver?.disconnect?.();
     wb.resizeObserver = null;
     wb.layoutLoad?.destroy();
@@ -565,6 +593,7 @@ const whiteboardPanel = {
           }
           if (!snap.value || snap.value === wb.mergedRead) return;
           wb.mergedRead = snap.value;
+          if (wb.unsupported && wb.pending.size) saveAfter(this, SAVE_MS);
           wb.unsupported = false;
           const folded = new Map();
           for (const n of Array.isArray(snap.value.nodes) ? snap.value.nodes : []) {
@@ -588,22 +617,22 @@ const whiteboardPanel = {
 
   wbMove(id, x, y) {
     const wb = stateOf(this), at = stampAfter(wb.folded.get(id)?.at, wb.pending.get(id)?.at);
-    wb.pending.set(id, { id, x: snap(x), y: snap(y), at });
-    clearTimeout(wb.timer);
-    wb.timer = setTimeout(() => { wb.timer = 0; void this.wbSave(); }, SAVE_MS);
+    queueMoves(this, [{ id, x: snap(x), y: snap(y), at }]);
+    saveAfter(this, SAVE_MS);
     if (wb.viewport?.isConnected) this.wbApply();
   },
 
   async wbSave() {
     const wb = this.wb;
-    clearTimeout(wb?.timer);
-    if (wb) wb.timer = 0;
     if (!wb) return false;
+    clearTimeout(wb.timer);
+    wb.timer = 0;
     const nodes = [...wb.pending.values()].filter(n => validStamp(n.at) && finite(n.x) && finite(n.y)).sort((a, b) => a.id.localeCompare(b.id));
     if (!nodes.length || wb.unsupported) { updateNotice(wb); return false; }
     const api = this.plugin.provider();
-    if (typeof api?.request !== "function") { wb.unsupported = Boolean(api); updateNotice(wb); return false; }
+    if (api && typeof api.request !== "function") { wb.unsupported = true; updateNotice(wb); return false; }
     try {
+      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
       await api.request({ operation: "board.layout.set", nodes });
       for (const n of nodes) {
         if (wb.pending.get(n.id) === n) wb.pending.delete(n.id);
@@ -612,12 +641,13 @@ const whiteboardPanel = {
         if (movedLater(place, wb.folded.get(n.id))) wb.folded.set(n.id, place);
       }
       rememberFold(wb);
+      layoutSaved(this);
       return true;
     } catch (err) {
       if (unsupportedLayoutError(err)) wb.unsupported = true;
       else {
         this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: err?.name || 'Error' });
-        this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(err) }));
+        layoutRefused(this, err);
       }
       updateNotice(wb);
       return false;

@@ -65,6 +65,7 @@ const TAB_DATA = {
 };
 const PANEL_RENDERERS = { decisions: "renderDecisions", reviews: "renderReviews", mentions: "renderMentions", posts: "renderPosts", notices: "renderNotices" };
 const EMPTY_MAP = new Map();
+const QUIT_SAVE_MS = 3000;
 const ballotIndexCache = new WeakMap();
 let viewSerial = 0;
 let panelsInstalled = false;
@@ -955,7 +956,7 @@ class OrbitBoardPlugin extends Plugin {
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     Object.assign(this, {
-      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [],
+      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [], unsavedLayouts: new Set(),
       serials: { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 },
       data: null,
     });
@@ -1021,6 +1022,7 @@ class OrbitBoardPlugin extends Plugin {
     });
     on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); });
     on("orbit-language:changed", () => this.languageChanged());
+    on("quit", tasks => { if (this.unsavedLayouts.size) tasks.addPromise(Promise.race([this.saveLayouts(), new Promise(done => { setTimeout(done, QUIT_SAVE_MS); })])); });
     this.reviewSignatures = new Map();
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (typeof vault?.on === "function") {
@@ -1056,6 +1058,7 @@ class OrbitBoardPlugin extends Plugin {
     });
   }
 
+  saveLayouts() { return Promise.all([...(this.unsavedLayouts || [])].map(v => v.wbSave())); }
   labelRibbon() { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Board")); }
 
   languageChanged() {
@@ -1603,6 +1606,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const off of this.routeDisposers || []) { try { off(); } catch {} }
     this.routeDisposers = [];
     this.notifySoon?.cancel();
+    void this.saveLayouts();
     void this.logger?.dispose().catch(() => {});
     clearTimeout(this.reviewTimer);
     for (const w of [...(this.readyWaiters || [])]) w.abort(new Error("Orbit Board was disabled during this action. No new action was started."));
