@@ -4,6 +4,7 @@ const { HISTORY_DIR, HISTORY_KEEP_MONTHS, HISTORY_VERSION, UNDOABLE, VAULT_RULES
 const { safeVaultPath, safePropertyKey, sameValue, sameLines } = require('./settings-core');
 const { splitText, joinText, renameInRules, renameInRuleText } = require('./rules');
 const { traceOps, kindAfter, checkOp } = require('./disk-move');
+const { parentOf } = require('./hidden');
 const { getT } = require('./strings-core');
 
 const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to'.split(' '));
@@ -262,6 +263,14 @@ function diffState(cur, nxt) {
   return ch;
 }
 
+function reversePath(change, later) {
+  const name = (path) => path.slice(path.lastIndexOf('/') + 1);
+  const from = later.path(change.to);
+  const parent = later.path(parentOf(change.from));
+  const base = name(from) === name(change.to) ? name(change.from) : name(from);
+  return { kind: 'path', from, to: parent ? `${parent}/${base}` : base, folder: change.folder };
+}
+
 function planRevert(entries, targets, cur, { device = null, force = false } = {}) {
   if (entries.some((e) => !actionableEntry(e))) return { changes: [], skipped: [], blocked: true };
   const rs = [];
@@ -283,14 +292,22 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
       continue;
     }
     const later = laterNames(rs);
+    const renames = laterNames(rs.filter((r) => parentOf(r.from) === parentOf(r.to)));
+    const back = new Map(cs.filter((c) => c.kind === 'path').map((c) => [c, reversePath(c, later)]));
+    const aliases = [];
+    for (const [c, op] of back) {
+      const from = later.path(c.from);
+      if (from !== op.to) aliases.push({ from, to: op.to });
+    }
+    const earlier = aliases.length ? laterNames([...rs, ...aliases]) : later;
     const notes = [];
     for (const c of [...cs].reverse()) {
       if (c.kind === 'vault') {
-        const n = force ? later.text(c.before) : revertText(vault, later.text(c.before), later.text(c.after));
+        const n = force ? earlier.text(c.before) : revertText(vault, earlier.text(c.before), later.text(c.after));
         if (n === null) notes.unshift({ p: VAULT_RULES_FILE, s: 'changed' });
         else vault = n;
       } else if (c.kind === 'device' && e.device === device) {
-        const n = force ? later.lines(c.before) : revertLines(lines, later.lines(c.before), later.lines(c.after));
+        const n = force ? earlier.lines(c.before) : revertLines(lines, earlier.lines(c.before), later.lines(c.after));
         if (n === null) notes.unshift({ p: 'device rules', s: 'changed' });
         else lines = n;
       } else if (c.kind === 'property' && typeof c.path === 'string') {
@@ -301,8 +318,10 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
         else if (!compatibleProperty(c, cur.key) || (!force && !sameValue(now, c.after))) notes.unshift({ p, s: 'changed' });
         else notes.unshift({ p, v: c.before ?? null });
       } else if (c.kind === 'path') {
-        const op = { kind: 'path', from: later.path(c.to), to: later.path(c.from), folder: c.folder };
-        const r = checkOp(ops, op, kind);
+        const op = back.get(c);
+        if (op.from === op.to) continue;
+        const moved = parentOf(op.from) !== renames.path(parentOf(c.to));
+        const r = !force && moved ? 'changed' : checkOp(ops, op, kind);
         if (r) refused.push({ path: op.from, reason: r });
         else ops.push(op);
       } else if (c.kind === 'mkdir') {
@@ -315,6 +334,7 @@ function planRevert(entries, targets, cur, { device = null, force = false } = {}
         else if (!r) ops.push(op);
       }
     }
+    rs.push(...aliases);
     for (const n of notes) {
       if (n.s) skip.set(n.p, n.s);
       else if (n.p) {
