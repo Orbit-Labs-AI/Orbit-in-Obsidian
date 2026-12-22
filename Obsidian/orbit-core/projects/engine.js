@@ -376,7 +376,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   };
 }
 
-function createRateTracker({ now = () => Date.now(), retryDelay } = {}) {
+function createRateTracker({ now = () => Date.now(), retryDelay, retryPending } = {}) {
   const mk = n => ({ limit: n, remaining: n, resetAt: 0 });
   const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
   const sec = new Map();
@@ -431,7 +431,8 @@ function createRateTracker({ now = () => Date.now(), retryDelay } = {}) {
     blockedUntil,
     refusal(r = "core", { background = false, group = "default" } = {}) {
       const at = now();
-      if (background && askAgainAt > at) return "offline";
+      if (askAgainAt && !retryPending(askAgainAt, at)) askAgainAt = 0;
+      if (background && askAgainAt) return "offline";
       if (blockedUntil(r, group) > at) return "rate";
       const b = bOf(r);
       if (b.resetAt > 0 && b.resetAt <= at) b.remaining = b.limit;
@@ -609,7 +610,7 @@ function postBox(app, account, item) {
 }
 
 function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady, onCacheError }) {
-  const { GitHubError, retryDelay, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
+  const { GitHubError, retryDelay, retryPending, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
   const db = createProjectsStore({
     app, pluginDir, now, storageReady,
     onError(code) {
@@ -617,7 +618,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (valid()) onCacheError?.();
     },
   });
-  const tracker = createRateTracker({ now, retryDelay });
+  const tracker = createRateTracker({ now, retryDelay, retryPending });
   const layer = optimisticLayer({ app });
   const listeners = new Set();
   const pendingEvents = new Map();
