@@ -25,7 +25,7 @@ Your notes stay ordinary Markdown files on your own computer. The plugins add wh
 
 ## Install
 
-Orbit runs in the desktop app of Obsidian, version 1.14 or newer, on macOS, Windows and Linux. Obsidian's own list of community plugins does not have it.
+Orbit runs in the desktop app of Obsidian, version 1.14 or newer, on macOS, Windows and Linux. The Team edition also needs Git 2.38 or newer and an account on GitHub. Obsidian's own list of community plugins does not have Orbit.
 
 | You want | Do this |
 | --- | --- |

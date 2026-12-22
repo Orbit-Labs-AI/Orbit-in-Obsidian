@@ -25,7 +25,7 @@
 
 ## 安装
 
-Orbit 在 Obsidian 桌面版里运行，需要 1.14 或更新的版本，支持 macOS、Windows 和 Linux。Obsidian 自己的第三方插件列表里没有它。
+Orbit 在 Obsidian 桌面版里运行，需要 1.14 或更新的版本，支持 macOS、Windows 和 Linux。团队协作版还需要 Git 2.38 或更新的版本，以及一个 GitHub 账号。Obsidian 自己的第三方插件列表里没有 Orbit。
 
 | 你想要 | 怎么做 |
 | --- | --- |

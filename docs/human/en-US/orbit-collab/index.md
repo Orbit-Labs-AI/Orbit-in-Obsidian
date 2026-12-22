@@ -35,9 +35,10 @@ If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#
 
 ## Install Orbit in your own vault
 
-1. Open the vault in Obsidian once, so that the installer can find it. Then quit Obsidian.
-2. On the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases), open the newest entry named “Orbit in Obsidian Team”. Download `orbit-installer-macos-linux.zip`, or for Windows `orbit-installer-windows.zip`, and unpack it.
-3. Start the installer and choose your vault. How you start it depends on the entry: GitHub marks a development build as “Pre-release”.
+1. Orbit knows you only in a vault that is a Git repository. Open a terminal in the folder of the vault, run `git init` if it is not one yet, and tell Git who you are, with the same command as [above](#join-a-team).
+2. Open the vault in Obsidian once, so that the installer can find it. Then quit Obsidian.
+3. On the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases), open the newest entry named “Orbit in Obsidian Team”. Download `orbit-installer-macos-linux.zip`, or for Windows `orbit-installer-windows.zip`, and unpack it.
+4. Start the installer and choose your vault. How you start it depends on the entry: GitHub marks a development build as “Pre-release”.
 
 | System | A full release | A “Pre-release” |
 | --- | --- | --- |
@@ -47,7 +48,7 @@ If the status bar then shows **Orbit · Set up identity**, [Your name](pages.md#
 
 “Run” means: open a terminal in the unpacked folder and enter the command. On Linux the installer needs `curl` and `python3`.
 
-4. Open the vault in Obsidian. If it asks, choose “Trust author and enable plugins”. If it does not ask, look in Obsidian's settings whether “Community plugins” are turned on.
+5. Open the vault in Obsidian. If it asks, choose “Trust author and enable plugins”. If it does not ask, look in Obsidian's settings whether “Community plugins” are turned on.
 
 - If the installer says that there is no release, you have started it without `--pre`. Then it looks only for full releases.
 - It compares every download with the checksums of the release. Your settings and your other plugins stay as they are. If a step fails, it puts everything back.
