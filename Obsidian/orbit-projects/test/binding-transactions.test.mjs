@@ -99,6 +99,17 @@ test("an unreadable or damaged binding file is not empty and cannot be replaced 
   assert.equal(disk().added.repo, added.repo);
 });
 
+test("a layout 1 team file alone requires an identified maintainer to bind a project", async t => {
+  const app = createMockApp({ files: { "Agent/collaboration/team.json": "{}" } });
+  const plugin = new (projectModules()("plugin"))(app);
+  await plugin.onload();
+  t.after(() => plugin.onunload());
+  await assert.rejects(plugin.setProjects({ added }), { code: "FORBIDDEN" });
+  assert.equal(app._files.has(path), false);
+  assert.ok(plugin.isManagedVault());
+  assert.equal(plugin.isMaintainer(), false);
+});
+
 test("a failed team-marker read never grants standalone rights", async t => {
   const { app, plugin } = await setup(t);
   delete app.plugins.plugins["orbit-identity"];
