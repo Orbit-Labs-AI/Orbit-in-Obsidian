@@ -18,7 +18,7 @@ Source: `Obsidian/orbit-core/ui/`, `Obsidian/orbit-core/styles/`, and the files 
 4. A control without visible words needs a name: `tooltip` for `button`, `label` for the others.
 5. `onChange`, `onInput` and `onToggle` report what the member did. Setting a value from code never calls them.
 6. For the kit's own words a plugin registers `common.js` of `orbit-core/locales/collab/`, for tiles and charts also `ui-widgets.js`, for the date picker `ui-dialogs.js`. The other modules register theirs.
-7. What the kit lacks is added to the kit: the function, its classes in `orbit-core/styles/`, its words in `orbit-core/locales/shared/`, an example in the gallery, a row here.
+7. What the kit lacks is added to it: the function, its classes in `orbit-core/styles/`, its words in `orbit-core/locales/shared/`, an example in the gallery, a row here.
 
 ## What the caller owes
 
@@ -33,7 +33,7 @@ Source: `Obsidian/orbit-core/ui/`, `Obsidian/orbit-core/styles/`, and the files 
 
 ## Controls
 
-From `ui-kit.js`. The Team plugins load it through `collab/ui-kit.js`, which adds `avatarStack` and `avatarFilter`.
+From `ui-kit.js`; `collab/ui-kit.js` adds `avatarStack` and `avatarFilter`.
 
 | Helper | For | The caller |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ From `ui-kit.js`. The Team plugins load it through `collab/ui-kit.js`, which add
 | `el(parent, tag, className, text)`, `relativeTime(ms)` | Any element that is not a control; a moment in words, once | |
 | `spinner(parent)`, `docOf`, `winOf`, `setAttrs`, `restoreAttr`, `on`, `listenBook`, `svgEl`, `SVG_NS`, `clampNum`, `reducedMotion` | Building new kit parts; elsewhere `runBusy` shows the spinner | |
 
-From `controls.js`:
+From `controls.js`, except `avatarStack` and `avatarFilter`:
 
 | Name | For | The caller |
 | --- | --- | --- |
