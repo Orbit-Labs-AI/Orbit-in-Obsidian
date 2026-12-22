@@ -16,6 +16,7 @@ const EXCERPT_CHARS = 80;
 const macrotask = globalThis.setImmediate;
 const microtask = globalThis.queueMicrotask;
 const RealDate = Date;
+const installations = [];
 
 function msOf(value) {
   const ms = typeof value === "number" ? value : value instanceof RealDate ? value.getTime() : RealDate.parse(value);
@@ -42,6 +43,33 @@ function dateClass(wallNow) {
   Object.setPrototypeOf(Own, RealDate);
   Object.defineProperties(Own, { prototype: { value: RealDate.prototype }, length: { value: RealDate.length }, now: { value: () => wallNow(), writable: true, configurable: true } });
   return Own;
+}
+
+function installGlobals(t, globals) {
+  const layer = { saved: new Map(), ended: false };
+  const restore = () => {
+    layer.ended = true;
+    while (installations.at(-1)?.ended) {
+      const { saved } = installations.pop();
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else delete globalThis[name];
+      }
+      saved.clear();
+    }
+  };
+  installations.push(layer);
+  try {
+    for (const [name, value] of Object.entries(globals)) {
+      layer.saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true, enumerable: true });
+    }
+    t?.after?.(restore);
+    return restore;
+  } catch (error) {
+    restore();
+    throw error;
+  }
 }
 
 function throwAll(errors) {
@@ -485,20 +513,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     },
     install(t, options) {
       if (closed) throw new Error("This clock was disposed");
-      const saved = new Map();
-      for (const [name, value] of Object.entries(clock.globals(options))) {
-        saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-        Object.defineProperty(globalThis, name, { value, configurable: true, writable: true, enumerable: true });
-      }
-      const restore = () => {
-        for (const [name, descriptor] of saved) {
-          if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-          else delete globalThis[name];
-        }
-        saved.clear();
-      };
-      t?.after?.(restore);
-      return restore;
+      return installGlobals(t, clock.globals(options));
     },
     dispose() {
       closed = true;

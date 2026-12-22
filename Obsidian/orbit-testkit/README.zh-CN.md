@@ -56,7 +56,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量。测试结束时会自动恢复，也可以提前调用它返回的恢复函数。嵌套安装时，无论按什么顺序清理，始终使用最近安装且仍然有效的时钟。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
 
 ## 磁盘与故障
 
@@ -209,7 +209,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
 
 - 像人一样操作：`click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
-- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
+- 尺寸与样式：`<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、嵌套、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
 - 窗口：`openWindow()` 打开第二个窗口，它像弹出窗口一样有自己的一套类；`resize`、`setMedia({ dark: true })`、`hide` 和 `setOnline` 改变周围环境。
 - 残留：先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
 
@@ -229,7 +229,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## Markdown 视图
 
-`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认只合并双方各一段且互不重叠的改动；如有重叠，请传入 `merge(base, draft, outside)`。用完调用 `view.unload()`。
+`obsidian/views.mjs` 的 `await createMarkdownView(vault, file, { mode: "live" })` 打开实时预览。源码模式用 `"source"`，阅读模式用 `"preview"`。输入会调用 `requestSave()`；推进时钟 2,000 毫秒或直接 `await view.save()` 即可保存。`setViewData(text, false)` 本身不请求保存。视图会等上一次保存结束，写入失败会恢复原来的保存基线。遇到外部写入，默认按编辑器中的位置比较 LF 和 CRLF 文本，合并双方各一段且互不重叠的改动。合并成功后，视图才把保留原换行符的磁盘文本作为新的保存基线。改动有重叠时，请传入自定义的 `merge(base, draft, outside)`；合并失败时，原来的基线和草稿都不变。用完调用 `view.unload()`。
 
 ## 工作区与窗格
 

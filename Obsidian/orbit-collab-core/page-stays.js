@@ -1,7 +1,7 @@
 "use strict";
 
 const { CommitGraph, sees } = require("../orbit-core/node/commit-graph");
-const { inStore } = require("./store-layout");
+const { inStore, placeOf } = require("./store-layout");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const PASTE_MS = 36e5, CLOCK_MS = 6e4, STEPS = 64;
@@ -15,13 +15,15 @@ const byStep = (a, b) => inOrder(stepOf(a), stepOf(b));
 const byArrival = (a, b) => inOrder(a.came, b.came) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 const isHere = stay => !stay.left.length;
 const hasText = blob => Boolean(blob) && !EMPTY_FILES.has(blob);
-const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path);
+const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path), isOfPages = ({ path, oldPath }) => !(isRecord(path) && isRecord(oldPath || path));
+const eventIn = ({ status, path }) => (status === "A" && placeOf(path)?.key === "events" && /([0-9a-f-]{36})\.json$/i.exec(path)?.[1]) || "";
 const once = (list, key) => [...new Map(list.map(item => [key(item), item])).values()];
 const need = ok => { if (!ok) throw new Error("The saved index of moves is damaged."); };
 const whole = (value, end = Infinity) => Number.isSafeInteger(value) && value >= 0 && value < end;
+const namesIn = commits => new Set(commits.flatMap(({ changes }) => changes.filter(isOfPages).flatMap(({ path, oldPath }) => [path, oldPath].filter(Boolean).map(nfc))));
 
 class PageStays {
-  constructor() { Object.assign(this, { graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), turns: 0, left: 0, changes: 0 }); }
+  constructor() { Object.assign(this, { graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), brought: new Map(), turns: 0, left: 0, changes: 0 }); }
 
   at(path) { return this.paths.get(nfc(path)) || []; }
   keep(path, by, seen) {
@@ -66,9 +68,9 @@ class PageStays {
     for (const { sha, login, email, at, changes } of commits) {
       const node = nodeOf(sha), by = { sha, login: login || null, email, at, node };
       this.head = node;
+      for (const id of changes.map(eventIn)) if (id && !this.brought.has(id)) this.brought.set(id, by);
       const renamed = [], removed = new Map(), added = new Map();
-      for (const change of changes) {
-        if (isRecord(change.path) && isRecord(change.oldPath || change.path)) continue;
+      for (const change of changes.filter(isOfPages)) {
         if (change.status === "R") renamed.push([change.path, this.leave(change.oldPath, by)]);
         else if (change.status === "D") push(removed, change.oldBlob, this.leave(change.oldPath, by, change.oldBlob));
         else if (change.status === "A") push(added, change.newBlob, change.path);
@@ -92,13 +94,14 @@ class PageStays {
     const stays = this.at(path);
     return stays.length > 0 && !stays.some(isHere);
   }
+  hasRead(sha) { return Boolean(this.graph.of(sha)); }
 
   last(path) {
     const stays = this.at(path);
     return stays.filter(stay => !stays.some(next => next !== stay && stay.left.some(exit => knows(next.came, exit.by))));
   }
-  endsOf(page) {
-    const ends = [], seen = new Set(), go = stay => {
+  endsOf(page, seen) {
+    const ends = [], go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);
       if (isHere(stay)) ends.push({ stay, exit: null });
@@ -107,21 +110,33 @@ class PageStays {
     go(page);
     return ends;
   }
-  whereabouts(path, exists, since = null) {
-    const pages = since === null ? this.last(path) : this.at(path).filter(stay => isHere(stay) || stay.left.some(exit => stepOf(exit).at >= since)).sort(byArrival).slice(0, 1);
-    const ends = pages.map(page => this.endsOf(page)), places = new Map();
+  pageSince(path, { since = 0, gone = null, slack = 0, event = "" } = {}) {
+    const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known), came = this.brought.get(event);
+    const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? Boolean(came) || !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
+    const isSeen = exit => (came ? exit.by !== came && Boolean(exit.by.sha) && knows(came, exit.by) : Boolean(known) && knows(known, exit.by));
+    return stays.find(stay => !stay.left.some(isSeen) && (isHere(stay) || stay.left.some(isLater))) || null;
+  }
+  pageFor(path, record) {
+    const page = this.pageSince(path, record), stays = [...this.at(path)].sort(byArrival);
+    return (page && stays.slice(stays.indexOf(page)).find(stay => isHere(stay) || stay.left.some(exit => exit.to))) || null;
+  }
+  whereabouts(path, exists, page = null) {
+    const pages = page ? [page] : this.last(path);
+    const ways = pages.map(() => new Set()), ends = pages.map((page, index) => this.endsOf(page, ways[index])), places = new Map();
     const live = list => list.filter(({ stay, exit }) => !exit && exists(stay.path));
     for (const { stay } of ends.flatMap(live).sort((a, b) => byArrival(a.stay, b.stay))) places.set(nfc(stay.path), stay.path);
     const one = pages.length === 1 || (places.size === 1 && ends.every(list => live(list).length));
     const told = pages.length === 1 || ends.every(list => list.every(({ exit }) => exit)) ? ends.flat() : [];
-    const sure = one && places.size === 1;
-    return { at: (one && [...places.values()].at(-1)) || null, sure, unclear: places.size > 0 && !sure, ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })) };
+    const state = one && places.size === 1 ? "moved" : places.size ? "split" : this.at(path).length ? "gone" : "unseen";
+    return {
+      state, at: (one && [...places.values()].at(-1)) || null,
+      touches: names => names.has(nfc(path)) || ways.some(way => [...way].some(stay => names.has(nfc(stay.path)))),
+      ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })),
+    };
   }
 
-  placesSince(path, { since = 0, gone = null, slack = 0 } = {}) {
-    const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known);
-    const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
-    const page = stays.find(stay => !(known && stay.left.some(exit => knows(known, exit.by))) && (isHere(stay) || stay.left.some(isLater))), places = new Map(), seen = new Set();
+  placesSince(path, record) {
+    const page = this.pageSince(path, record), places = new Map(), seen = new Set();
     const go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);
@@ -156,10 +171,11 @@ class PageStays {
       return known.get(by);
     };
     const rows = stays.map(({ path, came, seen, left }) => [path, commit(came), seen ? 1 : 0, left.filter(exit => exit.by.sha).map(({ by, to, pasted, blob }) => [commit(by), to ? index.get(to) : -1, pasted ? 1 : 0, blob])]);
-    return { head: this.head?.sha || "", graph: this.graph.rows(), commits, stays: rows };
+    const events = [...this.brought].map(([id, by]) => [id, commit(by)]);
+    return { head: this.head?.sha || "", graph: this.graph.rows(), commits, stays: rows, events };
   }
-  static from({ head, graph, commits, stays }) {
-    need([graph, commits, stays].every(Array.isArray) && graph.every((row, at) => Array.isArray(row) && SHA.test(row[0]) && row.slice(1).every(parent => whole(parent, at))));
+  static from({ head, graph, commits, stays, events }) {
+    need([graph, commits, stays, events].every(Array.isArray) && graph.every((row, at) => Array.isArray(row) && SHA.test(row[0]) && row.slice(1).every(parent => whole(parent, at))));
     const pages = new PageStays(), cuts = new Map();
     pages.graph = CommitGraph.from(graph);
     const nodes = [...pages.graph.nodes.values()], by = commits.map(row => {
@@ -177,9 +193,13 @@ class PageStays {
       if (hasText(exit.blob)) push(cuts, `${row[0]}\0${exit.blob}`, { stay, exit });
       pages.left++;
     }));
+    for (const row of events) {
+      need(Array.isArray(row) && row.length === 2 && typeof row[0] === "string" && whole(row[1], by.length));
+      pages.brought.set(row[0], by[row[1]]);
+    }
     for (const from of cuts.values()) if (new Set(from.map(({ stay }) => nfc(stay.path))).size === 1) push(pages.cuts, from[0].exit.blob, from);
     return pages;
   }
 }
 
-module.exports = { PageStays, SHA, inOrder, nfc, once, stepOf };
+module.exports = { PageStays, SHA, inOrder, namesIn, nfc, once, stepOf };

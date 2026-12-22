@@ -2,7 +2,8 @@
 
 const { loginList } = require("./mentions");
 const { documentAuthors } = require("./document-metadata");
-const { span, plan } = require("./properties");
+const { span, lineEnd, plan } = require("./properties");
+const { OPTIONS } = require("./review-options");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -13,7 +14,7 @@ const BANNERS = Object.freeze({
   pending: w => `待 ${w} 审阅`, "changes-requested": w => `${w} 要求修改`,
   revised: w => `已修改，待 ${w} 复审`, approved: w => `${w} 已审阅通过`,
 });
-const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+
 const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
 const MOVES = Object.freeze({
   pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
@@ -34,7 +35,7 @@ function reviewersOf(fm) {
 }
 
 function bodyLead(raw) {
-  const front = span(raw), eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const front = span(raw), eol = lineEnd(raw, front);
   const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
   const start = front ? front.to + afterClose : 0, body = raw.slice(start);
   const lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);

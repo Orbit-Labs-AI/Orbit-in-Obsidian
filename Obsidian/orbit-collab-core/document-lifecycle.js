@@ -214,25 +214,27 @@ class DocumentLifecycle {
     }
     return null;
   }
-  status(p) {
+  status(p, record) {
     const fr = typeof p === "string" ? p : "", app = this.app;
     const mk = (state, path, e = null) => ({ state, path, from: fr, at: Number.isFinite(e?.at) ? e.at : null, by: e?.by || null, commit: e?.commit || null });
     const mvSt = x => (archivedPath(x, app) ? "archived" : "moved");
     try {
       if (!fr || this.dead) return mk("unknown", fr);
-      if (has(app, fr)) return mk("live", fr);
-      const way = this.moves?.way?.(fr) || null, res = way?.at;
+      const way = this.moves?.whereabouts?.(fr, record || {}) || null, res = way?.at || way?.last;
+      if (way ? way.state === "here" : has(app, fr)) return mk("live", fr);
+      if (way?.state === "unread" && has(app, fr)) return mk("unknown", fr);
+      const found = (x, e) => (way?.state === "unread" && mvSt(x) === "moved" ? mk("unknown", fr) : mk(mvSt(x), x, e));
       if (res && res !== fr) {
         let s = null;
         try { s = this.moves.history?.(res)?.at(-1) || null; } catch {}
-        return mk(mvSt(res), res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : null);
+        return found(res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : null);
       }
       const f = this.read ? this.endOf(way, fr) : this.recordedEnd(fr);
-      if (f?.event === "moved" && has(app, f.to)) return mk(mvSt(f.to), f.to, f);
+      if (f?.event === "moved" && has(app, f.to)) return found(f.to, f);
       if (f?.event === "archived") return mk("archived", f.to, f);
       if (f?.event === "deleted") {
         const l = this.liveId(f.documentId || this.bids.get(f.blob) || "", f.path);
-        return l ? mk("moved", l, f) : this.isTrk(f.path) ? mk("deleted", f.path, f) : mk("unknown", fr);
+        return l ? found(l, f) : this.isTrk(f.path) ? mk("deleted", f.path, f) : mk("unknown", fr);
       }
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }

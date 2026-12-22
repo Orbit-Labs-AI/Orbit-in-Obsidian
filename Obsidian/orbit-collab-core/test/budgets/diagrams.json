@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 166692,
+      "main": 168883,
       "styles": 9099
     },
     "evaluation": {
-      "ratio": 0.27,
+      "ratio": 0.26,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,9 +17,10 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 5
+      "modulesEvaluated": 6
     },
     "bootModules": [
+      "diagrams/src/constants.js",
       "diagrams/src/plugin.js",
       "orbit-core/runtime/error-fields.js",
       "orbit-core/runtime/i18n.js",

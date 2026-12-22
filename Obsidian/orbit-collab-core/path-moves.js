@@ -2,9 +2,12 @@
 
 const { GitHistory, gitBinary, watchHead } = require("./git-history");
 const { hiddenPath } = require("./markdown");
-const { PageStays, nfc, stepOf } = require("./page-stays");
+const { changeBus } = require("../orbit-core/runtime/change-bus");
+const { storeRetry } = require("../orbit-core/storage/store-retry");
+const { PageStays, SHA, inOrder, namesIn, nfc, stepOf } = require("./page-stays");
 
-const MOVES_INDEX_SAVE_COMMITS = 500;
+const MOVES_INDEX_SAVE_COMMITS = 500, LANDING_MS = 6e5;
+const UNREAD = Object.freeze({ names: null });
 const at = (app, p) => {
   const v = app?.vault;
   if (typeof p !== "string" || !p || !v?.getAbstractFileByPath) return null;
@@ -15,7 +18,10 @@ const moveOf = ({ from, to, by, pasted }) => ({ sha: by.sha, login: by.login, em
 
 class PathMoves {
   constructor({ app, actor = () => null, onChange = () => {}, git = null, index } = {}) {
-    Object.assign(this, { app, actor, onChange, git, iOpt: index, pages: new PageStays(), saved: null, noted: [], rds: new Set(), uns: 0, ready: false });
+    Object.assign(this, {
+      app, actor, onChange, git, iOpt: index, pages: new PageStays(), saved: null, noted: [], rds: new Set(), uns: 0, ready: false,
+      unread: null, landing: null, own: "", owed: false, turn: 0, refs: [], retry: storeRetry(() => this.refresh()),
+    });
   }
   watch(reader) {
     this.rds.add(reader);
@@ -24,21 +30,45 @@ class PathMoves {
   async start() {
     const r = this.app?.vault?.adapter?.getBasePath?.();
     if (!this.git && typeof r === "string" && r) this.git = new GitHistory({ root: r, gitPath: await gitBinary(this.app), remember: true });
-    if (typeof this.app?.vault?.on === "function") {
-      this.refs = [
-        this.app.vault.on("rename", (f, o) => this.noteRename(o, f?.path)),
-        this.app.vault.on("create", f => this.noteCreation(f?.path)),
-      ];
-    }
+    this.listen(this.app?.vault, { rename: (f, o) => this.noteRename(o, f?.path), create: f => this.noteCreation(f?.path) });
+    this.listen(this.app?.workspace, { "orbit-sync:pulling": d => this.pullBegins(d), "orbit-sync:pulled": d => this.pullEnds(d) });
+    this.stopBus = changeBus(this.app).subscribe("git.head", ({ own, after }) => { if (own) this.own = after; });
     await this.restoreIndex();
     if (this.dead) return;
     if (r && this.git) this.stopW = watchHead({ root: r, app: this.app, onChange: () => this.refresh() });
     await this.refresh();
   }
+  listen(source, handlers) {
+    if (typeof source?.on === "function") for (const [name, handler] of Object.entries(handlers)) this.refs.push([source, source.on(name, handler)]);
+  }
+  pullBegins({ target } = {}) {
+    if (this.dead || !this.git) return;
+    this.landing = { target: SHA.test(target || "") ? target : "", at: Date.now() };
+    this.hold(UNREAD);
+    void this.refresh();
+  }
+  pullEnds({ after } = {}) {
+    if (this.dead || !this.git) return;
+    this.landing = null;
+    if (after && !this.pages.hasRead(after)) this.hold(UNREAD);
+    void this.refresh();
+  }
+  hold(unread) {
+    if (this.unread === unread) return;
+    this.unread = unread;
+    this.turn++;
+  }
+  get isWhole() { return !this.unread && (this.ready || !(this.git || typeof this.app?.vault?.adapter?.getBasePath?.() === "string")); }
+  isRead(p) {
+    if (p !== undefined) return !this.isUnread(names => names.has(nfc(p)));
+    if (!this.isWhole) this.owed = true;
+    return this.isWhole;
+  }
   note(from, to) {
     const step = { from, to, login: this.actor?.() || null, at: Date.now() };
     this.noted.push(step);
     this.pages.note(step);
+    this.turn++;
     this.chg();
   }
   noteRename(f, t) {
@@ -54,20 +84,40 @@ class PathMoves {
     if (this.dead || !this.git) return Promise.resolve(false);
     if (this.run) { this.ag = true; return this.run; }
     return (this.run = (async () => {
-      let ch = false;
+      const wasWhole = this.isWhole;
+      let ch = false, failed = false;
       do {
         this.ag = false;
         try {
-          if (!this.rdy && !(this.rdy = await this.git.available())) break;
-          const h = await this.git.head();
-          if (h && !(this.ready && h === this.pages.head?.sha)) ch = await this.readTo(h) || ch;
-        } catch { this.rdy = false; break; }
-      } while (this.ag && !this.dead);
-      if (ch && !this.dead) this.chg();
+          failed = !this.rdy && !(this.rdy = await this.git.available());
+          if (!failed) ch = await this.catchUp() || ch;
+        } catch { failed = true; this.rdy = false; }
+      } while (this.ag && !failed && !this.dead);
+      if (this.dead) return ch;
+      if (failed && this.ready) { this.hold(UNREAD); this.retry.schedule(); } else this.retry.reset();
+      if (ch || (failed && wasWhole) || (this.owed && this.isWhole)) {
+        if (this.isWhole) this.owed = false;
+        this.chg();
+      }
       return ch;
     })().finally(() => { this.run = null; }));
   }
-  async readTo(head) {
+  async catchUp() {
+    const { landing } = this, head = await this.git.head(), isNews = !(this.ready && head === this.pages.head?.sha);
+    if (!head) return false;
+    if (isNews && this.ready && head !== this.own) this.hold(UNREAD);
+    const unread = await this.unreadAt(head, landing), settle = () => { if (!this.ag) this.hold(unread); };
+    if (isNews) return this.readTo(head, settle);
+    settle();
+    return false;
+  }
+  async unreadAt(head, landing) {
+    if (!landing || landing.target === head || Date.now() - landing.at >= LANDING_MS || this.pages.hasRead(landing.target)) return null;
+    if (!landing.target) return UNREAD;
+    const names = namesIn(await this.git.changes(head, landing.target));
+    return names.size ? { names } : null;
+  }
+  async readTo(head, settle) {
     const known = this.ready ? this.pages : this.saved, old = known?.head?.sha, base = old && (old === head || await this.git.isAncestor(old, head)) ? old : null;
     const [commits, graph] = base === head ? [[], []] : await Promise.all([this.git.changes(base, head), this.git.graph?.(base, head) ?? []]);
     if (this.dead) return false;
@@ -76,6 +126,8 @@ class PathMoves {
     if (pages !== this.pages) for (const step of this.noted) if (!step.from || !pages.isLeft(step.from)) pages.note(step);
     const ch = pages !== this.pages || pages.changes !== before;
     Object.assign(this, { pages, saved: null, ready: true });
+    this.turn++;
+    settle();
     this.uns += commits.length;
     if (!base || this.uns >= MOVES_INDEX_SAVE_COMMITS) this.saveIndex();
     for (const r of [...this.rds]) try { r.ingest({ head, git: this.git }); } catch {}
@@ -112,15 +164,27 @@ class PathMoves {
   clearIndex() { this.uns = 0; return Promise.resolve(this.indexSnapshot()?.clear?.()); }
   async current() {
     if (this.ready) await this.refresh();
-    return this.ready && this.rdy === true;
+    return this.isRead();
   }
-  way(p, { since = null } = {}) { return this.pages.whereabouts(p, x => has(this.app, x), since); }
-  resolve(p, { since = null, sure = false } = {}) {
+  isUnread(touches) {
+    const { unread } = this, isUnread = unread ? !unread.names || touches(unread.names) : !this.isWhole;
+    if (isUnread) this.owed = true;
+    return isUnread;
+  }
+  isReused(p) { return this.isUnread(names => names.has(nfc(p))) || this.pages.departures(p).length > 0; }
+  whereabouts(p, { since = null, gone = null, event = "" } = {}) {
+    const file = at(this.app, p), here = file && { state: "here", at: file.path || p, ends: [] }, isDated = since !== null || gone !== null;
+    if (here && !isDated) return here;
+    const page = isDated ? this.pages.pageFor(p, { since: since ?? 0, gone, event }) : null, { touches, ...found } = this.pages.whereabouts(p, x => has(this.app, x), page), isSeen = !this.ready && !this.unread && found.state === "moved";
+    if (!isSeen && this.isUnread(touches)) return { ...found, state: "unread", at: null, last: found.at };
+    if (here && (!page || nfc(found.at) === nfc(p))) return here;
+    return { ...found, at: found.at && (at(this.app, found.at).path || found.at) };
+  }
+  resolve(p, { sure = false, ...record } = {}) {
     if (typeof p !== "string" || !p) return null;
-    const here = at(this.app, p), way = here ? null : this.way(p, { since }), place = here ? p : sure && !way.sure ? null : way.at;
-    return place && ((here || at(this.app, place)).path || place);
+    const found = this.whereabouts(p, record);
+    return sure && found.state === "split" ? null : found.at;
   }
-  isUnclear(p) { return !has(this.app, p) && this.way(p).unclear; }
   history(p) {
     return this.pages.way(p).filter(m => m.from !== m.to).map(({ from, to, by }) => ({ from, to, at: by.at, login: by.login || null, sha: by.sha || null }));
   }
@@ -131,16 +195,18 @@ class PathMoves {
   }
   leftFrom(p) {
     if (!this.ready) return null;
-    const away = this.pages.departures(p);
-    return { gone: away.findLast(exit => exit.by.sha)?.by.sha || "", reused: away.length > 0 };
+    const steps = this.pages.departures(p).map(exit => exit.by);
+    return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
   dispose() {
     if (!this.dead && this.uns > 0) this.saveIndex();
     this.dead = true;
+    this.retry.reset();
     this.stopW?.();
-    this.stopW = null;
-    for (const ref of this.refs || []) this.app?.vault?.offref?.(ref);
+    this.stopBus?.();
+    this.stopW = this.stopBus = null;
+    for (const [source, ref] of this.refs.splice(0)) source.offref?.(ref);
     const st = this.iSt, p = this.sav;
     this.sav = null;
     if (st?.dispose) void (p ? p.finally(() => st.dispose()) : st.dispose());

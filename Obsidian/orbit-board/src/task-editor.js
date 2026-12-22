@@ -15,7 +15,7 @@ const {
   adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath,
   noteAccessRefusal, taskCreateTargetPath,
 } = require("./ui");
-const { shownOf } = require("./task-change");
+const { shownOf, asStored } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 const { writeTask, createTask } = require("./task-write");
 const {
@@ -72,10 +72,10 @@ class TaskEditorModal extends BoardModal {
   }
 
   onOpen() {
-    this.draftActor = this.plugin.provider()?.getActor();
     this.showError = () => this.updateLive();
     this.render();
     this.watch(() => this.updateLive());
+    this.showToAuthor();
   }
 
   supports(field) {
@@ -545,6 +545,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   showCreated(reason) {
+    this.authorOnly.end();
     for (const n of [...this.contentEl.children]) if (n !== this.hero) n.remove();
     const done = kitControls().banner(this.contentEl, {
       tone: "success",
@@ -584,7 +585,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   takeDraft(draft) {
-    if (this.saving || this.unsaved()) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
+    if (this.saving || this.unsaved() || this.authorOnly.away) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
     this.restore(draft);
   }
 
@@ -704,7 +705,7 @@ class TaskEditorModal extends BoardModal {
     if (this.inline) for (const k of Object.keys(set)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete set[k];
     for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete set[f];
     const shown = shownOf(this.record, Object.keys(set).filter(k => !cKeys.includes(k)));
-    try { return (await writeTask(plugin, id, { set, shown, conflicts }, { actor })).saved; }
+    try { return (await writeTask(plugin, id, { set: asStored(this.record, set), shown, conflicts }, { actor })).saved; }
     catch (error) { throw error.fields?.length ? changedElsewhere(error.fields) : error; }
   }
 

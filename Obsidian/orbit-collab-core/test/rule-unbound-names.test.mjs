@@ -40,8 +40,11 @@ describe("the names a module uses", () => {
       "const outer = () => inner;",
       "const text = escape(\"x\");",
       "module.exports = { run, Panel, draw, outer, text, missing };",
+      "function read(value = source) { var source = 1; return value; }",
+      "switch (kind) { case 'task': const kind = 'local'; break; }",
     ]), [
       "2 uses helper", "3 uses Base", "3 uses kit", "3 uses register", "3 uses KEY", "4 uses SIZE", "4 uses unit", "5 uses later", "6 uses inner", "7 uses escape", "8 uses missing",
+      "9 uses source", "10 uses kind",
     ]);
   });
 
@@ -52,6 +55,8 @@ describe("the names a module uses", () => {
       "early(); function early() { return arguments.length + hoisted; var hoisted; }",
       "for (const [key, value] of Object.entries(d)) { if (key) { try { value.key(); } catch (error) { others.push(error, first, c); } } }",
       "outer: for (let i = 0; i < 3; i++) { switch (i) { case 1: const one = i; continue outer; default: one; } }",
+      "function choose(kind, other = kind) { switch (kind) { case 1: const kind = other; return kind; } }",
+      "const source = 1; function read(value = source) { var source = 2; return value; }",
       "const self = function again(n) { return n ? again(n - 1) : new.target; };",
       "class Row { #count = 0; static make = () => new Row(); get size() { return this.#count; } }",
       "({ x: self.size, y: self[Row] } = { x: { size: 1 }, y: 2 });",

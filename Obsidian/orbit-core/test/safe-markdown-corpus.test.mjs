@@ -41,7 +41,7 @@ test("no tag of a hostile note survives the escape outside code and math, so Obs
     const escaped = escapeHtmlOutsideCode(sample);
     assert.doesNotMatch(stripCode(escaped), /<[A-Za-z/!?]/, sample);
   }
-  assert.match(escapeHtmlOutsideCode("`<b>code</b>`"), /\`<b>code<\/b>\`/, "code keeps its text");
+  assert.equal(escapeHtmlOutsideCode("`<b>code</b>`").replaceAll("\u2060", ""), "`<b>code</b>`", "code keeps its text");
   assert.match(escapeHtmlOutsideCode("$a<b$"), /\\lt /, "math keeps its comparison as \\lt");
 });
 

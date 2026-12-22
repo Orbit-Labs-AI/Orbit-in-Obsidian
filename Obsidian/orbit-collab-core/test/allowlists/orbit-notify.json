@@ -69,45 +69,16 @@
       "body button.orbit-notify-topic:focus-visible"
     ]
   },
-  "registry-key-owner": {
-    "orbit-notify/src/navigate.js": [
-      "Symbol.for(\"orbit.shared.v1\")"
-    ],
-    "orbit-notify/src/stats-engine.js": [
-      "Symbol.for(\"orbit.startup.v1\")"
-    ]
-  },
   "stand-in-printing": {
-    "orbit-notify/test/dev9-regressions.test.cjs": [
-      "app without a name",
-      "app without a name",
-      "document doc",
-      "element Element",
-      "element Fragment",
-      "view ItemView"
-    ],
     "orbit-notify/test/integration.test.cjs": [
       "view ItemView",
       "view ItemView",
       "view ItemView"
     ],
-    "orbit-notify/test/notices.test.cjs": [
-      "app app"
-    ],
     "orbit-notify/test/plugin-refresh.test.cjs": [
       "app app"
     ],
     "orbit-notify/test/scroll-sync.test.cjs": [
-      "document doc",
-      "element DomNode",
-      "view ItemView"
-    ],
-    "orbit-notify/test/starts.test.cjs": [
-      "app app"
-    ],
-    "orbit-notify/test/view-safety-decoupling.test.cjs": [
-      "document doc",
-      "element Node",
       "view ItemView"
     ]
   }

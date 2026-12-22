@@ -13,12 +13,13 @@ const {
 } = require("./markdown");
 const { NOT_LOADED, assertCanEdit, canEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
-const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
+const { documentAuthors, documentOwner } = require("./document-metadata");
 const { DOCUMENTS_CHANGED, assertPolicyRevision, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
-const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
+const { ordered, ORDER, KINDS, LEGACY_KEYS, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { todayIso } = require("../orbit-core/runtime/dates");
 
 const processNote = (...args) => require("../orbit-core/storage/note-text").processNote(...args);
+const frontmatterMod = () => require("../orbit-core/collab/frontmatter-patch");
 const openEditorMod = () => require("../orbit-core/storage/open-editor");
 const storePagesMod = () => require("./store-pages");
 const canvasMod = () => require("./canvas");
@@ -34,8 +35,6 @@ const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
 const stable = v => historyMod().stable(v);
 
-const ORDER_RANK = new Map(ORDER.map((k, i) => [k, i]));
-const propertyRank = k => ORDER_RANK.get(k) ?? ORDER.length;
 const fail = msg => { throw new Error(msg); };
 const clone = v => JSON.parse(JSON.stringify(v));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -48,6 +47,7 @@ const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
 const toTime = v => { const at = Date.parse(v || ""); return Number.isFinite(at) ? at : 0; };
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
+const storedLinks = (shown, moved) => [...new Set(shown.flatMap(p => (moved && has(moved, p) ? moved[p] : [p])))];
 const mtimeMsOf = s => (
   typeof s?.mtimeMs === "number" && Number.isFinite(s.mtimeMs) ? s.mtimeMs
     : typeof s?.mtime === "number" && Number.isFinite(s.mtime) ? s.mtime
@@ -207,158 +207,6 @@ function validateTaskPatch(patch) {
   if (patch.due && (!/^\d{4}-\d\d-\d\d$/.test(patch.due) || Number.isNaN(Date.parse(patch.due)) || new Date(patch.due).toISOString().slice(0, 10) !== patch.due)) {
     throw invalidPatch("Use a valid YYYY-MM-DD due date.");
   }
-}
-
-function propertyLines(key, value) {
-  try { return serialize({ [key]: value }).split("\n").slice(1, -2); }
-  catch { return stringifyYaml({ [key]: value }).trimEnd().split(/\r?\n/); }
-}
-
-function matchTopYamlKey(line, key) {
-  const m = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s#'":][^:]*))\s*:/.exec(line);
-  if (!m) return false;
-  if (m[1] !== undefined) { try { return JSON.parse(`"${m[1]}"`) === key; } catch { return m[1] === key; } }
-  return m[2] !== undefined ? m[2].replace(/''/g, "'") === key : m[3].trim() === key;
-}
-
-function yamlValueEnd(lines, start) {
-  const h = lines[start], rest = h.includes(":") ? h.slice(h.indexOf(":") + 1).trim() : "";
-  const block = /^[|>][+-]?\d*(?:\s+#.*)?$/.test(rest);
-  const cont = l => /^\s+\S/.test(l) || (!block && /^-\s/.test(l));
-  let end = start + 1;
-  while (end < lines.length) {
-    if (cont(lines[end])) { end++; continue; }
-    if (/^\s*$/.test(lines[end])) {
-      let look = end + 1;
-      while (look < lines.length && /^\s*$/.test(lines[look])) look++;
-      if ((look < lines.length && cont(lines[look])) || (block && look >= lines.length)) { end = Math.min(look + 1, lines.length); continue; }
-    }
-    break;
-  }
-  return end;
-}
-
-function frontmatterBlock(parsed) {
-  const open = /^(?:\uFEFF)?---\r?\n/.exec(parsed.prefix)[0], yaml = parsed.frontmatter || "";
-  const tail = parsed.prefix.slice(open.length + yaml.length);
-  return { open, yaml, tail, dotted: /^(?:\r?\n)?\.\.\./.test(tail) };
-}
-
-function patchProperties(raw, changes, options = {}) {
-  const parsed = splitFrontmatter(raw, parseYaml), eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  if (!parsed.prefix) {
-    try { return `${serialize(changes).replace(/\n/g, eol)}${raw}`; }
-    catch { return `---${eol}${stringifyYaml(changes).trimEnd().replace(/\r?\n/g, eol)}${eol}---${eol}${raw}`; }
-  }
-  const block = frontmatterBlock(parsed);
-  if (!block.yaml.trim().startsWith("{") && !block.dotted) {
-    const planned = planProperties(raw, parsed, block, changes, eol, options);
-    if (planned !== null) return planned;
-  }
-  return editProperties(parsed, block, changes, eol);
-}
-
-function planProperties(raw, parsed, block, changes, eol, { path = "", section = null, location = null } = {}) {
-  try {
-    const std = {}, other = {};
-    for (const [k, v] of Object.entries(changes)) (ORDER.includes(k) ? std : other)[k] = v;
-    const text = Object.keys(other).length ? editProperties(parsed, block, other, eol) : raw;
-    const res = plan(text, { path, section, location, patch: std });
-    if (res.refused) return null;
-    const after = splitFrontmatter(res.text, parseYaml).properties;
-    const touched = new Set(res.changes.filter(c => c.key && !["format", "patch"].includes(c.what)).map(c => c.key));
-    for (const k of new Set([...Object.keys(parsed.properties), ...Object.keys(after), ...Object.keys(changes)])) {
-      const wanted = has(changes, k) ? changes[k] : parsed.properties[k];
-      if (!sameJson(after[k], wanted) && (has(changes, k) || !touched.has(k))) return null;
-    }
-    return res.text;
-  } catch { return null; }
-}
-
-function editFlowYaml(yaml, changes) {
-  const fields = new Map();
-  let i = yaml.indexOf("{") + 1;
-  while (i < yaml.length) {
-    while (/[\s,]/.test(yaml[i] || "") && i < yaml.length) i++;
-    if (yaml[i] === "}") break;
-    const key = /^"(?:[^"\\]|\\.)*"\s*:/.exec(yaml.slice(i));
-    if (!key) fail("Unsupported flow frontmatter; edit it in the source.");
-    const name = JSON.parse(key[0].slice(0, key[0].lastIndexOf(":")).trim());
-    i += key[0].length;
-    while (/\s/.test(yaml[i] || "") && i < yaml.length) i++;
-    const start = i;
-    let depth = 0, quoted = false, escaped = false;
-    for (; i < yaml.length; i++) {
-      const ch = yaml[i];
-      if (quoted) { escaped ? (escaped = false) : ch === "\\" ? (escaped = true) : ch === '"' && (quoted = false); continue; }
-      if (ch === '"') quoted = true;
-      else if (ch === "{" || ch === "[") depth++;
-      else if (ch === "}" || ch === "]") { if (!depth) break; depth--; }
-      else if (ch === "," && !depth) break;
-    }
-    if (fields.has(name)) fail("Duplicate frontmatter key; preserve it for review.");
-    let end = i;
-    while (/\s/.test(yaml[end - 1] || "") && end > start) end--;
-    fields.set(name, { start, end });
-  }
-  const edits = Object.entries(changes).filter(([k]) => fields.has(k))
-    .map(([k, v]) => ({ ...fields.get(k), value: JSON.stringify(v) })).sort((a, b) => b.start - a.start);
-  for (const e of edits) yaml = yaml.slice(0, e.start) + e.value + yaml.slice(e.end);
-  const add = Object.entries(changes).filter(([k]) => !fields.has(k));
-  if (add.length) {
-    const end = yaml.lastIndexOf("}");
-    yaml = `${yaml.slice(0, end)}${fields.size ? "," : ""}${add.map(([k, v]) => `${JSON.stringify(k)}:${JSON.stringify(v)}`).join(",")}${yaml.slice(end)}`;
-  }
-  return yaml;
-}
-
-function editProperties(parsed, block, changes, eol) {
-  let yaml = block.yaml;
-  if (yaml.trim().startsWith("{")) {
-    yaml = editFlowYaml(yaml, changes);
-  } else {
-    for (const [k, v] of Object.entries(changes)) {
-      const lines = yaml ? yaml.split(/\r?\n/) : [];
-      const hits = lines.map((line, idx) => (matchTopYamlKey(line, k) ? idx : -1)).filter(idx => idx >= 0);
-      if (hits.length > 1) fail("Duplicate frontmatter key; preserve it for review.");
-      const replacement = propertyLines(k, v);
-      if (!hits.length) {
-        const after = lines.findIndex(line => {
-          const name = /^([^\s#-][^:]*):/.exec(line)?.[1]?.trim();
-          return name !== undefined && propertyRank(name) > propertyRank(k);
-        });
-        lines.splice(after === -1 ? lines.length : after, 0, ...replacement);
-      } else {
-        const start = hits[0], end = yamlValueEnd(lines, start);
-        const comment = /\s+#.*$/.exec(lines[start]);
-        const rhs = lines[start].slice(lines[start].indexOf(":") + 1).trim();
-        if (comment && replacement.length === 1 && !/^[|>][+-]?\d*/.test(rhs)) replacement[0] += comment[0];
-        lines.splice(start, end - start, ...replacement);
-      }
-      yaml = lines.join(eol);
-    }
-  }
-  const wanted = { ...parsed.properties, ...changes }, checked = parseYaml(yaml);
-  for (const k of new Set([...Object.keys(wanted), ...Object.keys(checked || {})])) {
-    if (!sameJson(wanted[k], checked?.[k])) fail("Cannot safely patch this frontmatter; edit the source instead.");
-  }
-  return `${block.open}${yaml}${block.yaml || !yaml || /^\r?\n/.test(block.tail) ? "" : eol}${block.tail}${parsed.body}`;
-}
-
-function createdProperties(input, actor, authorship) {
-  const fm = { ...input }, owner = documentOwner(fm), named = has(fm, "Author") || has(fm, "orbit_author");
-  delete fm.orbit_author;
-  delete fm.orbit_owner;
-  if (has(fm, "origin") || has(fm, "orbit_reviewers")) {
-    fm.Author = named ? canonicalAuthors(fm) : [];
-    if (owner && !has(fm, "Owner")) fm.Owner = owner;
-    if (!fm.origin) fm.origin = "agent";
-    return fm;
-  }
-  fm.Author = named ? canonicalAuthors(fm) : [authorship === "operator" ? actor : AGENT_ID];
-  if (!has(fm, "Owner")) fm.Owner = owner || actor;
-  for (const [k, v] of Object.entries(pageProperties(fm.Owner))) if (!has(fm, k)) fm[k] = v;
-  return fm;
 }
 
 class WorkspaceService {
@@ -572,12 +420,11 @@ class WorkspaceService {
   follow(path, hint = null) {
     if (typeof path !== "string" || !path) return path;
     const { moves } = this.plugin;
-    let next = null, unclear = false;
-    try { next = moves?.resolve?.(path, { sure: true }) ?? null; unclear = moves?.isUnclear?.(path) === true; } catch {}
-    if (next && next !== path && safeNotePath(next) && !archivedPath(next, this.app)) return next;
-    const base = v => v.split("/").at(-1), to = hint?.path;
-    return to && to !== path && hint.target !== path && base(to) === base(path) && !next && !unclear
-      && !this.fileAt(path) && safeNotePath(to) && !archivedPath(to, this.app) && this.fileAt(to) ? to : path;
+    let found = { state: "unread" };
+    try { found = moves?.whereabouts?.(path) || { state: "unseen" }; } catch {}
+    const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
+    const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
+    return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
   }
   metaHints(text, sourcePath) {
     const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row));
@@ -598,21 +445,29 @@ class WorkspaceService {
   async movesRead() {
     try { return await this.plugin.moves?.current?.() !== false; } catch { return false; }
   }
-  followLinks(links, hints = []) { return [...new Set(links.map((p, i) => this.follow(p, hints.length === links.length ? hints[i] : null)))]; }
+  followedLinks(links, hints = []) {
+    const stored = new Map();
+    links.forEach((p, i) => pushMap(stored, this.follow(p, hints.length === links.length ? hints[i] : null), p));
+    return stored;
+  }
+  followLinks(links, hints = []) { return [...this.followedLinks(links, hints).keys()]; }
+  placesKey() { return `${this.movesSeen}:${this.plugin.moves?.turn}:${this.vaultGeneration}`; }
   relations(rec) {
     const v = rec?.values, hasLinks = Array.isArray(v?.links) && v.links.length > 0;
     const hasNote = typeof v?.note === "string" && v.note !== "" && v.note !== rec.source?.path;
     if (!hasLinks && !hasNote) return null;
-    const key = `${this.movesSeen}:${this.vaultGeneration}`, cached = this.relationMemo.get(rec);
+    const key = this.placesKey(), cached = this.relationMemo.get(rec);
     if (cached?.key === key) return cached;
-    const hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [];
-    const found = { key, links: hasLinks ? this.followLinks(v.links, hints) : null, note: hasNote ? this.follow(v.note) : null };
+    const hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [], stored = hasLinks ? this.followedLinks(v.links, hints) : new Map();
+    const moved = [...stored].filter(([shown, paths]) => paths.length > 1 || paths[0] !== shown);
+    const found = { key, links: hasLinks ? [...stored.keys()] : null, movedLinks: moved.length ? Object.fromEntries(moved) : null, note: hasNote ? this.follow(v.note) : null };
     this.relationMemo.set(rec, found);
     return found;
   }
   view(rec) {
     const copy = clone(rec), moved = this.relations(rec);
     if (moved?.links) copy.values.links = [...moved.links];
+    if (moved?.movedLinks) copy.movedLinks = clone(moved.movedLinks);
     if (moved?.note) copy.values.note = moved.note;
     return copy;
   }
@@ -630,7 +485,7 @@ class WorkspaceService {
   }
   projection(rec) {
     const note = rec?.values?.note, moving = typeof note === "string" && note !== "" && note !== rec.source?.path;
-    const key = moving ? `${this.movesSeen}:${this.vaultGeneration}` : "", cached = this.projections.get(rec);
+    const key = moving ? this.placesKey() : "", cached = this.projections.get(rec);
     if (cached?.key === key) return cached;
     const item = clone(historyMod().observedItem(rec));
     if (moving && item.values) item.values.note = this.follow(note);
@@ -1986,7 +1841,9 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
         const { updatePersonalTask } = personalMod();
-        const base = { ...(repairs ? this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) : null), ...patch };
+        const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
+        const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
+        if (repairs && patch.links) base.links = this.followLinks(patch.links, patch.links.map(p => (hints.length === known.length && hints[known.indexOf(p)]) || null));
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -1999,7 +1856,7 @@ class WorkspaceService {
       if (repairs && patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const bp = { ...(patch.status !== undefined ? { status: patch.status } : {}), ...(patch.title !== undefined ? { title: patch.title } : {}) };
-      return patchProperties(Object.keys(bp).length ? patchBlock(raw, rec, bp, false, members) : raw, changes, this.propertyOptions(file.path));
+      return frontmatterMod().patchProperties(Object.keys(bp).length ? patchBlock(raw, rec, bp, false, members) : raw, changes, this.propertyOptions(file.path));
     });
     await this.audit({ action: `${action}-completed`, actor, taskId: rec.id, intent, path: file.path });
   }
@@ -2043,6 +1900,7 @@ class WorkspaceService {
     assertCanEdit(rec, actor, patch);
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
     if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.");
+    if (patch.links) patch.links = storedLinks(patch.links, options.movedLinks || rec.movedLinks);
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
     const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
     const relatedNoop = has(patch, "related") && !options.beforeWrite && Object.keys(patch).length === 1 && stable(stored) === stable(related);
@@ -2769,7 +2627,7 @@ class WorkspaceService {
     if (kind === "agent-file") {
       const own = new Set([...KINDS["agent-file"].required, ...KINDS["agent-file"].optional]), model = new Set([...ORDER, ...LEGACY_KEYS]);
       fm = Object.fromEntries(Object.entries(fm).filter(([k]) => own.has(k) || !model.has(k)));
-    } else if (kind !== "member-board") fm = createdProperties(fm, actor, authorship);
+    } else if (kind !== "member-board") fm = frontmatterMod().createdProperties(fm, actor, authorship);
     if (!fm.added) fm.added = todayIso();
     if (!fm.updated) fm.updated = fm.added;
     this.assertActor(actor);
@@ -2831,7 +2689,7 @@ class WorkspaceService {
       if (needsRecord && taskStoreOf(this.app)?.state !== "ready") throw Object.assign(new Error(NOT_LOADED), { code: "NOT_READY" });
       await processNote(this.vault, file, cur => {
         check(cur, snapshot);
-        const next = patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
+        const next = frontmatterMod().patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
         this.parseWritten(path, next, this.members());
         written = this.documentSnapshot(path, next);
         return next;
@@ -2903,4 +2761,4 @@ class WorkspaceService {
   }
 }
 
-module.exports = { WorkspaceService, patchProperties };
+module.exports = { WorkspaceService };
