@@ -4,7 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE, HOUR } = require("./helpers/vote-team.cjs");
+const { voteTeam, refusalOf, deletePageOf, holdWrites, MINUTE, HOUR } = require("./helpers/decision-host.cjs");
 const { newId } = require(path.resolve(__dirname, "../../orbit-core/runtime/ids.js"));
 
 const { reviewState } = require(path.resolve(__dirname, "../../orbit-core/collab/review-state.js"));
@@ -25,11 +25,11 @@ describe("what an agent may do with a decision in its owner's name", () => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
     const options = [{ id: "a", label: "Plan  A" }, { id: "b", label: "Plan B" }];
     const id = await alice.decide({ options }), bob = await team.device("bob");
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await bob.vote(id, ["a"]);
     await team.sync();
-    team.pass(MINUTE);
-    const { host, request } = await alice.screen(), modal = host.openDialog(id);
+    await team.pass(MINUTE);
+    const host = await alice.screen(), { request } = host, modal = host.openDialog(id);
     modal.child.startEdit();
     modal.child.editing.deadline.value = "2027-01-01";
     await modal.child.saveEdit();
@@ -49,14 +49,14 @@ describe("what an agent may do with a decision in its owner's name", () => {
   it("the edit preview and the saved edit agree about ballots cast in an extension", async t => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
     const options = [{ id: "a", label: "Plan A" }, { id: "b", label: "Plan B" }, { id: "c", label: "Plan C" }];
-    const id = await alice.decide({ options, quorum: 3, closesAt: new Date(Date.now() + MINUTE).toISOString() });
+    const id = await alice.decide({ options, quorum: 3, closesAt: team.at(MINUTE) });
     const bob = await team.device("bob"), carol = await team.device("carol");
-    team.pass(HOUR);
+    await team.pass(HOUR);
     await bob.vote(id, ["c"]);
     await carol.vote(id, ["c"]);
     await team.sync();
     assert.equal(alice.state(id).tally.counts.c, 2);
-    const { host, request } = await alice.screen(), modal = host.openDialog(id);
+    const host = await alice.screen(), { request } = host, modal = host.openDialog(id);
     await host.settle();
     modal.child.startEdit();
     const { rows, effects } = modal.child.editing;
@@ -116,7 +116,7 @@ describe("what an agent may do with a decision in its owner's name", () => {
     const id = await alice.decide(REVIEW);
     await team.sync();
     const { request } = await alice.screen();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     for (const outcome of ["approve", "revise"]) {
       assert.equal(await refusalOf(() => request({ operation: "decision.conclude", id, expectedHeads: alice.heads(id), outcome })), "review");
     }
@@ -160,13 +160,13 @@ describe("what an agent may do with a decision in its owner's name", () => {
 
   for (const format of [1, 2]) it(`a draft never starts past its deadline, even in the queue (format ${format})`, async t => {
     const team = voteTeam(t, { format }), alice = await team.device("alice");
-    const id = await alice.decide({ status: "draft", closesAt: new Date(Date.now() + MINUTE).toISOString() });
-    const screen = await alice.screen(), { request, host } = screen, expectedHeads = alice.heads(id);
-    const release = await holdWrites(screen);
+    const id = await alice.decide({ status: "draft", closesAt: team.at(MINUTE) });
+    const host = await alice.screen(), { request } = host, expectedHeads = alice.heads(id);
+    const release = await holdWrites(host);
     const open = { operation: "decision.open", id, expectedHeads };
     const refused = refusalOf(() => request(open));
     await host.settle();
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     release();
     assert.equal(await refused, format === 1 ? "format" : "deadline");
     assert.deepEqual(alice.heads(id), expectedHeads);
@@ -182,11 +182,11 @@ describe("what an agent may do with a decision in its owner's name", () => {
       await host.settle();
       assert.equal(alice.state(id).phase, "voting");
       assert.equal(alice.state(id).extensions, 0);
-      assert.ok(Date.parse(alice.get(id).values.closesAt) > Date.now());
+      assert.ok(Date.parse(alice.get(id).values.closesAt) > team.now());
     }
     modal.close();
-    const other = await alice.decide({ status: "draft", closesAt: new Date(Date.now()).toISOString() });
-    const closesAt = new Date(Date.now() + HOUR).toISOString();
+    const other = await alice.decide({ status: "draft", closesAt: team.at(0) });
+    const closesAt = team.at(HOUR);
     const result = await refusalOf(() => request({ ...open, id: other, expectedHeads: alice.heads(other), closesAt }));
     assert.equal(result, format === 1 ? "format" : "accepted");
     assert.equal(alice.state(other).phase, format === 1 ? "draft" : "voting");
@@ -196,7 +196,7 @@ describe("what an agent may do with a decision in its owner's name", () => {
     const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
     const id = await alice.decide({ status: "draft" });
     const { request } = await alice.screen(), old = alice.heads(id);
-    team.pass(MINUTE);
+    await team.pass(MINUTE);
     await request({ operation: "decision.open", id, expectedHeads: old });
     assert.equal(alice.get(id).values.status, "open");
     assert.equal(await refusalOf(() => request({ operation: "decision.conclude", id, expectedHeads: old, outcome: "a" })), "stale");
@@ -227,7 +227,7 @@ describe("the pages stored with an owner's edit", () => {
         },
         resolve: (path, opts) => path !== old ? path : opts?.sure && (!ready || state === "two places") ? null : shown,
       };
-      const { host, request } = await alice.screen();
+      const host = await alice.screen(), { request } = host;
       for (const ui of [false, true]) for (const links of [false, true]) {
         ready = false;
         const id = await alice.decide({ links: [page(old), page(other)] });
@@ -264,13 +264,12 @@ describe("the pages stored with an owner's edit", () => {
   it("Remove in the dialog still addresses the stored link when the displayed path is uncertain", async t => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
     alice.api.moves = { current: async () => false, resolve: () => shown };
-    const id = await alice.decide({ links: [page(old)] }), { host } = await alice.screen();
+    const id = await alice.decide({ links: [page(old)] }), host = await alice.screen();
     const modal = host.openDialog(id);
     await host.settle();
     host.click(modal.child.linksBody.querySelector('[data-action="remove-link"]'));
-    await host.settle(20);
+    await host.settle();
     assert.deepEqual(alice.get(id).values.links, []);
-    modal.close();
   });
 });
 
@@ -298,7 +297,7 @@ describe("an owner's change that waits for its turn", () => {
       if (message.add) await alice.api.mutate("task", message.add[0].target, { title: "Order", description: "", status: "todo", assignee: "", priority: "none", labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1, archived: false });
       const screen = await alice.screen(), release = await holdWrites(screen), before = alice.heads(id);
       const refused = refusalOf(() => screen.request({ operation, id, expectedHeads: before, ...message }));
-      await screen.host.settle(20);
+      await screen.settle();
       await happen({ team, screen, other, id });
       release();
       assert.equal(await refused, "archived");
@@ -311,7 +310,7 @@ describe("an owner's change that waits for its turn", () => {
       const team = voteTeam(t, { admins: ["bob"] }), alice = await team.device("alice"), id = await alice.decide();
       const screen = await alice.screen(), release = await holdWrites(screen);
       const result = refusalOf(() => screen.request({ operation: "decision.delete", id, expectedHeads: alice.heads(id) }));
-      await screen.host.settle();
+      await screen.settle();
       if (change === "Identity reloads") screen.app.plugins.plugins["orbit-identity"].api = { ...alice.api };
       else alice.as("bob");
       release();
@@ -340,7 +339,7 @@ describe("an owner's change that waits for its turn", () => {
       const id = await alice.decide({ status: "closed", outcome: "a", taskId });
       await team.sync();
       const screen = await alice.screen();
-      screen.host.api.workspace.audit = async entry => { if (entry.action === "apply-decision-intent") await happen({ team, screen, other, id }); return "intent"; };
+      screen.api.workspace.audit = async entry => { if (entry.action === "apply-decision-intent") await happen({ team, screen, other, id }); return "intent"; };
       const applied = refusalOf(() => screen.request({ operation: "decision.apply", id, expectedHeads: alice.heads(id), confirmed: true, expectedTaskHeads: alice.journal.get("task", taskId).heads, patch: { status: "done" } }));
       assert.equal(await applied, "archived");
       assert.equal(alice.journal.get("task", taskId).values.status, "todo");
@@ -351,14 +350,13 @@ describe("an owner's change that waits for its turn", () => {
     const team = voteTeam(t), alice = await team.device("alice"), other = await team.device("alice");
     const id = await alice.decide();
     await team.sync();
-    const screen = await alice.screen(), modal = screen.host.openDialog(id), purge = alice.api.purge;
-    await screen.host.settle();
+    const screen = await alice.screen(), modal = screen.openDialog(id), purge = alice.api.purge;
+    await screen.settle();
     await other.api.archive("decision", id, { expectedHeads: other.heads(id) });
     alice.api.purge = (...args) => { team.copyFiles(other, alice); return purge(...args); };
     await modal.child.act(modal.child.deleteButton, () => modal.child.deleteDecision());
     assert.ok(alice.get(id)?.archived, "the archived decision is still there");
     assert.match(modal.child.ownerStatus.textContent, /archived/);
-    modal.close();
   });
 });
 
@@ -366,19 +364,19 @@ describe("a decision whose page was deleted", () => {
   for (const entry of ["dialog", "agent"]) {
     it(`a tie-break from the ${entry} cannot be recorded after its page disappears at the write`, async t => {
       const team = voteTeam(t, { format: 2, tieBreaker: "carol" }), alice = await team.device("alice");
-      const id = await alice.decide({ closesAt: new Date(Date.now() + MINUTE).toISOString() });
+      const id = await alice.decide({ closesAt: team.at(MINUTE) });
       const bob = await team.device("bob"), carol = await team.device("carol");
       await bob.vote(id, ["a"]);
       await alice.vote(id, ["b"]);
       await team.sync();
-      team.pass(HOUR);
+      await team.pass(HOUR);
       const screen = await carol.screen(), tie = carol.api.tiebreak, request = () => screen.request({ operation: "decision.tiebreak", id, choice: "b" });
       assert.equal(carol.state(id).waiting, "tiebreak");
       carol.api.tiebreak = (...args) => { deletePageOf(screen, id); return tie(...args); };
       if (entry === "agent") assert.equal(await refusalOf(request), "archived");
       else {
-        const modal = screen.host.openDialog(id);
-        await screen.host.settle();
+        const modal = screen.openDialog(id);
+        await screen.settle();
         await assert.rejects(modal.child.breakTie("b"), /Restore the page/);
         modal.close();
       }
@@ -394,7 +392,7 @@ describe("a decision whose page was deleted", () => {
     const team = voteTeam(t), alice = await team.device("alice"), id = await alice.decide(), bob = await team.device("bob");
     const screen = await bob.screen(), gate = bob.holdNextWrite();
     const vote = refusalOf(() => screen.plugin.vote(id, ["a"]));
-    await screen.host.settle();
+    await screen.settle();
     assert.equal(bob.counts.mutate, 1);
     deletePageOf(screen, id);
     gate.resolve();
@@ -417,8 +415,8 @@ describe("a decision whose page was deleted", () => {
     };
     deletePageOf(screen, id, theirs);
     for (const message of await messagesOf()) assert.match(message, /Restore the page/);
-    const modal = screen.host.openDialog(id);
-    await screen.host.settle();
+    const modal = screen.openDialog(id);
+    await screen.settle();
     assert.equal(modal.child.archiveButton.hidden, true);
     assert.match(modal.child.ballotHelp.textContent, /Restore the page/);
     modal.close();
@@ -438,12 +436,11 @@ describe("the dialog of a page review whose page is not listed", () => {
     await bob.vote(id, ["approve"]);
     await bob.api.mutate("decision", id, { status: "closed", outcome: "approve" });
     await team.sync();
-    const { host } = await alice.screen(), modal = host.openDialog(id), dialog = modal.child;
+    const host = await alice.screen(), modal = host.openDialog(id), dialog = modal.child;
     await host.settle();
     assert.equal(dialog.closeButton.hidden, true, "no reopening");
     assert.equal(dialog.contextButton.hidden, true, "no edit of the context, which names the page");
     assert.equal(dialog.editButton.hidden, true, "no edit of the question, options or reviewers");
     assert.equal(dialog.deleteButton.hidden, false, "its owner can still delete it");
-    modal.close();
   });
 });
