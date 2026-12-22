@@ -17,6 +17,13 @@ async function observed(t, sync = null) {
   return { device, logged: event => entries.filter(e => e.event === "lifecycle." + event).map(e => e.data) };
 }
 
+test("a sync guard that still has to keep an interrupted operation reports that it is waiting", async t => {
+  const { device, logged } = await observed(t);
+  t.mock.method(device.service, "withSync", async () => { throw Object.assign(failure(), { syncWaits: true }); });
+  await assert.rejects(device.service.apply(remove), { syncWaits: true });
+  assert.equal(logged("sync-waits")[0]?.error, "EIO");
+});
+
 test("a refused sync hold leaves a page untouched and reports the failure", async t => {
   const { device, logged } = await observed(t, { hold: async () => { throw failure(); } });
   await assert.rejects(device.service.apply(remove), { code: "EIO" });

@@ -1170,7 +1170,11 @@ class LifecycleService {
     if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
     const p = Promise.resolve().then(fn);
     this.applying = p;
-    try { return await p; } finally { if (this.applying === p) this.applying = null; }
+    try { return await p; }
+    catch (error) {
+      if (error?.beforeWork || error?.syncWaits) warn(this.plugin, error.syncWaits ? "sync-waits" : "sync-hold-failed", error);
+      throw error;
+    } finally { if (this.applying === p) this.applying = null; }
   }
   async withSync(work, { operationId = "" } = {}) {
     let started = false, finished = false, result;
@@ -1184,7 +1188,7 @@ class LifecycleService {
       return result;
     } catch (error) {
       if (!started) {
-        warn(this.plugin, "sync-hold-failed", error, { operation: operationId });
+        if (!error?.beforeWork) warn(this.plugin, "sync-hold-failed", error, { operation: operationId });
         if (!this.tm) this.sched(RESUME_RETRY_MS);
       }
       if (!finished) throw error;
