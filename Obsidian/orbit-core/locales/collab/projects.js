@@ -97,6 +97,7 @@ module.exports = Object.assign({}, require("./common"), {
   "GitHub did not return a consistent list; saved results are unchanged.": "未能从 GitHub 获取完整列表，已保留原来的结果。",
   "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
   "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
+  "Head branch was modified. Review and try the merge again.": "源分支有变，未合并，请重新审阅后再合并。",
   "GitHub refused the request.": "GitHub 拒绝了这个请求。",
   "GitHub could not be reached.": "无法连接 GitHub。",
   "GitHub answered with an error.": "GitHub 返回了错误。",
