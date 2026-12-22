@@ -180,8 +180,8 @@ class ReviewService {
     const { api } = this.plugin, holders = new Set(this.hooks.get(decision.id));
     if (candidate) holders.add(candidate);
     const reviewAt = p => { const id = this.callouts.get(p)?.decisionId; return id ? api.get("decision", id) : null; };
-    const lastStepAt = d => Date.parse(this.latestAt(d)) || 0;
-    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt }), holders };
+    const lastStepAt = d => Date.parse(this.latestAt(d)) || 0, isApproved = d => replay(d, this.ballotsOf(d)).state === "approved";
+    return { ...pageOfReview(decision, [...holders], { moves: api.moves, lifecycle: api.documentLifecycle, locate: p => this.locate(p), reviewAt, lastStepAt, isApproved }), holders };
   }
   decisionsByPage() {
     const api = this.plugin.api, pages = new Map();
@@ -514,8 +514,8 @@ class ReviewService {
     if (choice && clear && status === "closed" && says === to) return id;
     if (!clear || status !== "open" || (!choice && !["pending", "revised"].includes(says))) decision = await this.moveDecision(decision, { status: "open", outcome: "" });
     if (!choice) return id;
-    const ballotId = `${id}--${actor}`, ballot = api.get("ballot", ballotId);
-    await api.mutate("ballot", ballotId, { decisionId: id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [], resolve: true, notBefore: this.latestAt(decision) });
+    const ballotId = `${id}--${actor}`, ballot = api.get("ballot", ballotId), notBefore = Math.max(Date.parse(this.latestAt(decision)) || 0, this.placeOf(decision).began);
+    await api.mutate("ballot", ballotId, { decisionId: id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [], resolve: true, notBefore });
     await this.moveDecision(decision, { status: "closed", outcome: choice });
     return id;
   }

@@ -141,6 +141,78 @@ test("a page that moves to the place of a deleted report does not take over its 
   await waits(session, PAGE);
 });
 
+async function writtenAnew(t, { isRenamed = false, line = text => text.replace("Body", REWRITTEN), first = async () => {}, bobsClock = 0 } = {}) {
+  const team = reviewTeam(t), alice = await team.device("alice"), bob = await team.device("bob", { offsetMs: bobsClock }), git = recordedHistory(team), session = { team, alice, bob, git };
+  await git.commit(["A", PAGE]);
+  const { decisionId } = await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  await first(session);
+  const path = isRenamed ? OLD : PAGE;
+  if (isRenamed) { alice.rename(PAGE, OLD); await git.commit(["R", PAGE, OLD]); }
+  const text = alice.text(path);
+  alice.remove(path);
+  await git.commit(["D", path]);
+  alice.write(path, line(text));
+  await git.commit(["A", path]);
+  return { ...session, path, decisionId };
+}
+const asksForChanges = async ({ bob, git }) => { await bob.step("changes-requested"); await git.commit(["M", PAGE]); };
+const isSameReview = ({ team, decisionId }, path) => { for (const device of team.devices) assert.deepEqual([device.row(path).decisionId, device.row(path).requester], [decisionId, "alice"], device.name); };
+
+for (const isRenamed of [false, true]) for (const [line, rewrite] of [["its line", text => text.replace("Body", REWRITTEN)], ["a line of its own", () => pageText(["bob"], { body: REWRITTEN })]]) {
+  const name = `${isRenamed ? "that was renamed before and " : ""}that an agent deletes and writes anew under its name with ${line}`;
+
+  test(`the member who asked hears about a request for changes on a waiting page ${name}`, async t => {
+    const session = await writtenAnew(t, { isRenamed, line: rewrite }), { alice, bob, git, path } = session;
+    await shows(session, path, "pending, round 1");
+    isSameReview(session, path);
+    await bob.step("changes-requested", { file: path, expected: "pending" });
+    await git.commit(["M", path]);
+    assert.equal(alice.row(path).waiting, true);
+    isSameReview(session, path);
+  });
+
+  test(`a request for changes stands until the revision is reported on a page ${name}`, async t => {
+    const session = await writtenAnew(t, { isRenamed, line: rewrite, first: asksForChanges }), { alice, git, path } = session;
+    await shows(session, path, "changes-requested, round 1");
+    await alice.step("revised", { file: path });
+    await git.commit(["M", path]);
+    await shows(session, path, "revised, round 2");
+    isSameReview(session, path);
+  });
+
+  test(`a review that went on with a page ${name} goes with its renames and ends, once approved, with its deletion`, async t => {
+    const session = await writtenAnew(t, { isRenamed, line: rewrite }), { alice, bob, git, path } = session, NEXT = "Docs/2026/report.md", COPY = "Docs/copy.md";
+    alice.rename(path, NEXT);
+    await git.commit(["R", path, NEXT]);
+    await shows(session, NEXT, "pending, round 1");
+    await bob.step("approved", { file: NEXT });
+    await git.commit(["M", NEXT]);
+    alice.rename(NEXT, path);
+    await git.commit(["R", NEXT, path]);
+    await shows(session, path, "approved, round 1");
+    isSameReview(session, path);
+    const text = alice.text(path);
+    alice.write(COPY, text.replace(REWRITTEN, UNREAD));
+    await git.commit(["A", COPY]);
+    await waits(session, COPY);
+    alice.remove(path);
+    await git.commit(["D", path]);
+    await waits(session, COPY);
+    alice.write(path, text.replace(REWRITTEN, UNREAD));
+    await git.commit(["A", path]);
+    await waits(session, path);
+  });
+}
+
+test("an approval of a page that was written anew counts although the reviewer's clock is behind its deletion", async t => {
+  const session = await writtenAnew(t, { bobsClock: -10 * MINUTE }), { bob, git } = session;
+  await bob.step("approved", { expected: "pending" });
+  await git.commit(["M", PAGE]);
+  await shows(session, PAGE, "approved, round 1");
+  isSameReview(session, PAGE);
+});
+
 for (const [name, place, change] of [
   ["written", alice => alice.write(PAGE, pageText(["bob"], { body: UNREAD })), ["A", PAGE]],
   ["moved into place", alice => alice.rename("Docs/draft.md", PAGE), ["R", "Docs/draft.md", PAGE]],
@@ -162,6 +234,21 @@ for (const [name, place, change] of [
   await git.commit(["M", PAGE]);
   assert.equal(alice.row().waiting, true, "the member who asked hears about the request for changes");
   await shows(session, OLD, "approved, round 1");
+});
+
+for (const [name, move, status] of [
+  ["renamed in the same commit, which Git reports as a changed and a new page", async ({ alice }) => alice.rename(PAGE, OLD), "M"],
+  ["cut in one commit and pasted under its new name in the next", async ({ alice, git }, text) => { alice.remove(PAGE); await git.commit(["D", PAGE]); alice.write(OLD, text); }, "A"],
+]) test(`a review asked for on the next report reaches it when the old one was ${name}`, async t => {
+  const session = await approvedReport(t), { team, alice, git } = session;
+  await move(session, alice.text());
+  await team.pass(1000);
+  alice.write(PAGE, pageText(["bob"], { body: UNREAD }));
+  await team.pass(1000);
+  const { decisionId } = await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["A", OLD], [status, PAGE]);
+  await waits(session, PAGE);
+  for (const device of team.devices) assert.deepEqual([device.row().decisionId, device.row().requester], [decisionId, "alice"], device.name);
 });
 
 test("a page that is renamed before its first commit keeps the review asked for under its first name, and a copy made later does not get it", async t => {
