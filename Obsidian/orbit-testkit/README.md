@@ -236,6 +236,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `createGitHub({ network, repo: "org/notes", files })` in `github.mjs` adds offline routes for the current user, repository, refs, commits, text files and open pulls. A successful PUT moves only the named branch. Reading by the old commit still returns the old text; a stale file version returns 409. IDs are deterministic placeholders, not Git object hashes. Use `github.dispose()` to remove the routes.
 
+## Provider contracts
+
+`contract(name, cases, { provider: startReal, fake: startFake })` in `contracts/index.mjs` runs every case with a fresh provider and passes the test context to its factory. The suites cover Identity during startup and comments registration, Sync without an engine, Notify subscriptions, capability ownership and journal member edits. The corresponding factories in `fakes/index.mjs` implement these slices only. For other behavior use the real plugin or add a case against both before extending a fake.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.
