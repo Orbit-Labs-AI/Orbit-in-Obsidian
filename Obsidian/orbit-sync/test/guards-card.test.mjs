@@ -167,3 +167,21 @@ test("A card whose member may choose, or whose rules cannot be read yet, keeps i
     assert.equal(card.querySelector(".orbit-sync-card-note"), null);
   }
 });
+
+test("A disputed field of a task is named and shown in plain words, and a list or a whole task only as different", () => {
+  const field = (key, quote, theirs) => passage({ kind: "frontmatter", pointer: [{ id: "00000001-0000-4000-8000-000000000000", title: "Ship it" }, key], quote, ours: quote, theirs, prefix: '<!-- orbit-task:{"assignees":["bob"],', suffix: ',"id":"1"} -->' });
+  const shown = rec => {
+    const card = renderConflictCard(page().host, rec, { viewer: "bob" });
+    return [card.querySelector(".orbit-sync-card-field")?.textContent ?? "", [...card.querySelectorAll(".orbit-sync-pane-text")].map(pane => pane.textContent), card.querySelector(".orbit-sync-card-note")?.textContent ?? "", card.textContent];
+  };
+  const task = label => [t("Task"), "Ship it", t(label)].join(" · ");
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', '"due":"2026-12-31"')).slice(0, 3), [task("Due date"), ["2026-12-30", "2026-12-31"], ""]);
+  assert.deepEqual(shown(field("status", '"status":"in-progress"', '"status":"done"')).slice(0, 3), [task("Status"), [t("in-progress"), t("done")], ""]);
+  assert.deepEqual(shown(field("due", '"due":"2026-12-30"', "")).slice(1, 2), [["2026-12-30", t("(removed in this version)")]]);
+  const differs = t("A structured value differs; open the file to compare.");
+  for (const rec of [field("labels", '"labels":["a"]', '"labels":["b"]'), field("parentId", '"parentId":"00000002-0000-4000-8000-000000000000"', '"parentId":""'), passage({ kind: "frontmatter", quote: '<!-- orbit-task:{"id":"1"} -->\n', theirs: '<!-- orbit-task:{"id":"2"} -->\n' })]) {
+    const [, panes, note, all] = shown(rec);
+    assert.deepEqual([panes, note], [[], differs]);
+    assert.doesNotMatch(all, /[{}"]|orbit-task/);
+  }
+});

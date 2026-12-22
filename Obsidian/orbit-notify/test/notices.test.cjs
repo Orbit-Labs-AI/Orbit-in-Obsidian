@@ -486,3 +486,22 @@ test("an agent's read marks and remembered identities expire like the member's o
   assert.equal(prefixes["ia:"], prefixes["r:"]);
   assert.equal(prefixes["ix:"], prefixes["r:"]);
 });
+
+test("a review report names refused pages without claiming a request was made for them", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), calls = [];
+  const paths = ["Notes/Locked.md", "Notes/Open.md", "Notes/Approved.md"];
+  vault.getAbstractFileByPath = p => paths.includes(p) ? { path: p, extension: "md" } : null;
+  bob.api.reviews = {
+    check: async p => ({ state: p === paths[2] ? "approved" : "pending" }),
+    get: p => ({ state: p === paths[2] ? "approved" : "pending" }),
+    async ensureDecision(p) {
+      calls.push(p);
+      if (p === paths[0]) throw new Error("Ask @alice to request a review.");
+    },
+  };
+  const result = await bob.plugin.request({ operation: "notify.review", summary: "Report", paths });
+  assert.deepEqual(calls, paths.slice(0, 2));
+  assert.deepEqual(result.skipped?.map(item => [item.path, item.reason]), [[paths[0], "Ask @alice to request a review."]]);
+  const item = (await bob.plugin.notices({ force: true })).find(row => row.record.id === result.notice);
+  assert.deepEqual([...item.record.paths], paths.slice(1));
+});
