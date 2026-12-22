@@ -74,6 +74,12 @@ function t(template, vars) {
 
 const hasTranslation = template => hasChineseText(String(template ?? ""));
 
+function catalogText(message) {
+  if (hasTranslation(message)) return t(message);
+  if (language() !== "en") for (const text of chineseTexts.values()) if (message === text) return message;
+  return "";
+}
+
 function obsidianLanguageOf(app) {
   try { const tag = require("obsidian")?.getLanguage?.(); if (typeof tag === "string" && tag) return tag; } catch {}
   try { const tag = app?.vault?.getConfig?.("language"); if (typeof tag === "string" && tag) return tag; } catch {}
@@ -93,4 +99,4 @@ function languageResolver(app, { preferredBy = "" } = {}) {
   };
 }
 
-module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, languageResolver, normalizeLanguage };
+module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, catalogText, languageResolver, normalizeLanguage };

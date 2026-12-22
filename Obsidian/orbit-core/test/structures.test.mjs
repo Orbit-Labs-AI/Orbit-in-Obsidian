@@ -10,6 +10,7 @@ const coreRoot = path.resolve(here, "..");
 const nodeRequire = createRequire(import.meta.url);
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const catalog = nodeRequire(path.join(coreRoot, "locales/shared/structures.js"));
+const { memberError } = nodeRequire(path.join(coreRoot, "runtime/error-text.js"));
 const stylesheet = fs.readFileSync(path.join(coreRoot, "styles/structures.css"), "utf8");
 
 function splitTopLevel(text, separator) {
@@ -1060,7 +1061,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       let release;
       let calls = 0;
       let fail = true;
-      const made = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { calls++; return fail ? Promise.reject(new Error("磁盘已满，没有保存。")) : new Promise(resolve => { release = resolve; }); } } }).open();
+      const made = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { calls++; return fail ? Promise.reject(memberError("磁盘已满，没有保存。")) : new Promise(resolve => { release = resolve; }); } } }).open();
       made.primary.click();
       await settle();
       assert.equal(calls, 1);
@@ -1101,6 +1102,23 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       assert.equal(records.length, 2);
     });
 
+    it("a wrapped system error goes to diagnostics, never into the translated dialog text", async () => {
+      for (const language of ["en", "zh-CN"]) {
+        const env = setup(), records = [];
+        env.i18n.configureI18n({ language });
+        env.win.app = { orbitDiagnostics: { push: record => records.push(record) } };
+        const raw = "EACCES: permission denied, open '/home/reader/客户/plan.md'";
+        const wrapped = new Error("Publishing failed: " + raw, { cause: new Error(raw) });
+        const made = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { throw wrapped; } } }).open();
+        made.primary.click();
+        await settle();
+        assert.doesNotMatch(made.status.el.textContent, /客户|EACCES|permission denied/);
+        assert.match(made.status.el.textContent, language === "en" ? /diagnostics/ : /诊断/);
+        assert.deepEqual(records.map(record => record.data.error.message), [raw]);
+        made.close();
+      }
+    });
+
     it("a primary action that takes long is still working, not failed: the dialog says so, takes no second press and closes when it is done", async () => {
       const env = setup();
       let calls = 0, finish = null;
@@ -1130,9 +1148,9 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       const closed = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => new Promise((resolve, reject) => { refuse = reject; }) } }).open();
       closed.primary.click();
       closed.close();
-      refuse(new Error("没有保存：文件正在同步。"));
+      refuse(memberError("没有保存：文件正在同步。"));
       await settle();
-      const bare = env.s.dialog({}, { title: "T", status: false, primary: { label: "Save", run: () => Promise.reject(new Error("没有绑定。")) } }).open();
+      const bare = env.s.dialog({}, { title: "T", status: false, primary: { label: "Save", run: () => Promise.reject(memberError("没有绑定。")) } }).open();
       bare.primary.click();
       await settle();
       assert.deepEqual(env.notices(), ["没有保存：文件正在同步。", "没有绑定。"]);
@@ -1156,7 +1174,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       ignored.primary.click();
       await settle();
       assert.equal(ignored.modal.isOpen, false, "the rule has no second switch");
-      const failing = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { throw new Error("空间不足。"); } } }).open();
+      const failing = env.s.dialog({}, { title: "T", primary: { label: "Save", run: () => { throw memberError("空间不足。"); } } }).open();
       failing.primary.click();
       await settle();
       assert.equal(failing.modal.isOpen, true);

@@ -154,6 +154,7 @@ module.exports = Object.assign({}, require("./common"), {
   "The default branch was not found.": "找不到默认分支。",
   "Every branch name for today is taken.": "今天可用的分支名都已被占用。",
   "Publishing stopped at {step} on branch {branch}: {reason}": "发布在{step}这一步停止（分支 {branch}）：{reason}",
+  "Publishing stopped at {step} on branch {branch}. Your note is safe. Check Orbit diagnostics for details.": "发布在{step}这一步停止（分支 {branch}），笔记仍然保留，详情请查看 Orbit 诊断。",
   "the branch": "创建分支",
   "the file": "写入文件",
   "the pull request": "创建拉取请求",

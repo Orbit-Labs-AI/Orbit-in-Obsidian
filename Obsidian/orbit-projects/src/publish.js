@@ -6,6 +6,7 @@ const { isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { splitFrontmatter, parseYamlKeyLine } = require("../../orbit-core/markdown/frontmatter");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { memberError, readableError } = require("../../orbit-core/runtime/error-text");
 const publications = () => require("./publications");
 
 const PROPERTY = "orbit_published";
@@ -487,7 +488,7 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
     let saved = receipt.read();
     let branch = saved?.branch || choice?.branch || "";
     let step = t("the branch");
-    const inspect = () => new Error(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
+    const inspect = () => memberError(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
     try {
       let existing;
       if (saved) {
@@ -584,7 +585,11 @@ async function publishPage(plugin, file, { target, pull = null, onStep = null, p
       receipt.save(null);
       return { repo, path, branch, pr: saved.number, url: saved.url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
     } catch (e) {
-      throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: e?.message || String(e) }));
+      const reason = readableError(e);
+      const message = reason
+        ? t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason })
+        : t("Publishing stopped at {step} on branch {branch}. Your note is safe. Check Orbit diagnostics for details.", { step, branch: branch || "—" });
+      throw memberError(message, reason ? e?.cause : e);
     }
   } finally {
     publishing.delete(page);

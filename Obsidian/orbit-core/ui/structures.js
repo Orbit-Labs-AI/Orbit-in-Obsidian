@@ -121,10 +121,11 @@ function dialog(host, { title = "", hero, size = "default", footer = true, statu
     dispose,
   };
   function failedText(err, spec) {
-    const text = require("../runtime/error-text").readableError(err);
+    const text = require("../runtime/error-text").readableError(err, cause => {
+      require("../runtime/frame").reportUncaught(docOf(modal.contentEl)?.defaultView, cause, DIALOG_FAILED_EVENT, { action: spec.action || "primary" });
+    });
     if (text) return text;
-    require("../runtime/frame").reportUncaught(docOf(modal.contentEl)?.defaultView, err, DIALOG_FAILED_EVENT, { action: spec.action || "primary" });
-    return typeof err?.code === "string" && err.code
+    return typeof err?.code === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,59}$/.test(err.code)
       ? t("This did not work ({code}). Orbit's diagnostics hold the details.", { code: err.code })
       : t("This did not work. Orbit's diagnostics hold the details.");
   }
