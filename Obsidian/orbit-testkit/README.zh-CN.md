@@ -51,7 +51,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
 
 ## 磁盘与故障
 
@@ -78,7 +78,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` 有 `fail`、`tear`、`delay`、`hold`、`before` 和 `after`。筛选条件可以写 `path`（文字或正则）、`nth` 和 `times`；操作可以写名字，例如 `"rename"`，也可以写 `"writes"`。`disk.outside` 像另一个程序那样改文件，也可以带 `{ eol: "\r\n", bom: true }`。
 
-`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。
+`createVault(disk, { clock })` 就是这块磁盘上的 `app.vault`；`await vault.load()` 之后才列出文件。它的返回值、事件和报错都与 Obsidian 1.15.1 自己的类核对过，由测试保证一致。和真机一样：别的程序写入的内容要过一会儿才看得到；重命名时每个文件各触发一次事件；`vault.read()` 会去掉字节顺序标记，`adapter.read()` 不会。`adapter.read()` 异步读取失败时不会触发 `raw` 事件，插件需要自行安排重试。`adapter.readBinary()` 异步读取失败时会排队重新检查文件，届时触发 `raw`。
 
 ## 操作的先后顺序
 
@@ -110,6 +110,8 @@ test("a write and a refresh at the same time show both what was written and what
   }, { runs: 60 });
 });
 ```
+
+运行较慢的场景可以用 `for (const [name, run] of oneSwapCases(scenario, { runs: 8, seed: 17 })) test(name, run);` 分开注册，每个用例单独计时。同一种子下，顺序与 `explore` 设置 `swaps: 1` 时相同：先跑两种基本顺序，再跑六种单次插队的顺序。单独跑某次插队时，会先记录基准顺序。各用例只共用调度计划，请在场景内部创建设备。可选的插队次数不足时，缺少的用例会报错。
 
 失败时会打印操作顺序和一个 `replay: [...]` 选项。把它粘到 `explore()` 的选项里，测试就只跑这一种顺序，成为回归测试。如果修好的代码再也走不到这个顺序，重放会通过，返回值里 `followed` 为 `false`，所以请把探索本身也留着。
 
