@@ -12,7 +12,7 @@ async function directories(adapter, root) {
   return (await adapter.list(root)).folders.filter(f => monthFolder(nameOf(f)));
 }
 
-async function loadRecords(app, { key, files, records, problems, stamps, parse, onTmp, dead }) {
+async function loadRecords(app, { key, files, records, problems, stamps, parse, onTmp, dead, onError }) {
   const ad = app?.vault?.adapter, root = place(key);
   if (dead() || typeof ad?.list !== "function") return null;
   const before = new Map([...files].map(([path, id]) => [path, records.get(id)])), issues = new Set(problems.keys());
@@ -35,11 +35,11 @@ async function loadRecords(app, { key, files, records, problems, stamps, parse, 
         if (!stamp || stamps.get(f.path) !== stamp || (!files.has(f.path) && !problems.has(f.path))) fresh.push({ ...f, stamp });
       }
     }
-  } catch { return null; }
+  } catch (error) { onError?.(error, root); return null; }
   for (let i = 0; i < fresh.length && current(); i += 32) {
     await Promise.all(fresh.slice(i, i + 32).map(async f => {
       try { f.result = await parse(f, ad); }
-      catch (e) { f.error = String(e?.message || e || "Error"); }
+      catch (e) { onError?.(e, f.path); f.error = String(e?.message || e || "Error"); }
     }));
   }
   if (!current()) return null;

@@ -1,0 +1,101 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { decisionAbout, startDevice, uuid } from "./helpers/lifecycle-devices.mjs";
+
+const page = "Notes/a.md", privateText = "the words of the page";
+const remove = { action: "delete", paths: [page] };
+const failure = () => Object.assign(new Error(privateText), { code: "EIO" });
+
+async function observed(t, sync = null) {
+  const device = await startDevice(t, { [page]: privateText }, { sync });
+  const entries = [];
+  device.plugin.logger = {
+    info(event, data, options) { if (options?.keep === true) entries.push({ event, data }); },
+    warn(event, data) { entries.push({ event, data }); },
+  };
+  t.after(() => assert.ok(!JSON.stringify(entries).includes(privateText), "no note contents or raw error messages"));
+  return { device, logged: event => entries.filter(e => e.event === "lifecycle." + event).map(e => e.data) };
+}
+
+test("a refused sync hold leaves a page untouched and reports the failure", async t => {
+  const { device, logged } = await observed(t, { hold: async () => { throw failure(); } });
+  await assert.rejects(device.service.apply(remove), { code: "EIO" });
+  assert.ok(device.has(page));
+  assert.deepEqual(device.operations(), []);
+  assert.equal(logged("sync-hold-failed")[0]?.error, "EIO");
+});
+
+test("a hold covers the recorded operation even during a member's pause, and a release failure cannot turn success into another deletion", async t => {
+  let held = "", releases = 0;
+  const sync = { status: () => ({ paused: true }), async hold(reason, { operationId }) {
+    held = operationId;
+    return { async release() { releases++; throw failure(); } };
+  } };
+  const { device, logged } = await observed(t, sync);
+  const { operation } = await device.service.apply(remove);
+  assert.deepEqual([operation.state, held, releases], ["applied", operation.id, 1]);
+  assert.equal(logged("sync-release-failed")[0]?.operation, operation.id);
+  assert.ok(device.issues.has("lifecycle-sync"));
+});
+
+test("starting clears only a dead hold that has no unfinished local operation", async t => {
+  const released = [], holds = [], sync = {
+    status: () => ({ holds }),
+    releaseHold: async id => released.push(id),
+  };
+  const { device } = await observed(t, sync);
+  const { operation } = await device.service.apply({ ...remove, dryRun: true });
+  await device.service.writeOp(operation);
+  const reason = "archiving, deleting or restoring documents";
+  holds.push({ reason, operationId: operation.id, dead: true }, { reason, operationId: uuid(1), dead: false },
+    { reason: "store move", operationId: uuid(2), dead: true }, { reason, operationId: uuid(3), dead: true });
+  await device.service.settleHolds();
+  assert.deepEqual(released, [uuid(3)]);
+});
+
+test("a repeated resume failure becomes a status issue and a successful retry clears it", async t => {
+  let blocked = true;
+  const { device, logged } = await observed(t, { async hold() {
+    if (blocked) throw failure();
+    return { async release() {} };
+  } });
+  const { operation } = await device.service.apply({ ...remove, dryRun: true });
+  await device.service.writeOp(operation);
+  for (let i = 0; i < 3; i++) await device.service.reconcile();
+  assert.equal(logged("resume-failed").length, 3);
+  assert.ok(device.issues.has("lifecycle-recovery"));
+  assert.ok(device.has(page));
+  blocked = false;
+  await device.service.reconcile();
+  assert.ok(!device.issues.has("lifecycle-recovery"));
+  assert.ok(!device.has(page));
+});
+
+test("a failed restore, registry finalizer, provider and impact computation leave a diagnostic even when the native flow continues", async t => {
+  const { device, logged } = await observed(t);
+  await device.journal.mutate("decision", uuid(1), decisionAbout(page));
+  const monitor = device.service.monitor();
+  t.mock.method(monitor, "settleRegistries", async () => { throw failure(); });
+  const { operation } = await device.service.apply({ action: "archive", paths: [page] });
+  assert.equal(logged("finalize-failed")[0]?.operation, operation.id);
+  await device.vault.rename(device.file(operation.documents[0].to), page);
+  t.mock.method(device.plugin.api, "unarchive", async () => { throw failure(); });
+  await device.settle();
+  assert.equal(logged("restore-partial")[0]?.operation, operation.id);
+  device.service.registry.register({ ...device.service.registry.get("task"), kind: "broken", list: () => { throw failure(); } });
+  await device.service.graph();
+  assert.equal(logged("provider-failed")[0]?.kind, "broken");
+  t.mock.method(device.service, "impact", async () => { throw new Error(privateText); });
+  assert.equal(await device.service.intercept("delete", [device.file(page)]), "native");
+  assert.deepEqual(logged("impact-failed")[0]?.paths, [page]);
+});
+
+test("health, scan, collect and the daily summary reach persistent diagnostics, without page text", async t => {
+  const { device, logged } = await observed(t);
+  device.put("Attachments/orphan.png", "bytes");
+  await device.service.monitor().health({ refresh: true });
+  await device.service.backgroundScan();
+  for (const event of ["health", "scan", "collect", "summary"]) assert.ok(logged(event).length > 0, event);
+  assert.deepEqual(logged("scan")[0].paths, ["Attachments/orphan.png"]);
+  assert.equal(logged("health")[0].findings, 1);
+});

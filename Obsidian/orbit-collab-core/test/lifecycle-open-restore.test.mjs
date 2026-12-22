@@ -306,7 +306,7 @@ it("a task that a later operation archived with its new page stays with it, alth
 
 it("a step that cannot be finished does not stop Orbit Sync again at every new note", async t => {
   let pauses = 0;
-  const sync = { paused: false, pause: async () => { sync.paused = true; pauses += 1; }, resume: async () => { sync.paused = false; }, status: () => ({ paused: sync.paused }) };
+  const sync = { async hold() { pauses += 1; return { async release() {} }; } };
   const device = await startDevice(t, files, { sync });
   await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
   const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] }), { unarchive } = device.plugin.api;
@@ -314,6 +314,7 @@ it("a step that cannot be finished does not stop Orbit Sync again at every new n
   await device.service.restore({ operation: operation.id });
   await device.settle();
   const before = pauses;
+  assert.ok(before > 0);
   for (let number = 0; number < 5; number += 1) { device.put("Notes/new " + number + ".md", "new\n"); await device.settle(); }
   assert.equal(pauses, before);
   device.plugin.api.unarchive = unarchive;
