@@ -110,13 +110,18 @@ function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "",
   const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor"), kept = plugin.composeDrafts, path = () => capture.file?.path || capture.anchor.path;
   if (!capture.draft) Object.assign(capture, kept.open(capture));
   const { draft, spot } = capture;
+  const keep = (text, now) => {
+    draft.text = text;
+    draft.notice?.close();
+    kept.keep(draft, { ...spot, path: path() }, now);
+  };
   let sentPreview = null, sentText = "";
   draft.notice?.close();
   if (capture.lost) node(parent, "p", "orbit-comments-follow-line", { text: "You wrote this text for a passage that is no longer in the note.", role: "status" });
   const editor = createLiveEditor(app, parent, {
     owner, value: draft.text, placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
     className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-    onChange: text => { draft.text = text; draft.notice?.close(); kept.keep(draft, spot); }, onSubmit: () => { void sender.send(); }, onEscape: onCancel,
+    onChange: keep, onSubmit: () => { void sender.send(); }, onEscape: onCancel,
   });
   const sent = node(parent, "div", "orbit-comments-sent markdown-rendered", { hidden: true });
   const actions = node(parent, "div", `orbit-discussion-submit ${actionsClass}`.trim());
@@ -128,9 +133,8 @@ function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "",
   const sender = createSender({
     text: () => editor.getValue(), sentNode: () => sent, live: onLive,
     write: async text => {
-      Object.assign(draft, { text, sending: true });
-      draft.notice?.close();
-      kept.keep(draft, spot, true);
+      draft.sending = true;
+      keep(text, true);
       try { return await plugin.postCapture(capture, text); } finally { draft.sending = false; }
     },
     written: () => kept.drop(draft), lost: () => plugin.commentUnsent(capture),
