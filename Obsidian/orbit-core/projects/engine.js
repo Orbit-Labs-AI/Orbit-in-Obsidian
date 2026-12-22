@@ -93,7 +93,7 @@ function trimDetail(d) {
   };
 }
 
-function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000, storageReady = null } = {}) {
+function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000, storageReady = null, onError = null } = {}) {
   const device = deviceIdOf(app);
   const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/snapshots`;
   const pathOf = n => `${dir}/${n}.${device}.json`;
@@ -121,14 +121,11 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
   async function writeJson(fp, payload) {
     if (storageReady) await storageReady;
     const a = fs();
-    if (typeof a?.write !== "function") return;
     if (!dirReady && typeof a.mkdir === "function") {
-      try {
-        if (typeof a.exists !== "function" || !(await a.exists(dir))) await a.mkdir(dir);
-      } catch {}
+      if (typeof a.exists !== "function" || !(await a.exists(dir))) await a.mkdir(dir);
       dirReady = true;
     }
-    try { await a.write(fp, JSON.stringify(payload)); } catch {}
+    await a.write(fp, JSON.stringify(payload));
   }
 
   const mark = p => {
@@ -192,11 +189,8 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     }));
   };
 
-  async function flush() {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
+  let reported = false;
+  async function writeDirty() {
     const jobs = [];
     for (const p of parts.values()) {
       if (!p.needsSave || p.retired) continue;
@@ -208,7 +202,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
         for (const [url, v] of p.validators) if (v.number && !p.details.has(v.number)) p.validators.delete(url);
         trimMap(p.validators, 300, v => +v?.at || 0);
         const details = Object.fromEntries([...p.details].map(([k, d]) => [k, trimDetail(d)]));
-        jobs.push([p.file, {
+        jobs.push([p, {
           ...head,
           repo: p.repo,
           entities: Object.fromEntries(p.entities),
@@ -218,17 +212,35 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
         }]);
       } else if (p.kind === "cards") {
         trimMap(p.cards, 600, e => +e?.at || 0);
-        jobs.push([p.file, { ...head, cards: Object.fromEntries(p.cards) }]);
+        jobs.push([p, { ...head, cards: Object.fromEntries(p.cards) }]);
       } else if (p.value) {
-        jobs.push([p.file, { ...head, ...p.value }]);
+        jobs.push([p, { ...head, ...p.value }]);
       }
     }
-    if (jobs.length) {
-      flushing = flushing.then(async () => {
-        for (const [fp, d] of jobs) await writeJson(fp, d);
-      });
+    let failed = false;
+    for (const [p, data] of jobs) {
+      if (p.retired) continue;
+      try {
+        await writeJson(p.file, data);
+      } catch (error) {
+        dirReady = false;
+        if (!p.retired) p.needsSave = true;
+        if (!reported && !failed) {
+          const code = ["EIO", "ENOSPC", "EACCES", "EPERM", "EROFS", "ENOENT"].includes(error?.code) ? error.code : "storage";
+          try { onError?.(code); } catch {}
+        }
+        failed = true;
+      }
     }
-    return flushing;
+    if (jobs.length) reported = failed;
+  }
+
+  function flush() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    return flushing = flushing.then(writeDirty);
   }
 
   return {
@@ -514,7 +526,8 @@ function createProjectsData(options) {
     retire();
     const controller = new AbortController();
     const valid = () => !disposed && !controller.signal.aborted && id === key(context());
-    const data = sessionData({ ...options, session: config, valid, signal: controller.signal, storageReady: clearing?.catch(() => null) });
+    const storageReady = pending.size || clearing ? Promise.allSettled([...pending, clearing]) : null;
+    const data = sessionData({ ...options, session: config, valid, signal: controller.signal, storageReady });
     active = { id, data, controller };
     data.subscribe(event => { if (valid()) notify(event); });
     return data;
@@ -582,9 +595,15 @@ function postBox(app, account, item) {
   return { read, replace, active };
 }
 
-function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady }) {
+function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady, onCacheError }) {
   const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
-  const db = createProjectsStore({ app, pluginDir, now, storageReady });
+  const db = createProjectsStore({
+    app, pluginDir, now, storageReady,
+    onError(code) {
+      logger?.warn?.("projects.cache-failed", { code });
+      if (valid()) onCacheError?.();
+    },
+  });
   const tracker = createRateTracker({ now });
   const layer = optimisticLayer({ app });
   const listeners = new Set();

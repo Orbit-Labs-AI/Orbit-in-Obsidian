@@ -11,6 +11,7 @@ module.exports = Object.assign({}, require("./common"), {
   "The post was not sent; your text is saved on this device.": "回复未发出，原文已保存在本机。",
   "GitHub did not merge the pull request.": "GitHub 没有合并这个拉取请求。",
   "The GitHub connection changed. Check the account and try again.": "GitHub 连接已变更，请核对账号后重试。",
+  "The offline copy could not be saved; your work on GitHub is unchanged.": "离线副本保存失败，GitHub 上的内容不受影响。",
   "Some GitHub cache files could not be cleared. Try again.": "部分 GitHub 缓存文件未能清除，请重试。",
   "The page, review or destination changed. Open Publish again.": "页面、审阅状态或发布目标有变，请重新打开发布窗口。",
   "Wait for Orbit Identity to verify the page review before publishing.": "请等待 Orbit 身份核实页面审阅状态后再发布。",

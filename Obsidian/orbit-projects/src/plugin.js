@@ -291,6 +291,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.dataLayer = require("../../orbit-core/projects/engine").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
         pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
+        onCacheError: () => { if (this.active) new Notice(t("The offline copy could not be saved; your work on GitHub is unchanged.")); },
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
