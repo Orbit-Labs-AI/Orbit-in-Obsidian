@@ -315,7 +315,7 @@ class ReminderView extends ItemView {
     const ready = safely(() => this.plugin.current(actor, api), false);
     if (!ready && this.canKeep(actor)) return this.stall();
     if (this.actor && actor !== this.actor) this.resetShell();
-    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data.rows, actor, api, "", true);
+    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data, true, { record: false });
     if (this.reading && this.reading.actor === actor && this.reading.api === api) {
       this.reading.again = true;
       return this.reading.done;
@@ -351,14 +351,14 @@ class ReminderView extends ItemView {
     this.stalled = 0;
     clearTimeout(this.retryTimer);
     if (!error) this.hasLive = true;
-    this.paint(rows, actor, api, error, immediate);
+    this.paint({ rows, actor, api, error }, immediate);
   }
-  paint(rows, actor, api, error, immediate) {
+  paint({ rows, actor, api, error }, immediate, listOptions) {
     const shell = this.ensureShell(), p = this.plugin, now = Date.now(), d = new Date(now);
     const dayStamp = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, rev = p.markRevision || 0;
-    const activity = error ? [] : p.activityEntries(actor, api, rows);
-    const lists = error ? { open: [], archived: [] } : p.todoList(rows, api, actor, now);
-    const seen = error ? new Map() : p.arrivals(actor, lists.open);
+    const activity = error ? [] : p.activityEntries(actor, api, rows, listOptions);
+    const lists = error ? { open: [], archived: [] } : p.todoList(rows, api, actor, now, listOptions);
+    const seen = error ? new Map() : p.arrivals(actor, lists.open, listOptions);
     const tmDeps = [lists, seen, actor, rev];
     let tm = !error && this.todoViewMemo && sameDeps(this.todoViewMemo.deps, tmDeps) ? this.todoViewMemo : null;
     if (!tm) {
@@ -667,19 +667,22 @@ class ReminderView extends ItemView {
     const places = built ? new Map() : this.places(list), top = built ? 0 : list.scrollTop;
     const firstPaint = Math.max(1, Math.ceil(24 / Math.max(1, plan.filter(([, , o]) => o).length)));
     let opened = 0;
-    for (const [id, rows, open] of plan) {
-      const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
-      const draw = () => {
+    const draw = () => {
+      for (const [id, rows, open] of plan) {
+        const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
         this.paneState(pane, rows.length, open || emptying);
         if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint, planned.get(id)); }
         else this.clearPane(pane);
-      };
-      if (open && !pane.total && !pane.open && !built && !tabChanged) {
-        pane.keyed ||= this.rowList(pane);
-        pane.keyed.around(draw);
-      } else draw();
-      if (emptying) this.foldWhenLeft(pane);
+        if (emptying) this.foldWhenLeft(pane);
+      }
+    };
+    const opening = [];
+    if (!built && !tabChanged) for (const [id, , open] of plan) {
+      const pane = this.panes.get(id);
+      if (open && !pane.total && !pane.open) opening.push(pane.keyed ||= this.rowList(pane));
     }
+    if (opening.length) opening[0].around(draw, opening.slice(1));
+    else draw();
     this.menus = new Map([...this.panes.values()].flatMap(p => [...p.drawn].map(([id, i]) => [id, i.menus])));
     this.box.classList.toggle("is-collapsed", !opened);
     qs(list, ":scope > .orbit-notify-panes-empty")?.remove();

@@ -77,15 +77,73 @@ test("a reply under way stays in its card with its text when a newer comment lea
   same(field(), null, "a sent reply leaves the card");
 }));
 
-test("a reply under way is back in its card with its text after the inbox was closed and opened again", () => scene({}, async ({ view, plugin, reply }, env) => {
+test("a reply under way is back in its card with its text when the inbox opens again, also when a newer comment leads the card by then", () => scene({}, async ({ view, plugin, reply, newer }, env) => {
   reply("Half a sentence");
   await view.onClose();
+  await newer();
   const again = openView(env, env.ReminderView, plugin);
-  await again.onOpen();
-  await env.advance(2000);
-  assert.equal(again.contentEl.querySelector(CARD + " textarea")?.value, "Half a sentence");
-  await again.onClose();
+  try {
+    await again.onOpen();
+    await env.advance(2000);
+    assert.equal(again.contentEl.querySelector(CARD).dataset.comment, "comment-3");
+    assert.equal(again.contentEl.querySelector(CARD + " textarea")?.value, "Half a sentence");
+    assert.match(again.contentEl.querySelector(".orbit-notify-composer-for").textContent, /Alice/);
+  } finally { await again.onClose(); }
 }));
+
+test("Send and Cancel stay focusable but cannot interrupt a pending reply, and a failed send keeps keyboard focus", async () => {
+  let reject;
+  await scene({ add: (request, posted) => new Promise((_, no) => { posted.push(request); reject = no; }) }, async ({ card, reply, doc, posted }, env) => {
+    const input = reply("Checked");
+    const send = card().querySelector('[data-action="send"]'), cancel = card().querySelector('[data-action="cancel"]');
+    send.focus();
+    send.click();
+    await env.advance(200);
+    for (const button of [send, cancel]) {
+      assert.ok(!button.disabled, "a browser drops focus when a button is disabled");
+      assert.equal(button.getAttribute("aria-disabled"), "true");
+    }
+    cancel.click();
+    send.click();
+    assert.ok(input.isConnected && input.readOnly);
+    reject(new Error("Document thread changed. Review it before replying."));
+    await env.advance(500);
+    assert.equal(posted.length, 1);
+    same(doc.activeElement, send, "focus stays on Send for retry");
+    assert.ok(send.isConnected && !input.readOnly);
+    for (const button of [send, cancel]) assert.notEqual(button.getAttribute("aria-disabled"), "true");
+  });
+});
+
+test("a reply that is open in two inboxes has one text, is sent once and tells both why it failed", async () => {
+  let refuse;
+  await scene({ add: (request, posted) => { posted.push(request); return new Promise((_, no) => { refuse = no; }); } }, async ({ view, plugin, reply, key, field, posted }, env) => {
+    const second = openView(env, env.ReminderView, plugin), there = selector => second.contentEl.querySelector(selector);
+    try {
+      await second.onOpen();
+      await env.advance(1000);
+      reply("From the first");
+      there(CARD + ' [data-action="reply"]').click();
+      assert.equal(there(FIELD).value, "From the first");
+      there(FIELD).value = "From the second";
+      env.fire(there(FIELD), "input");
+      assert.equal(field().value, "From the second");
+      key({ key: "Enter", ctrlKey: true });
+      key({ key: "Enter", ctrlKey: true }, there(FIELD));
+      there('.orbit-notify-composer [data-action="send"]').click();
+      await env.advance(500);
+      assert.deepEqual(posted.map(item => item.text), ["From the second"]);
+      refuse(new Error("Document thread changed. Review it before replying."));
+      await env.advance(500);
+      for (const inbox of [view, second]) {
+        assert.notEqual(inbox.contentEl.querySelector(".orbit-notify-composer [role=alert]").textContent, "");
+        assert.equal(inbox.contentEl.querySelector(FIELD).readOnly, false);
+      }
+      there('.orbit-notify-composer [data-action="cancel"]').click();
+      assert.deepEqual([view, second].map(inbox => inbox.contentEl.querySelectorAll(FIELD).length), [0, 0]);
+    } finally { await second.onClose(); }
+  });
+});
 
 test("a language switch and a reload of Identity keep a reply under way: the text and the focus stay, and the buttons follow the language", () => scene({}, async ({ api, plugin, view, card, field, reply, doc }, env) => {
   const labels = () => [...card().querySelectorAll(".orbit-notify-composer button")].map(button => button.textContent);
