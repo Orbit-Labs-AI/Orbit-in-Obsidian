@@ -159,7 +159,7 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 
 ## 迁移协作存储
 
-只有从 0.0 版本开始使用的知识库才需要：它的共享记录还在 `Agent/collaboration/` 里。由团队的拍板成员在 Orbit Identity 的设置里点击**迁移存储**。那里的列表会显示谁的设备还在运行旧版本，请等他们更新。迁移中途停下时，点击**完成迁移**。[迁移时会发生什么](../../../agent/orbit-collab/contract/store.zh-CN.md#迁移协作存储)
+只有从 0.0 版本开始使用的知识库才需要：它的共享记录还在 `Agent/collaboration/` 里。由团队的拍板成员在 Orbit Identity 的设置里点击**迁移存储**。那里的列表会显示谁的设备还在运行旧版本，请等他们更新。迁移中途停下时，点击**完成迁移**。迁移时会发生什么，见[契约](../../../agent/orbit-collab/contract/store.zh-CN.md#迁移协作存储)。
 
 ## 清理
 

@@ -128,7 +128,7 @@ The checksums come from `shasum -a 256 .obsidian/plugins/orbit-board/main.js` an
 
 Anybody who can push could write your name into a commit. If this matters to your team, sign: then a change of the team's files counts only with your key. Members need no key.
 
-1. On each of your devices, create a key and show it to Git, in the folder of the vault:
+1. On each of your devices, create a key and tell Git about it, in the folder of the vault:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/orbit_signing
@@ -138,7 +138,7 @@ git config commit.gpgsign true
 ssh-keygen -lf ~/.ssh/orbit_signing.pub
 ```
 
-2. The last line shows the fingerprint, `SHA256:…`. Tell it to every member in person or on another way outside the vault. They enter it in the settings of Orbit Sync under **Pin a fingerprint in advance**.
+2. The last line shows the fingerprint, `SHA256:…`. Give it to every member in person or in another way outside the vault. They enter it in the settings of Orbit Sync under **Pin a fingerprint in advance**.
 3. Create `Tools/obsidian/allowed_signers` with one line for each key: your login, then `namespaces="git"`, then the content of the `.pub` file, as in `alice namespaces="git" ssh-ed25519 AAAA…`.
 4. Orbit Sync signs this file and sends it. From now on a change without your signature does not count, not even one that you make on github.com. Make it again in the vault.
 5. On another device, look under **Maintainer key** whether your fingerprint stands there.
@@ -159,7 +159,7 @@ Add a login to `maintainers` in `sync.json`, or take one off. What a former main
 
 ## Move the store
 
-Only a vault that began with a build of 0.0 needs this: its shared records still lie in `Agent/collaboration/`. The team's tie-breaker chooses **Move the store** in the settings of Orbit Identity. The list there shows whose devices still run an old build; wait for them. If the move stops half way, **Finish the move** ends it. [What happens then](../../../agent/orbit-collab/contract/store.md#moving-the-store)
+Only a vault that began with a build of 0.0 needs this: its shared records still lie in `Agent/collaboration/`. The team's tie-breaker chooses **Move the store** in the settings of Orbit Identity. The list there shows whose devices still run an old build; wait for them. If the move stops half way, **Finish the move** ends it. The [contract](../../../agent/orbit-collab/contract/store.md#moving-the-store) says what happens then.
 
 ## Clean up
 
