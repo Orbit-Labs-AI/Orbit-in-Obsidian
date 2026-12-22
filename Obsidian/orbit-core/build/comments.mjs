@@ -93,10 +93,11 @@ export function scanJavaScript(source) {
   const fail = (msg, at) => { throw new SyntaxError(`${msg} at ${posDesc(text, at)}`); };
   const push = (type, start, end, ctrl = false, blk = false) => {
     const tok = { type, value: text.slice(start, end), start, end };
+    if (type === "template" && text[start] === "`") tok.afterExpression = !expressionAllowed();
     tokens.push(tok); prev2 = prev; prev = tok; prevCtrl = ctrl; prevBlock = blk;
   };
   const isMember = () => prev2?.type === "punct" && (prev2.value === "." || prev2.value === "?.");
-  const regexOk = () => {
+  const expressionAllowed = () => {
     if (!prev) return true;
     if (prev.type === "name") return !isMember() && EXPR_KW.has(prev.value);
     if (prev.type === "template") return prev.value.endsWith("${");
@@ -166,7 +167,7 @@ export function scanJavaScript(source) {
     }
     if (c === "(") { parens.push({ ctrl: opensCtrl(), start: i }); push("punct", i, ++i); continue; }
     if (c === ")") { const opened = parens.pop(); if (!opened) fail("Unbalanced )", i); push("punct", i, ++i, opened.ctrl, false); continue; }
-    if (c === "/" && regexOk()) {
+    if (c === "/" && expressionAllowed()) {
       const s = i++;
       let inCls = false;
       for (;;) {
@@ -186,7 +187,7 @@ export function scanJavaScript(source) {
       while (i < len && isIdPart(text[i])) scanIdChar();
       const name = text.slice(s, i);
       if (name === "async" || name === "function" || name === "class") {
-        const expression = regexOk() && !startsStatement() && ![".", "?.", "export", "default"].includes(prev.value);
+        const expression = expressionAllowed() && !startsStatement() && ![".", "?.", "export", "default"].includes(prev.value);
         if (name === "async") asyncExpression = expression;
         else if (expression || (name === "function" && prev?.value === "async" && asyncExpression)) context().pendingExpression = true;
       }

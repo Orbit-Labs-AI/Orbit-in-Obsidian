@@ -365,6 +365,36 @@ describe("shipped module text", () => {
     }
   });
 
+  it("escapes templates following await, yield and for-of without changing their values", async t => {
+    const source = [
+      "async function run() {",
+      `  const text = await \`${CJK_MIDDLE}\${1}\`;`,
+      `  for (const ch of \`${CJK_HELLO}\`) if (ch) return text + ch;`,
+      "}",
+      `function* generate() { yield \`${CJK_TEAM}\`; }`,
+      "module.exports = { run, generate };",
+    ].join("\n");
+    const root = await temporaryTree({ "entry.js": source });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    assert.ok(isAscii(asciiJavaScript(source)));
+    const { bundle } = await bundleCommonJs({ entryFile: path.join(root, "entry.js"), sourceRoot: root });
+    assert.ok(isAscii(bundle));
+    const shipped = evaluateBundle(bundle);
+    assert.equal(await shipped.run(), CJK_MIDDLE + "1" + CJK_HELLO[0]);
+    assert.equal(shipped.generate().next().value, CJK_TEAM);
+  });
+
+  it("keeps raw text when a contextual keyword names a tag or a property", () => {
+    const source = [
+      "const of = String.raw, await = String.raw;",
+      "const tags = { await: of, yield: of, of, return: of };",
+      `for (const ch of of\`${CJK_MIDDLE}\`) void ch;`,
+      `module.exports = [await\`${CJK_MIDDLE}\`, of\`${CJK_MIDDLE}\`, tags.await\`${CJK_MIDDLE}\`, tags.yield\`${CJK_MIDDLE}\`, tags.of\`${CJK_MIDDLE}\`, tags.return\`${CJK_MIDDLE}\`];`,
+    ].join("\n");
+    assert.equal(asciiJavaScript(source), source);
+    assert.equal(proveShippedJavaScript(source, source.replaceAll(CJK_MIDDLE, "\\u4e2d")).ok, false);
+  });
+
   it("escapes non-ASCII text in strings, untagged templates, regular expressions, identifiers and whitespace, and keeps comments and tagged templates as written", () => {
     assert.equal(asciiJavaScript(`x = "${CJK_MIDDLE}";`), "x = \"\\u4e2d\";");
     assert.equal(asciiJavaScript(`x = "\\${CJK_MIDDLE}" + "a\\${LINE_SEPARATOR}b";`), "x = \"\\u4e2d\" + \"ab\";");
@@ -492,6 +522,16 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("refuses to ship a non-ASCII suite bundle instead of rewriting a tag's raw text", async t => {
+    const { root, obsidianRoot, build, outDir } = await kitFixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await writeFile(path.join(obsidianRoot, "alpha-plugin/src/plugin.js"), `module.exports = String.raw\`${CJK_MIDDLE}\`;`);
+    for (const args of [[], ["--check"], ["--out", outDir]]) {
+      await assert.rejects(build(args), /alpha-plugin.*non-ASCII/);
+    }
+    await assert.rejects(readFile(path.join(obsidianRoot, "alpha-plugin/main.js")), { code: "ENOENT" });
   });
 
   it("fails the build, --check and --out when a plugin stylesheet carries a kit rule or the former core block marker, and accepts a plugin's own override", async () => {

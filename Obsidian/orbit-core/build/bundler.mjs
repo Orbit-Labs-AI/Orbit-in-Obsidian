@@ -6,7 +6,7 @@ import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import vm from "node:vm";
 
-import { asciiJavaScript, asciiJson, proveShippedJavaScript } from "./ascii.mjs";
+import { asciiJavaScript, asciiJson, isAscii, proveShippedJavaScript } from "./ascii.mjs";
 import { generatedMirrorText, loadAcorn, proveCss, scanCss, scanJavaScript, stripComments } from "./comments.mjs";
 import { GENERATED_MIRRORS, PLUGIN_STYLESHEET_FILE, pluginOutputs } from "./outputs.mjs";
 
@@ -348,6 +348,7 @@ export async function runSuiteBuild({
       entryFile: path.join(obsidianRoot, name, "src/plugin.js"), sourceRoot: obsidianRoot, allowedRoots: [obsidianRoot],
       fallbackResolve, allowedExternals, forbidNodeBuiltins, forbidChildProcess, license, banner, suiteBuild, validateSyntax: true, bannedPattern,
     });
+    if (!isAscii(result.bundle)) throw new Error(`${name}/main.js contains non-ASCII text; the bundle was not written.`);
     const styleTarget = path.join(obsidianRoot, name, PLUGIN_STYLESHEET_FILE);
     const styleOut = outputs.find(o => o.kind === "stylesheet");
     const genCss = styleOut ? await composedStylesheet(obsidianRoot, styleOut, styleBanner(name), kitRules, `${name}/${PLUGIN_STYLESHEET_FILE}`) : null;
