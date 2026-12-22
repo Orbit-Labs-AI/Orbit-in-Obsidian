@@ -5,6 +5,14 @@ const id = "11111111-1111-4111-8111-111111111111";
 const path = "note.md";
 const actor = () => "alice";
 
+async function documents({ source, app }, write) {
+  const { openTaskStore, taskStoreOf } = source("orbit-core/collab/document-store.js");
+  const close = openTaskStore(app, { actor, device: () => id });
+  const store = taskStoreOf(app);
+  await store.whenReady();
+  return { read: () => store.read(path).decisionId || undefined, write: () => write(store), close, expected: id };
+}
+
 const stores = {
   async journal({ source, vault }) {
     const { Journal } = source("orbit-core/collab/journal.js");
@@ -16,27 +24,16 @@ const stores = {
       close: () => store.dispose(),
     };
   },
-  async documents({ source, app }) {
-    const { openTaskStore, taskStoreOf } = source("orbit-core/collab/document-store.js");
-    const close = openTaskStore(app, { actor, device: () => id });
-    const store = taskStoreOf(app);
-    await store.whenReady();
-    return {
-      read: () => store.read(path).decisionId || undefined,
-      write: () => store.saveDocument(path, { decisionId: id }),
-      close, expected: id,
-    };
-  },
-  async legacy({ source, vault }) {
-    const { createUnifiedStore } = source("orbit-core/storage/unified-store.js");
-    const store = createUnifiedStore({ adapter: vault.adapter, folderOf: () => "records/tasks-db", actor, device: () => id });
-    await store.load();
-    return {
-      read: () => store.getDocMeta(path)?.label,
-      write: value => store.setDocMeta(path, { label: value }),
-      close: () => store.dispose(),
-    };
-  },
+  documents: input => documents(input, store => store.saveDocument(path, { decisionId: id })),
+  legacy: input => documents(input, async store => {
+    const { adapter } = input.vault;
+    const { place } = input.source("orbit-core/collab/store-layout.js");
+    const folder = place("tasksDb") + "/2026-11";
+    await adapter.mkdir(folder);
+    const row = { schema: 1, eventId: id, kind: "doc-meta", op: "update", path, at: "2026-11-10T12:00:00.000Z", seq: 1, actor: actor(), device: id, patch: { decisionId: id } };
+    await adapter.write(folder + "/alice--" + id + ".jsonl", JSON.stringify(row) + "\n");
+    await store.reload();
+  }),
   async history({ source, vault }) {
     const { HistoryStore } = source("orbit-collab-core/history-store.js");
     const { recordAt } = source("orbit-core/collab/store-layout.js");
@@ -44,7 +41,7 @@ const stores = {
     return {
       read: async () => (await store.query("task-1"))[0]?.note,
       async write(note) {
-        const at = new (vault.clock.globals().Date)().toISOString();
+        const at = new Date(vault.clock.now()).toISOString();
         const file = recordAt("history", id, at);
         await vault.adapter.mkdir(file.slice(0, file.lastIndexOf("/")));
         const entry = { schema: 1, id, observedBy: actor(), at, action: "task-update-intent", actor: actor(), taskId: "task-1", before: [], after: [], note };
