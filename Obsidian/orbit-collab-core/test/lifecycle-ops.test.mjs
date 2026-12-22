@@ -174,6 +174,7 @@ describe("restoring, and records without evidence", () => {
     await device.service.writeOp(legacy(13, "partial"));
     await device.restart();
     assert.deepEqual(device.operations(), ["delete:rolled-back", "delete:partial"]);
+    assert.match(device.notices.join(), /An earlier Orbit recorded this delete without what the files held/);
     await assert.rejects(device.service.retry(ID(13)), /An earlier Orbit recorded this delete without what the files held/);
     assert.deepEqual([device.has("Dir/a.md"), device.has("Attachments/a.png"), device.trashed], [true, true, []]);
   });

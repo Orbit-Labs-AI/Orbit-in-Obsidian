@@ -60,6 +60,7 @@ const REASONS = {
   touched: () => t("Orbit was interrupted before this file, and it was moved or saved since. Try again if it should still go."),
 };
 const explain = ({ reason, error }) => (error ? err(error) : REASONS[reason]());
+const unrecorded = op => t("An earlier Orbit recorded this {action} without what the files held, so it cannot be tried again. Do it once more for what is still there.", { action: t(op.action) });
 
 const meta = n => ({ title: n?.title || "", owner: n?.owner || "", people: [...(n?.people || [])], status: n?.status || "", source: n?.home?.path || "", written: n?.written || "person" });
 
@@ -1555,10 +1556,10 @@ class LifecycleService {
       await this.current();
       const host = this.stepHost(op.actor), start = await byFacts(op, host), isMine = op.actor === this.actor(), { rows } = shapeOf(op);
       if (isMine && rows.size) return perform(start, host);
-      const why = isMine ? REASONS.changed() : t("Another account is signed in on this device now.");
+      const why = isMine ? unrecorded(op) : t("Another account is signed in on this device now.");
       const end = abandoned(start.operation, shapeOf(op).roots.filter(({ path }) => !rows.size || !isTaken(start.operation, path)).map(({ path }) => ({ target: path, error: why })));
       await this.writeOp(end);
-      return { operation: end, problems: [{ target: op.documents[0].path, reason: isMine ? "changed" : "account" }] };
+      return { operation: end, problems: [{ target: op.documents[0].path, ...(isMine ? { error: new Changed(why) } : { reason: "account" }) }] };
     }, { operationId: op.id });
     const action = t(op.action), of = reason => problems.filter(p => p.reason === reason);
     if (of("account").length) this.tell(t("An interrupted {action} by @{actor} was not finished, because another account is signed in on this device now.", { action, actor: op.actor }));
@@ -1571,7 +1572,7 @@ class LifecycleService {
   async again(op) {
     const actor = this.actor(), { operation, problems } = await this.withSync(async () => {
       await this.current();
-      chk(shapeOf(op).rows.size, t("An earlier Orbit recorded this {action} without what the files held, so it cannot be tried again. Do it once more for what is still there.", { action: t(op.action) }));
+      chk(shapeOf(op).rows.size, unrecorded(op));
       this.assertGoing(actor);
       const host = this.stepHost(actor);
       return perform(await byPerson(op, host), host);
