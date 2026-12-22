@@ -28,6 +28,7 @@ const boardLayoutMod = () => require("./board-layout");
 const accountStateMod = () => require("./account-state");
 const relevanceMod = () => require("./relevance");
 const compactMod = () => require("./history-compact");
+const holdMod = () => require("./sync-hold");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
@@ -1681,40 +1682,29 @@ class WorkspaceService {
     }));
   }
   async idle(actor) { await this.quiet(); this.assertActor(actor); }
-  syncApi() {
-    const api = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    return typeof api?.pause === "function" && typeof api?.resume === "function" && typeof api?.status === "function" ? api : null;
-  }
   async compactHistory({ dryRun = false } = {}) {
     this.assertWrite();
     const actor = this.actor;
     await this.idle(actor);
+    const installed = this.app.plugins?.plugins?.["orbit-sync"], id = "history-compaction";
+    let isWhole = !installed?.api?.status?.()?.holds?.some(h => h.operationId === id);
     const run = () => compactMod().compactHistory(this.historyStore, {
-      dryRun, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")),
+      dryRun, check: async () => this.assertActor(actor), prepare: () => { isWhole = false; return this.ensureFolder(place("historyPacks")); },
     });
     if (dryRun) return run();
-    const sync = this.syncApi();
-    let state = "none";
-    if (sync) {
-      let held = null;
-      try { held = sync.status()?.paused || null; } catch { held = null; }
-      if (held) state = "held";
-      else { try { await sync.pause(0); if (sync.status()?.paused) state = "paused"; } catch { state = "none"; } }
-    }
-    let res;
-    try { res = await run(); }
-    catch (e) {
-      this.warn("history.compact-failed", { error: errName(e) });
-      fail(state === "paused"
-        ? t("History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.", { error: errMsg(e) })
-        : errMsg(e));
-    }
-    if (res.removed || res.packs.length) {
-      try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }
-      catch (e) { this.warn("history.compact-record-failed", { error: errName(e) }); }
-    }
-    if (state === "paused") await sync.resume();
-    return { ...res, sync: state };
+    return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operation: { id, isOver: () => isWhole } }, async () => {
+      let res;
+      try { res = await run(); isWhole = true; }
+      catch (e) {
+        this.warn("history.compact-failed", { error: errName(e) });
+        fail(isWhole ? errMsg(e) : t("History compaction stopped before it finished: {error}. Run the compaction again to finish it.", { error: errMsg(e).replace(/[.。]$/, "") }));
+      }
+      if (res.removed || res.packs.length) {
+        try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }
+        catch (e) { this.warn("history.compact-record-failed", { error: errName(e) }); }
+      }
+      return { ...res, sync: installed ? "paused" : "none" };
+    });
   }
 
   validateRelations(id, values, previous = null) {
@@ -2399,9 +2389,9 @@ class WorkspaceService {
           result.skipped = "nothing-eligible";
           return result;
         }
-        const sync = await this.quietSync();
-        if (!sync.ok) { result.skipped = sync.reason; this.tidyAfter = Date.now() + 600000; return result; }
-        try {
+        const { withSyncHold, whyNotSettled } = holdMod(), unsettled = await whyNotSettled(this.app);
+        if (unsettled) { result.skipped = unsettled; this.tidyAfter = Date.now() + 600000; return result; }
+        await withSyncHold(this.app, { reason: "moving finished tasks" }, async () => {
           await this.scan();
           await this.enqueue(async () => {
             this.assertActor(actor);
@@ -2419,12 +2409,12 @@ class WorkspaceService {
           });
           if (result.failed) this.tidyAfter = Date.now() + 600000;
           await this.scan();
-        } finally { await sync.release(); }
+        });
         return result;
       } catch (e) {
-        result.skipped = "failed";
+        result.skipped = e?.beforeWork ? "sync-busy" : "failed";
         this.tidyAfter = Date.now() + 600000;
-        this.warn("tasks.rollover-failed", { error: errName(e) });
+        if (!e?.beforeWork) this.warn("tasks.rollover-failed", { error: errName(e) });
         return result;
       } finally {
         span?.end({ returned: result.returned, rolled: result.rolled, deduplicated, pages: result.pages.length, failed: result.failed, skipped: result.skipped });
@@ -2572,22 +2562,6 @@ class WorkspaceService {
       p.get(page).push(...ids);
     }
     return p;
-  }
-  async quietSync() {
-    const sync = this.syncApi(), noop = async () => {}, nope = reason => ({ ok: false, reason, release: noop });
-    if (!sync) return { ok: true, reason: "", release: noop };
-    const status = () => { try { return sync.status() || {}; } catch { return {}; } };
-    if (status().paused) return nope("sync-paused");
-    if (["off", "unsupported"].includes(status().state)) return { ok: true, reason: "", release: noop };
-    try { if (typeof sync.syncNow === "function") await sync.syncNow(); } catch { return nope("sync-failed"); }
-    const after = status();
-    if (after.state !== "synced" || after.behind || after.paused) return nope("sync-not-settled");
-    try { await sync.pause(120000); } catch { return nope("sync-failed"); }
-    if (!status().paused) return nope("sync-failed");
-    return {
-      ok: true, reason: "",
-      release: async () => { try { await sync.resume(); } catch (e) { this.warn("tasks.rollover-resume-failed", { error: errName(e) }); } },
-    };
   }
   rolledDocument(member, p, eol) {
     const { MANAGED_NOTICE, rolledTitle, emptyRegion } = personalMod();

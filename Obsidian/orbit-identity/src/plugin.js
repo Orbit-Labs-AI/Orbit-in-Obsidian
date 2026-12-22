@@ -444,7 +444,7 @@ class OrbitIdentityPlugin extends Plugin {
       sched("identity:collaboration", "user", () => this.startCollaboration(), ["identity:actor"]);
       sched("identity:sync-bootstrap", "idle", () => this.bootstrapSync());
       if (currentLayout() === 2) sched("identity:legacy-tidy", "idle", () => this.tidyStore());
-      else sched("identity:store-move", "idle", () => this.noteUnfinishedMove());
+      sched("identity:store-move", "idle", () => this.noteUnfinishedMove());
     });
   }
 

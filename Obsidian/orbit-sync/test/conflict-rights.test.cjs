@@ -3,7 +3,8 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { VERSIONS, createConflicts } = require("./conflict-vault.cjs");
 const { t: say } = require("../../orbit-core/runtime/i18n");
-const { parseProtection, rulesFor } = require("../src/protection");
+const { rulesFor } = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
 
 const CHOICES = { "notes/passage.md": ["keep", "theirs", "both"], "notes/property.md": ["keep", "theirs"], "notes/deleted.md": ["keep", "theirs"], "data/plan.json": ["keep", "theirs"], "img/plan.png": ["keep", "theirs", "both"] };
 const refused = (message, values) => ({ message: say(message, values) });

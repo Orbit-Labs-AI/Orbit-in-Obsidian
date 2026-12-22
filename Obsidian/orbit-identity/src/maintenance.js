@@ -7,15 +7,15 @@ const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { REFUSALS } = require("../../orbit-collab-core/properties");
+const { withSyncHold } = require("../../orbit-collab-core/sync-hold");
 const { OrbitModal, fail, refuse, div, span, pluginApi, openNote, button, banner, listRow, windowed, messageOf } = require("./ui");
-const { waitForSyncPause } = require("./store-ops");
 
 const DAY = 86400000;
 const INSTALL_LEFTOVER = /^\.orbit-[a-z0-9-]+-(?:backup|install)\.[A-Za-z0-9]+$/;
 const DEVICE_FILE = /--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/;
 const INDEX_MIN_BUILD = "0.0.9+2026.11.06-dev.1";
 const README_MIN_BUILD = "0.0.9+2026.12.03-dev.17";
-const SYNC_PAUSE_MS = 30000;
+const REBUILD_MS = 30000;
 const CLEAN_OP_MS = 15000;
 const SILENT_DAYS = 180;
 
@@ -175,29 +175,22 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
   const actor = plugin.getActor();
   if (!actor) throw refuse(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
   if (shared && !plugin.isAdmin(actor)) throw refuse(t("Only a maintainer can clean up shared files."), "FORBIDDEN");
-  const items = shared ? await sharedItems(plugin) : await deviceItems(plugin);
-  if (dryRun) return { dryRun, shared, blocked: blocked(plugin), items };
+  if (dryRun) return { dryRun, shared, blocked: blocked(plugin), items: await (shared ? sharedItems : deviceItems)(plugin) };
   const reason = blocked(plugin);
   if (reason) throw refuse(reason, "NOT_READY");
   if (plugin.cleaning) throw refuse(t("Orbit is already cleaning up. Please wait."), "CONFLICT");
   plugin.cleaning = true;
-  const spanLog = plugin.logger?.span?.("maintenance.clean", { shared });
-  const done = [], failed = [];
-  const sync = shared ? pluginApi(plugin.app, "orbit-sync") : null;
-  let paused = false;
   try {
-    if (shared) {
-      plugin.workspaceService.assertWrite();
-      if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function") {
-        fail("Orbit Sync must sync this device to clean up shared files, so the team receives them as one commit.");
-      }
-      if (!sync.status?.()?.paused) {
-        await withTimeout(sync.pause(0), SYNC_PAUSE_MS, "Orbit Sync pause");
-        await waitForSyncPause(sync, plugin, SYNC_PAUSE_MS, t("Orbit Sync did not pause, so nothing was removed."));
-        paused = true;
-      }
-    }
-    const vault = plugin.app.vault;
+    if (!shared) return await removeItems(plugin, false);
+    plugin.workspaceService.assertWrite();
+    return await withSyncHold(plugin.app, { reason: "cleaning up shared files", required: true }, () => removeItems(plugin, true));
+  } finally { plugin.cleaning = false; }
+}
+
+async function removeItems(plugin, shared) {
+  const spanLog = plugin.logger?.span?.("maintenance.clean", { shared }), done = [], failed = [];
+  try {
+    const items = await (shared ? sharedItems : deviceItems)(plugin), vault = plugin.app.vault;
     for (const item of items.filter(e => e.action === "delete")) {
       try {
         if (await removeItem(plugin.app, item)) done.push(item);
@@ -215,17 +208,10 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
       }
       plugin.lifecycle?.reindex?.();
     }
-    if (!shared) await withTimeout(rebuild(plugin), SYNC_PAUSE_MS, "Maintenance rebuild");
-    spanLog?.end?.({ removed: done.length, failed: failed.length });
+    if (!shared) await withTimeout(rebuild(plugin), REBUILD_MS, "Maintenance rebuild");
     if (failed.length) plugin.logger?.warn?.("maintenance.clean-failed", { shared, failed: failed.length, paths: failed.slice(0, 5).map(i => i.path) });
-    return { dryRun, shared, removed: done, failed, rebuilt: shared ? [] : items.filter(i => i.action === "rebuild").map(i => i.what) };
-  } finally {
-    plugin.cleaning = false;
-    if (paused) {
-      try { await withTimeout(sync.resume(), SYNC_PAUSE_MS, "Orbit Sync resume"); }
-      catch (error) { plugin.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: error.message }))); }
-    }
-  }
+    return { dryRun: false, shared, removed: done, failed, rebuilt: shared ? [] : items.filter(i => i.action === "rebuild").map(i => i.what) };
+  } finally { spanLog?.end?.({ removed: done.length, failed: failed.length }); }
 }
 
 const WHAT = Object.freeze({
