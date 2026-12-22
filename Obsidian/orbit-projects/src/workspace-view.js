@@ -78,6 +78,7 @@ class ProjectsView extends ItemView {
 
   onClose() {
     this.closed = true;
+    this.resumeAge = null;
     for (const k of ["cancelDraw", "cancelVisible", "stopPolling"]) { this[k]?.(); this[k] = null; }
     this.contentEl.ownerDocument.defaultView?.clearTimeout(this.publishedTimer);
     for (const off of this.listeners || []) off();
@@ -198,6 +199,7 @@ class ProjectsView extends ItemView {
     this.drawBanners(mode, project);
     this.drawBody(mode, project);
     this.drawFreshness(mode);
+    if (this.resumeAge != null && this.shownNow()) this.refreshWhenVisible(this.resumeAge);
     if (this.focusAfterDraw !== null && mode === "list") {
       const k = this.focusAfterDraw;
       this.focusAfterDraw = null;
@@ -499,13 +501,24 @@ class ProjectsView extends ItemView {
     this.invalidate();
   }
 
-  onWindowFocus() {
+  onWindowFocus() { this.refreshWhenVisible(REVALIDATE_AFTER_MS); }
+  onOnline() { this.refreshWhenVisible(0); }
+
+  refreshWhenVisible(age) {
     if (this.closed) return;
+    const threshold = Math.min(this.resumeAge ?? age, age);
+    if (!this.shownNow()) {
+      this.resumeAge = threshold;
+      this.invalidate();
+      return;
+    }
+    this.resumeAge = null;
     const mode = this.mode();
     const shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
-    if (shown && (!shown.fetchedAt || Date.now() - shown.fetchedAt >= REVALIDATE_AFTER_MS)) void this.revalidate({ quiet: true });
+    const project = this.current();
+    if (project && shown) void this.plugin.repoStates?.revalidate(project.repo);
+    if (shown && (!threshold || !shown.fetchedAt || Date.now() - shown.fetchedAt >= threshold)) void this.revalidate({ quiet: true });
   }
-  onOnline() { if (!this.closed) void this.revalidate({ quiet: true }); }
 
   onNoteChange(file, oldPath) {
     if (typeof file?.path === "string") this.publishedMemo.delete(file.path);

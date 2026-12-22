@@ -54,7 +54,10 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this._connection) {
       const g = github();
       this._connection = auth().createConnection(this.app, {
-        gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
+        gitBinary: () => {
+          const sync = this.app.plugins?.plugins?.["orbit-sync"];
+          return typeof sync?.api?.gitBinary === "function" ? sync.api.gitBinary() : sync?.local?.gitBinary || "";
+        },
         cwd: () => this.app.vault.adapter?.getBasePath?.(),
         allowLoopbackHttp: () => g.loopbackHttpAllowed(),
         http: (...a) => this.http(...a),
@@ -271,10 +274,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (this.managedVault === null) void this.detectManagedVault();
     if (this.bindingsProblem) void this.loadBindings();
     void this.collab?.poll();
-    if (this.hasOpenView()) {
-      void this.repoStateStore?.revalidate();
-      for (const v of this.openViews()) v.onWindowFocus?.();
-    }
+    for (const v of this.openViews()) v.onWindowFocus?.();
   }
 
   onOnline(online) {
@@ -295,6 +295,7 @@ class OrbitProjectsPlugin extends Plugin {
       this.dataLayer = require("../../orbit-core/projects/engine").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
         pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
+        onCacheError: () => { if (this.active) new Notice(t("The offline copy could not be saved; your work on GitHub is unchanged.")); },
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
@@ -318,7 +319,9 @@ class OrbitProjectsPlugin extends Plugin {
     const bound = this.projectOf(file.path);
     if (bound) {
       const openLabel = t("Open project workspace");
-      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase() && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
+      const split = this.app?.plugins?.plugins?.["orbit-split-explorer"];
+      const splitHandles = bound.folder.toLowerCase() === String(file.path || "").toLowerCase()
+        && (typeof split?.api?.isSplitActive === "function" ? split.api.isSplitActive() : Boolean(split?.splitActive));
       const dupTitles = [openLabel, "Open the project workspace", "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a"];
       const dup = Array.isArray(menu.items) && menu.items.some(e => dupTitles.includes(String(e?.title ?? e?.titleEl?.textContent ?? "")));
       if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });

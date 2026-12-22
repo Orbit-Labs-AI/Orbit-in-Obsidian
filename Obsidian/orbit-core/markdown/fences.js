@@ -114,5 +114,5 @@ function fencedBlocks(text) {
 
 module.exports = {
   OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
-  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
 };
