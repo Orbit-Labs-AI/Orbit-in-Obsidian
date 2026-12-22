@@ -3,5 +3,27 @@
     "orbit-sync/src/plugin.js": [
       "role=\"button\""
     ]
+  },
+  "stand-in-printing": {
+    "orbit-sync/test/guards-conflicts.test.cjs": [
+      "app app"
+    ],
+    "orbit-sync/test/r2-correctness.test.mjs": [
+      "app plugin.app"
+    ],
+    "orbit-sync/test/shell-layout.test.mjs": [
+      "app app"
+    ],
+    "orbit-sync/test/sync-upgrade.test.mjs": [
+      "app app",
+      "app app",
+      "app app",
+      "app app",
+      "app mockApp",
+      "app mockApp",
+      "app mockApp",
+      "document el.ownerDocument",
+      "element el"
+    ]
   }
 }

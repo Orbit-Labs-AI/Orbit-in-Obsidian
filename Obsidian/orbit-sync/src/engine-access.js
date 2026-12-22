@@ -5,7 +5,7 @@ const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
 const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { mergeFile } = require("./merge");
-const { keptFolder } = require("./protection");
+const { keptFolder, isProtected } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
   chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
@@ -156,6 +156,19 @@ class AccessPart {
       }
     }
     return refused;
+  }
+
+  async refusalAt(p, action) {
+    const waiting = { reason: "loading", owners: [], pending: true };
+    try {
+      const protection = await this.hooks.protection?.(), guard = await this.hooks.access?.();
+      if (isProtected(p, protection?.rules)) return protection.hold ? waiting : { reason: "protected", owners: [], pending: false };
+      const refused = guard?.rules ? this.pathRefusals([p], () => action, guard).get(p) : null;
+      if (!refused) return null;
+      const context = { rules: guard.rules, enforce: true, protection: null, admins: guard.admins }, team = await this.accessContext();
+      const { held } = this.verdictOf({ path: p, action, before: await this.blobAt(`HEAD:${p}`), after: null, actor: guard.actor, context, follows: null, team });
+      return held ? { reason: guard.actor ? "folder" : "unknown", owners: refused.owners, pending: !guard.actor } : null;
+    } catch { return waiting; }
   }
 
   async rememberMoves(held) {

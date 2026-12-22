@@ -28,6 +28,7 @@ function vaultOf(files, { folders = [FOLDER], list } = {}) {
     list: list || (async dir => ({ files: [...files.keys()].filter(key => key.startsWith(`${dir}/`) && !key.slice(dir.length + 1).includes("/")), folders: [] })),
     read: async name => { if (!files.has(name)) throw Object.assign(new Error("missing"), { code: "ENOENT" }); return files.get(name); },
     remove: async name => { files.delete(name); deleted.push(name); },
+    stat: async name => (files.has(name) ? { mtime: 1, size: files.get(name).length } : null),
   };
   const vault = {
     adapter,
@@ -38,8 +39,8 @@ function vaultOf(files, { folders = [FOLDER], list } = {}) {
     modifyBinary: async (file, data) => { files.set(file.path, Buffer.from(data).toString("latin1")); },
     createBinary: async (name, data) => { files.set(name, Buffer.from(data).toString("latin1")); },
   };
-  const app = { vault, workspace: { getLeavesOfType: () => [] } };
-  const plugin = { app, conflictFolder: () => FOLDER, conflictFolders: () => folders };
+  const app = { vault, fileManager: { trashFile: vault.delete }, workspace: { getLeavesOfType: () => [] } };
+  const plugin = { app, engine: { changedSince: async () => false }, conflictFolder: () => FOLDER, conflictFolders: () => folders };
   return { store: new ConflictStore(plugin), app, deleted, processed };
 }
 const recordFile = (id, folder = FOLDER) => `${folder}/${id}.json`;
@@ -139,17 +140,49 @@ test("A passage that changed since the conflict is not guessed: the resolution s
   assert.ok(files.has(recordFile(ID1)));
 });
 
-test("A resolution writes through the open editor when the note is open, at the passage's place in the editor's text", async () => {
-  const files = new Map([["notes/plan.md", "# Plan\n\nMine.\n"], [recordFile(ID1), json(record(ID1, { from: 8, to: 14, quote: "Mine.\n", prefix: "# Plan\n\n", suffix: "", ours: "Mine.\n", theirs: "Theirs.\n" }))]]);
+test("A passage that was rewritten is not looked for elsewhere: the same words in another place stay, and a passage whose neighbours changed is still found", async () => {
+  const passage = { from: 8, to: 22, quote: "Meet on Monday.", prefix: "# Plan\n\n", suffix: "\n\n## Minutes\n", ours: "Meet on Monday.", theirs: "Meet on Friday." };
+  for (const [name, note, expected] of [
+    ["rewritten here, repeated there", "# Plan\n\nMeet on Tuesday.\n\n## Minutes\n\nMeet on Monday.\n", null],
+    ["the heading above changed", "# Plan for May\n\nMeet on Monday.\n\n## Minutes\n\nNone.\n", "# Plan for May\n\nMeet on Friday.\n\n## Minutes\n\nNone.\n"],
+    ["the heading below changed", "# Plan\n\nMeet on Monday.\n\n## Notes\n", "# Plan\n\nMeet on Friday.\n\n## Notes\n"],
+  ]) {
+    const files = new Map([["notes/plan.md", note], [recordFile(ID1), json(record(ID1, passage))]]);
+    const { store } = vaultOf(files);
+    await store.load();
+    if (expected) await store.resolve(ID1, "theirs");
+    else await assert.rejects(store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") }, name);
+    assert.equal(files.get("notes/plan.md"), expected ?? note, name);
+  }
+});
+
+test("A property keeps its place in the note's properties: the same line in the text below is not taken for it", async () => {
+  const property = { kind: "frontmatter", from: 24, to: 38, quote: "status: review", prefix: "---\nupdated: 2026-01-09\n", suffix: "\n---\n\n# Page\n", ours: "status: review", theirs: "status: done" };
+  for (const [name, note, expected] of [
+    ["changed since, repeated in the text", "---\nupdated: 2026-01-12\nstatus: draft\n---\n\nstatus: review\n", null],
+    ["every neighbour changed", "---\nupdated: 2026-01-12\nstatus: review\nOwner: bob\n---\n\n# Plan\n", "---\nupdated: 2026-01-12\nstatus: done\nOwner: bob\n---\n\n# Plan\n"],
+  ]) {
+    const files = new Map([["notes/plan.md", note], [recordFile(ID1), json(record(ID1, property))]]);
+    const { store } = vaultOf(files);
+    await store.load();
+    if (expected) await store.resolve(ID1, "theirs");
+    else await assert.rejects(store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") }, name);
+    assert.equal(files.get("notes/plan.md"), expected ?? note, name);
+  }
+});
+
+test("A resolution changes the file of an open note, at the passage's place in it, and leaves the editor to Obsidian", async () => {
+  const files = new Map([["notes/plan.md", "\uFEFF# Plan\n\nMine.\n"], [recordFile(ID1), json(record(ID1, { from: 8, to: 14, quote: "Mine.\n", prefix: "# Plan\n\n", suffix: "", ours: "Mine.\n", theirs: "Theirs.\n" }))]]);
   const { store, app, processed } = vaultOf(files);
-  let text = "\uFEFF# Plan\n\nMine.\n", saved = 0;
-  const editor = { getValue: () => text, offsetToPos: offset => offset, replaceRange: (insert, from, to) => { text = text.slice(0, from) + insert + text.slice(to); } };
-  app.workspace.getLeavesOfType = () => [{ view: { file: { path: "notes/plan.md" }, editor, save: async () => { saved += 1; } } }];
+  const touched = [], shown = "# Plan\n\nMine.\n", file = app.vault.getAbstractFileByPath("notes/plan.md");
+  app.vault.getAbstractFileByPath = (find => name => (name === file.path ? file : find(name)))(app.vault.getAbstractFileByPath);
+  const editor = { getValue: () => shown, replaceRange: () => touched.push("edit") };
+  app.workspace.getLeavesOfType = () => [{ view: { file, editor, lastSavedData: shown, dirty: false, getViewData: () => shown, save: async () => touched.push("save") } }];
   await store.load();
   await store.resolve(ID1, "theirs");
-  assert.equal(text, "\uFEFF# Plan\n\nTheirs.\n");
-  assert.equal(saved, 1);
-  assert.deepEqual(processed, []);
+  assert.equal(files.get("notes/plan.md"), "\uFEFF# Plan\n\nTheirs.\n");
+  assert.deepEqual(processed, ["notes/plan.md"]);
+  assert.deepEqual(touched, []);
 });
 
 test("A JSON record takes theirs at its pointer and keeps the file's layout; only theirs is offered", async () => {

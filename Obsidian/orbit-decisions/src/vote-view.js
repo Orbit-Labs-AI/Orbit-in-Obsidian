@@ -80,10 +80,13 @@ const teamOf = api => safely(() => {
 
 const tieBreakerOf = api => teamOf(api).tieBreaker;
 
+function availableTask(api, id) {
+  const task = api.get("task", id);
+  return !!task && !hasConflicts(task);
+}
+
 function checkTask(api, id) {
-  if (!id) return;
-  const x = api.get("task", id);
-  must(x && !hasConflicts(x), "Choose an existing, conflict-free task, or remove the task link.");
+  must(!id || availableTask(api, id), "Choose an existing, conflict-free task, or remove the task link.");
 }
 
 const voterCount = (api, eligible) => (Array.isArray(eligible) && eligible.length ? new Set(eligible).size : safely(() => (api?.getMembers?.() || []).length, 0));
@@ -416,7 +419,7 @@ function computeLinks(api, v, { add = [], remove = [] } = {}) {
     if (i >= 0) others[i] = next; else others.push(next);
   }
   if (!taskId && promote) {
-    const i = tasks.findIndex(k => { const x = api.get("task", k); return !!x && !hasConflicts(x); });
+    const i = tasks.findIndex(k => availableTask(api, k));
     if (i >= 0) { taskId = tasks[i]; tasks.splice(i, 1); }
   }
   const links = [...tasks.map(target => ({ kind: "task", target, relation: "link" })), ...others.filter(l => l.kind === "page"), ...others.filter(l => l.kind === "decision")];
@@ -458,7 +461,7 @@ module.exports = {
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
+  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
   stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,

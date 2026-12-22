@@ -10,9 +10,10 @@ const {
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
+const { doubtful, lostFiles } = require("./deletions");
 const { mergeFile, copyPath, extension } = require("./merge");
 const layoutMod = require("../../orbit-collab-core/store-layout");
-const { storePath, place, inLayout, currentLayout } = layoutMod;
+const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
@@ -22,7 +23,7 @@ const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod
 const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
-const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38], MASS_DELETE = 100;
+const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
 const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
@@ -40,7 +41,6 @@ const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change 
 const REWRITTEN = "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.";
 const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. "
   + "A maintainer removes one of the two names with Git; this device then syncs again by itself.";
-const STORE_RECORD = /^(?:collaboration\/(?:log|state)|Agent\/collaboration\/(?:events|history|packs|purged|flags|admin|documents|accounts|devices|anchors|index|conflicts|diagnostics|boards|explorer-history))\//;
 const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
 const DIAGNOSTICS = /^(?:collaboration\/log|Agent\/collaboration)\/diagnostics\/\d{4}-\d{2}\/[^/]+\.jsonl$/;
 const CATALOG = /^(?:collaboration|Agent\/collaboration)\/catalog\.json$/;
@@ -1249,31 +1249,25 @@ class SyncEngine {
     }
   }
   async holdDeletions(stage, candidates, tracked, raw) {
-    const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p)) && !STORE_RECORD.test(storeCanon(p)));
-    let lost = [];
-    if (gone.length > MASS_DELETE) {
-      if (this.deleteCheck?.raw === raw) lost = this.deleteCheck.lost;
-      else {
-        const added = stage.filter(p => !tracked.has(p) && !deletedOf(candidates.get(p)));
-        const [blobs, backMap] = await Promise.all([this.headBlobs(gone), added.length ? this.hashFiles(added) : new Map()]);
-        const back = new Set(backMap.values());
-        lost = gone.filter(p => !back.has(blobs.get(p)));
-        this.deleteCheck = { raw, lost };
-      }
-    } else this.deleteCheck = null;
-    const waiting = lost.filter(p => !this.deleteGrant.has(p));
-    if (waiting.length <= MASS_DELETE) {
+    const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p))), key = `${this.lastTips.head}\0${raw}`;
+    if (!doubtful(gone).length) this.deleteCheck = null;
+    else if (this.deleteCheck?.key !== key) {
+      const written = stage.filter(p => !deletedOf(candidates.get(p)));
+      this.deleteCheck = { key, lost: await lostFiles(this, { deleted: gone, written, tracked }) };
+    }
+    const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)));
+    if (!waiting.length) {
       if (this.state.heldDeletes) this.set({ heldDeletes: null });
       this.heldDeletions = new Set();
       if (!lost.length) this.deleteGrant = new Set();
       return stage;
     }
-    const first = !this.state.heldDeletes;
+    const first = !this.state.heldDeletes, count = waiting.length, records = waiting.filter(inStore).length;
     this.heldDeletions = new Set(waiting);
-    this.set({ heldDeletes: { at: this.state.heldDeletes?.at || this.clock.now(), count: waiting.length, paths: waiting.slice(0, 20) } });
+    this.set({ heldDeletes: { at: this.state.heldDeletes?.at || this.clock.now(), count, records, paths: waiting.slice(0, 20) } });
     if (first) {
-      this._log("warn", "sync.deletions-held", { count: waiting.length, deleted: gone.length, folders: [...new Set(waiting.map(p => p.split("/")[0]))].slice(0, 20) });
-      try { this.hooks.onDeletionsHeld?.({ count: waiting.length }); } catch {}
+      this._log("warn", "sync.deletions-held", { count, records, deleted: gone.length, folders: [...new Set(waiting.map(p => p.split("/")[0]))].slice(0, 20) });
+      try { this.hooks.onDeletionsHeld?.({ count, records }); } catch {}
     }
     return stage.filter(p => !this.heldDeletions.has(p));
   }
@@ -1560,6 +1554,12 @@ class SyncEngine {
       oursLogin, theirsLogin, copyPath: c.copyPath || "",
       ...(c.pointer !== undefined ? { pointer: c.pointer } : {}), ...(c.deletedBy ? { deletedBy: c.deletedBy } : {}), ...extra,
     };
+  }
+  async changedSince(records, p) {
+    const env = { GIT_OPTIONAL_LOCKS: "0" };
+    const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H", "HEAD", "--", ...records], { env });
+    const first = added.trim().split("\n").at(-1);
+    return first ? (await this.git.run(["diff", "--quiet", "--no-ext-diff", first, "--", p], { env, ok: [0, 1] })).code === 1 : null;
   }
   capConflictItem(item, theirs, at) {
     if (!CAP_FIELDS.some(k => capText(item[k]) === null)) return false;
@@ -2205,6 +2205,6 @@ for (const part of [AccessPart, CommitPart, PullPart]) {
 
 module.exports = {
   SyncEngine, SyncStop, pathClashes, scrubText, scrubCredentials, parseStatus, loginOf,
-  PAUSE, HOT_MS, DERIVED, MASS_DELETE, AFTER_PULL_CHECK_MS, BLOB_READ_BATCH_BYTES, KEEP_DAYS, DAY,
+  PAUSE, HOT_MS, DERIVED, AFTER_PULL_CHECK_MS, BLOB_READ_BATCH_BYTES, KEEP_DAYS, DAY,
   kindOf, isProtectedDir, hasEnvMarker, companionLocked,
 };

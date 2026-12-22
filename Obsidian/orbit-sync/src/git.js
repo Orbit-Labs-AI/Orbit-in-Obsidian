@@ -9,7 +9,7 @@ const PROMPT_ENV = {
   GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C",
 };
 const CHUNK = 6000, MUTATING_TIMEOUT_MS = 120000, MAINTENANCE_TIMEOUT_MS = 300000;
-const TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000, BLOB_BATCH = 200, BLOB_BATCH_BYTES = 64 * 1048576;
+const TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000, ENDING_GRACE_MS = 10000, BLOB_BATCH = 200, BLOB_BATCH_BYTES = 64 * 1048576;
 const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i;
 const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
 const MUTATING = new Set([
@@ -327,16 +327,33 @@ function createGit({
     ];
     const opts = { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true };
     return new Promise((resolve, reject) => {
-      let child, settled = false, expired = false, stop = () => {};
+      let child, settled = false, expired = false, ending = false, stop = () => {};
+      const end = async () => {
+        if (settled || ending) return;
+        ending = true;
+        stop();
+        const started = await startedBy(child);
+        if (settled) return;
+        signalAll(child, started, "SIGTERM");
+        stop = awakeDeadline(ENDING_GRACE_MS, () => {
+          signalAll(child, started, "SIGKILL");
+          for (const pipe of [child.stdout, child.stderr]) pipe?.destroy();
+        }, clock);
+      };
       try {
         child = execFile(binary, full, opts, (err, stdout, stderr) => {
           settled = true;
           stop();
           const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
           const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
+          const complete = code === 0 && child?.stdout?.readableEnded !== false;
+          if (expired && !complete) {
+            reject(new GitError(`Git timed out: git ${args[0]}`, { code: "TIMEOUT", stderr: out.stderr, args }));
+            return;
+          }
           if (err && code === null) {
-            const msg = err.code === "ENOENT" ? "Git is not installed or not found" : expired ? `Git timed out: git ${args[0]}` : err.message;
-            reject(new GitError(msg, { code: err.code === "ENOENT" ? "ENOENT" : expired ? "TIMEOUT" : null, stderr: out.stderr, args }));
+            const missing = err.code === "ENOENT";
+            reject(new GitError(missing ? "Git is not installed or not found" : err.message, { code: missing ? "ENOENT" : null, stderr: out.stderr, args }));
             return;
           }
           if (!ok.includes(code)) {
@@ -350,7 +367,7 @@ function createGit({
         reject(new GitError(err.message, { code: err.code || null, args }));
         return;
       }
-      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; try { child?.kill?.(); } catch { expired = false; } }, clock);
+      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock);
       child?.stdin?.on?.("error", () => {});
       if (input !== null) child?.stdin?.end(input);
       else child?.stdin?.end();
@@ -365,6 +382,25 @@ function createGit({
       execFile(file, args, { cwd, encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 16 * 1048576 }, (e, out) => r(e && !out ? null : String(out || "")));
     } catch { r(null); }
   });
+  async function startedBy(child) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return [];
+    if (process.platform === "win32") {
+      await plain("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      return [];
+    }
+    const children = new Map();
+    for (const row of ((await plain("ps", ["-axo", "pid=,ppid="])) || "").split("\n")) {
+      const [pid, parent] = row.trim().split(/\s+/).map(Number);
+      if (pid && parent) children.set(parent, [...(children.get(parent) || []), pid]);
+    }
+    const found = [child.pid];
+    for (const pid of found) found.push(...(children.get(pid) || []));
+    return found.slice(1);
+  }
+  function signalAll(child, started, signal) {
+    try { child.kill(signal); } catch {}
+    for (const pid of started) { try { process.kill(pid, signal); } catch {} }
+  }
   async function running(root = cwd) {
     if (process.platform === "win32") {
       const l = await plain("tasklist", ["/FO", "CSV", "/NH"]);
@@ -392,7 +428,7 @@ function createGit({
 
 module.exports = {
   createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid,
-  MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES,
+  MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, ENDING_GRACE_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
   parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };

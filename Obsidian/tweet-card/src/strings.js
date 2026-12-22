@@ -90,7 +90,7 @@ const PAIRS = {
   linkFailed: ['Could not load link.', '无法加载链接。'],
   connectGitHub: ['Connect GitHub for details', '连接 GitHub 查看详情'],
   linkRefused: ['Blocked: private or reserved address (e.g. fake-IP DNS).', '已拒绝：私有或保留地址（如 fake-IP DNS）。'],
-  rulesLoading: ['Editing rules are loading.', '编辑规则加载中。'],
+  rulesLoading: ['Editing rules are not ready, so the note stays unchanged.', '编辑权限尚未确认，笔记未改动。'],
   accountUnknown: ['Orbit Identity has not identified your GitHub account.', 'Orbit Identity 尚未识别你的 GitHub 账号。'],
   showAsLink: ['Show as link', '显示为链接'],
   copyLink: ['Copy link', '复制链接'],
