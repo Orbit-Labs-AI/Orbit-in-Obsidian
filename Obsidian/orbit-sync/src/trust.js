@@ -496,7 +496,7 @@ async function principalsBatch(git, shas, signers, ctx = null, file = null) {
 async function verifySignaturesBatch(git, shas, signers, ctx = null, authorOf = () => null) {
   const res = new Map();
   if (!signers?.active) { for (const s of shas) res.set(s, true); return res; }
-  if (signers.compromised || !signers.text || !shas.length) { for (const s of shas) res.set(s, false); return res; }
+  if (!signersSettled(signers) || !shas.length) { for (const s of shas) res.set(s, false); return res; }
   const principals = await principalsBatch(git, shas, signers, ctx);
   for (const s of shas) res.set(s, principalBinds(principals.get(s) ?? null, authorOf(s)));
   return res;
@@ -504,7 +504,7 @@ async function verifySignaturesBatch(git, shas, signers, ctx = null, authorOf = 
 
 async function verifyCommitSignature(git, sha, signers, ctx = null, file = null, author = null) {
   if (!signers?.active) return true;
-  if (signers.compromised || !signers.text) return false;
+  if (!signersSettled(signers)) return false;
   return principalBinds((await principalsBatch(git, [sha], signers, ctx, file)).get(sha) ?? null, author);
 }
 
@@ -535,6 +535,7 @@ const signersResult = (f = {}) => ({
   active: false, compromised: false, ambiguous: false, state: "inactive", text: "",
   path: null, since: null, roots: [], ignored: [], pin: null, how: "", fingerprints: [], candidates: [], basis: "-", ...f,
 });
+const signersSettled = s => !s?.active || Boolean(s.text && !s.compromised);
 
 async function signerVersionTexts(git, p, ordered) {
   const ids = await resolveBlobIds(git, ordered.map(c => `${c.sha}:${p}`)), oidOf = c => oidOfTag(ids.get(`${c.sha}:${p}`));
@@ -660,7 +661,7 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
   let own = cand;
   if (signers?.active && cand.length) {
-    if (signers.compromised || !signers.text) own = [];
+    if (!signersSettled(signers)) own = [];
     else {
       const before = c => Boolean(exempt?.has(c.sha.toLowerCase())), due = cand.filter(c => !before(c)), by = new Map(due.map(c => [c.sha, c]));
       const ok = due.length ? await verifySignaturesBatch(git, due.map(c => c.sha), signers, ctx, s => by.get(s) || null) : new Map();
@@ -877,7 +878,7 @@ async function listHeadPathsUnder(git, prefix, ctx = null) {
 }
 
 module.exports = {
-  authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
+  authorship, authorityOf, loadSigners, signersSettled, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
   maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit, newestUsable,
   manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,

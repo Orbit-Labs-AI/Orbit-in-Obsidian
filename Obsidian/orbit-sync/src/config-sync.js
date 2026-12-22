@@ -136,6 +136,7 @@ class ConfigSync {
   }
   async _readyRole() {
     await this.ensureState();
+    if (this.signersPin?.unreadable && !this._waits("pin")) await this.readPinAgain();
     const seen = `${this.git ? await revParseHead(this.git) : ""}:${trust.rosterDigest(this.members())}`;
     if (seen !== this.rulesSeen) {
       this.rulesSeen = seen;
@@ -260,9 +261,15 @@ class ConfigSync {
     await this.noteSigners(s);
     return s;
   }
+  async readPinAgain() {
+    await this.loadSignersPin();
+    if (this._tried("pin", !this.signersPin?.unreadable)) this.dropTrustAuthority();
+  }
   async loadSignersPin() {
+    const before = this.signersPin;
     let read;
     try { read = await this._engJson("readJson", SIGNERS_PIN); } catch { read = { unreadable: true }; }
+    if (this.signersPin !== before) return;
     if (!read || read.missing) { this.signersPin = null; return; }
     const v = read.value, pin = !read.unreadable && v?.schema === 1 ? trust.normalizePin(v) : null;
     const cleared = !pin && !read.unreadable && v?.schema === 1 && !v.commit && Array.isArray(v.fingerprints) && !v.fingerprints.length;
@@ -385,7 +392,7 @@ class ConfigSync {
     if (this.memo.manifests && named.some(p => this.isTrustAuthorityPath(p, MANIFEST_NAMES))) { this.memo.manifests = null; evicted = true; }
     return evicted;
   }
-  dropTrustAuthority() { this.trustEpoch++; this._forgetRules(); trust.evictAuthority(this.memo); this.authorityMemo = this.trustContext = null; this.noteTrustMemo(); }
+  dropTrustAuthority() { this.trustEpoch++; this.syncStale = true; this.retries?.clear(); this._forgetRules(); trust.evictAuthority(this.memo); this.authorityMemo = this.trustContext = null; this.noteTrustMemo(); }
   invalidateTrust(paths) { this.trustContext = null; this.trustEpoch++; if (!Array.isArray(paths)) this.dropTrustAuthority(); else if (this.evictTrust(paths)) this.noteTrustMemo(); }
   isReloading() {
     return this.reloads.size > 0 || Boolean(this.reloadingNow) || restoringLeaves(this.app)
@@ -561,6 +568,7 @@ class ConfigSync {
   async trustedText(p) {
     if (!this.git) return null;
     const who = await this.authorship(p);
+    if (!who.sha && !who.untracked && !trust.signersSettled(await this.deviceSigners())) throw new Error(t("this device does not know yet which maintainer key to trust"));
     if (this.deviceTrusted()) {
       if (!who.trusted) { this.reportUntrusted(p, who.login, false); return who.sha ? this.textAt(who.sha, p) : null; }
       return fileText(this.adapter, p);

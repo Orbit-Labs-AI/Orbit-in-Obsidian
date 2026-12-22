@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { configSyncFor, installWindow, pluginManager, require, syncFile, trust } from "./config-fixtures.mjs";
 
 const { scratchRepos, engineFor, gitCalls } = require("./engine-helpers.cjs");
@@ -14,7 +15,7 @@ const json = value => `${JSON.stringify(value, null, 2)}\n`;
 const protection = (paths = ["Tools/", "Guides/"], extra = {}) => json({ schema: 1, paths, allow: [], privateFolder: "Private", ...extra });
 const access = (rules = { "Finance/": { owners: ["alice"], editors: [] } }, extra = {}) => json({ schema: 1, enforce: true, rules, ...extra });
 const DAMAGED = '{ "schema": 1, "paths": ["Tools/" }\n';
-const HOOK = ".git/hooks/pre-commit";
+const HOOK = ".git/hooks/pre-commit", SIGNERS = `${TEAM}/allowed_signers`, PIN = "orbit-sync/signers-pin.json";
 
 function team(t, files = {}) {
   const s = scratchRepos("orbit-team-rules-");
@@ -54,6 +55,25 @@ function device(s, login, { folder = s[login], members = MEMBERS } = {}) {
   };
 }
 const joined = async (s, login = "bob") => { const box = device(s, login); box.pull(); await box.sync(); return box; };
+function signs(s, folder, name) {
+  const key = path.join(s.root, `${name}_key`);
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key], { stdio: "pipe" });
+  for (const [option, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["commit.gpgsign", "true"]]) s.git(folder, "config", option, value);
+  return `maint@users.noreply.github.com ${fs.readFileSync(`${key}.pub`, "utf8").split(" ").slice(0, 2).join(" ")}\n`;
+}
+function twoSigners(s) {
+  const desktop = s.clone("desktop"), laptopKey = signs(s, s.maint, "laptop"), desktopKey = signs(s, desktop, "desktop");
+  for (const [option, value] of [["user.name", "maint"], ["user.email", "maint@users.noreply.github.com"]]) s.git(desktop, "config", option, value);
+  s.write(desktop, SIGNERS, desktopKey);
+  s.git(desktop, "add", "-A");
+  s.git(desktop, "commit", "-q", "-m", "signers from the desktop");
+  s.commitAs(s.maint, "signers from the laptop", { [SIGNERS]: laptopKey });
+  s.git(desktop, "fetch", "-q", "origin");
+  s.git(desktop, "merge", "-q", "-s", "ours", "-m", "both", "origin/collab");
+  s.write(desktop, SIGNERS, laptopKey + desktopKey);
+  s.git(desktop, "commit", "-q", "-a", "--amend", "--no-edit");
+  s.git(desktop, "push", "-q", "origin", "collab");
+}
 const until = async ok => { for (let turn = 0; turn < 200 && !ok(); turn += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(ok(), `never came true: ${ok}`); };
 
 describe("The team's rules are those of the version that is checked out, whoever brought it", () => {
@@ -276,6 +296,48 @@ describe("A rules file that cannot be used is not an empty file", () => {
     await bob.sync();
     assert.equal(overtaken, 2);
     assert.deepEqual([bob.held(), s.remoteText(MONEY)], [[MONEY], "numbers\n"]);
+  });
+
+  for (const [why, spoil] of [
+    ["whose own record of the trusted key was cut off by a crash", async (s, bob) => {
+      s.commitAs(s.maint, "signers", { [SIGNERS]: signs(s, s.maint, "maint") });
+      await bob.sync();
+      await bob.config.signersStatus();
+      fs.writeFileSync(path.join(s.bob, ".git", PIN), '{ "schema": 1, "roo');
+      bob.restart();
+    }],
+    ["that finds two unrelated lists of keys and has trusted neither", async (s, bob) => { twoSigners(s); await bob.sync(); }],
+  ]) it(`a device ${why} keeps the rules it knew until its member confirms a key`, async t => {
+    const s = team(t), bob = await joined(s);
+    await spoil(s, bob);
+    for (const [file, text] of [[GUIDE, "bob rewrote the guide\n"], [MONEY, "bob changed the numbers\n"], [DIARY, "private\n"], [NOTE, "shared\n"]]) bob.write(file, text);
+    await bob.sync();
+    assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), s.remoteText(DIARY), s.remoteText(NOTE), bob.held()], ["guide\n", "numbers\n", null, "shared\n", [MONEY]]);
+    assert.deepEqual(["protection", "access"].map(name => typeof JSON.parse(fs.readFileSync(path.join(s.bob, `.git/orbit-sync/${name}-last.json`), "utf8")).text), ["string", "string"], "the copies of the rules stay");
+    assert.match(bob.problem("signers"), /until you confirm the key|确认.*密钥之前/);
+    s.commitAs(s.maint, "bob may edit", { [ACCESS]: access({ "Finance/": { owners: ["alice"], editors: ["bob"] } }) });
+    const { candidates } = await bob.config.signersStatus();
+    await bob.config.pinSigners({ commit: candidates[0]?.commit || s.git(s.bob, "log", "-1", "--format=%H", "--", SIGNERS).trim() });
+    await bob.sync();
+    await bob.sync();
+    assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), bob.held(), bob.problem("signers")], ["guide\n", "bob changed the numbers\n", [], ""]);
+  });
+
+  it("the record of the trusted key is read again when the first look fails", async t => {
+    const s = team(t), bob = await joined(s);
+    s.commitAs(s.maint, "signers", { [SIGNERS]: signs(s, s.maint, "maint") });
+    await bob.sync();
+    await bob.config.signersStatus();
+    const { readJson } = bob.engine;
+    let refused = 0;
+    bob.engine.readJson = function (file) { return file === PIN && !refused++ ? { unreadable: true } : readJson.call(this, file); };
+    bob.restart();
+    s.commitAs(s.maint, "bob may edit", { [ACCESS]: access({ "Finance/": { owners: ["alice"], editors: ["bob"] } }) });
+    bob.write(MONEY, "bob changed the numbers\n");
+    await bob.sync();
+    await bob.sync();
+    assert.ok(refused > 1);
+    assert.deepEqual([s.remoteText(MONEY), bob.held(), bob.problem("signers")], ["bob changed the numbers\n", [], ""]);
   });
 
   it("a maintainer's device always shares the repaired file, and keeps the private folder private while its own copy is damaged", async t => {
