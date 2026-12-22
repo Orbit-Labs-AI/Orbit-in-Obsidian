@@ -1225,8 +1225,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       chipOf(PRIORITY, tk.values?.priority, add);
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote?.result?.incomplete) add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
-    else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) {
+      add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
+      facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
+    } else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
