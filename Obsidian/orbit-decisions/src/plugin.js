@@ -465,7 +465,8 @@ class OrbitDecisionsPlugin extends Plugin {
     const keys = await api.purge("decision", id, { expectedHeads, beforeWrite: gate });
     const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
-      try { if (notes().generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
+      const { removeRecord } = require("../../orbit-core/collab/store-removals");
+      try { if (notes().generatedReference(await this.app.vault.read(file), id)) await removeRecord(this.app, file.path, () => this.app.fileManager.trashFile(file)); }
       catch (e) { if (notice) this.notify(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(e) }), "warning"); }
     }
     if (notice) this.offerUndo(id);

@@ -24,7 +24,7 @@ const gitHist = () => (_git ||= require("../node/git-history"));
 const stagedFiles = () => (_staged ||= require("../storage/staged-files"));
 
 const OPTS = new Set([
-  "adapter", "actor", "onChange", "onRemoved", "externalTask", "externalDocument", "fileStat", "limits",
+  "adapter", "actor", "onChange", "noteRemovals", "externalTask", "externalDocument", "fileStat", "limits",
   "checkIgnore", "team", "isAdmin", "logger", "configDir", "storeEvents", "nextFrame",
 ]);
 const J_FILE = /^[0-9a-f-]{36}\.json$/;
@@ -176,7 +176,7 @@ class Journal {
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
     Object.assign(this, {
       logger: o.logger ?? null, adapter: o.adapter, actor: o.actor,
-      onChange: o.onChange ?? (() => {}), onRemoved: fn(o.onRemoved, null), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
+      onChange: o.onChange ?? (() => {}), noteRemovals: fn(o.noteRemovals, () => {}), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
       _adminOf: fn(o.isAdmin, () => false), storeEvents: o.storeEvents === true, _nextFrame: fn(o.nextFrame, null),
       team: fn(o.team, () => null), _fileStat: fn(o.fileStat, null),
       _checkIgnore: fn(o.checkIgnore, undefined),
@@ -1731,16 +1731,13 @@ class Journal {
     for (const folder of new Set(named.map(C.parentOf))) await this.ensureFolder(folder);
     for (const p of [...named, ...gone]) assertPhysicalPath(base, p);
     for (const f of files) ensure(f.torn || !await this.adapter.exists(f.path), UUID_COL);
-    const removals = new Map();
-    if (this.onRemoved) for (const p of gone) removals.set(p, await this.adapter.read(p));
+    const removed = [];
+    for (const p of gone) removed.push([p, await this.adapter.read(p)]);
     await guard?.();
-    const published = await stagedFiles().publishFiles(this.adapter, {
+    this.noteRemovals(removed);
+    return stagedFiles().publishFiles(this.adapter, {
       files, gone, allowed, left: (path, err) => this.logger?.warn?.("journal.file-left", { path, error: err?.code || err?.name || "Error" }),
     });
-    for (const [p, source] of removals) {
-      try { this.onRemoved(p, source); } catch (err) { this.logger?.warn?.("journal.removal-notice", { path: p, error: err?.name }); }
-    }
-    return published;
   }
   async _commit(plans, { beforeWrite, onPending } = {}) {
     const last = plans.at(-1), right = () => { for (const p of plans) p.recheck(); };

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMockApp, obsidianState } from "./helpers/mock-env.mjs";
 import { projectModules, answer, turn } from "./helpers/project-session.mjs";
+import { storeRemovals } from "../../orbit-core/collab/store-removals.js";
 
 function publisher(raw = "v1\n") {
   const load = projectModules(), publish = load("publish"), app = createMockApp({ files: { "Docs/A.md": raw } });
@@ -152,6 +153,15 @@ test("competing receipt writers never delete a newer receipt", async () => {
   const base = { page: h.file.path, repo: h.repo, path: "docs/A.md", hash: "0123456789ab", by: "alice" };
   await Promise.all([pub.recordPublication(h.plugin, { ...base, pr: 1, at: "2026-02-01T00:00:00Z" }), pub.recordPublication({ ...h.plugin }, { ...base, pr: 2, at: "2026-02-02T00:00:00Z" })]);
   assert.equal((await pub.latestPublications(h.plugin)).get(h.file.path)?.pr, 2);
+});
+
+test("publishing a page again writes down that Orbit removed the record it replaces", async () => {
+  const h = publisher(), pub = h.load("publications"), { adapter } = h.app.vault;
+  const base = { page: h.file.path, repo: h.repo, path: "docs/A.md", hash: "0123456789ab", by: "alice" };
+  const first = await pub.recordPublication(h.plugin, { ...base, pr: 1, at: "2026-02-01T00:00:00Z" }), text = await adapter.read(first.path);
+  const second = await pub.recordPublication(h.plugin, { ...base, pr: 2, at: "2026-02-02T00:00:00Z" });
+  assert.deepEqual([second.removed, await adapter.exists(first.path)], [1, false]);
+  assert.deepEqual([...storeRemovals(h.app).explained(new Map([[first.path, text]]))], [first.path]);
 });
 
 test("the export removes review headers, internal fields and vault destinations without rewriting ordinary code", () => {

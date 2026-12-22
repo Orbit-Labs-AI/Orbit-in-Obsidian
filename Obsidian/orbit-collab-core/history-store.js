@@ -111,9 +111,9 @@ const cachedEntry = v => Array.isArray(v) && v.length === 6 && RECORD_ID.test(v[
   && Array.isArray(v[3]) && v[3].every(i => typeof i === "string") && typeof v[4] === "string" && validLogin(v[5]);
 
 class HistoryStore {
-  constructor(adapter, { cache = "", logger = null } = {}) {
+  constructor(adapter, { cache = "", logger = null, noteRemovals = () => {} } = {}) {
     Object.assign(this, {
-      adapter, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
+      adapter, noteRemovals, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
       lock: Promise.resolve(), cacheLock: Promise.resolve(), cachePath: typeof cache === "string" ? cache : "",
       cached: null, cacheTimer: null, logger, listedAt: 0, stale: true, revision: 0,
       watchers: new Set(), justAdded: new Map(), itemIndex: null, indexDirty: true,

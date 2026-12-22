@@ -8,7 +8,7 @@ added: 2026-12-23
 
 Orbit 在共享知识库里保存什么，每台设备自己又留着什么：每个位置放什么、由谁写、何时消失、谁能读到。放在这里的事件、历史记录包和历史，见[协作日志](journal.zh-CN.md)。
 
-源码：`Obsidian/orbit-core/collab/store-layout.js`、`Obsidian/orbit-collab-core/store-catalog.js`、`Obsidian/orbit-collab-core/store-move.js`、`Obsidian/orbit-core/storage/account-state.js`、`Obsidian/orbit-core/runtime/diagnostics.js`、`Obsidian/orbit-core/runtime/quit.js`、`Obsidian/orbit-identity/src/store-ops.js`、`Obsidian/orbit-identity/src/maintenance.js`
+源码：`Obsidian/orbit-core/collab/store-layout.js`、`Obsidian/orbit-core/collab/store-removals.js`、`Obsidian/orbit-collab-core/store-catalog.js`、`Obsidian/orbit-collab-core/store-move.js`、`Obsidian/orbit-core/storage/account-state.js`、`Obsidian/orbit-core/runtime/diagnostics.js`、`Obsidian/orbit-core/runtime/quit.js`、`Obsidian/orbit-identity/src/store-ops.js`、`Obsidian/orbit-identity/src/maintenance.js`
 
 ## 记录
 
@@ -55,6 +55,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 2. 以 `.tmp` 结尾的文件属于正在进行的写入。Orbit Sync 从不提交协作存储里的这种文件。
 3. Orbit 不从协作存储读取任务或提及，只有 `tasks` 里的笔记例外。
 4. Obsidian 退出时，会先写完 `accounts`、`diagnostics` 和 `boards` 里还没写入的内容，全部加起来最多等 3 秒。
+5. Orbit 从协作存储里删掉一个文件之前，先在这台设备上记下它的路径和内容标记（`removeRecord`、`noteRemovals`）。其他不见了的文件，哪怕只有一个，Orbit Sync 都会先问。
 
 ## 谁能读到什么
 
@@ -115,7 +116,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 | `orbit-sync` | `device.json`、`config-state.json` | 这台设备的选择；Orbit Sync 信任什么 |
 
 1. `.git/orbit-sync/` 存放 Orbit Sync 必须记住的内容，例如暂留的修改和已另存的版本，还有这台设备上的慢操作。
-2. Obsidian 的本地存储里有设备 ID（`orbit-identity-device`）、没有发出的草稿和视图的样子，键以 `orbit-` 或 `split-explorer-` 开头。清空它，设备就会得到新的 ID；对团队来说，它就是一台新设备。
+2. Obsidian 的本地存储里有设备 ID（`orbit-identity-device`）、没有发出的草稿、Orbit 从协作存储里删掉而还没提交的内容（`orbit-store-removals`）和视图的样子，键以 `orbit-` 或 `split-explorer-` 开头。清空它，设备就会得到新的 ID；对团队来说，它就是一台新设备。
 3. 缓存缺失、损坏或版本不同时，会重新生成。
 4. 视图先用快照（`viewSnapshot`、`fileSnapshot`）立即画出上次的样子。版本、账户和设备都相同，快照才有效。本地存储里的快照最多 256 KiB，`snapshots/` 里的最多 4 MiB，除非使用者另定上限；超出的不保存。
 

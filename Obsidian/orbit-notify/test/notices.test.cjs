@@ -45,9 +45,9 @@ function device(login, vault, layout = 1) {
   const state = initialState();
   state.actors[login] = { receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2, recent: [] };
   const api = { version: 1, getActor: () => login, getMembers: () => MEMBERS, get: () => null, list: () => [] };
-  const plugin = new Notify(), store = marksStore(), banners = [];
+  const plugin = new Notify(), store = marksStore(), banners = [], local = new Map();
   Object.assign(plugin, { active: true, epoch: 0, markRevision: 0, device: { seen: {}, titles: {} }, saveDevice() {}, changed() { plugin.markRevision++; }, refresh: async () => {},
-    app: { vault, plugins: { plugins: { "orbit-identity": { api } } }, workspace: { trigger() {} } }, provider: () => api, current: () => true, store: () => store, allowed: () => true,
+    app: { vault, plugins: { plugins: { "orbit-identity": { api } } }, workspace: { trigger() {} }, loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } }, provider: () => api, current: () => true, store: () => store, allowed: () => true,
     delivery: new NotificationDelivery({ state, save: async () => {}, notify: input => { banners.push(input); return { ok: true }; }, current: () => true }) });
   return { plugin, api, store, banners, login };
 }
@@ -115,6 +115,16 @@ test("a withdrawn notice leaves the recipients' Activity and the message board; 
   await alice.plugin.notices({ force: true });
   assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 0);
   assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+});
+
+for (const how of ["withdrawn", "expired"]) test("a notice that is " + how + " is written down as removed by Orbit, with its addresses", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault), { storeRemovals } = require("../../orbit-core/collab/store-removals");
+  const { notice } = await plugin.postNotice({ to: ["*@Codex@GPT-6"], body: "Agents only." });
+  const texts = new Map([...vault.files].map(([file, { text }]) => [file, text]));
+  if (how === "withdrawn") await plugin.withdrawNotice(notice.id);
+  else await plugin.pruneNotices("bob", await plugin.notices({ force: true }), Date.now() + 100 * 86400000);
+  assert.deepEqual([texts.size, vault.files.size], [2, 0]);
+  assert.deepEqual([...storeRemovals(plugin.app).explained(texts)], [...texts.keys()]);
 });
 
 test("a notice withdrawn on another device leaves the open Activity and the message board at the next read of the notices, without reopening the view (qa-26)", async () => {

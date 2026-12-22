@@ -309,7 +309,7 @@ class SyncPanel extends Modal {
   drawDeletions(box, held) {
     const s = panelSection(box, t("Deletions waiting for you"), held.count), { count, records } = held;
     meta(s, records
-      ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them, unless a maintainer cleaned up the store on purpose.", { count, records })
+      ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them, unless somebody deleted them on purpose.", { count, records })
       : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count }));
     drawList(s, held.paths || [], (r, p) => kit.el(r, "span", "orbit-sync-list-path", p), { max: (held.paths || []).length, total: held.count });
     const a = kit.el(s, "div", "orbit-sync-panel-actions");
@@ -591,7 +591,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (typeof f?.path === "string" && inConflicts(f.path)) this.queueConflicts();
       this.engine?.touch(typeof f?.path === "string" ? f.path : "");
     };
-    this.registerEvent(this.app.workspace.on("orbit-store:removed", ({ path, source }) => this.engine?.recordRemoved(path, source)));
     for (const n of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(n, touch));
     this.registerEvent(this.app.vault.on("rename", (f, old) => { if (inConflicts(old)) this.queueConflicts(); touch(f); }));
     this.registerEvent(this.app.vault.on("raw", p => {
@@ -857,8 +856,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         holdRenames: () => landing.holdRenames(),
         turnsLost: () => landing.turnsLost(),
         notes: this.notes,
+        removals: require("../../orbit-core/collab/store-removals").storeRemovals(this.app),
         onDeletionsHeld: ({ count, records }) => new Notice(records
-          ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
+          ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them in the sync status, or confirm there that they were deleted on purpose.", { count, records })
           : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
         access: cfg("access", null),
         accessFallback: cfg("accessFallback", null),

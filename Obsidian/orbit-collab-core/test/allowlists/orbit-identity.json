@@ -42,5 +42,10 @@
     "orbit-identity/test/startup.test.cjs": [
       "app app"
     ]
+  },
+  "store-file-removal": {
+    "orbit-identity/src/maintenance.js": [
+      "adapter.remove(…)"
+    ]
   }
 }

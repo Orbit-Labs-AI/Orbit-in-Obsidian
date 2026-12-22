@@ -350,5 +350,36 @@
     "orbit-collab-core/test/workspace-service.test.mjs": [
       "app app"
     ]
+  },
+  "store-file-removal": {
+    "orbit-collab-core/history-compact.js": [
+      "adapter.remove(…)"
+    ],
+    "orbit-collab-core/history-store.js": [
+      "adapter.remove(…)",
+      "adapter.remove(…)",
+      "adapter.remove(…)",
+      "adapter.remove(…)"
+    ],
+    "orbit-collab-core/lifecycle-service.js": [
+      "ad.remove(…)",
+      "ad.remove(…)",
+      "adapter.remove(…)",
+      "adapter.remove(…)",
+      "vault.trash(…)"
+    ],
+    "orbit-collab-core/store-move.js": [
+      "ad.remove(…)",
+      "ad.remove(…)",
+      "ad.remove(…)",
+      "ad.remove(…)",
+      "ad.remove(…)",
+      "fm.trashFile(…)"
+    ],
+    "orbit-collab-core/workspace.js": [
+      "adapter.remove(…)",
+      "adapter.remove(…)",
+      "vault.delete(…)"
+    ]
   }
 }

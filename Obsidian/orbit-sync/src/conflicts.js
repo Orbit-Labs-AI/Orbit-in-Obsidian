@@ -5,6 +5,7 @@ const { createHash } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
+const { removeRecord } = require("../../orbit-core/collab/store-removals");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
@@ -227,14 +228,14 @@ class ConflictStore {
     const refused = await this.refusal(rec);
     return refused && !refused.pending ? refusalText(refused) : "";
   }
-  async deletePath(p, removeFile = f => this.app.vault.delete(f)) {
+  async deletePath(p, removeFile = f => removeRecord(this.app, p, () => this.app.vault.delete(f))) {
     const f = this.app.vault.getAbstractFileByPath(p);
     if (f) await removeFile(f);
-    else if (this.app.vault.adapter?.exists && await this.app.vault.adapter.exists(p)) await this.app.vault.adapter.remove(p);
+    else if (this.app.vault.adapter?.exists && await this.app.vault.adapter.exists(p)) await removeRecord(this.app, p);
   }
   trash(file) {
     const { fileManager, vault } = this.app;
-    return typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true);
+    return removeRecord(this.app, file.path, () => (typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true)));
   }
   async changedSince(rec, p) {
     const folders = [this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`);
@@ -275,7 +276,6 @@ class ConflictStore {
       if (!isDeepStrictEqual(validRecord(JSON.parse(source)), rec)) throw new Error(t(CHANGED_SINCE));
       await this.deletePath(path);
       if (await adapter.exists(path)) throw new Error(t("The file was not deleted, so this conflict stays open."));
-      this.plugin.engine?.recordRemoved?.(path, source);
     }
     if (this.appliedChoice(rec)) {
       this.applied.delete(rec);

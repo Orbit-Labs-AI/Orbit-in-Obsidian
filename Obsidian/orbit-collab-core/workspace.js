@@ -396,6 +396,7 @@ class WorkspaceService {
   get historyStore() {
     return (this._historyStore ||= new (historyMod().HistoryStore)(this.adapter, {
       cache: this.localFile("history-entries.json"), logger: this.plugin.logger,
+      noteRemovals: files => require("../orbit-core/collab/store-removals").noteRemovals(this.app, files),
     }));
   }
   set historyStore(v) { this._historyStore = v; }

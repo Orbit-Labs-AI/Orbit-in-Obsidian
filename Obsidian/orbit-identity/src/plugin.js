@@ -247,7 +247,7 @@ class OrbitIdentityPlugin extends Plugin {
         return (typeof s?.journalSource === "function" ? s.journalSource(vals, docId) : s?.sourceFor(vals, docId)) || null;
       },
       actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
-      onRemoved: (path, source) => this.emit("orbit-store:removed", { path, source }),
+      noteRemovals: files => require("../../orbit-core/collab/store-removals").noteRemovals(app, files),
     });
     this._reminderService = null;
     this._reviewService = null;

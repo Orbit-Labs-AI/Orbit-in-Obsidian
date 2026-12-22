@@ -1,52 +1,26 @@
 "use strict";
 
-const { placeOf, inStore, temporaryPath, canonicalPath, markerPath, migratedPath } = require("../../orbit-collab-core/store-layout");
-const { blobOid, lfBytes } = require("./git");
+const { placeOf, inStore, temporaryPath, canonicalPath, migratedPath } = require("../../orbit-collab-core/store-layout");
 const { packedIds } = require("../../orbit-core/collab/packed-ids");
 
-const MASS_DELETE = 100, STORE_DELETE = 20, STORE_BLOB_BYTES = 16 * 1048576;
-const NEVER_LOOSE = new Set(["events", "packs", "historyPacks", "scope", "team", "members", "memberFolders"]);
-const REMOVABLE = new Set(["flags", "purged", "conflicts", "history"]);
-const EXPIRING = new Set(["anchors", "index", "diagnostics", "explorer", "staging", "notices", "noticeAddresses"]);
+const MASS_DELETE = 100, STORE_BLOB_BYTES = 16 * 1048576;
 const PACKED_IN = new Map([["events", "packs"], ["history", "historyPacks"]]), PACKS = new Set(PACKED_IN.values());
 const place = p => placeOf(p)?.key;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
-const parentOf = p => p.slice(0, p.lastIndexOf("/"));
-const manyRecords = records => records.filter(p => !EXPIRING.has(place(p))).length > STORE_DELETE;
+const isPage = p => !/\.jsonl?$/i.test(p);
 const indexOf = body => body.replace(/\.json$/, ".index.json");
 
-function removalOf(p, source, length) {
-  if (typeof source !== "string" || !["conflicts", "purged", "flags"].includes(place(p))) return null;
-  try {
-    const rec = JSON.parse(source);
-    if (rec?.schema !== 1 || !rec.id || nameOf(p) !== `${rec.id}.json`) return null;
-  } catch { return null; }
-  const raw = Buffer.from(source);
-  return new Set([blobOid(raw, length), blobOid(lfBytes(raw), length)]);
-}
-
-function protectedRecord(p) {
-  const entry = placeOf(p);
-  return NEVER_LOOSE.has(entry?.key) || canonicalPath(p) === canonicalPath(markerPath())
-    || (entry?.layout === 2 && entry.rest.startsWith("team/"));
-}
-
-function recordFolder(p) {
-  const entry = placeOf(p);
-  return entry?.key && entry.rest && !EXPIRING.has(entry.key) ? canonicalPath(parentOf(p)) : "";
-}
-
-function doubtful(deleted, tracked) {
+function doubtful(deleted) {
   const pages = [], records = [];
   for (const p of deleted) if (!temporaryPath(p)) (inStore(p) ? records : pages).push(p);
-  const held = pages.length > MASS_DELETE ? pages : [];
-  if (manyRecords(records)) return [...held, ...records];
-  const gone = new Set(records), whole = new Set(records.filter(p => !protectedRecord(p)).map(recordFolder).filter(Boolean));
-  if (whole.size) for (const p of tracked) {
-    if (!gone.has(p) && inStore(p)) whole.delete(canonicalPath(parentOf(p)));
-    if (!whole.size) break;
-  }
-  return [...held, ...records.filter(p => protectedRecord(p) || whole.has(recordFolder(p)))];
+  return pages.length > MASS_DELETE ? [...pages, ...records] : records;
+}
+
+async function removedByOrbit(engine, records, was) {
+  const { removals } = engine.hooks, noted = removals?.noted(records) || [];
+  if (!noted.length) return new Set();
+  const blobs = await engine.catBlobs(noted.map(p => was.get(p)).filter(Boolean), { maxBytes: STORE_BLOB_BYTES });
+  return removals.explained(new Map(noted.map(p => [p, blobs.get(was.get(p))?.toString("utf8")]).filter(([, text]) => text !== undefined)));
 }
 
 function packBodies(paths) {
@@ -92,6 +66,7 @@ async function afterRestores(engine, lost, staying, written) {
 function sameRecord(from, to) {
   if (canonicalPath(from) === canonicalPath(to)) return true;
   const target = placeOf(to);
+  if (isPage(from) && isPage(to) && target?.key && target.key === place(from)) return true;
   if (target?.layout !== 2 || placeOf(from)?.layout !== 1) return false;
   const month = target.rest.split("/")[0];
   try { return canonicalPath(migratedPath(from, month)) === canonicalPath(to); } catch { return false; }
@@ -108,32 +83,22 @@ function missingRecords(was, ...replacements) {
 }
 
 async function lostFiles(engine, { deleted, written, tracked }) {
-  const doubted = doubtful(deleted, tracked), gone = new Set(deleted), was = await engine.headBlobs(doubted), now = new Map([...written].filter(([p]) => !tracked.has(p)));
-  const added = new Set(now.values());
-  let records = doubted.filter(p => inStore(p) && !engine.removedRecords?.get(p)?.has(was.get(p)));
+  const doubted = doubtful(deleted), gone = new Set(deleted), was = await engine.headBlobs(doubted), now = new Map([...written].filter(([p]) => !tracked.has(p)));
+  const added = new Set(now.values()), stored = doubted.filter(inStore), own = await removedByOrbit(engine, stored, was);
+  const records = stored.filter(p => !own.has(p));
   let lost = doubted.filter(p => !inStore(p) && !added.has(was.get(p)));
   if (!records.length) return lost;
-  if (!manyRecords(records)) {
-    const folders = new Set(records.filter(p => REMOVABLE.has(place(p))).map(parentOf));
-    for (const dir of folders) {
-      const present = await engine.fs.lstat(engine.workFile(dir)).then(st => st.isDirectory(), () => false);
-      if (!present) folders.delete(dir);
-    }
-    records = records.filter(p => !folders.has(parentOf(p)));
-    if (!records.length) return lost;
-  }
   const names = new Set(records.map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
   const twins = staying.filter(p => names.has(nameOf(p)) && inStore(p) && !written.has(p));
   lost = lost.concat(records.filter(missingRecords(was, now, await engine.headBlobs(twins))));
   lost = await afterRestores(engine, lost, staying, written);
   const packs = packBodies([...staying, ...written.keys()]), isFresh = p => written.has(p) || written.has(indexOf(p));
-  const compacting = new Set(packs.filter(p => now.has(p)).map(place));
   for (const bodies of [packs.filter(isFresh), packs.filter(p => !isFresh(p))]) {
     if (!lost.some(p => PACKED_IN.has(place(p)))) break;
     const ids = await recordsIn(engine, bodies, written);
     lost = lost.filter(p => !PACKED_IN.has(place(p)) || !ids.has(nameOf(p).replace(/\.json$/, "")));
   }
-  return compacting.has("historyPacks") ? lost.filter(p => place(p) !== "history") : lost;
+  return lost;
 }
 
-module.exports = { MASS_DELETE, STORE_DELETE, doubtful, lostFiles, removalOf };
+module.exports = { MASS_DELETE, doubtful, lostFiles };

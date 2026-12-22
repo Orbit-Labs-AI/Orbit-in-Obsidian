@@ -67,6 +67,15 @@ test("only a generated README goes, and the index folder goes last", async t => 
   assert.equal(disk.exists(index), false);
 });
 
+test("what the shared clean-up removes is written down, so that Orbit Sync sends it to the team unasked", async t => {
+  const account = accountOf("notify"), context = await retired(t, { files: { [account]: [old => accountText("notify", { "r:1": [1, old] }), 200] } }), { disk, host } = context;
+  const texts = new Map([recordOf, account, snapshot].map(path => [path, disk.text(path)])), local = new Map();
+  Object.assign(host.app, { loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => { local.set(key, value); } });
+  assert.deepEqual(await context.removed(), [account, recordOf].sort());
+  const { storeRemovals } = host.load("orbit-core/collab/store-removals.js");
+  assert.deepEqual([...storeRemovals(host.app).explained(texts)].sort(), [...texts.keys()].sort());
+});
+
 test("an older active device keeps its generated index README and the folder containing it", async t => {
   const { disk, clean, generated, host } = await setup(t);
   disk.outside.write(readme, generated);

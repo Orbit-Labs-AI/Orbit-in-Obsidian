@@ -429,8 +429,11 @@ test("a device deletes the hints written before a deletion receipt that hides th
   bob.journal.hidden = (kind, id) => (kind === "comment" && id === root.id ? { receipt: "r1", actor: "alice", at: new Date(Date.now() - 60000).toISOString() } : null);
   bob.journal.list = () => [];
   await bob.comments.hints.load();
+  const outdated = hintPath(root.id, "carol", "cccccccc"), text = vault.files.get(outdated);
   await bob.comments.cleanHints();
   assert.deepEqual(hintNames(vault, root.id), [hintPath(root.id, "dave", "dddddddd")]);
+  const { storeRemovals } = require("../../orbit-core/collab/store-removals");
+  assert.deepEqual([...storeRemovals(bob.app).explained(new Map([[outdated, text]]))], [outdated], "and writes down what it deleted");
 });
 
 test("the comment listing keeps its comments revision while only other kinds change, and builds no signature unless asked", async () => {
