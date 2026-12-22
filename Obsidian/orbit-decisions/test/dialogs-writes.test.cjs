@@ -307,6 +307,38 @@ describe("decision dialog writes", () => {
     modal.close();
   });
 
+  it("adding options in two dialogs preserves the local input and requires a choice before replacing the other option", async t => {
+    const host = await dialogHost(), id = await host.decision();
+    const left = host.openDialog(id), right = host.openDialog(id);
+    t.after(() => { left.close(); right.close(); });
+    for (const [child, label] of [[left.child, "江边"], [right.child, "旧城"]]) {
+      host.click(child.editButton);
+      host.click(child.editEl.querySelectorAll("button").find(b => b.textContent === "Add option"));
+      host.type(child.editing.rows[2].input, label);
+    }
+    host.click(left.child.editSaveButton);
+    await host.settle();
+    const saved = () => host.api.get("decision", id).values.options[2];
+    const first = saved();
+    assert.equal(first.label, "江边");
+    const { child } = right;
+    const input = child.editing.rows[2].input;
+    input.focus();
+    input.dispatchEvent(new host.FakeEvent("compositionstart"));
+    host.type(input, "旧城南门");
+    child.refresh();
+    assert.ok(input === child.editing.rows[2].input);
+    assert.equal(input.value, "旧城南门");
+    input.dispatchEvent(new host.FakeEvent("compositionend"));
+    assert.equal(child.editSaveButton.disabled, true);
+    assert.match(child.editing.effects.textContent, /江边/);
+    host.click(child.editing.effects.querySelector('[data-action="keep-mine"]'));
+    host.click(child.editSaveButton);
+    await host.settle();
+    assert.equal(saved().label, "旧城南门");
+    assert.notEqual(saved().id, first.id);
+  });
+
   it("an owner change against a decision changed on another device is refused, and the newer version stays", async () => {
     const host = await dialogHost();
     await host.decision();

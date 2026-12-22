@@ -1241,6 +1241,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }
       chipOf(PRIORITY, tk.values?.priority, add);
     }
+    if (live && dec && (row.category === "vote" || row.category === "decision-edited")) {
+      facts.voteShown = dec.values;
+      facts.item = dec.values.title;
+    }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
     if (vote?.result?.incomplete) {
       add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
@@ -1421,11 +1425,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
   setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
   pickDue(anchor, row, onPick) { require("../../orbit-core/ui/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
-  async castVote(actor, api, id, choices) {
+  async castVote(actor, api, id, choices, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const dec = this.decisionsApi();
     if (typeof dec?.vote !== "function") throw new Error("Update and enable Orbit Decisions to vote here.");
-    await dec.vote(id, choices);
+    try { await dec.vote(id, choices, { shown }); }
+    catch (error) { this.changed(); throw error; }
   }
   async openInbox() {
     if (!this.active) return;

@@ -346,7 +346,7 @@ class CreateDecisionModal extends Modal {
 
   offerDraft() {
     const { plugin, source, actor, unsent } = this;
-    if (unsent && !this.createdId) plugin.offerDraft?.(this.contentEl, actor, () => new CreateDecisionModal(plugin, source, actor, { ...this.defaults, ...unsent }).open());
+    if (unsent && !this.createdId) plugin.offerDraft?.(this.contentEl, [actor], () => new CreateDecisionModal(plugin, source, actor, { ...this.defaults, ...unsent }).open());
   }
 
   get eligible() { return this.voterState ? this.voterState.eligible : (this._eligible ||= []); }
