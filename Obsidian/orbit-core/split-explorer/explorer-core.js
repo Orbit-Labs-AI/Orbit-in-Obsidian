@@ -52,6 +52,7 @@ const NEW_ITEMS = [
 const utf8Len = typeof TextEncoder === 'function' ? ((e) => (s) => e.encode(s).length)(new TextEncoder()) : (s) => String(s).length;
 const isItem = (i) => (i instanceof TFile || i instanceof TFolder) && !isRoot(i);
 const refusalKind = (r) => (typeof r === 'string' ? r : r?.kind ?? null);
+const PULL_LIMIT_MS = 60e3;
 const pulledPaths = (ls) => (Array.isArray(ls) ? new Set(ls.filter((e) => typeof e === 'string' && e).map((e) => e.toLowerCase())) : null);
 const cssEsc = (s) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'));
 const clampScroll = (el, dx) => Math.max(0, Math.min(Math.max(0, (Number(el.scrollWidth) || 0) - (Number(el.clientWidth) || 0)), (Number(el.scrollLeft) || 0) + dx));
@@ -114,6 +115,8 @@ class StalePreviewError extends Error {
     this.name = 'StalePreviewError';
   }
 }
+
+class StaleRulesPull extends Error {}
 
 class WriteRefused extends Error {
   constructor(reason) {
@@ -283,12 +286,11 @@ class SplitExplorerCorePlugin extends Plugin {
     });
   }
 
-  async readVaultRules(strict = false) {
+  async readVaultRules() {
     try {
       const a = this.app.vault.adapter;
       return (await a.exists(VAULT_RULES_FILE)) ? await a.read(VAULT_RULES_FILE) : null;
     } catch (e) {
-      if (strict) throw e;
       console.error('Orbit Split View: could not read .split-explorer', e);
       return this.vaultText;
     }
@@ -345,6 +347,7 @@ class SplitExplorerCorePlugin extends Plugin {
   onunload() {
     this.hiddenActive = false;
     this.unloading = true;
+    this.finishPullWait?.();
     for (const t of [...(this.timers ?? []), this.relistTimer, this.carryTimer, this.listsRepair, this.contextTimer, this.hover?.timer]) cancelTimeout(t);
     this.cancelDirtyFrame?.();
     this.cancelDirtyFrame = this.contextTimer = this.contextView = this.hover = null;
@@ -511,7 +514,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   _prunePulls(now = Date.now()) {
-    this.pulls = this.pulls.filter((p) => (p.landedAt ? now - p.landedAt <= 2000 : now - p.startedAt <= 60e3));
+    this.pulls = this.pulls.filter((p) => (p.landedAt ? now - p.landedAt <= 2000 : now - p.startedAt <= PULL_LIMIT_MS));
   }
 
   watchSyncPulls() {
@@ -530,6 +533,8 @@ class SplitExplorerCorePlugin extends Plugin {
       pull.added = pulledPaths(d?.added) ?? pull.added;
       if (landed) pull.landedAt = now;
       this._prunePulls(now);
+      this.pullVersion = (this.pullVersion ?? 0) + 1;
+      if (landed && !this.pulls.some((p) => !p.landedAt)) this.finishPullWait?.();
     };
     this.registerEvent(ws.on('orbit-sync:pulling', (d) => note(d, false)));
     this.registerEvent(ws.on('orbit-sync:pulled', (d) => note(d, true)));
@@ -3143,28 +3148,60 @@ class SplitExplorerCorePlugin extends Plugin {
     this.redrawSettings();
   }
 
+  async _waitForRulesPull() {
+    this._prunePulls();
+    const active = this.pulls.find((p) => !p.landedAt);
+    if (!active || this.unloading) return;
+    await new Promise((resolve) => {
+      this.finishPullWait = () => {
+        cancelTimeout(timer);
+        this.finishPullWait = null;
+        resolve();
+      };
+      const timer = scheduleTimeout(this.finishPullWait, Math.max(0, active.startedAt + PULL_LIMIT_MS - Date.now()));
+    });
+  }
+
   writeVaultRules(text, expected, { allowMerge = false, change = null } = {}) {
     this.watchWindow();
     this._setVaultRules(text);
     return (this.vaultWrite = (this.vaultWrite ?? Promise.resolve(true)).then(async () => {
       try {
-        let out = text;
-        const disk = await this.readVaultRules(true);
-        if (expected !== undefined && (disk ?? '') !== (expected ?? '')) {
-          if (!allowMerge) throw new Error('The vault rules changed on disk. Reload before saving.');
-          const m = mergeRuleText(expected ?? '', text ?? '', disk ?? '');
-          if (m.conflict || m.text === null) throw new Error('Concurrent changes to .split-explorer conflicted.');
-          out = m.text;
-          if (this.vaultText === text) this._setVaultRules(out);
+        await this._waitForRulesPull();
+        const turn = this.pullVersion;
+        const check = () => {
+          if (this.unloading || this.pullVersion !== turn || this.pulls.some((p) => !p.landedAt)) throw new StaleRulesPull();
+          requireChange(!this.mayWriteRules() && 'protected');
+        };
+        const adapter = this.app.vault.adapter;
+        const exists = await adapter.exists(VAULT_RULES_FILE);
+        if (!exists) {
+          check();
+          if (expected) throw new Error('The vault rules were removed.');
+          await adapter.append(VAULT_RULES_FILE, '');
         }
-        requireChange(!this.mayWriteRules() && 'protected');
-        await this.app.vault.adapter.write(VAULT_RULES_FILE, out);
+        let disk;
+        let out = text;
+        await adapter.process(VAULT_RULES_FILE, (current) => {
+          check();
+          disk = !exists && !current ? null : current;
+          if (expected !== undefined && current !== (expected ?? '')) {
+            if (!allowMerge) throw new Error('The vault rules changed on disk. Reload before saving.');
+            const m = mergeRuleText(expected ?? '', text ?? '', current);
+            if (m.conflict || m.text === null) throw new Error('Concurrent changes to .split-explorer conflicted.');
+            out = m.text;
+          }
+          return out;
+        });
+        if (this.vaultText === text && out !== text) this._setVaultRules(out);
         if (change) Object.assign(change, { before: disk, after: out });
         this.persistedVaultText = out;
         this.notifyGit();
         return true;
       } catch (err) {
-        if (!this._blockedWrite(err)) {
+        if (err instanceof StaleRulesPull) {
+          new Notice(translate('Sync interrupted the save. The shared rules are unchanged; try again after syncing.'));
+        } else if (!this._blockedWrite(err)) {
           console.error('Orbit Split View: could not write .split-explorer', err);
           new Notice(getT().vaultWriteFailed);
         }

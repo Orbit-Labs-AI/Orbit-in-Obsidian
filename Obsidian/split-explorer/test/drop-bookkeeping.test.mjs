@@ -60,6 +60,58 @@ test("Undo preserves rules that arrived from a pull between the first and last r
   assert.deepEqual(JSON.parse(d.text(DATA_FILE)).rules, ["/Work/Specs", "/Lab"]);
 });
 
+test("a rules write waits outside the adapter during a pull and Undo keeps the incoming lines", async t => {
+  const { d } = await folders(t, { settings: { rules: ["/Other"] } });
+  const path = ".split-explorer";
+  const base = d.text(path);
+  const incoming = base + "/Lab\n";
+  d.app.workspace.trigger("orbit-sync:pulling", { modified: [path] });
+  const save = d.plugin.shareDeviceRules();
+  await d.clock.advance(100);
+  assert.equal(d.text(path), base);
+  await d.on(d.app.vault.adapter.write(path, incoming));
+  d.app.workspace.trigger("orbit-sync:pulled", { modified: [path] });
+  assert.equal(await d.on(save), true);
+  assert.match(d.text(path), /\/Lab\n/);
+  assert.match(d.text(path), /\/Other\n/);
+  const [share] = await d.history();
+  assert.equal(share.changes.find(c => c.kind === "vault").before, incoming);
+  await d.on(d.plugin.undo(share));
+  assert.equal(d.text(path), incoming);
+});
+
+test("a competing rules write before the adapter turn cannot disappear between comparison and save", async t => {
+  const { d } = await folders(t);
+  const path = ".split-explorer";
+  const base = d.text(path);
+  const adapter = d.app.vault.adapter;
+  for (const method of ["write", "process"]) {
+    const original = adapter[method];
+    adapter[method] = (name, ...args) => {
+      if (name === path) d.disk.outside.write(path, base + "/Lab\n");
+      return original(name, ...args);
+    };
+  }
+  const change = {};
+  assert.equal(await d.on(d.plugin.writeVaultRules(base + "/Other\n", base, { allowMerge: true, change })), true);
+  assert.equal(change.before, base + "/Lab\n");
+  assert.match(d.text(path), /\/Lab\n/);
+  assert.match(d.text(path), /\/Other\n/);
+});
+
+test("a pull that never ends refuses a pending draft within a minute and releases the next save", async t => {
+  const { d } = await folders(t);
+  const path = ".split-explorer";
+  const base = d.text(path);
+  d.app.workspace.trigger("orbit-sync:pulling", { modified: [path] });
+  const saved = d.plugin.saveRulesEdit("vault", "/Other", base);
+  await d.clock.advance(60001);
+  assert.equal(await saved, false);
+  assert.equal(d.text(path), base);
+  assert.match(d.notices().join(" "), /sync|同步/i);
+  assert.equal(await d.on(d.plugin.saveRulesEdit("vault", "/Other", base)), true);
+});
+
 test("sharing device rules cannot claim another maintainer's line from a concurrent merge", async t => {
   const { d } = await folders(t, { settings: { rules: ["/Other"] } });
   const latest = "/Lab\n/Work/Specs\n/Tools\n";

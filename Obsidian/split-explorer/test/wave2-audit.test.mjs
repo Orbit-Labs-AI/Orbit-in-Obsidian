@@ -310,7 +310,7 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
       adapter: {
         exists: async () => true,
         read: async () => disk,
-        write: async (_p, content) => { disk = content; },
+        process: async (_p, change) => { disk = change(disk); },
       },
     },
     plugins: { getPlugin: () => null },

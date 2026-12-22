@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = {
+  "Sync interrupted the save. The shared rules are unchanged; try again after syncing.": "同步中断了保存，未改动共享规则，请在同步结束后重试。",
   "Skipped damaged entries in {path}; the rest of the history is still available.": "已跳过 {path} 里损坏的记录，其他历史记录仍可使用。",
   "Moved {path}, but some links could not be updated.": "已移至 {path}，但部分链接未能更新。",
   "The change stopped and its completed steps were reversed. You can try again.": "操作中断，已退回本次完成的步骤，可以重试。",
