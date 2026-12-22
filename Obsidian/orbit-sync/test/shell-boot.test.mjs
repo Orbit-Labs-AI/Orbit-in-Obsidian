@@ -99,6 +99,27 @@ for (const problem of ["cut short", "no choice", "wrong type", "busy", "temporar
   });
 }
 
+test("Sync now cannot pass a decision to turn sync off while device.json is still being saved", async t => {
+  const { app, plugin, engine, firstCycle } = bootablePlugin();
+  t.after(() => plugin.unloadAll());
+  await plugin.onload();
+  firstCycle.resolve({ state: "synced" });
+  await turns();
+  const writing = deferred(), finish = deferred(), write = app.vault.adapter.write;
+  app.vault.adapter.write = async (p, data) => {
+    if (p.endsWith("/device.json")) { writing.resolve(); await finish.promise; }
+    return write(p, data);
+  };
+  const disabled = plugin.updateLocal({ enabled: false });
+  await writing.promise;
+  const asked = plugin.syncNow().catch(error => error);
+  finish.resolve();
+  await disabled;
+  assert.match((await asked).message, /Git sync is off/);
+  assert.deepEqual(engine.syncs, []);
+  assert.equal(JSON.parse(app.files.get(`${manifest.dir}/device.json`)).enabled, false);
+});
+
 test("only a confirmed first install starts syncing by default", async t => {
   const { app, plugin, order, firstCycle } = bootablePlugin();
   t.after(() => plugin.unloadAll());

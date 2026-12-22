@@ -654,8 +654,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async writeLocal(patch) {
     if (this.deviceError) throw new Error(this.deviceError);
-    const local = await this.device.write(patch, this.local);
-    this.local = { ...DEFAULTS, ...local, enabled: local.enabled === true };
+    const previous = this.local, wanted = { ...previous, ...patch };
+    this.local = wanted;
+    try {
+      const saved = await this.device.write(patch, previous);
+      if (this.local === wanted) this.local = { ...DEFAULTS, ...saved, enabled: saved.enabled === true };
+    } catch (err) {
+      if (this.local === wanted) this.local = previous;
+      throw err;
+    }
   }
   async updateLocal(patch) {
     const before = this.local;
