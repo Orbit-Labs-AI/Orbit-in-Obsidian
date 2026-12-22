@@ -74,6 +74,12 @@ function relativeNotePath(path, from) {
   const up = base.length - shared;
   return `${up ? "../".repeat(up) : "./"}${parts.slice(shared).join("/")}`;
 }
+function linkedNotePath(target, from) {
+  if (!/^\.\.?\//.test(target)) return target;
+  const parts = from.split("/").slice(0, -1);
+  for (const part of target.split("/")) if (part === "..") parts.pop(); else if (part !== ".") parts.push(part);
+  return parts.join("/");
+}
 const linkDestination = target => (/^[^\s()<>[\]\\`%]*$/u.test(target) ? target : `<${target.replace(/[<>\\]/g, c => encodeURIComponent(c))}>`);
 const noteLink = (label, p, fragment = "", from = "") => {
   const base = p ? (typeof from === "string" && from ? relativeNotePath(p, from) : p) : "";
@@ -356,6 +362,6 @@ function insertBlocks(raw, blocks) {
 module.exports = {
   STATUSES, BEGIN, END, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath,
   staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock,
-  ARRAY_FIELDS, LABEL, META, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
+  ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
   LOGIN, ROLLED_NAME, eolOf, lineEndAfter, commentHash, commentRange, insertBlock,
 };

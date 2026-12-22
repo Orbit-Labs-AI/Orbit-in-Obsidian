@@ -136,13 +136,13 @@ class CommentsCorePlugin extends Plugin {
     this.registerEvent(ws.on("layout-change", () => this.endVisits()));
     this.registerEvent(ws.on("orbit-comments:open-thread", req => { if (req && typeof req === "object") void this.run(() => this.openThread(req)); }));
     if (typeof this.app.vault?.on === "function") this.registerEvent(this.app.vault.on("rename", (f, old) => this.renamed(f, old)));
-    this.registerMarkdownPostProcessor((el, ctx) => {
+    this.registerMarkdownPostProcessor(require("../runtime/post-processor").guardedPostProcessor(this.app, this.manifest.id, (el, ctx) => {
       if (el.closest?.(".orbit-discussion, .orbit-live-editor, .orbit-comment-render, .orbit-comment-panel, .orbit-comments-popover, .orbit-comments-margin, .orbit-board-rich")) return;
       const info = ctx.getSectionInfo(el);
       if (info && rangesMod().documentOf(this.provider()?.comments, ctx.sourcePath)) {
         ctx.addChild(new PassageBubble(el, this, ctx.sourcePath, { text: info.text, lineStart: info.lineStart, lineEnd: info.lineEnd }));
       }
-    });
+    }));
     const c = () => this.requireProvider().comments;
     const api = {
       version: 1,

@@ -10,6 +10,7 @@ const { lsTreeBlobs, versionInHistory } = require("./git");
 const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 const { pluginActive } = require("./plugin-active");
+const { keptFolder, KEPT_DIR } = require("./protection");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
@@ -101,6 +102,31 @@ class HeldFiles {
     }
   }
 
+  refusedBuild(p, entry) { return entry.reason === "untrusted" && !entry.found && !entry.disk && entry.head && this.buildOf(p); }
+  async putHeld(p, entry) {
+    if (!this.refusedBuild(p, entry)) return this.putBlob(p, entry.disk);
+    try {
+      const root = this.git.cwd, gitDir = await this.plugin.engine.locate();
+      const from = nodePath.join(root, ...p.split("/")), to = nodePath.join(gitDir, keptFolder(Date.now()), ...p.split("/"));
+      if (!await insideVault(root, nodePath.dirname(from)) || !await insideVault(gitDir, nodePath.dirname(to))) throw new Error("link");
+      await fs.mkdir(nodePath.dirname(to), { recursive: true });
+      this.memo.disk.delete(p);
+      const state = await this.diskState(p, entry.head);
+      if (state.disk) {
+        if (!state.atHead || await fs.lstat(to).then(() => true, e => e.code !== "ENOENT")) throw new Error("changed");
+        this.plugin.engine.markSelfWrite?.([p], SELF_WRITE_MS, new Map([[p, ""]]));
+        await fs.rename(from, to);
+        this.memo.disk.delete(p);
+      }
+      this.problems.delete(`restore-${p}`);
+      return true;
+    } catch (e) {
+      this._log("warn", "sync.config-keep-failed", { path: p, error: tagOf(e) });
+      this.problems.set(`restore-${p}`, t("Orbit Sync could not move {path} out of the plugin folder; the file is still there. Ask a maintainer before restarting Obsidian.", { path: p }));
+      return false;
+    }
+  }
+
   async judgeHead(p, context) {
     if (this.syncError?.error === "missing") return { passes: true };
     const hint = await this.worktreeDigest(p).catch(() => null);
@@ -125,6 +151,7 @@ class HeldFiles {
     if (verdict.reason === "untrusted") {
       if (verdict.sha) want = (await this.blobsIn(verdict.sha, [p])).get(p);
       if (!want && attributes) want = EMPTY_BLOB;
+      if (want === null && head && this.buildOf(p) && (atHead || !disk)) want = "";
       if (want !== null && want !== disk && changedHere && (!want || attributes)) want = null;
     } else {
       const listed = verdict.reason === "manifest";
@@ -142,7 +169,9 @@ class HeldFiles {
   tellHeld(p, entry, { login = "", quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
-      untrusted: () => (entry.found
+      untrusted: () => this.refusedBuild(p, entry)
+        ? t("Orbit Sync moved {path} to {folder} so Obsidian will not load the unapproved file.", { path: p, folder: `.git/${KEPT_DIR}/` })
+        : (entry.found
         ? t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" })
         : t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path: p, login: login || "?" })),
       manifest: () => t("The files of {plugin} differ from the build that the team's plugin list names; this device keeps the build it ran until the two agree.", { plugin: id }),
@@ -156,13 +185,13 @@ class HeldFiles {
     this.problems.set(key, text);
     if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, text);
   }
-  clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`]) if (key !== but) this.problems.delete(key); }
+  clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`, `held-${p}`]) if (key !== but) this.problems.delete(key); }
 
   async keepVersions(plans, { quiet = false } = {}) {
     if (!plans.length) return;
     await this.held.put(plans.map(({ path, entry }) => [path, entry]));
     for (const { path, entry, write, login, why } of plans) {
-      if (!write || await this.putBlob(path, entry.disk)) this.tellHeld(path, entry, { login, quiet });
+      if (!write || await this.putHeld(path, entry)) this.tellHeld(path, entry, { login, quiet });
       if (entry.reason !== "waiting") this._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
     }
   }
@@ -268,7 +297,8 @@ class HeldFiles {
         const entry = this.held.get(p), head = heads.get(p), id = this.buildOf(p), state = await this.diskState(p, head);
         if (p === this.appearancePath && this.keepsAppearance && !state.atHead && state.disk !== entry.disk && await this.captureAppearance()) state.disk = entry.disk;
         const verdict = standsAt(entry, head, app) ? null : await this.judgeHead(p, context);
-        const step = nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict });
+        const revisit = entry.found && id && state.atHead && head && verdict?.reason === "untrusted" && !verdict.sha;
+        const step = revisit ? "judge" : nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict });
         if (step === "accept") {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);
@@ -276,7 +306,7 @@ class HeldFiles {
           const tries = (this.restores.get(p) || 0) + (back?.has(p) ? 0 : 1);
           this.restores.set(p, tries);
           if (tries > TRIES_PER_SESSION && entry.reason !== "untrusted") this.problems.set(`loop-${p}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path: p }));
-          else if (await this.putBlob(p, entry.disk)) {
+          else if (await this.putHeld(p, entry)) {
             if (!this.problems.has(this.toldKey(p, entry))) this.tellHeld(p, entry, { login: verdict?.login, quiet: true });
             if (first && id && this.app.plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
           }
@@ -307,6 +337,9 @@ class HeldFiles {
   async settleConfig({ lent = null, back = null } = {}) {
     await this.ensureState();
     if (!lent?.size && !back) await this.checkTeamFiles();
+    for (const key of this.problems.keys()) {
+      if (key.startsWith("held-") && !await this.adapter.exists(key.slice(5)).catch(() => true)) this.problems.delete(key);
+    }
     try { await this.settleHeld({ lent, back }); } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
     return this.held.list().filter(([p]) => !lent?.has(p)).map(([p]) => this.shownHeld(p));
   }

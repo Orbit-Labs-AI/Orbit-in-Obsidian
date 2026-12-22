@@ -1,6 +1,6 @@
 "use strict";
 
-const { Modal, EditorSuggest, setIcon } = require("obsidian");
+const { Modal, EditorSuggest, Notice, setIcon } = require("obsidian");
 const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastToken } = require("./markdown");
 const { validLogin } = require("../runtime/login");
 const { t } = require("../runtime/i18n");
@@ -143,7 +143,7 @@ class PickerModal extends Modal {
     if (this.busy) return;
     this.busy = true; this.error.setText("");
     const { runBusy } = require("../ui/loading"), { LOAD_TIMEOUT_CODE } = require("../ui/load-state");
-    try { await runBusy(control, () => this.choose(value)); this.close(); }
+    try { await runBusy(control, () => this.choose(value), { onSlow: () => new Notice(t("Still working…")) }); this.close(); }
     catch (error) { this.error.setText(error?.code === LOAD_TIMEOUT_CODE ? t("Not saved.") : t(error?.message || String(error))); }
     finally { this.busy = false; }
   }

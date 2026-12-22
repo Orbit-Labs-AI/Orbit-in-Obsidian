@@ -68,6 +68,61 @@ test("Without a language of Orbit Identity the Board follows Obsidian's interfac
   assert.notEqual(text("Orbit Board"), "Orbit Board");
 });
 
+test("a moved Board keeps its tab, member, unfinished search and task details without writing a project", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  f.state.tasks = chain(f, 2);
+  f.bumpRevision();
+  const first = f.view, leaf = first.leaf;
+  await first.onClose();
+  let move, saved;
+  leaf.view = first;
+  first.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+  leaf.rebuildView = () => { saved = first.getEphemeralState?.(); };
+  await first.onOpen();
+  first.selectTab("mentions", "alice");
+  first.search.value = "unfinished query";
+  first.openDetail("task", "t0");
+  const project = first.detailEl.querySelector(".orbit-picker-combo-input");
+  assert.ok(project);
+  project.value = "Winter";
+  project.emit("input");
+  project.emit("blur");
+  move?.();
+  assert.ok(saved && !move, "the migration takes a single transient snapshot");
+  await first.onClose();
+  const next = new first.constructor(leaf, f.plugin);
+  leaf.view = next;
+  await next.onOpen();
+  try {
+    next.setEphemeralState(saved);
+    next.setEphemeralState({ focus: true });
+    assert.deepEqual([next.mode, next.search.value, next.state.filters.assignee], ["mentions", "unfinished query", "alice"]);
+    assert.equal(next.activeDetail?.id, "t0");
+    assert.equal(next.detailEl.querySelector(".orbit-picker-combo-input")?.value, "Winter");
+    assert.equal(next.detailEl.querySelector(".orbit-picker-combo")?.value, "");
+  } finally { await next.onClose(); }
+});
+
+test("a Board rebuild returns the opaque edit draft to the same embedded decision", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const draft = Object.freeze({}), mounts = [];
+  f.app.plugins.plugins["orbit-decisions"] = { api: {
+    version: 1,
+    mountDecisionDetail(_box, id, options) {
+      mounts.push([id, options.editDraft === draft]);
+      return { editDraft: () => draft, destroy() {} };
+    },
+  } };
+  f.view.openDetail("decision", "d1");
+  const transient = f.view.getEphemeralState();
+  f.view.closeDetail();
+  f.view.setEphemeralState(transient);
+  f.view.languageChanged();
+  assert.deepEqual(mounts, [["d1", false], ["d1", true], ["d1", true]]);
+});
+
 test("Identity's workspace milestone ends the Board's placeholder rows even when no change event follows it", async t => {
   const f = await createBoardFixture({ snapshot: { revision: 0, tasks: [] } });
   t.after(() => f.cleanup());
