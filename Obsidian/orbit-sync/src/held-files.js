@@ -238,7 +238,8 @@ class HeldFiles {
       plans.push(plan);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
-    const updated = new Set([...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)].map(p => this.buildOf(p)).filter(Boolean));
+    const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
+    const updated = new Set(applied.filter(p => earlier.has(p) && heads.has(p) && earlier.get(p) !== heads.get(p)).map(p => this.buildOf(p)).filter(Boolean));
     for (const [p, entry] of this.held.list()) {
       if (entry.reason !== "load-failed" || !updated.has(this.buildOf(p)) || paths.includes(p) || !(await this.judgeHead(p, context)).passes) continue;
       if (this.buildOf(p) === this.selfId) plans.push({ path: p, entry: { head: entry.head, disk: entry.disk, reason: "waiting" }, write: false });

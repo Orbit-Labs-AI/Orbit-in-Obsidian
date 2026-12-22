@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTeam, syncFile, SYNC, APP } from "./held-device.mjs";
+import { createTeam, file, build, syncFile, SYNC, APP } from "./held-device.mjs";
 
 const SNIPPET = ".obsidian/snippets/team.css", THEME = ".obsidian/themes/Team/theme.css";
 const base = { [SYNC]: syncFile(["maint"]), [SNIPPET]: ".team{}\n", [THEME]: ".theme{}\n", [APP]: "{\"vimMode\":false}" };
@@ -55,6 +55,21 @@ test("a cached HEAD read is not proof that a pull finished checking the team fil
   await device.config.readSync();
   await device.restart("engine first");
   restored(device);
+});
+
+test("a cold check of unchanged sibling files does not release a build that failed to load", async t => {
+  const team = createTeam({ ...base, ...build("alpha", "v1").files });
+  t.after(() => team.cleanup());
+  const device = team.device("carol"), p = file("alpha");
+  const blob = () => team.s.git(device.dir, "rev-parse", `HEAD:${p}`).trim(), disk = blob();
+  team.push("only the main file changes", { [p]: "alpha v2\n" });
+  device.pullOnly();
+  await device.config.readSync();
+  await device.config.held.put([[p, { head: blob(), disk, reason: "load-failed", app: device.appVersion }]]);
+  device.write(p, "alpha v1\n");
+  await device.config.settleConfig();
+  assert.equal(device.read(p), "alpha v1\n");
+  assert.equal(device.record().paths[p].reason, "load-failed");
 });
 
 test("checking the committed files at startup leaves uncommitted maintainer edits alone", async t => {
