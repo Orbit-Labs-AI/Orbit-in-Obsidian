@@ -1,6 +1,6 @@
 import { createIdentityFake } from "../../../orbit-testkit/fakes/index.mjs";
 import { createFakeGitHub } from "./fake-github.mjs";
-import { PLUGIN_DIR, projectHost, storeToken } from "./project-host.mjs";
+import { PLUGIN_DIR, projectHost, projectScheduler, storeToken } from "./project-host.mjs";
 
 const BINDINGS = { schema: 1, projects: { demo: { name: "Demo", folder: "Projects/Demo", repo: "o/r" } } };
 
@@ -35,7 +35,7 @@ export async function mountView(h, { tab = "pulls", scope = "mine", window = fal
   await view.load();
   view.view.tab = tab;
   view.view.scope = scope;
-  return { ...h, view };
+  return { ...h, view, settle: limit => settle(h.clock, limit) };
 }
 
 export async function createViewEnv({
@@ -50,8 +50,7 @@ export async function createViewEnv({
   } });
   const { app, dom } = host;
   const { source } = host.sandbox();
-  const { createStartupScheduler, STARTUP_REGISTRY_KEY } = source("orbit-core/runtime/startup.js");
-  const scheduler = app[STARTUP_REGISTRY_KEY] = createStartupScheduler(app);
+  const scheduler = projectScheduler(app, source);
   const close = async () => {
     scheduler.dispose();
     try {
@@ -78,7 +77,6 @@ export async function createViewEnv({
     const h = await mountView({
       host, app, plugin, source, scheduler, fake, dom, clock: host.clock, close,
       setActor: name => { identity.api = createIdentityFake({ actor: name }); },
-      settle: limit => settle(host.clock, limit),
     }, { tab, scope });
     if (open) {
       h.view.onOpen();

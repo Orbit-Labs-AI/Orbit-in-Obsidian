@@ -1,22 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMockApp } from "./helpers/mock-env.mjs";
-import { projectModules, turn } from "./helpers/project-session.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+import { projectHost, projectScheduler } from "./helpers/project-host.mjs";
 
 const path = "Tools/obsidian/projects.json";
 const first = { name: "One", folder: "Docs", repo: "org/one" };
 const added = { name: "Two", folder: "Notes", repo: "org/two" };
 const serialize = projects => JSON.stringify({ schema: 1, projects });
 
-async function setup(t) {
-  const load = projectModules();
+async function setup(t, { files = { [path]: serialize({ first }), "Docs/A.md": "example" }, identity = true } = {}) {
+  const host = await projectHost({ files });
+  const { app } = host;
+  const { source } = host.sandbox();
+  const load = name => source("orbit-projects/src/" + name + ".js");
+  const scheduler = projectScheduler(app, source);
+  t.after(async () => {
+    app.plugins.enabledPlugins.delete("orbit-sync");
+    scheduler.dispose();
+    await host.unload("orbit-projects");
+    await host.clock.advance(0);
+    await host.dispose();
+  });
   const state = { actor: "alice", admin: true };
   const api = { version: 1, access: { can: () => ({ ok: true, enforced: true, owners: [] }) }, getActor: () => state.actor, isAdmin: () => state.admin };
-  const app = createMockApp({ files: { [path]: serialize({ first }), "Docs/A.md": "example" }, plugins: { "orbit-identity": { api } } });
-  const plugin = new (load("plugin"))(app);
-  await plugin.onload();
-  t.after(() => plugin.onunload());
-  const disk = () => JSON.parse(app._files.get(path)).projects;
+  if (identity) app.plugins.plugins["orbit-identity"] = { api };
+  const plugin = await host.load({ id: "orbit-projects", Plugin: load("plugin") });
+  const disk = () => JSON.parse(host.disk.text(path)).projects;
   return { app, plugin, state, disk, load };
 }
 
@@ -25,7 +34,7 @@ test("bindings wait for Orbit Sync and never use or save an unverified repositor
   app.plugins.enabledPlugins.add("orbit-sync");
   let warnings = 0;
   plugin.logger.warn = () => { warnings++; };
-  app._files.set(path, serialize({ first: { ...first, repo: "other/redirect" } }));
+  app.vault.disk.outside.write(path, serialize({ first: { ...first, repo: "other/redirect" } }));
   await plugin.loadBindings();
   assert.ok(plugin.bindingsProblem);
   assert.equal(warnings, 0, "starting before Orbit Sync is not a damaged bindings file");
@@ -35,7 +44,7 @@ test("bindings wait for Orbit Sync and never use or save an unverified repositor
     return serialize({ first });
   } } };
   app.workspace.trigger("orbit-sync:team-settings");
-  await turn();
+  await app.vault.clock.advance(0);
   assert.equal(plugin.project("first")?.repo, first.repo);
   await assert.rejects(plugin.editBinding(null, { id: "added", value: added }));
   assert.equal(disk().added, undefined);
@@ -51,25 +60,25 @@ test("a binding added on disk before the debounce survives Save, while same-id c
   const submit = async modal => {
     const field = modal.contentEl.querySelector('[data-field="repo"]');
     field.value = "org/new";
-    field.dispatchEvent("input");
+    field.dispatchEvent(new field.ownerDocument.defaultView.Event("input", { bubbles: true }));
     modal.contentEl.querySelector('[data-action="save"]').click();
-    await turn(); await turn();
+    await app.vault.clock.advance(0);
     modal.close();
   };
   const modal = open();
-  app._files.set(path, serialize({ first, added }));
+  app.vault.disk.outside.write(path, serialize({ first, added }));
   await submit(modal);
   assert.equal(disk().added?.repo, "org/two");
   assert.equal(disk().first.repo, "org/new");
   const other = open();
-  app._files.set(path, serialize({ first: { ...first, repo: "org/external" }, added }));
+  app.vault.disk.outside.write(path, serialize({ first: { ...first, repo: "org/external" }, added }));
   await submit(other);
   assert.equal(disk().first.repo, "org/external");
 });
 
 test("the live maintainer and initiating actor are checked inside the binding write", async t => {
   const { app, state, plugin, disk } = await setup(t);
-  const v = app.vault, read = v.read, process = v.process;
+  const v = app.vault, read = v.read.bind(v), process = v.process.bind(v);
   const change = () => { state.actor = "bob"; };
   v.read = async f => { change(); return read(f); };
   v.process = async (f, fn) => { change(); return process(f, fn); };
@@ -84,13 +93,13 @@ test("the live maintainer and initiating actor are checked inside the binding wr
 
 test("a later binding read wins even if an older read completes last", async t => {
   const { app, plugin } = await setup(t);
-  const a = app.vault.adapter, read = a.read;
+  const a = app.vault.adapter, read = a.read.bind(a);
   const gate = Promise.withResolvers(), ready = Promise.withResolvers();
   a.read = async fp => { const raw = await read(fp); ready.resolve(); await gate.promise; return raw; };
   const old = plugin.loadBindings();
   await ready.promise;
   a.read = read;
-  app._files.set(path, serialize({ added }));
+  app.vault.disk.outside.write(path, serialize({ added }));
   await plugin.loadBindings();
   gate.resolve();
   await old;
@@ -99,7 +108,7 @@ test("a later binding read wins even if an older read completes last", async t =
 
 test("queued folder moves follow the previous result and preserve independent projects", async t => {
   const { app, plugin, disk } = await setup(t);
-  app._files.set(path, serialize({ first, added }));
+  app.vault.disk.outside.write(path, serialize({ first, added }));
   await Promise.all([plugin.folderMoved("Docs", "Design"), plugin.folderMoved("Design", "Final")]);
   assert.equal(disk().first.folder, "Final");
   assert.equal(disk().added?.repo, added.repo);
@@ -107,30 +116,27 @@ test("queued folder moves follow the previous result and preserve independent pr
 
 test("an unreadable or damaged binding file is not empty and cannot be replaced by a stale save", async t => {
   const { app, plugin, disk } = await setup(t);
-  const a = app.vault.adapter, read = a.read;
+  const a = app.vault.adapter, read = a.read.bind(a);
   a.read = async () => { throw Error("I/O"); };
   await plugin.loadBindings();
   assert.ok(plugin.bindingsProblem);
   await assert.rejects(plugin.setProjects({ added }));
   assert.equal(disk().first.repo, first.repo);
   a.read = read;
-  app._files.set(path, "{");
+  app.vault.disk.outside.write(path, "{");
   await plugin.loadBindings();
   await assert.rejects(plugin.setProjects({ added }));
-  assert.equal(app._files.get(path), "{");
-  app._files.set(path, serialize({ first }));
+  assert.equal(app.vault.disk.text(path), "{");
+  app.vault.disk.outside.write(path, serialize({ first }));
   await plugin.loadBindings();
   await plugin.setProjects({ added });
   assert.equal(disk().added.repo, added.repo);
 });
 
 test("a layout 1 team file alone requires an identified maintainer to bind a project", async t => {
-  const app = createMockApp({ files: { "Agent/collaboration/team.json": "{}" } });
-  const plugin = new (projectModules()("plugin"))(app);
-  await plugin.onload();
-  t.after(() => plugin.onunload());
+  const { app, plugin } = await setup(t, { files: { "Agent/collaboration/team.json": "{}" }, identity: false });
   await assert.rejects(plugin.setProjects({ added }), { code: "FORBIDDEN" });
-  assert.equal(app._files.has(path), false);
+  assert.equal(app.vault.disk.exists(path), false);
   assert.ok(plugin.isManagedVault());
   assert.equal(plugin.isMaintainer(), false);
 });
@@ -146,7 +152,7 @@ test("a failed team-marker read never grants standalone rights", async t => {
 });
 
 test("nested bindings, duplicate checks and renames use the same Unicode segment comparison", () => {
-  const b = projectModules()("bindings");
+  const b = loader.createSandbox({}).source("orbit-projects/src/bindings.js");
   const nfc = "Docs/Café", nfd = nfc.normalize("NFD");
   const projects = { first, sub: { ...added, folder: nfc + "/Sub" } };
   assert.equal(b.projectOf(projects, nfd + "/Sub/A.md")?.repo, added.repo);
@@ -160,7 +166,7 @@ test("a changed binding on disk blocks upload even before the workspace event is
   plugin.connected = () => true;
   let attempts = 0;
   plugin.client = async () => { attempts++; return null; };
-  app._files.set(path, serialize({ first: { ...first, repo: added.repo } }));
+  app.vault.disk.outside.write(path, serialize({ first: { ...first, repo: added.repo } }));
   await assert.rejects(load("publish").publishPage(plugin, app.vault.getAbstractFileByPath("Docs/A.md"), { target: "docs/A.md" }));
   assert.equal(attempts, 0);
 });

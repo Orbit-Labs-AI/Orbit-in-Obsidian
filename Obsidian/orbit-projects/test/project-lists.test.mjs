@@ -4,25 +4,8 @@ import loader from "../../orbit-testkit/loader.cjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 import { click, createViewEnv, shownRows } from "./helpers/project-view.mjs";
 import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
-import { answer, item, openSession, repo } from "./helpers/session-fixture.mjs";
-import { PLUGIN_DIR, projectHost } from "./helpers/project-host.mjs";
-
-async function listSession(t, request) {
-  const host = await projectHost();
-  const { source } = host.sandbox();
-  const load = name => source((name.includes("/") ? name : "orbit-projects/src/" + name) + ".js");
-  const manifest = { id: "orbit-projects", dir: PLUGIN_DIR, version: "0.1.0" };
-  const session = await openSession({ app: host.app, load, now: host.clock.now(), manifest }, request);
-  t.after(async () => {
-    try {
-      await session.data.dispose();
-      session.plugin.onunload();
-    } finally {
-      await host.dispose();
-    }
-  });
-  return { ...session, clock: host.clock };
-}
+import { answer, item, repo } from "./helpers/session-fixture.mjs";
+import { projectSession } from "./helpers/project-host.mjs";
 
 for (const action of ["window focus", "Refresh projects"]) test(action + " checks the new default branch head after a clock correction", async t => {
   const clock = createClock();
@@ -137,7 +120,7 @@ test("Related to me counts comment-only reviewers after list and verdict refresh
 });
 
 test("Request review sends every distinct login or makes no change, including on partial GraphQL answers", async t => {
-  const h = await listSession(t, ({ body: { query, variables } }) => {
+  const h = await projectSession(t, ({ body: { query, variables } }) => {
     if (query.includes("requestReviews")) return answer({ data: { requestReviews: { clientMutationId: null } } });
     const data = { viewer: { login: "alice" }, repository: { issueOrPullRequest: { id: "pr1", __typename: "PullRequest" } } };
     const errors = [];
@@ -438,7 +421,7 @@ const closedIssues = { repo, kind: "issues", state: "closed" };
 
 test("reopening from Closed refreshes every cached state even without an Open list", async t => {
   let state = "closed";
-  const h = await listSession(t, ({ path, url }) => {
+  const h = await projectSession(t, ({ path, url }) => {
     const row = issue(repo, 1, { state });
     if (path.endsWith("/issues")) return answer(["all", state].includes(url.searchParams.get("state")) ? [row] : []);
     return answer(path.endsWith("/issues/1") ? row : []);
@@ -458,7 +441,7 @@ test("reopening from Closed refreshes every cached state even without an Open li
 test("pre-action list and detail responses cannot restore an old state over a later refresh", async t => {
   const gate = Promise.withResolvers();
   let phase = "initial", held = 0;
-  const h = await listSession(t, async ({ path }) => {
+  const h = await projectSession(t, async ({ path }) => {
     if (path.endsWith("/comments")) return answer([]);
     const open = phase === "after";
     if (phase === "held") { held++; await gate.promise; }
@@ -482,7 +465,7 @@ test("pre-action list and detail responses cannot restore an old state over a la
 
 test("a refreshed item cannot appear under the wrong state if reloading the list fails", async t => {
   let reopened = false;
-  const h = await listSession(t, ({ path }) => {
+  const h = await projectSession(t, ({ path }) => {
     if (path.endsWith("/issues")) return reopened ? answer({}, 503) : answer([issue(repo, 1, { state: "closed" })]);
     return answer(path.endsWith("/issues/1") ? issue(repo, 1) : []);
   });
@@ -496,7 +479,7 @@ test("a refreshed item cannot appear under the wrong state if reloading the list
 
 test("cached review authors survive an older snapshot and a review that arrives before its pull request", async t => {
   const slow = Promise.withResolvers();
-  const h = await listSession(t, async ({ path }) => {
+  const h = await projectSession(t, async ({ path }) => {
     if (path.endsWith("/pulls/1")) { await slow.promise; return answer(pullRequest(repo, 1)); }
     if (path.endsWith("/reviews")) return answer([{ id: 4, state: "COMMENTED", user: { login: "ALICE" } }]);
     return answer([]);
