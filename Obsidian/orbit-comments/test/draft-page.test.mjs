@@ -5,7 +5,7 @@ import { createHistory } from "./helpers-service.mjs";
 
 const A = "Notes/Plan.md", B = "Notes/Old plan.md", C = "Archive/Plan.md";
 const GONE = "The page you wrote this for was moved, replaced or deleted. Nothing was sent; your text is kept.";
-const rename = (from, to) => ["R", to, "", from], add = path => ["A", path], remove = path => ["D", path];
+const rename = (from, to, text = "plan") => ["R", to, text, from], add = (path, text = "new plan") => ["A", path, text], remove = (path, text = "plan") => ["D", path, text];
 
 async function desk(t, { files = { [A]: "plan" }, keys = {}, indexed = true } = {}) {
   const host = commentsHost(t, { files: { ...files, "Archive/": "" } }), { app, vault, box } = host;
