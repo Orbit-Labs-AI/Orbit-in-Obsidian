@@ -361,9 +361,9 @@ class ConfigSync {
   evictTrust(paths) {
     const named = paths.filter(p => typeof p === "string" && p);
     if (!named.length) return false;
-    if (named.some(p => this.isTrustAuthorityPath(p))) { trust.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch++; return true; }
     let evicted = trust.evictPaths(this.memo, named);
     if (this.memo.manifests && named.some(p => this.isTrustAuthorityPath(p, MANIFEST_NAMES))) { this.memo.manifests = null; evicted = true; }
+    if (named.some(p => this.isTrustAuthorityPath(p))) { trust.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch++; evicted = true; }
     return evicted;
   }
   dropTrustAuthority() { this.trustEpoch++; trust.evictAuthority(this.memo); this.authorityMemo = this.trustContext = null; this.noteTrustMemo(); }
