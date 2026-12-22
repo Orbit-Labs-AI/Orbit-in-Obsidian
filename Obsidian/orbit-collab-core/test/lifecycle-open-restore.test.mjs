@@ -120,14 +120,17 @@ it("when one receipt is still locked, a retry saves only the receipt it lifted a
   assert.deepEqual([d.shows("comment", thread), await partials(d)], [true, 0]);
 });
 
-it("an unrelated task edit survives a delayed restore without keeping the task archived", async t => {
-  const device = await startDevice(t, files);
-  await device.journal.mutate("task", TASK, taskAbout(PLAN));
+it("after both task titles change, a delayed restore lifts only the archive it still owns", async t => {
+  const device = await startDevice(t, files), other = uuid(3);
+  for (const id of [TASK, other]) await device.journal.mutate("task", id, taskAbout(PLAN));
   const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] });
-  await device.plugin.api.mutate("task", TASK, { title: "New title" });
+  for (const archived of [false, true]) await device.plugin.api.mutate("task", other, { archived });
+  for (const id of [TASK, other]) await device.plugin.api.mutate("task", id, { title: "New title" });
   await device.service.restore({ operation: operation.id });
-  const { archived, title } = device.journal.get("task", TASK).values;
-  assert.deepEqual([archived, title], [false, "New title"]);
+  for (const id of [TASK, other]) {
+    const { archived, title } = device.journal.get("task", id).values;
+    assert.deepEqual([archived, title], [id === other, "New title"]);
+  }
 });
 
 it("an archived picture whose place another file has comes back beside it, and the member reads where it is", async t => {

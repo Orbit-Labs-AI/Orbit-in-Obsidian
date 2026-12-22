@@ -343,11 +343,17 @@ test("a copy of an archived page does not stand in for it: the archived page com
   assert.deepEqual([device.has(archived), device.textOf("Notes/plan 2.md"), device.textOf(path), device.shows("decision", DECISION)], [false, original, original + "编辑副本\n", true]);
 });
 
-test("an empty note does not keep the other pages of its folder in the archive", async t => {
-  const device = await startDevice(t, { "Notes/empty.md": "", "Notes/plan.md": pageWithId(8, "first\n") });
-  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes"] });
-  await device.service.restore({ operation: operation.id });
-  assert.deepEqual([device.textOf("Notes/empty.md"), device.textOf("Notes/plan.md"), device.paths("Archive/")], ["", pageWithId(8, "first\n"), []]);
+test("an empty note can return alone or with the other pages of its folder", async t => {
+  for (const alone of [false, true]) {
+    const device = await startDevice(t, { "Notes/empty.md": "", "Notes/plan.md": pageWithId(8, "first\n") });
+    const { operation } = await device.service.apply({ action: "archive", paths: ["Notes"] });
+    if (alone) {
+      await device.service.restore({ path: operation.documents[0].to + "/empty.md" });
+      assert.deepEqual([device.textOf("Notes/empty.md"), device.has("Notes/plan.md")], ["", false]);
+    }
+    await device.service.restore({ operation: operation.id });
+    assert.deepEqual([device.textOf("Notes/empty.md"), device.textOf("Notes/plan.md"), device.paths("Archive/")], ["", pageWithId(8, "first\n"), []]);
+  }
 });
 
 test("a page that a restore brought back is not moved again when a later page of the restore fails, whatever is at its place by then", async t => {
