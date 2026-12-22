@@ -119,10 +119,11 @@ function resolveTarget(text, target = {}) {
     }
   }
   if (quote) {
-    const hits = [];
-    for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
+    const start = starts[hint], next = source.indexOf(quote, start);
+    const previous = start > 0 && (next < 0 || lineAt(starts, next) > hint) ? source.lastIndexOf(quote, start - 1) : -1;
+    const hits = [previous, next].filter(at => at >= 0).map(at => lineAt(starts, at));
     if (hits.length) {
-      const at = nearest(hits, hint, h => lineAt(starts, h));
+      const at = source.indexOf(quote, starts[nearest(hits, hint)]);
       return ranged(at, at + quote.length, "quote", false);
     }
   }

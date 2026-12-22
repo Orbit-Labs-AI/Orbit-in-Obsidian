@@ -340,44 +340,21 @@ class GitHistory {
   }
 
   async fileLog(p, limit = 60) {
-    const { FMT_BASE, MARK, parseFileLog, parseNumstat } = logParser();
-    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
-    const common = ["log", "--follow", `-n${count}`, "-M", "-z", ...LOG_CLEAN];
-    const [names, stats] = await Promise.all([
-      this.run([...common, "--name-status", `${FMT_BASE}%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
-      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
-    ]);
-    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
-    for (const c of commits) Object.assign(c, counts.get(c.sha) || { added: 0, removed: 0 });
-    return commits;
+    const { FMT_BASE, parseFileLog } = logParser();
+    const count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const commits = await this.noteLog(p, count);
+    if (!commits.length) return [];
+    const entries = new Map(commits.reverse().map(c => [c.sha, c.paths[0]]));
+    const paths = litSpecs([...entries.values()].flatMap(e => [e.path, e.oldPath].filter(Boolean)));
+    const { stdout } = await this.run(["log", "--no-walk=unsorted", "-M", "--numstat", "-z", ...LOG_CLEAN,
+      `${FMT_BASE}%x00%s%x00%b`, ...entries.keys(), "--", ...paths], { maxBuffer: LARGE });
+    return parseFileLog(stdout.toString("utf8"), entries);
   }
 
-  async noteLog(p, limit = 200, { moves = null, rev = "HEAD" } = {}) {
-    const { FMT_BASE, SHA, parseLog } = logParser();
+  async noteLog(p, limit = 200, { rev = "HEAD" } = {}) {
     const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
-    const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
-    const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
-    const fmt = `${FMT_BASE}%x00%P%x00%B`;
-    return this._withHeadRing("noteLog", revision(rev), `${file}\0${count}\0${chainKey}`, async sha => {
-      if (!chain) {
-        const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
-        return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
-      }
-      const newest = [];
-      let cur = file, rev = sha, rem = count, bytes = 0;
-      for (let step = 0; step < 8 && rem > 0; step++) {
-        const { stdout } = await this.run(["log", "--no-merges", `-n${rem}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, rev, "--", `:(literal)${cur}`], { maxBuffer: LARGE });
-        bytes += stdout.length;
-        const commits = parseLog(stdout.toString("utf8"), true);
-        newest.push(...commits); rem -= commits.length;
-        const oldest = commits.at(-1), entry = oldest?.paths.find(i => i.path === cur);
-        if (rem <= 0 || entry?.status !== "A" || !oldest.parents.length) break;
-        const move = chain.find(i => i.to === cur && i.sha === oldest.sha);
-        if (!move) break;
-        entry.status = "R"; entry.oldPath = move.from; rev = oldest.parents[0]; cur = move.from;
-      }
-      return [newest.reverse(), bytes];
-    });
+    const reader = this.lineage ||= require("./git-lineage").createGitLineage(this);
+    return this._withHeadRing("noteLog", revision(rev), `${file}\0${count}`, sha => reader.noteLog(file, sha, count));
   }
 
   async diff(base, head, only = []) {
@@ -715,6 +692,7 @@ class GitHistory {
 
   dispose() {
     this.disposed = true;
+    this.lineage = null;
     for (const finish of [...this.streams]) finish(disposedErr());
     for (const child of this.children) try { child.kill(); } catch {}
     this.children.clear();

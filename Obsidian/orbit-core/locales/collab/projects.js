@@ -101,6 +101,7 @@ module.exports = Object.assign({}, require("./common"), {
   "{section} could not be refreshed; showing the saved copy.": "{section}刷新失败，显示的是上次读取的内容。",
   "Only part of this list was loaded. {reason}": "只读到列表的一部分。{reason}",
   "This conversation is too long to show in full; its newest replies are on GitHub.": "讨论太长，这里没有显示全部，最新的回复请到 GitHub 查看。",
+  "Only the newest {count} are loaded here; older ones are on GitHub.": "这里只加载最新的 {count} 条，更早的请到 GitHub 查看。",
   "Only the first {count} files are shown here; the rest are on GitHub.": "这里只显示前 {count} 个文件，其余请到 GitHub 查看。",
   "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
   "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
@@ -183,6 +184,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Custom server active: tokens pasted here will be sent to {host}.": "当前使用自定义服务器：此处粘贴的令牌将发送给 {host}。",
   "Waiting for Orbit Identity to verify edit permissions on this page.": "正在等待 Orbit Identity 确认此页面的编辑权限。",
   "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.": "{base} 对应 github.com；GitHub Enterprise 需填写服务器地址并使用粘贴令牌。该地址仅保存在当前设备。",
+  "Waiting for Orbit Sync to verify the project bindings.": "正在等待 Orbit Sync 核对项目绑定。",
   "Waiting for Orbit Identity before editing team bindings.": "正在等待 Orbit Identity 加载完成，之后才能编辑团队项目绑定。",
   "Waiting for Orbit Identity before connecting or publishing.": "正在等待 Orbit Identity 加载完成后再连接 GitHub 或发布。",
   "No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token.":
@@ -270,6 +272,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Recording the publication…": "正在记录这次发布…",
   "The publication could not be recorded: the page, the repository path, the pull request or the member is not valid.": "无法记录这次发布：页面、仓库路径、拉取请求或成员无效。",
   "Loading your open pull requests…": "正在加载你尚未关闭的拉取请求…",
+  "Orbit cannot tell whether this page was published before under another name. Check the path and the pull request.": "Orbit 无法确定这一页以前是否用别的名字发布过，请核对仓库中的路径和拉取请求。",
   "Your open pull requests could not be loaded.": "无法加载你尚未关闭的拉取请求。",
   "Remove the binding of {name}?": "解除 {name} 的仓库绑定？",
   "Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay.": "成员将不再在 Orbit 项目中看到这个项目的拉取请求和议题。文件夹和其中的笔记保留不变。",

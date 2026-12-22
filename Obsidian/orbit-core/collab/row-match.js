@@ -109,7 +109,14 @@ function firmRows({ a, b, image, lone, theirs }) {
   const mirrored = pairs.map(x => ({ i: -x.i, j: -x.j, weight: x.weight, of: x })), chain = heaviest(pairs, false), most = chain[chain.length - 1].sum;
   heaviest(mirrored, false);
   for (const x of mirrored) x.of.total = x.of.sum + x.sum - x.weight;
-  for (const y of pairs) if (!(image[y.i] === y.j) && most - y.total < SAFE) for (const x of pairs) if ((x.i - y.i) * (x.j - y.j) < 0) firm[x.i] = 0;
+  for (const by of [1, -1]) {
+    let edge = -Infinity;
+    for (let n = by > 0 ? 0 : pairs.length - 1; n >= 0 && n < pairs.length; n += by) {
+      const x = pairs[n];
+      if (by * x.j < edge) firm[x.i] = 0;
+      if (image[x.i] !== x.j && most - x.total < SAFE) edge = Math.max(edge, by * x.j);
+    }
+  }
   return firm;
 }
 
@@ -132,18 +139,19 @@ function supportOf({ a, b, image, lone, bond, held }) {
 
 function offersOf({ a, b, lone, bond, held }, i, j) {
   const offers = [];
-  let weight = weightOf(a[i]), rows = 1;
+  let weight = weightOf(a[i]);
   for (const by of [1, -1]) {
     let near = true, strength = 0;
     for (let x = i + by, y = j + by; x >= 0 && y >= 0 && x < a.length && y < b.length && a[x].key === b[y].key; x += by, y += by) {
-      weight += weightOf(a[x]); rows++;
+      weight += weightOf(a[x]);
       near &&= lone(x) < 0;
+      if (!near && weight >= LINE_EVIDENCE) break;
       if (!near) continue;
       strength = by < 0 ? Math.min(bond(x + 1, y + 1), BOND.joined) : a[x].heading ? BOND.apart : Math.max(held(x, y), strength);
       offers.push({ x, y, strength });
     }
   }
-  return { offers, weight, rows };
+  return { offers, weight };
 }
 
 function sameList({ a, b, image }, i, j) {
@@ -195,8 +203,8 @@ function takeMoves(match) {
   }
 }
 
-function weigh(match, old, now, edge) {
-  const { a, b, image, tied, standing, paired } = match, { most, path, through } = weighRows(match, old, now, edge);
+function* weigh(match, old, now, edge) {
+  const { a, b, image, tied, standing, paired } = match, { most, path, through } = yield* weighRows(match, old, now, edge);
   for (const x of old) { image[x] = -1; tied.delete(x); standing.delete(x); paired.delete(x); }
   for (const { p, q, equal, held, worth } of path) {
     if (equal) image[old[p]] = now[q];
@@ -231,31 +239,36 @@ function between(low, high, taken) {
   return out;
 }
 
-function eachWindow({ a, b, image }, borders, visit) {
+function* windows({ a, b, image }, borders) {
   for (let i = 0, a0 = 0, b0 = 0; i <= a.length; i++) {
     if (i < a.length && (image[i] < 0 || !borders(i))) continue;
     const j = i < a.length ? image[i] : b.length;
-    if (a0 < i && b0 < j) visit(a0, i, b0, j);
+    if (a0 < i && b0 < j) yield [a0, i, b0, j];
     a0 = i + 1; b0 = j + 1;
   }
 }
 
-function reorder(match) {
+function* reorder(match) {
   const { a, image, lone } = match, firm = firmRows(match), spots = [];
-  eachWindow(match, i => firm[i] === 1, (a0, a1, b0, b1) => {
+  for (const [a0, a1, b0, b1] of windows(match, i => firm[i] === 1)) {
     let crossed = false;
     for (let i = a0; !crossed && i < a1; i++) crossed = image[i] < 0 ? lone(i) >= b0 && lone(i) < b1 : lone(i) >= 0;
     if (crossed && (a1 - a0) * (b1 - b0) <= CROSSED_MAX) spots.push([a0, a1, b0, b1]);
-  });
-  for (const [a0, a1, b0, b1] of spots) { const old = between(a0, a1, match.to), now = between(b0, b1, match.from); weigh(match, old, now, edgesOf(match, old, now, a0, a1, b0, b1)); }
+  }
+  for (const [a0, a1, b0, b1] of spots) {
+    const old = between(a0, a1, match.to), now = between(b0, b1, match.from);
+    yield* weigh(match, old, now, edgesOf(match, old, now, a0, a1, b0, b1));
+  }
 }
 
-function settleWindow(match, a0, a1, b0, b1) {
+function* settleWindow(match, a0, a1, b0, b1) {
   const { a, b, image, to, from, tied, paired, theirs } = match, old = between(a0, a1, to), now = between(b0, b1, from);
-  const known = new Set(now.map(y => b[y].key)), mine = old.filter(x => known.has(a[x].key) && weightOf(a[x]) > 0), keys = new Set(mine.map(x => a[x].key)), other = now.filter(y => keys.has(b[y].key));
+  const known = new Set(now.map(y => b[y].key));
+  if (old.every(x => image[x] < 0 && !known.has(a[x].key) && !a[x].slot && !isValue(a, x) && !isListed(a[x]) && !tied.has(x) && !match.standing.has(x) && !paired.has(x))) return;
+  const mine = old.filter(x => known.has(a[x].key) && weightOf(a[x]) > 0), keys = new Set(mine.map(x => a[x].key)), other = now.filter(y => keys.has(b[y].key));
   const alike = mine.length === other.length && mine.every((x, n) => a[x].key === b[other[n]].key), oneSided = mine.length === old.length || other.length === now.length;
   const settled = alike && oneSided && mine.every((x, n) => a[x].owner === b[other[n]].owner || !theirs.has(a[x].owner));
-  if (!settled && old.length * now.length <= WINDOW_MAX) return weigh(match, old, now, edgesOf(match, old, now, a0, a1, b0, b1));
+  if (!settled && old.length * now.length <= WINDOW_MAX) return yield* weigh(match, old, now, edgesOf(match, old, now, a0, a1, b0, b1));
   if (!alike) { for (const x of mine) tied.add(x); return; }
   if (mine.every((x, n) => image[x] === other[n])) return;
   for (const x of old) { image[x] = -1; paired.delete(x); }
@@ -350,7 +363,7 @@ function slotsOf(rows) {
   return slots;
 }
 
-function matchRows(old, now) {
+function* matchRows(old, now) {
   const a = old.rows, b = now.rows, mine = (old.places ??= placesOf(a)), theirs = (now.places ??= placesOf(b));
   const lone = i => { const place = theirs.get(a[i].key); return place?.length === 1 && mine.get(a[i].key).length === 1 && weightOf(a[i]) > 0 ? place[0] : -1; };
   const mySlots = (old.slots ??= slotsOf(a)), theirSlots = (now.slots ??= slotsOf(b)), slotted = (i, j) => a[i].slot !== "" && a[i].slot === b[j]?.slot && mySlots.get(a[i].slot) === 1 && theirSlots.get(b[j].slot) === 1;
@@ -360,10 +373,16 @@ function matchRows(old, now) {
   };
   const { image, to, from, paired, standing, tied, contested, moved } = match;
   settle(match);
-  reorder(match);
+  yield;
+  yield* reorder(match);
+  yield;
   takeMoves(match);
+  yield;
   const firm = firmRows(match);
-  eachWindow(match, i => firm[i] === 1, (...spot) => settleWindow(match, ...spot));
+  for (const spot of windows(match, i => firm[i] === 1)) {
+    yield* settleWindow(match, ...spot);
+    yield;
+  }
   for (const x of contested) if (!to.has(x)) tied.add(x);
   for (const { x, holder } of match.ousted) if (image[holder] < 0 && !to.has(holder) && !standing.has(holder)) { tied.add(x); tied.add(holder); }
   fillSlots(match);

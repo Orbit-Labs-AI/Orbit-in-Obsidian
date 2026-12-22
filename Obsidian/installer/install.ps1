@@ -63,6 +63,24 @@ public static class OrbitInstallFiles {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
 
+  [StructLayout(LayoutKind.Sequential)]
+  private struct FileAttributeTagInfo {
+    public uint FileAttributes;
+    public uint ReparseTag;
+  }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int type, out FileAttributeTagInfo info, uint size);
+
+  public static bool IsCloudPlaceholder(string name) {
+    using (SafeFileHandle file = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+      FileAttributeTagInfo info;
+      if (file.IsInvalid || !GetFileInformationByHandleEx(file, 9, out info, (uint)Marshal.SizeOf(typeof(FileAttributeTagInfo))))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      return (info.ReparseTag & ~0x0000F000u) == 0x9000001Au;
+    }
+  }
+
   public static string DirectoryPath(string name) {
     if (name.Length > Path.GetPathRoot(name).Length) name = name.TrimEnd('\\');
     using (SafeFileHandle dir = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
@@ -156,7 +174,11 @@ function Write-Plugins([string]$p, [string[]]$it) {
 function Assert-Path([string]$p, [bool]$dir) {
   if (-not (Has $p)) { return }
   $it = Get-Item -LiteralPath $p -Force
-  if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-U "$p is a link; refusing to write through it." }
+  if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    try { $cloud = [OrbitInstallFiles]::IsCloudPlaceholder($it.FullName) }
+    catch { Stop-FileError $p $_.Exception }
+    if (-not $cloud) { Stop-U "$p is a link; refusing to write through it." }
+  }
   if ($dir -and -not $it.PSIsContainer) { Stop-U "$p is not a folder." }
   if (-not $dir -and $it.PSIsContainer) { Stop-U "$p is not a regular file." }
 }
