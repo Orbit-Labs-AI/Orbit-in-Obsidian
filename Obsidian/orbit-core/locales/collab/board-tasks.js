@@ -12,6 +12,7 @@ module.exports = Object.assign({}, require("../shared/board"), {
   "To change this order you need permission to reorder “{title}”.": "要调整此处的顺序，你需要有权移动「{title}」。",
   "Only part of the order was saved. Review the list before retrying: {reason}": "只保存了部分顺序，请核对列表后再试：{reason}",
   "Closed without saving your draft.": "已关闭，草稿尚未保存。",
+  "This mention is open in another dialog. Finish or close that dialog, then choose Undo again.": "这条提及已在另一个窗口打开。请先完成或关闭那个窗口，再点“撤销”。",
   "Reopen drafts with the account that wrote them.": "请用写下草稿的账号恢复草稿。",
   "Created task “{title}”": "已创建任务「{title}」",
   "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",

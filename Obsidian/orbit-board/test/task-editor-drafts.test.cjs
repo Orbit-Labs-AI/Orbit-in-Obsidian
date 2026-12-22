@@ -8,7 +8,12 @@ const MENTION = "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-11111
 
 async function editorFixture(t) {
   const f = await realServiceFixture({ notes: { "Notes/Plan.md": MENTION } });
-  t.after(() => f.cleanup());
+  t.after(async () => {
+    for (const modal of [...f.plugin.modals]) modal.discard?.();
+    await f.settle();
+    await f.cleanup();
+  });
+  const said = f.notices || f.host.Notice.messages;
   const fire = (node, type) => { if (node.dispatchEvent) node.dispatchEvent(new f.win.Event(type, { bubbles: true, cancelable: true })); else node.emit(type); };
   const last = () => [...f.plugin.modals].at(-1);
   const mention = () => f.plugin.snapshot().tasks.find(task => task.nativeKind === "mention");
@@ -16,9 +21,27 @@ async function editorFixture(t) {
   const childInput = editor => editor.childrenBox.querySelector(".orbit-board-new-child input");
   const richInput = (editor, field) => { editor.showMoreFields(); return editor.fields[field].el.querySelector("input"); };
   const save = async editor => { fire(editor.form, "submit"); await f.settle(); };
-  const undo = async () => { [...f.doc.body.querySelectorAll('[data-action="toast-action"]')].at(-1).click(); await f.settle(); };
+  const offers = () => [...f.doc.body.querySelectorAll('[data-action="toast-action"]')].filter(node => !node.closest(".is-leaving"));
+  const undo = async (offer = offers().at(-1)) => { offer.click(); await f.settle(); };
   const titled = title => f.service.list().find(task => task.values.title === title);
-  return { ...f, last, mention, type, childInput, richInput, save, undo, titled };
+  return { ...f, said, last, mention, type, childInput, richInput, save, offers, undo, titled };
+}
+
+async function conversionFixture(t) {
+  const f = await editorFixture(t), read = new Set(), { id } = f.mention(), key = `task:${id}`;
+  const counts = { actor: "alice", todo: {}, activity: { mentions: 1 }, keys: { mentions: [key] }, rows: { mentions: { [key]: ["row-1"] } } };
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => counts, markRead: async ids => { for (const row of ids) read.add(row); return { updated: ids.length }; } } };
+  f.view.selectTab("mentions", "@me");
+  await f.settle();
+  const convert = async () => {
+    const row = [...f.view.board.querySelectorAll(".orbit-board-mention")].find(node => node.dataset.focusKey === `${id}-row`);
+    [...row.querySelectorAll("button")].find(node => node.dataset.action === "convert-to-task").click();
+    await f.settle();
+    return f.last();
+  };
+  const close = async editor => { editor.close(); await f.settle(); };
+  const dialogs = () => [...f.plugin.modals].filter(modal => modal.candidate);
+  return { ...f, id, read: () => [...read], convert, close, dialogs, converted: () => f.service.list().filter(task => task.values.sourceId === id) };
 }
 
 test("Create task adds the subtask whose title is still in its field, also after another subtask was removed", async t => {
@@ -99,4 +122,89 @@ test("Undo brings back what was still being typed, and saving then takes it", as
   const task = f.titled("Launch");
   assert.deepEqual([[...task.values.labels], task.values.cycle], [["design"], "every 3 weeks"]);
   assert.equal(f.titled("Proofread").values.parentId, task.id);
+});
+
+test("Undo puts the text into the Convert to task dialog that is open again, and saving it converts the mention once", async t => {
+  const f = await conversionFixture(t);
+  const first = await f.convert();
+  first.setField("description", "Ten minutes of typing");
+  await f.close(first);
+  const second = await f.convert();
+  await f.undo();
+  assert.equal(f.dialogs().length, 1);
+  assert.equal(second.rawField("description"), "Ten minutes of typing");
+  assert.equal(f.offers().length, 0, "the text is back, so nothing is left to undo");
+  await f.save(second);
+  assert.equal(f.converted().length, 1);
+  assert.match(f.converted()[0].values.description, /Ten minutes of typing/);
+  assert.deepEqual(f.read(), ["row-1"]);
+});
+
+for (const [name, busy] of [["holds other text", editor => editor.setField("description", "A second thought")], ["is being saved", editor => { editor.saving = true; }]]) {
+  test(`Undo leaves a Convert to task dialog alone that ${name}, says why and stays until the first text can come back`, async t => {
+    const f = await conversionFixture(t);
+    const first = await f.convert();
+    first.setField("description", "Ten minutes of typing");
+    await f.close(first);
+    const second = await f.convert();
+    busy(second);
+    const shown = second.rawField("description");
+    await f.undo();
+    assert.equal(second.rawField("description"), shown);
+    assert.match(f.said.at(-1), /open in another dialog|另一个窗口/);
+    assert.equal(f.offers().length, 1);
+    second.saving = false;
+    second.discard();
+    await f.settle();
+    await f.undo();
+    assert.equal(f.last().rawField("description"), "Ten minutes of typing");
+  });
+}
+
+test("A mention is marked read when it became a task, however often its dialog was closed on the way", async t => {
+  const f = await conversionFixture(t);
+  await f.close(await f.convert());
+  assert.deepEqual(f.read(), []);
+  let editor = await f.convert();
+  for (const text of ["One", "Two"]) {
+    editor.setField("description", text);
+    await f.close(editor);
+    await f.undo();
+    editor = f.last();
+    assert.equal(editor.rawField("description"), text);
+  }
+  assert.deepEqual(f.read(), []);
+  await f.save(editor);
+  assert.equal(f.converted().length, 1);
+  assert.deepEqual(f.read(), ["row-1"]);
+});
+
+test("Closing Convert to task while it is being saved still marks the mention read and names the new task", async t => {
+  const f = await conversionFixture(t);
+  const editor = await f.convert(), { promote } = f.service;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  f.service.promote = async (...args) => { await held; return promote.apply(f.service, args); };
+  void f.save(editor);
+  await f.settle();
+  await f.close(editor);
+  await f.convert();
+  assert.equal(f.dialogs().length, 0, "the conversion that is being saved is not started twice");
+  release();
+  await f.settle();
+  assert.equal(f.converted().length, 1);
+  assert.deepEqual(f.read(), ["row-1"]);
+  assert.equal(f.offers().length, 0);
+  assert.match(f.said.at(-1), /slides/);
+});
+
+test("Undo pressed while Identity names no account keeps the text until it does", async t => {
+  const f = await conversionFixture(t);
+  const editor = await f.convert();
+  editor.setField("description", "Ten minutes of typing");
+  await f.close(editor);
+  await f.as("", () => f.undo());
+  assert.equal(f.dialogs().length, 0);
+  await f.undo();
+  assert.equal(f.last().rawField("description"), "Ten minutes of typing");
 });

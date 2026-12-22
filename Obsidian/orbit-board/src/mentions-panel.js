@@ -249,7 +249,7 @@ const mentionsPanel = {
     const convert = rowAction(actions, `${rec.id}-promote`, {
       icon: "list-plus", label: t("Convert to task"), action: "convert-to-task",
       disabled: blocked || Boolean(acc.convert), title: acc.convert?.text || "",
-      onClick: () => this.attemptMention(rec.id, "Convert to task", () => this.plugin.promote(rec), convert),
+      onClick: () => this.attemptMention(rec.id, "Convert to task", async mark => { await this.plugin.promote(rec, mark); }, convert),
     });
     const link = rowAction(actions, `${rec.id}-link`, {
       icon: "link", label: t("Link to task"), action: "link-to-task",

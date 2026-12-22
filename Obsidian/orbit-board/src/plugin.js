@@ -702,11 +702,11 @@ class OrbitBoardPlugin extends Plugin {
     return api.proposeFromTask(id);
   }
 
-  async promote(record) {
+  async promote(record, onTask = null) {
     const api = this.writableProvider(), { conflicted, same } = ui();
     const cur = api.get("task", record.id);
     if (!cur || conflicted(cur) || !same(cur.heads, record.heads)) throw new Error("This source changed. Refresh and review it before creating a personal task.");
-    return require("./task-editor").openConvertTask(this, cur);
+    return require("./task-editor").openConvertTask(this, cur, onTask);
   }
 
   linkMention(record, onLinked) { return require("./mentions-panel").linkMention(this, record, onLinked); }

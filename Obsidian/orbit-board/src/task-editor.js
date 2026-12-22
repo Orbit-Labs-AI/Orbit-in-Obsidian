@@ -582,18 +582,25 @@ class TaskEditorModal extends BoardModal {
     this.updateLive();
   }
 
+  takeDraft(draft) {
+    if (this.saving || this.unsaved()) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
+    this.restore(draft);
+  }
+
   reopenDraft() {
-    const { plugin, record, defaults, candidate } = this, draft = this.unsaved();
+    const { plugin, record, defaults, options: { reopen } } = this, draft = this.unsaved();
     if (!draft) return null;
     return () => {
-      if (candidate) { void openConvertTask(plugin, candidate, editor => editor.restore(draft)); return; }
+      if (reopen) { reopen(draft); return; }
       const editor = new TaskEditorModal(plugin, record, defaults);
       editor.open();
       editor.restore(draft);
     };
   }
 
-  onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
+  report() { const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
+  finishSave() { super.finishSave(); if (this.disposed) this.report(); }
+  onClose() { super.onClose(); if (!this.saving) this.report(); }
 
   updateDestination() {
     if (!this.destination) return;
@@ -742,37 +749,43 @@ function announce(plugin, text, tone = "success", action = null) {
   if (view) view.showStatus(text, tone, action); else new Notice(text);
 }
 
-function openConvertTask(plugin, record, restore = null) {
-  const tracked = taskRelations(plugin.snapshot()).converted.get(record.id);
-  if (tracked && !restore) return Promise.resolve(tracked);
-  const open = conversionsOf(plugin), pending = open.get(record.id);
-  if (pending) return pending;
-  const conv = {};
-  conv.promise = new Promise((resolve, reject) => { conv.resolve = resolve; conv.reject = reject; });
-  open.set(record.id, conv.promise);
-  const finish = () => { if (open.get(record.id) === conv.promise) open.delete(record.id); };
+function conversionOf(plugin, record, handled = new Set()) {
+  const open = conversionsOf(plugin), running = open.get(record.id);
+  if (running) {
+    for (const tell of handled) running.handled.add(tell);
+    return running;
+  }
   const defaults = {
     title: record.values.title || "", assignees: [...(record.assignees || [])],
     assignee: record.assignees?.[0] || "", priority: record.values.priority || "none", status: "todo",
   };
-  const done = (task, reused) => {
-    finish();
-    if (task && !reused) {
-      const title = plainTitleOf(task);
-      announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", {
-        label: t("Open details"), run: () => plugin.openTask(task.id),
-      });
-    }
-    conv.resolve(task || null);
-    plugin.notify?.();
-  };
-  try {
-    const editor = new TaskEditorModal(plugin, null, defaults, { convert: record, done });
-    editor.open();
-    restore?.(editor);
-  }
-  catch (err) { finish(); conv.reject(err); }
-  return conv.promise;
+  const conversion = { handled };
+  conversion.result = new Promise(resolve => {
+    const done = (task, reused) => {
+      open.delete(record.id);
+      if (task && !reused) {
+        const title = plainTitleOf(task);
+        announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", {
+          label: t("Open details"), run: () => plugin.openTask(task.id),
+        });
+      }
+      if (task) for (const tell of handled) tell(task);
+      resolve(task || null);
+      plugin.notify?.();
+    };
+    const reopen = draft => conversionOf(plugin, conversion.editor.candidate, handled).editor.takeDraft(draft);
+    conversion.editor = new TaskEditorModal(plugin, null, defaults, { convert: record, done, reopen });
+  });
+  open.set(record.id, conversion);
+  try { conversion.editor.open(); } catch (err) { open.delete(record.id); throw err; }
+  return conversion;
+}
+
+function openConvertTask(plugin, record, onTask = null) {
+  const tracked = taskRelations(plugin.snapshot()).converted.get(record.id);
+  if (tracked) { onTask?.(tracked); return Promise.resolve(tracked); }
+  try { return conversionOf(plugin, record, new Set(onTask ? [onTask] : [])).result; }
+  catch (err) { return Promise.reject(err); }
 }
 
 module.exports = { TaskEditorModal, conversionPending, openConvertTask };
