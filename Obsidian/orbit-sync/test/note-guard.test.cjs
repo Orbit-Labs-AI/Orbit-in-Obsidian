@@ -249,7 +249,7 @@ function records({ fails = 0 } = {}) {
   return {
     list, heldConflicts: {
       open: async (p, disputes) => { if (left-- > 0) throw busy(); return disputes.map(({ conflict, other }) => list.push({ path: p, ours: conflict.ours.trim(), theirs: conflict.theirs.trim(), other, state: "open" }) - 1).map(String); },
-      close: async (p, ids, lasting) => { for (const id of ids) list[id].state = lasting.has(id) ? "lasting" : "over"; },
+      close: async (ids, lasting) => { for (const id of ids) list[id].state = lasting.has(id) ? "lasting" : "over"; },
     },
   };
 }

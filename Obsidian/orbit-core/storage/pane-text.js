@@ -1,7 +1,6 @@
 "use strict";
 
-const { plain } = require("../../orbit-core/storage/open-editor");
-
+const plain = text => String(text ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
 const inSource = view => typeof view.getMode !== "function" || view.getMode() === "source";
 
@@ -17,7 +16,7 @@ function smallestChange(a, b) {
 
 function minimalChanges(a, b) {
   if (a === b) return [];
-  const { diffKeys } = require("../../orbit-collab-core/diff");
+  const { diffKeys } = require("../ui/diff");
   const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
   starts[0] = 0;
   for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
@@ -49,6 +48,7 @@ function changeEditor({ editor }, text) {
 }
 
 function showText(view, text) {
+  if (plain(view.getViewData()) === text) return true;
   if (isComposing(view)) return false;
   if (inSource(view) && typeof view.editor?.getValue === "function") { try { changeEditor(view, text); } catch {} }
   view.data = text;
@@ -58,4 +58,4 @@ function showText(view, text) {
   return false;
 }
 
-module.exports = { showText, isComposing };
+module.exports = { plain, showText, isComposing };

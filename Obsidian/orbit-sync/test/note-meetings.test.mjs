@@ -1,0 +1,42 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import { explore } from "../../orbit-testkit/schedule.mjs";
+import { createStory, shortest, tell } from "./note-story.mjs";
+
+const A = 0, B = 1, source = note => ({ note, mode: "source" }), preview = note => ({ note, mode: "preview" });
+const member = (pane, act, extra = {}) => ({ who: "member", pane, act, ...extra });
+const type = (pane, word, at, joined = false) => member(pane, "type", { word, at, joined }), card = (word, now = true) => member(0, "card", { word, now });
+const plugin = (note, word, at, joined = false) => ({ who: "plugin", act: "edit", note, word, at, joined }), team = (act, extra = {}) => ({ who: "team", act, ...extra });
+const push = (note, word, at, joined = false) => team("push", { note, word, at, joined }), sync = team("sync"), wait = who => ({ who, act: "wait" }), fails = kind => ({ who: "disk", act: "fail", kind });
+
+const NAMED = {
+  "goes to the team although a closing pane and a plugin changed neighbouring lines": { panes: [source(A), preview(A)], steps: [type(0, "typed1x", 0.09, true), member(0, "close"), plugin(A, "plugin1x", 0.15)] },
+  "goes to the team after a full disk cut its save off while a second pane opened": { panes: [source(A), source(A)], steps: [member(0, "open", { note: A, mode: "preview" }), type(0, "typed1x", 0.73), member(0, "save"), fails("cut")] },
+  "is never sent half-written, and is finished when the disk has room again": { seed: 2, panes: [source(A), source(B)], steps: [member(1, "close"), type(0, "typed1x", 0.259, true), plugin(A, "plugin1x", 0.9376, true), push(A, "team1x", 0.101, true), sync, fails("cut")] },
+  "keeps the other version on record when the first write after a dispute fails": { panes: [source(A), preview(B)], steps: [type(0, "typed1x", 0.629, true), type(0, "typed2x", 0.2956, true), plugin(A, "plugin1x", 0.4285), plugin(A, "plugin2x", 0.3507), wait("disk"), fails("write")] },
+  "keeps a word removed that was removed again just before a sync": { panes: [source(A), source(A)], steps: [type(0, "typed1x", 0.1), member(0, "remove"), push(B, "team1x", 0.5), sync] },
+  "keeps the words of one pane when another pane opens beside it and is typed in at once": { panes: [source(A), source(B)], steps: [type(1, "typed1x", 0.5, true), wait("member"), member(0, "go", { note: B }), type(0, "typed2x", 0.1, true)] },
+  "keeps the words of a pane that closes while another pane opens beside it": { panes: [source(A), source(B)], steps: [type(1, "typed1x", 0.74, true), member(2, "open", { note: B, mode: "source" }), member(1, "close")] },
+  "keeps what is typed into a tab that is about to show another note": { panes: [source(A), source(B)], steps: [type(0, "typed1x", 0.5, true), member(0, "go", { note: B }), type(0, "typed2x", 0.9)] },
+  "holds the words of a closing tab once, and those typed in another pane meanwhile": { panes: [source(A), source(A)], steps: [type(1, "typed1x", 0.515), member(0, "go", { note: B }), member(1, "close"), type(0, "typed2x", 0.53, true)] },
+  "takes the words along when the team renames it while they are typed": { panes: [source(A), preview(A)], steps: [type(0, "typed1x", 0.5, true), team("rename"), sync] },
+  "takes the words of a closing tab along when the team renames it, and does not come back under the old name": { panes: [source(A), preview(B)], steps: [type(0, "typed1x", 0.5, true), member(0, "close"), team("rename"), sync, fails("read")] },
+  "keeps the words of a card and of a pane": { panes: [source(A), preview(B)], card: B, steps: [member(0, "go", { note: B }), card("card1x", false), type(0, "typed1x", 0.5, true), wait("member"), card("card2x")] },
+  "keeps the words of a card once when a full disk cut its save off": { panes: [source(A), preview(A)], card: B, steps: [card("card1x"), plugin(B, "plugin1x", 0.88, true), fails("cut")] },
+  "loses a line that came with a pull and was removed at once, although another pane had not seen it yet": { panes: [source(A), source(A)], card: A, steps: [member(3, "open", { note: B, mode: "preview" }), member(0, "save"), wait("member"), member(1, "open", { note: B, mode: "source" }), member(1, "save"), type(0, "typed1x", 0.38, true), member(3, "remove"), push(B, "team1x", 0.0538), sync] },
+};
+
+describe("an open note", () => {
+  for (const [name, { seed = 1, ...story }] of Object.entries(NAMED)) it(name, () => explore(tell({ card: -1, ...story }), { orders: "random", runs: 60, seed }));
+});
+
+describe("typing, saves, pulls, plugins, renames and changing panes at the same time", () => {
+  for (let seed = 1; seed <= 24; seed++) {
+    it(`lose no word without a record, bring no removed line back, and leave every pane, the disk and the team with one text (story ${seed})`, async () => {
+      const story = createStory(seed), options = { orders: "random", runs: 8, seed };
+      try { await explore(tell(story), options); }
+      catch (error) { const { panes, card: note, steps } = await shortest(story, options) || story; assert.fail(`${error.message}\n\nThe shortest story:\n${JSON.stringify({ panes, card: note })}\n${steps.map(step => JSON.stringify(step)).join("\n")}`); }
+    });
+  }
+});

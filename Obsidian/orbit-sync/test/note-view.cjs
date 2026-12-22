@@ -50,7 +50,12 @@ class NoteView {
       source: "", preview: "", properties: "", cursor: 0, undoSteps: [], refuses: false, timer: null,
     });
     const view = this;
-    this.leaf = { view, working: false, async openFile(file) { if (this.working) return; this.working = true; try { await view.open(file); } finally { this.working = false; } } };
+    this.leaf = {
+      view, working: false,
+      async work(change) { if (this.working) return; this.working = true; try { await change(); } finally { this.working = false; } },
+      openFile(file) { return this.work(() => view.open(file)); },
+      toggleMode() { return this.work(() => view.setMode(view.mode === "source" ? "preview" : "source")); },
+    };
     this.editor = {
       getValue: () => view.source,
       cm: { composing: false, Transaction: { addToHistory: { of: value => ({ addToHistory: value }) } }, dispatch: spec => view.dispatch(spec) },
@@ -117,12 +122,13 @@ class NoteView {
   async writeData(file, text, before) {
     const { vault } = this.app;
     try { await over(vault.adapter.promise); await vault.modify(file, text); }
-    catch (error) { this.lastSavedData = before; throw error; }
+    catch (error) { this.lastSavedData = before; this.app.fileManager?.storeTextFileBackup(file.path, text); throw error; }
   }
   async open(file) {
+    if (file === this.file) return;
     if (this.file) await this.save(true);
     this.file = file;
-    if (file) await this.loadFileInternal(file, true);
+    if (file) await this.loadFileInternal(file, true).catch(() => { this.file = null; });
   }
   onModify(file) { return this.saving || file !== this.file ? null : this.loadFileInternal(file, false); }
   async onDelete(file) { if (file === this.file) await this.open(null); }
@@ -147,9 +153,10 @@ class NoteCard {
     const before = this.lastSavedData;
     this.lastSavedData = text;
     if (before && (before === text || (this.dirty && this.data === text))) return;
-    this.text = before && this.dirty && this.data !== before ? this.host.fuzzyMerge(before, this.data, text) : text;
+    this.loadContents(before && this.dirty && this.data !== before ? this.host.fuzzyMerge(before, this.data, text) : text);
   }
-  onPreview(file, text) { if (file === this.file && text !== this.data) this.text = text; }
+  loadContents(text) { this.text = text; }
+  onPreview(file, text) { if (file === this.file && text !== this.data) this.loadContents(text); }
   onFileChanged(file, text) { if (file === this.file && text !== this.data && !this.dirty) this.loadFileInternal(text); }
   type(more) { void this.save(this.text + more); }
   async save(text = this.text, now = false) {
@@ -166,7 +173,7 @@ class NoteCard {
   async writeData(file, text, before) {
     const { vault } = this.app;
     try { await over(vault.adapter.promise); await vault.modify(file, text); }
-    catch (error) { this.lastSavedData = before; throw error; }
+    catch (error) { this.lastSavedData = before; this.app.fileManager?.storeTextFileBackup(file.path, text); throw error; }
   }
 }
 

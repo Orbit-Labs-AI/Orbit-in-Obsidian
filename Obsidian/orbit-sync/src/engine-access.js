@@ -510,7 +510,7 @@ class AccessPart {
     return lost.length > 0;
   }
 
-  waitsForNote(p) { return this.unsavedNotes.has(p) || this.heldConflicts.waits(p); }
+  waitsForNote(p) { return this.unsavedNotes.has(p) || this.heldConflicts.waits(p) || Boolean(this.hooks.notes?.isHalfWritten?.(p)); }
 
   async lastAuthor(p) {
     try { return (await this.authorsFor("HEAD", [p], (await this.hooks.members?.()) || [])).get(p) || ""; }

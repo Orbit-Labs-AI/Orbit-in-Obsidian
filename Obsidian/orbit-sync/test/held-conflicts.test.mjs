@@ -38,7 +38,7 @@ describe("a dispute between typing and another version of a note", () => {
       const disk = createMemoryDisk({}), at = deskOf(disk), held = new HeldConflicts(at.desk);
       const [id] = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
       assert.equal(held.waits(NOTE), true, "the note is not committed while its text is being replaced");
-      await held.close(NOTE, [id], new Set([id]));
+      await held.close([id], new Set([id]));
       assert.equal(held.waits(NOTE), true, "nor before it is known whose version it was");
       held.beginStep();
       await held.sort();
@@ -57,7 +57,7 @@ describe("a dispute between typing and another version of a note", () => {
     held.beginStep();
     const [id] = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
     await held.release(new Set(), new Set());
-    await held.close(NOTE, [id], new Set([id]));
+    await held.close([id], new Set([id]));
     await held.sort();
     await held.release(new Set(), new Set());
     assert.equal(held.count(NOTE), 1);
@@ -69,7 +69,7 @@ describe("a dispute between typing and another version of a note", () => {
   it("with another program's version is no conflict of the team: that version is kept beside, each one once", async () => {
     const at = deskOf(createMemoryDisk({}), { team: null }), held = new HeldConflicts(at.desk), others = ["one by a program\n\ntwo\n", "one by an agent\n\ntwo\n"];
     const ids = await held.open(NOTE, [...others, others[0]].map(other => disputeOf(BASE, MINE, other)));
-    await held.close(NOTE, ids, new Set(ids));
+    await held.close(ids, new Set(ids));
     held.beginStep();
     await held.sort();
     await held.release(new Set([NOTE]), new Set());
@@ -79,16 +79,25 @@ describe("a dispute between typing and another version of a note", () => {
   it("is tried again when Git, the kept copy or the store fails once", async () => {
     for (const [failing, team] of [["Git", TEAM], ["the kept copy", null], ["the store", TEAM]]) {
       const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
-      await held.close(NOTE, ids, new Set(ids));
+      await held.close(ids, new Set(ids));
       at.failing = failing;
       for (let step = 0; step < 2; step++) { held.beginStep(); await held.sort(); await held.release(new Set([NOTE]), new Set()); }
       assert.deepEqual([at.published.length, at.aside], team ? [1, []] : [0, [TEAM]], failing);
     }
   });
 
+  it("that cannot be recorded in full leaves nothing behind that would keep the note from the team", async () => {
+    const disk = createMemoryDisk({}), at = deskOf(disk), held = new HeldConflicts(at.desk), disputes = [disputeOf(BASE, MINE, TEAM), disputeOf(BASE, MINE, "one by an agent\n\ntwo\n")];
+    disk.faults.fail("rename", { nth: 3, code: "ENOSPC" });
+    await assert.rejects(held.open(NOTE, disputes), { code: "ENOSPC" });
+    disk.faults.assertUsed();
+    assert.deepEqual([held.waits(NOTE), held.count(NOTE)], [false, 0]);
+    assert.deepEqual(await disk.fs.promises.readdir(disk.at("held")).then(names => names.filter(name => name.endsWith(".json"))), []);
+  });
+
   it("is known again after a restart, and the same dispute is not recorded twice", async () => {
     const disk = createMemoryDisk({}), at = deskOf(disk), first = new HeldConflicts(at.desk), dispute = disputeOf(BASE, MINE, TEAM), ids = await first.open(NOTE, [dispute]);
-    await first.close(NOTE, ids, new Set(ids));
+    await first.close(ids, new Set(ids));
     const held = new HeldConflicts(at.desk);
     assert.equal(held.waits(NOTE), true, "nothing of a note is committed before the records are read");
     await held.keep([{ path: NOTE, conflict: dispute.conflict }], 1);
@@ -112,7 +121,7 @@ describe("a dispute between typing and another version of a note", () => {
       run: async ({ disk }) => {
         const at = deskOf(disk, { team: null }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(BASE, MINE, other)]);
         await disk.fs.promises.writeFile(disk.at(NOTE), MINE);
-        await held.close(NOTE, ids, new Set(ids));
+        await held.close(ids, new Set(ids));
         held.beginStep();
         await held.sort();
       },

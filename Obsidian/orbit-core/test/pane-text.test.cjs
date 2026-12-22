@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { showText, isComposing } = require("../src/pane-text");
+const { showText, isComposing } = require("../storage/pane-text");
 
 function pane(text, { mode = "source", composing = false, dispatch = null, loses = false } = {}) {
   const view = { data: text, text, log: [], mode, getMode: () => mode, getViewData: () => view.text, setViewData(next) { view.log.push("setViewData"); if (!loses) view.text = next; } };

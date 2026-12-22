@@ -1,5 +1,6 @@
 "use strict";
 
+const { plain } = require("../../orbit-core/storage/open-editor");
 const { mergeFile } = require("./merge");
 const { lf } = require("./git");
 
@@ -9,6 +10,30 @@ function joinNote(path, base, ours, theirs, at = Date.now()) {
   const res = mergeFile({ path, base: bytes(base), ours: bytes(ours), theirs: bytes(theirs), now: new Date(at) });
   if (res.content !== null && !res.copies.length) return { text: lf(res.content.toString("utf8")), conflicts: res.conflicts };
   return { text: ours, conflicts: [{ kind: "text", line: 0, from: 0, to: ours.length, quote: "", prefix: "", suffix: "", base, ours, theirs }] };
+}
+
+function typings(states) {
+  const [lead, ...others] = [...states].sort((a, b) => a.short - b.short || b.fresh - a.fresh);
+  if (!lead) return [];
+  const here = new Set(states.map(({ view }) => view)), own = state => ({ ...state, base: state.from.every(view => here.has(view)) ? state.heard : state.base });
+  return (lead.short ? states.map(own) : [lead, ...others.map(state => ({ ...state, base: state.told }))]).filter(({ base, text }) => base !== text);
+}
+
+function joinTyping(path, raw, ...groups) {
+  const disputes = new Map();
+  let text = plain(raw), other = raw;
+  for (const { base, text: ours } of groups.flatMap(typings)) {
+    if (ours === text) continue;
+    const out = base === text ? { text: ours, conflicts: [] } : joinNote(path, base, ours, text);
+    for (const conflict of out.conflicts) {
+      const same = JSON.stringify([conflict.kind, conflict.pointer ?? null, conflict.base, conflict.ours, conflict.theirs]);
+      let key = same;
+      for (let i = 1; disputes.has(key); i++) key = `${same}${i}`;
+      disputes.set(key, { conflict, base, ours, other });
+    }
+    text = other = out.text;
+  }
+  return { text, disputes };
 }
 
 function lineChanges(from, to) {
@@ -24,4 +49,4 @@ function holdsNothingOf(text, from, to) {
 
 const isDispute = (a, b) => ["kind", "base", "ours", "theirs"].every(key => a[key] === b[key]) && JSON.stringify(a.pointer) === JSON.stringify(b.pointer);
 
-module.exports = { joinNote, holdsNothingOf, isDispute };
+module.exports = { joinNote, joinTyping, holdsNothingOf, isDispute };

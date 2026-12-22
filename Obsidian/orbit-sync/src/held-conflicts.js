@@ -80,16 +80,15 @@ class HeldConflicts {
   }
 
   async open(p, disputes) {
-    const at = this.desk.clock.now(), items = disputes.map(({ conflict, ...texts }) => ({ item: this.desk.itemOf(p, conflict, at), texts }));
-    await this.add(items, OPEN);
-    return items.map(({ item }) => item.id);
+    const at = this.desk.clock.now(), items = disputes.map(({ conflict, ...texts }) => ({ item: this.desk.itemOf(p, conflict, at), texts })), ids = items.map(({ item }) => item.id);
+    try { await this.add(items, OPEN); } catch (err) { await this.remove(p, ids).catch(() => {}); throw err; }
+    return ids;
   }
 
-  async close(p, ids, lasting) {
-    const over = ids.filter(id => !lasting.has(id));
+  async close(ids, lasting) {
     for (const id of ids) this.steps.set(id, this.step);
-    await this.remove(p, over);
-    if (over.length < ids.length) this.desk.sortSoon(() => this.sort());
+    for (const [p, known] of [...await this.load()]) await this.remove(p, known.filter(id => ids.includes(id) && !lasting.has(id)));
+    if (lasting.size) this.desk.sortSoon(() => this.sort());
   }
 
   async sort() {
