@@ -361,11 +361,16 @@ class CommentsService {
     return published(c);
   }
 
+  memberIds() {
+    const list = this.plugin.getMembers?.() || [];
+    return list.length ? new Set(list.map(m => m?.id)) : null;
+  }
+
   hintsFor(root, doc, memberSet = null) {
     const raw = this.hints.get(root.id);
     if (!raw.length) return raw;
     const key = root.values.anchor?.documentKey || "";
-    const allowed = memberSet || (() => { const l = this.plugin.getMembers?.() || []; return l.length ? new Set(l.map(m => m?.id)) : null; })();
+    const allowed = memberSet || this.memberIds();
     return raw.filter(h => (!key || !h.documentKey || h.documentKey === key) && (!allowed || allowed.has(h.writer)) && canEdit(doc, h.writer));
   }
 
@@ -395,8 +400,7 @@ class CommentsService {
         this.pending = false;
         if (!this.healthy() || !this.sourcesReady()) return;
         if (this.hints.failed) void this.hints.load();
-        const { roots } = this.index(), memberList = this.plugin.getMembers?.() || [];
-        const members = memberList.map(m => m?.id).join(","), memberSet = memberList.length ? new Set(memberList.map(m => m?.id)) : null;
+        const { roots } = this.index(), memberSet = this.memberIds(), members = memberSet ? [...memberSet].join(",") : "";
         const docLookup = this.buildDocLookup(), shown = this.visiblePaths(), started = Date.now(), onScreen = [], elsewhere = [];
         for (const root of roots) {
           if (this.disposed) return;
@@ -587,8 +591,8 @@ class CommentsService {
   async cleanHints() {
     const actor = this.actor(), device = this.deviceId();
     if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
-    const listing = this.index(), now = Date.now();
-    const cleanKey = `${this.hints.version}:${listing.commentsRevision}:${actor}:${device}:${this.formerDevice || ""}`;
+    const listing = this.index(), now = Date.now(), members = this.memberIds();
+    const cleanKey = `${this.hints.version}:${listing.commentsRevision}:${actor}:${device}:${this.formerDevice || ""}:${members ? [...members].join(",") : ""}`;
     if (cleanKey === this.cleanKey && now < this.cleanRecheckAt) return;
     this.cleaning = true;
     let removed = false, recheckAt = now + DAY;
@@ -600,7 +604,8 @@ class CommentsService {
         const cold = !root && safe(() => this.journal.isCold?.("comment", id) === true, false);
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
-        const chosen = hints.filter(h => h.source === "selected" && h.anchorHash === rev).map(h => h.at).sort().at(-1);
+        const doc = rev && members && !conflict(root) ? this.locate(id, root.values.anchor).doc : null;
+        const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
         if (undoable && Number.isFinite(hiddenAt)) recheckAt = Math.min(recheckAt, hiddenAt + UNDO_MS + 1);
         const revAt = root ? lastChangeOf(root, "anchor") : NaN;
