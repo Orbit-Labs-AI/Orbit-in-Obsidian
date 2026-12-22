@@ -368,7 +368,9 @@ class SyncPanel extends Modal {
       const msg = err.kind === "read"
         ? (err.kept
           ? t("The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.", failed)
-          : t("The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.", failed))
+          : err.unknown
+            ? t("The edit rules ({file}) could not be read ({error}), and this device does not know them yet; the next sync reads them again.", failed)
+            : t("The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.", failed))
         : err.kind !== "step"
           ? t("{file} could not be read and was kept beside it; Orbit Sync started a new one.", failed)
           : err.kept
@@ -379,7 +381,8 @@ class SyncPanel extends Modal {
     if (held.length) {
       meta(box, held.every(i => i.reason === "account")
         ? t("These changes wait until this device knows your account; then the edit rules decide.")
-        : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
+        : held.every(i => i.reason === "unread") ? t("These changes wait here until this device can read the edit rules, and are not lost; then the rules decide.")
+          : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
     }
     const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
     list.classList.add("orbit-sync-held");
@@ -1317,7 +1320,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       [info.heldDeletes?.count, () => t("{count} deletions waiting", { count: info.heldDeletes.count })],
       [held.length, () => (held.every(i => i.reason === "account")
         ? t("{count} changes wait for this device's account", { count: total })
-        : t("{count} changes not synced: no permission", { count: total }))],
+        : held.every(i => i.reason === "unread") ? t("{count} changes wait until the edit rules can be read", { count: total })
+          : t("{count} changes not synced: no permission", { count: total }))],
       [info.waitingMerge?.length, () => t("{count} notes wait to merge the team's change: pause typing for a moment", { count: info.waitingMerge.length })],
       [info.crossed?.length, () => t("{count} commits crossed the edit rules", { count: info.crossed.length })],
       [info.skipped?.length, () => t("{count} files not synced", { count: info.skipped.length })],

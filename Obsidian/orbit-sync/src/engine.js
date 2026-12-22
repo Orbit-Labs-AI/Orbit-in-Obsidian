@@ -13,7 +13,7 @@ const { isGitattributes } = require("./config-policy");
 const { mergeFile, copyPath, extension } = require("./merge");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutMod;
-const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
+const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
@@ -48,7 +48,8 @@ const ACCOUNT_STATE = /^(?:collaboration\/state\/accounts|Agent\/collaboration\/
 const RECORD = /^(?:collaboration\/(?:log\/(?:events|purged|flags|admin|documents)|records\/releases|state\/conflicts)|Agent\/collaboration\/(?:events|purged|flags|admin|documents|releases|conflicts))\//;
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
-const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder"]);
+const PRIVATE_UNKNOWN = "waits until Orbit Sync can read which folder is private";
+const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder", PRIVATE_UNKNOWN]);
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
 const SIGNING_ERROR = new RegExp(
   "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
@@ -337,7 +338,7 @@ class SyncEngine {
         heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [],
         crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false,
       },
-      held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set(),
+      held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
       heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), localRolledBack: new Map(),
       storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
       privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
@@ -1071,7 +1072,7 @@ class SyncEngine {
     const lowerNew = new Map(), lower = { get: k => lowerNew.get(k) ?? lowerHead.get(k), set: (k, v) => lowerNew.set(k, v) };
     let folders = null;
     const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
-    const leaving = new Set();
+    const tops = this.privateUnknown ? new Set([...tracked].map(p => pathKey(topOf(p)))) : null, leaving = new Set();
     for (const e of entries) { if (e.from) leaving.add(e.from); if (deletedOf(e)) leaving.add(e.path); }
     const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => !deletedOf(e)).map(e => pathKey(e.path)));
     for (const p of leaving) if (lowerKept.has(pathKey(p)) && !entries.some(e => e.path === p && !deletedOf(e))) caseVariant.add(p);
@@ -1096,7 +1097,8 @@ class SyncEngine {
         let p = item.path;
         if (p.endsWith("/") || candidates.has(p)) continue;
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
-        let reason = this.privatePath(p) ? "inside the private folder" : added ? invalidName(p) || unsharedName(p, dotFolders) : "";
+        let reason = this.privatePath(p) ? "inside the private folder"
+          : !added ? "" : invalidName(p) || unsharedName(p, dotFolders) || (tops && p.includes("/") && !tops.has(pathKey(topOf(p))) ? PRIVATE_UNKNOWN : "");
         if (!reason && added && p.includes("/")) {
           const sp = this.spellFolders(p, folderMap());
           if (sp !== p) {
@@ -1281,6 +1283,7 @@ class SyncEngine {
       const staging = new Set(stage), actionOf = this.actionOf(candidates, tracked), now = this.clock.now(), held = new Map();
       for (const [p, i] of this.pendingHeld || []) if (staging.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: i.kind === "editor" ? "typing" : "merge", mixed: false, since: now });
       for (const e of this.accessHeld?.values() || []) if ((staging.has(e.path) || (e.from && staging.has(e.from))) && !held.has(e.path)) held.set(e.path, e);
+      if (guard?.unknown) this.holdUnjudged(stage, actionOf, held, now);
       if (guard?.rules) {
         try { for (const [p, e] of this.pathRefusals(stage, actionOf, guard, held)) held.set(p, { ...e, mixed: false, since: this.accessHeld?.get(p)?.since || now }); }
         catch { for (const p of stage) if (!held.has(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "rules", mixed: false, since: now }); }

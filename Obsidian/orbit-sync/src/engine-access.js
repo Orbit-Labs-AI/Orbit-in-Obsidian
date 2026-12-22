@@ -99,7 +99,7 @@ class AccessPart {
       this.set({
         accessError: {
           kind: "read", at: since, error: String(guard.readError.error || "Error"),
-          file: String(guard.readError.path || ""), kept: Boolean(guard.rules),
+          file: String(guard.readError.path || ""), kept: Boolean(guard.rules), ...(guard.unknown ? { unknown: true } : {}),
         },
       });
     } else if (this.state.accessError?.kind === "read") this.set({ accessError: null });
@@ -109,6 +109,7 @@ class AccessPart {
         held.set(p, { path: p, action: actionOf(p), owners: [], reason: pending.get(p).kind === "editor" ? "typing" : "merge", mixed: false });
       }
     }
+    if (guard?.unknown) this.holdUnjudged(stage, actionOf, held);
     if (guard?.rules) {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
@@ -127,6 +128,10 @@ class AccessPart {
     await this.settleAccess(held);
     out.push(...await this.releaseHeldConflicts(new Set(out), skip));
     return out;
+  }
+
+  holdUnjudged(stage, actionOf, held, since = this.clock.now()) {
+    for (const p of stage) if (!held.has(p) && !managedPath(p)) held.set(p, { path: p, action: actionOf(p), owners: [], reason: "unread", mixed: false, since });
   }
 
   actionOf(candidates, tracked) {
@@ -954,11 +959,12 @@ class AccessPart {
       versions.push(c.sha);
     }
     const left = new Set(shas);
-    for (const v of versions) {
+    for (const [i, v] of versions.entries()) {
       if (!left.size) break;
       const below = new Set((await this.git.text(["rev-list", "--ancestry-path", `${v}..${head}`], { ok: [0, 128] })).split("\n").filter(Boolean));
-      const rules = await this.rulesIn(v, guard.path);
-      for (const s of [...left]) if (below.has(s)) { out.set(s, rules); left.delete(s); }
+      let rules;
+      for (const usable of versions.slice(i)) if ((rules = await this.rulesIn(usable, guard.path)) !== undefined) break;
+      for (const s of [...left]) if (below.has(s)) { out.set(s, rules || null); left.delete(s); }
     }
     for (const s of left) out.set(s, null);
     return out;
@@ -971,8 +977,9 @@ class AccessPart {
     const blob = await this.blobAt(`${sha}:${p}`);
     if (blob !== null) {
       const folder = (await Promise.resolve().then(() => this.hooks.privateFolder?.()).catch(() => "")) || "";
-      const parsed = access.parseAccess(blob.toString("utf8"), { privateFolder: folder });
-      if (!parsed.errors.some(e => e.path === "") && parsed.enforce) val = { rules: parsed.rules };
+      const text = blob.toString("utf8"), parsed = access.parseAccess(text, { privateFolder: folder });
+      if (!text.trim() || parsed.errors.some(e => e.path === "")) val = undefined;
+      else if (parsed.enforce) val = { rules: parsed.rules };
     }
     this.auditRules.set(sha, val);
     return val;

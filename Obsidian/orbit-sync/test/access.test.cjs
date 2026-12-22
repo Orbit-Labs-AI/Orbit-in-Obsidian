@@ -641,7 +641,7 @@ test("engine: the audit judges each pulled commit by the rules it was made under
   } finally { s.cleanup(); }
 });
 
-test("rules reader: a Git failure keeps the rules read last in this session; only without any read, or for a missing or invalid file, nothing is held (review S1)", async () => {
+test("rules reader: a Git failure keeps the rules read last in this session; without any read they count as unknown; a missing file, and an invalid one after it, hold nothing (review S1)", async () => {
   let failing = false, text = ACCESS_TEXT;
   const reader = rulesReader({ trustedText: async () => { if (failing) throw new Error("git log timed out"); return text; } });
   const first = await reader.accessFile();
@@ -653,7 +653,8 @@ test("rules reader: a Git failure keeps the rules read last in this session; onl
   assert.equal(reader.accessStatus().enforce, true);
   const fresh = rulesReader({ trustedText: async () => { throw new Error("git log timed out"); } });
   assert.equal(await fresh.accessFile(), null);
-  assert.match(fresh.problems.get("access"), /holds no change|不会因编辑规则暂留/);
+  assert.equal(fresh.accessFailed.unknown, true);
+  assert.match(fresh.problems.get("access"), /does not know them yet|还不知道现有的规则/);
   failing = false; text = null; reader.accessCache = undefined;
   assert.equal(await reader.accessFile(), null);
   text = "{ not json"; reader.accessCache = undefined;

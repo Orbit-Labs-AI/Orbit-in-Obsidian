@@ -25,13 +25,10 @@ function parseProtection(text) {
   const paths = list("paths"), allow = list("allow");
   if (!paths || !allow) return fail(paths ? "allow" : "paths");
   for (const k of ["topLevel", "gitHook"]) if (raw[k] !== undefined && typeof raw[k] !== "boolean") return fail(k);
-  let privateFolder = "", privateFolderInvalid = false;
-  if (raw.privateFolder !== undefined && raw.privateFolder !== "") {
-    const v = typeof raw.privateFolder === "string" ? raw.privateFolder.replace(/\/$/, "") : null;
-    if (v && validEntry(v) && !v.includes("/") && !v.startsWith(".") && v === v.trim()) privateFolder = v;
-    else privateFolderInvalid = true;
-  }
-  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder, privateFolderInvalid };
+  const { privateFolder: given = "" } = raw, privateFolder = typeof given === "string" ? given.replace(/\/$/, "") : "";
+  const named = validEntry(privateFolder) && !privateFolder.includes("/") && !privateFolder.startsWith(".") && privateFolder === privateFolder.trim();
+  if (given !== "" && !named) return fail("privateFolder");
+  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder };
 }
 
 const matcher = e => ({ text: lower(e), folder: e.endsWith("/") });

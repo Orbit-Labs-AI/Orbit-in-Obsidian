@@ -11,7 +11,7 @@ const AGENT_FOLDERS = Object.freeze({
 });
 
 const TEAM_CONFIG = "obsidian";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, "私有"]);
+const PRIVATE_FOLDER = "私有", ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_FOLDER]);
 const lower = v => String(v).toLowerCase();
 
 function resolveTop(rootNamesList, key) {
@@ -62,6 +62,6 @@ function spellAs(path, rootNamesList) {
 }
 
 module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
+  AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
   resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
 };

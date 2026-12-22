@@ -909,7 +909,7 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
   assert.equal(restoringLeaves(mockApp), false, "all pending restoreLeaves retry timers cancelled");
 });
 
-test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and drops hardcoded 私有 fallback", async () => {
+test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and sorts nothing without a private folder, while 私有 stays private", async () => {
   assert.equal(kindOf("venv/lib/python3.11/site.py"), "stay");
   assert.equal(kindOf("crate/target/debug/app"), "stay");
   assert.equal(kindOf("web/dist/bundle.js"), "stay");
@@ -930,8 +930,8 @@ test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/e
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     const bareEng = s.engineFor(s.bob, { privateFolder: () => "" });
-    await bareEng.readPrivateNames();
-    assert.equal(bareEng.privatePath("私有/foo.md"), false);
+    assert.equal(await bareEng.readPrivateNames(), "");
+    assert.deepEqual(["私有/foo.md", "私有", "私有的/foo.md", "a/私有/foo.md"].map(item => bareEng.privatePath(item)), [true, true, false, false]);
 
     s.write(s.bob, "venv/bin/python", "py\n");
     s.write(s.bob, "target/release/bin", "rust\n");

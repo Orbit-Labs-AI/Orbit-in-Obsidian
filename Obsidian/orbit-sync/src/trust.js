@@ -6,6 +6,7 @@ const os = require("node:os");
 const nodePath = require("node:path");
 const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, catCheck, catBatch } = require("./git");
 const { AGENT_FOLDERS, TEAM_CONFIG, teamConfigPath } = require("../../orbit-collab-core/vault-paths");
+const { readRules } = require("../../orbit-core/storage/rule-file");
 
 const FMT = "--format=%H%x00%P%x00%ae%x00%an";
 const BATCH_FMT = "--format=%x1e%H%x1f%P%x1f%ae%x1f%an";
@@ -725,6 +726,20 @@ async function textAtCommit(git, sha, p) {
   }
 }
 
+async function newestUsable(git, p, maintainers, members, opts, use) {
+  const ctx = opts.context || { signatures: new Map() };
+  let left = await historyForPath(git, p, members, await resolveHeadState(git, ctx), opts);
+  while (left.length) {
+    const { sha } = await authorship(git, p, maintainers, members, left, { ...opts, context: ctx }), at = left.findIndex(c => c.sha === sha);
+    if (at < 0) return undefined;
+    const read = await readRules(() => textAtCommit(git, sha, p), use);
+    if (read.state !== "unusable") return read.value;
+    if (read.text === null) throw read.error;
+    left = left.slice(at + 1);
+  }
+  return undefined;
+}
+
 async function loadManifests(git, maintainers, members = [], opts = {}) {
   if (!git) return { byPlugin: new Map(), error: "no-git" };
   const ctx = opts.context || { signatures: new Map() };
@@ -864,7 +879,7 @@ async function listHeadPathsUnder(git, prefix, ctx = null) {
 module.exports = {
   authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
-  maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit,
+  maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit, newestUsable,
   manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
