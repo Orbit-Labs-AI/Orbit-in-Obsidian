@@ -12,7 +12,6 @@ const {
   splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers,
 } = require("./markdown");
 const { assertCanEdit, canEdit } = require("./permissions");
-const { boardNoteKind } = require("../orbit-core/collab/board-page");
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
@@ -1779,7 +1778,8 @@ class WorkspaceService {
   }
   documentSnapshot(path, raw, pre = null) {
     const fm = pre?.fm ?? splitFrontmatter(raw, parseYaml).properties;
-    const boardKind = (personalMod().isPersonalTaskPath(path) || path.endsWith("/个人看板.md")) && boardNoteKind(raw, path.slice(path.lastIndexOf("/") + 1));
+    const boardKind = (personalMod().isPersonalTaskPath(path) || path.endsWith("/个人看板.md"))
+      && require("../orbit-core/collab/board-page").boardNoteKind(raw, path.slice(path.lastIndexOf("/") + 1));
     const documentHash = pre?.documentHash ?? digest(raw), editorHash = pre?.editorHash ?? editorHashOf(raw, documentHash);
     const meta = this.docMetaOf(path), priority = meta?.priority || fm.orbit_priority || undefined;
     return {
