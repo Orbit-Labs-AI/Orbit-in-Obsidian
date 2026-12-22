@@ -16,7 +16,7 @@ const gitHistoryMod = () => require("../../orbit-collab-core/git-history");
 const peopleMod = () => require("../../orbit-collab-core/people");
 const teamAdminMod = () => require("./team-admin");
 const storeOpsMod = () => require("./store-ops");
-const gitIdentityMod = () => require("./git-identity");
+const gitIdentityMod = () => require("../../orbit-core/node/git-config-stamp");
 const routerReqMod = () => require("./request-router");
 const mdMod = () => require("../../orbit-collab-core/markdown");
 const textWidthMod = () => require("../../orbit-collab-core/text-width");

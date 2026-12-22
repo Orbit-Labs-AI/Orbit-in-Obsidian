@@ -33,7 +33,7 @@ test("changes in conditional, nested, missing, system and worktree configs inval
   const { execFileSync } = require("node:child_process");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-git-account-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../src/git-identity.js"), {});
+  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
   const vault = path.join(root, "work", "vault"), system = path.join(root, "system");
   const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_SYSTEM: system, GIT_CONFIG_GLOBAL: path.join(root, "global") };
   const git = (...args) => execFileSync("git", ["-C", vault, ...args], { env, encoding: "utf8" }).trim();
@@ -179,7 +179,7 @@ test("without a configuration stamp only a repository Git answered for once is a
 test("a repository that cannot be looked at is never taken for a vault without one", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-read-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../src/git-identity.js"), {});
+  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
   const env = { HOME: path.join(root, "home") }, vault = path.join(root, "vault"), work = path.join(root, "work");
   const failing = (operation, wanted, code) => ({
     ...fs.promises, [operation]: async (file, ...rest) => { if (file.endsWith(wanted)) throw Object.assign(new Error(code), { code }); return fs.promises[operation](file, ...rest); },
