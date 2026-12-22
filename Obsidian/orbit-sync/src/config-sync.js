@@ -79,12 +79,13 @@ class ConfigSync {
   get held() {
     return (this._held ||= new HeldConfig({
       shared: (globalThis[ROLLED_BACK] ||= new Set()),
-      read: rel => this._engJson("readJson", rel), write: (rel, val) => this._engJson("writeJson", rel, val),
+      read: (rel, parse) => this._engJson("openJson", rel, parse), write: (rel, val) => this._engJson("writeJson", rel, val),
       failed: (what, e) => {
         this.heldFiles.problem();
         this.warnOnce(`config.held-${what}-failed`, { file: `.git/${HELD_FILE}`, error: errTag(e) });
       },
       recovered: () => this.problems.delete("config-record"),
+      lost: () => { this.memo.checked = ""; this.noteTrustMemo(); },
     }));
   }
   get log() { return this.plugin.log || null; }
@@ -1055,7 +1056,8 @@ class ConfigSync {
     const res = policy.filterPaths(list, { ...base, maintainer });
     let kept;
     try {
-      kept = await (maintainer ? this.heldFiles.adoptFromEarlierBuild(res.stage, list) : this.heldFiles.keepFromUndo(res.revert));
+      kept = await this.heldFiles.adoptUnrecorded(maintainer ? res.stage : res.revert.filter(p => this.heldFiles.buildOf(p)), list);
+      if (!maintainer) kept.push(...await this.heldFiles.keepFromUndo(res.revert.filter(p => !kept.includes(p))));
       if (!this.held.known) await this.held.save();
       if (!this.held.pending.size) this.problems.delete("config-record");
     } catch (e) {
@@ -1223,7 +1225,7 @@ class ConfigSync {
         const fp = `${dir}/${name}`, inHead = tracked.has(fp), kept = this.held.get(fp);
         if (!kept && !inHead && !await this.adapter.exists(fp)) continue;
         seenAny = true;
-        if (kept && this.refusedBuild(fp, kept) && await this.adapter.exists(fp)) return { ok: false, reason: kept.reason, login: "" };
+        if (kept && this.heldFiles.refusedBuild(fp, kept) && await this.adapter.exists(fp)) return { ok: false, reason: kept.reason, login: "" };
         if (kept?.reason === "unverified") return { ok: false, reason: "unreadable", login: "", unverifiable: true };
         const res = kept
           ? { trusted: this.heldFiles.usable(kept), reason: kept.reason, login: "" }
@@ -1867,7 +1869,7 @@ class ConfigSync {
 
   async ensureState() {
     this.stateLoading ||= (async () => {
-      const [st] = await Promise.all([this.loadState(), this.loadTrustMemo(), this.loadSignersPin(), this.held.open()]);
+      const [st] = await Promise.all([this.loadState(), this.loadTrustMemo().then(() => this.held.open()), this.loadSignersPin()]);
       this.state = st;
     })();
     await this.stateLoading;

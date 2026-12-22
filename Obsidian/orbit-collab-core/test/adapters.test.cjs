@@ -33,7 +33,8 @@ function decision() { return { title: "Choose", options: [{ id: "a", label: "A" 
   eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "" }; }
 function viewWith(f) {
   const plugin = {
-    readyProvider: async () => { await f.api.refresh(); return f.api; }, notify() {},
+    provider: () => f.api, readyProvider: async () => { await f.api.refresh(); return f.api; }, notify() {},
+    assertActor: login => assert.equal(f.api.getActor(), login),
     snapshot: () => ({ tasks: f.api.list("task"), actor: f.api.getActor(), canWrite: true }),
   };
   return { view: new BoardPlugin.OrbitBoardView({}, plugin), plugin };
@@ -63,16 +64,17 @@ test("delayed-refresh reorder cannot reopen a newly completed task", async () =>
   const f = fixture(), id = newId(); const rendered = await f.api.mutate("task", id, task());
   const { view, plugin } = viewWith(f);
   plugin.readyProvider = async () => { await f.api.mutate("task", id, { status: "done" }); return f.api; };
-  await assert.rejects(view.move(id, "todo", null, rendered.heads, true), /changed since/);
+  await assert.rejects(view.move(rendered, "todo", null, { rankOnly: true }), /will not change/);
   assert.equal(f.api.get("task", id).values.status, "done"); assert.equal(f.files.size, 2);
 });
-test("rank-only action never changes assignment and explicit move uses revision guard", async () => {
+test("rank-only action never changes assignment and explicit move never replaces an assignee it did not show", async () => {
   const f = fixture(), id = newId(); const rendered = await f.api.mutate("task", id, task());
   const { view } = viewWith(f); view.state.groupBy = "assignee";
-  await assert.rejects(view.move(id, "bob", null, rendered.heads, true), /will not change/);
-  await view.move(id, "bob", null, rendered.heads);
+  await assert.rejects(view.move(rendered, "bob", null, { rankOnly: true }), /will not change/);
+  await view.move(rendered, "bob", null);
   assert.equal(f.api.get("task", id).values.assignee, "bob");
-  await assert.rejects(view.move(id, "alice", null, rendered.heads), /changed since/);
+  await assert.rejects(view.move(rendered, "carol", null), { code: "changed" });
+  assert.equal(f.api.get("task", id).values.assignee, "bob");
 });
 test("decision preset builds immutable definitions with canonical eligibility", () => {
   const modal = new decisionModules.CreateDecisionModal({ app: {} }, {}, "alice");

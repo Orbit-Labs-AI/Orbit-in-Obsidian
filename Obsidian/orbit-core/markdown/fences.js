@@ -109,7 +109,7 @@ function scanComments(content, offset, scope, start, open, f) {
       if (content[at] === "`") { at = codeSpanEnd(content, at); continue; }
       const html = content.startsWith("<!--", at);
       if (!html && !content.startsWith("%%", at)) { at++; continue; }
-      open = { kind: html ? "html" : "comment", start, scope, inline: at !== first };
+      open = { kind: html ? "html" : "comment", start, scope: scope.slice(), inline: at !== first };
     }
     const html = open.kind === "html", close = html ? "-->" : "%%";
     const end = content.indexOf(close, at + (open.start === start ? html ? 4 : 2 : 0));
@@ -147,7 +147,7 @@ function lineClassifier() {
       f.inMath = f.protected = true;
       const close = mathClose(content, open ? 0 : content.indexOf("$$") + 2);
       if (close < 0) {
-        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope }; }
+        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope: scope.slice() }; }
         f.open = open;
         return f;
       }

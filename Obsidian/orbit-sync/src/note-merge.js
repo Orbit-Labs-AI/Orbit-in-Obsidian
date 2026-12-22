@@ -1,51 +1,55 @@
 "use strict";
 
+const { plain } = require("../../orbit-core/storage/open-editor");
 const { mergeFile } = require("./merge");
+const { withoutNumber } = require("./text-numbers");
 const { lf } = require("./git");
 
-const bytes = text => (text === null ? null : Buffer.from(text, "utf8"));
-const conflictKey = c => JSON.stringify([c.kind, c.pointer ?? null, c.theirs]);
+const bytes = text => Buffer.from(text, "utf8");
+const wordsOnly = text => text.split("\n").map(withoutNumber);
 
-function mergeNote(path, base, ours, theirs, at = Date.now()) {
+function joinNote(path, base, ours, theirs, at = Date.now()) {
   const res = mergeFile({ path, base: bytes(base), ours: bytes(ours), theirs: bytes(theirs), now: new Date(at) });
-  return res.copies.length || res.content === null ? null : { text: lf(res.content.toString("utf8")), conflicts: res.conflicts };
+  if (res.content !== null && !res.copies.length) return { text: lf(res.content.toString("utf8")), conflicts: res.conflicts };
+  return { text: ours, conflicts: [{ kind: "text", line: 0, from: 0, to: ours.length, quote: "", prefix: "", suffix: "", base, ours, theirs }] };
+}
+
+function typings(states) {
+  const [lead, ...others] = [...states].sort((a, b) => a.short - b.short || b.fresh - a.fresh);
+  if (!lead) return [];
+  const here = new Set(states.map(({ view }) => view)), own = state => ({ ...state, base: state.from.every(view => here.has(view)) ? state.heard : state.base });
+  return (lead.short ? states.map(own) : [lead, ...others.map(state => ({ ...state, base: state.told }))]).filter(({ base, text }) => base !== text);
+}
+
+function joinTyping(path, raw, ...groups) {
+  const disputes = new Map();
+  let text = plain(raw), other = raw;
+  for (const { base, text: ours } of groups.flatMap(typings)) {
+    if (ours === text) continue;
+    const out = base === text ? { text: ours, conflicts: [] } : joinNote(path, base, ours, text);
+    for (const conflict of out.conflicts) {
+      const same = JSON.stringify([conflict.kind, conflict.pointer ?? null, conflict.base, conflict.ours, conflict.theirs]);
+      let key = same;
+      for (let i = 1; disputes.has(key); i++) key = `${same}${i}`;
+      disputes.set(key, { conflict, base, ours, other });
+    }
+    text = other = out.text;
+  }
+  return { text, disputes };
 }
 
 function lineChanges(from, to) {
-  const count = new Map(), gained = [], lost = [];
-  for (const [text, step] of [[to, 1], [from, -1]]) for (const line of (text ?? "").split("\n")) if (line.trim()) count.set(line, (count.get(line) || 0) + step);
-  for (const [line, more] of count) if (more) (more > 0 ? gained : lost).push(line);
-  return { gained, lost };
-}
-const apart = (a, b) => { const set = new Set(b); return a.every(line => !set.has(line)); };
-
-function holdsChange(path, text, from, to) {
-  const change = lineChanges(from, to), away = lineChanges(to, text);
-  if (!change.gained.length && !change.lost.length) return mergeNote(path, from, text, to)?.text === text;
-  return apart(change.gained, away.lost) && apart(change.lost, away.gained);
+  const count = new Map();
+  for (const [text, step] of [[to, 1], [from, -1]]) for (const line of wordsOnly(text)) if (line.trim()) count.set(line, (count.get(line) || 0) + step);
+  return new Set([...count].filter(([, more]) => more).map(([line, more]) => `${Math.sign(more)}${line}`));
 }
 
-function lacksChange(text, from, to) {
-  const change = lineChanges(from, to), away = lineChanges(from, text);
-  return change.gained.length + change.lost.length > 0 && apart(change.gained, away.gained) && apart(change.lost, away.lost);
+function holdsNothingOf(text, from, to) {
+  const own = lineChanges(from, text);
+  return text !== from && own.isDisjointFrom(lineChanges(from, to));
 }
 
-function mergeOpen({ path, baseText, theirsText, disk = null, saves = [], editor = null, editorBase = null, at }) {
-  const step = (from, ours, theirs) => mergeNote(path, from, ours, theirs, at)?.text ?? null;
-  const conflictsOf = text => (text === theirsText ? [] : mergeNote(path, baseText, text, theirsText, at)?.conflicts || []);
-  const pulled = disk !== null && disk !== theirsText && (baseText === null || holdsChange(path, disk, baseText, theirsText));
-  let merged = pulled ? disk : theirsText;
-  for (const text of [...(disk === null || pulled ? [] : [disk]), ...saves].map(lf)) {
-    if (text === merged || text === baseText) continue;
-    if ((merged = step(baseText, text, merged)) === null) return null;
-  }
-  if (editor !== null && editor !== merged) {
-    const copied = editorBase !== null && lacksChange(editor, baseText, theirsText) && !lacksChange(editorBase, baseText, theirsText);
-    const from = editorBase === null || copied ? baseText : editorBase;
-    if (editor !== from && (merged = step(from, editor, merged)) === null) return null;
-  }
-  const known = new Set(pulled ? conflictsOf(disk).map(conflictKey) : []);
-  return { text: merged, conflicts: conflictsOf(merged).filter(c => !known.has(conflictKey(c))) };
-}
+const disputeOf = ({ kind, pointer, base, ours, theirs }) => JSON.stringify([kind, pointer, ...[base, ours, theirs].map(wordsOnly)]);
+const isDispute = (a, b) => disputeOf(a) === disputeOf(b);
 
-module.exports = { mergeNote, holdsChange, lacksChange, mergeOpen, conflictKey };
+module.exports = { joinNote, joinTyping, holdsNothingOf, isDispute };

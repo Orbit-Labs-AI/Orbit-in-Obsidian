@@ -315,8 +315,8 @@ class Lists {
     else this.markTodos([id], true, { quiet: true, actor });
   }
   markDelivered(ids) { markNow(this.store(), ids.map(id => `b:${id}`)); }
-  async markAllTodosRead() {
-    const { api, rows, actor } = await this.snapshot();
+  async markAllTodosRead(member = this.actorNow()) {
+    const { api, rows, actor } = await this.snapshotOf(member);
     const ids = this.todoList(rows, api, actor, Date.now(), { record: false }).open.filter(r => !this.todoRead(r.id, actor)).map(r => r.id);
     if (ids.length) this.markTodos(ids, true, { actor });
   }

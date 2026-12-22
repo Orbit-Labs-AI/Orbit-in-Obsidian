@@ -38,7 +38,6 @@ const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device 
 const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
 const UUID_COL = "UUID collision: no file was overwritten. Retry the action.";
 const CLOSED = "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.";
-const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.";
 const ADMIN_LOST = "You are no longer an admin of this team, so your change to someone else's item was not saved.";
 const NOT_READABLE = "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.";
 const READ_AGAIN = "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.";
@@ -239,7 +238,7 @@ class Journal {
   serialize(fn) { return this._chain("_q", fn); }
   _assertOpen() { ensure(!this._disposed, CLOSED); }
   _change(fn) { return this.serialize(() => { this._assertOpen(); return fn(); }); }
-  _assertActor(actor) { ensure(this.actor() === actor, ACCOUNT_CHANGED); }
+  _assertActor(actor) { ensure(this.actor() === actor, C.ACCOUNT_CHANGED); }
   _assertOwnerOrAdmin(owner, actor) { ensure(owner === actor || this.isAdmin(actor), ADMIN_LOST); }
   get stats() { return this._stats; }
   errors() { return clone(this.diagnostics); }

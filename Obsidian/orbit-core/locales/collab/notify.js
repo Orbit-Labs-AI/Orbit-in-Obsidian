@@ -146,7 +146,6 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
   "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
-  "Identity changed before snoozing.": "推迟前身份已改变。",
   "Reminder changed or was acknowledged; refresh the inbox.": "提醒已改变或已确认；请刷新收件箱。",
   "Reminder or identity changed; refresh before snoozing.": "提醒或身份已改变；请刷新后再推迟。",
   "Wait for the notification baseline before snoozing.": "请等通知初始化完成后再推迟。",

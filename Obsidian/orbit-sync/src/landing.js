@@ -5,7 +5,7 @@ const listed = p => typeof p === "string" && p !== "" && !p.split("/").some(part
 
 function createLanding(app, { logger = null, clock = globalThis } = {}) {
   const reported = new Set(), holds = new Set();
-  let overtaken = null;
+  let overtaken = null, lost = 0;
   const report = (event, data = {}) => {
     if (reported.has(event)) return;
     reported.add(event);
@@ -16,6 +16,7 @@ function createLanding(app, { logger = null, clock = globalThis } = {}) {
     const { adapter } = app.vault;
     if (typeof adapter?.queue !== "function") {
       report("sync.file-queue-missing");
+      lost++;
       return Promise.resolve().then(work);
     }
     return new Promise((resolve, reject) => {
@@ -28,6 +29,7 @@ function createLanding(app, { logger = null, clock = globalThis } = {}) {
       };
       Promise.resolve(adapter.queue(run)).catch(error => {
         report("sync.file-queue-given-up", { error: error?.message || "Error" });
+        lost++;
         if (!begun) void run();
       });
     });
@@ -67,7 +69,7 @@ function createLanding(app, { logger = null, clock = globalThis } = {}) {
     return async paths => { try { await showPulled(paths, () => hold.ended); } finally { hold.end(); } };
   }
 
-  return { write, holdRenames, dispose() { for (const hold of [...holds]) hold.end(); } };
+  return { write, holdRenames, turnsLost: () => lost, dispose() { for (const hold of [...holds]) hold.end(); } };
 }
 
 module.exports = { createLanding };

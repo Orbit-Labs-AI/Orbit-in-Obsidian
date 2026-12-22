@@ -9,9 +9,8 @@ const {
 const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const {
   PERMISSION_LABELS, element, input, select, property, titleCase, conflicted, friendly, renderMarkdown,
-  fieldLabel, canWriteTask, assigneesOf, collator, followTasks, memberLabelMap, MENTION_KINDS, noteName,
-  plainTitleOf, taskIndexOf, projectRootOf, docPolicyOf, noteAccessRefusal, assertNoteAccess,
-  isQuarantinedTask,
+  fieldLabel, assigneesOf, collator, memberLabelMap, MENTION_KINDS, noteName,
+  taskIndexOf, projectRootOf, docPolicyOf, noteAccessRefusal, assertNoteAccess,
 } = require("./ui");
 const { kitButton, sortableList, relationRefuser } = require("./modals");
 const { canEdit, PERMISSIONS } = permissions;
@@ -102,7 +101,7 @@ function documentRow(path, open, info = null) {
 }
 
 function pickRelatedTasks(app, plugin, { kind, ends, exclude, selected = [], multiple = false, title, tasks = null, onApply }) {
-  const snap = plugin.snapshot(), refusal = relationRefuser(snap, tasks || snap.tasks);
+  const snap = plugin.snapshot(), refusal = relationRefuser(snap, plugin, tasks || snap.tasks);
   pickTasks(app, {
     tasks: realTasks(snap), exclude, selected, multiple, title: t(title),
     ...(multiple ? { applyLabel: t("Apply") } : {}),
@@ -177,17 +176,6 @@ async function openSourceById(plugin, id) {
   await api.workspace.openSource(id);
 }
 
-async function guardTaskWrite(plugin, app, id, { resolve = false, check = null, missingMsg = "The task changed since it was displayed. Review it and try again.", follow = false } = {}) {
-  const api = await plugin.readyProvider(true), raw = api.get("task", id);
-  const cur = follow && raw ? followTasks(api, [raw])[0] : raw;
-  if (!cur || (!resolve && (conflicted(cur) || cur.lifecycle))) throw new Error(missingMsg);
-  if (isQuarantinedTask(plugin.snapshot(), cur)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }));
-  if (!canWriteTask(cur, api.getActor(), resolve)) throw new Error("You do not have permission to edit this item.");
-  if (cur.source?.path) await assertNoteAccess(app, api, cur.source.path, { action: "edit", doc: docPolicyOf(cur) });
-  if (check && !check(cur)) throw new Error("The task changed since it was displayed. Review it and try again.");
-  return { api, current: cur };
-}
-
 function documentControls(plugin, parent, record, { compact = false, owner } = {}) {
   const api = plugin.provider(), path = record.source?.path;
   if (!path || record.source.managed || typeof api?.workspace?.updateDocument !== "function") return null;
@@ -253,7 +241,7 @@ function documentControls(plugin, parent, record, { compact = false, owner } = {
 }
 
 module.exports = {
-  clampMarkdown, decisionOf, docState, documentControls, guardTaskWrite, isInlineTask, makeRichField,
+  clampMarkdown, decisionOf, docState, documentControls, isInlineTask, makeRichField,
   nextPanelSerial, openSourceById, permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn,
   renderDocList, statusChoices, taskListRow, taskRelations, taskRow,
 };

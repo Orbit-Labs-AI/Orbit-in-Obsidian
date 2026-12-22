@@ -88,7 +88,6 @@ const reviewsByDecision = app => new Map(reviewRows(app).filter(r => r.decisionI
 const memberName = (api, login) => { if (!login) return t("Unknown"); try { return api?.getMembers?.().find(m => m.id === login)?.label || login; } catch { return login; } };
 const hueOf = (api, login) => { try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; } };
 const message = err => t(err instanceof Error ? err.message : String(err || ""));
-const actionError = err => (err?.code === require("../ui/load-state").LOAD_TIMEOUT_CODE ? t("Loading took too long.") : message(err));
 const formatter = (kind, locale, create) => { const k = `${kind}:${locale}`; if (!formatters.has(k)) formatters.set(k, create(locale)); return formatters.get(k); };
 function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -522,7 +521,7 @@ function renderTrajectory(parent, timeline, options = {}) {
           row.classList.add("is-done");
           const timer = setTimeout(() => { when.textContent = relativeTime(ev.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
           timers.add(timer);
-        }, err => { when.textContent = actionError(err); row.classList.add("is-failed"); });
+        }, err => { when.textContent = message(err); row.classList.add("is-failed"); });
       });
       row.addEventListener("focus", () => active(true));
       row.addEventListener("blur", () => active(false));

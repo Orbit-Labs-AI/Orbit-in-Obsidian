@@ -57,6 +57,16 @@ describe("the page that a review belongs to", () => {
     assert.equal(pageOf(reviewOf("a.md"), ["b.md", "c.md"], ["b.md", "c.md"], [...events, born("c.md", 3, "c3")]), "", "two such pages leave it open which one is meant");
   });
 
+  it("goes on in the page that got its line in the commit in which the named page lost it, for sure once that commit was read, and never in a copy", () => {
+    const events = [born("a.md", -9, "c1"), born("b.md", 3, "c3"), born("c.md", 3, "c3")], asked = [];
+    const found = (answer, holders = ["b.md"]) => { const { page, isSure } = pageOfReview(reviewOf("a.md"), holders, { ...vault(["a.md", "b.md", "c.md"], events), lineLeft: (...question) => { asked.push(question.join()); return answer; } }); return [page, isSure]; };
+    assert.deepEqual([found(true), found(false), found(null)], [["b.md", true], ["a.md", true], ["a.md", false]]);
+    assert.deepEqual(new Set(asked), new Set(["a.md,c3"]));
+    assert.deepEqual(found(true, ["b.md", "c.md"]), ["a.md", true], "two such pages leave it open which one is meant");
+    asked.length = 0;
+    assert.deepEqual([found(true, ["a.md", "b.md"]), found(true, []), asked], [["a.md", true], ["a.md", true], []], "nothing is read while the page itself has the line");
+  });
+
   it("is the next page at the name when one commit holds both the rename of the earlier page and the request for the next one", () => {
     for (const events of [[born("a.md", -9, "c1"), went("a.md", "old.md", 0.01, "c2"), born("a.md", 0.01, "c2")], [born("a.md", -9, "c1"), born("a.md", 0.01, "c2"), went("a.md", "old.md", 0.01, "c2")]]) {
       assert.equal(pageOf(reviewOf("a.md"), ["a.md"], ["old.md", "a.md"], events), "a.md");
