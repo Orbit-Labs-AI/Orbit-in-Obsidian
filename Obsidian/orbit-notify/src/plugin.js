@@ -370,11 +370,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       });
     } catch { this.lastError = this.deliveryStore.source === "device" ? DEVICE_UNREADABLE : STATE_UNREADABLE; }
   }
-  markDelivered(ids) {
-    const s = this.store(), keys = ids.map(id => `b:${id}`), again = keys.filter(k => s.get(k) === 1);
-    if (again.length) s.setMany(fromEnt(again.map(k => [k, null])));
-    s.setMany(fromEnt(keys.map(k => [k, 1])));
-  }
   async ingestAged(actor, rows, api, now = Date.now()) {
     if (!rows.length) return;
     const fresh = rows.filter(r => now - r.at < 7 * DAY), old = rows.filter(r => now - r.at >= 7 * DAY);
@@ -923,8 +918,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }
       this.lastError = "";
       await this.delivery.refresh(actor, {
-        reminders: this.reminderRows(snap.rows), feedHealthy: this.feed.healthy(actor),
-        analyzed: p => this.analyzed(p), held: p => this.feed.held(actor, p),
+        reminders: this.reminderRows(snap.rows), teller: this.tellerOf(actor, api), told: r => this.toldByReminder(actor, api, snap.rows, r),
       }, api);
       this.cycled = true;
       this.lastCycleAt = startedAt;
@@ -942,7 +936,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let ran;
     try { ran = await this.feed.run(actor, api, { force }); } finally { release?.(); }
     this.bulletinCheck?.();
-    if (ran?.more || ran?.retry) this.setTimer("moreTimer", () => this.schedule({ feed: true }), ran.more ? MORE_DELAY_MS : feedMod().FEED_BUSY_RETRY_MS);
+    const wait = ran?.more ? MORE_DELAY_MS : ran?.retry ? feedMod().FEED_BUSY_RETRY_MS : ran?.retryIn;
+    if (wait !== undefined) this.setTimer("moreTimer", () => this.schedule({ feed: true }), wait);
   }
   journalBehind(actor, api) {
     const bucket = this.delivery?.state.actors[actor], asked = (this.journalAsked ||= new Set());
@@ -1592,8 +1587,8 @@ for (const [load, prop, names] of [
     + " threadOut ackRequest collectAgents knownIdentities identitiesRequest"],
   [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
     + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
-  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries"
-    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo"
+  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows coveredBy tellerOf toldByReminder mentionEntries"
+    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markDelivered markAllTodosRead archiveTodos restoreTodo"
     + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
   [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
     + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"
