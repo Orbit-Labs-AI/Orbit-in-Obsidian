@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
+const { describeApp, printsAs } = require("../../orbit-testkit/print.mjs");
 const { seededRepos, engineFor } = require("./engine-helpers.cjs");
 
 const notices = [];
@@ -74,7 +75,7 @@ function openVault(folder) {
   };
   const fileManager = { trashFile: async file => { trashed.push(file.path); fs.unlinkSync(full(file.path)); } };
   const open = (p, options) => { const pane = new Pane(vault, fileAt(p), options); panes.push(pane); return pane; };
-  const app = { vault, fileManager, workspace: { getLeavesOfType: () => panes.map(view => ({ view })) }, plugins: { plugins: {}, enabledPlugins: new Set() } };
+  const app = printsAs({ vault, fileManager, workspace: { getLeavesOfType: () => panes.map(view => ({ view })) }, plugins: { plugins: {}, enabledPlugins: new Set() } }, describeApp);
   return { app, text, put, open, trashed };
 }
 
