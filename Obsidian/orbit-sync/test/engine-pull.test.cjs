@@ -85,15 +85,17 @@ test("a pull announces its paths without rename detection before the fast-forwar
 test("every announced pull is closed by a pulled event, also when the fast-forward fails", async () => {
   const s = scratchRepos();
   try {
-    let refuse = true;
+    let refuse = false;
     const events = [];
     const real = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const git = failing(real, args => { const hit = refuse && args[0] === "merge" && args.includes("--ff-only"); if (hit) refuse = false; return hit; }, "error: the fast-forward failed for a test");
+    const git = failing(real, args => refuse && ["merge", "update-ref"].includes(args[0]), "error: the pull failed for a test");
     const bob = new SyncEngine({ git, fs: fs.promises, root: s.bob, settings: { fetchMs: 10000 }, hooks: { pulling: detail => events.push(["pulling", detail]), pulled: detail => events.push(["pulled", detail]) } });
     await bob.cycle("manual");
     const before = s.head(s.bob);
     s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n" });
+    refuse = true;
     await bob.cycle("timer");
+    refuse = false;
     assert.equal(bob.status().state, "error");
     assert.deepEqual(events.map(event => event[0]), ["pulling", "pulled"]);
     assert.deepEqual(events[1][1], { ...events[1][1], before, after: before, added: [], modified: [], deleted: [], changed: [], failed: true });
@@ -114,7 +116,7 @@ test("a fast-forward pull asks Git for its paths once and reads both tips from t
     calls.length = 0;
     await bob.cycle("timer");
     assert.equal(s.read(s.bob, "notes/maint.md"), "maint\n");
-    assert.deepEqual(calls.filter(args => args[0] === "diff").map(args => args.slice(0, 3)), [["diff", "--name-status", "--no-renames"]]);
+    assert.deepEqual(calls.filter(args => args[0] === "diff").map(args => args.slice(0, 4)), [["diff", "--raw", "--no-abbrev", "--no-renames"]]);
     assert.deepEqual(calls.filter(args => args[0] === "rev-parse"), []);
   } finally { s.cleanup(); }
 });

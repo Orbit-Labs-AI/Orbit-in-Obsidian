@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const nodePath = require("node:path");
+const { createHash } = require("node:crypto");
 
 const PROMPT_ENV = {
   GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "",
@@ -34,6 +35,8 @@ const OFFLINE_RE = new RegExp(
 const LOCK_RE = /Unable to create '[^'\n]*\.lock'/i;
 const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i;
 
+const pathKey = v => String(v).normalize("NFC").toLowerCase();
+const blobOid = (data, length) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
@@ -188,10 +191,10 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths) {
+async function lsTreeBlobs(git, tree, paths, ok = [0, 128]) {
   const out = new Map();
   for (const batch of chunksOf(paths)) {
-    for (const entry of (await git.text(["ls-tree", "-z", tree, "--", ...batch], { ok: [0, 128] })).split("\0")) {
+    for (const entry of (await git.text(["ls-tree", "-z", tree, "--", ...batch], { ok })).split("\0")) {
       const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
       if (m) out.set(m[3], { mode: m[1], sha: m[2] });
     }
@@ -385,7 +388,7 @@ function createGit({
 }
 
 module.exports = {
-  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf,
+  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf, pathKey, blobOid,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
   parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,

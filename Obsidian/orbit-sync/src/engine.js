@@ -6,7 +6,7 @@ const { randomUUID } = require("node:crypto");
 const {
   classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
   chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
-  isAncestor, revParseHead, loginOf, lf,
+  isAncestor, revParseHead, loginOf, lf, pathKey,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
@@ -14,8 +14,9 @@ const { mergeFile, copyPath, extension } = require("./merge");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
+const { AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
+const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
 const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
@@ -75,7 +76,7 @@ const FAIL_MAP = {
   timeout: ["error", "A Git command took too long and was stopped", ERROR_RETRY],
 };
 
-const nfc = v => String(v).normalize("NFC"), pathKey = v => nfc(v).toLowerCase();
+const nfc = v => String(v).normalize("NFC");
 const blockedPart = p => DEPENDENCIES.has(p.toLowerCase()) || (p.startsWith(".") && !PRIVATE_HIDDEN.has(p));
 const entryName = x => (typeof x === "string" ? x : x.name);
 const isProtectedDir = dir => String(dir).replace(/\/+$/, "").split("/").filter(Boolean).some(blockedPart);
@@ -608,6 +609,7 @@ class SyncEngine {
         this.set({ state: "blocked", message: "A stale Git lock stops sync", detail: locks.filter(i => i.stale).map(i => i.file).join("\n"), staleLock: true });
         return false;
       }
+      if (w === 5 && await this.unlockCutPull(locks)) continue;
       if (w >= 5) { this.set({ state: "waiting", message: "Waiting for another Git process", detail: "" }); return false; }
       await this.sleep(1000);
     }
@@ -650,6 +652,7 @@ class SyncEngine {
       const repo = await this.preflight();
       if (!repo) return this.state.state === "paused" ? this.pauseDelay() : this.state.state === "waiting" ? 2000 : ERROR_RETRY;
       this.state.reason = reason;
+      await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
         await this.hooks.saveEditors?.(); await this.onBranch(repo);
@@ -1067,13 +1070,11 @@ class SyncEngine {
         let p = item.path;
         if (p.endsWith("/") || candidates.has(p)) continue;
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
-        let reason = this.privatePath(p) ? "inside the private folder" : added ? invalidName(p) || unsharedName(p, dotFolders) : "";
+        let reason = this.privatePath(p) ? "inside the private folder" : this.pendingHeld.get(p)?.kind === WAITS ? NOT_HERE_YET : added ? invalidName(p) || unsharedName(p, dotFolders) : "";
         if (!reason && added && p.includes("/")) {
           const sp = this.spellFolders(p, folderMap());
           if (sp !== p) {
-            let same = false;
-            try { const [a, b] = await Promise.all([this.fs.stat(this.workFile(p)), this.fs.stat(this.workFile(sp))]); same = a.ino === b.ino && a.dev === b.dev; } catch {}
-            if (same && !candidates.has(sp)) {
+            if (!candidates.has(sp) && await this.sameFile(p, sp)) {
               let unstaged = true;
               if (item.x !== "?") { try { await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", p]); } catch { unstaged = false; } }
               if (unstaged) { p = sp; caseVariant.delete(sp); }
@@ -1204,7 +1205,7 @@ class SyncEngine {
         for (let i = 0; i + 1 < toks.length; i += 2) { if (toks[i][0] === "A") tracked.add(toks[i + 1]); else if (toks[i][0] === "D") tracked.delete(toks[i + 1]); }
       }
     }
-    if (!tracked) tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] }));
+    if (!tracked) tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", head || "HEAD"], { ok: head ? [0] : [0, 128] }));
     const lower = new Map(), dotFolders = new Set();
     for (const p of tracked) { lower.set(pathKey(p), p); const s = p.indexOf("/"); if (s > 0 && p[0] === ".") dotFolders.add(p.slice(0, s)); }
     const val = { head, tracked, lower, dotFolders };
@@ -1296,24 +1297,24 @@ class SyncEngine {
     return out;
   }
   async hashFiles(paths) {
-    const out = new Map(), list = paths.filter(p => !/[\r\n]/.test(p));
-    if (!list.length) return out;
-    try {
+    const out = new Map(), odd = paths.filter(p => /[\r\n]/.test(p)), list = paths.filter(p => !odd.includes(p));
+    if (!paths.length) return out;
+    if (list.length) try {
       const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(list.map(p => `${p}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
-      if (shas.length === list.length) { list.forEach((p, i) => out.set(p, shas[i])); return out; }
+      if (shas.length === list.length) list.forEach((p, i) => out.set(p, shas[i]));
     } catch {}
-    for (const p of list) { try { out.set(p, (await this.git.trimmed(["hash-object", "--", p])) || ""); } catch {} }
+    for (const p of out.size ? odd : paths) { try { out.set(p, (await this.git.trimmed(["hash-object", "--", p])) || ""); } catch {} }
     return out;
   }
 
-  async integrate(repo, ahead) {
-    const before = this.lastTips.head || await revParseHead(this.git);
-    let target = this.lastTips.remote || repo.tracking;
+  async integrate(repo, ahead, resumed = null) {
+    const before = resumed?.before || this.lastTips.head || await revParseHead(this.git);
+    let target = resumed?.target || this.lastTips.remote || repo.tracking;
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges++; }
-    const targetCommit = ahead ? target : this.lastTips.remote || target;
+    const targetCommit = resumed || ahead ? target : this.lastTips.remote || target;
     await this.checkPause(); await this.onBranch(repo);
     let delta = null;
-    const pullDelta = () => (delta ||= this.git.fields(["diff", "--name-status", "--no-renames", "-z", before, target]).then(nameStatus));
+    const pullDelta = () => (delta ||= this.pulledFiles(before, target));
     const list = async () => (await pullDelta()).paths;
     const incoming = await pullDelta(), clashes = await this.pullClashes(repo, incoming);
     if (clashes.length) {
@@ -1328,7 +1329,7 @@ class SyncEngine {
       throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", composing.join("\n"));
     }
     let held = null;
-    try { await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
+    try { if (!resumed) await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
     catch (err) { try { session?.close?.(); } catch {} throw err; }
     let announced = null;
     try {
@@ -1337,7 +1338,10 @@ class SyncEngine {
       announced = { before, target: targetCommit, added: planned.added, modified: planned.modified, deleted: planned.deleted };
       this.announce("pulling", announced);
       try { session?.holdReload?.(true); } catch {}
-      await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]);
+      const mine = await this.landPull(repo, { before, target, files: incoming.entries, resumed }), own = mine.filter(f => f.now), gone = mine.filter(f => !f.now);
+      if (own.length) held ||= { paths: [], base: new Map(), from: new Map(), added: [], sources: [], aside: [] };
+      for (const f of own) { held.paths.push(f.path); held.base.set(f.path, f.base); }
+      if (gone.length) await this.noteDeletedByTeam(gone.map(f => f.path));
     } catch (err) {
       try { session?.holdReload?.(false); } catch {}
       if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, at: this.clock.now() });
@@ -1348,11 +1352,11 @@ class SyncEngine {
     }
     this.stats.pulls++; this.pullSeq++; this.activity(); this.teamActiveUntil = this.clock.now() + 2 * 60000;
     const pull = await pullDelta(), changed = pull.paths;
-    let after = targetCommit;
-    try { after = (await this.tips(repo)).head || targetCommit; } catch {}
+    const after = targetCommit;
+    try { await this.tips(repo); } catch {}
     this.markSelfWrite(changed, 2000);
     try {
-      if (changed.some(p => isProtectedConfig(p, this.settings.configDir))) await this.verifyPulledObsidian(changed, before);
+      await this.verifyPulledObsidian(changed, before);
       try { await this.settleHeld(held, session); }
       finally { await this.settleEditors(session, before, held); }
       if (changed.length) {
@@ -1365,6 +1369,7 @@ class SyncEngine {
     } finally {
       this.announce("pulled", { before, after, target: targetCommit, added: pull.added, modified: pull.modified, deleted: pull.deleted, changed, failed: false, at: this.clock.now() });
     }
+    await this.onBranch(repo);
     return changed;
   }
   async pullClashes(repo, incoming) {
@@ -2170,7 +2175,7 @@ class SyncEngine {
   }
 }
 
-for (const part of [AccessPart, CommitPart]) {
+for (const part of [AccessPart, CommitPart, PullPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) {
     if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
   }
