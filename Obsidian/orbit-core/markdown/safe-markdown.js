@@ -1,6 +1,6 @@
 "use strict";
 
-const { unquoteFenceLine, parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
+const { fenceTracker, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const BLOCKED_TAGS = new Set([
@@ -135,21 +135,6 @@ function escapeInlineParagraph(text, remoteRefs, policy) {
   }
   return out;
 }
-function fenceTracker() {
-  let fence = null;
-  return line => {
-    const { depth, rest } = unquoteFenceLine(line);
-    if (fence && depth < fence.depth) fence = null;
-    if (fence) {
-      if (depth === fence.depth && isFenceClose(rest, fence)) fence = null;
-      return true;
-    }
-    const open = parseFenceOpen(rest);
-    if (!open || /^[ >]*\t/.test(line)) return false;
-    fence = { ...open, depth };
-    return true;
-  };
-}
 const referenceContent = line => line.replace(/^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))+[ \t]*/, "");
 function remoteReferencesOf(lines, policy) {
   const remote = new Set();
@@ -175,7 +160,9 @@ function escapeHtmlOutsideCode(markdown, policy = { math: text => text.replaceAl
   const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), remoteRefs, policy)); chunk = []; } };
   for (let i = 0; i < parts.length; i += 2) {
     const line = parts[i], eol = parts[i + 1] || "", blank = !line.trim();
-    if (!math && fenced(line)) { flush(); out.push(line, eol); inCode = false; prevBlank = false; continue; }
+    const code = !math && fenced(line);
+    if (!blank && !math && (!code || code.fenceOpen)) inList = CONTAINER_START.test(line) || (inList && /^\s/.test(line));
+    if (code) { flush(); out.push(line, eol); inCode = false; prevBlank = false; continue; }
     if (math) { out.push(policy.math(line), eol); if (closesMathBlock(line)) math = false; prevBlank = false; continue; }
     if (!blank) inCode = INDENTED_CODE.test(line) && !inList && (prevBlank || inCode);
     if (inCode && !blank) { flush(); out.push(line, eol); prevBlank = false; continue; }
@@ -186,7 +173,6 @@ function escapeHtmlOutsideCode(markdown, policy = { math: text => text.replaceAl
       prevBlank = false;
       continue;
     }
-    if (!blank) inList = CONTAINER_START.test(line) || (inList && /^\s/.test(line));
     chunk.push(line, eol);
     if (blank) flush();
     prevBlank = blank;

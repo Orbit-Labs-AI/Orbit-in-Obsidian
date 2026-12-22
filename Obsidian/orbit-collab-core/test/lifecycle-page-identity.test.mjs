@@ -111,17 +111,21 @@ test("a page moved out of an archived folder by hand brings back its decision ev
 });
 
 test("a colleague's edit surviving a delete in a merge brings the thread back only once Git confirms the page survived", async t => {
-  const path = "Notes/plan.md", device = await deviceWith(t, { [path]: "# Plan\n" });
+  const path = "Notes/plan.md", deletion = "1".repeat(40), merge = "2".repeat(40), blob = "3".repeat(40), commits = [];
+  let head = "";
+  const git = {
+    available: async () => true, head: async () => head, isAncestor: async () => true, changes: async () => commits.splice(0), dispose() {},
+    blobs: async specs => new Map(specs.map(spec => [spec, spec === blob ? { text: "# Plan\n" } : { present: spec === merge + ":" + path }])),
+  };
+  const device = await deviceWith(t, { [path]: "# Plan\n" }, { git });
   await device.journal.mutate("comment", THREAD, threadOn(THREAD, path));
   const { operation } = await device.service.apply({ action: "delete", paths: [path], choices: deleteAll });
-  const deletion = "1".repeat(40), merge = "2".repeat(40), blob = "3".repeat(40);
-  const git = { blobs: async specs => new Map(specs.map(spec => [spec, spec === blob ? { text: "# Plan\n" } : { present: spec === merge + ":" + path }])) };
-  const change = { status: "D", oldPath: path, oldBlob: blob, path, newBlob: "" };
-  device.lifecycle.ingest([{ sha: deletion, at: Date.parse(operation.at), changes: [change] }], { head: deletion, git });
+  commits.push({ sha: deletion, login: "alice", email: "", at: Date.parse(operation.at), changes: [{ status: "D", oldPath: path, oldBlob: blob, path, newBlob: "" }] });
+  head = deletion;
   device.put(path, "# Plan, changed by Bob\n");
   await device.settle();
   assert.equal(device.shows("comment", THREAD), false);
-  device.lifecycle.ingest([], { head: merge, git });
+  head = merge;
   await device.settle();
   assert.equal(device.shows("comment", THREAD), true);
   assert.deepEqual(device.operations(), ["delete:applied", "restore:applied"]);

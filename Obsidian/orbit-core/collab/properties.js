@@ -360,7 +360,7 @@ function scalarOf(text, flow = false) {
   }
   if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
   const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  const comment = body.search(/(?:^|[ \t])#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
   if (/:(?:[ \t]|$)/.test(plain)) return null;
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
@@ -380,7 +380,7 @@ function readValue(inline, more) {
     }
     return { ...noted, value: items };
   }
-  if (more.length) return {};
+  if (more.length) return commentOnly(text) ? { comment: true } : {};
   if (text.startsWith("[")) {
     const items = [];
     let rest = text.slice(1).trimStart();
@@ -533,12 +533,13 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
     lines.push(...written);
   }
   if (keys.filter(k => names.includes(k)).join("\n") !== names.filter(k => keys.includes(k)).join("\n")) changes.push({ key: null, what: "order" });
-  if (block?.bom) changes.push({ key: null, what: "bom" });
+  const bom = source.startsWith("\uFEFF");
+  if (bom) changes.push({ key: null, what: "bom" });
   if (block && block.lines.length !== read.entries.reduce((s, e) => s + e.lines.length, 0)) changes.push({ key: null, what: "blank" });
   Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
   if (!block && !lines.length) return result;
   const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
-  result.to = block ? block.to : 0;
+  result.to = block ? block.to : Number(bom);
   result.insert = `---${eol}${lines.map(l => `${l}${eol}`).join("")}---${block ? "" : eol}`;
   result.text = result.insert + source.slice(result.to);
   result.changed = result.text !== source;

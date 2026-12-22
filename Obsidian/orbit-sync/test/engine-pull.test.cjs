@@ -88,7 +88,7 @@ test("every announced pull is closed by a pulled event, also when the fast-forwa
     let refuse = false;
     const events = [];
     const real = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const git = failing(real, args => refuse && ["merge", "update-ref"].includes(args[0]), "error: the pull failed for a test");
+    const git = failing(real, args => refuse && args[0] === "update-ref", "error: the pull failed for a test");
     const bob = new SyncEngine({ git, fs: fs.promises, root: s.bob, settings: { fetchMs: 10000 }, hooks: { pulling: detail => events.push(["pulling", detail]), pulled: detail => events.push(["pulled", detail]) } });
     await bob.cycle("manual");
     const before = s.head(s.bob);
@@ -208,7 +208,7 @@ test("a pull moves the branch only to the remote commit it checked, even when an
     const { execFileSync } = require("node:child_process");
     let raced = false;
     const racing = (binary, args, ...rest) => {
-      if (!raced && args.includes("merge") && args.includes("--ff-only")) {
+      if (!raced && args.includes("update-ref")) {
         raced = true;
         s.commitAs(s.bob, "lands during the pull", { "notes/late.md": "late\n" });
         execFileSync("git", ["fetch", "-q", "origin"], { cwd: s.maint, env: s.env, stdio: "pipe" });

@@ -9,6 +9,7 @@ const { execFileSync, execFile } = require("node:child_process");
 const { SyncEngine } = require("../src/engine");
 const { createGit } = require("../src/git");
 const protection = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
 
 const INDEX = "Memory/Folders/file-index.md";
 const TEAM_INDEX = "# File index\n\n- 产品/\n";
@@ -50,6 +51,55 @@ function scratch() {
   return { root, env, git, remote, maint, bob, write, read, remoteText, publish, keptCopies, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
+test("the member hook follows the same file, folder and allowance rules as Sync in the C locale", t => {
+  const s = scratch();
+  t.after(s.cleanup);
+  const rules = protection.rulesFor({
+    paths: ["Guides/", "Été/Équipe/", "Memory/", "Été/Édition.md", "O'Brien [R&D]*/"],
+    allow: ["Memory/{login}/", "Memory/Été/"], gitHook: true, topLevel: false,
+  }, "bob");
+  const hook = path.join(s.bob, ".git/hooks/pre-commit");
+  fs.writeFileSync(hook, protection.hookScript(rules, ["maint"]), { mode: 0o755 });
+  const oid = s.git(s.bob, "rev-parse", "HEAD:AGENTS.md").trim();
+  const refused = p => {
+    s.git(s.bob, "read-tree", "HEAD");
+    s.git(s.bob, "update-index", "--add", "--cacheinfo", "100644", oid, p);
+    try { s.git(s.bob, "commit", "-q", "-m", "a change"); return false; }
+    catch (err) { assert.match(String(err.stderr), /managed by the maintainers/); return true; }
+  };
+  const bad = [];
+  for (const p of ["Guides", "Guides2", "éTÉ/ÉQuiPe/a.md", "Été/Édition.md".normalize("NFD"),
+    "Memory/BOB", "Memory/éTÉ/a.md", "Memory/Other", "O'Brien [R&D]*/x.md", "O'Brien R/x.md"]) {
+    if (refused(p) !== protection.isProtected(p, rules)) bad.push(p);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("the hook names a spelling it cannot compare without refusing names outside that rule", t => {
+  const s = scratch();
+  t.after(s.cleanup);
+  const rules = protection.rulesFor({ paths: ["Memory/Σύνολο/"], allow: [], gitHook: true, topLevel: false }, "bob");
+  fs.writeFileSync(path.join(s.bob, ".git/hooks/pre-commit"), protection.hookScript(rules, ["maint"]), { mode: 0o755 });
+  s.write(s.bob, "公开/笔记.md", "notes\n");
+  s.git(s.bob, "add", "公开");
+  s.git(s.bob, "commit", "-q", "-m", "an ordinary note");
+  const file = "Memory/Σύνολο/test.md";
+  s.write(s.bob, file, "notes\n");
+  s.git(s.bob, "add", "Memory");
+  assert.throws(() => s.git(s.bob, "commit", "-q", "-m", "another spelling"), err =>
+    String(err.stderr).includes(file) && String(err.stderr).includes("cannot verify this spelling"));
+});
+
+test("an allowance in a protected folder still needs an existing top-level entry", t => {
+  const s = scratch();
+  t.after(s.cleanup);
+  const rules = protection.rulesFor({ paths: ["New/"], allow: ["New/{login}/"], gitHook: true, topLevel: true }, "bob");
+  fs.writeFileSync(path.join(s.bob, ".git/hooks/pre-commit"), protection.hookScript(rules, ["maint"]), { mode: 0o755 });
+  s.write(s.bob, "New/bob/notes.md", "notes\n");
+  s.git(s.bob, "add", "New");
+  assert.throws(() => s.git(s.bob, "commit", "-q", "-m", "new folder"), /new top-level entry/);
+});
+
 function protectedEngine(s, { guard = {}, fsApi = fs.promises, failCheckout = "", start = Date.parse("2026-11-22T08:00:00Z") } = {}) {
   const calls = [], reports = [], events = [];
   let now = start;
@@ -59,7 +109,7 @@ function protectedEngine(s, { guard = {}, fsApi = fs.promises, failCheckout = ""
     return execFile(binary, args, ...rest);
   };
   const git = createGit({ execFile: spawn, cwd: s.bob, binary: "git", env: s.env });
-  const rules = protection.rulesFor(protection.parseProtection(RULES_JSON), "bob");
+  const rules = protection.rulesFor(parseProtection(RULES_JSON), "bob");
   const log = { info: (event, data) => events.push({ level: "info", event, data }), warn: (event, data) => events.push({ level: "warn", event, data }), perf() {}, error() {} };
   const engine = new SyncEngine({ git, fs: fsApi, root: s.bob, clock: { now: () => now }, hooks: { protection: () => ({ rules, ...guard }), onProtected: report => reports.push(report) }, settings: { fetchMs: 1000, auditDelayMs: 0, log } });
   const checkouts = file => calls.filter(args => args[0] === "checkout" && args.includes(file)).length;

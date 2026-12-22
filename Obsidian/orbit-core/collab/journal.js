@@ -43,7 +43,7 @@ const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing 
 const ADMIN_LOST = "You are no longer an admin of this team, so your change to someone else's item was not saved.";
 const NOT_READABLE = "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.";
 const READ_AGAIN = "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.";
-const READ_AGAIN_MS = Object.freeze([2000, 10000, 60000]), UNREAD_STOPS_MS = 120000;
+const UNREAD_STOPS_MS = 120000;
 const DECIDING = new Set(["legacy", "events", "purged", "flags"]);
 const DISAGREE = "Event copies disagree; preserve both and review.";
 const BAD_FLAG = "Unexpected flag filename; keep it for review.";
@@ -172,6 +172,7 @@ async function readIdentity(basePath) {
 
 class Journal {
   constructor(options) {
+    const { storeRetry } = require("../storage/store-retry");
     const unknown = Object.keys(plain(options) ? options : {}).filter(k => !OPTS.has(k));
     ensure(plain(options) && !unknown.length, `Unknown journal option: ${unknown.join(", ") || "options"}.`);
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
@@ -189,7 +190,7 @@ class Journal {
       _q: Promise.resolve(), _lq: Promise.resolve(), _cq: Promise.resolve(),
       _sEpoch: 0, _uEpoch: 0, _lEpoch: -1, _loads: 0, _cGen: 0, _unver: 0,
       _sig: "", _packList: "", _cLayout: "", _cFail: "",
-      _cListed: false, _disposed: false, _verifying: false, _againTries: 0,
+      _cListed: false, _disposed: false, _verifying: false, _readRetry: storeRetry(() => this._readAgain()),
       _held: { files: [], records: [], ignored: [] },
       _stats: { active: 0, hidden: 0, loose: 0, packs: 0 },
     });
@@ -440,16 +441,8 @@ class Journal {
     }
   }
   _planReading() {
-    if (this._unread.size || this._askAgain.size) {
-      if (this._againTimer || this._disposed) return;
-      const wait = READ_AGAIN_MS[Math.min(this._againTries++, READ_AGAIN_MS.length - 1)];
-      this._againTimer = setTimeout(() => { this._againTimer = null; void this._readAgain(); }, wait);
-      this._againTimer.unref?.();
-      return;
-    }
-    clearTimeout(this._againTimer);
-    this._againTimer = null;
-    this._againTries = 0;
+    if (!this._disposed && (this._unread.size || this._askAgain.size)) this._readRetry.schedule();
+    else this._readRetry.reset();
   }
   async _readAgain() {
     const asked = [...this._askAgain], paths = [...this._unread.keys()];
@@ -886,8 +879,8 @@ class Journal {
     this._disposed = true;
     clearTimeout(this._vTimer);
     clearTimeout(this._cTimer);
-    clearTimeout(this._againTimer);
-    this._vTimer = this._cTimer = this._againTimer = null;
+    this._readRetry.reset();
+    this._vTimer = this._cTimer = null;
     if (this._nextW) {
       this._nextW.cancel?.();
       this._endWarm(this._nextW);
@@ -2089,8 +2082,14 @@ class Journal {
     if (written) await this.load();
     return written;
   }
+  async _sharesPacks(ids) {
+    const shared = await this._checkIgnore([...ids].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])) === false;
+    this.passNotes = shared ? [] : [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }];
+    return shared;
+  }
   async _dropTorn() {
     const torn = new Map(this._held.files.filter(f => f.kind === "invalid" && !f.key).map(f => [recordName("events", f.path).slice(0, -5), f.path]).filter(([id]) => isUuid(id)));
+    const holders = new Map();
     let dropped = 0;
     for (const [pack, { index, derived }] of torn.size ? this._packs : []) {
       let events = C.NONE;
@@ -2098,14 +2097,14 @@ class Journal {
         const text = await this._readFile(`${C.PACKS_OF()}/${pack}.json`, C.MAX_PACK_BYTES + 1, C.PACK_MISSING);
         if ([...torn.keys()].some(id => text.includes(id))) ({ events } = P.packBody(JSON.parse(text), text, `${pack}.json`, derived ? null : index || null));
       } catch {}
-      for (const ev of events) {
-        const p = torn.get(ev.id);
-        if (p !== C.eventPath(ev) || !await this._isTorn(p).catch(() => false)) continue;
-        this._assertOpen();
-        await this.adapter.remove(p);
-        torn.delete(ev.id);
-        dropped++;
-      }
+      for (const ev of events) if (torn.get(ev.id) === C.eventPath(ev)) holders.set(torn.get(ev.id), pack);
+    }
+    if (!holders.size || !await this._sharesPacks(new Set(holders.values()))) return 0;
+    for (const p of holders.keys()) {
+      if (!await this._isTorn(p).catch(() => false)) continue;
+      this._assertOpen();
+      await this.adapter.remove(p);
+      dropped++;
     }
     return dropped;
   }
@@ -2145,11 +2144,7 @@ class Journal {
           summary.events += pack.events.length;
           touched.push(...pack.files);
         }
-        const files = [...written.flatMap(p => p.files), ...[...plan.holders].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])];
-        let ignored = false;
-        try { ignored = (await this._checkIgnore(files)) === true; } catch {}
-        this.passNotes = ignored ? [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }] : [];
-        if (ignored) return { ...summary, reason: "ignored" };
+        if (!await this._sharesPacks([...summary.packs, ...plan.holders])) return { ...summary, reason: "ignored" };
         const ordered = C.retireOrder([...written.flatMap(p => p.events), ...plan.packed]);
         const byEntity = new Map();
         for (const ev of ordered) {

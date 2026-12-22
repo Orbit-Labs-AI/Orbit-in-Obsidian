@@ -6,7 +6,8 @@ const { safePath, archivedPath, safeNotePath } = require("../../orbit-core/stora
 const { inStore } = require("../../orbit-core/collab/store-layout");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
 const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
@@ -512,7 +513,7 @@ class DecisionRequests {
         reference
           ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
           : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.",
-        { id, path: file.path, message: err.message, reference },
+        { id, path: file.path, message: P.agentError(err).message, reference },
       );
     }
     return { decision: this.describeDecision(api, api.get("decision", id), { reference: file.path }), path: file.path, line };

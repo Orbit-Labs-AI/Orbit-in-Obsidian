@@ -38,12 +38,32 @@ describe("the record of the files that this device keeps back", () => {
     const { record, files, failures, fault } = device();
     await record.open();
     fault.write = true;
-    await record.put([[MAIN, entry("load-failed")]]);
+    await assert.rejects(record.put([[MAIN, entry("load-failed")]]), { code: "EACCES" });
     assert.deepEqual([files.size, failures], [0, ["write"]]);
     fault.write = false;
     await record.refresh();
     assert.equal(record.has(MAIN), true);
     assert.ok(JSON.parse(files.get(HELD_FILE)).paths[MAIN]);
+  });
+
+  it("does not claim a hold is durable when the writer returns false", async () => {
+    const { record } = device();
+    await record.open();
+    record.write = async () => false;
+    await assert.rejects(record.put([[MAIN, entry("waiting")]]));
+    assert.equal(record.unsaved, true);
+  });
+
+  it("remembers a missing stylesheet through a restart, but never remembers an unknown file as missing", async () => {
+    const { record, files } = device();
+    await record.open();
+    const css = ".obsidian/plugins/tasks/styles.css";
+    record.remember(css, "");
+    record.remember(MAIN, undefined);
+    await record.save();
+    const next = device({ files }).record;
+    await next.open();
+    assert.deepEqual([...next.ran], [[css, ""]]);
   });
 
   it("follows what another Orbit Sync of the same vault wrote", async () => {
@@ -62,8 +82,11 @@ describe("the record of the files that this device keeps back", () => {
     await record.open();
     await record.put([[MAIN, entry("manifest")]]);
     fault.read = true;
-    await record.refresh();
+    await assert.rejects(record.refresh());
     assert.deepEqual([record.has(MAIN), failures], [true, ["read"]]);
+    await assert.rejects(record.drop([MAIN]));
+    assert.ok(record.has(MAIN));
+    assert.ok(JSON.parse(files.get(HELD_FILE)).paths[MAIN]);
     const paths = { [MAIN]: { ...entry("manifest"), disk: "no blob" }, [APP]: entry("unverified") };
     const other = device({ files: new Map([[HELD_FILE, JSON.stringify({ schema: 1, paths })]]) });
     await other.record.open();

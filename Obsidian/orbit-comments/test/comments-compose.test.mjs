@@ -352,12 +352,14 @@ test("a comment that could not be saved after its card was closed says so and op
   refuse();
   await settle();
   await nextFrame();
-  assert.equal(scene.plugin.hasUnsavedWork(), false);
+  assert.equal(scene.plugin.hasUnsavedWork(), true, "the notice must still be able to reopen this draft");
   assert.ok(scene.toast()?.textContent.includes(NOT_SAVED));
   assert.ok(JSON.stringify(scene.app.loadLocalStorage(STORED_DRAFTS)).includes("Please check this number"));
   toastAction(scene.doc).emit("click");
   await settle();
   assert.equal(scene.composer().getValue(), "Please check this number");
+  scene.close();
+  assert.equal(scene.plugin.hasUnsavedWork(), false, "a stored draft on its own does not hold the reload");
   scene.stop();
 });
 

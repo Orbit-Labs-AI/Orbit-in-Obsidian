@@ -25,7 +25,7 @@ test("the owner and the old permission properties are read with comments, quotes
   }
   assert.deepEqual(facts(block("Owner: alice", "orbit_permission: participants # for now", "orbit_editors: # two of us", "  - bob # until Friday", "  # and", "  - 'carol'")), ["alice", "participants", "bob", "carol"]);
   assert.deepEqual(facts(block("orbit_author: alice # wrote it")), ["alice", "team"]);
-  assert.deepEqual(facts('---\n{ "custom": { "Owner": "bob" }, "orbit_author": "alice",\n  "orbit_permission": "owner" }\n---\nText\n'), ["alice", "owner"]);
+  for (const above of ["", "# an older page\n"]) assert.deepEqual(facts(`---\n${above}{ "custom": { "Owner": "bob" }, "orbit_author": "alice",\n  "orbit_permission": "owner" }\n---\nText\n`), ["alice", "owner"], above);
   for (const lines of [["Author: [alice]"], ["Author: *all", "orbit_author: alice"], ["Owner: # nobody yet"], ["Owner: 王小明"]]) assert.deepEqual(facts(block(...lines)), ["", "team"], lines.join());
 });
 

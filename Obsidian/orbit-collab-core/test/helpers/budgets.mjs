@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { recordingEnvironment } from "../../../orbit-testkit/impact.mjs";
-import { OBSIDIAN_ROOT } from "./bundle-host.mjs";
 import { LOWER_RATCHETS_COMMAND, lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
 
 const helperDir = nodePath.dirname(fileURLToPath(import.meta.url));
@@ -33,14 +32,30 @@ export function currentEngine() {
   return { nodeMajor: Number(process.versions.node.split(".")[0]), arch: process.arch };
 }
 
-async function runProbe(script, args, { nodeFlags = [], obsidianRoot = OBSIDIAN_ROOT } = {}) {
-  const rootArgs = obsidianRoot === OBSIDIAN_ROOT ? [] : ["--root", obsidianRoot];
+async function runProbe(script, args, { nodeFlags = [], obsidianRoot } = {}) {
+  const rootArgs = obsidianRoot ? ["--root", obsidianRoot] : [];
   const { stdout } = await execFileAsync(process.execPath, [...nodeFlags, script, ...args, ...rootArgs], {
     env: { PATH: process.env.PATH ?? "", TZ: PROBE_TIME_ZONE, ...recordingEnvironment() },
     maxBuffer: PROBE_OUTPUT_LIMIT_BYTES,
     timeout: PROBE_TIMEOUT_MS,
   });
   return JSON.parse(stdout.trim().split("\n").at(-1));
+}
+
+function sampleOnce(measure) {
+  let pending;
+  return async () => {
+    pending ??= measure();
+    return structuredClone(await pending);
+  };
+}
+
+export function counterSample(folder) {
+  return sampleOnce(() => probeCounters(folder).catch(error => ({ probeError: String(error?.message ?? error).slice(0, 600) })));
+}
+
+export function renderSample(surface) {
+  return sampleOnce(() => probeRender(surface));
 }
 
 export function probeCounters(folder, options) {

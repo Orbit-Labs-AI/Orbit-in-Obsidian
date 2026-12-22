@@ -102,6 +102,27 @@ async function rangeChange() {
   return { vault, alice, bob, id, anchor, map };
 }
 
+for (const source of ["mapped", "selected"]) test(`a queued rewrite survives another device's automatic position but yields to a choice: ${source}`, async t => {
+  const { createClock } = await import("../../orbit-testkit/clock.mjs");
+  const clock = createClock();
+  clock.install(t);
+  t.after(() => clock.dispose());
+  const { vault, alice, bob, id } = await rangeChange();
+  const path = "Notes/a.md", original = vault.files.get(path), quote = "Wholly different words";
+  const raw = original.replace("A selected passage", quote), from = raw.indexOf(quote);
+  vault.put(path, raw);
+  await bob.workspace.scan(); await bob.comments.refresh();
+  assert.equal(bob.comments.location(id).status, "detached");
+  bob.comments.noteMapped(id, { path, documentHash: md.digest(raw), from, to: from + quote.length });
+  const change = source === "selected" ? { raw, from: raw.indexOf("After"), to: raw.indexOf("After") + 5 } : { raw: original, from: 7, to: 25 };
+  const arriving = makeHint({ topicId: id, writer: "alice", device: "aaaaaaaa", source, anchor: bob.comments.comment(id).values.anchor, path, ...change });
+  await bob.comments.hints.read(await alice.comments.hints.write(arriving));
+  await clock.advance(2000);
+  await bob.comments.refresh();
+  assert.equal(vault.files.has(hintPath(id, "bob", bob.comments.deviceId())), source === "mapped");
+  assert.equal(bob.comments.location(id).quote, source === "mapped" ? quote : "After");
+});
+
 for (const phase of ["read", "write", "remove"]) test(`a range chosen while a previous hint waits to ${phase} wins on disk and in the running session`, async t => {
   const { vault, bob, id, anchor, map } = await rangeChange();
   const { comments } = bob;
@@ -171,6 +192,23 @@ test("packing keeps a chosen range without loading the thread; automatic hints c
   packed.journal.get = () => { reads++; return null; };
   await packed.comments.cleanHints();
   assert.equal(reads, 0);
+  assert.deepEqual(hintNames(vault, id), [selected]);
+});
+
+test("a device that cannot read a thread's records keeps the range a member chose for it, however old the choice is", async () => {
+  const { vault, bob, id, anchor } = await rangeChange();
+  await bob.comments.changeRange(id, anchor);
+  const own = bob.comments.deviceId(), selected = hintPath(id, "bob", own), hint = JSON.parse(vault.files.get(selected));
+  vault.files.set(selected, JSON.stringify({ ...hint, at: new Date(Date.now() - 31 * 864e5).toISOString() }));
+  const event = [...vault.files.keys()].find(file => file.includes("/events/") && vault.files.get(file).includes(id));
+  vault.files.set(event, JSON.stringify({ ...JSON.parse(vault.files.get(event)), patch: { ...JSON.parse(vault.files.get(event)).patch, mood: "from a newer build" } }));
+  const older = device(vault, { actor: "alice" });
+  await older.journal.load();
+  await older.workspace.scan();
+  await older.comments.hints.load();
+  assert.ok(older.journal.heldRecord("comment", id), "the thread is set aside on this device");
+  assert.deepEqual(older.journal.errors(), []);
+  await older.comments.cleanHints();
   assert.deepEqual(hintNames(vault, id), [selected]);
 });
 

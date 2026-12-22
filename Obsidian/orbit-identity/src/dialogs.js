@@ -515,7 +515,13 @@ class DocumentPolicyModal extends IdentityModal {
   async read() {
     this.plugin.assertActive();
     this.plugin.validateNotePath(this.file.path);
-    const frontmatter = splitFrontmatter(await this.app.vault.read(this.file), parseYaml).properties;
+    const raw = await this.app.vault.read(this.file);
+    let frontmatter;
+    try { frontmatter = splitFrontmatter(raw, parseYaml).properties; }
+    catch (error) {
+      frontmatter = require("../../orbit-core/collab/note-policy").policyProperties(raw);
+      if (!frontmatter) throw error;
+    }
     const doc = readDocument(this.app, this.file.path, frontmatter);
     if (doc.state === "loading") throw refuse(t("Document permissions are still loading. Wait a moment and try again."), "NOT_READY");
     return { frontmatter, doc };
