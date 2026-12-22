@@ -136,7 +136,10 @@ class ListPanel {
 
   loadNow({ quiet = false, force = false } = {}) {
     const project = this.disposed ? null : this.view.current();
-    if (!project || (quiet && !Array.isArray(this.stored()?.items))) return Promise.resolve(null);
+    if (!project) return Promise.resolve(null);
+    const cold = quiet && !Array.isArray(this.stored()?.items);
+    if (cold && (this.kind === "published" || !["offline", "rate", "failed"].includes(this.ownSnap()?.error?.code)
+      || this.view.data().status().offline)) return Promise.resolve(null);
     const key = this.key();
     const data = this.view.data();
     this.loadKey = this.requestedKey = key;
@@ -160,7 +163,7 @@ class ListPanel {
         }
       }
       return shown;
-    }, { quiet, coalesce: quiet });
+    }, { quiet: quiet && !cold, coalesce: quiet });
   }
 
   show(shown) { this.el.hidden = !shown; }

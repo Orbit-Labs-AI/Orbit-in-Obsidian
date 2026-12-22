@@ -224,7 +224,10 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     };
     let ans;
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
-    catch (e) { if (e?.code === "session-changed" || signal?.aborted) throw e; throw new GitHubError("offline"); }
+    catch (e) {
+      if (e?.code === "session-changed" || e?.name === "AbortError" || e?.code === "ABORT_ERR" || signal?.aborted) throw e;
+      throw new GitHubError("offline");
+    }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;
     const rh = lowerHeaders(ans?.headers);
@@ -233,13 +236,15 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
   }
 
+  const runRequest = (target, work) => rate?.request ? rate.request(resourceOf(target), work) : work();
+
   function fetchJson(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal, allow304 = false, fresh = false } = {}) {
-    const run = async () => {
+    const run = () => runRequest(tUrl, async () => {
       const { status, headers, text, links } = await exchange(method, tUrl, { accept, body, etag, signal });
       if (allow304 && status === 304) return { status, body: null, etag: headers.etag || etag, links, headers };
       if (status < 200 || status >= 300) throw failOf(status, headers, text, tUrl);
       return { status, body: parseJson(text, status), etag: headers.etag || "", links, headers };
-    };
+    });
     return method === "GET" && !fresh ? shared(`${allow304 ? "C" : "G"} ${accept} ${tUrl} ${etag}`, run) : run();
   }
 
@@ -259,16 +264,18 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     conditional: (target, opts = {}) => (!own(target) ? Promise.reject(new GitHubError("invalid")) : fetchJson("GET", target, { ...opts, allow304: true })),
     async graphql(query, variables = {}, { signal } = {}) {
       if (!token) throw new GitHubError("auth", 401);
-      const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
-      if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
-      const ans = parseJson(text, status);
-      const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
-      if (errors.some(e => e.type.toUpperCase() === "RATE_LIMITED")) {
-        const reset = Date.parse(ans?.data?.rateLimit?.resetAt) || +headers["x-ratelimit-reset"] * 1000 || 0;
-        throw Object.assign(new GitHubError("rate", 429, reset), { resource: "graphql", graphqlErrors: errors });
-      }
-      if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError("invalid", status), { graphqlErrors: errors });
-      return { data: ans.data, errors };
+      return runRequest(graphqlUrl, async () => {
+        const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
+        if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
+        const ans = parseJson(text, status);
+        const errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
+        if (errors.some(e => e.type.toUpperCase() === "RATE_LIMITED")) {
+          const reset = Date.parse(ans?.data?.rateLimit?.resetAt) || +headers["x-ratelimit-reset"] * 1000 || 0;
+          throw Object.assign(new GitHubError("rate", 429, reset), { resource: "graphql", graphqlErrors: errors });
+        }
+        if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError("invalid", status), { graphqlErrors: errors });
+        return { data: ans.data, errors };
+      });
     },
     viewer: () => req("GET", "/user"),
     repo: r => req("GET", repoPath(r)),

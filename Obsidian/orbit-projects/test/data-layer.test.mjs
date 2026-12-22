@@ -581,3 +581,45 @@ test("GraphQL exhaustion, including partial answers, waits for its own reset wit
     assert.equal(queries, 2);
   }
 });
+
+test("background cards, item sections and extra queries wait offline and at the REST reserve, even before login", async t => {
+  const clock = createClock();
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(1) } }, now: clock.now });
+  t.after(() => data.dispose());
+  const item = { repo: "o/r", number: 2000, kind: "pull" };
+  const url = "https://github.com/o/r/pull/2000";
+  data.setOnline(false);
+  await data.fetchCard(url);
+  await data.loadExtras(item).catch(() => null);
+  await data.loadDetail(item, { background: true }).catch(() => null);
+  assert.equal(fake.log.length, 0);
+  data.setOnline(true);
+  fake.state.rate.core.remaining = 40;
+  fake.state.rate.core.reset = clock.now() / 1000 + 90;
+  await data.loadList(PULLS);
+  fake.reset();
+  await data.fetchCard(url);
+  await assert.rejects(data.loadDetail(item, { background: true }), { code: "rate" });
+  assert.equal(fake.log.length, 0);
+  assert.equal(data.status().rate.core.remaining, 40);
+  fake.state.rate.core.remaining = 0;
+  assert.ok(await data.fetchCard(url, { force: true }));
+  fake.reset();
+  await assert.rejects(data.loadDetail(item), { code: "rate" });
+  assert.equal(fake.log.length, 0);
+  clock.advanceSync(90_000);
+  fake.state.rate.core.remaining = 4900;
+  await data.loadDetail(item, { background: true });
+  assert.ok(fake.log.some(call => call.path.endsWith("/check-runs")));
+});
+
+test("aborting a GitHub request does not put other readers offline", async t => {
+  const fake = { request: async ({ url }) => {
+    if (url.endsWith("/user")) return { status: 200, text: JSON.stringify({ login: "alice" }) };
+    throw Object.assign(new Error("Stopped"), { name: "AbortError" });
+  } };
+  const { data } = setup({ fake });
+  t.after(() => data.dispose());
+  await assert.rejects(data.loadList(PULLS), { name: "AbortError" });
+  assert.equal(data.status().offline, false);
+});
