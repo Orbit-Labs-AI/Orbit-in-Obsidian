@@ -295,4 +295,15 @@ function mergeTaskNotes(base, ours, theirs, options) {
   return { text, conflicts: conflicts.map(entry => ([entry.base, entry.ours, entry.theirs].some(part => MANAGED.test(part)) ? { ...entry, kind: "frontmatter" } : entry)) };
 }
 
-module.exports = { mergeTaskNotes, readableTaskNote };
+function chooseTaskField(raw, id, key, { from, to }, { path = "", stamp = {} } = {}) {
+  const note = readNote(raw), task = note?.tasks.find(item => item.data.id === id), parts = task && partsOf(task);
+  if (!parts || ![from, to].some(value => same(task.data[key], value))) return null;
+  const data = { ...task.data, [key]: to, ...stamp }, moved = key === "status";
+  const state = moved ? { checkbox: to === "done" ? "x" : " ", section: to } : { checkbox: task.checkbox, section: task.section };
+  const written = { ...parts, words: parts.words.map(text => ({ text })), content: { text: parts.content } };
+  const { text } = writeBlock({ data, state, shown: key === "title" ? to : parts.shown, sides: [{ task, parts }], path, parts: written });
+  if (!moved || to === task.section) return raw.slice(0, task.start) + text + raw.slice(task.end);
+  return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [{ data, text }]);
+}
+
+module.exports = { mergeTaskNotes, chooseTaskField, readableTaskNote };

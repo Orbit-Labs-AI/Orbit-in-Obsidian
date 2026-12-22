@@ -6,7 +6,7 @@ import { createRandom, shrinkSequence } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
 const tasks = require("../collab/personal-tasks.js");
-const { mergeTaskNotes, readableTaskNote } = require("../collab/task-note-merge.js");
+const { mergeTaskNotes, chooseTaskField, readableTaskNote } = require("../collab/task-note-merge.js");
 const { mergeNote, mergeText, matches } = require("../../orbit-sync/src/merge.js");
 
 const PATH = "团队/成员与分工/Bob B (@bob)/任务与待办.md";
@@ -312,5 +312,23 @@ describe("notes the task merge does not take", () => {
     const { text, conflicts } = merge(broken, change(good, 1, { due: "2026-12-30" }), change(good, 2, { status: "done" }));
     assert.equal(read(text).size, 2);
     assert.deepEqual(conflicts.map(entry => entry.pointer[1]).sort(), ["due", "status"]);
+  });
+});
+
+describe("choosing the other value of a recorded field", () => {
+  const base = note([task(1), task(2)]);
+
+  it("changes the field, the box, the section and the readable line together", () => {
+    const ours = change(base, 1, { status: "in-progress", due: "2026-12-30" }), stamp = by("alice", 9);
+    const chosen = read(chooseTaskField(ours, id(1), "status", { from: "in-progress", to: "done" }, { path: PATH, stamp })).get(id(1));
+    assert.deepEqual([stateOf(chosen), chosen.data.updatedBy], [{ status: "done", box: "x", section: "done" }, "alice"]);
+    const dated = chooseTaskField(ours, id(1), "due", { from: "2026-12-30", to: "2026-12-31" }, { path: PATH, stamp });
+    assert.match(dated, /截止：2026-12-31 <!-- orbit-meta -->/);
+    assert.match(chooseTaskField(ours, id(1), "title", { from: "Task 1", to: "Other" }, { path: PATH, stamp }), /^- \[ \] Other \^orbit-/m);
+  });
+
+  it("is refused when the field changed since or the task left the note", () => {
+    assert.equal(chooseTaskField(base, id(1), "due", { from: "2026-12-30", to: "2026-12-31" }, { path: PATH }), null);
+    assert.equal(chooseTaskField(base, id(8), "due", { from: "", to: "2026-12-31" }, { path: PATH }), null);
   });
 });
