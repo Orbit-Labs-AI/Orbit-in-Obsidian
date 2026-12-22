@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-08
+updated: 2026-12-22
 origin: agent
 status: review
 ---
@@ -75,7 +75,7 @@ Raw Git merges line-by-line, turning two harmless typo fixes in the same paragra
 - **Structured YAML frontmatter merge**: Independent property updates (such as one teammate updating `status` while another adds a tag) reconcile key-by-key while preserving valid frontmatter formatting.
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
-When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note.
+When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note. An old conflict never takes away newer work: when the file changed after the conflict, the choice is refused and you decide by hand.
 
 ### Undo-Safe Live Editor Patching
 
@@ -121,7 +121,7 @@ Each device also remembers which signers file it trusts: the first one it sees, 
 
 Accidental folder drags or misfired external scripts can delete dozens of files in a split second. **Orbit Sync** protects the team with two independent safety nets:
 
-- **Mass-deletion guard**: If a sync cycle detects bulk file deletions crossing the safety threshold, **Orbit Sync** pauses those deletions automatically and prompts you to **confirm** intentional cleanup or **restore** the missing notes in one click.
+- **Mass-deletion guard**: If a sync cycle detects bulk file deletions crossing the safety threshold, **Orbit Sync** pauses those deletions automatically and prompts you to **confirm** intentional cleanup or **restore** the missing notes in one click. Orbit's own records (comments, decisions, tasks) are guarded more strictly: when the collaboration folder or a part of it vanishes from one device, nothing is deleted for the team, and **restore** brings the files back.
 - **Bounded recovery journal**: Before applying merges, normalizations, or overwrites, **Orbit Identity** and **Orbit Sync** record content-addressed recovery receipts under `Collaboration/journal/` (automatically compacting older snapshots into cold archives so vault size stays lean). Any receipt can be inspected and restored cleanly.
 
 ### Automatic Private Folder Isolation

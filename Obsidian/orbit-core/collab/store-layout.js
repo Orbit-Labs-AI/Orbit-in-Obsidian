@@ -274,11 +274,8 @@ function watchLayout(plugin, onSwitch = null) {
     while (!disposed) {
       const names = childNames(app), found = await findLayout(app?.vault?.adapter, names.length ? names : null);
       if (disposed) break;
-      if (!found.sure) lookLater();
-      else {
-        stopLooking();
-        if (app && typeof app === "object") CONFIRMED.set(app, found.layout);
-      }
+      if (found.sure) stopLooking(); else lookLater();
+      if (found.layout && app && typeof app === "object") CONFIRMED.set(app, found.layout);
       const next = found.layout || knownLayout(app);
       if (next === UNKNOWN) { await new Promise(resolve => { wake = resolve; }); continue; }
       setLayout(next);
@@ -325,9 +322,7 @@ async function initLayout(app) {
 async function followLayout(plugin, onSwitch = null) {
   setLayout(layoutOf(plugin.app));
   syncShared(plugin.app);
-  const ready = watchLayout(plugin, onSwitch)();
-  plugin.layoutReady = () => ready;
-  STATE.ready = ready;
+  STATE.ready = watchLayout(plugin, onSwitch)();
   return STATE.active;
 }
 

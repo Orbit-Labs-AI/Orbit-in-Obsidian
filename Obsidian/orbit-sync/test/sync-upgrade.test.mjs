@@ -202,7 +202,7 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
     const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
     assert.equal(diskTamper.trusted, false);
-    assert.equal(diskTamper.reason, "manifest-mismatch", "working tree tamper against manifest-tracked plugin fails manifest SHA-256 check");
+    assert.equal(diskTamper.reason, "worktree-mismatch", "only the working copy differs; the manifest still approves the committed build");
 
     s.write(s.maint, ".obsidian/app.json", "{}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
@@ -320,6 +320,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     const bobConfig = new ConfigSync(bobPlugin);
     const bobEng = s.engineFor(s.bob, {
       verifyObsidian: input => bobConfig.verifyPulledObsidian(input.changed, input.before),
+      settleConfig: input => bobConfig.settleConfig(input),
       afterIntegrate: () => {
         if (String(s.read(s.bob, pluginPath) || "").includes("PWNED")) sawTamperInAfterIntegrate = true;
       },
@@ -329,7 +330,9 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
     assert.equal(sawTamperInAfterIntegrate, false, "untrusted .obsidian/ file must be rolled back BEFORE afterIntegrate activation");
     assert.equal(s.read(s.bob, pluginPath), safeText, "local working tree restored to last maintainer-trusted content");
-    assert.ok(bobEng.localRolledBack.has(pluginPath), "rolled back path tracked to keep out of commits/resets");
+    await bobEng.cycle("manual");
+    assert.deepEqual(bobEng.status().skipped, [{ path: pluginPath, reason: "untrusted configuration rolled back locally" }], "the rolled back path stays out of commits and undos, and the status says so");
+    assert.equal(s.read(s.bob, pluginPath), safeText);
     assert.match(s.git(s.remote, "show", `collab:${pluginPath}`), /PWNED/, "member device never pushed back to protected branch");
   } finally {
     restoreWindow();
@@ -664,13 +667,13 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
         quote: "mine",
         ours: "mine",
         theirs: "theirs",
-        copyPath: "doc (maint).md",
+        copyPath: "doc (conflict maint 2026-11-14 1000).md",
         oursLogin: "bob",
         theirsLogin: "maint",
         at: Date.parse("2026-11-14T10:00:00Z"),
       })],
       ["doc.md", "mine\n"],
-      ["doc (maint).md", "theirs\n"],
+      ["doc (conflict maint 2026-11-14 1000).md", "theirs\n"],
     ]);
     let resolveCalls = 0;
     const mockApp = {
@@ -697,7 +700,7 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
     assert.equal(settled[0].status, "fulfilled");
     assert.equal(settled[1].status, "rejected");
     assert.equal(settled[1].reason?.message || "", t("This conflict was already resolved."), "concurrent resolve serialized and second call sees record already resolved");
-    assert.equal(storeFiles.has("doc (maint).md"), false, "orphan copy cleaned up on keep for text conflict");
+    assert.equal(storeFiles.has("doc (conflict maint 2026-11-14 1000).md"), false, "orphan copy cleaned up on keep for text conflict");
     assert.equal(storeFiles.has("doc.md"), true);
     assert.equal(resolveCalls >= 2, true);
   } finally {
@@ -989,9 +992,10 @@ test("PERF-07: incremental trackedFiles avoids repeat full ls-files and markDirt
     assert.equal(set2.tracked.has("notes/added.md"), true);
     assert.equal(calls.some(cmd => cmd.includes("ls-files")), false, "incremental trackedFiles uses diff-tree instead of full ls-files");
 
-    eng.markSelfWrite(["notes/added.md"], 5000);
+    eng.markSelfWrite(["notes/added.md"], 5000, new Map([["notes/added.md", s.git(s.bob, "rev-parse", "HEAD:notes/added.md").trim()]]));
     eng.dirty = false;
     eng.markDirty("notes/added.md");
+    await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(eng.dirty, false, "self-triggered watcher event does not mark engine dirty");
     eng.markDirty("other.md");
     assert.equal(eng.dirty, true);

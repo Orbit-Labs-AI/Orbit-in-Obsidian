@@ -7,7 +7,7 @@ Build coordinator, shared Team collaboration services, suite manifest (`suite.js
 ## What it provides
 
 - **Suite manifest and bundler (`suite.json`, `build.mjs`, `install.mjs`)**: Compiles all ten Team plugins from `src/` into pure-ASCII, zero-comment CommonJS bundles (`main.js`, `styles.css`) over [`Obsidian/orbit-core`](../orbit-core/README.md) and installs them into an authorized vault.
-- **Unified central collaboration store (`Collaboration/`)**: Coordinates Layout 2's five top-level groups (`team/`, `records/`, `log/`, `state/`, `reports/`), including the `0.1.0-dev.20` structured task database (`records/tasks-db/`) with lossless migration from legacy member task notes (`OC-39`), publication records (`OC-36 B`), and 1:1 Board/Notify section alignment (`OC-38 B`).
+- **Unified central collaboration store (`Collaboration/`)**: Coordinates Layout 2's five top-level groups (`team/`, `records/`, `log/`, `state/`, `reports/`), including the priority and permission of pages (`records/tasks-db/`; tasks stay in the members' notes), publication records (`OC-36 B`), and 1:1 Board/Notify section alignment (`OC-38 B`).
 - **Document lifecycle, reviews, and reminders**: Houses the 12-provider reference graph, transactional archive/delete/restore, automatic attachment manifest updates, multi-round agent page reviews, cross-device reminder receipts, and Git history sources.
 - **Local Agent Bridge**: Routes validated JSON operations from [`Obsidian/orbit-core/node/agent.mjs`](../orbit-core/README.md) to `orbit-identity` and peer plugins. See [CONTRACT.md](CONTRACT.md) and the [Agent Bridge Reference](../../docs/agent/orbit-collab/agent-bridge-reference.md).
 
@@ -29,5 +29,7 @@ node Obsidian/orbit-collab-core/build.mjs --check
 node Obsidian/orbit-collab-core/test/run-suites.mjs
 node --test scripts/release-policy.test.mjs
 ```
+
+For local work, [select affected tests, isolate files or replay a shuffled run](docs/testing.md#offline-suites). Keep the commands above unfiltered for releases.
 
 See [docs/development.md](docs/development.md), [docs/testing.md](docs/testing.md), and the [Release Policy](../../docs/releases.md).

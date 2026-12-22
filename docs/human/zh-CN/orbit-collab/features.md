@@ -1,6 +1,6 @@
 ---
 added: 2026-12-04
-updated: 2026-12-08
+updated: 2026-12-22
 origin: agent
 status: review
 ---
@@ -33,7 +33,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 | 数据存放位置 | 协作记录集中于 `Collaboration/`，团队规则在 `Tools/obsidian/` | 单目录 `Orbit/`（任务、批注、选择日志、历史与缓存） |
 | 同步与冲突 | **Orbit Sync** 自动拉取、词级与结构化三路合并、受保护路径 | 由用户自选同步工具（Obsidian Sync、iCloud、Git） |
 | 目录导航 | **Orbit Split View** 三栏分区（含待审阅开关与目录权限联动） | **Orbit Split View** 三栏与统一视图（含归档与操作撤销） |
-| 任务管理 | **Orbit Board** 六页签四视图 + 结构化任务库 + 团队依赖与留言板 | **Orbit Board** 单人四视图（列表 / 表格 / 看板 / 白板）+ 个人任务库 |
+| 任务管理 | **Orbit Board** 六页签四视图 + 任务存在成员笔记里 + 团队依赖与留言板 | **Orbit Board** 单人四视图（列表 / 表格 / 看板 / 白板）+ 个人任务库 |
 | 收件箱与统计 | **Orbit Notify** 团队待办、Git 动态去重、六维十二组件团队统计 | **Orbit Notify** 个人到期提醒、本地改动日志与个人写作统计 |
 | 页边批注 | **Orbit Comments** 多人页边讨论、多块结构选择、Git 历史追踪 | **Orbit Comments** 单人阅读批注、三源历史追踪（Git / Sync / File Recovery） |
 | 决策与方案记录 | **Orbit Decisions** 多人单选/多选投票、法定人数、平局裁决 | **选择记录 / 方案日志（Choice Log）** 单人方案权衡与复盘提醒（无投票概念） |
@@ -84,7 +84,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 ### 目录负责人、编辑权限与越权保护
 
 - **目录责任矩阵**：维护者通过命令 `Orbit Identity: 当前笔记的负责人与权限` 或编辑 `<Tools>/obsidian/access.json`，为任意目录指定负责人、允许编辑范围（全体成员、仅负责人、指定成员列表）及职责说明，并可在分工页嵌入 ` ```orbit-access ` 动态区块实时展示全部规则。
-- **单文档优先级与权限**：通过命令 `Orbit Identity: 设置文档优先级和权限`、文件/编辑器右键菜单或底部状态栏彩色圆点徽章，可为单篇文档设定优先级，文档负责人还可收紧单篇可编辑人员名单。
+- **单文档优先级与权限**：通过命令 `Orbit Identity: 设置文档优先级和权限`、文件/编辑器右键菜单或底部状态栏彩色圆点徽章，可为单篇文档设定优先级，文档负责人还可收紧单篇可编辑人员名单。这项设置由全队共用，不写进文档：在每位成员的设备上、在看板里、对智能体都有效，重启、改名、移交之后仍跟着这篇文档；用旧名字新建的文档不受影响。打开对话框期间如果别人改过设置，保存时会先请你核对新的值。设置还没读完时，可能受限的文档对其他人暂时只读。
 - **提示模式与强制锁护双档位**：默认处于“仅提示”模式，无编辑权限的文档顶部显示“由 … 负责 · 你没有编辑权限”提示条与 **申请编辑** 按钮（一键给负责人建任务）；维护者开启 **强制执行规则** 后，无权限文档自动以只读模式打开，Orbit Split View 拒绝在其内新建/移动/删除，Orbit Sync 在提交前截留越权改动，Orbit Projects 也禁止将其对外发布。
 - **目录编辑历史**：在 **负责人与权限** 弹窗的 **历史** 页签内，可按成员和编辑时段回看该目录下每一轮增删行数并直接打开差异对比。
 
@@ -101,7 +101,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 ### 存储托管、诊断采集与缓存维护
 
-- **统一中央协作库托管（`0.1.0-dev.20 升级` / `OC-36 B`）**：**Orbit Identity** 是团队版唯一托管共享事件日志（`Journal`）、任务工作区、历史审计库（`HistoryStore`）、重命名追踪（`PathMoves`）与文档生命周期服务的底座插件。团队中央库严格维持 Layout 2 五大顶层分组（`team/`、`records/`、`log/`、`state/`、`reports/`），其中 `0.1.0-dev.20 升级` 引入参数化单一引擎 `OrbitStore`（`orbit-core/storage/unified-store.js`），将结构化任务库落位在 `Collaboration/records/tasks-db/`（按月、按设备分片纯追加 JSONL + 冷压缩包，零 Git 合并冲突），并用单文件增量索引快照替代分散的多套本地缓存；个人版共用同一引擎挂载至 `Orbit/`。
+- **统一中央协作库托管（`0.1.0-dev.20 升级` / `OC-36 B`）**：**Orbit Identity** 是团队版唯一托管共享事件日志（`Journal`）、任务工作区、历史审计库（`HistoryStore`）、重命名追踪（`PathMoves`）与文档生命周期服务的底座插件。团队中央库严格维持 Layout 2 五大顶层分组（`team/`、`records/`、`log/`、`state/`、`reports/`），其中各页面的优先级、权限、编辑者和负责人存放在 `Collaboration/records/tasks-db/`（任务本身仍在成员的笔记里；每台设备每月只往自己的文件里追加，不会产生 Git 合并冲突）。自 `0.1.0-dev.23` 起，Identity 通过同一个文档存储读写这些设置，所有插件都以它为准：页面的限制在重启、改名和移交之后仍然有效，在每位成员的设备上都一样。
 - **跨设备 `AccountState` 与受管成员目录**：成员在多台设备间的已读水位、待办归档、推迟提醒与新手指南进度按设备独立写入 `state/accounts/`，读取时按最新时间戳（LWW）自动折叠且永不冲突；按团队 `memberRoot` 与 `weeklyFolder` 配置自动为有效成员创建个人目录、个人看板链接页与周报目录，通过绑定标记文件追踪移动后的目录，绝不误认手写目录。
 - **单步清理、缓存重建与历史压缩**：运行 `Orbit Identity: 重建缓存与清理`，先展示清单再清理本机过期安装备份、临时文件、切换账号遗留快照与已迁移旧提醒文件，不触碰共享历史与正文；维护者还可执行全库共享清理（清理无构建读取的旧快照与沉默满 180 天的设备记录，单次提交完成），以及历史冷打包命令（将超 30 天已沉淀事件与历史按月压入不可变冷包）。
 - **全局脱敏诊断与性能采集**：通过 `app.orbitDiagnostics` 汇集全套件所有插件的错误、告警与慢操作指标，自动剥离文档正文、令牌与邮箱三类敏感信息后按月写入 `Collaboration/log/diagnostics/YYYY-MM/<login>--<device>.jsonl`，并自动清理 3 个月前的旧日志。
@@ -129,7 +129,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 ### 冲突处理卡片与编辑器无感热更新
 
-- **可视化冲突卡片**：确实无法自动合并的段落不会把正文弄乱，而是把另一方的修订沉淀为冲突记录（`Collaboration/state/conflicts/`），并在编辑器侧边与通知中心的 **冲突与升级** 分区展示清晰的对比卡片，一键选择 **保留我的版本**、**采用对方版本**、**保留双方内容** 或手动编辑后标记已解决。
+- **可视化冲突卡片**：确实无法自动合并的段落不会把正文弄乱，而是把另一方的修订沉淀为冲突记录（`Collaboration/state/conflicts/`），并在编辑器侧边与通知中心的 **冲突与升级** 分区展示清晰的对比卡片，一键选择 **保留我的版本**、**采用对方版本**、**保留双方内容** 或手动编辑后标记已解决。选择在编辑和阅读视图中都会写进笔记，而且只改动冲突涉及的那一处：冲突之后又被人改过的文件保持原样，卡片会说明原因；删除的文件会进回收站。只有可以编辑这个文件的成员才能处理它的冲突，其他人会在卡片上看到由谁负责。
 - **不破坏撤销栈的编辑器热更新**：远端同步带来当前正打开笔记的新内容时，Orbit Sync 通过 CodeMirror 6 非历史事务原地补丁更新正文与滚动锚点，既不会把你的 `Cmd/Ctrl+Z` 撤销历史清空，也不会在你打字或中文输入法组词中途强行覆盖；若检测到你正在连续输入，合并结果会短暂暂存直至停顿再无感合入。
 
 ### 团队配置同步、工作区默认布局与受保护路径
@@ -141,9 +141,9 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 ### 私有目录自动归位与同步安全防线
 
 - **`私有/` 目录自动保护**：Orbit Sync 自动维护托管 `.gitignore` 规则，确保 `私有/`（及同类受保护私有目录）与插件运行缓存永不进入 Git 历史或同步给队友；若误在共享目录放入标记为私有的文件，也能按规则隔离归位。
-- **批量删除拦截**：单次同步若检测到超过安全阈值的批量文件删除，自动暂停提交并弹出恢复/确认提示，防止误删整个目录连带推送给全员。
+- **批量删除拦截**：单次同步若检测到超过安全阈值的批量文件删除，自动暂停提交并弹出恢复/确认提示，防止误删整个目录连带推送给全员。协作库文件夹整个或部分从一台设备上消失时，团队的评论、决策和任务都不受影响，一键即可恢复文件。
 - **大小写与 Unicode 路径冲突保护**：在 macOS / Windows 大小写不敏感文件系统上，一旦拉取发现同目录存在仅大小写或 Unicode 规范化形式不同的重名路径，Orbit Sync 立刻暂停拉取并明确指出冲突路径，等待维护者删除其中一个后再继续（`OC-33 A`），杜绝静默覆盖数据。
-- **越权变更本机暂留**：当强制编辑规则开启时，成员修改了无权编辑的目录不会导致本地心血丢失，Orbit Sync 会将该改动暂存在 `.git/orbit-sync/` 隔离区并提示“放弃我的修改”或“申请编辑”，待获得权限后再随正常同步提交。
+- **越权变更本机暂留**：当强制编辑规则开启时，成员修改了无权编辑的目录，或负责人已收紧权限的文档，都不会导致本地心血丢失，Orbit Sync 会将该改动暂存在 `.git/orbit-sync/` 隔离区并提示“放弃我的修改”或“申请编辑”，待获得权限后再随正常同步提交。
 
 ---
 
@@ -213,7 +213,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 ---
 
-## 6. 任务看板、结构化任务库与自由白板（Orbit Board）
+## 6. 任务看板与自由白板（Orbit Board）
 
 **Orbit Board** 把分散在全库文档中的勾选待办、结构化任务、文档审阅、团队投票、`@` 提及与公告汇总到一个高频工作台，并通过多视图与依赖连线帮助个人和团队推进落地。
 
@@ -237,9 +237,11 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 - **看板视图（Kanban Board）**：按状态列（待办、进行中、审阅中、已完成，可选展开待规划与已取消）分列展示任务卡片，支持直观拖拽流转状态。
 - **白板视图（Whiteboard）**：在二维自由画布上排布任务卡片、拖拽调整空间位置并可视化查看任务间前置/阻塞依赖连线；各设备画布坐标分设备独立存储，互不冲突，还支持将当前选中任务一键导出为 Obsidian 原生 `.canvas` 快照文件。
 
-### 结构化任务库、内嵌详情页与依赖连线
+### 任务存放位置、内嵌详情页与依赖连线
 
-- **结构化任务库（`0.1.0-dev.20 升级` / `OC-39`）**：告别早期版本难以阅读的纯文本 `任务与待办.md` 块拼接格式，将团队任务统一迁入 `Collaboration/records/tasks-db/` 结构化记录库（旧有成员任务文档与历史单文件任务自动无损迁移兼容），提供可靠的并发合并、字段校验与毫秒级查询。
+- **任务存放在哪里**：每个任务只存一份。新任务是第一位负责人的任务笔记（该成员文件夹里的 `任务与待办.md`）中的一段，由 Orbit 维护，请在看板里编辑；整篇文档任务和勾选待办留在原来的笔记里。你自己在任务笔记里写的文字不会被改写。任务没有第二份副本，也就不会出现两边不一致：`0.1.0-dev.20` 至 `dev.22` 菜单里的 **迁移个人任务到数据库** 会另写一份没有任何地方读取的副本，现已移除。
+- **在受限文件夹里派任务**：只要同事已有 Orbit 维护的任务笔记，文件夹规则就不会阻止你给同事派任务或使用 **申请编辑**。能否修改某个任务，仍取决于你对它的权限。两人同时改了负责人时，点 **载入最新内容** 会采用已保存的完整负责人名单。只有你自己改过的字段会保留你的输入。
+- **离开白板**：关闭看板时会立即保存卡片位置。保存失败后，只要插件还在运行，Orbit 就会用原账号重试。退出 Obsidian 时最多等 3 秒。如果看到保存失败的提示，请先切回原账号，保存后再退出。
 - **看板内嵌详情面板（`0.1.0-dev.20 升级` / `OC-39`）**：无论在看板内点击任务或决策卡片，还是从右侧 **Orbit Notify** 收件箱点击待办条目，都在看板内直接展开结构化详情面板，集中编辑标题、说明、状态、负责人、优先级、截止日期、标签、父子任务、阻塞依赖（自动检测循环依赖）、关联文档与内嵌评论线程，不再粗暴跳转原始 `.md` 行号。
 - **全功能任务关联**：任务支持父子层级、多条前后置依赖（`blocks` / `blockedBy`）、多篇关联文档与溯源链接（一键回跳原始讨论段落），并保留完整字段变更轨迹。
 
@@ -450,7 +452,7 @@ Orbit in Obsidian 是一套完全运行于桌面端 Obsidian 的本地优先协�
 
 - **身份、成员与目录权限**：`identity.get`、`member.list` / `member.setAlias` / `member.folders`、`team.get` / `team.set`、`access.get` / `access.check` / `access.set` / `access.remove`。
 - **文档创建、属性与审阅**：`document.create` / `document.update`、`document.author` / `document.authors` / `document.owner` / `document.reviewers`、`document.normalize` / `document.normalizeAll`、`review.list` / `review.timeline` / `review.request` / `review.revised`。
-- **任务、工作区与历史**：`workspace.query` / `workspace.scan` / `workspace.canvas`、`task.create` / `task.update` / `task.toggle` / `task.accept` / `task.link` / `task.unlink`（`0.1.0-dev.20 升级` 新增结构化任务库迁移 `task.migrate`）、`board.layout.get` / `board.layout.set`、`history.query` / `history.compact`。
+- **任务、工作区与历史**：`workspace.query` / `workspace.scan` / `workspace.canvas`、`task.create` / `task.update` / `task.toggle` / `task.accept` / `task.link` / `task.unlink`、`board.layout.get` / `board.layout.set`、`history.query` / `history.compact`。
 - **页边评论与结构选择**：`comment.query` / `comment.threads` / `comment.thread` / `comment.capture` / `comment.select` / `comment.add` / `comment.post` / `comment.reply` / `comment.edit` / `comment.resolve` / `comment.state` / `comment.reattach` / `comment.open` / `comment.react` / `comment.reactions`（共 15 项操作）。
 - **投票决策**：涵盖发起投票、列表查询、详情读取、投票、修订选项、关闭/归档与平局裁决共 12 项 `decision.*` 操作。
 - **文档生命周期与归档**：`lifecycle.impact` / `lifecycle.scan` / `lifecycle.collect` / `lifecycle.retry` / `lifecycle.settle` / `lifecycle.health` / `lifecycle.log`、`document.archive` / `document.delete` / `document.restore`。

@@ -273,10 +273,6 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
   const labelOf = id => { const l = rosterById.get(id)?.label; return typeof l === "string" && l.trim() ? l.trim() : id; };
   const order = (a, b) => scores.get(b).score - scores.get(a).score || labelOf(a).localeCompare(labelOf(b));
   const seriesIds = [...rosterIds.filter(id => ids.has(id)).sort(order), ...[...ids].filter(id => !inRoster.has(id)).sort(order)];
-  const series = seriesIds.map(id => {
-    const item = rosterById.get(id);
-    return { id, label: labelOf(id), hue: inRoster.has(id) ? num(item?.hue) : personColor(id, rosterList), roster: inRoster.has(id), ...(item?.agent === true ? { agent: true } : {}) };
-  });
   const bySeries = fill => Object.fromEntries(seriesIds.map(id => [id, fill(id)])), averaged = list => Math.round(mean(list));
   const humanRosterIds = rosterIds.filter(id => !agentAccountIds.has(id));
   const basePool = humanRosterIds.length ? humanRosterIds : seriesIds.filter(id => id !== "" && !agentAccountIds.has(id));
@@ -287,6 +283,11 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     return active.length ? active : (fallbackEmpty && firstKnown ? [] : basePool);
   };
 
+  const counted = new Set(activePool(to, false));
+  const series = seriesIds.map(id => {
+    const item = rosterById.get(id);
+    return { id, label: labelOf(id), hue: inRoster.has(id) ? num(item?.hue) : personColor(id, rosterList), roster: inRoster.has(id), counted: counted.has(id), ...(item?.agent === true ? { agent: true } : {}) };
+  });
   const days = rangeDays.map(day => { const d = measure(day); return { day, total: d.total, series: bySeries(id => metricsOf(d, id)) }; });
   const totals = { total: current.total, series: bySeries(id => current.series.get(id) || emptyMetrics(METRICS)) };
   let previous = null, previousScores = null;
@@ -373,7 +374,7 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     version: 1, generatedAt: now, tz, head: String(head || ""), range: { days: span, from, to, previousFrom, previousTo },
     series, metrics: [...METRICS], days, totals, previous,
     scores: {
-      table: SCORE, total: averaged(activePool(to, false).map(id => scores.get(id).score)),
+      table: SCORE, total: averaged([...counted].map(id => scores.get(id).score)),
       series: Object.fromEntries(seriesIds.map(id => [id, scores.get(id)])), own: null, previous: previousScores,
       daily: { total: avgSeries(daily), series: daily }, rolling: { total: avgSeries(rolling), series: rolling },
     },

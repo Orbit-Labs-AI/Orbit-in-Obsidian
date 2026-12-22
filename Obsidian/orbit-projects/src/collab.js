@@ -38,7 +38,7 @@ function pullTransitions(prev, cur) {
 function createCollab({ plugin, now = () => Date.now(), focused = () => true }) {
   const subs = { rev: new Set(), news: new Set() };
   let providedTo = null;
-  let lastPollAt = 0;
+  let lastPoll = null;
   let polling = null;
   let newsAccount = null;
   let newsSnap = null;
@@ -131,14 +131,22 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       }
     },
     poll({ force = false } = {}) {
-      if (disposed || !plugin.active || polling || (!force && (now() - lastPollAt < REVIEW_POLL_INTERVAL_MS || !focused())) || !plugin.connected()) {
-        return polling;
-      }
-      const repos = [...new Set(plugin.projects().map(p => p.repo))];
+      if (disposed || !plugin.active || polling || (!force && !focused()) || !plugin.connected()) return polling;
+      const repos = [...bound()].sort();
       if (!repos.length) return null;
+      const key = JSON.stringify([plugin.data.account(), repos]);
+      const at = now();
+      const previous = lastPoll?.key === key ? lastPoll : null;
+      if (!force && previous && at >= previous.at && at - previous.at < REVIEW_POLL_INTERVAL_MS) return null;
+      const attempt = { key, at };
+      lastPoll = attempt;
       const run = plugin.data.reviewRequests({ repos }, { background: !force })
-        .then(r => { if (run === polling && r !== null) lastPollAt = now(); return r; })
-        .catch(e => { if (!QUIET_FAILURES.has(errCode(e))) plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; })
+        .catch(e => {
+          const code = errCode(e);
+          if (!disposed && lastPoll === attempt && previous?.code !== code && !QUIET_FAILURES.has(code)) plugin.logger?.warn?.("projects.inbox-failed", { code });
+          attempt.code = code;
+          return null;
+        })
         .finally(() => { if (polling === run) polling = null; });
       polling = run;
       return run;
@@ -211,7 +219,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
     },
     reset() {
       polling = null;
-      lastPollAt = 0;
+      lastPoll = null;
       newsSnap?.dispose();
       newsSnap = null;
       newsAccount = null;

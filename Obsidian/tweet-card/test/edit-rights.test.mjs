@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
+import { describeView, printsAs } from "../../orbit-testkit/print.mjs";
 import { installGlobals } from "./fake-dom.mjs";
 import { MANIFEST, makeApp, settle, startPlugin } from "./plugin-host.mjs";
 
-const { refusalOf, pasteLink, STRINGS, OrbitCardsPlugin } = loadPlugin(["refusalOf", "pasteLink", "STRINGS", "OrbitCardsPlugin"]);
+const overrides = { "@codemirror/language": { syntaxTree: () => ({ resolveInner: () => null }) } };
+const { refusalOf, pasteLink, STRINGS, OrbitCardsPlugin, resolve } = loadPlugin(["refusalOf", "pasteLink", "STRINGS", "OrbitCardsPlugin", "resolve"], { overrides });
 
 test("an edit verdict is read by its reason alone: loading and an unknown account under rules wait, refusals name valid owners", () => {
   const waits = STRINGS.en.rulesLoading;
@@ -102,6 +104,7 @@ test("card commands never edit before the vault check and bridge requests wait w
   plugin.ready.then(() => { ready = true; });
   await settle();
   const wrote = toggle(plugin, { path });
+  assert.equal(toggle(plugin, null), false);
   const early = ready;
   gate.resolve(true);
   await denied;
@@ -123,11 +126,54 @@ test("a team file in either store layout or an unreadable marker never grants st
     const plugin = await startPlugin(OrbitCardsPlugin, app);
     try {
       assert.equal(toggle(plugin, { path }), false, marker);
-      assert.equal(toggle(plugin, null), false, marker);
+      assert.equal(toggle(plugin, undefined), false, marker);
+      assert.equal(toggle(plugin, null), marker !== "error", marker);
       await assert.rejects(plugin.api.request(request), { code: "refused" }, marker);
       assert.equal(app.vault.notes.get(path), note);
     } finally { plugin.onunload(); }
   }
+});
+
+test("team editors accept a paste in a page or a fileless buffer but not with missing or unreadable file info", async (t) => {
+  const restore = installGlobals();
+  const access = { editRefusal: name => name === path ? null : { pending: true } };
+  const app = makeApp({ plugins: { "orbit-identity": { api: { access } } }, files: { "Tools/obsidian/access.json": "{}" } });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const url = "https://github.com/acme/widgets/issues/3";
+  const paste = info => {
+    let pasted = "";
+    const editor = {
+      listSelections: () => [0], somethingSelected: () => false, getCursor: () => ({ line: 0, ch: 0 }), getLine: () => "",
+      posToOffset: () => 0, replaceSelection: text => { pasted = text; }, cm: { state: {} },
+    };
+    app.workspace.trigger("editor-paste", { clipboardData: { getData: () => url }, preventDefault() {} }, editor, info);
+    return pasted;
+  };
+  for (const file of [{ path }, null]) assert.equal(paste({ file }), '[acme/widgets#3](' + url + ' "card")');
+  for (const info of [undefined, {}, { file: {} }, { file: { path: "Protected.md" } }, { get file() { throw new Error("closed"); } }]) {
+    assert.equal(paste(info), "");
+  }
+});
+
+test("Live Preview lets a fileless editor resize a card but rechecks the editor before switching it", async (t) => {
+  const restore = installGlobals();
+  const plugin = await startPlugin(OrbitCardsPlugin, makeApp({ files: { "Tools/obsidian/access.json": "{}" } }));
+  t.after(() => { plugin.onunload(); restore(); });
+  const line = { number: 1, text: note, from: 0 };
+  let info = { file: null };
+  const edits = [];
+  const view = printsAs({
+    state: { doc: { line: () => line, lineAt: () => line }, field: () => info },
+    posAtDOM: () => 0, dispatch: change => edits.push(change.changes.insert),
+  }, describeView);
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  host.orbitCard = { ref: resolve(note, false), where: { view }, width: null };
+  assert.equal(await plugin.resizeCard(host, 360), true);
+  assert.match(edits[0], /\|360\]/);
+  info = undefined;
+  assert.equal(await plugin.switchCard(host, false), false);
+  assert.equal(edits.length, 1);
 });
 
 test("a rule change while a card edit waits for vault.process leaves the note alone", async (t) => {

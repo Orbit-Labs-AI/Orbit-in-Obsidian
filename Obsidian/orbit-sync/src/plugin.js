@@ -333,12 +333,14 @@ class SyncPanel extends Modal {
     }
   }
   drawDeletions(box, held) {
-    const s = panelSection(box, t("Deletions waiting for you"), held.count);
-    meta(s, t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count: held.count }));
+    const s = panelSection(box, t("Deletions waiting for you"), held.count), { count, records } = held;
+    meta(s, records
+      ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them, unless a maintainer cleaned up the store on purpose.", { count, records })
+      : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count }));
     drawList(s, held.paths || [], (r, p) => kit.el(r, "span", "orbit-sync-list-path", p), { max: (held.paths || []).length, total: held.count });
     const a = kit.el(s, "div", "orbit-sync-panel-actions");
-    smallBtn(a, t("Restore the files"), this.act(() => this.plugin.deletions("restore")), "restore-deletions", "");
-    smallBtn(a, t("Confirm deletion"), this.act(() => this.plugin.deletions("confirm")), "confirm-deletions", "primary danger");
+    smallBtn(a, t("Restore the files"), this.act(() => this.plugin.deletions("restore")), "restore-deletions", records ? "primary" : "");
+    smallBtn(a, t("Confirm deletion"), this.act(() => this.plugin.deletions("confirm")), "confirm-deletions", records ? "danger" : "primary danger");
   }
   drawWaiting(box, waiting) {
     const s = panelSection(box, t("Waiting to merge"), waiting.length);
@@ -601,6 +603,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       presence: p => (this._presence ? this._presence.list(String(p || ""), Date.now()) : []),
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      readTeamFile: async name => {
+        if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
+        return this.configSync.readTeamFile(name);
+      },
       delivery: p => this.delivery(p),
     });
     const touch = f => {
@@ -645,6 +651,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       queueMicrotask(() => {
         if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
         if (config) {
+          void Promise.resolve(config.lendHeld?.()).catch(() => {});
           void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
           void Promise.resolve(config.removeHook?.()).catch(() => {});
         }
@@ -726,6 +733,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const engine = (this.engine = this.createEngine(root, git.binary));
     if (git.version) engine.gitVersion = git.version;
     await this.configSync?.ensureState?.();
+    if (!this.active || this.engine !== engine) return;
+    if (await this.configSync?.finishOwnUpdate?.()) return;
     if (!this.active || this.engine !== engine) return;
     void this.startConfig();
     if (!this.local.enabled || this.local.letObsidianGit) {
@@ -811,12 +820,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         onStatus: s => { this.render(); this.claim(s); },
         saveEditors: () => this.saveEditors(),
         editors: list => this.editorSession(list),
-        onDeletionsHeld: r => new Notice(t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count: r.count }), 15000),
+        onDeletionsHeld: ({ count, records }) => new Notice(records
+          ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
+          : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
         access: cfg("access", null),
         accessFallback: cfg("accessFallback", null),
         accessAudit: cfg("accessAudit", null),
         onAccessHeld: r => this.onAccessHeld(r),
         accessContext: () => this.accessContext(),
+        moves: async () => { const moves = this.identity()?.moves; try { await moves?.current?.(); } catch {} return moves; },
+        pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
         verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
         pulling: d => this.announcePulling(d),
         pulled: d => this.announcePulled(d),
@@ -830,6 +843,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signersFile: cfg("signersFile", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
+        settleConfig: cfg("settleConfig", null),
         members: () => this.membersList(),
         devices: () => [this.identity()?.deviceId?.(), this.plugin("orbit-split-explorer")?.deviceId].filter(i => typeof i === "string" && i),
         onConflicts: () => this.queueConflicts(0),
@@ -1237,7 +1251,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(),
+      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),
@@ -1265,6 +1279,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     })();
   }
   async releaseObsidianGit() {
+    try { await this.configSync?.lendHeld?.(); } catch (e) { this.reportFailure("sync.held-not-lent", e); }
     try { await this.configSync?.suspendAppearance?.(); } catch {}
     try { await this.configSync?.removeHook?.(); } catch {}
     this.claimed = false;

@@ -27,7 +27,108 @@ async function createDialog(defaults = {}) {
   return { host, modal, opened };
 }
 
+async function proposal() {
+  const host = await dialogHost();
+  const id = "33333333-3333-4333-8333-333333333333";
+  await host.device.journal.mutate("task", id, {
+    title: "Linked task", description: "", status: "todo", assignee: "alice", priority: "none",
+    labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1000, archived: false,
+  });
+  host.plugin.saveReference = async () => "Notes/Ref.md";
+  host.plugin.openDecision = () => {};
+  const result = host.plugin.proposeFromTask(id);
+  await host.settle();
+  const [modal] = host.plugin.modals;
+  assert.ok(modal);
+  return { host, id, modal, result };
+}
+
 describe("new decision", () => {
+  for (const entry of ["agent", "quick", "form"]) it(`a page protected while the ${entry} vote waits for the journal gets neither a vote nor a block`, async () => {
+    const { createEditor } = require("./helpers/mock-env.cjs");
+    const host = await dialogHost(), { app, api, plugin, obsidian } = host;
+    const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
+    const editor = createEditor("Title"), view = { editor, file };
+    app.workspace.getLeavesOfType = () => [{ view }];
+    app.vault.getAbstractFileByPath = () => file;
+    app.vault.read = async () => editor.getValue();
+    app.vault.process = async (_, change) => editor.replaceRange(change(editor.getValue()), { line: 0, ch: 0 }, { line: 0, ch: 5 });
+    plugin.offerStartUndo = () => {};
+    let locked = false;
+    api.access = { can: () => locked ? { ok: false, reason: "protected", enforced: true } : { ok: true } };
+    const source = host.load("orbit-decisions/src/blocks.js").commandSource(app, editor, view);
+    const gate = host.device.holdNextWrite();
+    let write, modal;
+    if (entry === "agent") write = plugin.request({ operation: "decision.create", values: { title: "Pick", options: ["First", "Second"] }, insert: { path: file.path } });
+    else if (entry === "quick") write = plugin.createInPlace(source, "alice", { title: "Pick", labels: ["First", "Second"] });
+    else {
+      const { CreateDecisionModal } = host.load("orbit-decisions/src/modals.js");
+      modal = new CreateDecisionModal(plugin, source, "alice", { title: "Pick" });
+      modal.open();
+      write = modal.create();
+    }
+    await host.settle();
+    assert.equal(host.device.counts.mutate, 1);
+    locked = true;
+    gate.resolve();
+    await assert.rejects(write, error => (error.detail || error.code) === "access");
+    assert.equal(api.list("decision").length, 0);
+    assert.equal(editor.getValue(), "Title");
+    modal?.close();
+  });
+
+  it("protection applied after the journal write leaves the page untouched and saves the agent's reference", async () => {
+    const host = await dialogHost(), { app, api, plugin, obsidian } = host;
+    const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
+    let text = "Plan", saved = "", locked = false;
+    app.workspace.getLeavesOfType = () => [];
+    app.vault.getAbstractFileByPath = () => file;
+    app.vault.read = async () => text;
+    app.vault.process = async (_, change) => { locked = true; text = change(text); };
+    api.access = { can: () => locked ? { ok: false, reason: "protected", enforced: true } : { ok: true } };
+    plugin.saveReference = async id => { saved = id; return "Notes/Ref.md"; };
+    await assert.rejects(plugin.request({
+      operation: "decision.create", values: { title: "Pick", options: ["First", "Second"] }, insert: { path: file.path },
+    }), error => error.detail === "insert-failed" && error.values.reference === "Notes/Ref.md");
+    assert.equal(text, "Plan");
+    assert.deepEqual(api.list("decision").map(d => d.id), [saved]);
+  });
+
+  it("a cancelled task proposal resolves without creating a decision", async () => {
+    const { host, modal, result } = await proposal();
+    modal.close();
+    assert.equal(await result, null);
+    assert.equal(host.api.list("decision").length, 0);
+  });
+
+  it("closing a task proposal during its write waits for the created decision", async () => {
+    const { host, id, modal, result } = await proposal();
+    const gate = host.device.holdNextWrite();
+    let finished = false;
+    void result.then(() => { finished = true; });
+    const write = modal.create();
+    await host.settle();
+    modal.close();
+    await host.settle();
+    const answeredEarly = finished;
+    gate.resolve();
+    await write;
+    assert.equal(answeredEarly, false);
+    const record = await result;
+    assert.equal(record?.values.taskId, id);
+    assert.equal(host.api.get("decision", record.id).values.taskId, id);
+  });
+
+  it("closing a task proposal during a failed write reports no creation", async () => {
+    const { host, modal, result } = await proposal();
+    const gate = host.device.holdNextWrite(), write = modal.create();
+    await host.settle();
+    modal.close();
+    gate.reject(new Error("Write refused"));
+    await assert.rejects(write, /Write refused/);
+    assert.equal(await result, null);
+    assert.equal(host.api.list("decision").length, 0);
+  });
   it("builds a decision's definition from the form's values alone", async () => {
     const host = await dialogHost();
     const { decisionDefinition } = host.load("orbit-decisions/src/modals.js");

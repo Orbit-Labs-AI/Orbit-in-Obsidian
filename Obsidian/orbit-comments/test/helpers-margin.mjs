@@ -39,6 +39,9 @@ export function liveEditorStub() {
   };
 }
 
+export const { ComposeDrafts } = loadLocal(path.join(coreDir, "drafts.js"), host);
+export const keptTexts = plugin => [...plugin.composeDrafts.values()].map(draft => draft.text);
+
 export function loadMargin(extraOverrides = {}) {
   const live = liveEditorStub();
   const margin = loadLocal(path.join(coreDir, "margin.js"), host, { overrides: { ...cm, "../ui/live-editor": live.module, ...extraOverrides } });
@@ -66,10 +69,10 @@ export function railScene({ topics = [], settings = {}, width = 1400, contentRig
   const plugin = {
     app: { workspace: workspaceFixture(doc), plugins: { plugins: {} } },
     settings: { marginAutoFold: false, marginWidth: 280, showResolved: false, ...settings },
-    rails: new Set(), hasBoard: () => true, composeDrafts: new Map(), drafts: new Map(), coldThreads: () => 0, changesOf: () => null,
-    provider: () => api, passageMarkdown: () => "passage", composeDraftKey: anchor => `${anchor.path}::range::${anchor.from}::${anchor.to}`,
+    rails: new Set(), hasBoard: () => true, composeDrafts: new ComposeDrafts(), drafts: new Map(), coldThreads: () => 0, changesOf: () => null,
+    provider: () => api, passageMarkdown: () => "passage",
     run: action => Promise.resolve().then(action),
-    posts: [],
+    posts: [], unsent: [], commentUnsent: capture => { plugin.unsent.push(capture.draft.text); },
     postCapture: (capture, text) => { plugin.posts.push({ capture, text }); return posted ? posted(capture, text) : Promise.resolve({ id: "new-thread" }); },
     railChanged() {},
   };
@@ -92,16 +95,22 @@ export function storageApp(doc, extra = {}) {
   workspace.onLayoutReady = callback => callback();
   workspace.getActiveViewOfType = () => null;
   workspace.trigger = (name, ...args) => { for (const fn of [...(workspace.events.listeners.get(name) || [])]) fn(...args); };
-  return printsAs({
+  const app = printsAs({
     stored,
+    storageLimit: Infinity,
     document: doc,
     workspace,
     vault: { getConfig: () => "en", adapter: {}, getAbstractFileByPath: () => null, on: () => ({ off() {} }) },
     plugins: { plugins: {} },
     loadLocalStorage: key => (stored.has(key) ? JSON.parse(stored.get(key)) : null),
-    saveLocalStorage: (key, value) => { if (value === null || value === undefined) stored.delete(key); else stored.set(key, JSON.stringify(value)); },
+    saveLocalStorage(key, value) {
+      if (!value) { stored.delete(key); return; }
+      const text = JSON.stringify(value), others = [...stored].reduce((sum, [name, kept]) => sum + (name === key ? 0 : kept.length), 0);
+      if (others + text.length <= app.storageLimit) stored.set(key, text);
+    },
     ...extra,
   }, describeApp);
+  return app;
 }
 
 export function identityStub({ actor = "alice", documents = [], query = () => [], extra = {} } = {}) {

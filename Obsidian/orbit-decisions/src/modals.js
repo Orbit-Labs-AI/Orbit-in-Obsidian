@@ -54,7 +54,7 @@ function decisionDefinition({
   title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1",
   deadline = "", time = "", open = false, priority = "none", permission = "team", rationale = "", taskId = "",
 } = {}, { api = null, now = Date.now() } = {}) {
-  const opts = labels.map(l => String(l).trim()).filter(Boolean);
+  const opts = labels.map(V.optionText).filter(Boolean);
   P.must(opts.length >= 2 && opts.length <= 20, "A decision needs 2–20 option labels.");
   const closesAt = V.deadlineIso(deadline, time), status = open ? "open" : "draft";
   const valid = V.validateDecisionInput({ title, labels: opts, mode, allowOther, eligible, quorum, closesAt, api, now: status === "open" ? now : null });
@@ -267,7 +267,9 @@ class ApplyOutcomeModal extends Modal {
 }
 
 class CreateDecisionModal extends Modal {
-  constructor(plugin, source, actor, defaults = {}) { super(plugin.app); Object.assign(this, { plugin, source, actor, defaults }); }
+  constructor(plugin, source, actor, defaults = {}, done = null) { super(plugin.app); Object.assign(this, { plugin, source, actor, defaults, done }); }
+
+  finish(record) { const done = this.done; this.done = null; done?.(record); }
 
   onOpen() {
     this.opened = true;
@@ -373,16 +375,15 @@ class CreateDecisionModal extends Modal {
   async create() {
     if (this.busy || this.createdId) return;
     const def = this.definition();
-    this.source?.assertCurrent();
     this.busy = true;
     try {
       const api = P.requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
-      this.source?.assertCurrent();
       V.checkTask(api, def.taskId);
       const id = newId();
-      await P.queued(this.plugin, () => api.mutate("decision", id, def));
+      const record = await require("./owner-gate").writeNewDecision(this.plugin, api, this.actor, id, def, this.source?.assertCurrent);
       this.createdId = id;
+      this.finish(record);
       if (!this.opened || !this.plugin.active) {
         U.showToast({
           text: t("Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate."),
@@ -394,7 +395,10 @@ class CreateDecisionModal extends Modal {
         if (!this.source) { await this.plugin.saveReference(id); this.close(); this.plugin.openDecision(id); }
         else { const p = B.insertBlock(this.source, id); this.close(); if (this.source.replace) this.plugin.offerStartUndo?.(id, p); }
       } catch (err) { this.showCreatedReference(id, err); }
-    } finally { this.busy = false; }
+    } finally {
+      this.busy = false;
+      if (!this.opened) this.finish(null);
+    }
   }
 
   showCreatedReference(id, error) {
@@ -421,6 +425,7 @@ class CreateDecisionModal extends Modal {
   onClose() {
     const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
     this.opened = false;
+    if (!this.busy) this.finish(null);
     closeModal(this);
     try { restore?.focus?.(); } catch {}
   }

@@ -172,6 +172,36 @@ describe("orbit-core safe Markdown rendering", async () => {
     return { module, calls, Component };
   }
 
+  it("strips remote images with bracketed captions, balanced URLs and list references before rendering", async () => {
+    const { module, calls } = renderer();
+    const target = createEnvironment().element("div");
+    const input = [
+      "![[chart] result](https://example.org/chart.png) ![[chart]](https://example.org/a.png)",
+      "![chart](https://example.org/plot(2).png \"Plot )\") after",
+      "![unit](<https://example.org/sample (2).png>) ![figure](https://example.org/a\\)b.png)",
+      "![daily][id] ![nested][] ![quoted] ![[local.png]] ![local](folder/p(2).png)",
+      "",
+      "- [id]: https://example.org/p.png",
+      "1. > [nested]: //example.org/img.png",
+      "> - [quoted]:",
+      ">   https://example.org/img.png",
+    ];
+    await module.renderSafeMarkdown({}, input.join("\n"), target);
+    await module.renderSafeMarkdown({}, "![outer ![nested](https://example.org/n.png)](https://example.org/a.png)", target);
+    assert.equal(calls[1], "outer nested");
+    await module.renderSafeMarkdown({}, "![plot][a\\]b]\n\n* [a\\]b]: https://example.org/n.png", target);
+    assert.equal(calls[2], "plot\n\n* [a\\]b]: https://example.org/n.png");
+    await module.renderSafeMarkdown({}, "![local][r]\n\n    [r]: https://example.org/code.png\n\n[r]: folder/p.png", target);
+    assert.equal(calls[3], "![local][r]\n\n    [r]: https://example.org/code.png\n\n[r]: folder/p.png");
+    assert.equal(calls[0], [
+      "[chart] result [chart]",
+      "chart after",
+      "unit figure",
+      "daily nested quoted ![[local.png]] ![local](folder/p(2).png)",
+      ...input.slice(4),
+    ].join("\n"));
+  });
+
   it("draws plain text at once without the renderer, also when a component is given", async () => {
     const env = createEnvironment();
     const { module, calls, Component } = renderer();

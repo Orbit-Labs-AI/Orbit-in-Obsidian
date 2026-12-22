@@ -3,9 +3,10 @@
 const { Component, setIcon, Menu, Scope } = require("obsidian");
 const { liveMarkdown } = require("../collab/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
-const { safe, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
+const { safe, noteName, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
 const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
+const { hiddenOf, landed, joined } = require("./drafts");
 const { newId } = require("../runtime/ids");
 const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
@@ -21,15 +22,20 @@ const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: 
 const FOLD_STYLES = ["summary", "link", "none"];
 const UNAVAILABLE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
 const ID_CHANGED = "Identity or view changed. Your draft is kept; retry after review.";
+const CLOSED_BEFORE_SAVED = "Obsidian closed before this reply was saved.";
+const EDIT_CHANGED = "This comment changed while you were editing it. Compare your text with the latest version, then save again.";
+const TOPIC_CHANGED = "This topic changed while you were editing. Read its latest version, then save again.";
+const EDIT_FIELDS = Object.freeze(["text", "deleted"]);
 
 const conflicted = r => Object.keys(r?.conflicts || {}).length > 0;
 const revision = r => JSON.stringify(r?.heads || []);
+const wordsOf = r => r?.values?.text || "";
+const editorValue = editor => String(editor?.getValue() ?? "");
 const replyLine = name => t(wordingOf("replying-to"), { member: name, name });
 const createdAt = r => String(r?.history?.[0]?.at || "");
 const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 const memberList = api => safe(() => api?.getMembers?.() || [], []);
 const labelOf = (members, login) => members.find(m => m?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-const hiddenOf = (api, id) => safe(() => api?.hidden?.("comment", id) || null);
 const heldOf = (api, id) => safe(() => api?.held?.("comment", id) || null);
 const canAdmin = (api, actor) => adminAccess(api, actor).admin;
 const heldStub = (e, rootId) => ({
@@ -96,6 +102,7 @@ function threadHub(app) {
       refs = [];
       if (timer !== null) { clearTimeout(timer); timer = null; }
     },
+    of: draft => [...threads].filter(th => th.draft === draft),
     get size() { return threads.size; },
     get listeners() { return refs.length; },
   };
@@ -202,8 +209,9 @@ function renderDiscussion(parent, options = {}) {
   const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
   if (!draftStore.has(key)) draftStore.set(key, { text: "", open: false, parentId: "" });
-  const draft = draftStore.get(key);
-  const touchDraft = () => draftStore.touch?.();
+  let draft = draftStore.get(key);
+  const ownDrafts = typeof draftStore.restore === "function";
+  const touchDraft = now => draftStore.touch?.(key, now);
   const doc = parent.ownerDocument, win = doc.defaultView;
   const component = owner.addChild(new Component()), hub = threadHub(app);
 
@@ -211,7 +219,7 @@ function renderDiscussion(parent, options = {}) {
     alive: true, busy: false, expanded: Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen),
     actionError: "", rowError: null, count: 0, ui: null, resizes: null, composer: null, previewPath: "",
     writableNow: false, staleKind: "", topicBlocked: false, foldKey: "", latestHeads: {},
-    editEditor: null, editForm: null, editError: null, pendingRebuild: false, focusWanted: false,
+    edit: null, reopen: draft.editId || "", drawn: 0, pendingRebuild: false, focusWanted: false,
     lastEditor: null, watching: false, measureTimer: null, measurePending: false,
     lastShown: new Map(), confirmBox: null, releaseConfirm: () => {}, focusAfter: null, clamps: [],
   };
@@ -224,8 +232,38 @@ function renderDiscussion(parent, options = {}) {
 
   const release = child => { if (child) component.removeChild(child); };
   const hasDraftText = () => Boolean((draft.text || "").trim());
+  const focusIsFree = form => { const at = doc.activeElement; return !at || at === doc.body || at === doc.documentElement || at.isConnected === false || Boolean(form?.contains(at)); };
   const openReplies = id => { draft.replies = [...new Set([...(draft.replies || []), id])]; };
-  const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; };
+  const views = () => hub.of(draft), others = () => views().filter(v => v !== member);
+  const onView = () => S.expanded && safe(() => !root.getClientRects || root.getClientRects().length > 0, true);
+  const adoptDraft = () => {
+    if (!ownDrafts || draftStore.get(key) === draft) return;
+    if (!draftStore.has(key)) draftStore.set(key, { text: "", open: S.expanded, parentId: "" });
+    draft = draftStore.get(key);
+    S.edit = null;
+    S.reopen = draft.editId || "";
+    showText();
+  };
+  const showText = () => {
+    const text = draft.text || "";
+    if (S.composer && editorValue(S.composer) !== text) S.composer.setValue(text);
+  };
+  const putText = text => {
+    draft.text = text;
+    for (const v of views()) v.showText();
+  };
+  const tellUnsaved = words => {
+    const body = app.workspace?.containerEl?.ownerDocument?.body || doc.body, path = topicKind === "document" ? renderPath() : "";
+    const name = path ? noteName(path) : safe(() => provider()?.get(topicKind, topicId)?.values.title) || topicId;
+    draft.notice?.close();
+    draft.notice = require("../ui/overlay").toast(body, ownDrafts ? {
+      text: t("What you wrote in “{name}” was not saved. The text is kept there.", { name }), timeoutMs: 0,
+      action: { label: t("Open"), onClick: () => app.workspace.trigger("orbit-comments:open-thread", { topicId }) },
+    } : {
+      text: t("What you wrote in “{name}” was not saved. Copy it, then send it again.", { name }), timeoutMs: 0,
+      action: require("../ui/comment-copy").copyAction(body.ownerDocument.defaultView, words),
+    });
+  };
   const resetReply = () => { draft.parentId = ""; draft.parentHeads = undefined; };
   const renderPath = () => safe(() => {
     const api = provider();
@@ -292,7 +330,7 @@ function renderDiscussion(parent, options = {}) {
     S.resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
     fold.addEventListener("click", () => { draft.folded = !isFolded(); refresh(); });
     root.addEventListener("focusin", e => {
-      const ed = [S.composer, S.editEditor].find(x => x?.el.contains(e.target));
+      const ed = [S.composer, S.edit?.editor].find(x => x?.el.contains(e.target));
       if (ed) { S.focusWanted = true; S.lastEditor = ed; watch(true); }
     });
     root.addEventListener("focusout", e => {
@@ -309,9 +347,8 @@ function renderDiscussion(parent, options = {}) {
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => {
         if (!draft.text) { draft.actor = provider()?.getActor(); draft.topicRevision = safe(() => topicRevision(provider())); }
-        draft.text = text;
+        putText(text);
         touchDraft();
-        updateComposer();
       },
       onSubmit: () => submit(),
       onEscape: () => cancelCompose(),
@@ -397,10 +434,11 @@ function renderDiscussion(parent, options = {}) {
     return { api, actor };
   }
 
-  async function write(cb, row = "", { topic = true, lifecycle = false, control = null } = {}) {
-    if (S.busy || !S.alive) return false;
+  async function write(cb, row = "", { topic = true, lifecycle = false, control = null, failed = null } = {}) {
+    if (S.busy || !S.alive) return null;
     S.actionError = "";
     S.rowError = null;
+    if (S.edit) S.edit.message = "";
     S.busy = true;
     refresh();
     const check = api => (topic ? (lifecycle ? canWriteLifecycle(api) : available(api)) : healthyLifecycle(api));
@@ -409,13 +447,13 @@ function renderDiscussion(parent, options = {}) {
     try { await running; notify(); return true; }
     catch (err) {
       const msg = failureText(err, Boolean(row));
-      if (row) S.rowError = { id: row, message: msg };
+      if (failed) failed(msg);
+      else if (row) S.rowError = { id: row, message: msg };
       else S.actionError = msg;
       return false;
     } finally { S.busy = false; if (S.alive) refresh(); }
   }
 
-  const knownIds = () => new Set(records(provider()).map(r => r.id));
   const pendingPosts = () => (Array.isArray(draft.pendingPosts) ? draft.pendingPosts : (draft.pendingPosts = []));
   const dropPost = e => { draft.pendingPosts = pendingPosts().filter(x => x !== e); };
 
@@ -429,16 +467,15 @@ function renderDiscussion(parent, options = {}) {
     const entry = {
       token: newId(), text, parentId, parentHeads: draft.parentHeads ? [...draft.parentHeads] : undefined,
       topicRevision: draft.topicRevision ? { ...draft.topicRevision } : null,
-      actor, at: new Date().toISOString(), state: "pending", known: knownIds(), recordId: "", message: "",
+      actor, at: new Date().toISOString(), state: "pending", recordId: "", message: "",
     };
     pendingPosts().push(entry);
-    draft.text = "";
-    S.composer?.setValue("");
+    putText("");
     resetReply();
     draft.compose = S.focusWanted = false;
     S.composer?.release?.();
     S.actionError = "";
-    touchDraft();
+    touchDraft(true);
     refresh();
     setTimeout(() => {
       if (S.alive && S.ui && !S.ui.start.hidden && !S.ui.body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) S.ui.start.focus?.({ preventScroll: true });
@@ -447,8 +484,11 @@ function renderDiscussion(parent, options = {}) {
   }
 
   async function sendPost(entry) {
+    const sent = id => Object.assign(entry, { state: "sent", recordId: typeof id === "string" ? id : entry.recordId, sentAt: Date.now() });
+    let api = null;
     try {
-      const { api } = await verifyLive(available, entry.actor || null, false);
+      ({ api } = await verifyLive(available, entry.actor || null, false));
+      if (landed(api, entry.token)) { sent(entry.token); return; }
       if (entry.parentId) {
         const p = records(api).find(r => r.id === entry.parentId);
         if (!p || conflicted(p) || p.values.deleted) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
@@ -456,42 +496,48 @@ function renderDiscussion(parent, options = {}) {
       const rev = api.comments ? reviewedRevision(api, entry.topicRevision) : null;
       const res = api.comments
         ? await api.comments.add({
-          topicKind, topicId, parentId: entry.parentId || (topicKind === "document" ? topicId : ""), text: entry.text, ...rev,
+          id: entry.token, topicKind, topicId, parentId: entry.parentId || (topicKind === "document" ? topicId : ""), text: entry.text, ...rev,
           expectedParentHeads: entry.parentHeads || (topicKind === "document" ? rev.expectedTopicHeads : undefined),
         })
-        : await api.mutate("comment", newId(), {
+        : await api.mutate("comment", entry.token, {
           taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
           parentId: entry.parentId, text: entry.text, deleted: false,
         });
-      entry.state = "sent";
-      entry.recordId = typeof res?.id === "string" ? res.id : entry.recordId;
-      entry.sentAt = Date.now();
+      sent(res?.id);
       notify();
     } catch (err) {
-      if (entry.recordId) { entry.state = "sent"; entry.sentAt = Date.now(); return; }
-      entry.state = "failed";
-      entry.message = failureText(err, false);
+      if (entry.recordId || landed(api, entry.token)) { sent(entry.recordId || entry.token); return; }
+      Object.assign(entry, { state: "failed", message: failureText(err, false) });
+      if (!views().some(v => v.onView())) tellUnsaved(entry.text);
       if (!hasDraftText()) restorePost(entry);
-    } finally { if (S.alive) refresh(); }
+    } finally { touchDraft(); for (const v of views()) v.refresh(); }
   }
 
   function restorePost(e) {
     dropPost(e);
-    Object.assign(draft, { text: e.text, parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
+    Object.assign(draft, { parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
+    putText(e.text);
     if (e.topicRevision) draft.topicRevision = e.topicRevision;
     if (e.actor) draft.actor = e.actor;
     S.expanded = true;
-    S.actionError = e.message;
     touchDraft();
-    if (S.alive && S.composer && !String(S.composer.getValue() || "").trim()) S.composer.setValue(e.text);
+    for (const v of views()) v.tell(e.message);
   }
 
-  const retryPost = e => { e.state = "pending"; e.message = ""; e.known = knownIds(); refresh(); return sendPost(e); };
+  const waits = e => e.state === "failed" && pendingPosts().includes(e);
+
+  function retryPost(e) {
+    if (!waits(e)) { refresh(); return; }
+    Object.assign(e, { state: "pending", message: "" });
+    for (const v of views()) v.refresh();
+    void sendPost(e);
+  }
 
   function editFailedPost(e) {
+    if (!waits(e)) { refresh(); return; }
     dropPost(e);
     const cur = draft.text || "";
-    draft.text = cur.trim() ? `${e.text}\n\n${cur}` : e.text;
+    putText(joined(e.text, cur));
     if (!draft.parentId && e.parentId && records(provider()).some(r => r.id === e.parentId && !r.values.deleted)) {
       draft.parentId = e.parentId;
       draft.parentHeads = e.parentHeads;
@@ -500,21 +546,16 @@ function renderDiscussion(parent, options = {}) {
     showEditor();
   }
 
-  function settlePosts(list) {
-    const ids = new Set(list.map(r => r.id)), now = Date.now();
-    draft.pendingPosts = pendingPosts().filter(e => {
-      if (e.state === "failed") return true;
-      const landed = (e.recordId && ids.has(e.recordId) && e.recordId)
-        || list.find(r => !e.known?.has(r.id) && r.values.owner === e.actor && (r.values.text || "") === e.text
-          && (r.values.parentId || "") === (e.parentId || (topicKind === "document" ? topicId : "")))?.id;
-      if (landed) {
-        e.recordId = landed;
-        const shown = bodies.get(`pending:${e.token}`);
-        if (shown && shown.text === e.text && !bodies.has(landed)) { bodies.delete(`pending:${e.token}`); shown.id = landed; bodies.set(landed, shown); }
-        return false;
-      }
-      return !(e.state === "sent" && now - (e.sentAt || 0) > 15000);
+  function settlePosts(api) {
+    const posts = pendingPosts(), now = Date.now();
+    const kept = posts.filter(e => {
+      const id = [e.token, e.recordId].find(x => landed(api, x));
+      if (!id) return !(e.state === "sent" && now - (e.sentAt || 0) > 15000);
+      const shown = bodies.get(`pending:${e.token}`);
+      if (shown && shown.text === e.text && !bodies.has(id)) { bodies.delete(`pending:${e.token}`); shown.id = id; bodies.set(id, shown); }
+      return false;
     });
+    if (kept.length !== posts.length) { draft.pendingPosts = kept; touchDraft(); }
   }
 
   function reviewLatest() {
@@ -556,64 +597,187 @@ function renderDiscussion(parent, options = {}) {
     if (focused && !S.composer.hasFocus()) S.composer.focus();
   }
 
-  const formKeyOf = id => `${draft.editId === id ? "edit" : ""}:${draft.confirm?.id === id ? "confirm" : ""}:${draft.parentId === id ? "reply" : ""}`;
+  const formKeyOf = id => `${S.edit?.id === id ? `edit${S.edit.drawn}` : ""}:${draft.confirm?.id === id ? "confirm" : ""}:${draft.parentId === id ? "reply" : ""}`;
 
   function rowFrozen(st) {
     if (!st?.el || st.formKey !== formKeyOf(st.id)) return false;
     const active = doc.activeElement;
-    if (st.edit && draft.editId === st.id && S.editForm === st.edit.form && S.editForm.isConnected !== false) return true;
+    if (st.edit && S.edit?.form === st.edit.form && st.edit.form.isConnected !== false) return true;
     if (st.confirm && draft.confirm?.id === st.id && st.confirm.contains(active)) return true;
     return Boolean(st.main && draft.parentId === st.id && st.main.contains(S.ui.editorBox)
       && (S.ui.editorBox.contains(active) || S.composer?.hasFocus() || S.composer?.composing || (draft.text || "").trim()));
   }
 
-  function editComment(state, record, base) {
-    const form = S.editForm = dNode(state.main, "div", "edit");
-    const formOwner = component.addChild(new Component());
-    const conflictFields = Object.keys(record.conflicts || {}), supported = conflictFields.every(f => f === "text" || f === "deleted");
-    const cancelEdit = () => { resetEdit(record.id); S.actionError = ""; refresh(); };
-    const save = () => {
-      if (saveBtn.disabled) return;
-      void write(async (live, actor) => {
-        const cur = live.get("comment", record.id);
-        if (!cur || cur.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
-        if (revision(cur) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
-        if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
-        const saved = draft.editText;
-        if (!saved?.trim()) throw new Error("Enter comment text.");
-        if (draft.editActor && actor !== draft.editActor) throw new Error(ID_CHANGED);
-        const opts = { ...reviewedRevision(live, draft.editContext), expectedHeads: cur.heads, resolve: conflictFields.length > 0 };
-        if (live.comments) await live.comments.edit(cur.id, { text: saved, deleted: false }, opts);
-        else await live.mutate("comment", cur.id, { text: saved, deleted: false }, opts);
-        if (draft.editText === saved) resetEdit(record.id);
-      }, "", { control: saveBtn });
-    };
-    S.editEditor = createLiveEditor(app, form, {
-      owner: formOwner, value: draft.editText || "", sourcePath: renderPath,
-      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => {
-        draft.editText = text;
-        draft.editDrafts ||= {};
-        if (text !== (draft.editOriginal ?? "")) draft.editDrafts[record.id] = text;
-        else delete draft.editDrafts[record.id];
-      },
-      onSubmit: save, onEscape: cancelEdit,
-    });
-    if (conflictFields.length) {
-      dNode(form, "p", "note", "Review every version, then explicitly resolve with your text. History is retained.");
-      for (const c of record.conflicts.text || []) void liveMarkdown(app, formOwner, dNode(form, "div", "version orbit-ui-markdown"), renderPath).update(c.value);
-      const label = dNode(form, "label", "note");
-      const cb = node(label, "input", "", { type: "checkbox" });
-      cb.checked = Boolean(draft.resolve);
-      node(label, "span", "", "Resolve all comment conflicts with my text");
-      cb.addEventListener("change", () => { draft.resolve = cb.checked; });
+  function endUndo(id) {
+    draft.discarded?.get(id)?.close();
+    draft.discarded?.delete(id);
+  }
+
+  function forgetEdit(id) {
+    if (draft.editDrafts) delete draft.editDrafts[id];
+    if (draft.editId === id) draft.editId = "";
+    touchDraft();
+  }
+
+  function dropEdit(id) {
+    forgetEdit(id);
+    for (const v of views()) v.leaveEdit(id);
+  }
+
+  function keepEdit(edit, text) {
+    const kept = draft.editDrafts ||= {}, { id, original } = edit;
+    edit.text = text;
+    if (text === original) delete kept[id];
+    else {
+      kept[id] = { text, original, at: Date.now() };
+      endUndo(id);
     }
+    touchDraft();
+  }
+
+  function keptEdit(record) {
+    const words = wordsOf(record), held = draft.editDrafts?.[record.id], kept = typeof held === "string" ? { text: held, original: words } : held;
+    if (!kept || kept.text !== words) return kept || null;
+    forgetEdit(record.id);
+    return null;
+  }
+
+  function openEdit(record) {
+    const { text, original } = keptEdit(record) || { text: wordsOf(record), original: wordsOf(record) };
+    S.edit = { id: record.id, actor: provider()?.getActor(), text, original, heads: "", shown: "", topic: null, agreed: "", saving: null, message: "", drawn: ++S.drawn, form: null, editor: null, error: null, notes: [] };
+    S.reopen = "";
+    draft.editId = record.id;
+    for (const v of others()) v.leaveEdit(record.id);
+  }
+
+  function editRecord(id, focus = true) {
+    const record = S.alive && records(provider()).find(r => r.id === id);
+    if (!record) return;
+    openEdit(record);
+    S.actionError = "";
+    refresh();
+    if (focus) S.edit?.editor?.focus();
+  }
+
+  function reopenEdit(list, actor) {
+    const record = S.reopen && !S.edit && actor && list.find(r => r.id === S.reopen);
+    if (!record) return;
+    const had = Boolean(draft.editDrafts?.[record.id]), kept = keptEdit(record);
+    S.reopen = "";
+    if (record.values.owner === actor && (kept || !had) && !others().some(v => v.edits(record.id))) openEdit(record);
+  }
+
+  function rescueEdits(api) {
+    for (const [id, kept] of Object.entries(draft.editDrafts || {})) {
+      if (api?.get("comment", id) || !hiddenOf(api, id)) continue;
+      const words = kept.text ?? kept;
+      forgetEdit(id);
+      if (S.edit?.id === id) S.edit = null;
+      for (const v of others()) v.leaveEdit(id);
+      putText(joined(words, draft.text));
+      draft.compose = true;
+      S.actionError = t("The comment you were editing was deleted. Your text is in the reply box.");
+    }
+  }
+
+  function offerEditBack(id, kept) {
+    const undo = () => {
+      endUndo(id);
+      if (draft.editDrafts?.[id]) return;
+      (draft.editDrafts ||= {})[id] = kept;
+      draft.editId = id;
+      touchDraft();
+      (views().find(v => v.edits(id)) || member).editRecord(id);
+    };
+    endUndo(id);
+    (draft.discarded ||= new Map()).set(id, require("../ui/overlay").toast(doc.body, { text: t("Draft discarded."), timeoutMs: 10000, action: { label: t("Undo"), onClick: undo } }));
+  }
+
+  function cancelEdit(edit) {
+    const kept = draft.editDrafts?.[edit.id], onItsWay = edit.saving === edit.text;
+    S.edit = null;
+    S.actionError = "";
+    if (!onItsWay) forgetEdit(edit.id);
+    else if (draft.editId === edit.id) draft.editId = "";
+    refresh();
+    if (kept && !onItsWay) offerEditBack(edit.id, kept);
+  }
+
+  function editSaved(id, text, record) {
+    const kept = draft.editDrafts?.[id];
+    if (kept && kept.text !== text) kept.original = text;
+    else forgetEdit(id);
+    endUndo(id);
+    for (const v of views()) v.editSaved(id, text, record);
+    touchDraft();
+  }
+
+  function editFailed(id, text, msg) {
+    const seen = views().filter(v => v.onView());
+    (views().find(v => v.edits(id)) || seen[0])?.tell(msg, id);
+    if (!seen.length) tellUnsaved(text);
+  }
+
+  const topicText = (api, id) => safe(() => {
+    if (id === topicId) return "";
+    const v = api.get(topicKind === "document" ? "comment" : topicKind, topicId).values, passage = v.anchor?.quote ? v.anchor.quote.replace(/^/gm, "> ") : "";
+    return [passage, v.title, v.deleted ? "" : v.text, v.description, (v.options || []).map(o => `- ${o.label}`).join("\n"), v.rationale].filter(Boolean).join("\n\n");
+  }, "");
+
+  async function saveEdit(edit, text, seen, live, actor) {
+    const cur = live.get("comment", edit.id), clash = conflicted(cur), asItWas = !clash && !cur?.values.deleted;
+    const askAgain = msg => { edit.drawn = ++S.drawn; throw new Error(msg); };
+    if (!cur) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (cur.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
+    if (edit.actor && actor !== edit.actor) throw new Error(ID_CHANGED);
+    if (!text.trim()) throw new Error("Enter comment text.");
+    if (asItWas && wordsOf(cur) === text) { editSaved(edit.id, text, cur); return; }
+    if (revision(cur) !== seen.heads && !(asItWas && [seen.original, seen.shown].includes(wordsOf(cur)))) askAgain(EDIT_CHANGED);
+    if (clash && (seen.agreed !== revision(cur) || !Object.keys(cur.conflicts).every(f => EDIT_FIELDS.includes(f)))) throw new Error("Confirm every comment conflict before saving.");
+    if (topicText(live, edit.id) !== seen.topic) askAgain(TOPIC_CHANGED);
+    const opts = { ...safe(() => topicRevision(live), {}), expectedHeads: cur.heads, resolve: clash }, patch = { text, deleted: false };
+    const done = live.comments ? await live.comments.edit(cur.id, patch, opts) : await live.mutate("comment", cur.id, patch, opts);
+    editSaved(edit.id, text, done?.heads ? done : live.get("comment", edit.id));
+  }
+
+  function editComment(state, record, base) {
+    const edit = S.edit, form = edit.form = dNode(state.main, "div", "edit"), formOwner = component.addChild(new Component());
+    const rev = revision(record), fields = Object.keys(record.conflicts || {}), supported = fields.every(f => EDIT_FIELDS.includes(f)), topic = topicText(base.api, record.id);
+    const note = text => { edit.notes.push(dNode(form, "p", "note", text)); };
+    const showVersion = text => { const box = dNode(form, "div", "version orbit-ui-markdown"); edit.notes.push(box); void liveMarkdown(app, formOwner, box, renderPath).update(text); };
+    const save = () => {
+      if (saveBtn.disabled || S.edit !== edit) return;
+      const text = editorValue(edit.editor), seen = { heads: edit.heads, original: edit.original, shown: edit.shown, topic: edit.topic, agreed: edit.agreed };
+      edit.saving = text;
+      void write((live, actor) => saveEdit(edit, text, seen, live, actor), "", { control: saveBtn, failed: msg => editFailed(edit.id, text, msg) }).then(ok => {
+        edit.saving = null;
+        if (ok === false && S.edit === edit && focusIsFree(edit.form)) edit.editor?.focus();
+      });
+    };
+    edit.editor = createLiveEditor(app, form, {
+      owner: formOwner, value: edit.text, sourcePath: renderPath,
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => keepEdit(edit, text), onSubmit: save, onEscape: () => cancelEdit(edit),
+    });
+    edit.notes = [];
+    if (edit.topic !== null && edit.topic !== topic) { note("The latest version of this topic:"); showVersion(topic); }
+    if (fields.length) {
+      note("Review every version, then explicitly resolve with your text. History is retained.");
+      for (const c of record.conflicts.text || []) showVersion(c.value);
+      const label = dNode(form, "label", "note"), cb = node(label, "input", "", { type: "checkbox" });
+      edit.notes.push(label);
+      cb.checked = edit.agreed === rev;
+      node(label, "span", "", "Resolve all comment conflicts with my text");
+      cb.addEventListener("change", () => { edit.agreed = cb.checked ? rev : ""; });
+    } else if (record.values.deleted) note("This comment was deleted meanwhile. Saving your text brings it back.");
+    else if (wordsOf(record) !== edit.original) { note("The latest version of this comment:"); showVersion(wordsOf(record)); }
+    Object.assign(edit, { heads: rev, shown: wordsOf(record), topic });
     const btns = dNode(form, "div", "submit");
-    kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: cancelEdit });
+    kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => cancelEdit(edit) });
     const saveBtn = kitBtn(btns, { label: t("Save comment"), variant: "primary", size: "small", onClick: save });
     state.controls.push([saveBtn, !base.writable || !supported || record.values.owner !== base.actor]);
-    S.editError = dNode(form, "p", "error", { role: "alert" });
-    state.edit = { form, editor: S.editEditor, error: S.editError, owner: formOwner };
+    edit.error = dNode(form, "p", "error", { role: "alert" });
+    state.edit = { form, owner: formOwner };
   }
 
   function reactions(state, tools, record, base) {
@@ -676,8 +840,7 @@ function renderDiscussion(parent, options = {}) {
       if (cur && revision(cur) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
       await setDeleted(live, actor, record.id, true, reviewedRevision(live, S.latestHeads));
       if (draft.parentId === record.id) resetReply();
-      if (draft.editId === record.id) resetEdit(record.id);
-      else if (draft.editDrafts) delete draft.editDrafts[record.id];
+      dropEdit(record.id);
     }, record.id, { lifecycle: true }).then(done => { if (done) settleFocus("undo", record.id); });
   }
 
@@ -703,7 +866,7 @@ function renderDiscussion(parent, options = {}) {
       else throw new Error("Update Orbit Identity to delete comments.");
       draft.confirm = null;
       if (draft.parentId && !live.get("comment", draft.parentId)) resetReply();
-      if (draft.editId && !live.get("comment", draft.editId)) resetEdit(draft.editId);
+      if (draft.editId && !live.get("comment", draft.editId)) dropEdit(draft.editId);
     }, record.id, { topic: false, control }).then(done => { if (done) settleFocus("undo", record.id); });
   }
 
@@ -814,7 +977,7 @@ function renderDiscussion(parent, options = {}) {
       const p = !conflicted(r) && byId.has(r.values.parentId) && r.values.parentId !== r.id ? r.values.parentId : "";
       (kids.get(p) || kids.set(p, []).get(p)).push(r);
     }
-    const kindOf = r => (r.held ? "held" : r.pending ? "pending" : undo.has(r.id) ? "undo" : r.receiptHidden ? "hidden" : r.values.deleted ? "deleted" : "live");
+    const kindOf = r => (r.held ? "held" : r.pending ? "pending" : r.receiptHidden ? "hidden" : S.edit?.id === r.id ? "live" : undo.has(r.id) ? "undo" : r.values.deleted ? "deleted" : "live");
     const visible = new Set(), visited = new Set(), order = [], seen = new Set();
     const markVis = r => {
       if (visited.has(r.id)) return visible.has(r.id);
@@ -835,7 +998,7 @@ function renderDiscussion(parent, options = {}) {
     for (const r of kids.get("") || []) walk(r, 0, null);
     for (const r of all) if (!seen.has(r.id)) walk(r, 0, null);
     const live = order.filter(e => e.kind === "live" || e.kind === "held");
-    const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
+    const pinned = new Set([draft.parentId, S.edit?.id, draft.confirm?.id].filter(Boolean));
     const latest = new Set(live.map((e, i) => [e, i]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i).slice(0, peek).map(([e]) => e.record.id));
     if (pinRoot) { const first = live.find(e => e.depth === 0); if (first) latest.add(first.record.id); }
     const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
@@ -889,7 +1052,7 @@ function renderDiscussion(parent, options = {}) {
       const c = draft.confirm?.id === id && manage && !base.readOnly;
       detail = [layout.undo.get(id)?.mode || "", manage, base.readOnly, layout.lifecycleAllowed, purgeAllowed, conflicted(record), c, c ? layout.liveReplies(record) : 0];
     } else {
-      const editing = own && !base.readOnly && draft.editId === id, { origin, cut } = layout.ancestry(record), attribution = attributionOf(base.api, record);
+      const editing = own && !base.readOnly && S.edit?.id === id && S.edit.drawn, { origin, cut } = layout.ancestry(record), attribution = attributionOf(base.api, record);
       Object.assign(row, { editing, cut, origin, attribution, replies: (own || manage) ? layout.liveReplies(record) : 0 });
       detail = [
         record.heads, Object.keys(record.conflicts || {}), record.values.text, login, labelOf(base.members, login), base.colors.get(login) ?? null,
@@ -971,7 +1134,7 @@ function renderDiscussion(parent, options = {}) {
       showBody(shown);
       state.body = shown;
       if (pending.state === "failed") {
-        loadingKit().markFailed(main, { message: pending.message, retry: () => retryPost(pending) });
+        loadingKit().markFailed(main, { message: pending.message || t(CLOSED_BEFORE_SAVED), retry: () => retryPost(pending) });
         kitBtn(main, { label: t("Edit"), icon: "pencil", variant: "link", size: "small", onClick: () => editFailedPost(pending) }, "orbit-discussion-pending-edit");
       } else loadingKit().markPending(el);
     } else if (kind !== "live") {
@@ -1035,18 +1198,7 @@ function renderDiscussion(parent, options = {}) {
     ];
     if (tools && (row.own || row.manage)) {
       if (row.own) {
-        const edit = action(tools, "pencil", "Edit", () => {
-          if (draft.editId === id) { S.editEditor?.focus(); return; }
-          if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) draft.editDrafts = { ...draft.editDrafts, [draft.editId]: draft.editText };
-          const orig = record.values.text || "", saved = draft.editDrafts?.[id];
-          Object.assign(draft, {
-            editId: id, editOriginal: orig, editText: saved !== undefined ? saved : orig,
-            editHeads: revision(record), resolve: false, editActor: api.getActor(), editContext: safe(() => topicRevision(api), {}),
-          });
-          S.actionError = "";
-          refresh();
-          S.editEditor?.focus();
-        });
+        const edit = action(tools, "pencil", "Edit", () => (S.edit?.id === id ? S.edit.editor?.focus() : editRecord(id)));
         state.controls.push([edit, !base.writable || row.cut]);
       }
       if (!record.values.parentId && (row.own || typeof api?.comments?.resolve === "function")) {
@@ -1085,7 +1237,8 @@ function renderDiscussion(parent, options = {}) {
     if (st.body) { st.body.el.remove(); st.body.more.remove(); }
     if (st.edit) {
       release(st.edit.owner);
-      if (S.editForm === st.edit.form) { if (S.lastEditor === S.editEditor) S.lastEditor = null; S.editForm = S.editEditor = S.editError = null; }
+      if (S.lastEditor && st.edit.form.contains(S.lastEditor.el)) S.lastEditor = null;
+      if (S.edit?.form === st.edit.form) S.edit.form = S.edit.editor = S.edit.error = null;
     }
     if (st.confirm && S.confirmBox === st.confirm) { S.releaseConfirm(); S.releaseConfirm = () => {}; S.confirmBox = null; }
     st.el.remove();
@@ -1131,7 +1284,8 @@ function renderDiscussion(parent, options = {}) {
     const members = memberList(api), actor = api?.getActor(), access = adminAccess(api, actor), colors = new Map();
     for (const r of list) { const l = r.values.owner; if (l && !colors.has(l)) colors.set(l, personColor(l, members)); }
     const base = { api, actor, members, access, writable, readOnly: archived, canHealthy: healthyLifecycle(api), colors, providerId: providerId(api), language: language() };
-    settlePosts(list);
+    settlePosts(api);
+    if (!archived) reopenEdit(list, actor);
     const layout = threadLayout(api, list, base);
     S.ui.fold.hidden = !layout.foldable || (pinRoot && layout.foldedNow);
     root.classList.toggle("is-folded", layout.foldedNow);
@@ -1186,6 +1340,7 @@ function renderDiscussion(parent, options = {}) {
 
   function refresh() {
     if (!S.alive) return;
+    adoptDraft();
     if (S.expanded) buildShell();
     const api = provider();
     if (!S.ui || !S.expanded) {
@@ -1198,11 +1353,13 @@ function renderDiscussion(parent, options = {}) {
       list = records(api); writable = available(api); archived = isArchived(api);
       gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
       if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
+      rescueEdits(api);
     });
+    if (draft.notice && onView()) { draft.notice.close(); draft.notice = null; }
     S.writableNow = writable;
     const path = renderPath(), ui = S.ui;
-    if (S.previewPath !== path) { S.previewPath = path; S.composer?.refreshPreview(); S.editEditor?.refreshPreview(); }
-    if (S.composer && S.composer.getValue() !== (draft.text || "") && !S.composer.hasFocus()) S.composer.setValue(draft.text || "");
+    if (S.previewPath !== path) { S.previewPath = path; S.composer?.refreshPreview(); S.edit?.editor?.refreshPreview(); }
+    showText();
     refreshToggle(api, list);
     const hasDraft = hasDraftText(), resolved = safe(() => resolvedTopic(api), false);
     const topicRoot = safe(() => (topicKind === "document" ? api?.get("comment", topicId) : null));
@@ -1241,10 +1398,10 @@ function renderDiscussion(parent, options = {}) {
     if (S.measurePending) scheduleMeasure();
     ui.closeAll.disabled = S.busy;
     updateComposer();
-    const target = draft.editId && S.editError && ui.thread.contains(S.editError) ? S.editError : ui.editorBox.hidden ? ui.status : ui.error;
-    for (const el of [ui.error, S.editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
-    if (target !== ui.status) { target.textContent = S.actionError; target.hidden = !S.actionError; }
-    else if (S.actionError) { ui.status.textContent = S.actionError; ui.status.hidden = false; }
+    const say = (line, message) => { if (line) { line.textContent = message; line.hidden = !message; } };
+    say(S.edit?.error, S.edit?.message);
+    say(ui.error, ui.editorBox.hidden ? "" : S.actionError);
+    if (S.actionError && ui.editorBox.hidden) say(ui.status, S.actionError);
     if (S.focusWanted && S.lastEditor && !ui.body.hidden && root.isConnected && (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === doc.documentElement)) {
       safe(() => S.lastEditor.focus());
     }
@@ -1300,9 +1457,28 @@ function renderDiscussion(parent, options = {}) {
   };
 
   const handle = { key, root, get alive() { return S.alive; }, open: openInline, close: () => setOpen(false) };
-  const member = { root, refresh: () => refresh() };
+  const member = {
+    root, onView, editRecord, get draft() { return draft; }, refresh: () => refresh(),
+    edits: id => S.edit?.id === id,
+    leaveEdit(id) { if (S.edit?.id === id) { S.edit = null; refresh(); } },
+    editSaved(id, text, record) {
+      const edit = S.edit;
+      if (edit?.id !== id) return;
+      if (edit.text === text) { this.leaveEdit(id); return; }
+      Object.assign(edit, { original: text, shown: text, heads: revision(record) });
+      for (const n of edit.notes.splice(0)) n.remove();
+    },
+    showText() { showText(); updateComposer(); },
+    tell(message, id = "") {
+      if (id && S.edit?.id === id) S.edit.message = message; else S.actionError = message;
+      refresh();
+    },
+  };
   const teardown = () => {
+    const { edit } = S;
+    S.edit = null;
     hub.delete(member);
+    if (edit && draft.editDrafts?.[edit.id]) safe(() => views().find(v => v.onView())?.editRecord(edit.id, false));
     watch(false);
     S.releaseConfirm();
     if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
@@ -1324,8 +1500,8 @@ function renderDiscussion(parent, options = {}) {
     isOpen: { get: () => S.expanded },
     isFolded: { get: () => isFolded() },
     count: { get: () => S.count },
-    editing: { get: () => Boolean(S.composer?.hasFocus() || S.composer?.composing || S.editEditor?.hasFocus() || S.editEditor?.composing) },
-    composing: { get: () => Boolean(S.composer?.composing || S.editEditor?.composing) },
+    editing: { get: () => Boolean(S.composer?.hasFocus() || S.composer?.composing || S.edit?.editor?.hasFocus() || S.edit?.editor?.composing) },
+    composing: { get: () => Boolean(S.composer?.composing || S.edit?.editor?.composing) },
   });
   hub.add(member);
   if (S.expanded) buildShell();
