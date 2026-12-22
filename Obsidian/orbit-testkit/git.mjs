@@ -174,8 +174,8 @@ export function createGitLab(t, { files = { "README.md": "init\n" }, branch = TE
 
 export function createGitRunner(gate, { cwd, env, now = null }) {
   const running = new Set();
-  const leaveIndexLocked = () => {
-    const lock = nodePath.join(cwd, ".git", "index.lock");
+  const leaveIndexLocked = index => {
+    const lock = `${index ?? nodePath.join(cwd, ".git", "index")}.lock`;
     nodeFs.writeFileSync(lock, "");
     if (now) nodeFs.utimesSync(lock, now() / 1000, now() / 1000);
   };
@@ -203,7 +203,7 @@ export function createGitRunner(gate, { cwd, env, now = null }) {
       real = [...running].at(-1);
       return work;
     };
-    const half = HOLDS_INDEX.has(name) ? leaveIndexLocked : write ? () => {} : null;
+    const half = HOLDS_INDEX.has(name) ? () => leaveIndexLocked(options?.env?.GIT_INDEX_FILE) : write ? () => {} : null;
     gate.perform({ op: `git ${name}`, target: rest.join(" "), write }, { whole, half, turn: true }).then(
       ({ stdout, stderr }) => callback(null, stdout, stderr),
       error => callback(error, error.stdout ?? Buffer.alloc(0), Buffer.isBuffer(error.stderr) ? error.stderr : Buffer.from(String(error.stderr ?? ""))),

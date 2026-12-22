@@ -48,20 +48,22 @@ describe("a device that ends in the middle of a sync", () => {
     });
   }
 
-  it("a killed Git command that held the index stops the sync until the member removes its lock", async t => {
-    const team = await createTeam(t, { devices: ["bob"], files: NOTE });
-    const [bob] = team.devices;
-    await bob.sync();
-    bob.write("notes/b.md", "b\n");
-    bob.gate.cutWith(entry => (entry.op === "git update-index" ? "inside" : null));
-    const ended = new Promise(resolve => bob.gate.program.endings.add(resolve));
-    void bob.engine.cycle("manual");
-    await team.clock.until(ended);
-    bob.gate.cutWith(null);
-    bob.restart();
-    assert.equal((await bob.sync()).state, "waiting");
-    assert.equal(await bob.clearStaleLock(), true);
-    await team.converged();
-    assert.equal(team.lab.remoteText("notes/b.md"), "b\n");
-  });
+  for (const [label, index, state] of [["bob: git update-index", "the commit's own index needs nobody's help", "synced"], ["bob: git update-index #2", "the vault's index stops the sync until the member removes its lock", "waiting"]]) {
+    it(`a killed Git command that held ${index}`, async t => {
+      const team = await createTeam(t, { devices: ["bob"], files: NOTE });
+      const [bob] = team.devices;
+      await bob.sync();
+      bob.write("notes/b.md", "b\n");
+      bob.gate.cutWith(entry => (entry.label === label ? "inside" : null));
+      const ended = new Promise(resolve => bob.gate.program.endings.add(resolve));
+      void bob.engine.cycle("manual");
+      await team.clock.until(ended);
+      bob.gate.cutWith(null);
+      bob.restart();
+      assert.equal((await bob.sync()).state, state);
+      assert.equal(await bob.clearStaleLock(), state === "waiting");
+      await team.converged();
+      assert.equal(team.lab.remoteText("notes/b.md"), "b\n");
+    });
+  }
 });

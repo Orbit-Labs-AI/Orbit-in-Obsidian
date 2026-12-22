@@ -794,6 +794,18 @@ describe("overlay: toast", () => {
     assert.deepEqual(doc.querySelectorAll(".orbit-ui-toast-text").map(node => node.textContent), ["two", "three", "four"]);
   });
 
+  it("a fourth toast takes the place of one that would go by itself, never of one that stays until it is answered", () => {
+    const environment = setup(), { doc, overlay } = environment, ended = [];
+    const show = (text, timeoutMs) => overlay.toast(doc, { text, timeoutMs, onClose: reason => ended.push([text, reason]) });
+    for (const [text, timeoutMs] of [["kept", 0], ["two", 4000], ["three", 4000], ["four", 4000]]) show(text, timeoutMs);
+    environment.flushFrames();
+    environment.tick(100);
+    const shown = () => doc.querySelectorAll(".orbit-ui-toast-text").map(node => node.textContent);
+    assert.deepEqual([shown(), ended], [["kept", "three", "four"], [["two", "limit"]]]);
+    environment.tick(5000);
+    assert.deepEqual([shown(), ended.slice(1)], [["kept"], [["three", "timeout"], ["four", "timeout"]]]);
+  });
+
   it("runs its action once and closes", () => {
     const environment = setup();
     const { doc, overlay } = environment;

@@ -188,6 +188,42 @@ describe("the quick vote", () => {
     assert.equal(second.calls.more[0].title, "Dinner?");
   });
 
+  it("closed with words in it, or by a change of account, offers them to their author in the full dialog; a sent, handed over or untouched one offers nothing", async () => {
+    const ways = {
+      "Escape": ({ vote }) => vote.close("escape"),
+      "another account": ({ host }) => { host.device.as("bob"); host.app.workspace.trigger("orbit-identity:changed"); },
+      "a save that fails after it was closed": async ({ host, vote }) => { const gate = host.device.holdNextWrite(); void vote.submit(); await host.settle(); vote.close("escape"); gate.reject(new Error("EBUSY")); await host.settle(12); },
+      "sent": async ({ host, vote }) => { void vote.submit(); await host.settle(12); },
+      "handed over": ({ host, vote }) => { vote.more(); for (const modal of [...host.plugin.modals]) { modal.discarded = true; modal.close(); } },
+      "untouched": ({ vote, panel }) => { panel.querySelector("[data-field=\"question\"]").value = ""; panel.querySelector("[data-field=\"options\"]").value = ""; vote.close("escape"); },
+    };
+    for (const [way, run] of Object.entries(ways)) {
+      const { createEditor } = require("./helpers/mock-env.cjs");
+      const host = await dialogHost(), { app, plugin } = host, file = { path: "Team/Plan.md", extension: "md" }, editor = createEditor("Text");
+      app.vault.getAbstractFileByPath = () => file;
+      app.workspace.getLeavesOfType = () => [{ view: { file, editor } }];
+      plugin.offerStartUndo = () => {};
+      const source = host.load("orbit-decisions/src/blocks.js").commandSource(app, editor, { file, editor });
+      const vote = host.withDocument(() => plugin.quickVote(source)), panel = host.doc.querySelector(".orbit-decisions-quick");
+      host.type(panel.querySelector("[data-field=\"question\"]"), "Private question");
+      host.type(panel.querySelector("[data-field=\"options\"]"), "Tea\nCoffee");
+      const globals = globalThis.activeDocument;
+      globalThis.activeDocument = host.doc;
+      try { await run({ host, vote, panel }); } finally { globalThis.activeDocument = globals; }
+      assert.equal(host.doc.querySelector(".orbit-decisions-quick"), null, way);
+      host.env.flushFrames();
+      const undo = host.doc.body.querySelectorAll("[data-action=\"toast-action\"]");
+      assert.equal(undo.length, ["sent", "handed over", "untouched"].includes(way) ? 0 : 1, way);
+      if (!undo.length) continue;
+      host.device.as("alice");
+      host.click(undo[0]);
+      await host.settle();
+      const [modal] = host.plugin.modals;
+      assert.deepEqual([modal.titleInput.value, modal.optionsInput.value], ["Private question", "Tea\nCoffee"], way);
+      modal.close();
+    }
+  });
+
   it("at most one quick vote is open", async () => {
     const { host, vote } = await quickVote();
     const { QuickVote } = host.load("orbit-decisions/src/modals.js");
