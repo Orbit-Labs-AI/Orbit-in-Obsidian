@@ -171,7 +171,7 @@ class ReminderView extends ItemView {
       startShown: "", startSkeleton: null, startProgress: null, snapshotStore: null, relabelNeeded: false,
       panes: new Map(), tabBoxes: new Map(), slots: new WeakMap(), measuring: new Set(),
       renders: { running: 0, waiting: [] }, scrolled: 0, gripping: false, stalled: 0,
-      timers: new Set(), docCleanups: new Set(), replies: new ReplyBoxes(this),
+      timers: new Set(), docCleanups: new Set(), rowErrors: new Map(), replies: new ReplyBoxes(this),
     });
   }
   getViewType() { return VIEW; }
@@ -548,7 +548,7 @@ class ReminderView extends ItemView {
       const ctrl = e?.currentTarget?.nodeType === 1 ? e.currentTarget : null;
       const row = hasCls(ctrl, "orbit-notify-row") ? ctrl : null;
       if (row?.orbitRunning) return row.orbitRunning;
-      error.textContent = "";
+      this.sayOn(error, "");
     const run = loading().runBusy(row ? null : ctrl, async () => {
       if (!this.plugin.sameIdentity(actor, api)) throw new Error(ERR.changed);
       const rev = this.plugin.markRevision || 0, res = await fn(ctrl, e?.type ? e : null);
@@ -556,15 +556,19 @@ class ReminderView extends ItemView {
       if ((this.plugin.markRevision || 0) === rev) this.plugin.changed();
       if (this.alive) void this.render(true);
     }).catch(err => {
-      if (!this.alive) return;
-      const id = !error.isConnected && error.closest?.(".orbit-notify-row")?.dataset.id;
-      const target = error.isConnected ? error : (id && qs(rowsOf(this.shell?.list).find(i => i.dataset.id === id), ".orbit-notify-row-error")) || error;
-      target.textContent = t(err?.message || ERR.unavailable);
+      if (this.alive) this.sayOn(error, t(err?.message || ERR.unavailable));
     });
       if (!row) return run;
       row.orbitRunning = run;
       return run.finally(() => { if (row.orbitRunning === run) row.orbitRunning = null; });
     };
+  }
+  sayOn(error, text) {
+    const key = error.dataset.row || "";
+    if (text && key) this.rowErrors.set(key, text); else this.rowErrors.delete(key);
+    const line = error.isConnected ? error : key && qs(rowsOf(this.shell?.list).find(row => row.dataset.key === key), ".orbit-notify-row-error");
+    if (line) line.textContent = text;
+    else if (text) { this.viewError = text; void this.render(true); }
   }
   renderList(shell, data) {
     const list = shell.list, doc = list.ownerDocument;
@@ -824,7 +828,9 @@ class ReminderView extends ItemView {
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
     const slotEl = slot ? node(main, "div", undefined, "orbit-notify-excerpt-slot") : null;
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions");
-    const error = node(main, "p", undefined, "orbit-notify-row-error");
+    const error = node(main, "p", undefined, "orbit-notify-row-error"), key = this.rowKey(row, data);
+    error.dataset.row = key;
+    error.textContent = this.rowErrors.get(key) || "";
     sa(error, "role", "alert");
     const mk = fn => (fn ? this.rowAction(data.actor, data.api, error, fn) : null);
     return { item, main, top, meta, error, slot: slotEl, bar, open: mk(open), archive: mk(archive), unread: mk(unread) };
@@ -1307,7 +1313,7 @@ class ReminderView extends ItemView {
   overflow(parent, entries, error) {
     if (!entries.length) return;
     const id = parent.closest?.(".orbit-notify-row")?.dataset.id || "";
-    const safe = fn => () => { try { fn(); } catch (e) { error.textContent = t(e?.message || ERR.unavailable); } };
+    const safe = fn => () => { try { fn(); } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); } };
     const menus = this.building || (this.menus ||= new Map());
     if (id) menus.set(id, [...(menus.get(id) || []), ...entries.map(([l, , fn, a]) => ({ action: a || "", label: t(l), run: safe(fn) }))]);
     const el = iconBtn(parent, "more-horizontal", "More actions", e => {
@@ -1358,7 +1364,7 @@ class ReminderView extends ItemView {
                 await p.setDue(actor, api, row.targetId, due);
                 p.markTodos([row.id], true, { quiet: true });
               })({}));
-            } catch (e) { error.textContent = t(e?.message || ERR.unavailable); }
+            } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); }
           }, "due"]);
         }
       } else openDoc(src);
@@ -1547,11 +1553,13 @@ class ReminderView extends ItemView {
     const panes = this.tabBoxes?.size ? [...this.tabBoxes.values()].flatMap(e => [...e.panes.values()]) : [...this.panes.values()];
     const drawn = new Set(panes.flatMap(p => [...p.drawn.keys()]));
     for (const [k, e] of [...this.excerpts]) if (!drawn.has(e.id) || this.byRow.get(e.id) !== k) this.dropExcerpt(k);
+    const keys = new Set(panes.flatMap(p => [...p.drawn.values()].map(rec => rec.node.dataset.key)));
+    for (const key of [...this.rowErrors.keys()]) if (!keys.has(key)) this.rowErrors.delete(key);
   }
   forget() {
     for (const k of [...this.excerpts.keys()]) this.dropExcerpt(k);
     this.resetPanes();
-    for (const m of [this.excerpts, this.byRow, this.texts, this.expanded, this.replies]) m.clear();
+    for (const m of [this.excerpts, this.byRow, this.texts, this.expanded, this.rowErrors, this.replies]) m.clear();
     this.viewError = this.viewNote = "";
     this.shownApi = this.data = this.todoViewMemo = this.activityUnreadMemo = this.groupsMemo = null;
     this.stalled = 0;
