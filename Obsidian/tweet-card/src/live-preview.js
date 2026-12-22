@@ -6,7 +6,7 @@ const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
 const { LINE_PREFIX, protectedLines, insideBlock, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = require('./links');
 const { setCardWidth } = require('./render');
-const { refusalOf } = require('./controls');
+const { editorTarget, refusalOf } = require('./controls');
 
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
@@ -86,7 +86,7 @@ function cardDecorations(plugin, view) {
     return empty;
   }
   if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return empty;
-  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return empty;
+  if (plugin.skips(editorTarget(state.field(editorInfoField, false)))) return empty;
   let builder = null;
   let lineDeco = null;
   let hideDeco = null;
@@ -228,7 +228,9 @@ function renderLinks(plugin, el, ctx) {
 }
 
 function pasteLink(plugin, evt, editor, info) {
-  if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
+  if (evt.defaultPrevented || !plugin.settings.pasteLinks) return false;
+  const target = editorTarget(info);
+  if (plugin.skips(target)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
   if (!/^https?:\/\/[^\s<>]+$/i.test(url)) return false;
   try {
@@ -236,7 +238,7 @@ function pasteLink(plugin, evt, editor, info) {
   } catch {
     return false;
   }
-  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, info?.file?.path)) {
+  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, target)) {
     return false;
   }
   const cur = editor.getCursor();
