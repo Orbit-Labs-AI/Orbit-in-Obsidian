@@ -39,15 +39,19 @@ async function place(fs, from, to) { if (await occupy(fs, from, to)) await fs.un
 
 async function replaceFile(fs, { file, fresh = null, claim, holds, retire = taken => fs.unlink(taken) }) {
   await fs.mkdir(nodePath.dirname(claim), { recursive: true });
-  let claimed = true, doubled = false;
+  let claimed = true, known = false, doubled = false;
   try { await move(fs, file, claim); } catch (err) { if (!isGone(err)) throw err; claimed = false; }
   try {
-    if (!await holds(claimed ? claim : null)) throw Object.assign(new Error("The file holds something else."), { code: "EEXIST" });
-    if (fresh) doubled = await occupy(fs, fresh, file);
+    known = await holds(claimed ? claim : null);
+    if (known && fresh) doubled = await occupy(fs, fresh, file);
   } catch (err) {
-    if (claimed) await place(fs, claim, file).catch(again => { if (!isTaken(again)) throw again; });
-    if (isTaken(err)) return false;
-    throw err;
+    if (!isTaken(err)) { if (claimed) await place(fs, claim, file); throw err; }
+    if (claimed) await fs.unlink(claim);
+    return false;
+  }
+  if (!known) {
+    if (claimed) await place(fs, claim, file).catch(err => { if (!isTaken(err)) throw err; });
+    return false;
   }
   if (claimed) await retire(claim);
   if (doubled) await fs.unlink(fresh).catch(() => {});

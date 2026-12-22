@@ -13,7 +13,7 @@ const TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000, ENDING_GRACE_MS = 10000, BL
 const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i;
 const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
 const MUTATING = new Set([
-  "merge", "checkout", "commit", "update-index", "reset", "rm",
+  "merge", "checkout", "checkout-index", "commit", "update-index", "reset", "rm",
   "read-tree", "write-tree", "commit-tree", "update-ref", "hook", "maintenance", "commit-graph",
 ]);
 const ERR_LINE = /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/;
@@ -229,7 +229,7 @@ async function listTree(git, tree, flags, paths, { ok = [0, 128] } = {}) {
 async function lsTreeBlobs(git, tree, paths, options) {
   const out = new Map();
   for (const entry of await listTree(git, tree, [], paths, options)) {
-    const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
   return out;

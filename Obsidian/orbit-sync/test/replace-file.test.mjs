@@ -72,6 +72,15 @@ describe("a file that is replaced", () => {
     });
   }
 
+  it("leaves nothing of the old one behind when a newer one took its place meanwhile, but keeps a text that nobody expected", async () => {
+    for (const [expected, left] of [[FILES[NOTE], [NEW]], ["another text\n", [NEW, OLD]]]) {
+      const disk = createMemoryDisk(FILES);
+      disk.faults.after("rename", { path: NOTE }, () => disk.outside.write(NOTE, "saved in between\n"));
+      assert.equal(await swap(disk, { expected }), false);
+      assert.deepEqual([disk.text(NOTE), disk.paths("scratch")], ["saved in between\n", left]);
+    }
+  });
+
   it("is the old or the new one, or lies whole beside its place, wherever the program ends", async () => {
     const seen = new Set();
     await everyCrash({
