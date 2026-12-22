@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -127,6 +127,86 @@ test("when the versions of sync.json the maintainers' history must read exceed S
     assert.equal(chain.error, "unreadable");
     assert.ok(blobBytesRead(reads).every(bytes => bytes < 1024), blobBytesRead(reads).join(", "));
   } finally { s.cleanup(); }
+});
+
+const timedOut = what => Object.assign(new Error(`Git timed out: git ${what}`), { code: "TIMEOUT" });
+const isHistory = args => args[0] === "log" && args.includes("--name-only");
+const isManifest = args => args[0] === "show" && args[1]?.endsWith("collaboration-plugins.json");
+
+async function deviceOf(s, login) {
+  const dir = s.clone(login), { git } = gitWith(dir, s.env);
+  return { dir, git, config: configSyncFor(dir, { git, login, plugins: pluginManager(["demo", "orbit-sync"]) }).config };
+}
+
+function failing(git, method, matches) {
+  const original = git[method], state = { left: 0, tries: 0, tookMs: 0 };
+  git[method] = async (args, opts) => {
+    if (!matches(args)) return original(args, opts);
+    state.tries += 1;
+    if (state.left-- <= 0) return original(args, opts);
+    if (state.tookMs) mock.timers.setTime(Date.now() + state.tookMs);
+    throw timedOut(args[0]);
+  };
+  return state;
+}
+
+for (const [what, method, matches] of [["the maintainers' history", "text", isHistory], ["the plugin list", "run", isManifest]]) {
+  test(`one failed read of ${what} costs one try: the next check reads it again`, async () => {
+    const s = scratch(), restore = installWindow();
+    heldSet().clear();
+    trust.clearTrustCaches();
+    try {
+      team(s);
+      const { git, config } = await deviceOf(s, "carol"), fault = failing(git, method, matches);
+      fault.left = 1;
+      assert.equal((await config.verifyObsidian(MAIN)).reason, method === "text" ? "unreadable" : "manifest-read-failed");
+      assert.equal((await config.verifyObsidian(MAIN)).trusted, true);
+      assert.equal(fault.tries, 2);
+    } finally { restore(); s.cleanup(); }
+  });
+
+  test(`a read of ${what} that ran into its time limit is not repeated for every file, and is tried again after four times as long`, async () => {
+    const s = scratch(), restore = installWindow();
+    heldSet().clear();
+    trust.clearTrustCaches();
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    try {
+      team(s);
+      const { git, config } = await deviceOf(s, "carol"), fault = failing(git, method, matches);
+      Object.assign(fault, { left: 2, tookMs: 60000 });
+      for (let file = 0; file < 5; file++) assert.equal((await config.verifyObsidian(MAIN)).trusted, false);
+      assert.equal(fault.tries, 1, "one wait for the whole pass");
+      mock.timers.setTime(Date.now() + 239000);
+      await config.verifyObsidian(MAIN);
+      assert.equal(fault.tries, 1);
+      mock.timers.setTime(Date.now() + 1000);
+      assert.equal((await config.verifyObsidian(MAIN)).trusted, false);
+      assert.equal(fault.tries, 2);
+      mock.timers.setTime(Date.now() + 240000);
+      assert.equal((await config.verifyObsidian(MAIN)).trusted, true);
+    } finally { mock.timers.reset(); restore(); s.cleanup(); }
+  });
+}
+
+test("a version that Git could not read once is neither a deleted nor a foreign one, and nothing wrong is remembered about it", async () => {
+  const s = scratch(), restore = installWindow();
+  heldSet().clear();
+  try {
+    team(s);
+    s.commit(s.maint, "the maintainer updates the build", { [MAIN]: WORSE, "Tools/obsidian/collaboration-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": sha256(WORSE) } } } }) });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    for (const [login, matches] of [["carol", args => args[0] === "cat-file" && args[1] === "blob"], ["dave", args => args[0] === "cat-file" && args[1].startsWith("--batch-check")]]) {
+      trust.clearTrustCaches();
+      const { git, config } = await deviceOf(s, login), run = git.run;
+      await config.authorship(SYNC);
+      let broken = true;
+      git.run = async (args, opts) => (broken && matches(args) ? (opts?.ok?.includes(128) ? { code: 128, stdout: Buffer.alloc(0), stderr: "fatal: unable to read object" } : Promise.reject(timedOut("cat-file"))) : run(args, opts));
+      const res = await config.verifyObsidian(MAIN, { checkWorktree: false });
+      assert.deepEqual([res.trusted, res.reason], [false, "unreadable"], login);
+      broken = false;
+      assert.equal((await config.verifyObsidian(MAIN, { checkWorktree: false })).trusted, true, login);
+    }
+  } finally { restore(); s.cleanup(); }
 });
 
 test("a pull whose authors cannot be checked leaves the plugin build and the plugin list this device ran, held and reported, and deletes and turns off nothing", async () => {

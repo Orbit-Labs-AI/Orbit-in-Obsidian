@@ -1,0 +1,299 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createTeam, eachOrder, build, release, listOf, file, notices, syncFile, SYNC, MANIFEST, LIST, APP } from "./held-device.mjs";
+
+const MAIN = file("tasks"), STYLES = file("tasks", "styles.css"), SNIPPET = ".obsidian/snippets/team.css", THEME = ".obsidian/themes/Team/theme.css";
+const V1 = build("tasks", "v1").files, V2 = build("tasks", "v2").files, V3 = build("tasks", "v3").files;
+const base = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks"]), ...release({ tasks: "v1" }), [APP]: "{\"a\":1}", [SNIPPET]: ".team{}\n", [THEME]: ".theme{}\n" };
+const timedOut = what => Object.assign(new Error(`Git timed out: git ${what}`), { code: "TIMEOUT" });
+
+async function withTeam(files, work) {
+  const team = createTeam(files);
+  try { await work(team); } finally { team.cleanup(); }
+}
+function unreadable(device) {
+  const text = device.git.text, state = { on: true };
+  device.git.text = async (args, opts) => { if (state.on && args[0] === "log") throw timedOut("log"); return text(args, opts); };
+  return state;
+}
+const skipped = device => device.engine.status().skipped.map(item => item.path).sort();
+
+for (const order of eachOrder) {
+  test(`a maintainer's second device never publishes the build it kept back, also after a restart, and takes the update once the plugin list names it (${order})`, () => withTeam(base, async team => {
+    const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start(order);
+    team.push("the update, before its entry in the plugin list", V2);
+    await second.cycle();
+    assert.equal(second.read(MAIN), V1[MAIN]);
+    await second.restart(order);
+    await second.cycle();
+    assert.equal(team.remote(MAIN), V2[MAIN], "the team keeps its update");
+    assert.equal(second.read(MAIN), V1[MAIN], "the device keeps what it ran");
+    assert.deepEqual(skipped(second), Object.keys(V2).sort(), "and the status names the files");
+    team.push("the plugin list follows", listOf({ tasks: "v2" }));
+    await second.cycle("timer");
+    assert.equal(second.read(MAIN), V2[MAIN]);
+    await second.cycle("timer");
+    assert.deepEqual([second.plugins.plugins.tasks.version, second.record().paths, skipped(second), second.status()], ["v2", {}, [], []]);
+    assert.equal([...second.config.problems.keys()].some(key => key.includes("plugins/tasks")), false);
+  }));
+
+  test(`a forged build, snippet and theme never reach a member's disk again after a restart (${order})`, () => withTeam(base, async team => {
+    const carol = await team.device("carol", { enabled: ["tasks"] }).start(order);
+    team.push("bob replaces them", { [MAIN]: "EVIL\n", [SNIPPET]: "/* EVIL */\n", [THEME]: "/* EVIL */\n" }, "bob");
+    await carol.cycle();
+    await carol.quit();
+    carol.open();
+    const written = [], put = carol.config.putFile.bind(carol.config), undo = carol.engine.checkoutHead.bind(carol.engine);
+    carol.config.putFile = async (p, bytes) => { await put(p, bytes); written.push(carol.read(p)); };
+    carol.engine.checkoutHead = async paths => { await undo(paths); written.push(...paths.map(carol.read)); };
+    await carol.start(order);
+    await carol.cycle();
+    assert.deepEqual([MAIN, SNIPPET, THEME].map(carol.read), [V1[MAIN], base[SNIPPET], base[THEME]]);
+    assert.equal(written.some(text => /EVIL/.test(text || "")), false, "not even for a moment");
+  }));
+}
+
+for (const order of ["settings first", "engine first"]) {
+  test(`a setting held after one unreadable history is taken over after the restart, and never published in its old version (${order})`, () => withTeam(base, async team => {
+    const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start(order);
+    team.push("a setting changes", { [APP]: "{\"a\":2}" });
+    unreadable(second);
+    await second.cycle();
+    assert.equal(second.read(APP), "{\"a\":1}");
+    await second.restart(order);
+    await second.cycle();
+    assert.deepEqual([second.read(APP), team.remote(APP)], ["{\"a\":2}", "{\"a\":2}"]);
+  }));
+}
+
+test("files held because the history could not be read are taken in the first cycle that can read it, without another pull", () => withTeam(base, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  team.push("a setting and an update", { [APP]: "{\"a\":2}", ...release({ tasks: "v2" }) });
+  const fault = unreadable(bob);
+  await bob.cycle();
+  assert.deepEqual([bob.read(APP), bob.read(MAIN), bob.plugins.plugins.tasks.version], ["{\"a\":1}", V1[MAIN], "v1"]);
+  assert.ok(bob.config.problems.has(`unverified-${APP}`));
+  fault.on = false;
+  await bob.cycle();
+  assert.deepEqual([bob.read(APP), bob.read(MAIN), bob.plugins.plugins.tasks.version], ["{\"a\":2}", V2[MAIN], "v2"]);
+  assert.deepEqual([...bob.config.problems.keys()].filter(key => key.startsWith("unverified-")), [], "nothing solved stays in the panel");
+}));
+
+test("a device that lost its record judges HEAD's version before it undoes a file, and keeps the maintainers' version", () => withTeam(base, async team => {
+  const carol = await team.device("carol", { enabled: ["tasks"] }).start();
+  team.push("bob replaces the snippet", { [SNIPPET]: "/* EVIL */\n" }, "bob");
+  await carol.cycle();
+  await carol.quit();
+  fs.rmSync(path.join(carol.dir, ".git/orbit-sync/held-config.json"));
+  carol.open();
+  await carol.start("engine first");
+  assert.equal(carol.read(SNIPPET), base[SNIPPET]);
+  carol.write(SNIPPET, ".mine{}\n");
+  await carol.cycle();
+  assert.equal(carol.read(SNIPPET), ".mine{}\n", "a member's own edit stays on this device meanwhile");
+  assert.match(team.remote(SNIPPET), /EVIL/, "and a member's device publishes nothing");
+}));
+
+test("a snippet or theme that only looks like the shared types.json is checked like every other one", () => withTeam({ ...base, ".obsidian/snippets/types.json.css": ".a{}\n", ".obsidian/themes/types.json/theme.css": ".b{}\n" }, async team => {
+  const carol = await team.device("carol").start();
+  team.push("bob replaces them", { ".obsidian/snippets/types.json.css": "/* EVIL */\n", ".obsidian/themes/types.json/theme.css": "/* EVIL */\n" }, "bob");
+  await carol.cycle();
+  assert.deepEqual([carol.read(".obsidian/snippets/types.json.css"), carol.read(".obsidian/themes/types.json/theme.css")], [".a{}\n", ".b{}\n"]);
+}));
+
+test("a HEAD that Git could not list changes neither a kept file nor the record", () => withTeam(base, async team => {
+  const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start();
+  team.push("the update, before its entry in the plugin list", V2);
+  await second.cycle();
+  const run = second.git.run, text = second.git.text, listing = args => args[0] === "ls-tree" && args[1] === "-z", record = second.record();
+  second.git.text = async (args, opts) => { if (!listing(args)) return text(args, opts); if (opts?.ok?.includes(128)) return ""; throw Object.assign(new Error("fatal: not a tree object"), { code: 128 }); };
+  second.config.headBlobMemo = null;
+  await second.config.settleConfig();
+  Object.assign(second.git, { run, text });
+  assert.deepEqual([second.read(MAIN), second.record()], [V1[MAIN], record]);
+}));
+
+test("a maintainer's own install over a kept build goes out", () => withTeam(base, async team => {
+  const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start();
+  team.push("the update, before its entry in the plugin list", V2);
+  await second.cycle();
+  for (const [p, text] of Object.entries(release({ tasks: "v3" }))) second.write(p, text);
+  await second.cycle();
+  assert.equal(second.read(MAIN), V3[MAIN]);
+  assert.equal(team.remote(MAIN), V3[MAIN]);
+  assert.deepEqual(second.record().paths, {});
+}));
+
+test("an install that is written while the record is being settled is not overwritten by the version that just became trusted", () => withTeam(base, async team => {
+  const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start();
+  team.push("the update, before its entry in the plugin list", V2);
+  await second.cycle();
+  team.push("the plugin list follows", listOf({ tasks: "v2" }));
+  const save = second.config.held.save.bind(second.config.held);
+  second.config.held.save = async () => { for (const [p, text] of Object.entries(V3)) second.write(p, text); second.config.held.save = save; return save(); };
+  await second.cycle();
+  assert.equal(second.read(MAIN), V3[MAIN]);
+}));
+
+test("a maintainer's edit of a kept setting joins the team's newer one instead of taking it back", () => withTeam({ ...base, [APP]: "{\n  \"a\": 1,\n  \"b\": 1,\n  \"c\": 1\n}\n" }, async team => {
+  const second = await team.device("second", { login: "maint" }).start();
+  team.push("b changes", { [APP]: "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 1\n}\n" });
+  const fault = unreadable(second);
+  await second.cycle();
+  second.write(APP, "{\n  \"a\": 5,\n  \"b\": 1,\n  \"c\": 1\n}\n");
+  fault.on = false;
+  await second.cycle();
+  assert.deepEqual(JSON.parse(team.remote(APP)), { a: 5, b: 2, c: 1 });
+  assert.deepEqual(JSON.parse(second.read(APP)), { a: 5, b: 2, c: 1 });
+}));
+
+test("a maintainer's device puts the maintainers' version back for everyone, but waits while the author may be a maintainer", () => withTeam(base, async team => {
+  const second = await team.device("second", { login: "maint" }).start();
+  second.config.rosterKnown = () => false;
+  team.push("somebody changes the snippet", { [SNIPPET]: "/* EVIL */\n" }, "bob");
+  await second.cycle();
+  await second.cycle();
+  assert.equal(second.read(SNIPPET), base[SNIPPET]);
+  assert.match(team.remote(SNIPPET), /EVIL/, "nothing is published before the members are known");
+  second.config.rosterKnown = () => true;
+  await second.cycle();
+  assert.equal(team.remote(SNIPPET), base[SNIPPET]);
+  assert.match(team.lastAuthor(SNIPPET), /^maint: /);
+}));
+
+test("an install that also changes sync.json leaves the next install of the same session free to go out whole", () => withTeam({ ...base, [LIST]: JSON.stringify(["tasks", "board"]), ...release({ tasks: "v1", board: "v1" }) }, async team => {
+  const maint = await team.device("second", { login: "maint", enabled: ["tasks", "board"] }).start();
+  const install = async files => { for (const [p, text] of Object.entries(files)) maint.write(p, text); await maint.cycle(); await maint.cycle(); };
+  await install({ ...release({ tasks: "v2", board: "v2" }), [SYNC]: syncFile(["maint"], { tasks: { policy: "shared" } }) });
+  assert.deepEqual([maint.record().paths, [...maint.config.problems.keys()].filter(key => /plugins/.test(key))], [{}, []]);
+  await install(release({ tasks: "v3", board: "v3" }));
+  assert.deepEqual([MAIN, STYLES, file("board"), file("board", "styles.css")].map(p => /v3/.test(team.remote(p))), [true, true, true, true]);
+}));
+
+for (const fault of ["index lock", "disk error"]) test(`however often a pull fails after a kept file made way for it, the refused version never stays on the disk (${fault})`, () => withTeam(base, async team => {
+  const carol = await team.device("carol", { enabled: ["tasks"] }).start();
+  team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
+  await carol.cycle();
+  team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
+  const run = carol.git.run;
+  let merges = 0, failed = 0, broken = true;
+  carol.git.run = async (args, opts) => {
+    const afterLending = args[0] === "merge" && ++merges % 2 === 0;
+    const recovering = fault === "disk error" && merges === 2 && args[0] === "update-index" && args.includes("--index-info");
+    if (broken && (afterLending || recovering)) {
+      const stderr = fault === "index lock" ? "fatal: Unable to create '.git/index.lock': File exists." : "error: disk I/O failed";
+      if (fault === "index lock" || recovering) failed++;
+      throw Object.assign(new Error(stderr), { stderr, code: 128, args });
+    }
+    return run(args, opts);
+  };
+  for (let pull = 1; pull <= 4; pull++) {
+    await carol.cycle();
+    assert.equal(merges, fault === "index lock" ? pull * 2 : 2);
+    assert.equal(failed, pull);
+    assert.equal(carol.read(MAIN), V1[MAIN]);
+  }
+  broken = false;
+  await carol.cycle();
+  assert.equal(carol.engine.status().state, "synced");
+  assert.equal(carol.read(MAIN), V1[MAIN]);
+  assert.deepEqual(fs.readdirSync(path.join(carol.dir, ".obsidian/plugins/tasks")).sort(), ["main.js", "manifest.json", "styles.css"], "no conflict copy");
+}));
+
+for (const inThisWindow of [true, false]) {
+  test(`what a build without this record kept back on a maintainer's device is held on, after ${inThisWindow ? "a reload in the same window" : "a new start"}`, () => withTeam(base, async team => {
+    const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start("settings first");
+    team.push("the update, before its entry in the plugin list", V2);
+    await second.cycle();
+    await second.quit();
+    fs.rmSync(path.join(second.dir, ".git/orbit-sync/held-config.json"));
+    if (inThisWindow) for (const p of Object.keys(V2)) (globalThis[Symbol.for("orbit-sync.rolled-back")] ||= new Set()).add(p);
+    second.open();
+    await second.start("engine first");
+    assert.equal(team.remote(MAIN), V2[MAIN]);
+    assert.equal(second.read(MAIN), V1[MAIN]);
+    await second.cycle();
+    assert.deepEqual([team.remote(MAIN), second.record().paths[MAIN].reason], [V2[MAIN], "manifest"]);
+  }));
+}
+
+test("handing the device to Obsidian Git leaves no kept version of a maintainers' file for it to commit", () => withTeam(base, async team => {
+  const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start();
+  team.push("the update, before its entry in the plugin list", V2);
+  await second.cycle();
+  assert.ok(second.status().length > 0);
+  await second.plugin.releaseObsidianGit();
+  assert.deepEqual(second.status(), []);
+  await second.cycle();
+  assert.equal(second.read(MAIN), V1[MAIN], "Orbit Sync keeps its own version again when it is back");
+}));
+
+test("a trusted version is never written through a link, neither of the file nor of its folder", () => withTeam(base, async team => {
+  const carol = await team.device("carol").start(), outside = path.join(team.s.root, "outside");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "team.css"), "private\n");
+  const snippets = path.join(carol.dir, ".obsidian/snippets"), target = path.join(snippets, "team.css");
+  fs.rmSync(target);
+  fs.symlinkSync(path.join(outside, "team.css"), target);
+  await carol.config.putFile(SNIPPET, Buffer.from("new\n"));
+  assert.deepEqual([fs.lstatSync(target).isSymbolicLink(), carol.read(SNIPPET)], [false, "new\n"]);
+  fs.rmSync(snippets, { recursive: true });
+  fs.symlinkSync(outside, snippets);
+  assert.equal(await carol.config.putBlob(SNIPPET, team.s.git(carol.dir, "rev-parse", `HEAD:${SNIPPET}`).trim()), false);
+  assert.ok(carol.config.problems.has(`restore-${SNIPPET}`));
+  assert.equal(fs.readFileSync(path.join(outside, "team.css"), "utf8"), "private\n");
+}));
+
+test("a check of the settings that a pull overtakes judges the new files by the new history, and remembers nothing wrong", () => withTeam(base, async team => {
+  const { trust } = await import("./config-fixtures.mjs");
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  bob.config.resetTrustMemo("");
+  trust.clearTrustCaches();
+  team.push("an update", release({ tasks: "v2" }));
+  const authorship = trust.authorship;
+  let goOn = null, waiting = null;
+  const reached = new Promise(resolve => { waiting = resolve; });
+  trust.authorship = async (git, p, ...rest) => { if (p === MAIN && !goOn) { const pulled = new Promise(resolve => { goOn = resolve; }); waiting(); await pulled; } return authorship(git, p, ...rest); };
+  try {
+    const check = bob.config.serial(() => bob.config.applyAll({ startup: false }));
+    await reached;
+    await bob.engine.cycle("manual");
+    goOn();
+    await check;
+  } finally { trust.authorship = authorship; }
+  await bob.settle();
+  assert.deepEqual([bob.read(MAIN), bob.record().paths], [V2[MAIN], {}]);
+  assert.equal((await bob.config.verifyPluginBuild("tasks")).ok, true);
+}));
+
+test("a check of the settings that meets a half-written pull waits for the cycle and looks again before it writes", () => withTeam(base, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start(), { s } = team;
+  team.push("an update", release({ tasks: "v2" }));
+  s.git(bob.dir, "fetch", "-q", "origin", "collab");
+  let landed = null;
+  const cycle = bob.engine.exclusive(() => new Promise(resolve => { landed = resolve; }));
+  for (const [p, text] of Object.entries(release({ tasks: "v2" }))) bob.write(p, text);
+  const repair = bob.config.restoreTrusted(MAIN);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(bob.read(MAIN), V2[MAIN], "nothing is written while the cycle runs");
+  s.git(bob.dir, "reset", "-q", "--hard", "origin/collab");
+  landed();
+  await cycle;
+  assert.equal(await repair, true);
+  assert.equal(bob.read(MAIN), V2[MAIN]);
+}));
+
+test("a kept build is told once per plugin, without naming the maintainer as a stranger", () => withTeam(base, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  notices.length = 0;
+  team.push("the update, before its entry in the plugin list", V2);
+  await bob.cycle();
+  const told = notices.filter(text => /tasks/.test(text));
+  assert.equal(told.length, 1, told.join("\n"));
+  assert.doesNotMatch(told[0], /@maint/);
+  await bob.restart();
+  assert.deepEqual(notices.filter(text => /tasks/.test(text)), [], "a restart does not say it again");
+  assert.ok(bob.config.problems.has(`untrusted-${MAIN}`), "the panel still does");
+}));

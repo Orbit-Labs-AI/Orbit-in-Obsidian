@@ -22,6 +22,36 @@ async function quickVote(options = {}) {
 }
 
 describe("the quick vote", () => {
+  it("Turn into a vote follows the same selected list through a pull and refuses a changed selection", async () => {
+    const { createEditor } = require("./helpers/mock-env.cjs");
+    const host = await dialogHost({ format: 1 }), { plugin, app } = host;
+    const file = { path: "Team/Plan.md", extension: "md" }, editor = createEditor("Question?\n- A\n- B\nEnd"), view = { file, editor };
+    let line = 1, click;
+    app.vault.getAbstractFileByPath = () => file;
+    app.workspace.getLeavesOfType = () => [{ view }];
+    editor.somethingSelected = () => true;
+    editor.getCursor = which => ({ line: line + (which === "to" ? 2 : 0), ch: 0 });
+    const menu = { addItem: add => add({ setTitle() {}, onClick: fn => { click = fn; } }) };
+    plugin.offerStartUndo = () => {};
+    plugin.offerListVote(menu, editor, view);
+    editor.replaceRange("Notes\nPending approval\n", { line: 0, ch: 0 });
+    line += 2;
+    host.withDocument(click);
+    host.click(host.doc.querySelector(".orbit-decisions-quick [data-action=start]"));
+    await host.settle();
+    assert.match(editor.getValue(), /^Notes\nPending approval\nQuestion\?\n```orbit-decision\n/);
+    assert.match(editor.getValue(), /```\nEnd$/);
+    assert.equal(host.api.list("decision").length, 1);
+
+    editor.replaceRange("- A\n- B\n", { line: 0, ch: 0 });
+    line = 0;
+    plugin.offerListVote(menu, editor, view);
+    editor.replaceRange(" changed", { line: 1, ch: 3 });
+    host.withDocument(click);
+    assert.ok(!host.doc.querySelector(".orbit-decisions-quick"));
+    assert.equal(host.api.list("decision").length, 1);
+  });
+
   it("opens as one kit overlay at the cursor, takes focus in the question and leaves nothing behind when it closes", async () => {
     const { host, vote, panel, baseline, openQuickVote } = await quickVote();
     assert.ok(panel.classList.contains("orbit-ui-overlay"));

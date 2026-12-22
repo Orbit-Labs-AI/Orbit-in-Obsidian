@@ -371,7 +371,7 @@ esac
             access: { can: () => ({ ok: true, enforced: true, owners: ["yhyfhgs"] }) },
           },
         },
-        "orbit-sync": { local: { gitBinary: gitPath } },
+        "orbit-sync": { local: { gitBinary: gitPath }, api: { readTeamFile: name => app.vault.adapter.read(`Tools/obsidian/${name}`) } },
       },
       enabledPlugins: ["orbit-identity", "orbit-sync"],
     });
