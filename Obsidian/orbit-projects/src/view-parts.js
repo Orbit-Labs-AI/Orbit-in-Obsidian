@@ -129,6 +129,7 @@ function rowSignature(e) {
   return s;
 }
 
+const listUrl = (repo, tab, state, b) => `${webBase(b)}/${repo}/${tab}?q=${encodeURIComponent(`is:${tab === "pulls" ? "pr" : "issue"}${state === "all" ? "" : ` is:${state}`}`)}`;
 const itemUrl = (e, b) => httpsUrl(e?.url) || (e?.repo && e.number ? `${webBase(b)}/${e.repo}/${e.kind === "pull" ? "pull" : "issues"}/${e.number}` : "");
 
 function person(plugin, parent, login) {
@@ -189,6 +190,6 @@ function destroyAll(obj, keys) { for (const k of keys) { obj[k]?.dispose?.(); ob
 module.exports = {
   STALE_AFTER_MS, MAX_ROW_LABELS, MAX_ROW_PEOPLE, stateWord, stateOf, stateKindOf, reviewDecisionOf, reviewChipOf,
   checksKindOf, checksNote, runStateOf, runKindOf, involves, searchTextOf, filterWords, matchesWords, peopleOf,
-  rowSignature, webBase, itemUrl, person, openExternal, copyText, errorText, popupMenu,
+  rowSignature, webBase, listUrl, itemUrl, person, openExternal, copyText, errorText, popupMenu,
   makeLoader, markAction, actionButton, onceKey, destroyAll,
 };

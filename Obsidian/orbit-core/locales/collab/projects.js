@@ -101,6 +101,7 @@ module.exports = Object.assign({}, require("./common"), {
   "{section} could not be refreshed; showing the saved copy.": "{section}刷新失败，显示的是上次读取的内容。",
   "Only part of this list was loaded. {reason}": "只读到列表的一部分。{reason}",
   "This conversation is too long to show in full; its newest replies are on GitHub.": "讨论太长，这里没有显示全部，最新的回复请到 GitHub 查看。",
+  "Only the newest {count} are loaded here; older ones are on GitHub.": "这里只加载最新的 {count} 条，更早的请到 GitHub 查看。",
   "Only the first {count} files are shown here; the rest are on GitHub.": "这里只显示前 {count} 个文件，其余请到 GitHub 查看。",
   "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
   "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
