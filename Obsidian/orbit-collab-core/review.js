@@ -323,6 +323,10 @@ class ReviewService {
     const { page, isSure } = this.placeOf(decision, p);
     return page === p || (isSure ? false : null);
   }
+  endOf(id) {
+    const decision = typeof id === "string" && !this.disposed ? this.plugin.api?.get?.("decision", id) : null;
+    return (decision && isReviewDecision(decision.values) && this.placeOf(decision).end) || null;
+  }
   transition(p, to, { expected } = {}) { return this.move(this.plugin.getActor(), p, to, { expected }); }
   move(actor, p, to, options) { return this.enqueue(p, () => this.step(actor, p, to, options)); }
   enqueue(p, work) {

@@ -268,7 +268,7 @@ class DocumentLifecycle {
     } catch { return []; }
   }
   deletionsAt(p, since = 0) {
-    return this.passages(p).filter(e => e.event === "deleted" && !e.exit?.to && e.at >= since).map(({ at, commit }) => ({ at, commit }));
+    return this.passages(p).filter(e => e.event === "deleted" && !e.exit?.to && e.at >= since).map(({ at, by, commit }) => ({ at, by, commit }));
   }
   deletedPaths() {
     try {

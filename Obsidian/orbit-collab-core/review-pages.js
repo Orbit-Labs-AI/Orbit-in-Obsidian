@@ -52,7 +52,7 @@ function pageOfReview(decision, holders, { locate = path => path, reviewAt = () 
   if (heirs.length) return found(heirs.length === 1 ? heirs[0] : "");
   if (isAtName && ends.every(({ at }) => at < lastStepAt(decision))) return found(page);
   const unread = isAtName || !ends.length ? holders.filter(path => !birthOf(history.eventsOf(path), path)) : [];
-  return unread.length === 1 ? found(unread[0], false) : found("");
+  return unread.length === 1 ? found(unread[0], false) : { ...found(""), end: ends.length && history.isRead() ? { path: own, ...ends.at(-1) } : null };
 }
 
 function vacatedAt(path, sources) {
