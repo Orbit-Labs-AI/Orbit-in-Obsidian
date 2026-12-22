@@ -87,6 +87,30 @@ test("a reply under way is back in its card with its text after the inbox was cl
   await again.onClose();
 }));
 
+test("a language switch and a reload of Identity keep a reply under way: the text and the focus stay, and the buttons follow the language", () => scene({}, async ({ api, plugin, view, card, field, reply, doc }, env) => {
+  const labels = () => [...card().querySelectorAll(".orbit-notify-composer button")].map(button => button.textContent);
+  let language = "zh-CN";
+  env.i18n.configureI18n(() => language);
+  env.host.app.workspace.trigger("orbit-language:changed");
+  await env.advance(1000);
+  reply("Half a sentence");
+  assert.deepEqual(labels(), ["发送", "取消"]);
+  language = "en";
+  env.host.app.workspace.trigger("orbit-language:changed");
+  await env.advance(1000);
+  assert.equal(field()?.value, "Half a sentence");
+  assert.deepEqual(labels(), ["Send", "Cancel"]);
+  field().focus();
+  const reloaded = { ...api };
+  env.host.app.plugins.plugins["orbit-identity"] = { api: reloaded };
+  plugin.snapshot = async () => ({ actor: reloaded.getActor(), api: reloaded, rows: [], signature: "reloaded" });
+  env.host.app.workspace.trigger("orbit-identity:loaded");
+  await env.advance(1000);
+  assert.ok(view.shownApi === reloaded, "the inbox shows the reloaded Identity");
+  assert.equal(field()?.value, "Half a sentence");
+  same(doc.activeElement, field(), "the focus is back in the reply field");
+}));
+
 test("Reply on a card whose newer comment leads turns the reply under way to that comment and keeps its text", () => scene({}, async ({ card, field, reply, newer, posted }, env) => {
   const input = reply("Thanks, both");
   await newer();

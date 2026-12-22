@@ -224,7 +224,7 @@ class ReminderView extends ItemView {
     this.contentEl.replaceChildren();
     this.shell = null;
     if (full) { this.forget(); this.hasLive = false; this.actor = undefined; }
-    else { this.resetPanes(); this.shownApi = this.data = null; }
+    else { this.resetPanes(); this.replies.clear(); this.shownApi = this.data = null; }
     this.endStart();
     this.banners.clear();
     this.startShown = "";
@@ -571,7 +571,7 @@ class ReminderView extends ItemView {
     else if (text) { this.viewError = text; void this.render(true); }
   }
   renderList(shell, data) {
-    const list = shell.list, doc = list.ownerDocument;
+    const list = shell.list, doc = list.ownerDocument, typing = this.replies.typing(doc);
     this.data = data;
     this.endStart();
     if (data.error) {
@@ -627,7 +627,7 @@ class ReminderView extends ItemView {
       }
       if (same) { this.times(list); this.tick(); this.writeSnapshot(data); return; }
     }
-    const active = doc.activeElement, typing = this.replies.typing(doc), focus = !typing && list.contains(active) ? this.focusPoint(list, active) : null;
+    const active = doc.activeElement, focus = !typing && list.contains(active) ? this.focusPoint(list, active) : null;
     const places = built ? new Map() : this.places(list), top = built ? 0 : list.scrollTop;
     const firstPaint = Math.max(1, Math.ceil(24 / Math.max(1, plan.filter(([, , o]) => o).length)));
     let opened = 0;
