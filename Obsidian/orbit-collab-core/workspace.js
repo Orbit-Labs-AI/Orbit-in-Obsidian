@@ -2191,21 +2191,33 @@ class WorkspaceService {
       return pinned;
     });
   }
-  async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite } = {}) {
+  async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite, notes } = {}) {
     this.assertWrite();
     if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.");
     if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.");
+    let mentions = this.mentionsWith(id, taskId, link);
+    const task = this.get(taskId), mention = this.get(id);
+    if (mentions && link && !mention.source.stable && sameJson(task.heads, expectedHeads)) {
+      try {
+        const { source } = await this.pinTask(id, { expectedHeads: mention.heads, beforeWrite });
+        if (source.path === task.source.path) expectedHeads = this.get(taskId)?.heads || expectedHeads;
+      } catch (e) { notes?.push?.(errMsg(e)); }
+      mentions = this.mentionsWith(id, taskId, link);
+    }
+    return mentions ? this.updateTask(taskId, { mentions }, { expectedHeads, beforeWrite }) : this.get(taskId);
+  }
+  mentionsWith(id, taskId, link) {
     const task = this.get(taskId);
     if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.");
     if (!task.source.personal) fail("Only tasks in member task notes can link mentions.");
     const cur = Array.isArray(task.values.mentions) ? task.values.mentions : [];
-    if (!link) return cur.includes(id) ? this.updateTask(taskId, { mentions: cur.filter(x => x !== id) }, { expectedHeads, beforeWrite }) : task;
+    if (!link) return cur.includes(id) ? cur.filter(x => x !== id) : null;
     const mention = this.get(id);
     if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.");
-    if (cur.includes(id)) return task;
+    if (cur.includes(id)) return null;
     const holder = this.findRecord(i => i.source.managed && i.id !== taskId && (i.values.sourceId === id || (i.values.mentions || []).includes(id)));
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
-    return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads, beforeWrite });
+    return [...cur, id];
   }
   promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse, beforeWrite } = {}) {

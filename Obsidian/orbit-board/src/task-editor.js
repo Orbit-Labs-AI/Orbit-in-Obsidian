@@ -11,7 +11,7 @@ const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy, short,
   taskTitle, friendly, fileName, sourceMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
-  changedFields, changedElsewhere, renderConflicts, canShowStatus, errorText, localDay, options, kitControls,
+  changedFields, changedElsewhere, renderConflicts, canShowStatus, errorText, unpinnedText, localDay, options, kitControls,
   adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath,
   noteAccessRefusal, taskCreateTargetPath,
 } = require("./ui");
@@ -553,10 +553,7 @@ class TaskEditorModal extends BoardModal {
       text: t("Created task “{title}”", { title: plainTitleOf(this.created) }),
     }).el;
     done.classList.add("orbit-board-dialog-status");
-    element(this.contentEl, "p", "orbit-board-convert-note").textContent = t(
-      "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.",
-      { reason: errorText(new Error(reason)).replace(/[。.]+$/u, "") },
-    );
+    element(this.contentEl, "p", "orbit-board-convert-note").textContent = unpinnedText(reason);
     const { end } = this.footer(), id = this.created.id;
     kitButton(end, "Open details", () => { this.close(); void this.plugin.run("Open details", () => this.plugin.openTask(id)); }, { mods: ["quiet"] });
     this.primary = kitButton(end, "Close", () => this.close(), { mods: ["primary"] });
