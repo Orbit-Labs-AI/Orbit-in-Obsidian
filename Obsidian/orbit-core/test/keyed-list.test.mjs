@@ -83,6 +83,8 @@ function fixture(env, options = {}) {
   return { container, list, calls, reset };
 }
 
+const pressMore = (env, container) => container.querySelector(".orbit-ui-sentinel-more").dispatchEvent(env.event("click", { bubbles: true }));
+
 async function finish(env, ...promises) {
   await env.drain();
   await Promise.all(promises);
@@ -495,6 +497,47 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     await finish(env, first, second);
     await env.drain();
     assert.equal(rowsOf(container).length, 30);
+  });
+
+  it("Show more pressed while the first page is still drawn in slices keeps every row, in order", async () => {
+    const env = renderEnv();
+    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 4, costMs: 5 });
+    const data = items(90), first = list.set(data);
+    while (rowsOf(container).length < 12) { env.frame(); env.task(); await env.settle(); }
+    pressMore(env, container);
+    await finish(env, first);
+    await env.drain();
+    assert.deepEqual(keysOf(container), ids(data).slice(0, 60));
+    assert.deepEqual(env.pending(), QUIET);
+  });
+
+  it("Show more pressed while a refresh is drawn leaves no row in its old state", async () => {
+    const env = renderEnv();
+    const { list, calls, container } = fixture(env, { more: { page: 30 } });
+    const data = items(400), press = () => pressMore(env, container);
+    await finish(env, list.set(data));
+    for (let page = 0; page < 4; page += 1) { press(); await env.drain(); }
+    assert.equal(rowsOf(container).length, 150);
+    const refresh = list.set(data.map(item => ({ ...item, label: `${item.label} changed` })));
+    env.frame();
+    env.task();
+    press();
+    await finish(env, refresh);
+    await env.drain();
+    assert.equal(calls.update, 150);
+    assert.deepEqual(rowsOf(container).map(row => row.textContent), data.slice(0, 180).map(item => `${item.label} changed`));
+  });
+
+  it("the promise of a set() resolves only when all rows of its pass are drawn, also those that Show more added", async () => {
+    const env = renderEnv();
+    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 4, costMs: 5 });
+    let drawnAt = null;
+    const first = list.set(items(90)).then(() => { drawnAt = rowsOf(container).length; });
+    env.frame();
+    env.task();
+    pressMore(env, container);
+    await finish(env, first);
+    assert.equal(drawnAt, 60);
   });
 
   it("reveal(key) widens the window to a row beyond it and resolves with the row", async () => {

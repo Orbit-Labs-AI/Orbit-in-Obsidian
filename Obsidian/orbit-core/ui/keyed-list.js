@@ -253,7 +253,7 @@ function keyedList(container, options = {}) {
     cur.ended = true;
     if (pass === cur) pass = null;
     for (const fn of cur.unlinks.splice(0)) fn();
-    if (aborting && !cur.controller.signal.aborted) cur.controller.abort();
+    if (aborting) cur.controller.abort();
     cur.queue = [];
     cur.resolve();
   }
@@ -270,9 +270,7 @@ function keyedList(container, options = {}) {
     const controller = new AbortController();
     let resolve;
     const promise = new Promise(done => { resolve = done; });
-    const cur = { controller, queue: [], promise, resolve, unlinks: [], ended: false, scheduled: false };
-    linkAbort(cur, controller.signal);
-    return (pass = cur);
+    return (pass = { controller, queue: [], promise, resolve, unlinks: [], ended: false, running: false });
   }
 
   function materialize(entry, callCtx) {
@@ -283,28 +281,24 @@ function keyedList(container, options = {}) {
     return false;
   }
 
-  function schedulePass(cur) {
-    if (cur.scheduled || cur.ended || !cur.queue.length) return;
-    cur.scheduled = true;
+  function drawQueued(w) {
+    if (disposed || entries.get(w.entry.key) !== w.entry) return;
+    if (w.create) {
+      if (!w.entry.attached && !w.entry.failed && materialize(w.entry, w.context)) {
+        placeRow(container, w.entry.node, refOf(w.ref));
+        w.entry.attached = true;
+      }
+    } else if (w.entry.node && w.entry.drawn !== w.entry.sig) refresh(w.entry, w.context);
+  }
+
+  function runPass(cur) {
+    if (cur.running || cur.ended || !cur.queue.length) return;
+    cur.running = true;
     frameScheduler(win).task(async () => {
-      cur.scheduled = false;
-      if (cur.ended) return;
-      const batch = cur.queue;
-      cur.queue = [];
-      let res;
       try {
-        res = await sliceWork(batch, w => {
-          if (cur.ended || disposed || entries.get(w.entry.key) !== w.entry) return;
-          if (w.create) {
-            if (!w.entry.attached && !w.entry.failed && materialize(w.entry, w.context)) {
-              placeRow(container, w.entry.node, refOf(w.ref));
-              w.entry.attached = true;
-            }
-          } else if (w.entry.node && w.entry.drawn !== w.entry.sig) refresh(w.entry, w.context);
-        }, { win, signal: cur.controller.signal, budgetMs });
-      } catch (err) { report(err); closePass(cur, true); return; }
-      if (cur.ended || !res.done) return;
-      cur.queue.length ? schedulePass(cur) : closePass(cur, false);
+        while (!cur.ended && cur.queue.length) await sliceWork(cur.queue.splice(0), drawQueued, { win, signal: cur.controller.signal, budgetMs });
+        closePass(cur, false);
+      } catch (err) { report(err); closePass(cur, true); }
     }, { signal: cur.controller.signal });
   }
 
@@ -313,7 +307,7 @@ function keyedList(container, options = {}) {
     linkAbort(cur, signal);
     if (cur.ended) return Promise.resolve();
     cur.queue.push(...queue);
-    schedulePass(cur);
+    runPass(cur);
     return cur.promise;
   }
 
