@@ -5,6 +5,8 @@ module.exports = {
   "Orbit Sync could not check {plugin} against the team manifest; the update stays on this device until it can.": "Orbit Sync 暂时无法按团队清单核对 {plugin}，核对前更新只保留在本机。",
   "{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.": "{plugin} 已在本机更新，但与团队清单不符；请先更新清单，再共享这个版本。",
   "This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.": "本机无法确认这段历史的首份维护者名单，仍保留原名单。请联系维护者核对仓库历史。",
+  "This device cannot tell from the vault's history who maintains the team. What the team protects and new top-level folders stay here for now and are not lost; your other notes sync. Ask a maintainer to check the vault's history.": "这台设备无法从仓库历史中确认谁在维护团队设置。团队保护的内容和新建的顶层文件夹先留在本机，不会丢失；其他笔记照常同步。请联系维护者核对仓库历史。",
+  "This vault was cloned without its full history, so this device cannot verify who maintains the team. What the team protects stays here for now and is not lost. Run git fetch --unshallow in the vault's folder, then restart Obsidian.": "这个仓库是浅克隆，缺少早先的历史，这台设备无法确认谁在维护团队设置。团队保护的内容先留在本机，不会丢失。请在仓库文件夹里运行 git fetch --unshallow，然后重启 Obsidian。",
   "plugin update waiting for the team manifest": "插件更新暂留本机，等待核对团队清单",
   "{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.": "{path} 被 @{login} 修改，且没有维护者的版本；本设备保留它现在的内容，既不应用也不共享。",
   "Orbit Sync could not check who wrote {path}; this device keeps it as it is until it can.": "Orbit Sync 无法确认 {path} 由谁写入；在能确认之前，本设备保留它现在的内容。",

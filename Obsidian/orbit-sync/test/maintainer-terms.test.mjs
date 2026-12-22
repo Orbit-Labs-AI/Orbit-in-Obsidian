@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { require, syncFile } from "./config-fixtures.mjs";
 import { SYNC, NOTE, device, joined, team } from "./team-device.mjs";
 
 const { signsIn } = require("../../orbit-core/collab/document-records");
-const { changesIn } = require("../src/maintainer-terms");
+const { MaintainerTerms, changesIn } = require("../src/maintainer-terms");
 const { scratchRepos } = require("./engine-helpers.cjs");
 const FOLDER = "Collaboration/records/tasks-db/2026-12", recordsOf = login => `${FOLDER}/${login}--one.jsonl`, STATE = ".obsidian/plugins/orbit-sync/config-state.json";
 const page = name => `Pages/${name}.md`, bodyOf = (owner = "alice") => `---\nAuthor: [alice]\nOwner: ${owner}\n---\n\nText\n`;
@@ -97,6 +98,33 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     }
   });
 
+  it("a clone whose history was cut off verifies the list of today and cannot tell who was on it before, so what somebody else had restricted stays closed", async t => {
+    const s = carolsTeam(t, { pages: { Closed: "alice" }, carols: sets("carol", "Closed", "owner") }), folder = path.join(s.root, "cut"), [closed] = signsIn(s.read(s.carol, recordsOf("carol")));
+    names(s, ["maint"]);
+    s.git(s.root, "clone", "-q", "--depth", "1", pathToFileURL(s.remote).href, folder);
+    for (const [option, value] of [["user.name", "bob"], ["user.email", "bob@users.noreply.github.com"], ["commit.gpgsign", "false"]]) s.git(folder, "config", option, value);
+    const cut = device(s, "bob", { folder });
+    cut.write(page("Closed"), bodyOf().replace("Text", "Text by bob"));
+    await cut.sync();
+    assert.deepEqual([cut.config.trustedMaintainers(), cut.config.wroteAsMaintainer("carol", closed), cut.config.wroteAsMaintainer("maint", "any line"), cut.held()], [["maint"], null, true, [page("Closed")]]);
+    s.git(folder, "fetch", "-q", "--unshallow");
+    cut.restart();
+    await cut.sync();
+    assert.deepEqual([cut.config.wroteAsMaintainer("carol", closed), cut.held()], [true, [page("Closed")]]);
+  });
+
+  it("a maintainer's own device asks again too when Git could not say what somebody had written", async t => {
+    const s = carolsTeam(t, { pages: { Closed: "alice" }, carols: sets("carol", "Closed", "owner") }), maint = device(s, "maint"), [closed] = signsIn(s.read(s.carol, recordsOf("carol")));
+    names(s, ["maint"]);
+    maint.faults.failing = args => args[0] === "ls-tree" && args.some(arg => arg.endsWith("tasks-db"));
+    await maint.sync();
+    assert.equal(maint.config.wroteAsMaintainer("carol", closed), null);
+    maint.faults.failing = null;
+    await maint.sync();
+    for (let turn = 0; turn < 100 && maint.config.wroteAsMaintainer("carol", closed) === null; turn++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(maint.config.wroteAsMaintainer("carol", closed), true);
+  });
+
   it("a team whose list never changed asks Git for nothing, and in a vault without maintainers nobody ever was one", async t => {
     const s = carolsTeam(t, { pages: { Closed: "alice" }, carols: sets("carol", "Closed", "owner") }), bob = await joined(s);
     s.commitAs(s.maint, "another setting", { [SYNC]: syncFile(["maint", "carol"], { dataview: { policy: "local" } }) });
@@ -113,6 +141,15 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
 
 describe("how the list of maintainers changed", () => {
   const version = (sha, maintainers, ...before) => ({ sha, maintainers, before });
+
+  it("leaves a doubt about somebody whom only one of two joined histories names, unless they are a maintainer now", () => {
+    let now = ["maint", "carol"];
+    const terms = new MaintainerTerms({ git: () => null, maintainers: () => now });
+    Object.assign(terms, { changes: [{ commit: "m", roles: { carol: null } }], lines: new Map([["carol", new Map([["a line", null]])]]) });
+    assert.equal(terms.wrote("carol", "a line"), true);
+    now = ["maint"];
+    assert.equal(terms.wrote("carol", "a line"), null);
+  });
 
   it("names at each version only those whose role ended or began there, with the role they had until then", () => {
     assert.deepEqual(changesIn([version("a", ["maint", "carol"]), version("b", ["maint", "dave"], ["maint", "carol"]), version("c", ["maint", "dave"], ["maint", "dave"])]), [{ commit: "b", roles: { dave: false, carol: true } }]);

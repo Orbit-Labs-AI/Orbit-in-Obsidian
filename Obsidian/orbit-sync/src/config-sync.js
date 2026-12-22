@@ -16,7 +16,7 @@ const {
 } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { rulesFor, hookScript, HOOK_MARK } = require("./protection");
-const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
+const { parseProtection, unprovenProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { fileText, readRules, RuleFile } = require("../../orbit-core/storage/rule-file");
 const trust = require("./trust");
 const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
@@ -44,7 +44,7 @@ const MANIFEST_NAMES = new Set(trust.MANIFEST_FILES), SIGNERS_NAMES = new Set(["
 const msgOf = e => String(e?.message || e || "");
 const timeoutMessage = id => t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
 const errTag = e => String(e?.code || e?.name || "Error");
-const unsettled = () => new Error(t("this device cannot confirm yet who wrote it"));
+const unsettled = () => Object.assign(new Error(t("this device cannot confirm yet who wrote it")), { code: "UNSETTLED" });
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
 const sha1 = s => createHash("sha1").update(s).digest("hex");
 const spellingsOf = p => {
@@ -60,7 +60,7 @@ class ConfigSync {
       plugin, app: plugin.app, sync: null, syncError: null, role: "unknown", roleAssumed: false,
       heldFiles: new HeldFiles(this),
       terms: new MaintainerTerms({
-        git: () => this.git, maintainers: () => this.trustedMaintainers(), changed: () => this.teamSettingsChanged(),
+        git: () => this.git, maintainers: () => this.trustedMaintainers(), changed: () => { if (!this.stopped) this.teamSettingsChanged(); },
         failed: e => this.warnOnce("trust.terms-unreadable", { error: errTag(e) }),
       }),
       gitignoreSeen: new Map(), failedPlugins: new Map(), login: null, sharedList: null, appearanceRestored: false, appearanceWrites: null,
@@ -496,15 +496,23 @@ class ConfigSync {
     });
     if (chain.error) return chain;
     if (shared?.signers) await this.noteSigners(shared.signers);
-    const doubtful = chain.ambiguous && (!chain.roster || this.rosterKnown());
+    const doubtful = (chain.ambiguous || chain.unsettled) && (!chain.roster || this.rosterKnown()), isCut = (doubtful || chain.versions.length > 0) && await this.isShallow();
     if (doubtful) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
     if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return chain;
     this.authorityMemo = { head, roster, value: chain };
-    this._setProblem("maintainer-history", doubtful && t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history."));
-    if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha, changesIn(chain.versions));
+    this._setProblem("maintainer-history", doubtful && this.historyProblem(isCut));
+    if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha, isCut ? null : changesIn(chain.versions));
     else if (!chain.ambiguous && !chain.unsettled) void this.terms.follow(this.state.maintainerChanges ||= []);
     return chain;
   }
+  async isShallow() { return this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false); }
+  historyProblem(isCut) {
+    if (isCut) return t("This vault was cloned without its full history, so this device cannot verify who maintains the team. What the team protects stays here for now and is not lost. Run git fetch --unshallow in the vault's folder, then restart Obsidian.");
+    return this.trustedMaintainers().length
+      ? t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.")
+      : t("This device cannot tell from the vault's history who maintains the team. What the team protects and new top-level folders stay here for now and are not lost; your other notes sync. Ask a maintainer to check the vault's history.");
+  }
+  _isTold(error) { return error?.code === "UNSETTLED" && (this.problems.has("maintainer-history") || this.problems.has("signers")); }
   adoptMaintainers(list, root, changes) {
     const next = [...list], changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
     this.authorityList = next;
@@ -674,7 +682,7 @@ class ConfigSync {
     let p = this.teamPath("sync.json"), text = null, who = null;
     this.problems.delete("sync");
     const unread = e => {
-      this.problems.set("sync", t("Could not read {path}: {error}", { path: p, error: msgOf(e) }));
+      if (!this._isTold(e)) this.problems.set("sync", t("Could not read {path}: {error}", { path: p, error: msgOf(e) }));
       if (!this.sync) this.syncError = { error: "unreadable" };
       return false;
     };
@@ -692,10 +700,10 @@ class ConfigSync {
       if (this.git && (this.authorityList === null || !this.state.maintainerChanges)) await this.trustAuthority();
     } catch (e) { return unread(e); }
     if (text == null && who && !who.untracked && !who.sha) {
-      const shallow = await this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false);
+      const shallow = await this.isShallow();
       if (shallow) this.invalidateTrust([p]);
-      else if (who.unsettled) return unread(unsettled());
-      else this.reportUntrusted(p, who.login);
+      if (who.unsettled) return unread(unsettled());
+      if (!shallow) this.reportUntrusted(p, who.login);
       this.problems.set("sync", shallow
         ? t("This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.", { path: p })
         : t("{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.", { path: p }));
@@ -795,12 +803,19 @@ class ConfigSync {
     const who = await this.authorship(path).catch(error => ({ error }));
     const version = who.error || who.unsettled || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}`;
     if (version && before?.version === version) return (this[slot] = { ...before, stamp });
-    const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined);
-    const answer = { ...read, path, stamp, version, unread: read.state === "unusable" && read.text === null };
+    const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined), isUnread = read.state === "unusable" && read.text === null;
+    const committed = isUnread && !read.known && who.unsettled ? await this._committedRules(name, path) : {};
+    const answer = { ...read, ...committed, path, stamp, version, unread: isUnread && !committed.state };
     this[slot] = answer.unread ? undefined : answer;
     if (answer.unread) (this.unread ||= {})[name] = answer;
     if (patient) this._tried(name, !answer.unread);
     return answer;
+  }
+
+  async _committedRules(name, path) {
+    if (!(await this.trustAuthority()).unsettled) return {};
+    const read = await readRules(() => trust.textAtCommit(this.git, "HEAD", path), name === "protection" ? unprovenProtection : text => this._parseAccess(text));
+    return read.state === "unusable" ? { error: read.error } : { ...read, isUnproven: read.value !== null };
   }
 
   async protection() {
@@ -808,13 +823,14 @@ class ConfigSync {
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
     const read = await this.protectionFile(), rules = rulesFor(protectionInForce(read), this.login);
     if (read.state === "unusable") return { rules, hold: true, reason: "protection rules could not be read; held for safety" };
+    if (read.isUnproven) return { rules, hold: true, reason: "held until this device can verify who maintains the team" };
     this._followHook(rules);
     return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
   }
   async privateFolder() {
     await this._readyRole();
-    const { value, state } = await this.protectionFile();
-    return value ? value.privateFolder : state === "missing" ? "" : null;
+    const { value, state, isUnproven } = await this.protectionFile();
+    return isUnproven ? null : value ? value.privateFolder : state === "missing" ? "" : null;
   }
   async protectionFile() {
     const read = await this._rules("protection", { patient: true }), { path, value, error } = read;
@@ -823,7 +839,7 @@ class ConfigSync {
     let problem = "";
     if (read.unread) {
       this.warnOnce("protect.unreadable", { path, error: this._scrubErr(error) });
-      if (this.role !== "maintainer") problem = t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path });
+      if (this.role !== "maintainer" && !this._isTold(error)) problem = t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path });
     } else if (read.state === "unusable") {
       this.warnOnce(`protect.${error.newer ? "newer" : "invalid"}`, { path, detail: msgOf(error), schema: error.newer });
       problem = t("The protection rules ({path}) are damaged or come from a newer version. Until a maintainer repairs the file, members' changes to protected files wait on their devices.", { path });
@@ -851,10 +867,11 @@ class ConfigSync {
   }
   async access() {
     await this._readyRole();
+    const lines = this.terms.follow(this.state.maintainerChanges);
     if (this.role === "maintainer") return null;
     const st = await this.accessFile(), failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
     if (failed?.readError.unknown) return { rules: null, unknown: true, ...failed };
-    await this.terms.follow(this.state.maintainerChanges);
+    await lines;
     return !st?.enforce ? (failed ? { rules: null, ...failed } : null) : this._accessGuard(st, failed);
   }
   async accessAudit() {
@@ -902,7 +919,7 @@ class ConfigSync {
     let problem = "";
     if (read.unread) {
       this.warnOnce("access.unreadable", { path, error: this._scrubErr(error) });
-      problem = read.known
+      problem = this._isTold(error) ? "" : read.known
         ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
         : t("The edit rules ({path}) could not be read, and this device does not know them yet. Your changes wait here and are not lost; they sync once the rules can be read.", { path });
     } else if (read.state === "unusable") {

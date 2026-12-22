@@ -49,8 +49,8 @@ class MaintainerTerms {
     return (this.reading = linesUpTo(this.git(), changes).then(settle, error => { if (this.key === key) { Object.assign(this, { key: "", reading: null }); this.failed(error); } }));
   }
   wrote(login, sign) {
-    const known = this.lines.get(login);
-    if (known?.has(sign)) return known.get(sign);
+    const role = this.lines.get(login)?.get(sign);
+    if (typeof role === "boolean") return role;
     if (this.maintainers().includes(login)) return true;
     return this.changes && !this.changes.some(({ roles }) => Object.hasOwn(roles, login)) ? false : null;
   }
