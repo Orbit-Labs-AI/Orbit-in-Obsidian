@@ -49,13 +49,13 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 ## 所有请求的规则
 
-1. **操作者**是 Agent 所在电脑的那位成员。Agent 替这位成员做事，能做的和他一样多，不会更多。没有请求可以另外指定由谁来做。
-2. **由人决定的事。** Agent 从不自己投票、通过页面审阅、在平票时拍板，也不自己决定别人的内容怎样处理。有些请求要等人决定之后才能发送，各节会写明。
-3. **参数。** 请求不接受的参数会被拒绝，并写明是哪一个，所以拼写错误不会被忽略。
-4. **路径**从知识库的顶层写起，在任何系统上都用 `/`：`Notes/Plan.md`。隐藏、私有和归档的文件夹不开放，多数回答 `HIDDEN_PATH`；只有 Orbit Cards 的请求在那里也能用。
-5. **先读后写。** ID 和版本只能取自回答。写入时要写明以哪个版本为准：`expectedHeads` 是条目的 `heads`，`expectedHash` 和 `expectedSourceHash` 是页面的 `documentHash`。在那之后有人改过，就什么都不写入。只带 `path` 的 `comment.select` 会给出页面的 `documentHash`。
-6. **`agent`** 写作 `{ "harness": "Claude Code", "model": "Opus 5.5" }`，两段文字各 1 到 40 个字符，不能有 `@` 和换行。写下的内容会同时显示 Agent 和操作者。凡是接受它的请求，都应带上。
-7. **`dryRun`。** 有这个参数的请求，只说明会做什么；`dryRun` 为 `false` 时才真正执行。先把说明给人看。
+1. 操作者是 Agent 所在电脑的那位成员。Agent 替这位成员做事，能做的和他一样多，不会更多。没有请求可以另外指定由谁来做。
+2. 有些事由人决定。Agent 从不自己投票、通过页面审阅、在平票时拍板，也不自己决定别人的内容怎样处理。有些请求要等人决定之后才能发送，各节会写明。
+3. 请求不接受的参数会被拒绝，并写明是哪一个，所以拼写错误不会被忽略。
+4. 路径从知识库的顶层写起，在任何系统上都用 `/`：`Notes/Plan.md`。隐藏、私有和归档的文件夹不开放，多数回答 `HIDDEN_PATH`；只有 Orbit Cards 的请求在那里也能用。
+5. 先读后写。ID 和版本只能取自回答。写入时要写明以哪个版本为准：`expectedHeads` 是条目的 `heads`，`expectedHash` 和 `expectedSourceHash` 是页面的 `documentHash`。在那之后有人改过，就什么都不写入。只带 `path` 的 `comment.select` 会给出页面的 `documentHash`。
+6. `agent` 写作 `{ "harness": "Claude Code", "model": "Opus 5.5" }`，两段文字各 1 到 40 个字符，不能有 `@` 和换行。写下的内容会同时显示 Agent 和操作者。凡是接受它的请求，都应带上。
+7. 可以带 `dryRun` 的请求，默认只说明会做什么；`dryRun` 为 `false` 时才真正执行。先把说明给人看。
 
 ## 成员和团队
 
@@ -78,7 +78,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `document.normalize` | `path`、`final` | 整理一个页面的属性。回答 `{ path, kind, changed, changes, details, kept, missing }`；`missing` 只列出缺少什么。`final: true` 还会替换旧版本留下的属性 |
 | `document.normalizeAll` | `dryRun`、`final`、`folder`、`limit` | 对所有页面做同样的事，或只对 `folder` 下面的页面，最多 `limit` 个。回答 `totals`，以及 `rows` 里每个有内容可报告的页面。真正执行要由维护者发送 |
 
-1. 除非表里另有说明，能编辑这个页面或在那里新建页面的人，都可以发送这些请求。属性和页面的共享记录见 `people-and-pages` 页。
+1. 除非表里另有说明，能编辑这个页面或在那里新建页面的人，都可以发送这些请求。属性和页面的共享记录见[成员和页面](contract/people-and-pages.zh-CN.md#七个属性)。
 2. `document.update` 的 `patch` 可以有 `priority`、`permission`、`editors`、`assignees` 和 `decisionId`，它们写入页面的共享记录。只有所有者和维护者可以改 `permission` 和 `editors`。带有 `orbit_kind: document-task` 的页面，还可以有[任务的字段](#任务和提及)，写入页面的属性，但不能有 `links` 和 `mentions`。
 3. `policyRevision` 是共享记录的版本，取自 `workspace.query` 或先前的回答；没有记录时是 `""`。给出它以后，记录如果已经变了，就回答 `CONFLICT`。
 4. `document.update` 说笔记已保存、共享设置没有保存时，先把两处都重新读取，再试一次。
@@ -115,7 +115,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. 先把说明给负责的人看。`choices` 写作 `{ "<key>": "keep" }`，值是 `keep`、`archive` 或 `delete`；附件的键是 `attachment:<path>`。键不认识、条目是 `fixed`、或者 `may` 不允许的选择都会被忽略：要在说明里核对每个条目的 `choice`。Agent 从不自己选择，也不自己用 `accept` 接受文件。
 3. `operation.state` 是 `applied`；有内容留下来时是 `partial`，`errors` 写明是什么、为什么。
 4. `document.restore` 的说明列出 `moves`（会移回的）、`here`（已经在原处的）、`missing`（不见了的，先从回收站或 Git 找回）、`settings`（会恢复编辑权限和优先级的页面）、`items` 和 `attachments`。`unsure` 是 Orbit 无法证明就是当时那份的文件，并附有 `reason`：除非有人看过，并在 `accept` 里写明路径，否则它们留在原处。真正执行时回答 `operations`，留下来的在 `left` 里。
-5. 哪些内容属于页面、每种问题是什么意思，见 `lifecycle` 页。
+5. 哪些内容属于页面，见[文档生命周期](contract/lifecycle.zh-CN.md#哪些内容属于页面)；那里也说明[每种问题是什么意思](contract/lifecycle.zh-CN.md#设备自行做什么)。
 
 ## 审阅
 
@@ -130,7 +130,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. 请人审阅的步骤：写好页面，用 `document.reviewers` 设定审阅人，发送 `review.request`，在任务结束时发送一条 `notify.review`，写上所有 `paths`。
 3. 可以发送 `review.request` 的有：审阅人、作者、能编辑页面的所有人；作者只有 Agent 时，还有上次请求审阅的成员。其他人得到 `FORBIDDEN`。没有审阅人的页面不能审阅。
 4. `bannerPending: true` 表示：这一步已经算数，只是页面里的那一行还没有写入。不要再发一次。
-5. 页面的副本，以及删除后重新写的已通过页面，下次请求时开始自己的审阅。还没有通过的审阅会继续：页面以同样的名称重新写好后，下一次 `review.request` 仍属于原来的审阅。详见 `reviews` 页。
+5. 页面的副本，以及删除后重新写的已通过页面，下次请求时开始自己的审阅。还没有通过的审阅会继续：页面以同样的名称重新写好后，下一次 `review.request` 仍属于原来的审阅。详见[审阅属于哪个页面](contract/reviews.zh-CN.md#审阅属于哪个页面)。
 
 ## 任务和提及
 
@@ -149,14 +149,14 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `board.layout.set` | `nodes` | 移动卡片：`nodes` 是一组 `{ id, x, y, at, base }`。`base` 是你看到的位置，没有时写 `null`。在那之后有人移动过的卡片留在原处，并列在 `conflicts` 里。回答 `{ path, changed }` |
 
 1. 每个条目有 `id`、`heads`、`values` 里的字段、`assignees`，以及 `source` 里的 `path`、`line` 和所在页面的 `documentHash`、`policyRevision`。`relatedIds` 是双方的相关任务，`related` 只有记在这个任务里的。
-2. 任务的字段是 `title`、`description`、`status`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`blockedBy`、`related`、`links`、`mentions`、`decisionId`、`permission`、`editors`、`rank` 和 `archived`。各个字段的值见 `tasks` 页。
+2. 任务的字段是 `title`、`description`、`status`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle`、`parentId`、`blockedBy`、`related`、`links`、`mentions`、`decisionId`、`permission`、`editors`、`rank` 和 `archived`。各个字段的值见[任务和提及](contract/tasks.zh-CN.md#任务页)。
 3. 谁能修改任务，由它的 `permission` 决定；`permission` 和 `editors` 只有它的所有者和维护者能改。
 4. 待办或提及周围的文字变了，它的 ID 可能就失效了。每次写入之前，都要重新查询。
-5. `links` 显示的是关联页面现在的位置。笔记里写的还是以前的路径时，`movedLinks` 会列出它。要保留的链接，按显示的样子发回，它仍然指向原来那个页面。
+5. `links` 显示的是[关联页面](contract/tasks.zh-CN.md#关联的页面)现在的位置。笔记里写的还是以前的路径时，`movedLinks` 会列出它。要保留的链接，按显示的样子发回，它仍然指向原来那个页面。
 
 ## 评论
 
-这些请求由 Orbit Comments 回答，它必须已启用。能看到页面的人都可以在那里评论，没有编辑权限也可以；归档的页面，Agent 不评论。讨论和段落见 `comments` 页。
+这些请求由 Orbit Comments 回答，它必须已启用。能看到页面的人都可以在那里评论，没有编辑权限也可以；归档的页面，Agent 不评论。讨论和段落见[评论](contract/comments.zh-CN.md#讨论)。
 
 | 请求 | 参数 | 回答和规则 |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 4. `values` 必须有 `title` 和 `options`；后者是一组文字，或一组 `{ id, label }`。还可以有 `mode`、`allowOther`、`eligible`、`quorum`、`closesAt`、`priority`、`context` 和 `taskId`。`closesAt` 是 ISO 时间，或者用 `YYYY-MM-DD` 表示那一天结束时。在 `decision.edit` 里，文字或 `id` 已有的选项保留它的选票。
 5. `insert` 是 `{ path }`，再加上其中一个：`line`（放在这一行之后，0 是最前面）、`after`（放在含有这段文字的段落或列表之后）或 `heading`（放在这一节的末尾）。都没有时，投票块放在页面的末尾。`mention` 是 `"all"` 或一组登录名。
 6. 第一次写入之前，会检查所有内容。如果投票块仍然放不进页面，`detail` 是 `insert-failed` 或 `note-failed`：决策已经建立，不要再建一项。
-7. 页面审阅背后的决策不能在这里修改（`review`），只能删除；由审阅来决定它。`detail` 里的其他词，例如 `stale`、`below-quorum` 和 `counting`，见 `decisions` 页。
+7. 页面审阅背后的决策不能在这里修改（`review`），只能删除；由审阅来决定它。`detail` 里的其他词，例如 `stale`、`below-quorum` 和 `counting`，见[决策与投票](contract/decisions.zh-CN.md#错误)。
 
 ## 通知
 
@@ -244,7 +244,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. `title` 是一行，最多 120 个字符；`paths`、`tasks` 和 `decisions` 各最多 20 项，而且必须存在；`days` 是 1 到 90，默认 30。`key` 相同的第二条通知不会发出：这时 `status` 是 `duplicate`，否则是 `posted`。操作者是收件人时，它说明横幅怎样了：`submitted`、`pending`、`folded`（这一类已关闭）、`disabled` 或 `failed`。
 3. `notify.review` 在任务结束时发送一次。没有 `key` 时，相同的内容只发一次。`paths` 里正在等待审阅的页面，如果还没有决策，会补上；补不上时，页面连同 `reason` 列在 `skipped` 里，通知照样发出。有路径不存在时，就不发送。
 4. `scope` 是 `all`（默认）、`mine`（写给提问者的）、`member`（给操作者的，包括收件箱）或 `sent`。`kind`、`path`、`thread` 和 `unread: true` 缩小范围。`order` 是 `newest` 或 `oldest`，`limit` 是 1 到 100，默认 20。一部分最多 32 KiB；取下一部分时，把 `next` 作为 `cursor`，不会漏掉任何一条。
-5. Agent 的已读标记是它自己的，从不影响操作者的。各个分组、标记和通知见 `notifications` 页。
+5. Agent 的已读标记是它自己的，从不影响操作者的。各个分区、标记和通知见[通知收件箱](contract/notifications.zh-CN.md#分区)。
 
 ## 同步
 
@@ -260,7 +260,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `sync.signers` | `action`、`commit`、`fingerprint`、`fingerprints` | `action: "status"`（默认）说明维护者的提交是否必须签名，以及这台设备信任哪些密钥。`"pin"` 信任一个 `fingerprint`（`SHA256:…`）、几个 `fingerprints`，或 `commit` 里的版本；要有维护者写明才发送 |
 
 1. 用 Git 在仓库里工作，或者移动许多文件之前，先暂停，之后再恢复。
-2. 文件夹规则生效时，操作者无权做的修改不会提交（见 `team-files` 页）。`action` 是 `list`（默认）；`ask` 向负责人发出申请；`discard` 换回团队的版本，操作者的版本存入 `.git/orbit-sync/kept/`；`restore` 对删除做同样的事；`keep` 让它继续暂留。它们需要一个 `path`，或几个 `paths`。`dismiss` 清空 `notes`；`clear` 清空 `crossed`，由维护者发送。
+2. 文件夹规则生效时，操作者无权做的修改不会提交，见[暂留的修改](contract/team-files.zh-CN.md#暂留的修改)。`action` 是 `list`（默认）；`ask` 向负责人发出申请；`discard` 换回团队的版本，操作者的版本存入 `.git/orbit-sync/kept/`；`restore` 对删除做同样的事；`keep` 让它继续暂留。它们需要一个 `path`，或几个 `paths`。`dismiss` 清空 `notes`；`clear` 清空 `crossed`，由维护者发送。
 3. `discard` 和 `restore` 之后，`held` 里仍是处理之前的列表；做了什么，看 `result`。`ask` 有几个路径却中途失败时，消息会列出已经发出的申请：不要再发一次。
 4. 这台设备上 Orbit Sync 已关闭，或者由 Obsidian Git 同步时，`sync.now`、`sync.pause`、`sync.deletions`、`discard` 和 `restore` 会被拒绝。
 

@@ -49,13 +49,13 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 
 ## Rules for all requests
 
-1. **The operator** is the member on whose computer the agent works. The agent acts for this member and may do what this member may do, not more. No request takes the name of another member who acts.
-2. **Decisions of people.** An agent never votes, approves a page, breaks a tie or chooses what becomes of other people's work by itself. The sections name the requests that it sends only when a person has decided.
-3. **Parameters.** One that a request does not take is refused and named, so a typing error is never ignored.
-4. **Paths** begin at the top of the vault and use `/` on every system: `Notes/Plan.md`. Hidden folders, private ones and archives are closed, mostly with `HIDDEN_PATH`; only the requests of Orbit Cards work there too.
-5. **Read first.** Take IDs and versions only from answers. A write names the version that it is based on: `expectedHeads` holds the `heads` of the item, `expectedHash` and `expectedSourceHash` the `documentHash` of the page. If somebody has changed it since, nothing is written. `comment.select` with only a `path` gives the `documentHash` of a page.
-6. **`agent`** is `{ "harness": "Claude Code", "model": "Opus 5.5" }`, two texts of 1 to 40 characters without `@` and line breaks. What is written then shows the agent beside the operator. Give it wherever a request takes it.
-7. **`dryRun`.** A request with this parameter only says what it would do, unless `dryRun` is `false`. Show that to the person first.
+1. The operator is the member on whose computer the agent works. The agent acts for this member and may do what this member may do, not more. No request takes the name of another member who acts.
+2. Some decisions belong to people. An agent never votes, approves a page, breaks a tie or chooses what becomes of other people's work by itself. The sections name the requests that it sends only when a person has decided.
+3. A parameter that a request does not take is refused and named, so a typing error is never ignored.
+4. Paths begin at the top of the vault and use `/` on every system: `Notes/Plan.md`. Hidden folders, private ones and archives are closed, mostly with `HIDDEN_PATH`; only the requests of Orbit Cards work there too.
+5. Read before you write. Take IDs and versions only from answers. A write names the version that it is based on: `expectedHeads` holds the `heads` of the item, `expectedHash` and `expectedSourceHash` the `documentHash` of the page. If somebody has changed it since, nothing is written. `comment.select` with only a `path` gives the `documentHash` of a page.
+6. `agent` is `{ "harness": "Claude Code", "model": "Opus 5.5" }`, two texts of 1 to 40 characters without `@` and line breaks. What is written then shows the agent beside the operator. Give it wherever a request takes it.
+7. A request that takes `dryRun` only says what it would do, unless `dryRun` is `false`. Show that to the person first.
 
 ## People and team
 
@@ -78,7 +78,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `document.normalize` | `path`, `final` | Puts the properties of a page in order. Answers `{ path, kind, changed, changes, details, kept, missing }`; what is `missing` it only names. `final: true` also replaces the properties of old builds |
 | `document.normalizeAll` | `dryRun`, `final`, `folder`, `limit` | The same for all pages, or for those below `folder`, at most `limit`. Answers `totals` and in `rows` each page with something to report. To apply it is for maintainers |
 
-1. Unless a row says otherwise, these requests are for everybody who may edit the page, or create it there. The page `people-and-pages` explains the properties and the shared record.
+1. Unless a row says otherwise, these requests are for everybody who may edit the page, or create it there. [People and pages](contract/people-and-pages.md#the-seven-properties) explains the properties and the shared record.
 2. `document.update` takes in `patch` the fields `priority`, `permission`, `editors`, `assignees` and `decisionId`; they go into the shared record of the page. Only the owner and the maintainers change `permission` and `editors`. A page with `orbit_kind: document-task` also takes the [fields of a task](#tasks-and-mentions), except `links` and `mentions`, in its properties.
 3. `policyRevision` is the version of the shared record, from `workspace.query` or an earlier answer, `""` if there is none. When it is given and the record has changed, the answer is `CONFLICT`.
 4. If `document.update` says that the note was saved but not the shared settings, read both again before the next try.
@@ -115,7 +115,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. Show the dry run to the person in charge. `choices` is `{ "<key>": "keep" }` with `keep`, `archive` or `delete`, for attachments with the key `attachment:<path>`. A choice with an unknown key, for an item that is `fixed`, or that `may` does not allow is ignored: look at the `choice` of each item in the dry run. An agent never chooses by itself, nor does it `accept` a file.
 3. `operation.state` is `applied`, or `partial` when something stayed; `errors` says what and why.
 4. The dry run of `document.restore` lists `moves` (what comes back), `here` (what is back already), `missing` (what is gone; get it from the trash or from Git first), `settings` (pages whose permission and priority apply again), `items` and `attachments`. `unsure` are files that Orbit cannot prove to be the recorded ones, with a `reason`: they stay unless a person has looked at them and `accept` names their paths. The real run answers `operations`, and in `left` what stayed.
-5. The page `lifecycle` says what belongs to a page and what each finding means.
+5. [Document lifecycle](contract/lifecycle.md#what-belongs-to-a-page) says what belongs to a page, and also [what each finding means](contract/lifecycle.md#what-devices-do-by-themselves).
 
 ## Reviews
 
@@ -130,7 +130,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 2. The way to a review: write the page, set the reviewers with `document.reviewers`, send `review.request`, and at the end of the task one `notify.review` with all `paths`.
 3. `review.request` is for the reviewers, the authors, everybody who may edit the page, and the member who asked before when only an agent is named as author. Others get `FORBIDDEN`. A page without a reviewer cannot be reviewed.
 4. `bannerPending: true` means: the step counts, only the line in the page is not written yet. Do not send it again.
-5. A copy of a page, and an approved page that was deleted and written anew, get a review of their own with the next request. A review without an approval goes on: when its page was written anew under the same name, the next `review.request` belongs to the same review. The page `reviews` says more.
+5. A copy of a page, and an approved page that was deleted and written anew, get a review of their own with the next request. A review without an approval goes on: when its page was written anew under the same name, the next `review.request` belongs to the same review. See [which page a review belongs to](contract/reviews.md#which-page-a-review-belongs-to).
 
 ## Tasks and mentions
 
@@ -149,14 +149,14 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `board.layout.set` | `nodes` | Moves cards: `nodes` of `{ id, x, y, at, base }`. `base` is the position that you saw, or `null`. If a card was moved since, it stays and stands under `conflicts`. Answers `{ path, changed }` |
 
 1. An item has an `id`, its `heads`, the fields in `values`, the `assignees`, and in `source` the `path`, the `line`, the `documentHash` and the `policyRevision` of its page. `relatedIds` holds the related tasks of both sides, `related` only those that are stored with this task.
-2. The fields of a task are `title`, `description`, `status`, `assignees`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `blockedBy`, `related`, `links`, `mentions`, `decisionId`, `permission`, `editors`, `rank` and `archived`. The page `tasks` has their values.
+2. The fields of a task are `title`, `description`, `status`, `assignees`, `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `blockedBy`, `related`, `links`, `mentions`, `decisionId`, `permission`, `editors`, `rank` and `archived`. [Tasks and mentions](contract/tasks.md#a-task-page) has their values.
 3. A task is changed by those whom its `permission` lets, `permission` and `editors` only by its owner and the maintainers.
 4. An ID can end when the text around a to-do or mention changes. Query again before each write.
-5. `links` shows where each linked page is now. While the note still has an earlier path, `movedLinks` names it. Send the links that stay as they are shown: each keeps the page that it means.
+5. `links` shows where each [linked page](contract/tasks.md#linked-pages) is now. While the note still has an earlier path, `movedLinks` names it. Send the links that stay as they are shown: each keeps the page that it means.
 
 ## Comments
 
-Orbit Comments answers these requests and has to be enabled. Everybody who sees a page may comment there, also without the right to edit it; in the archive no agent comments. The page `comments` explains threads and passages.
+Orbit Comments answers these requests and has to be enabled. Everybody who sees a page may comment there, also without the right to edit it; in the archive no agent comments. [Comments](contract/comments.md#threads) explains threads and passages.
 
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 4. `values` needs a `title` and `options`, a list of labels or of `{ id, label }`. `mode`, `allowOther`, `eligible`, `quorum`, `closesAt`, `priority`, `context` and `taskId` may follow. `closesAt` is an ISO time, or `YYYY-MM-DD` for the end of that day. In `decision.edit` an option with a known label or `id` keeps its votes.
 5. `insert` is `{ path }` with one of these: `line` (after this line; 0 is the top), `after` (after the paragraph or list with this text) or `heading` (at the end of this section). Without one the block goes to the end of the page. `mention` is `"all"` or a list of logins.
 6. Everything is checked before the first write. If the block cannot go into the page all the same, the `detail` is `insert-failed` or `note-failed`: the decision is there, so create no second one.
-7. The decision behind a page review cannot be changed here (`review`), only deleted; its review decides. The page `decisions` explains the other words in `detail`, such as `stale`, `below-quorum` and `counting`.
+7. The decision behind a page review cannot be changed here (`review`), only deleted; its review decides. [Decisions and votes](contract/decisions.md#errors) explains the other words in `detail`, such as `stale`, `below-quorum` and `counting`.
 
 ## Notifications
 
@@ -244,7 +244,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 2. `title` is one line of at most 120 characters; `paths`, `tasks` and `decisions` hold at most 20 entries each, which must exist; `days` is 1 to 90, 30 by default. A second notice with the same `key` is not posted: `status` is then `duplicate`, otherwise `posted`. If the operator is a recipient, it tells what became of the banner: `submitted`, `pending`, `folded` (switched off for this kind), `disabled` or `failed`.
 3. `notify.review` is sent once, at the end of a task. Without a `key` the same content is sent only once. For a page in `paths` that waits for a review it creates the missing decision; if that fails, the page stands in `skipped` with the `reason`, and the notice goes out all the same. A path that does not exist stops it.
 4. `scope` is `all` (default), `mine` (addressed to whoever asks), `member` (for the operator, with the inbox) or `sent`. `kind`, `path`, `thread` and `unread: true` narrow it down. `order` is `newest` or `oldest`, `limit` 1 to 100, 20 by default. A part ends at 32 KiB; `next` is the `cursor` for the next one, so nothing is skipped.
-5. The read marks of an agent are its own and never touch those of the operator. The page `notifications` explains sections, marks and notices.
+5. The read marks of an agent are its own and never touch those of the operator. [Notifications](contract/notifications.md#sections) explains sections, marks and notices.
 
 ## Sync
 
@@ -260,7 +260,7 @@ The older requests work with anchors. They also reach the discussions of tasks a
 | `sync.signers` | `action`, `commit`, `fingerprint`, `fingerprints` | `action: "status"` (default) says whether the maintainers' commits have to be signed and which keys this device trusts. `"pin"` trusts a `fingerprint` (`SHA256:…`), several `fingerprints`, or the version in `commit`; only when a maintainer has named it |
 
 1. Pause before you work in the repository with Git or move many files, and resume afterwards.
-2. While folder rules are in force, a change that the operator may not make stays uncommitted (the page `team-files`). `action` is `list` (default); `ask` sends a request to the owner; `discard` puts the team's version back and keeps the operator's in `.git/orbit-sync/kept/`; `restore` does so for a deletion; `keep` leaves it held. These take a `path`, or several `paths`. `dismiss` empties `notes`; `clear`, for a maintainer, empties `crossed`.
+2. While folder rules are in force, a change that the operator may not make stays uncommitted: see [held changes](contract/team-files.md#held-changes). `action` is `list` (default); `ask` sends a request to the owner; `discard` puts the team's version back and keeps the operator's in `.git/orbit-sync/kept/`; `restore` does so for a deletion; `keep` leaves it held. These take a `path`, or several `paths`. `dismiss` empties `notes`; `clear`, for a maintainer, empties `crossed`.
 3. After `discard` and `restore`, `held` still shows the list from before; `result` says what was done. When `ask` fails with several paths, the message names those already sent: do not send them again.
 4. While Orbit Sync is off on this device, or Obsidian Git has it, `sync.now`, `sync.pause`, `sync.deletions`, `discard` and `restore` are refused.
 

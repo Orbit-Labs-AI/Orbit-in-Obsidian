@@ -180,7 +180,7 @@ added: 2026-12-23
 | `api.access.openDialog(path)`、`askToEdit(path, owner)` | **负责人与权限**；给负责人的一个任务 |
 | `orbit-access:changed` | 规则、管理员、登录名或某项编辑权限变了：请重新询问 |
 
-代码块 `orbit-access` 在页面里显示规则：全部规则，或者第一行所写路径的规则。Agent 用 `access.get` 和 `access.check` [询问](../agent-bridge-reference.md)（英文）。
+代码块 `orbit-access` 在页面里显示规则：全部规则，或者第一行所写路径的规则。Agent 用 `access.get` 和 `access.check` [询问](../agent-bridge-reference.zh-CN.md)。
 
 ## 旧版本
 

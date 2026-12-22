@@ -198,7 +198,7 @@ added: 2026-12-23
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()` |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |
 
-`document.archive`、`document.delete`、`document.restore` 和 `lifecycle.…` 这些请求，见[桥接参考](../agent-bridge-reference.md)（英文）。除 `lifecycle.retry` 外，会写入的请求只有在 `dryRun` 为 `false` 时才真正执行，否则只说明会做什么。
+`document.archive`、`document.delete`、`document.restore` 和 `lifecycle.…` 这些请求，见[桥接参考](../agent-bridge-reference.zh-CN.md)。除 `lifecycle.retry` 外，会写入的请求只有在 `dryRun` 为 `false` 时才真正执行，否则只说明会做什么。
 
 ## 旧版本
 

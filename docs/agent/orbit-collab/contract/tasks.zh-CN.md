@@ -282,7 +282,7 @@ Orbit Identity 的 `api.workspace`：
 
 其他插件通过 Orbit Board 的 `updateTask(id, patch, { actor, shown })` 修改任务，它会经过 `writeTask`；用 `openTask(id)` 显示任务。
 
-Agent 可以用 `task.create`、`task.update`、`task.toggle`、`task.accept`、`task.link`、`task.unlink`、`document.update`、`workspace.query`、`workspace.scan`、`workspace.canvas`、`board.layout.get` 和 `board.layout.set`（[桥接参考（英文）](../agent-bridge-reference.md)）。
+Agent 可以用 `task.create`、`task.update`、`task.toggle`、`task.accept`、`task.link`、`task.unlink`、`document.update`、`workspace.query`、`workspace.scan`、`workspace.canvas`、`board.layout.get` 和 `board.layout.set`（[桥接参考](../agent-bridge-reference.zh-CN.md)）。
 
 ## 旧版本
 

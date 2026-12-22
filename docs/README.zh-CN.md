@@ -36,7 +36,7 @@ updated: 2026-12-23
 
 | 页面 | 它告诉你什么 |
 | --- | --- |
-| [桥接参考](agent/orbit-collab/agent-bridge-reference.md)（英文） | `agent.mjs` 接受的每一个请求，以及它的参数、回答和拒绝的情形 |
+| [桥接参考](agent/orbit-collab/agent-bridge-reference.zh-CN.md) | `agent.mjs` 接受的每一个请求，以及它的参数、回答和拒绝的情形 |
 | [AGENTS.zh-CN.md](../AGENTS.zh-CN.md) | 在这个仓库里工作的编程 Agent 要遵守的规则 |
 
 ## 给开发者
