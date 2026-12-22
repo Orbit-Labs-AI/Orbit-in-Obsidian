@@ -190,6 +190,35 @@ test("a refresh behind an open confirmation moves neither the approval nor the m
   assert.deepEqual(writes, []);
 });
 
+test("the merge dialog explains why GitHub refused without repeating the server's text", async t => {
+  const fake = createFakeGitHub({ viewer: "alice", repos: { [repo]: { pulls: [pull(a)] } } });
+  const request = fake.request;
+  let message;
+  fake.request = async q => q.url.endsWith("/merge") ? answer({ message }, 405) : request(q);
+  const h = await createViewEnv({ fake });
+  t.after(() => h.close());
+  h.view.openItem(1);
+  await h.settle();
+  for (const [reason, explanation] of [
+    ["At least 1 approving review is required by reviewers with write access.", /approval/i],
+    ['Required status check "build" is expected.', /required check/i],
+    ["This branch has conflicts that must be resolved.", /conflicts/i],
+    ["Squash merges are not allowed on this repository.", /merge method/i],
+    ["Pull Request is not mergeable", /cannot merge/i],
+    ["Unknown response", /refused/i],
+  ]) {
+    message = reason + " proxy-value: ghp_token_of_alice";
+    h.view.item.openMergeDialog();
+    const modal = obsidianState.openModals.pop();
+    modal.contentEl.querySelector('[data-action="merge-confirm"]').click();
+    await h.settle();
+    const shown = modal.contentEl.querySelector(".orbit-ui-dialog-status")?.textContent || "";
+    modal.close();
+    assert.match(shown, explanation);
+    assert.doesNotMatch(shown, /proxy-value|ghp_token_of_alice/);
+  }
+});
+
 test("a merge that GitHub refuses because of a push brings the new commit onto the screen", async t => {
   let current = pull(a);
   const h = await session(t, ({ path, method }) => {

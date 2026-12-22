@@ -35,6 +35,16 @@ class GitHubError extends Error {
   }
 }
 
+function mergeRefusal(status, message) {
+  if (status === 409) return t("Head branch was modified. Review and try the merge again.");
+  if (/approving review|reviews? (?:is |are )?required|required approvals?/i.test(message)) return t("GitHub needs more approvals before it can merge this pull request.");
+  if (/required (?:status )?checks?\b/i.test(message)) return t("A required check has not passed, so GitHub did not merge the pull request.");
+  if (/\bconflicts?\b/i.test(message)) return t("Resolve the merge conflicts and try again.");
+  if (/(?:merge method|squash merges?|rebase merges?|merge commits?).*(?:not allowed|not enabled|disabled)/i.test(message)) return t("This repository does not allow the selected merge method.");
+  if (/not mergeable/i.test(message)) return t("GitHub cannot merge this pull request; check its status on GitHub.");
+  return "";
+}
+
 const retryDelay = failures => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
 
 function loopbackHttpAllowed(flag) {
@@ -206,7 +216,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
     let msg = "";
-    if (st === 403 && txt) {
+    if ((st === 403 || st === 405) && txt) {
       try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
     }
     const ra = +h["retry-after"];
@@ -221,8 +231,8 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
     }
     if (st === 405 || st === 409) {
-      const changed = st === 409 && /\/pulls\/\d+\/merge$/.test(tUrl);
-      return new GitHubError("invalid", st, 0, changed ? t("Head branch was modified. Review and try the merge again.") : "");
+      const detail = /\/pulls\/\d+\/merge$/.test(tUrl) ? mergeRefusal(st, msg) : "";
+      return new GitHubError("invalid", st, 0, detail);
     }
     return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
   };
