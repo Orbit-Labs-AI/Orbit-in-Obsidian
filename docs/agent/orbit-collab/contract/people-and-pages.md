@@ -201,6 +201,8 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 3. `gone` tells the two apart without a clock. Where it is missing, the times decide.
 4. As long as the renamed page has not arrived on a device, the page at the old place keeps the record there. So a restriction is never open in between.
 5. A deletion through Orbit writes `delete`, and the next page of that name begins without the record. When the page itself comes back, `restore` brings back the record with its `documentId`.
+   - A deletion counts for nothing when somebody else renamed the page at the same time and it lives on under the new name, whether it was renamed in Obsidian or by Git.
+   - A page that was deleted and written anew before the next commit is one page to Git. When it is renamed outside Obsidian later, it has the record again.
 6. The lines cannot tell a page that was made anew after a deletion from one whose `Owner` was changed by hand. If an admin had restricted it, the restriction stays until the owner or an admin changes it.
 
 When Orbit Sync commits, it asks the same rules about the committed lines (`foldDocuments`; the page `team-files`).
