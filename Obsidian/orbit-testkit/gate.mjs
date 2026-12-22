@@ -150,8 +150,8 @@ export function createGate({ clock = null, owner = "", names = createNames() } =
     if (running.ended) return never();
     const outcome = async () => {
       if (running.ended) return { ended: true };
-      const done = execute(running, entry, plan, steps).then(value => ({ value }), error => ({ error }));
-      return Promise.race([done, new Promise(resolve => running.endings.add(() => resolve({ ended: true })))]);
+      const ended = new Promise(resolve => running.endings.add(() => resolve({ ended: true })));
+      return Promise.race([execute(running, entry, plan, steps).then(value => ({ value }), error => ({ error })), ended]);
     };
     const turned = async () => {
       if (steps.turn !== false) await new Promise(resolve => macrotask(resolve));
