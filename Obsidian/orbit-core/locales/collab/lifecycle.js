@@ -172,6 +172,8 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
     "恢复方法：在已归档页面的菜单中选择「恢复（连同一起处理的内容）…」，或运行命令「恢复此已归档文档」；Orbit 会带回与它一起处理的内容。",
   "Restore {name}": "恢复「{name}」",
   "{count} page(s) come back": "{count} 篇页面回到原处",
+  "{count} page(s) already in place": "{count} 篇页面已在原处",
+  "After this, the earlier permission and priority of {files} apply again.": "恢复后，{files} 原来的权限和优先级会重新生效。",
   "{count} task(s)": "{count} 个任务",
   "{count} decision(s)": "{count} 项决策",
   "{count} comment thread(s)": "{count} 个评论串",

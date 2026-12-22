@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { cutAt, decisionAbout, pageWithId, startDevice, uuid } from "./helpers/lifecycle-devices.mjs";
+import { connect, createDevice, cutAt, decisionAbout, pageWithId, startDevice, uuid } from "./helpers/lifecycle-devices.mjs";
 
 const PLAN = "Notes/plan.md", DECISION = uuid(1), FIRST = pageWithId(8, "original\n"), SECOND = pageWithId(9, "另一页\r\n");
 const remove = device => device.service.apply({ action: "delete", paths: [PLAN], choices: { ["decision:" + DECISION]: "delete" } });
@@ -91,6 +91,70 @@ test("a new page with the words of a deleted one, but with settings of its own, 
   await pin(device, 9, "team", "none");
   await device.settle();
   assert.equal(device.shows("decision", DECISION), false);
+});
+
+const OWNED = "---\norbit_owner: alice\n---\nplan text\n", RENAMED = "Notes/better name.md";
+function deleteInObsidian(t, device, path = PLAN) {
+  const { installIntercept } = device.load("orbit-collab-core/lifecycle-intercept.js");
+  t.after(device.plugin.lifecycleIntercept ||= installIntercept(device.app, { intercept: (...args) => device.service.intercept(...args) }));
+  return device.app.fileManager.promptForDeletion(device.file(path));
+}
+const rightsAt = (device, path) => {
+  const page = device.documents.readDocument(device.app, path), { canEdit } = device.load("orbit-core/collab/permissions.js");
+  return { permission: page.permission, priority: page.priority, daveMayEdit: canEdit(page, "dave") };
+};
+const OPEN = { permission: "team", priority: "none", daveMayEdit: true };
+
+async function aliceAndCarol(t) {
+  const members = ["alice", "carol", "dave", "maint"].map(id => ({ id, label: id }));
+  const devices = ["alice", "carol"].map(login => createDevice({ login, admins: ["maint"], members, files: { [PLAN]: OWNED } })), [alice, carol] = devices;
+  t.after(() => devices.forEach(device => device.dispose()));
+  for (const device of devices) await device.start();
+  const exchange = connect(alice, carol), sync = async () => { exchange(); for (const device of devices) { await storeOf(device).reload(); await device.settle(); } };
+  await storeOf(alice).saveDocument(PLAN, { permission: "participants", editors: ["carol"], priority: "high" });
+  await sync();
+  return { alice, carol, sync };
+}
+
+test("a page that had only settings is offered with them once when a colleague's edit survives its deletion, and has them again on both devices once the member says that it is the same page", async t => {
+  const { alice, carol, sync } = await aliceAndCarol(t);
+  await deleteInObsidian(t, alice);
+  carol.put(PLAN, OWNED + "a sentence of carol\n");
+  await sync();
+  await sync();
+  assert.equal(alice.textOf(PLAN), OWNED + "a sentence of carol\n");
+  assert.deepEqual([alice.notices.filter(text => text.includes(PLAN)).length, carol.notices, alice.service.restorable(PLAN)], [1, [], true]);
+  const shown = await alice.service.restoreOffer({ path: PLAN });
+  assert.deepEqual([shown.here, shown.settings, shown.items], [[PLAN], [PLAN], []]);
+  await alice.service.restore({ path: PLAN, shown });
+  await sync();
+  for (const device of [alice, carol]) assert.deepEqual(rightsAt(device, PLAN), { permission: "participants", priority: "high", daveMayEdit: false }, device.login);
+  assert.deepEqual([alice.service.restorable(PLAN), alice.notices.length], [false, 1]);
+});
+
+test("an earlier version of a deleted page that had only settings is offered with them", async t => {
+  const device = await startDevice(t, { [PLAN]: OWNED });
+  await storeOf(device).saveDocument(PLAN, { permission: "owner", priority: "high" });
+  await deleteInObsidian(t, device);
+  device.put(PLAN, OWNED.replace("plan text", "an earlier plan"));
+  await device.settle();
+  await device.settle();
+  assert.deepEqual([rightsAt(device, PLAN), device.notices.length, device.service.restorable(PLAN)], [OPEN, 1, true]);
+  await device.service.restore({ path: PLAN, shown: await device.service.restoreOffer({ path: PLAN }) });
+  assert.deepEqual(rightsAt(device, PLAN), { permission: "owner", priority: "high", daveMayEdit: false });
+});
+
+for (const order of ["right before", "right after"]) test("a page that a colleague renamed " + order + " it was deleted under its old name keeps its settings, and a new page at the old name starts without them", async t => {
+  const { alice, carol, sync } = await aliceAndCarol(t), steps = [() => carol.vault.rename(carol.file(PLAN), RENAMED), () => deleteInObsidian(t, alice)];
+  for (const step of order === "right before" ? steps : steps.reverse()) { await step(); await carol.settle(); await new Promise(resolve => setTimeout(resolve, 5)); }
+  await sync();
+  await sync();
+  for (const device of [alice, carol]) {
+    assert.deepEqual([device.has(PLAN), rightsAt(device, RENAMED)], [false, { permission: "participants", priority: "high", daveMayEdit: false }], device.login);
+  }
+  alice.put(PLAN, "# Another plan\n");
+  await sync();
+  for (const device of [alice, carol]) assert.deepEqual(rightsAt(device, PLAN), OPEN, device.login);
 });
 
 const OTHER = "Notes/other.md", OF_OTHER = uuid(2);

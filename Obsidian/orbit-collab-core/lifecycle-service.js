@@ -288,6 +288,7 @@ class LifecycleService {
       : t("{files} is there again, but it is not word for word what you archived, so Orbit left what went with it in the archive. If it is the same page, choose Restore with what went with it… in its menu.", { files }));
   }
   hasMore(op, documents) {
+    if (op.action === "delete" && documents.some(d => evidenceFor(op, d.path).doc)) return true;
     const { revived } = this.facts(), isKnown = op.documents.length === 1 || op.items.some(isRow), part = isKnown ? returning(op, documents) : op;
     return part.items.some(i => !isRow(i) && ["flag", "field", "purge", "promote", "fact"].includes(i.step) && !revived.get(op.id)?.has(ik(i))) || part.attachments.some(a => a.done && a.choice === "archive");
   }
@@ -1025,16 +1026,18 @@ class LifecycleService {
   notHere(paths) { return t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: paths.slice(0, 3).join(", ") }); }
   documentsAt(op, rows) { return op.documents.filter(d => rows.some(({ entry }) => sWithin(nfc(d.path), nfc(entry.path)))); }
   async described(parts, isAllowed) {
-    const items = new Map(), attachments = [], moves = new Map(), rows = parts.flatMap(({ op, files, back }) => [...files, ...back].map(row => ({ ...row, op }))), missing = parts.flatMap(part => part.missing.map(d => d.path));
+    const items = new Map(), attachments = [], settings = [], moves = new Map(), rows = parts.flatMap(({ op, files, back }) => [...files, ...back].map(row => ({ ...row, op }))), missing = parts.flatMap(part => part.missing.map(d => d.path));
     if (!rows.some(isAllowed)) throw refused(rows.length ? this.whyNot(rows[0], rows[0].op) : this.notHere(missing), "CONFLICT");
     for (const { op } of parts) {
       const taken = rows.filter(row => row.op === op && isAllowed(row)), part = await this.partOf(op, this.documentsAt(op, taken), taken.flatMap(row => [row.from, row.home]));
       for (const i of part.items) if (i.choice === "archive" || i.choice === "delete") items.set(ik(i), i);
       attachments.push(...part.attachments);
+      if (op.action === "delete") settings.push(...this.documentsAt(op, taken).filter(d => evidenceFor(op, d.path).doc).map(d => d.path));
       for (const { entry, from, home, now, why } of taken) if (from && !moves.has(from)) moves.set(from, { from, to: await this.freePlace(home), op: op.id, path: entry.path, pages: now.holds ? [...now.files.keys()].filter(isPage).length : 1, ...(why ? { why } : {}) });
     }
     const unsure = rows.filter(row => row.why).map(row => ({ path: row.from || row.path, why: row.why, reason: this.whyNot(row, row.op) }));
-    return { dryRun: true, operations: parts.map(({ op }) => op.id), moves: [...moves.values()], missing, unsure, items: [...items.values()], attachments };
+    const here = [...new Set(rows.filter(row => !row.from && isAllowed(row)).flatMap(({ path, now }) => (now.holds ? [...now.files.keys()].filter(isPage) : [path])))];
+    return { dryRun: true, operations: parts.map(({ op }) => op.id), moves: [...moves.values()], here, missing, unsure, settings: [...new Set(settings)], items: [...items.values()], attachments };
   }
   async restoreOffer({ path = "", operation = "" } = {}) {
     await this.ensureLoaded();
