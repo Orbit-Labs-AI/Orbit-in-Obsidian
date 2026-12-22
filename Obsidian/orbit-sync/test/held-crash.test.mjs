@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createTeam, build, release, listOf, file, syncFile, SYNC, LIST } from "./held-device.mjs";
 
-const SELF = "orbit-sync", V1 = build("tasks", "v1").files, V2 = build("tasks", "v2").files, FILES = Object.keys(V1);
+const SELF = "orbit-sync", V1 = build("tasks", "v1").files, V2 = build("tasks", "v2").files, V3 = build("tasks", "v3").files, FILES = Object.keys(V1);
 const base = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks", SELF]), ...release({ tasks: "v1", [SELF]: "v1" }) };
 const EVIL = Object.fromEntries(FILES.map(p => [p, `EVIL ${p}\n`]));
 const MOST_WRITES = 20;
@@ -41,15 +41,17 @@ crashes("a crash anywhere after the pull of an update that the plugin list does 
   check(team, device, at) { assert.deepEqual([onDisk(device), held(device)], [V1, [...FILES].sort()], at); },
 });
 
-crashes("a crash anywhere while a kept build makes way for the update publishes nothing old, and the update is complete after the next start", {
+crashes("a device that missed a release keeps the listed build, then finishes the next update even if it crashes while releasing those files", {
   login: "maint",
   async prepare(team, device) {
-    team.push("the update, before its entry in the plugin list", V2);
+    team.push("a complete release while the device is offline", release({ tasks: "v2", [SELF]: "v1" }));
+    team.push("the next update, before its entry in the plugin list", V3);
     await device.cycle();
-    team.push("the plugin list follows", listOf({ tasks: "v2", [SELF]: "v1" }));
+    assert.deepEqual(onDisk(device), V2, "the listed build is neither the running build nor HEAD");
+    team.push("the plugin list follows", listOf({ tasks: "v3", [SELF]: "v1" }));
     return device.pullOnly();
   },
-  check(team, device, at) { assert.deepEqual([onDisk(device), held(device), device.status()], [V2, [], []], at); },
+  check(team, device, at) { assert.deepEqual([onDisk(device), held(device), device.status()], [V3, [], []], at); },
 });
 
 crashes("a crash anywhere after the pull of a second forged build leaves none of it on a member's disk after the next start", {

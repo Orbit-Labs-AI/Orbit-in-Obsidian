@@ -2,7 +2,7 @@
 
 const { TFile } = require("obsidian");
 const { safePath } = require("../../orbit-core/storage/vault-paths");
-const { documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
+const { documentLifecycle, deletedDocument, pageStands } = require("../../orbit-core/collab/notification-links");
 const { place } = require("../../orbit-core/collab/store-layout");
 const { isUuid } = require("../../orbit-core/runtime/ids");
 const { provider } = require("./providers");
@@ -230,10 +230,10 @@ class DecisionHomes {
     try { if (this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`)) return null; } catch { return null; }
     let newest = null;
     for (const p of paths) {
-      if (this.app.vault.getAbstractFileByPath(p)) return null;
+      if (pageStands(this.app, p, lc)) return null;
       const gone = deletedDocument(this.app, p, lc);
-      if (!gone) return null;
-      if (!newest || gone.at > newest.at) newest = gone;
+      if (!gone && !this.scanned) return null;
+      if (gone && (!newest || gone.at > newest.at)) newest = gone;
     }
     return newest;
   }

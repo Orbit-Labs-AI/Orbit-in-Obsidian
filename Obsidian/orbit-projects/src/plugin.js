@@ -474,7 +474,7 @@ class OrbitProjectsPlugin extends Plugin {
     try { await this.changeBindings(current => bindings.renameFolder(current, from, to)); }
     catch (e) {
       this.logger.warn("projects.invalid", { path: to, reason: e?.code || "rename" });
-      if (this.active) new Notice(e?.message || bindingsUnreadable());
+      if (this.active) new Notice(require("./action-error").projectError(this.app, e, "folder-moved"));
     }
   }
 
@@ -624,7 +624,7 @@ class OrbitProjectsPlugin extends Plugin {
     for (const state of states) {
       void this.data.loadList({ repo, kind: lk, state }, { fresh: true, background: true }).catch(() => null);
     }
-    void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
+    void this.data.loadDetail({ repo, number, kind: itemKind }).catch(() => null);
   }
   runAction(project, number, action, o = {}) { return require("./actions").runAction(this, { project, number, action, ...o }); }
   repoState(p) { return p?.repo ? this.repoStates?.get(p.repo) || null : null; }
@@ -689,7 +689,10 @@ class OrbitProjectsPlugin extends Plugin {
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
   changed(reason, keys = []) { if (this.active) this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] }); }
   redrawSettings() { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
-  async run(work) { try { return await work(); } catch (e) { new Notice(e?.message || String(e)); return null; } }
+  async run(work, action = "command") {
+    try { return await work(); }
+    catch (e) { new Notice(require("./action-error").projectError(this.app, e, action)); return null; }
+  }
 
   async agentRequest(input) {
     try {

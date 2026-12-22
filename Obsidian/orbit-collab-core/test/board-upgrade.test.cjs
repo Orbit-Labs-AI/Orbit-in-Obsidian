@@ -176,7 +176,7 @@ async function fixture({ tasks = [task("**Plan** $x^2$")], decisions = [], comme
   const view = new Board.test.OrbitBoardView({}, plugin); view.contentEl = app.document.body.appendChild(app.document.createElement("div")); view.load(); await view.onOpen();
   app.workspace.getLeavesOfType = () => [{ view }];
   plugin.notifySoon?.flush();
-  const cleanup = () => { view.onClose(); view.unload(); plugin.unload(); };
+  const cleanup = () => { view.onClose(); view.unload(); plugin.unload(); plugin.onunload(); };
   return { app, plugin, view, data, api, writes, events, cleanup, as: value => { actor = value; }, errors: value => { errors = value; } };
 }
 function icon(root, name) { return root.querySelectorAll("button").find(node => node.dataset.icon === name || node.children.some(child => child.tagName === "SVG" && child.dataset.icon === name)); }
@@ -256,14 +256,14 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   const editor = card.querySelectorAll(".orbit-discussion-input")[0]; editor.value = "**draft** $\\alpha$"; editor.emit("input"); editor.focus(); editor.setSelectionRange(2, 7, "forward");
   const count = f.view.children.size;
   for (let i = 0; i < 5; i++) { f.app.workspace.trigger("orbit-workspace:changed"); f.plugin.notifyNow(); }
-  assert.equal(f.app.document.activeElement, editor); assert.deepEqual([editor.selectionStart, editor.selectionEnd], [2, 7]);
-  assert.equal(f.view.children.size, count); assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row")[0], card);
+  assert.ok(f.app.document.activeElement === editor, "the draft keeps focus"); assert.deepEqual([editor.selectionStart, editor.selectionEnd], [2, 7]);
+  assert.equal(f.view.children.size, count); assert.ok(f.view.board.querySelectorAll(".orbit-board-task-row")[0] === card, "the task row stays mounted");
   assert.deepEqual(f.plugin.drafts.get(`task:${item.id}`).parentId, root.id);
   assert.ok(markdown.some(call => call.text === editor.value && call.sourcePath === "Notes/Personal.md"));
   const post = f.view.board.querySelectorAll("button").find(node => node.textContent === "Send"); post.emit("click"); await tick();
   const write = f.writes.find(write => write.kind === "comment"); assert.deepEqual(write.patch, { taskId: item.id, decisionId: "", parentId: root.id, text: "**draft** $\\alpha$", deleted: false });
   assert.equal(editor.value, ""); f.cleanup();
-  assert.equal([...f.events.values()].reduce((n, refs) => n + refs.size, 0), 0);
+  assert.deepEqual([...f.events].filter(([, refs]) => refs.size).map(([name]) => name), []);
 });
 
 test("shared discussion keeps a deleted comment with live replies as a placeholder, nests its replies and guards cycles", async () => {

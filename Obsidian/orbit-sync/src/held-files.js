@@ -33,9 +33,25 @@ async function insideVault(root, folder) {
 }
 
 class HeldFiles {
+  constructor(config) {
+    this.config = config;
+    this.publishes = new Map();
+    this.headBlobMemo = null;
+    this.heldSettled = false;
+  }
+  get held() { return this.config.held; }
+  get app() { return this.config.app; }
+  get git() { return this.config.git; }
+  get plugin() { return this.config.plugin; }
+  get adapter() { return this.config.adapter; }
+  get configDir() { return this.config.configDir; }
+  get selfId() { return this.config.selfId; }
+  get problems() { return this.config.problems; }
+  get reloads() { return this.config.reloads; }
+
   ownDevice() {
-    this.resolveRole();
-    return this.role === "unknown" || this.roleAssumed ? null : this.deviceTrusted();
+    this.config.resolveRole();
+    return this.config.role === "unknown" || this.config.roleAssumed ? null : this.config.deviceTrusted();
   }
   needsTrust(p) {
     if (typeof p !== "string" || !(p.startsWith(`${this.configDir}/`) || policy.isGitattributes(p))) return false;
@@ -43,15 +59,15 @@ class HeldFiles {
     return kind ? !(kind.kind === "config" && kind.name === "types.json") : !/\/plugins\/[^/]+\/data\.json$/i.test(p);
   }
   buildOf(p) { const kind = policy.classify(p, this.configDir); return kind?.kind === "build" ? kind.id : ""; }
-  buildFiles(id) { return policy.PLUGIN_BUILD.map(name => `${this.pluginDir(id)}/${name}`); }
+  buildFiles(id) { return policy.PLUGIN_BUILD.map(name => `${this.config.pluginDir(id)}/${name}`); }
   runs(id) { return id === this.selfId || pluginActive(this.app, id); }
 
   async blobsIn(tree, paths) {
-    const found = await lsTreeBlobs(this.git, tree, paths);
+    const found = await lsTreeBlobs(this.git, tree, paths, { ok: [0] });
     return new Map(paths.map(p => [p, String(found.get(p)?.sha || "").toLowerCase()]));
   }
   async headBlobs(paths) {
-    const head = this.currentHead(), known = head && this.headBlobMemo?.head === head ? this.headBlobMemo.blobs : new Map(), fresh = paths.filter(p => !known.has(p));
+    const head = this.config.currentHead(), known = head && this.headBlobMemo?.head === head ? this.headBlobMemo.blobs : new Map(), fresh = paths.filter(p => !known.has(p));
     if (fresh.length) for (const [p, oid] of await this.blobsIn(head || "HEAD", fresh)) known.set(p, oid);
     this.headBlobMemo = { head, blobs: known };
     return known;
@@ -59,41 +75,61 @@ class HeldFiles {
   async blobBytes(oid) { return oid === EMPTY_BLOB ? NOTHING : (await this.git.run(["cat-file", "blob", oid], { ok: [0] })).stdout; }
   async keepBlob(p, { disk, link }, head) {
     if (!disk || link || disk === head) return disk;
-    return (await this.git.text(["hash-object", "-w", "--stdin"], { input: await this._readBytes(p) })).trim().toLowerCase();
+    return (await this.git.text(["hash-object", "-w", "--stdin"], { input: await this.config._readBytes(p) })).trim().toLowerCase();
   }
   async isOlderVersion(p, oid) {
-    try { return await versionInHistory(this.git, this.currentHead() || "HEAD", new Map([[p, oid]])); } catch { return false; }
+    return versionInHistory(this.git, this.config.currentHead() || "HEAD", new Map([[p, oid]]));
   }
   async linkText(p) {
     const root = this.git?.cwd;
     try { return root ? await fs.readlink(nodePath.join(root, ...p.split("/"))) : null; } catch { return null; }
   }
   async diskState(p, head) {
-    const digest = await this.worktreeDigest(p), disk = digest?.blob || "";
+    const digest = await this.config.worktreeDigest(p), disk = digest?.blob || "";
     return { disk, atHead: disk === head || (Boolean(head) && digest?.lf === head), link: digest?.link === true };
   }
-  async putFile(p, bytes) {
-    const root = this.git?.cwd || "", gitDir = root ? await this.plugin.engine?.locate?.() : "", target = nodePath.join(root, ...p.split("/")), folder = nodePath.dirname(target);
-    this.memo.disk.delete(p);
-    this.plugin.engine?.markSelfWrite?.([p], SELF_WRITE_MS, new Map([[p, bytes ? trust.gitBlobOid(bytes) : ""]]));
-    if (root && !await insideVault(root, folder)) throw new Error(t("its folder is a link to a place outside the vault"));
-    if (root && await isLink(target)) await fs.unlink(target);
-    if (!bytes) { if (await this.adapter.exists(p)) await this.adapter.remove(p); return; }
-    if (!gitDir) { await this._writeBytes(p, bytes); return; }
-    const scratch = nodePath.join(gitDir, `${SCRATCH}${randomUUID()}`);
-    try {
-      const mode = await fs.stat(target).then(s => s.mode & 0o777, () => 0o644);
-      await fs.writeFile(scratch, bytes, { mode });
-      await fs.mkdir(folder, { recursive: true });
-      await fs.rename(scratch, target);
-    } catch {
-      await fs.unlink(scratch).catch(() => {});
-      await this._writeBytes(p, bytes);
+  async writeFile(p, bytes, expected) {
+    const root = this.git?.cwd, engine = this.plugin.engine, gitDir = root && await engine?.locate?.();
+    const written = new Map([[p, bytes === null ? "" : trust.gitBlobOid(bytes)]]);
+    this.config.memo.disk.delete(p);
+    const changed = () => { engine?.markDirty?.(); return false; };
+    if (!root) {
+      const was = await this.config._readBytes(p);
+      if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
+      if (bytes) await this.config._writeBytes(p, bytes);
+      else if (was) await this.adapter.remove(p);
+      return true;
     }
+    const target = nodePath.join(root, ...p.split("/")), folder = nodePath.dirname(target);
+    const write = async () => {
+      if (!await insideVault(root, folder)) throw new Error(t("its folder is a link to a place outside the vault"));
+      const scratch = nodePath.join(gitDir || folder, `${SCRATCH}${randomUUID()}`);
+      const link = await isLink(target), replace = engine?.replaceText && !link;
+      try {
+        if (bytes && !replace) {
+          const mode = link ? 0o644 : await fs.stat(target).then(s => s.mode & 0o777, () => 0o644);
+          await fs.mkdir(folder, { recursive: true });
+          await fs.writeFile(scratch, bytes, { mode });
+        }
+        const was = link ? Buffer.from(await fs.readlink(target)) : await fs.readFile(target).catch(e => { if (e.code !== "ENOENT") throw e; return null; });
+        if (expected !== undefined && expected !== (was ? trust.gitBlobOid(was) : "")) return changed();
+        engine?.markSelfWrite?.([p], SELF_WRITE_MS, written);
+        if (replace) return await engine.replaceText(p, was, bytes) || changed();
+        if (bytes) await fs.rename(scratch, target);
+        else if (was) await fs.unlink(target);
+        return true;
+      } finally {
+        if (bytes && !replace) await fs.unlink(scratch).catch(() => {});
+        this.config.memo.disk.delete(p);
+      }
+    };
+    return engine?.inFileQueue ? engine.inFileQueue(write) : write();
   }
-  async putBlob(p, oid) {
+  async putBlob(p, oid, expected) {
     try {
-      await this.putFile(p, oid ? await this.blobBytes(oid) : null);
+      if (typeof oid !== "string") throw new Error(p);
+      const was = expected ?? (await this.diskState(p, oid)).disk;
+      if (await this.config.putFile(p, oid ? await this.blobBytes(oid) : null, was) === false) return false;
       this.problems.delete(`restore-${p}`);
       return true;
     } catch (e) {
@@ -103,44 +139,44 @@ class HeldFiles {
   }
 
   refusedBuild(p, entry) { return entry.reason === "untrusted" && !entry.found && !entry.disk && entry.head && this.buildOf(p); }
-  async putHeld(p, entry) {
-    if (!this.refusedBuild(p, entry)) return this.putBlob(p, entry.disk);
+  async putHeld(p, entry, expected) {
+    if (!this.refusedBuild(p, entry)) return this.putBlob(p, entry.disk, expected);
     try {
       const root = this.git.cwd, gitDir = await this.plugin.engine.locate();
       const from = nodePath.join(root, ...p.split("/")), to = nodePath.join(gitDir, keptFolder(Date.now()), ...p.split("/"));
       if (!await insideVault(root, nodePath.dirname(from)) || !await insideVault(gitDir, nodePath.dirname(to))) throw new Error("link");
       await fs.mkdir(nodePath.dirname(to), { recursive: true });
-      this.memo.disk.delete(p);
+      this.config.memo.disk.delete(p);
       const state = await this.diskState(p, entry.head);
       if (state.disk) {
         if (!state.atHead || await fs.lstat(to).then(() => true, e => e.code !== "ENOENT")) throw new Error("changed");
         this.plugin.engine.markSelfWrite?.([p], SELF_WRITE_MS, new Map([[p, ""]]));
         await fs.rename(from, to);
-        this.memo.disk.delete(p);
+        this.config.memo.disk.delete(p);
       }
       this.problems.delete(`restore-${p}`);
       return true;
     } catch (e) {
-      this._log("warn", "sync.config-keep-failed", { path: p, error: tagOf(e) });
+      this.config._log("warn", "sync.config-keep-failed", { path: p, error: tagOf(e) });
       this.problems.set(`restore-${p}`, t("Orbit Sync could not move {path} out of the plugin folder; the file is still there. Ask a maintainer before restarting Obsidian.", { path: p }));
       return false;
     }
   }
 
   async judgeHead(p, context) {
-    if (this.syncError?.error === "missing") return { passes: true };
-    const hint = await this.worktreeDigest(p).catch(() => null);
-    const res = await this.verifyObsidian(p, { context, checkWorktree: false, hint }), login = res.login || "", listed = !trust.OFF_LIST.has(res.reason);
+    if (this.config.syncError?.error === "missing") return { passes: true };
+    const hint = await this.config.worktreeDigest(p).catch(() => null);
+    const res = await this.config.verifyObsidian(p, { context, checkWorktree: false, hint }), login = res.login || "", listed = !trust.OFF_LIST.has(res.reason);
     if (trust.UNVERIFIABLE_REASONS.has(res.reason)) return { unverifiable: true, reason: "unverified", why: res.reason };
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
-    const stranger = this.rosterKnown() && !this.trustedMaintainers().includes(login.toLowerCase());
+    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase());
     return {
       reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login,
       publish: listed && Boolean(res.sha) && stranger && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
   async isListed(p, oid, context) {
-    const facts = trust.manifestFactsOf(await this.trustManifests(context), trust.assetOf(p, this.configDir));
+    const facts = trust.manifestFactsOf(await this.config.trustManifests(context), trust.assetOf(p, this.configDir));
     if (facts.error) throw new Error(facts.error);
     if (!facts.expected.length) return !facts.unlisted;
     return !trust.assetMismatch(facts, trust.sha256(await this.blobBytes(oid)));
@@ -162,7 +198,7 @@ class HeldFiles {
     const entry = want === null
       ? { head, disk: await this.keepBlob(p, { disk, link }, head), reason: verdict.reason, found: true }
       : { head, disk: want, reason: verdict.reason };
-    return { path: p, entry, write: want !== null && want !== disk, login: verdict.login || "", why: verdict.why };
+    return { path: p, entry, expected: disk, write: want !== null && want !== disk, login: verdict.login || "", why: verdict.why };
   }
 
   toldKey(p, entry) { return entry.reason === "load-failed" ? `reload-${this.buildOf(p)}` : `${entry.reason === "unverified" ? "unverified" : "untrusted"}-${p}`; }
@@ -183,20 +219,24 @@ class HeldFiles {
     if (!text) return;
     this.clearTold(p, key);
     this.problems.set(key, text);
-    if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, text);
+    if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this.config._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, text);
   }
   clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`, `held-${p}`]) if (key !== but) this.problems.delete(key); }
 
   async keepVersions(plans, { quiet = false } = {}) {
-    if (!plans.length) return;
+    if (!plans.length) return false;
+    let ok = true;
     await this.held.put(plans.map(({ path, entry }) => [path, entry]));
-    for (const { path, entry, write, login, why } of plans) {
-      if (!write || await this.putHeld(path, entry)) this.tellHeld(path, entry, { login, quiet });
-      if (entry.reason !== "waiting") this._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
+    for (const { path, entry, write, login, why, expected } of plans) {
+      if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, quiet });
+      else ok = false;
+      if (entry.reason !== "waiting") this.config._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
     }
+    return ok;
   }
   async takeHead(paths, heads) {
     const done = [];
+    if (paths.some(p => typeof heads.get(p) !== "string")) return done;
     for (const p of paths) {
       const entry = this.held.get(p), id = this.buildOf(p);
       if (id && entry && !entry.found && this.runs(id)) this.held.remember(p, entry.disk);
@@ -205,29 +245,42 @@ class HeldFiles {
     const member = this.ownDevice() === false;
     for (const p of paths) {
       const entry = this.held.get(p), { disk, atHead } = await this.diskState(p, heads.get(p));
-      if (atHead || ((member || !entry || disk === entry.disk) && await this.putBlob(p, heads.get(p)))) done.push(p);
+      if (atHead || ((member || !entry || disk === entry.disk) && await this.putBlob(p, heads.get(p), disk))) done.push(p);
     }
     await this.letGo(done);
     return done;
   }
   async letGo(paths) {
-    for (const p of paths) { this.undoAttempts.forget(p); this.clearTold(p); this.problems.delete(`restore-${p}`); }
+    for (const p of paths) { this.config.undoAttempts.forget(p); this.clearTold(p); this.problems.delete(`restore-${p}`); }
     await this.held.drop(paths);
   }
 
   async checkPulled(paths, before) {
     await this.held.refresh();
-    const context = this._newCtx(), plans = [], taken = [], behind = new Set(), own = this.ownDevice();
-    let heads = new Map(), earlier = new Map(), again = false;
-    try { heads = await this.headBlobs(paths); } catch {}
-    try { if (before) earlier = await this.blobsIn(before, paths); } catch {}
+    const context = this.config._newCtx(), plans = [], taken = [], behind = new Set(), own = this.ownDevice();
+    let heads, earlier = new Map(), again = false;
+    try {
+      heads = await this.headBlobs(paths);
+      if (before) earlier = await this.blobsIn(before, paths).catch(() => this.blobsIn(before, paths));
+    } catch (e) {
+      await this.held.defer(paths, before);
+      this.config.warnOnce("config.tree-unavailable", { error: tagOf(e) });
+      this.problem();
+      this.plugin.engine?.markDirty?.();
+      return paths;
+    }
     for (const p of paths) {
       const entry = this.held.get(p), id = this.buildOf(p), verdict = await this.judgeHead(p, context), ran = [entry?.disk, earlier.get(p)].filter(Boolean);
-      const state = await this.diskState(p, heads.get(p)).catch(() => ({ disk: "", atHead: true })), head = heads.get(p) ?? state.disk;
+      const head = heads.get(p), state = await this.diskState(p, head);
       if (verdict.passes) {
-        const last = entry ? (entry.found ? "" : entry.disk) : earlier.get(p);
-        if (id === this.selfId && last && head && last !== head) { plans.push({ path: p, entry: { head, disk: last, reason: "waiting" }, write: true }); continue; }
-        if (id && last && head && this.runs(id)) this.held.remember(p, last);
+        const last = entry ? (entry.found ? undefined : entry.disk) : earlier.get(p);
+        if (id && last !== undefined && last !== head && this.runs(id)) {
+          if (id === this.selfId && (head || p.endsWith("/styles.css"))) {
+            plans.push({ path: p, entry: { head, disk: last, reason: "waiting" }, expected: state.disk, write: true });
+            continue;
+          }
+          this.held.remember(p, last);
+        }
         if (own === false && !state.atHead) behind.add(p);
         taken.push(p);
         continue;
@@ -249,15 +302,17 @@ class HeldFiles {
     await this.keepVersions(plans);
     for (const p of taken) this.clearTold(p);
     const late = taken.filter(p => this.held.has(p) || behind.has(p));
-    if (late.length) await this.takeHead(late, await this.headBlobs(late).catch(() => heads));
+    if (late.length) await this.takeHead(late, await this.headBlobs(late));
+    await this.held.checked(paths);
+    if (!this.held.pending.size) this.problems.delete("config-record");
     if (again) this.plugin.engine?.markDirty?.();
     return plans.map(plan => plan.path);
   }
 
   async keepFromUndo(paths) {
-    const context = this._newCtx(), plans = [], heads = await this.headBlobs(paths).catch(() => new Map());
+    const context = this.config._newCtx(), plans = [], heads = await this.headBlobs(paths);
     for (const p of paths) {
-      const verdict = await this.judgeHead(p, context), head = heads.get(p) ?? "";
+      const verdict = await this.judgeHead(p, context), head = heads.get(p);
       if (verdict.passes || (!verdict.unverifiable && !this.needsTrust(p))) continue;
       const state = await this.diskState(p, head);
       const plan = verdict.unverifiable
@@ -267,7 +322,7 @@ class HeldFiles {
     }
     await this.keepVersions(plans);
     const written = plans.filter(plan => plan.write).map(plan => plan.path);
-    if (written.length) this._scheduleBatch(written, false);
+    if (written.length) this.config._scheduleBatch(written, false);
     return plans.map(plan => plan.path);
   }
 
@@ -283,20 +338,27 @@ class HeldFiles {
 
   async settleHeld({ lent = null, back = null, pulled = false } = {}) {
     await this.held.refresh();
+    for (const before of new Set(this.held.pending.values())) {
+      const paths = [...this.held.pending].filter(([p, from]) => from === before && !lent?.has(p)).map(([p]) => p);
+      if (!paths.length) continue;
+      await this.checkPulled(paths, before);
+      this.config._scheduleBatch(paths.filter(p => !this.held.pending.has(p)), false);
+    }
     if (this.held.left.length) {
-      const left = this.held.left.splice(0), adopted = await this.adoptOlder(left);
+      const left = this.held.left, adopted = await this.adoptOlder(left);
+      this.held.left = [];
       for (const p of left) if (!adopted.includes(p)) this.held.shared.delete(p);
     }
-    const first = !this.heldSettled, paths = this.held.list().map(([p]) => p).filter(p => !lent?.has(p));
+    const first = !this.heldSettled, paths = this.held.list().map(([p]) => p).filter(p => !lent?.has(p) && !this.held.pending.has(p));
     this.heldSettled = true;
     if (!paths.length) return;
-    if (!this.sync && !(this.syncError?.error === "missing" && this.syncMissingHead === this.currentHead())) await this.readSync();
-    const own = this.ownDevice(), app = this.apiVersion() || "", context = this._newCtx(), heads = await this.headBlobs(paths);
+    if (!this.config.sync && !(this.config.syncError?.error === "missing" && this.config.syncMissingHead === this.config.currentHead())) await this.config.readSync();
+    const own = this.ownDevice(), app = this.config.apiVersion() || "", context = this.config._newCtx(), heads = await this.headBlobs(paths);
     const wanted = [], plans = [], waiting = [], gone = [], moved = [];
     for (const p of paths) {
       try {
         const entry = this.held.get(p), head = heads.get(p), id = this.buildOf(p), state = await this.diskState(p, head);
-        if (p === this.appearancePath && this.keepsAppearance && !state.atHead && state.disk !== entry.disk && await this.captureAppearance()) state.disk = entry.disk;
+        if (p === this.config.appearancePath && this.config.keepsAppearance && !state.atHead && state.disk !== entry.disk && await this.config.captureAppearance()) state.disk = entry.disk;
         const verdict = standsAt(entry, head, app) ? null : await this.judgeHead(p, context);
         const revisit = entry.found && id && state.atHead && head && verdict?.reason === "untrusted" && !verdict.sha;
         const step = revisit ? "judge" : nextStep(entry, { head, ...state, own, build: Boolean(id), app, verdict });
@@ -304,7 +366,7 @@ class HeldFiles {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);
         } else if (step === "restore") {
-          const done = !back?.has(p) && entry.reason !== "untrusted" ? this.undoAttempts.plan(p, state.disk, entry.disk) : undefined;
+          const done = !back?.has(p) && entry.reason !== "untrusted" ? this.config.undoAttempts.plan(p, state.disk, entry.disk) : undefined;
           if (done !== null && await this.putHeld(p, entry, state.disk)) {
             done?.();
             if (!this.problems.has(this.toldKey(p, entry))) this.tellHeld(p, entry, { login: verdict?.login, quiet: true });
@@ -315,13 +377,13 @@ class HeldFiles {
           if (plan) plans.push(plan); else wanted.push(p);
         } else if (step === "merge") {
           const [base, theirs] = await Promise.all([entry.disk, head].map(oid => (oid ? this.blobBytes(oid) : null)));
-          await this.putFile(p, mergeFile({ path: p, base, ours: await this._readBytes(p), theirs }).content);
-          moved.push(p);
+          const ours = await this.config._readBytes(p), merged = mergeFile({ path: p, base, ours, theirs }).content;
+          if (await this.config.putFile(p, merged, ours ? trust.gitBlobOid(ours) : "") !== false) moved.push(p);
         } else if (step === "forget" || (step === "publish" && !pulled)) {
           if (step === "publish") this.publishes.set(p, (this.publishes.get(p) || 0) + 1);
           gone.push(p);
         } else if (!this.problems.has(this.toldKey(p, entry))) this.tellHeld(p, entry, { login: verdict?.login, quiet: true });
-      } catch (e) { this.warnOnce("config.held-unsettled", { path: p, error: tagOf(e) }); }
+      } catch (e) { this.config.warnOnce("config.held-unsettled", { path: p, error: tagOf(e) }); }
     }
     await this.keepVersions(plans, { quiet: true });
     for (const [p] of waiting) this.clearTold(p);
@@ -329,45 +391,58 @@ class HeldFiles {
     const taken = await this.takeHead(wanted, heads);
     await this.letGo([...gone, ...moved]);
     const changed = [...taken, ...moved, ...waiting.map(([p]) => p), ...plans.filter(plan => plan.write).map(plan => plan.path)];
-    if (changed.length) this._scheduleBatch(changed, false);
+    if (changed.length) this.config._scheduleBatch(changed, false);
+    if (this.waitingFiles().length && !this.reloads.has(this.selfId)) this.reloads.set(this.selfId, { settings: false });
     if (pulled && (changed.length || gone.length)) this.plugin.engine?.markDirty?.();
-    if (this.reloads.size) this.scheduleReloads();
+    if (this.reloads.size) this.config.scheduleReloads();
+  }
+  problem() {
+    this.problems.set("config-record", t("Orbit Sync could not check the saved settings and plugins; your changes stay on this device until it can."));
+  }
+  deferCommit(paths) {
+    this.problem();
+    const held = [], stage = [];
+    for (const p of paths) (p.startsWith(`${this.configDir}/`) || policy.classify(p, this.configDir) || this.held.shared.has(p) ? held : stage).push(p);
+    return { stage, held, revert: [] };
   }
   shownHeld(p) { return { path: p, reason: SHOWN[this.held.get(p)?.reason] || "" }; }
   async settleConfig({ lent = null, back = null } = {}) {
-    await this.ensureState();
-    if (!lent?.size && !back) await this.checkTeamFiles();
+    await this.config.ensureState();
+    if (!lent?.size && !back) await this.config.checkTeamFiles();
     for (const key of this.problems.keys()) {
       if (key.startsWith("held-") && !await this.adapter.exists(key.slice(5)).catch(() => true)) this.problems.delete(key);
     }
-    try { await this.settleHeld({ lent, back }); } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
-    return this.held.list().filter(([p]) => !lent?.has(p)).map(([p]) => this.shownHeld(p));
+    try { await this.settleHeld({ lent, back }); } catch (e) { this.config.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
+    const kept = new Set([...this.held.entries.keys(), ...this.held.pending.keys()]);
+    if (this.held.blocked) kept.add(".gitattributes");
+    return [...kept].filter(p => !lent?.has(p)).map(p => this.shownHeld(p));
   }
   async settleAtStart() {
     const engine = this.plugin.engine, local = this.plugin.local;
     if (!this.git || typeof engine?.exclusive !== "function" || engine.busy?.() || local?.letObsidianGit || local?.enabled === false) return;
     try {
       await engine.exclusive(async () => {
-        await this.checkTeamFiles();
+        await this.config.checkTeamFiles();
         if (this.held.size) await this.settleHeld();
       });
-    } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
+    } catch (e) { this.config.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
   }
   async adoptFromEarlierBuild(stage, entries) {
-    if (this.held.known || stage.some(p => this.manifestFile(p))) return [];
+    if (this.held.known) return [];
+    const installing = stage.some(p => this.config.manifestFile(p));
     const deleted = new Set(entries.filter(e => e?.x === "D" || e?.y === "D").map(e => e.path));
-    return this.adoptOlder(stage.filter(p => this.buildOf(p) && !deleted.has(p)));
+    return this.adoptOlder(stage.filter(p => this.needsTrust(p) && !deleted.has(p) && !(installing && this.buildOf(p))));
   }
 
   usable(entry) { return !entry.found && entry.reason !== "unverified"; }
   underLock(task) { const engine = this.plugin.engine; return typeof engine?.exclusive === "function" ? engine.exclusive(task) : task(); }
-  async restoreTrusted(p, { context = this._newCtx() } = {}) {
+  async restoreTrusted(p, { context = this.config._newCtx() } = {}) {
     try {
       const seen = await this.repairOf(p, context);
       if (typeof seen !== "function") return seen;
       return await this.underLock(async () => {
         await this.held.refresh();
-        const now = await this.repairOf(p, this._newCtx());
+        const now = await this.repairOf(p, this.config._newCtx());
         return typeof now === "function" ? now() : now;
       });
     } catch (e) {
@@ -382,7 +457,7 @@ class HeldFiles {
     if (verdict.unverifiable) { this.tellHeld(p, { reason: "unverified", found: true }); return false; }
     const head = (await this.headBlobs([p])).get(p), state = await this.diskState(p, head);
     if (state.atHead ? verdict.passes : own !== false && !state.link) return state.atHead || own === true;
-    if (verdict.passes) return () => this.putBlob(p, head);
+    if (verdict.passes) return () => this.putBlob(p, head, state.disk);
     return async () => {
       const plan = await this.planFor(p, verdict, { head, ...state, ran: [state.disk], context });
       if (plan) await this.keepVersions([plan]);
@@ -390,51 +465,135 @@ class HeldFiles {
     };
   }
 
-  async rollbackBuild(id) {
-    if (!this.git) return false;
-    try { return await this.underLock(() => this.putBackBuild(id)); } catch { return this.putBackBuild(id); }
+  async canReload(id) {
+    if (!this.git) return true;
+    try {
+      await this.underLock(() => this.held.refresh());
+      return !this.buildFiles(id).some(p => this.held.pending.has(p));
+    } catch { return false; }
   }
-  async putBackBuild(id) {
+  async inspectBuild(id) {
     await this.held.refresh();
-    const files = this.buildFiles(id).filter(p => this.held.ran.has(p)), app = this.apiVersion() || "";
-    if (!files.length) return false;
-    const heads = await this.headBlobs(files);
-    const plans = files.map(p => ({ path: p, entry: { head: heads.get(p), disk: this.held.ran.get(p), reason: "load-failed", ...(app ? { app } : {}) }, write: true }))
-      .filter(i => i.entry.disk !== i.entry.head);
-    await this.keepVersions(plans);
-    this._log("warn", "sync.build-rolled-back", { plugin: id, restored: plans.length });
-    return plans.length > 0 && plans.every(i => !this.problems.has(`restore-${i.path}`));
+    const paths = this.buildFiles(id), files = [];
+    const heads = paths.some(p => this.held.ran.has(p)) ? await this.headBlobs(paths) : null;
+    for (const path of paths) {
+      if (this.held.pending.has(path)) throw new Error(path);
+      this.config.memo.disk.delete(path);
+      const head = heads?.get(path);
+      files.push({ path, head, ...await this.diskState(path, head) });
+    }
+    return files;
   }
-  async undoRollback(id) {
-    await this.underLock(async () => {
-      const files = this.held.list().filter(([p, entry]) => entry.reason === "load-failed" && this.buildOf(p) === id).map(([p]) => p);
-      if (files.length) await this.takeHead(files, await this.headBlobs(files));
-    });
+  async attempt(id) {
+    if (!this.git) return;
+    let tried;
+    try { tried = await this.underLock(() => this.inspectBuild(id)); }
+    catch (e) {
+      this.config.warnOnce("config.build-waits", { plugin: id, error: tagOf(e) });
+      this.plugin.engine?.markDirty?.();
+      return false;
+    }
+    const settle = async action => {
+      try {
+        return await this.underLock(async () => {
+          const now = await this.inspectBuild(id);
+          const changed = tried.some(({ head, disk }, i) => head !== now[i].head || disk !== now[i].disk);
+          return action(now, changed);
+        });
+      } catch (e) {
+        this.config.warnOnce("config.build-unsettled", { plugin: id, error: tagOf(e) });
+        this.plugin.engine?.markDirty?.();
+        return false;
+      }
+    };
+    const again = () => this.config._scheduleBatch(tried.map(f => f.path), false);
+    return {
+      key: tried.map(f => f.disk).join(":"),
+      started: () => settle(async (now, changed) => {
+        const versions = tried.map(({ path, head, disk, atHead }, i) => {
+          const different = disk !== now[i].disk || head !== now[i].head;
+          return [path, different ? (atHead ? head : this.held.ran.get(path)) : null];
+        });
+        await this.held.ranInstead(versions);
+        if (changed) again();
+      }),
+      rollback: () => settle((now, changed) => {
+        if (changed) { again(); return false; }
+        if (!now.every(f => f.atHead)) return false;
+        return this.putBackBuild(id, now);
+      }),
+      undo: () => settle(async now => {
+        const files = now.filter(f => this.held.get(f.path)?.reason === "load-failed");
+        if (!files.length || now.some((f, i) => tried[i].head !== f.head) || files.some(f => this.held.get(f.path).disk !== f.disk)) return;
+        await this.takeHead(files.map(f => f.path), new Map(files.map(f => [f.path, f.head])));
+      }),
+    };
+  }
+  async putBackBuild(id, files) {
+    const app = this.config.apiVersion() || "";
+    const plans = files.filter(f => this.held.ran.has(f.path) && this.held.ran.get(f.path) !== f.head)
+      .map(({ path, head, disk }) => ({
+        path, entry: { head, disk: this.held.ran.get(path), reason: "load-failed", ...(app ? { app } : {}) }, expected: disk, write: true,
+      }));
+    const ok = await this.keepVersions(plans);
+    this.config._log("warn", "sync.build-rolled-back", { plugin: id, restored: ok ? plans.length : 0 });
+    return ok;
   }
 
-  async startedHere(id) {
-    if (id === this.selfId || !this.buildFiles(id).some(p => this.held.ran.has(p))) return true;
-    const css = await this.adapter.read(`${this.pluginDir(id)}/styles.css`).catch(() => "");
-    return Boolean(css) && [...(globalThis.document?.head?.querySelectorAll?.("style") || [])].some(el => el.textContent === css);
+  startedHere(id) {
+    return id === this.selfId || !this.buildFiles(id).some(p => this.held.ran.has(p) && this.held.get(p)?.reason !== "load-failed");
   }
   async forgetGone() {
-    const gone = [...this.held.ran.keys()].filter(p => !this.runs(this.buildOf(p)));
-    if (gone.length) await this.held.forgetRan(gone);
+    if (!this.held.ran.size) return;
+    await this.underLock(async () => {
+      await this.held.refresh();
+      const gone = [...this.held.ran.keys()].filter(p => !this.runs(this.buildOf(p)));
+      await this.held.ranInstead(gone.map(p => [p, null]));
+    });
   }
-  waitingFiles() { return this.held.list().filter(([, entry]) => entry.reason === "waiting").map(([p]) => p); }
-  async takeOwnUpdate() {
-    await this.ensureState();
-    if (!this.waitingFiles().length) return true;
+  waitingFiles() { return this.held.list().filter(([p, entry]) => entry.reason === "waiting" && this.buildOf(p) === this.selfId).map(([p]) => p); }
+  async switchOwnBuild() {
+    await this.held.refresh();
+    const files = this.waitingFiles().sort((a, b) => Number(a.endsWith("/main.js")) - Number(b.endsWith("/main.js")));
+    const heads = await this.headBlobs(files), prepared = [];
+    for (const p of files) {
+      const { head, disk } = this.held.get(p);
+      if (heads.get(p) !== head) return false;
+      const state = await this.diskState(p, head);
+      if (!state.atHead && state.disk !== disk) return false;
+      const next = head ? await this.blobBytes(head) : null, previous = disk ? await this.blobBytes(disk) : null;
+      prepared.push({ p, head, disk, next, previous, switched: state.atHead });
+    }
+    for (const { p, disk } of prepared) this.held.remember(p, disk);
+    if (this.held.unsaved) await this.held.save();
     try {
-      return await this.plugin.engine.exclusive(async () => {
-        await this.held.refresh();
-        const files = this.waitingFiles(), heads = await this.headBlobs(files);
-        return files.every(p => heads.get(p) === this.held.get(p).head) && (await this.takeHead(files, heads)).length === files.length;
-      });
-    } catch (e) { this.warnOnce("config.own-update-waits", { error: tagOf(e) }); return false; }
+      for (const item of prepared) {
+        if (item.switched) continue;
+        if (await this.config.putFile(item.p, item.next, item.disk) === false) throw new Error(item.p);
+        item.switched = true;
+      }
+      await this.letGo(files);
+      return true;
+    } catch (e) {
+      for (const { p, head, previous, switched } of prepared.reverse()) if (switched) {
+        try { await this.config.putFile(p, previous, head); }
+        catch (restore) { this.config.warnOnce("config.own-restore-failed", { path: p, error: tagOf(restore) }); }
+      }
+      throw e;
+    }
+  }
+  async takeOwnUpdate() {
+    await this.config.ensureState();
+    if (!this.waitingFiles().length) return true;
+    try { return await this.underLock(() => this.switchOwnBuild()); }
+    catch (e) {
+      this.problem();
+      this.config.warnOnce("config.own-update-waits", { error: tagOf(e) });
+      return false;
+    }
   }
   async lendHeld() {
-    await this.ensureState();
+    await this.config.ensureState();
     if (!this.held.size || typeof this.plugin.engine?.exclusive !== "function") return;
     await this.plugin.engine.exclusive(async () => {
       await this.held.refresh();
