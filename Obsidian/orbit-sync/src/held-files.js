@@ -469,11 +469,12 @@ class HeldFiles {
   }
   async inspectBuild(id) {
     await this.held.refresh();
-    const paths = this.buildFiles(id), heads = await this.headBlobs(paths), files = [];
+    const paths = this.buildFiles(id), files = [];
+    const heads = paths.some(p => this.held.ran.has(p)) ? await this.headBlobs(paths) : null;
     for (const path of paths) {
       if (this.held.pending.has(path)) throw new Error(path);
       this.config.memo.disk.delete(path);
-      const head = heads.get(path);
+      const head = heads?.get(path);
       files.push({ path, head, ...await this.diskState(path, head) });
     }
     return files;
