@@ -2,10 +2,11 @@
 
 const { assertPhysicalPath, within, statMtimeMs, atomicWriteFile } = require("./vault-paths");
 
-const SCHEMA = 1;
-const READ_FAILED = "Orbit could not read the saved state on this device, so the original file is unchanged.";
+const SCHEMA = 1, INITIAL_READ = "";
+const READ_FAILED = "Orbit could not read the saved state on this device; the file is unchanged and Orbit will try again.";
+const OTHER_READ_FAILED = "Orbit could not read the saved state from another device; the file is unchanged and Orbit will try again.";
 const FILE_CHANGED = "The saved state on this device changed during the save, so Orbit kept the file and will try again.";
-const unreadable = cause => Object.assign(new Error(READ_FAILED, { cause }), { code: cause?.code });
+const unreadable = (cause, message = READ_FAILED) => Object.assign(new Error(message, { cause }), { code: cause?.code, readingState: true });
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
@@ -79,9 +80,10 @@ const countSlots = list => list.reduce((total, pair) => total + slots(pair), 0);
 
 class ReplicatedState {
   constructor(app, options = {}) {
+    const { storeRetry } = require("./store-retry");
     const {
       login = "", actor = "", namespace = "", device = "", folder = null, folderOf = null, statePathOf = null,
-      onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [],
+      onChange = () => {}, onError = () => {}, onReadRecovery = () => {}, retentionDays = 180, keep = [], forever = [],
       clock = () => Date.now(), debounce = DEBOUNCE,
     } = options || {};
     const accountLogin = String(login || actor || "").trim();
@@ -92,7 +94,8 @@ class ReplicatedState {
     const days = isObj(retentionDays) ? retentionDays : { default: retentionDays };
     const foreverList = Array.isArray(forever) ? forever.filter(p => typeof p === "string" && p) : [];
     Object.assign(this, {
-      app, login: accountLogin, namespace, device, onChange, onError, clock, debounce,
+      app, login: accountLogin, namespace, device, onChange, onError, onReadRecovery, clock, debounce,
+      unread: new Map(), readRetry: storeRetry(() => this.retryReads()),
       folderResolver: typeof folderOf === "function" ? () => folderOf(accountLogin) : folder,
       pathResolver: typeof statePathOf === "function" ? () => statePathOf(accountLogin, namespace, device) : () => `${this.folderResolver()}/${this.fileName}`,
       retention: Math.max(1, Number(days.default) || 180) * DAY,
@@ -101,11 +104,12 @@ class ReplicatedState {
       forever: foreverList, keep: [...(Array.isArray(keep) ? keep.filter(p => typeof p === "string" && p) : []), ...foreverList],
       lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, nextFold: Infinity, ownText: null, ownStat: null,
       own: new Map(), others: new Map(), merged: new Map(), generations: new Map(), loading: null, timer: null, readTimer: null,
-      queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: Promise.resolve(), dirty: false, disposed: false, refs: [],
+      queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: null, dirty: false, disposed: false, refs: [],
     });
     const other = [...LIVE].find(s => s.app === app && s.login === this.login && s.fileName === this.fileName);
     this.file = other?.file || { tail: Promise.resolve() };
     this.ownPath = "";
+    this.offQuit = require("../runtime/quit").onQuit(app, () => this.dirty ? this.flush() : this.writing);
     LIVE.add(this);
   }
   get folder() { return this.folderResolver(); }
@@ -128,12 +132,17 @@ class ReplicatedState {
 
   async reload() {
     if (this.disposed) return;
-    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    for (const name of this.generations.keys()) this.generations.set(name, this.generations.get(name) + 1);
+    for (const [path, error] of this.unread) if (path !== INITIAL_READ) {
+      this.unread.delete(path);
+      if (this.lastError === error) this.lastError = null;
+    }
+    this.readRetry.reset();
     const before = new Map(this.merged);
     this.others.clear();
     this.removed(this.path);
     this.loading = null;
-    await this.load();
+    await this.retryLoad();
     if (this.disposed) return;
     const changed = new Set();
     for (const [k, e] of this.merged) if (!sameEntry(e, before.get(k)) || e.device !== before.get(k)?.device) changed.add(k);
@@ -141,6 +150,10 @@ class ReplicatedState {
     if (changed.size) this.onChange(changed);
   }
   async load() {
+    if (!this.loading && !this.disposed && this.unread.has(INITIAL_READ)) throw this.unread.get(INITIAL_READ);
+    return this.retryLoad();
+  }
+  async retryLoad() {
     if (this.disposed) return this;
     if (!this.loading) {
       const loading = (async () => {
@@ -149,7 +162,7 @@ class ReplicatedState {
         if (!adapter) { this.fold(); return this; }
         const path = this.path;
         await this.read(path, { report: false });
-        if (this.disposed || !await adapter.exists(folder)) { this.fold(); return this; }
+        if (this.disposed || (!await adapter.exists(folder) && !await adapter.stat?.(folder))) { this.fold(); return this; }
         const files = ((await adapter.list(folder)).files || []).filter(f => f !== path && this.nameOf(f));
         for (let i = 0; i < files.length; i += READ_BATCH) {
           await Promise.all(files.slice(i, i + READ_BATCH).map(f => this.read(f, { report: false })));
@@ -157,14 +170,46 @@ class ReplicatedState {
         }
         this.fold();
         return this;
-      })().catch(error => {
-        const failed = unreadable(error);
-        if (this.loading === loading) { this.loading = null; this.fail(failed); }
-        throw failed;
+      })().then(() => {
+        if (this.loading === loading) this.readCompleted(INITIAL_READ);
+        return this;
+      }, error => {
+        if (this.loading !== loading || this.disposed) throw unreadable(error);
+        this.loading = null;
+        throw this.readFailed(INITIAL_READ, error);
       });
       this.loading = loading;
     }
     return this.loading;
+  }
+  readFailed(path, cause) {
+    const error = this.unread.get(path);
+    this.readRetry.schedule();
+    if (error) return error;
+    const failed = unreadable(cause, path && path !== this.path ? OTHER_READ_FAILED : READ_FAILED);
+    this.unread.set(path, failed);
+    this.fail(failed);
+    return failed;
+  }
+  readCompleted(path) {
+    const error = this.unread.get(path);
+    if (!error || this.disposed) return;
+    this.unread.delete(path);
+    if (this.lastError === error) this.lastError = this.unread.values().next().value || null;
+    if (!this.unread.size) this.readRetry.reset();
+    if (!this.unread.has(INITIAL_READ)) try { this.onReadRecovery(); } catch {}
+  }
+  async retryReads() {
+    if (this.disposed) return;
+    if (this.unread.has(INITIAL_READ)) {
+      try { await this.retryLoad(); } catch {}
+    } else {
+      const paths = [...this.unread.keys()];
+      for (let i = 0; i < paths.length; i += READ_BATCH) {
+        await Promise.all(paths.slice(i, i + READ_BATCH).map(path => this.read(path)));
+      }
+    }
+    if (!this.disposed && this.unread.size) this.readRetry.schedule();
   }
   watch() {
     if (this.refs.length || !this.app?.vault?.on) return;
@@ -177,7 +222,7 @@ class ReplicatedState {
     );
   }
   queueRead(p) {
-    if (this.disposed) return;
+    if (this.disposed || this.unread.has(p) || (p === this.path && this.unread.has(INITIAL_READ))) return;
     this.queuedReads.add(p);
     if (this.readTimer) return;
     this.readTimer = setTimeout(() => {
@@ -196,12 +241,15 @@ class ReplicatedState {
   async read(p, { report = true } = {}) {
     const name = this.nameOf(p);
     if (!name || this.disposed || !this.app?.vault?.adapter) return;
-    const load = () => this.readFile(p, name, report);
-    if (name !== this.fileName) return load().catch(() => {});
+    const owed = this.unread.get(p), load = () => this.readFile(p, name, report);
     try {
-      await this.withFile(load);
-      if (!this.retrying && this.lastError?.message === READ_FAILED) this.lastError = null;
-    } catch (error) { if (!report) throw error; this.fail(unreadable(error)); }
+      if (name === this.fileName) await this.withFile(load);
+      else await load();
+      if (owed && this.unread.get(p) === owed) this.readCompleted(p);
+    } catch (error) {
+      if (name === this.fileName && !report) throw error;
+      if (!this.disposed && this.nameOf(p)) this.readFailed(p, error);
+    }
   }
   async readFile(p, name, report) {
     if (this.disposed) return;
@@ -220,12 +268,13 @@ class ReplicatedState {
     try {
       stat = await adapter.stat?.(p);
       if (stale() || (isOwn && this.ownPath === p && sameStat(stat, this.ownStat))) return;
-      if (!(isOwn ? await present(adapter, p, stat) : await adapter.exists(p))) return missing();
+      if (!await present(adapter, p, stat)) return missing();
       if (stale()) return;
       if (stat && stat.size > MAX_BYTES) { if (isOwn) this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only."); return; }
       text = await adapter.read(p);
     } catch (error) {
       if (error?.code === "ENOENT") return missing();
+      if (stale()) return;
       if (isOwn) this.ownStat = null;
       throw error;
     }
@@ -276,6 +325,7 @@ class ReplicatedState {
   removed(p) {
     const name = this.nameOf(p);
     if (!name) return;
+    this.readCompleted(p);
     this.generations.set(name, (this.generations.get(name) || 0) + 1);
     if (name === this.fileName) { this.ownText = this.ownStat = null; this.readOnly = false; this.readyFolder = ""; return; }
     const prev = this.others.get(name);
@@ -406,7 +456,7 @@ class ReplicatedState {
       else { this.dirty = this.retrying = true; this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]); }
     });
     this.writing = queued;
-    await queued;
+    try { await queued; } finally { if (this.writing === queued) this.writing = null; }
     if (hasError) throw failed;
   }
   fail(error) { this.lastError = error instanceof Error ? error : new Error(String(error)); try { this.onError(this.lastError); } catch {} }
@@ -497,7 +547,7 @@ class ReplicatedState {
       const stat = await adapter.stat?.(p);
       if (stat?.size === utf8Bytes(text)) this.ownStat = knownStat(stat);
     } catch {}
-    if (!this.trimmed && !this.readOnly) this.lastError = null;
+    if (!this.trimmed && !this.readOnly) this.lastError = [...this.unread].find(([path]) => path && path !== p)?.[1] || null;
     this.failures = 0;
     this.retrying = false;
   }
@@ -512,9 +562,12 @@ class ReplicatedState {
     if (this.disposed) return;
     try { if (this.dirty && !this.readOnly) await this.flush(); else await this.writing; } catch {}
     this.disposed = true;
+    this.offQuit();
     LIVE.delete(this);
     clearTimeout(this.timer);
     clearTimeout(this.readTimer);
+    this.readRetry.reset();
+    this.unread.clear();
     this.timer = this.readTimer = null;
     this.queuedReads.clear();
     for (const ref of this.refs) try { this.app.vault.offref(ref); } catch {}

@@ -293,8 +293,12 @@ class ProjectsView extends ItemView {
     });
   }
 
+  publishedFor(project, scan = this.published) {
+    return project && scan?.project === project.id && scan.repo === project.repo && scan.folder === project.folder ? scan : null;
+  }
+
   countFor(tab, project) {
-    if (tab === "published") return this.published?.project === project.id ? this.published.rows.length : null;
+    if (tab === "published") return this.publishedFor(project)?.rows.length ?? null;
     const list = this.data().list({ repo: project.repo, kind: tab, state: this.view.state });
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
@@ -495,8 +499,8 @@ class ProjectsView extends ItemView {
     if (!reason || reason === "published" || reason === "bindings") this.publishedStale = true;
     if (reason === "lists" || reason === "items") this.updatePublishedPulls(p);
     if (reason === "bindings" && this.published) {
-      const pub = this.published;
-      if (p?.id !== pub.project || p.repo !== pub.repo || p.folder !== pub.folder) this.published = null;
+      const pub = this.publishedFor(p);
+      if (!pub) this.published = null;
       else pub.rows = pub.rows.filter(row => this.plugin.projectOf(row.file.path)?.id === p.id);
     }
     if (reason === "links") this.item?.forgetLinks();
@@ -688,8 +692,8 @@ class ProjectsView extends ItemView {
   }
 
   updatePublishedPulls(project) {
-    const pub = this.published;
-    if (!project || pub?.project !== project.id) return;
+    const pub = this.publishedFor(project);
+    if (!pub) return;
     const pulls = this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items;
     if (pub.pulls === pulls) return;
     pub.pulls = pulls;
@@ -729,10 +733,11 @@ class ProjectsView extends ItemView {
       } catch {}
       rows.push({ file, info, changed });
     }
-    if (signal?.aborted) return;
+    const scan = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
+    if (signal?.aborted || !this.publishedFor(this.current(), scan)) return;
     for (const p of [...this.publishedMemo.keys()]) if (!seen.has(p) && this.plugin.projectOf(p)?.id === project.id) this.publishedMemo.delete(p);
     rows.sort((a, b) => Number(b.changed) - Number(a.changed) || PATH_COLLATOR.compare(a.file.path, b.file.path));
-    this.published = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
+    this.published = scan;
     this.updatePublishedPulls(project);
   }
 }

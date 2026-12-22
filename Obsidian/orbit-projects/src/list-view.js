@@ -70,9 +70,8 @@ class ListPanel {
 
   stored() {
     if (this.kind === "published") {
-      const p = this.view.current();
-      const pub = this.view.published;
-      return { items: p && pub?.project === p.id ? pub.rows : null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
+      const pub = this.view.publishedFor(this.view.current());
+      return { items: pub?.rows ?? null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
     }
     const q = this.query();
     return q ? this.view.data().list(q) : null;

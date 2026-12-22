@@ -12,6 +12,8 @@ Local GitHub attribution, canonical seven-property document enforcement, folder 
 - **Document lifecycle & attachment manifest**: Scans 12 cross-plugin reference providers before archiving or deleting notes, restores archived bundles transactionally, tracks Git renames (`PathMoves`), and keeps vault attachment registries current automatically.
 - **Text width, onboarding & shared host**: Provides a device-local status-bar text-width slider, role-aware Getting Started checklist, live interactive tour, cache cleanup, sanitized diagnostics, and the `app.orbit.shared` runtime host + Agent Bridge router.
 
+For `access.check`, give both the source and any destination as paths from the vault root, such as `Notes/Plan.md`. **Ask to edit** reports an error if Identity cannot create the task. When restoring Obsidian Git, Identity leaves an unreadable `device.json` untouched.
+
 ## Common commands
 
 | Command under `Orbit Identity` | Action |
@@ -20,7 +22,7 @@ Local GitHub attribution, canonical seven-property document enforcement, folder 
 | `Edit my alias` | Update your display alias and safely rename managed folders |
 | `Create attributed Markdown note` | Create a new note with canonical properties and chosen co-authors |
 | `Normalize document properties` / `Normalize all document properties` | Normalize frontmatter order and format (vault-wide is maintainer-only) |
-| `Owners and permissions of this note` | View or edit folder ownership rules and edit history |
+| `Owners and permissions of this note` | View or edit folder ownership rules and edit history. If a pull changes the rules during a save, review the new rules before trying again. |
 | `Set document priority and permission` | Review concurrent changes before retrying. Saving again changes only the fields you edited. |
 | `Archive this document with what belongs to it` / `Restore this archived document with what went with it` | Run transactional archive or restore with impact preview |
 | `Make text wider` / `Make text narrower` / `Reset text width` | Adjust device-local note width |

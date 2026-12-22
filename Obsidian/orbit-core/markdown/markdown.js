@@ -398,7 +398,7 @@ function todoRecords(path, body, offset, hashes) {
 }
 
 function linkChildren(records) {
-  const TASK_KINDS = new Set(["task", "todo"]), byId = new Map(records.map(r => [r.id, r]));
+  const { isTask, parentsOf } = require("../tasks/task-tree"), byId = new Map(records.map(r => [r.id, r]));
   for (const r of records) {
     r.childIds = [];
     r.progress = { done: 0, total: 0 };
@@ -412,15 +412,15 @@ function linkChildren(records) {
       if (typeof id !== "string" || !id) continue;
       relate(r, id);
       const other = byId.get(id);
-      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, r.id);
+      if (isTask(other)) relate(other, r.id);
     }
   }
-  const parents = require("../tasks/task-tree").parentsOf(records);
+  const parents = parentsOf(records);
   for (const r of records) {
     const p = byId.get(parents.get(r.id));
     if (!p) continue;
     p.childIds.push(r.id);
-    if (TASK_KINDS.has(r.nativeKind) && r.values.status !== "canceled" && !r.values.archived) {
+    if (isTask(r) && r.values.status !== "canceled" && !r.values.archived) {
       p.progress.total++;
       if (r.values.status === "done") p.progress.done++;
     }
