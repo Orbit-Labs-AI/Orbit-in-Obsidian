@@ -9,6 +9,7 @@ Decentralized single-choice and multiple-choice team voting inside Markdown note
 - **Fast inline creation**: Start a vote anywhere via the `/投票` slash command or turn an existing Markdown list into ballot options from the context menu, inserting a live embedded ballot card directly in the note.
 - **Deterministic Format 2 tallying**: Evaluates ballots from append-only journal events with configurable quorum, deadlines, counting grace periods, automatic extensions, in-place option revision with re-review prompts, and explicit tie-breaking by the designated team tie-breaker (`team.json`).
 - **Embedded detail pane (`OC-39`)**: Exposes `api.mountDecisionDetail` so decisions clicked in Orbit Board or Orbit Notify open inside Board's Master-Detail panel alongside full option rationales, revision/ballot history, linked decisions/tasks, and embedded discussion threads.
+- **Proposals from Board**: `api.proposeFromTask(id)` resolves with the saved decision or `null` on cancellation. If you close the dialog while saving, the result waits for the write.
 - **Auditability & archiving**: Supports linking superseded/related decisions, read-only archiving of settled votes, and 12 `decision.*` Agent Bridge operations.
 
 ## Build and install
