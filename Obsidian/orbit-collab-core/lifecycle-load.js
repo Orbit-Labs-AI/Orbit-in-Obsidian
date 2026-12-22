@@ -12,13 +12,24 @@ async function directories(adapter, root) {
   return (await adapter.list(root)).folders.filter(f => monthFolder(nameOf(f)));
 }
 
-async function loadRecords(app, { key, files, records, problems, stamps, parse, onTmp, dead, onError }) {
+function loadRecords(app, options) {
+  const { records } = options, turn = {};
+  latest.set(records, turn);
+  turn.done = readRecords(app, options, turn).then(async result => {
+    const next = latest.get(records);
+    if (next === turn) return result;
+    await next.done;
+    return null;
+  });
+  return turn.done;
+}
+
+async function readRecords(app, { key, files, records, problems, stamps, parse, onTmp, dead, onError }, turn) {
   const ad = app?.vault?.adapter, root = place(key);
   if (dead() || typeof ad?.list !== "function") return null;
   const before = new Map([...files].map(([path, id]) => [path, records.get(id)])), issues = new Set(problems.keys());
   const unchanged = path => records.get(files.get(path)) === before.get(path);
-  const current = () => !dead() && latest.get(records) === current && place(key) === root;
-  latest.set(records, current);
+  const current = () => !dead() && latest.get(records) === turn && place(key) === root;
   const seen = new Set(), fresh = [], tmp = [];
   try {
     for (const d of await directories(ad, root)) {

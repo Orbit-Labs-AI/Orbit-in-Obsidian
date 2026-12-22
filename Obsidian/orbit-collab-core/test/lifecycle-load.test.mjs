@@ -39,6 +39,24 @@ test("the next load sees receipts on disk even when Obsidian still lists the pre
   assert.deepEqual(d.service.operations().map(o => o.id), [uuid(2)]);
 });
 
+test("callers of a superseded load wait for the refresh that replaces it", async t => {
+  const d = await startDevice(t, {});
+  d.put(path(1), JSON.stringify(archive(d, 1)));
+  const waiting = d.gate.faults.hold("read", { path: path(2) });
+  let later;
+  d.gate.faults.after("read", { path: path(1) }, async () => {
+    d.put(path(2), JSON.stringify(archive(d, 2)));
+    later = d.service.load();
+    await waiting.reached;
+  });
+  const visible = d.service.load().then(() => d.service.operations().map(o => o.id));
+  await waiting.reached;
+  await new Promise(resolve => setImmediate(resolve));
+  waiting.release();
+  await later;
+  assert.deepEqual(await visible, [uuid(1), uuid(2)]);
+});
+
 test("an older listing finishing late cannot hide a pulled archive or roll back its receipt", async t => {
   const d = await startDevice(t, {});
   d.put(path(1), JSON.stringify({ ...archive(d, 1), state: "planned" }));
