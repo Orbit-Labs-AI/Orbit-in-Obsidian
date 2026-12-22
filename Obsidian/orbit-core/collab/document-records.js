@@ -45,7 +45,7 @@ function parseLines(text) {
     try { value = JSON.parse(row); } catch {}
     if (plain(value)) lines.push(value); else damaged++;
   }
-  return { lines, damaged, open: source !== "" && !source.endsWith("\n") };
+  return { lines, damaged };
 }
 
 function fieldValue(field, value) {
@@ -290,7 +290,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     });
   }
 
-  function setLines(file, lines, { damaged = 0, open = false } = {}) {
+  function setLines(file, lines, damaged = 0) {
     const writer = file === LOCAL ? null : writerOf(file);
     const entries = [], tasks = [];
     let foreign = 0, unusable = 0;
@@ -302,7 +302,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     });
     files.set(file, { entries, tasks, lines });
     changed();
-    return { damaged: damaged + unusable, foreign, open };
+    return { damaged: damaged + unusable, foreign };
   }
   function picture() {
     const seen = new Map();
@@ -311,7 +311,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
   }
 
   return {
-    setText(file, text) { const { lines, ...extra } = parseLines(text); return setLines(file, lines, extra); },
+    setText(file, text) { const { lines, damaged } = parseLines(text); return setLines(file, lines, damaged); },
     setLocal(lines) { if (lines.length || files.has(LOCAL)) setLines(LOCAL, lines); },
     addLines(file, lines) { setLines(file, [...(files.get(file)?.lines || []), ...lines]); },
     drop(file) { if (files.delete(file)) changed(); },

@@ -211,8 +211,8 @@ class DocumentStore {
   }
   take({ file, info, text }) {
     if (text === null) { this.forget(file); return; }
-    const { damaged, foreign, open } = this.records.setText(file, text);
-    this.files.set(file, { size: info?.size, mtime: info?.mtime, open });
+    const { damaged, foreign } = this.records.setText(file, text);
+    this.files.set(file, info);
     if ((damaged || foreign) && !this.reported.has(file)) {
       this.reported.add(file);
       this.warn("documents.lines-skipped", { path: file, damaged, foreign });
@@ -230,14 +230,14 @@ class DocumentStore {
 
   async append(lines, written = () => {}) {
     const [{ at, actor, device }] = lines, file = `${this.folder}/${monthOf(at)}/${segment(actor)}--${segment(device)}.jsonl`, adapter = this.adapter;
-    const known = this.files.get(file), text = `${known?.open ? "\n" : ""}${lines.map(line => `${JSON.stringify(line)}\n`).join("")}`;
+    const known = this.files.get(file), text = `\n${lines.map(line => JSON.stringify(line)).join("\n")}\n`;
     assertPhysicalPath(adapter.getBasePath?.(), file);
     await ensureParentDirs(adapter, file);
     await adapter.append(file, text);
     this.records.addLines(file, lines);
     written();
     const info = await this.statOf(file);
-    if (info && info.size === (known?.size || 0) + Buffer.byteLength(text)) this.files.set(file, { ...info, open: false });
+    if (info && info.size === (known?.size || 0) + Buffer.byteLength(text)) this.files.set(file, info);
     else this.files.delete(file);
   }
 

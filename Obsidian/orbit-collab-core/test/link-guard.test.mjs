@@ -30,16 +30,19 @@ class Updates {
 
 function vaultWith(pages, { locked = {}, linkUpdaters = {} } = {}) {
   const disk = new Map(Object.entries(pages)), notices = [], logged = [], written = [];
+  let turn = Promise.resolve();
+  const inTurn = work => { const run = turn.then(work); turn = run.catch(() => {}); return run; };
   const vault = {
     getAbstractFileByPath: page => (disk.has(page) ? { path: page, extension: page.split(".").at(-1) } : null),
-    read: async file => disk.get(file.path),
-    process: async (file, change) => {
+    read: file => inTurn(() => disk.get(file.path)),
+    modify: (file, text) => inTurn(() => { disk.set(file.path, text); }),
+    process: (file, change) => inTurn(() => {
       if (locked[file.path]) throw Object.assign(new Error(`${locked[file.path]}: resource busy or locked`), { code: locked[file.path] });
       const next = change(disk.get(file.path));
       if (next !== disk.get(file.path)) written.push(file.path);
       disk.set(file.path, next);
       return next;
-    },
+    }),
   };
   class MetadataCache {
     constructor() { this.linkUpdaters = linkUpdaters; }
@@ -158,21 +161,55 @@ test("a property is updated only while it still holds the recorded link", async 
   assert.ok(h.at("b.md").endsWith(`---\ntext ${PLAN}\n`));
 });
 
-test("a card of a canvas is updated only while it still holds the recorded link", async () => {
-  const card = (id, text) => ({ id, type: "text", text }), canvas = (...nodes) => JSON.stringify({ nodes, edges: [] });
-  const kept = recorded(`see ${PLAN}`, PLAN, MOVED), changed = recorded(`see ${PLAN}`, PLAN, MOVED), nodeOf = new WeakMap([[kept.reference, "1"], [changed.reference, "2"]]);
-  const h = vaultWith({ "a.canvas": canvas(card("1", `see ${PLAN}`), card("2", "another text that a pull brought")) });
+const card = (id, text) => ({ id, type: "text", x: 0, y: 0, width: 300, height: 150, text });
+const canvas = (...nodes) => `{\n\t"nodes":[\n${nodes.map(node => `\t\t${JSON.stringify(node)}`).join(",\n")}\n\t],\n\t"edges":[]\n}`;
+const cardTexts = raw => JSON.parse(raw).nodes.map(node => node.text);
+function canvasWith(raw, places) {
+  const nodeOf = new WeakMap(places.map(([update, id]) => [update.reference, id])), h = vaultWith({ "a.canvas": raw });
   h.app.metadataCache.linkUpdaters.canvas = {
     canvas: { index: { refNodeIds: nodeOf } },
-    applyUpdates: (file, updates) => h.app.vault.process(file, raw => {
-      const data = JSON.parse(raw);
+    applyUpdates: (file, updates) => h.app.vault.process(file, text => {
+      const data = JSON.parse(text);
       for (const node of data.nodes) node.text = spliced(node.text, [...updates].filter(update => nodeOf.get(update.reference) === node.id));
       return JSON.stringify(data);
     }),
   };
   h.install();
-  await h.app.metadataCache.updateInternalLinks(updatesOf({ "a.canvas": [kept, changed] }));
-  assert.deepEqual(JSON.parse(h.at("a.canvas")).nodes.map(node => node.text), [`see ${MOVED}`, "another text that a pull brought"]);
+  const updates = updatesOf({ "a.canvas": places.map(([update]) => update) });
+  return { ...h, file: h.app.vault.getAbstractFileByPath("a.canvas"), rename: () => h.app.metadataCache.updateInternalLinks(updates) };
+}
+
+test("a card of a canvas is updated only while it still holds the recorded link", async () => {
+  const link = () => recorded(`see ${PLAN}`, PLAN, MOVED), before = canvas(card("1", `see ${PLAN}`), card("2", "another text that a pull brought"), { id: "3", type: "file", file: "Docs/Plan.md" });
+  const h = canvasWith(before, [[link(), "1"], [link(), "2"], [link(), "gone"]]);
+  await h.rename();
+  assert.equal(h.at("a.canvas"), before.replace(PLAN, MOVED), "nothing but the link changes, in the rows that Obsidian writes");
+  assert.deepEqual(h.logged, [{ event: "links.update-skipped", links: 2, pages: ["a.canvas"] }]);
+  assert.deepEqual(h.notices, []);
+});
+
+test("what a member saves in a card while its link is being updated stays as it was saved", async () => {
+  const typed = canvas(card("1", "See 联系林老师确认预算，周五交稿。")), link = recorded(`See ${PLAN}`, PLAN, MOVED);
+  for (const saveFirst of [false, true]) {
+    const h = canvasWith(canvas(card("1", `See ${PLAN}`)), [[link, "1"]]), steps = [h.rename, () => h.app.vault.modify(h.file, typed)];
+    await Promise.all((saveFirst ? steps.reverse() : steps).map(step => step()));
+    assert.deepEqual(cardTexts(h.at("a.canvas")), cardTexts(typed), `the save comes ${saveFirst ? "before" : "after"} the rename`);
+  }
+});
+
+test("a card that Obsidian no longer knows for a link is left alone, and the member hears that the link still points to the old place", async () => {
+  const link = recorded(`see ${PLAN}`, PLAN, MOVED), before = canvas(card("1", `see ${PLAN}`)), h = canvasWith(before, [[link, undefined]]);
+  await h.rename();
+  assert.equal(h.at("a.canvas"), before);
+  assert.deepEqual(h.written, []);
+  assert.equal(h.notices.length, 1);
+  assert.match(h.notices[0], /a\.canvas/);
+});
+
+test("a canvas that cannot be read as one is named in the error and stays as it is", async () => {
+  const h = canvasWith("{ not a canvas", [[recorded(`see ${PLAN}`, PLAN, MOVED), "1"]]);
+  await assert.rejects(h.rename(), error => error.code === "LINKS_NOT_UPDATED" && error.paths.join() === "a.canvas");
+  assert.equal(h.at("a.canvas"), "{ not a canvas");
 });
 
 test("Obsidian gets its own function back on unload, also when another plugin wrapped the guard later", async () => {

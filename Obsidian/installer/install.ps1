@@ -188,10 +188,17 @@ function Team-Reason([string]$v) {
 function Assert-Vault {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
   $enabled = Read-Plugins $enabledFile
+  $installed = $false
+  foreach ($id in $Plugins) {
+    $dir = P $pluginsDir $id
+    Assert-Path $dir $true
+    foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
+    if ($Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
+  }
   foreach ($id in $Refuses) {
     $dir = P $pluginsDir $id
     Assert-Path $dir $true
-    $present = $enabled -ccontains $id
+    $present = -not $installed -and $enabled -ccontains $id
     foreach ($name in $BuildFiles) {
       if (Has (P $dir $name)) { $present = $true; break }
     }
@@ -201,10 +208,6 @@ function Assert-Vault {
         "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
       Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
     }
-  }
-  foreach ($id in $Plugins) {
-    Assert-Path (P $pluginsDir $id) $true
-    foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $pluginsDir $id $n) $false }
   }
 }
 

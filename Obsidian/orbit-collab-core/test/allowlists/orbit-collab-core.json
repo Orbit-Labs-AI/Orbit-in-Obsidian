@@ -271,8 +271,7 @@
     ],
     "orbit-collab-core/test/board-upgrade.test.cjs": [
       "app app",
-      "element Node",
-      "view ItemView"
+      "element Node"
     ],
     "orbit-collab-core/test/changes-view.test.mjs": [
       "app app",
