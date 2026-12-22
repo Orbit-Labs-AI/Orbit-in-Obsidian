@@ -114,9 +114,17 @@ class VaultFiles {
     const gone = new Map(files.filter(f => !f.now).map(f => [pathKey(f.path), f])), out = new Map(files.map(f => [f.path, f]));
     for (const f of files) {
       const old = f.now && !f.was ? gone.get(pathKey(f.path)) : null;
-      if (old && await sameFile(this.fs, this.at(f.path), this.at(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was }); }
+      if (old && await sameFile(this.fs, this.at(f.path), this.at(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was, from: old.path }); }
     }
     return [...out.values()];
+  }
+
+  async respell(from, to) {
+    const old = from.split("/"), parts = to.split("/");
+    for (const [i, part] of parts.entries()) {
+      const at = name => this.at([...parts.slice(0, i), name].join("/"));
+      if (old[i] !== part) await this.fs.rename(at(old[i]), at(part)).catch(() => {});
+    }
   }
 
   async inPlaceOfFolder(p, known) {
@@ -155,6 +163,7 @@ class VaultFiles {
   }
 
   async landOne(id, f, { cut, folders, lent }) {
+    if (f.from) await this.respell(f.from, f.path);
     const { path: p, was, now } = f, { file, fresh, claim } = await this.placesOf(id, p), versions = versionsOf(f), there = await this.look(file, p, versions);
     if (there.folder) {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;

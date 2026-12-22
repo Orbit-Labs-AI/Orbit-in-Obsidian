@@ -218,6 +218,22 @@ describe("a pull that is cut off", () => {
     });
   }
 
+  it("renames a page and a folder whose text did not change and whose name did only in letter case", async t => {
+    const { team, bob } = await together(t, { files: { ...START, "drafts/a.md": "a\n", "drafts/deep/b.md": "b\n" } });
+    if (!bob.disk.ignoresCase) { t.skip("this disk tells the two names apart"); return; }
+    bob.disk.outside.write("drafts/own.tmp", "ignored\n");
+    bob.disk.outside.write(".git/info/exclude", "*.tmp\n");
+    const elsewhere = team.lab.clone("maint", "by-hand"), git = (...args) => team.lab.git(elsewhere, ...args);
+    git("mv", "mine.md", "Mine.md");
+    git("mv", "drafts", "moving");
+    git("mv", "moving", "Drafts");
+    git("commit", "-q", "-m", "capital letters");
+    git("push", "-q", "origin", "collab");
+    await bob.sync("timer");
+    followsTeam(team, bob, ["Mine.md", "Drafts/a.md", "Drafts/deep/b.md"], "renamed");
+    assert.deepEqual(bob.paths().filter(name => /^(mine|drafts)/i.test(name)), ["Drafts/a.md", "Drafts/deep/b.md", "Drafts/own.tmp", "Mine.md"]);
+  });
+
   it("renames a page whose name changed only in letter case, without a second copy or a conflict", async t => {
     const { team, bob } = await together(t, { files: { ...START, "team/Plan.md": page("plan", 1) } });
     if (!bob.disk.ignoresCase) { t.skip("this disk tells the two names apart"); return; }
