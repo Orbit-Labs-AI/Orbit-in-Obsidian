@@ -159,6 +159,8 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
       ["> [!info] Release @alice\n> ^numbers\n>\n> Ship it\n", `> [!info] Release @alice\n> ${marker}\n>\n> ^numbers\n>\n> Ship it\n`],
       ["> [!info] Release @alice\n> | a | b |\n> | --- | --- |\n> | x | y |\n", `> [!info] Release @alice\n> ${marker}\n>\n> | a | b |\n> | --- | --- |\n> | x | y |\n`],
       ["> [!info] Release @alice\n> ~~~mermaid\n> graph TD\n> ~~~\n", `> [!info] Release @alice\n> ${marker}\n>\n> ~~~mermaid\n> graph TD\n> ~~~\n`],
+      ["> [!info] Release @alice\n> > as agreed\n", `> [!info] Release @alice\n> ${marker}\n>\n> > as agreed\n`],
+      ["> [!info] Release @alice\n> - [ ] ^numbers\n", `> [!info] Release @alice\n> ${marker}\n>\n> - [ ] ^numbers\n`],
       ["> | a @alice | b |\n> | --- | --- |\n> | x | y |\n", `> | a @alice | b |\n> | --- | --- |\n> | x | y |\n>\n> ${marker}\n`],
     ]) {
       const record = scan(raw), changed = md.patchBlock(raw, record, {}, false, members);
@@ -166,6 +168,29 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
       assert.equal(changed, marked.replace("ID", record.id));
       assert.deepEqual([scan(changed).id, scan(changed).source.stable, scan(changed).source.linkId], [record.id, true, raw.includes("^numbers") ? "numbers" : ""]);
     }
+  });
+
+  it("a marker names the innermost quote around it, never the quote above, below or outside", () => {
+    const id = "aaaaaaaa-0000-4000-8000-000000000001", marker = `<!-- orbit-container-id:${id} -->`;
+    for (const [raw, line, others] of [
+      [`- item\n  > Plan @alice\n> Draft @bob ${marker}\n`, 2, [1]], [`- item\n  > [!note] Plan @alice\n> [!note] Draft @bob\n> body ${marker}\n`, 2, [1]],
+      [`> Plan @alice\n> > Draft @bob ${marker}\n`, 1, [0]], [`> Plan @alice\n>\n> > [!note] Draft @bob\n> > ${marker}\n>\n> more\n`, 2, [0]],
+      [`> [!note] Plan @alice\n> ${marker}\n>\n> > Draft\n`, 0, []], [`- item\n  > [!note] Plan @alice\n  > ${marker}\n- [ ] Next\n`, 1, [3]],
+      [`> Plan @alice ${marker}\n<!-- later -->\n> Draft @bob\n`, 0, [2]],
+    ]) {
+      const rows = md.scanMarkdown("Notes/a.md", raw, null, members);
+      assert.deepEqual(rows.filter(item => item.source.stable).map(item => [item.source.line, item.id]), [[line, id]], raw);
+      assert.deepEqual(rows.filter(item => !item.source.stable).map(item => item.source.line), others, raw);
+      const own = rows.find(item => item.id === id).source;
+      assert.ok(own.text.includes(marker), "the history compares the text, so a marker on a line of its own belongs to it");
+    }
+  });
+
+  it("an ID that dev.22 wrote after a comment, or below the bullets of an empty to-do, still names the same item", () => {
+    const id = "aaaaaaaa-0000-4000-8000-000000000001", scan = text => md.scanMarkdown("Notes/a.md", text, null, members).map(item => [item.source.structure, item.source.stable && item.id]);
+    assert.deepEqual(scan(`Ask @bob\n%% soon %% ^orbit-${id}\n`), [["paragraph", id]]);
+    assert.deepEqual(scan(`> <!-- remark -->\n> Ask @bob ^orbit-${id}\n`), [["paragraph", id]]);
+    assert.deepEqual(scan(`- [ ] \n  - plain\n  ^orbit-${id}\n`), [["list", id]]);
   });
 
   it("each quote inside a quote keeps its own marker, and a marker below a callout's title is read back", () => {

@@ -11,7 +11,7 @@ const {
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
 const { splitFrontmatter } = require("../markdown/frontmatter");
 const {
-  digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, quoteEnd, sourceBlock, pinBlockAnchor, pinQuote,
+  digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, quoteAt, sourceBlock, pinBlockAnchor, pinQuote,
   checkState, emojiPriority, linkChildren, hasConflictMarkers, validIsoDate,
 } = require("../markdown/markdown");
 let _docAst = null;
@@ -211,6 +211,11 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     }
     return counter;
   };
+  const quoteIds = new Map();
+  for (const [i, line] of lines.entries()) {
+    const id = line.includes("orbit-container-id") && CONTAINER_COMMENT.exec(line)?.[1], quote = id && quoteAt(nodes, i);
+    if (quote && !quoteIds.has(quote)) quoteIds.set(quote, id);
+  }
   let primaryFound = false;
   const folded = new Set();
 
@@ -240,16 +245,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     const { effectiveEnd, anchor, markerId, anchorLine: localAnchor, linkId, inItem } = blockAnchor(lines, node);
     const anchorLine = offset + localAnchor;
     const block = lines.slice(node.start, effectiveEnd + 1).join("\n"), request = DECISION_TAG.test(assignmentText), ownRequest = DECISION_TAG.test(ownText);
-    let containerId = node.type === "document" ? fm.orbit_document_id : null;
-    if (node.type === "blockquote") {
-      for (let idx = node.start, last = quoteEnd(lines, node); idx <= last; idx++) {
-        const hit = CONTAINER_COMMENT.exec(lines[idx] || "");
-        if (hit) {
-          containerId = hit[1];
-          break;
-        }
-      }
-    }
+    const containerId = node.type === "document" ? fm.orbit_document_id : quoteIds.get(node);
     const explicit = ID.test(containerId || "") ? containerId : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6) : ID.test(markerId || "") ? markerId : null;
 
     if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
