@@ -62,8 +62,10 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
+  const session = plugin.sessionKey?.();
   const known = plugin.data.item({ repo: project.repo, number });
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
+  if (session !== plugin.sessionKey?.()) return false;
   const gh = await plugin.data.client();
   if (!gh) throw new Error(t("Connect GitHub first."));
   const lookup = await gh.graphql(lookupQuery({ logins: wanted, label: labelName }), {
@@ -73,6 +75,7 @@ async function runAction(plugin, { project, number, action, logins = [], label =
     ...(labelName ? { label: labelName } : {}),
     ...Object.fromEntries(wanted.map((l, i) => [`u${i}`, l])),
   });
+  if (session !== plugin.sessionKey?.()) return false;
   const target = lookup.data?.repository?.issueOrPullRequest;
   if (!target?.id) throw failureOf(lookup.errors);
   const isPull = target.__typename === "PullRequest";

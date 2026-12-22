@@ -102,20 +102,33 @@ async function latestPublications(plugin) {
   return latest;
 }
 
-async function recordPublication(plugin, fields) {
-  const record = createPublication(fields);
+async function recordPublication(plugin, fields, check = null) {
+  let record = createPublication(fields);
+  if (!fields.at) {
+    const stamp = Math.max(Date.parse(record.at), (plugin.lastPublicationTime || 0) + 1);
+    plugin.lastPublicationTime = stamp;
+    record = createPublication({ ...record, at: new Date(stamp).toISOString() });
+  }
   const adapter = plugin.app.vault.adapter;
   const folder = await publicationsFolder(plugin);
   const path = `${folder}/${record.id}.json`;
+  const previous = await readPublications(plugin);
   const cache = (plugin.publicationCache ||= new Map());
-  if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
+  if (!(await adapter.exists(folder))) {
+    check?.();
+    try { await adapter.mkdir(folder); }
+    catch (err) { if (!(await adapter.exists(folder))) throw err; }
+  }
+  check?.();
   await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
   cache.set(path, { path, record, stamp: "" });
   const page = followPage(plugin.app, record.page);
   let removed = 0;
-  for (const entry of await readPublications(plugin)) {
-    if (entry.record.id === record.id || followPage(plugin.app, entry.record.page) !== page) continue;
-    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; } catch {}
+  for (const entry of previous) {
+    if (!newer(record, entry.record) || followPage(plugin.app, entry.record.page) !== page) continue;
+    check?.();
+    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; }
+    catch { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: "record" }); }
   }
   return { record, path, removed };
 }

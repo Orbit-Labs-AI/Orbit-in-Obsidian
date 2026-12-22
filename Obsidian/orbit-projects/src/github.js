@@ -223,7 +223,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     };
     let ans;
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
-    catch { throw new GitHubError("offline"); }
+    catch (e) { if (e?.code === "session-changed" || signal?.aborted) throw e; throw new GitHubError("offline"); }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;
     const rh = lowerHeaders(ans?.headers);
@@ -279,6 +279,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     },
     addReaction: (r, n, content) => req("POST", `${repoPath(r)}/issues/${num(n)}/reactions`, { body: { content: String(content) } }),
     ref: (r, b) => absent(async () => (await req("GET", `${repoPath(r)}/git/ref/heads/${encodePath(b)}`))?.object?.sha || null),
+    commit: (r, sha) => req("GET", `${repoPath(r)}/commits/${encodeURIComponent(sha)}`),
     createRef: (r, b, sha) => req("POST", `${repoPath(r)}/git/refs`, { body: { ref: `refs/heads/${b}`, sha } }),
     deleteRef: (r, b) => req("DELETE", `${repoPath(r)}/git/refs/heads/${encodePath(b)}`),
     getContent: (r, p, ref) => absent(async () => {
@@ -291,8 +292,17 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
     async openPulls(r, { head } = {}) {
       const [o] = splitRepo(r);
-      const ps = await req("GET", `${repoPath(r)}/pulls`, {}, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
-      return Array.isArray(ps) ? (head ? ps.filter(p => p?.head?.ref === head) : ps) : [];
+      let next = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
+      const seen = new Set(), pulls = [];
+      while (next && !seen.has(next) && seen.size < 50) {
+        seen.add(next);
+        const page = await fetchJson("GET", next);
+        if (!Array.isArray(page.body)) throw new GitHubError("failed");
+        pulls.push(...page.body.filter(p => !head || p?.head?.ref === head));
+        next = page.links?.next;
+      }
+      if (next) throw new GitHubError("failed");
+      return pulls;
     },
   };
 }
