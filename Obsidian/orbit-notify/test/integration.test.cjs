@@ -144,8 +144,6 @@ test("at a start only a failure that passes by itself (Identity not ready yet) w
   await plugin.run(() => { throw Object.assign(new Error("Local reminders are not ready."), { notReady: true }); }, false);
   assert.equal(warnings.length, 1); assert.deepEqual(waits.map(options => options.after), [["identity:reminders"]]);
   plugin.delivery = { state: {} };
-  const { cycleRunner } = require("../src/common");
-  plugin.cycles = cycleRunner(() => plugin.cycle());
   await assert.rejects(plugin.refresh(), error => error.notReady === true && /Enable Orbit Identity/.test(error.message));
   let failure = new Error("Local reminders are not ready.");
   const api = { version: 1, getActor: () => "bob", errors: () => [], workspace: { diagnostics: [] }, request: async () => { throw failure; } };
@@ -153,7 +151,7 @@ test("at a start only a failure that passes by itself (Identity not ready yet) w
   await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === true);
   failure = new TypeError("A fault in Identity.");
   await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === undefined);
-  plugin.cycles.dispose();
+  plugin.refreshCycle.dispose();
 });
 test("mentionEntries produces non-circular entries safe for ReminderView dataKey serialization", () => {
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });

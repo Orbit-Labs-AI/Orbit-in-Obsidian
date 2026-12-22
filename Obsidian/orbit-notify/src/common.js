@@ -26,6 +26,7 @@ const STEPS = {
 const OPEN_IN = ["reuse", "current", "tab"];
 const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity up to date", "ok"], unavailable: ["Git activity unavailable", "warning"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
+const IDENTITY_READY = "identity:reminders";
 const REFRESH_EVENTS = Object.freeze([
   "orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded",
   "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed",
@@ -217,7 +218,7 @@ function cycleRunner(runCycle) {
 module.exports = {
   VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, SNAPSHOT_MAX, HASH,
   REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS, PANES, COLLAB_SECTIONS, SETTINGS_URL, NEEDS, STEPS,
-  OPEN_IN, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
+  OPEN_IN, FEED_STATUS, CANDIDATES, IDENTITY_READY, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi, failText,
   workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, activityRows, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph,

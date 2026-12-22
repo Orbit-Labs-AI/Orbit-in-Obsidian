@@ -413,31 +413,32 @@ test("OrbitNotifyPlugin reads HEAD only when a HEAD move is signalled: routine s
     plugin.active = true;
     plugin.epoch = 0;
     plugin.app = { vault: { adapter: { getBasePath: () => dir } } };
-    plugin.lastKnownHeadSig = await gitHist.headSignature(dir, { maxAgeMs: 0 });
+    const cycle = plugin.refreshCycle;
+    cycle.lastKnownHeadSig = await gitHist.headSignature(dir, { maxAgeMs: 0 });
     const scheduleCalls = [];
     let invalidated = 0;
     plugin.invalidateReleases = () => { invalidated++; };
-    plugin.schedule = opts => scheduleCalls.push(opts);
+    cycle.schedule = opts => scheduleCalls.push(opts);
 
     for (const info of [
       { state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 1000 },
       { state: "syncing", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 1000 },
       { state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 2000 },
-    ]) plugin.onSyncChanged(info);
+    ]) cycle.onSyncChanged(info);
     assert.deepEqual(reads, []);
     assert.equal(scheduleCalls.length, 0);
 
-    await plugin.noteHeadMove({ paths: null });
+    await cycle.noteHeadMove({ paths: null });
     assert.equal(scheduleCalls.length, 0, "the watcher's look at an unchanged HEAD schedules nothing");
 
     fs.writeFileSync(path.join(dir, "Pulled.md"), "# Pulled\n", "utf8");
     git("add", "Pulled.md");
     git("commit", "-q", "-m", "Pulled");
-    await plugin.noteHeadMove({ paths: null });
-    await plugin.noteHeadMove({ paths: null });
+    await cycle.noteHeadMove({ paths: null });
+    await cycle.noteHeadMove({ paths: null });
     assert.deepEqual(scheduleCalls, [{ feed: true, releases: true }]);
     assert.equal(invalidated, 1);
     assert.equal(reads.length, 3);
-    clearTimeout(plugin.pollTimer);
+    cycle.dispose();
   });
 });
