@@ -30,8 +30,8 @@ function made(draw, doc) {
   return n || undefined;
 }
 function countedSeries(series) {
-  const list = Array.isArray(series) ? series : [], marked = list.filter(x => x.counted);
-  return marked.length ? marked : list.filter(x => x.id !== "");
+  const list = Array.isArray(series) ? series : [];
+  return list.some(x => typeof x.counted === "boolean") ? list.filter(x => x.counted) : list.filter(x => x.id !== "");
 }
 function scoreOf(stats, scope, series = []) {
   const sc = stats?.scores || {};
