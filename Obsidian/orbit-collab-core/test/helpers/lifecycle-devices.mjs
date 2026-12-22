@@ -333,12 +333,12 @@ export async function cutAt(device, { op, path: at, stage }, run) {
 }
 
 export function openInEditor(device, file, text) {
-  const editor = { text, getValue: () => editor.text }, note = device.file(file);
+  const note = device.file(file), lastSavedData = device.textOf(file);
   const view = {
-    file: note, editor, lastSavedData: device.textOf(file), getViewData: () => editor.text,
-    get dirty() { return editor.text !== view.lastSavedData; },
-    save: async () => { await device.vault.modify(note, editor.text); view.lastSavedData = editor.text; },
+    file: note, lastSavedData, dirty: text !== lastSavedData, getViewData: () => text,
+    save: async () => { await device.vault.modify(note, text); Object.assign(view, { lastSavedData: text, dirty: false }); },
   };
+  const editor = view.editor = { get text() { return text; }, set text(next) { text = next; view.dirty = true; }, getValue: () => text };
   device.leaves.push({ view: printsAs(view, describeView) });
   return editor;
 }

@@ -23,7 +23,7 @@ export async function createWorld({ files = {}, clock = createClock(), disk = cr
   const open = async () => {
     time = clock.device();
     const classes = createVaultClasses(time), leaves = () => [...typed].map(([path, text]) => ({ view: { file: vault.getAbstractFileByPath(path), editor: { getValue: () => text } } }));
-    vault = createVault(disk, { clock: time, classes });
+    vault = createVault(disk, { clock, classes });
     await vault.load();
     const app = world.app = printsAs({ vault, workspace: { iterateAllLeaves: visit => leaves().forEach(visit) } }, describeApp);
     world.vault = vault;
