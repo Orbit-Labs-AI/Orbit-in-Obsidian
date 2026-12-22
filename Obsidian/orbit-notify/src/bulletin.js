@@ -757,7 +757,13 @@ class BulletinView extends ItemView {
 class Bulletin {
   bulletinState() { return this.device?.bulletin || bulletinState(null); }
   saveBulletin(patch) { this.saveDevice({ bulletin: bulletinState({ ...this.bulletinState(), ...patch }) }, { quiet: true }); }
-  bulletinChecks() { return (this.bulletinCheckCache ||= new BoundedMap(4000)); }
+  bulletinChecks() {
+    const cache = this.bulletinCheckCache ||= new BoundedMap(4000), skipped = new Set();
+    return {
+      has: key => skipped.has(key) || cache.has(key), get: key => cache.get(key),
+      set: (key, value) => cache.set(key, value), skip: key => skipped.add(key),
+    };
+  }
   requireActor() {
     const api = this.provider(), actor = api?.getActor?.() || "";
     if (api && (!actor || !this.sameIdentity(actor, api))) throw new Error(ERR.identity);
@@ -854,7 +860,14 @@ class Bulletin {
     if (!rows.length) return;
     const specs = new Set();
     for (const r of rows) { if (r.type === "edited") specs.add(`${r.base}:${r.start}`); specs.add(`${r.last}:${r.gitPath}`); }
-    const blobs = await this.readBlobs([...specs]).catch(() => null);
+    const blobs = await this.readBlobs([...specs]).catch(error => {
+      this.logger?.warn?.("notify.bulletin-versions", { error: error?.name || "Error" });
+      return null;
+    });
+    if (!blobs) {
+      for (const row of rows) checks.skip?.(editKey(row));
+      return;
+    }
     for (const r of rows) {
       const after = blobs?.get(`${r.last}:${r.gitPath}`)?.text;
       if (r.type === "created") { checks.set(editKey(r), typeof after === "string" ? { body: true, ...feed.whatChanged(null, after) } : { body: true }); continue; }

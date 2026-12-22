@@ -51,3 +51,22 @@ test("closing an older visit cannot replace the newer visit and commit on anothe
   assert.equal(store.get("visit:head"), "third");
   assert.equal(store.get("visit:at"), FIXTURE_NOW_MS);
 }));
+
+test("a failed page comparison is retried on the next read and a properties-only edit disappears", () => activity(async ({ plugin }) => {
+  const row = { type: "edited", base: "first", last: "second", start: "Plan.md", gitPath: "Plan.md" };
+  let tries = 0;
+  plugin.readBlobs = async specs => {
+    if (!tries++) throw new Error("busy");
+    return new Map(specs.map((spec, i) => [spec, { text: `---\nx: ${i}\n---\nsame body\n` }]));
+  };
+  const read = async () => {
+    const checks = plugin.bulletinChecks();
+    await plugin.checkBulletinRows(plugin.bulletinPending([row], checks), checks);
+    assert.equal(plugin.bulletinPending([row], checks).length, 0, "the same page does not retry per row");
+    return Boolean(plugin.settleBulletinRow(row, checks, []));
+  };
+  assert.ok(await read(), "the uncertain edit is still visible");
+  assert.ok(!(await read()), "the next read compares the bodies");
+  assert.ok(!(await read()));
+  assert.equal(tries, 2, "the successful result is cached");
+}));
