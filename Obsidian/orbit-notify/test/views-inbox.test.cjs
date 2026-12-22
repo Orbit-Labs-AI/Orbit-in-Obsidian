@@ -474,43 +474,37 @@ test("a sync-conflict to-do shows Orbit Sync's card alone, without Notify's own 
 
 test("a row that is read starts leaving its pane at once, fades in its place without reading layout, and arrives in Read after its rows were measured once", async t => {
   const env = await viewsEnv(t);
-  let restoreAnimate = () => {};
-  try {
-    const inbox = [activityRow(1), activityRow(2), activityRow(3, { read: true })];
-    const plugin = inboxPlugin(env, { inbox });
-    plugin.setPaneOpen("activity", "read", true);
-    const view = openView(env, env.ReminderView, plugin);
-    await view.onOpen();
-    await env.clock.frame(2);
-    const leaving = view.contentEl.querySelector(`.orbit-notify-row[data-id="${inbox[1].id}"]`);
-    const section = leaving.dataset.section;
-    const reads = new Map(), exits = [];
-    for (const row of view.contentEl.querySelectorAll(".orbit-notify-row")) {
-      const count = () => reads.set(row.dataset.id, (reads.get(row.dataset.id) || 0) + 1);
-      for (const name of ["offsetHeight", "offsetTop", "clientHeight", "scrollHeight"]) Object.defineProperty(row, name, { configurable: true, get() { count(); return 0; } });
-      row.getClientRects = () => { count(); return []; };
-      row.getBoundingClientRect = () => { count(); return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; };
-    }
-    const proto = Object.getPrototypeOf(leaving), had = Object.hasOwn(proto, "animate");
-    proto.animate = function animate(keyframes, options) { const animation = { keyframes, options, cancel() {} }; if (this.dataset?.id === inbox[1].id && keyframes[0]?.opacity === 1) exits.push(animation); return animation; };
-    restoreAnimate = () => { if (!had) delete proto.animate; };
-    plugin.markActivity([inbox[1].id], true);
-    await view.render(true);
-    assert.equal(reads.get(inbox[1].id) || 0, 0, "the leaving row is never measured");
-    assert.equal(reads.get(inbox[0].id) || 0, 0, "the rows of the pane it leaves are not measured while it fades");
-    assert.equal(reads.get(inbox[2].id), 2, "the Read pane's row is measured once before and once after the arrival, for its glide");
-    assert.deepEqual(exits.map(animation => animation.keyframes.map(frame => [frame.opacity, frame.transform])), [[[1, "translateX(0)"], [0, "translateX(24px)"]]]);
-    assert.equal(leaving.isConnected, true, "it stays in its place while it fades");
-    exits[0].onfinish();
-    const moved = view.contentEl.querySelector(`.orbit-notify-pane[data-pane="read"] .orbit-notify-row[data-id="${inbox[1].id}"]`);
-    assert.ok(moved);
-    assert.ok(leaving.classList.contains("is-leaving"));
-    assert.equal(leaving.style.height || "", "");
-    await env.clock.advance(150);
-    assert.equal(leaving.isConnected, false);
-    assert.ok(!view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${section}"] .orbit-notify-row[data-id="${inbox[1].id}"]`));
-    await view.onClose();
-  } finally { restoreAnimate(); }
+  const inbox = [activityRow(1), activityRow(2), activityRow(3, { read: true })];
+  const plugin = inboxPlugin(env, { inbox });
+  plugin.setPaneOpen("activity", "read", true);
+  const view = openView(env, env.ReminderView, plugin);
+  await view.onOpen();
+  await env.clock.frame(2);
+  const leaving = view.contentEl.querySelector(`.orbit-notify-row[data-id="${inbox[1].id}"]`);
+  const section = leaving.dataset.section;
+  const reads = new Map();
+  for (const row of view.contentEl.querySelectorAll(".orbit-notify-row")) {
+    const count = () => reads.set(row.dataset.id, (reads.get(row.dataset.id) || 0) + 1);
+    for (const name of ["offsetHeight", "offsetTop", "clientHeight", "scrollHeight"]) Object.defineProperty(row, name, { configurable: true, get() { count(); return 0; } });
+    row.getClientRects = () => { count(); return []; };
+    row.getBoundingClientRect = () => { count(); return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; };
+  }
+  plugin.markActivity([inbox[1].id], true, "bob");
+  await view.render(true);
+  assert.equal(reads.get(inbox[1].id) || 0, 0, "the leaving row is never measured");
+  assert.equal(reads.get(inbox[0].id) || 0, 0, "the rows of the pane it leaves are not measured while it fades");
+  assert.equal(reads.get(inbox[2].id), 2, "the Read pane's row is measured once before and once after the arrival, for its glide");
+  const exits = leaving.getAnimations().map(({ effect }) => effect).filter(effect => effect.getKeyframes()[0]?.opacity === 1);
+  assert.deepEqual(exits.map(effect => effect.getKeyframes().map(frame => [frame.opacity, frame.transform])), [[[1, "translateX(0)"], [0, "translateX(24px)"]]]);
+  assert.equal(leaving.isConnected, true, "it stays in its place while it fades");
+  assert.ok(leaving.classList.contains("is-leaving"));
+  assert.equal(leaving.style.height || "", "");
+  assert.ok(view.contentEl.querySelector(`.orbit-notify-pane[data-pane="read"] .orbit-notify-row[data-id="${inbox[1].id}"]`));
+  await env.clock.advance(exits[0].getTiming().duration);
+  await env.clock.frame();
+  assert.equal(leaving.isConnected, false);
+  assert.ok(!view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${section}"] .orbit-notify-row[data-id="${inbox[1].id}"]`));
+  await view.onClose();
 });
 
 test("a row that gains a newer change of the same person keeps its place: no row leaves and none arrives", async t => {

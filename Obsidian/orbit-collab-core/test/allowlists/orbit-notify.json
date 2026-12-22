@@ -83,17 +83,11 @@
       "view ItemView",
       "view ItemView"
     ],
-    "orbit-notify/test/notices.test.cjs": [
-      "app app"
-    ],
     "orbit-notify/test/plugin-refresh.test.cjs": [
       "app app"
     ],
     "orbit-notify/test/scroll-sync.test.cjs": [
       "view ItemView"
-    ],
-    "orbit-notify/test/starts.test.cjs": [
-      "app app"
     ]
   }
 }

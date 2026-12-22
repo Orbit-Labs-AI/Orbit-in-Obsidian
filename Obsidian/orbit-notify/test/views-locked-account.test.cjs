@@ -10,7 +10,7 @@ test("the inbox names the locked account file and does not send the member to Or
   env.i18n.configureI18n(() => "en");
   const plugin = inboxPlugin(env, { snapshot: async () => { throw Object.assign(new Error(LOCKED), { code: "EBUSY" }); } });
   plugin.lastError = LOCKED;
-  plugin.account = { login: "bob", store: { lastError: new Error(LOCKED) } };
+  plugin.account.store.lastError = new Error(LOCKED);
   const view = openView(env, env.ReminderView, plugin);
   await view.onOpen();
   await env.clock.advance(3000);

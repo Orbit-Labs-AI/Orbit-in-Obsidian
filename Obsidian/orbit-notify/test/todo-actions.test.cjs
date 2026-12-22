@@ -20,8 +20,7 @@ const taskRow = { id: hex(2), kind: "task", category: "assignment", targetId: "t
 async function scene(t, { row, records = {}, api = {}, archived = false, board = { updateTask: async () => {}, openDecision: async () => true } }, run) {
   const env = await viewsEnv(t), plugins = env.host.app.plugins.plugins;
   const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: { ...identityApi({ actor: login, records }), ...api }, store: accountStore(env, { "ui:tab": "todo" }, login) }]));
-  const plugin = inboxPlugin(env, { api: people.bob.api });
-  delete plugin.store;
+  const plugin = inboxPlugin(env, people.bob);
   plugin.snapshot = async () => {
     const actor = plugin.actorNow();
     return { actor, api: people[actor].api, rows: actor === "bob" ? [row] : [], signature: actor };

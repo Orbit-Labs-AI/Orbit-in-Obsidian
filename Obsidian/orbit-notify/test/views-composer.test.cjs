@@ -200,7 +200,7 @@ test("a card that is drawn again leaves the reply field in the document, with th
 
 test("a card with a reply under way stays in its section when it is read elsewhere, and moves to Read once the reply is given up", t => scene(t, {}, async ({ card, field, reply, plugin, view }, env) => {
   reply("Half a sentence");
-  plugin.markActivity([hex(8)], true);
+  plugin.markActivity([hex(8)], true, "bob");
   await env.clock.advance(1000);
   assert.equal(card()?.closest("[data-pane]").dataset.pane, "discussions");
   assert.equal(field()?.value, "Half a sentence");
@@ -211,7 +211,7 @@ test("a card with a reply under way stays in its section when it is read elsewhe
 
 test("a reply that is started on a read card stays with it in Read", t => scene(t, {}, async ({ card, field, reply, plugin, redraw, thread }, env) => {
   plugin.setPaneOpen("activity", "read", true);
-  plugin.markActivity([hex(8)], true);
+  plugin.markActivity([hex(8)], true, "bob");
   await env.clock.advance(1500);
   assert.equal(card().closest("[data-pane]").dataset.pane, "read");
   const input = reply("One more thing");
