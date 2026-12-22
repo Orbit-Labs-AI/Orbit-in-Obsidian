@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = Object.assign({}, require("./common"), require("../shared/comments-ui"), {
+  "Orbit could not confirm your team membership, so the discussion is unchanged.": "Orbit 无法确认你的团队成员身份，讨论内容未变。",
   "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
   "Review comment and own reaction revisions before reacting.": "回应前请查看评论和你自己回应的最新版本。",
   "Comment changed. Review before reacting.": "评论已改变，请查看后再回应。",

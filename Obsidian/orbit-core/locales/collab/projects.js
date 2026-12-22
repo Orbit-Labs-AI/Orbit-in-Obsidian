@@ -184,6 +184,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Custom server active: tokens pasted here will be sent to {host}.": "当前使用自定义服务器：此处粘贴的令牌将发送给 {host}。",
   "Waiting for Orbit Identity to verify edit permissions on this page.": "正在等待 Orbit Identity 确认此页面的编辑权限。",
   "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.": "{base} 对应 github.com；GitHub Enterprise 需填写服务器地址并使用粘贴令牌。该地址仅保存在当前设备。",
+  "Waiting for Orbit Sync to verify the project bindings.": "正在等待 Orbit Sync 核对项目绑定。",
   "Waiting for Orbit Identity before editing team bindings.": "正在等待 Orbit Identity 加载完成，之后才能编辑团队项目绑定。",
   "Waiting for Orbit Identity before connecting or publishing.": "正在等待 Orbit Identity 加载完成后再连接 GitHub 或发布。",
   "No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token.":

@@ -22,7 +22,7 @@ const appendDisk = async (device, rel, text) => { const file = diskPath(device, 
 const remoteText = async (device, rel) => { try { return await git(device, ['show', `origin/collab:${rel}`]); } catch { return null; } };
 
 export default {
-  name: 'access-sync', fixture: 'teamhub', title: 'Orbit Sync 0.1.0-dev.6: commit-time edit rules (held in place, exempt writes, grant, discard, trust, fail open)', devices: ['maint', 'bob1'], timeout: 900000,
+  name: 'access-sync', fixture: 'teamhub', title: 'Orbit Sync holds restricted edits at commit time but sends authorized review steps', devices: ['maint', 'bob1'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts, md = ctx.device('maint'), bd = ctx.device('bob1');
     ctx.defer(async () => {

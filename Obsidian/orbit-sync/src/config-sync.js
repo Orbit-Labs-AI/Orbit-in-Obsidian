@@ -212,7 +212,7 @@ class ConfigSync {
   rosterKnown() {
     const api = this._idApi();
     if (typeof api?.membersReady === "function") { try { return api.membersReady() === true; } catch { return false; } }
-    return !this.identityActive() || this.members().length > 0 || Date.now() - this.createdAt >= 120000;
+    return !this.identityActive() || this.roster().length > 0 || Date.now() - this.createdAt >= 120000;
   }
   async assumeMemberRole({ checkGit = true } = {}) {
     if (this.role !== "unknown") return;
@@ -262,7 +262,8 @@ class ConfigSync {
   }
 
   trustedMaintainers() { return (this.authorityList || (Array.isArray(this.state.maintainers) ? this.state.maintainers : [])).map(l => String(l).toLowerCase()); }
-  members() { const m = this._idApi()?.getMembers?.(); return Array.isArray(m) ? m : []; }
+  roster() { const m = this._idApi()?.getMembers?.(); return Array.isArray(m) ? m : []; }
+  members() { const m = this.roster(); return m.length ? m : this.state.maintainerNames || []; }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
   signedOnly(p) { return Boolean(policy.classify(p, this.configDir)) || this.isTrustAuthorityPath(p, SIGNED_TEAM_FILES); }
   signersFile(p) { return this.deviceTrusted() && this.isTrustAuthorityPath(p, SIGNERS_NAMES); }
@@ -485,27 +486,26 @@ class ConfigSync {
     const shared = ctx || await this.syncTrustHead(null), head = shared?.headOid ?? this.trustHeadOid, roster = this.memo.roster, epoch = this.trustEpoch;
     if (this.authorityMemo?.head === head && this.authorityMemo.roster === roster) return this.authorityMemo.value;
     const chain = await trust.maintainerAuthority(this.git, {
-      ...this.trustOptions(), context: shared, syncPaths: this.syncPaths(), members: this.members(), anchor: this.state.maintainers ?? this.authorityList,
-      verifiedSync: this.state.maintainerRoot || this.verifiedSync,
+      ...this.trustOptions(), context: shared, syncPaths: this.syncPaths(), members: this.members(), anchor: this.trustedMaintainers(), root: this.state.maintainerRoot,
       parseMaintainers: text => { const p = policy.parseSync(text); return p.error ? null : p.maintainers; },
     });
     if (chain.error) return chain;
     if (shared?.signers) await this.noteSigners(shared.signers);
-    if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
-    const value = chain.versions.length || chain.ambiguous ? chain : trust.authorityOf(this.trustedMaintainers());
-    if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return value;
-    this.authorityMemo = { head, roster, value };
-    this._setProblem("maintainer-history", chain.ambiguous && t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history."));
+    const doubtful = chain.ambiguous && (!chain.roster || this.rosterKnown());
+    if (doubtful) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
+    if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return chain;
+    this.authorityMemo = { head, roster, value: chain };
+    this._setProblem("maintainer-history", doubtful && t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history."));
     if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha);
-    return value;
+    return chain;
   }
   adoptMaintainers(list, root) {
     const next = [...list], changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
     this.authorityList = next;
     if (policy.stable(this.memo.maintainers) !== policy.stable(next)) { this.memo.maintainers = next; this.noteTrustMemo(); }
-    if (this.state.maintainerRoot !== root || policy.stable(this.state.maintainers) !== policy.stable(next)) {
-      this.state.maintainers = next;
-      this.state.maintainerRoot = root;
+    const names = this.members().filter(m => next.includes(String(m.id).toLowerCase())).map(({ id, label }) => ({ id, label })), st = this.state;
+    if (policy.stable([st.maintainers, st.maintainerRoot, st.maintainerNames]) !== policy.stable([next, root, names])) {
+      Object.assign(st, { maintainers: next, maintainerRoot: root, maintainerNames: names });
       void this.saveState();
     }
     if (changed) { this._forgetRules(); this.auditCache = undefined; this.teamSettingsChanged(); }
@@ -538,6 +538,7 @@ class ConfigSync {
     try {
       const shared = await this.syncTrustHead(opts.context || null);
       const disk = opts.checkWorktree === false ? undefined : await this.worktreeDigest(p), who = await this.authorship(p, shared);
+      if (who.unnamed && !this.rosterKnown()) return { ...unreadable, reason: "unnamed" };
       const asset = opts.checkManifest === false ? null : trust.assetOf(p, this.configDir);
       const mf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
       let head = null, manifest = null;
@@ -613,21 +614,29 @@ class ConfigSync {
     for (const [k, v] of this.memo.texts) if (!memo.texts.has(k)) memo.texts.set(k, v);
     this.memo = memo;
     this.trustHeadOid = "";
-    if (Array.isArray(memo.maintainers) && this.authorityList === null) {
-      this.authorityList = [...memo.maintainers];
-      this.verifiedSync = this.syncPaths().map(p => memo.who.get(p)).find(who => who?.trusted && OID_RE.test(who.sha))?.sha;
-    }
+    if (Array.isArray(memo.maintainers) && this.authorityList === null) this.authorityList = [...memo.maintainers];
     if (Array.isArray(memo.headTops) && !this.headTops && memo.head === trust.readHeadOidSync(this.git.cwd)) this.headTops = [...memo.headTops];
   }
   async readTeamFile(name) {
     if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
-    if (!this.git || this.stopped) throw teamFileUnavailable();
-    await this._readyRole();
-    const head = this.currentHead(), p = this.teamPath(name);
-    if (!head || !this.sync) throw teamFileUnavailable();
-    const text = await this.trustedText(p);
-    if (this.stopped || head !== this.currentHead() || head !== this.trustHeadOid) throw teamFileUnavailable();
-    return text;
+    for (let tries = 0; this.git && !this.stopped && tries < HEAD_TRIES; tries++) {
+      const head = this.currentHead();
+      if (!head) break;
+      try {
+        await this._readyRole();
+        const p = this.teamPath(name);
+        const local = this.syncError?.error === "missing" && (await this.authorship(this.teamPath("sync.json"))).untracked && !this.trustedMaintainers().length;
+        const text = local ? (await this._readBytes(p))?.toString("utf8") ?? null : await this.trustedText(p);
+        if (head !== this.currentHead() || head !== this.trustHeadOid) continue;
+        if (this.stopped || (!local && !this.sync && !this.trustedMaintainers().length)) break;
+        return text;
+      } catch (error) {
+        if (head !== this.currentHead()) continue;
+        this.warnOnce(`trust.team-file-read:${name}`, { path: this.teamPath(name), error: errTag(error) });
+        break;
+      }
+    }
+    throw teamFileUnavailable();
   }
   async trustedText(p) {
     if (!this.git) return null;
@@ -1002,6 +1011,7 @@ class ConfigSync {
       const checked = await checkBuilds(groups, manifests, {
         git: this.git, head, listings, history, next: this.buildHistory,
         read: (p, blobs) => this.buildCandidate(p, blobs),
+        currentManifests: () => this.trustManifests(ctx),
         committed: p => this.headFactsFor(p, ctx),
         verify: p => this.verifyObsidian(p, { context: ctx, checkWorktree: false }),
       });
@@ -1095,12 +1105,13 @@ class ConfigSync {
       res.held.push(this.appearancePath);
     }
     const heads = res.revert.length && this.git ? await this.heldFiles.headBlobs(res.revert) : new Map();
+    const builds = new Map((res.checkedReverts || []).flatMap(({ id, blobs }) => [...blobs.keys()].map(p => [p, id])));
     this.beforeRevert = new Map();
     for (const p of res.revert) {
       const disk = await this.worktreeDigest(p), done = this.undoAttempts.plan(p, disk?.blob || "", heads.get(p) || "");
       if (!done) { res.held.push(p); continue; }
-      const text = !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
-      this.beforeRevert.set(p, { text, done });
+      const plugin = builds.get(p), text = !plugin && !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
+      this.beforeRevert.set(p, { plugin, text, done });
     }
     res.revert = [...this.beforeRevert.keys()];
     return res;
@@ -1110,10 +1121,12 @@ class ConfigSync {
     if (!Array.isArray(paths) || !paths.length) return;
     await this.ensureState();
     for (const p of paths) {
-      const before = this.beforeRevert?.get(p);
+      const { plugin, text, done } = this.beforeRevert?.get(p) || {};
       this.beforeRevert?.delete(p);
-      before?.done();
-      if (!this.told.has(p) && await this.userChange(p, before?.text)) {
+      done?.();
+      if (plugin) {
+        this._notice(`restored-build:${plugin}`, t("Orbit Sync restored {plugin} to the build in the team manifest; to use an older build, update the manifest along with the files.", { plugin }), 8000);
+      } else if (!this.told.has(p) && await this.userChange(p, text)) {
         this._notice(p, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: p.split("/").pop() }), 8000);
       }
     }
@@ -1163,7 +1176,7 @@ class ConfigSync {
       const paths = [...files].filter(p => this.heldFiles.needsTrust(p) && !this.held.has(p) && !this.held.pending.has(p)), clean = [];
       if (paths.length) {
         const authority = await this.trustAuthority(context);
-        if (authority.error || authority.ambiguous || !authority.maintainers.length) return;
+        if (authority.error || authority.ambiguous || !authority.maintainers.length || (authority.roster && !this.rosterKnown())) return;
         const heads = await this.heldFiles.headBlobs(paths);
         for (const p of paths) if ((await this.heldFiles.diskState(p, heads.get(p))).atHead) clean.push(p);
       }
@@ -1637,7 +1650,7 @@ class ConfigSync {
     this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, late ? RELOAD_SLOW_MS : RETRY_MS);
   }
   async runReloads() {
-    if (!this.running || !this.reloads.size) return;
+    if (!this.running || !this.reloads.size || this.reloadingNow) return;
     if (!this.idle(null)) { this.scheduleReloads(); return; }
     const rank = id => (id === this.selfId ? 1000 : RELOAD_FIRST.includes(id) ? RELOAD_FIRST.indexOf(id) : 100);
     const ids = [...this.reloads.keys()].sort((a, b) => rank(a) - rank(b));
@@ -1670,6 +1683,7 @@ class ConfigSync {
         if (res.error === "gone") return;
         if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
+        if (!this.running) return;
         this._log("info", "sync.plugin-reload", {
           plugin: id, reloaded: Boolean(res.reloaded), rolledBack: Boolean(res.rolledBack),
           error: res.error || undefined, between: res.betweenError ? true : undefined,
@@ -1863,7 +1877,8 @@ class ConfigSync {
     const v = await readJson(this.adapter, this.stateFile);
     return v?.schema === 1
       ? { schema: 1, base: v.base || {}, reported: v.reported || {}, maintainers: Array.isArray(v.maintainers) ? v.maintainers : null,
-        maintainerRoot: OID_RE.test(v.maintainerRoot || "") ? v.maintainerRoot.toLowerCase() : "", appearance: policy.normalizeAppearance(v.appearance) }
+        maintainerRoot: OID_RE.test(v.maintainerRoot || "") ? v.maintainerRoot.toLowerCase() : "",
+        maintainerNames: Array.isArray(v.maintainerNames) ? v.maintainerNames.filter(m => typeof m?.id === "string") : [], appearance: policy.normalizeAppearance(v.appearance) }
       : emptyState();
   }
   async saveState() { try { await this.writeJson(this.stateFile, this.state); } catch (e) { console.error("Orbit Sync: state", e); } }

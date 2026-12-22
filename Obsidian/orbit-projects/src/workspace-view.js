@@ -318,7 +318,7 @@ class ProjectsView extends ItemView {
     const s = mode === "list" || mode === "item" ? this.data().status() : null;
     const { tab, state } = this.view, list = mode === "list" ? this.listOf(tab, project) : null;
     const specs = [
-      plugin.bindingsProblem && { key: "bindings", tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) },
+      plugin.bindingsProblem && { key: "bindings", ...plugin.bindingNotice() },
       project?.broken && s && {
         key: `folder:${project.folder}`, tone: "error", icon: "folder-x", text: t("The folder {folder} does not exist.", { folder: project.folder }),
         actions: plugin.isMaintainer() ? [{ label: t("Edit repository binding…"), action: "edit-binding", onClick: () => plugin.openBindModal({ existing: project }) }] : [],
@@ -441,7 +441,8 @@ class ProjectsView extends ItemView {
   drawNone(sec) {
     const plugin = this.plugin;
     const m = plugin.isMaintainer();
-    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${language()}`, sec, () => {
+    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${plugin.bindingsWaiting}|${language()}`, sec, () => {
+      if (plugin.bindingsWaiting) return;
       const box = kit.empty(sec, m ? {
         icon: VIEW_ICON,
         text: t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues."),
@@ -474,6 +475,7 @@ class ProjectsView extends ItemView {
   drawFreshness(mode) {
     let next = { state: "fresh", at: undefined };
     if (mode === "identity") next = { state: "waiting", text: t("Waiting for Orbit Identity…") };
+    else if (this.plugin.bindingsWaiting) next = { state: "waiting", text: this.plugin.bindingNotice().text };
     else if (mode === "list" || mode === "item") {
       const s = this.data().status();
       const shown = mode === "item" ? this.item?.status() : this.panels.get(this.view.tab)?.status();

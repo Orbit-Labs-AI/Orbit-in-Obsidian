@@ -3,12 +3,12 @@
 const { normalized, lineAt } = require("./comment-anchor");
 const { parseStructure, extentOf, KINDS, MAX_HEADINGS, MAX_TITLE } = require("./structure");
 
-const MAX_CANDIDATES = 10, CONTEXT = 40, MAX_QUOTE = 20000, MAX_HITS = 500;
+const MAX_CANDIDATES = 10, CONTEXT = 40, MAX_QUOTE = 20000;
 const AMBIGUOUS = "ORBIT_COMMENT_SELECTOR_AMBIGUOUS", NOT_FOUND = "ORBIT_COMMENT_SELECTOR_NOT_FOUND", INVALID = "INVALID_ARGUMENT";
 const SELECTOR_KEYS = Object.freeze(["quote", "prefix", "suffix", "occurrence", "start", "end", "lines", "heading", "block", "document"]);
 
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const fail = (code, msg, cands = []) => Object.assign(new Error(cands.length ? `${msg} Candidates: ${JSON.stringify(cands.slice(0, MAX_CANDIDATES))}` : msg), { code });
+const fail = (code, msg, cands = []) => Object.assign(new Error(cands.length ? `${msg} Candidates: ${JSON.stringify(cands)}` : msg), { code });
 const occurrenceOf = v => v === undefined ? 0 : Number.isInteger(v) && v >= 1 ? v : -1;
 const textOf = (v, max) => typeof v === "string" && v.length <= max;
 const endsWith = (p, tail) => tail.length <= p.length && tail.every((x, i) => p[p.length - tail.length + i] === x);
@@ -24,17 +24,19 @@ function pick(text, spec, label) {
   if ((spec.prefix !== undefined && !textOf(spec.prefix, 400)) || (spec.suffix !== undefined && !textOf(spec.suffix, 400))) throw fail(INVALID, "prefix and suffix are texts of at most 400 characters.");
   const occ = occurrenceOf(spec.occurrence);
   if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
-  const all = [];
-  for (let at = text.indexOf(spec.quote); at !== -1 && all.length < MAX_HITS; at = text.indexOf(spec.quote, at + 1)) all.push(at);
-  if (!all.length) throw fail(NOT_FOUND, `The quote of ${label} does not occur in the document.`);
-  const kept = all.filter(at => (!spec.prefix || text.slice(Math.max(0, at - spec.prefix.length), at) === spec.prefix) && (!spec.suffix || text.startsWith(spec.suffix, at + spec.quote.length)));
-  const fmt = list => list.map((at, i) => cand(text, at, at + spec.quote.length, i + 1));
-  if (!kept.length) throw fail(NOT_FOUND, `The quote of ${label} occurs ${all.length} times, but never with this prefix and suffix.`, fmt(all));
-  if (occ) {
-    if (occ > kept.length) throw fail(NOT_FOUND, `The quote of ${label} occurs ${kept.length} times; occurrence ${occ} does not exist.`, fmt(kept));
-    return { from: kept[occ - 1], to: kept[occ - 1] + spec.quote.length };
+  const all = [], kept = [];
+  let total = 0, count = 0;
+  for (let at = text.indexOf(spec.quote); at !== -1; at = text.indexOf(spec.quote, at + 1)) {
+    if (++total <= MAX_CANDIDATES) all.push(at);
+    if ((spec.prefix && !text.endsWith(spec.prefix, at)) || (spec.suffix && !text.startsWith(spec.suffix, at + spec.quote.length))) continue;
+    if (++count === occ) return { from: at, to: at + spec.quote.length };
+    if (count <= MAX_CANDIDATES) kept.push(at);
   }
-  if (kept.length > 1) throw fail(AMBIGUOUS, `The quote of ${label} occurs ${kept.length} times. Add prefix, suffix or occurrence.`, fmt(kept));
+  const fmt = list => list.map((at, i) => cand(text, at, at + spec.quote.length, i + 1));
+  if (!total) throw fail(NOT_FOUND, `The quote of ${label} does not occur in the document.`);
+  if (!count) throw fail(NOT_FOUND, `The quote of ${label} occurs ${total} times, but never with this prefix and suffix.`, fmt(all));
+  if (occ) throw fail(NOT_FOUND, `The quote of ${label} occurs ${count} times; occurrence ${occ} does not exist.`, fmt(kept));
+  if (count > 1) throw fail(AMBIGUOUS, `The quote of ${label} occurs ${count} times. Add prefix, suffix or occurrence.`, fmt(kept));
   return { from: kept[0], to: kept[0] + spec.quote.length };
 }
 
@@ -48,8 +50,9 @@ function headingList(v) {
 function chooseBlock(text, matches, occ, label) {
   if (!matches.length) throw fail(NOT_FOUND, `No ${label} matches.`);
   const fmt = (b, i) => ({ ...cand(text, b.from, extentOf(b).to, i + 1), kind: b.kind, heading: b.kind === "heading" ? [...b.headings, b.title] : [...b.headings] });
-  if (occ) { if (occ > matches.length) throw fail(NOT_FOUND, `${matches.length} ${label} match; occurrence ${occ} does not exist.`, matches.map(fmt)); return matches[occ - 1]; }
-  if (matches.length > 1) throw fail(AMBIGUOUS, `${matches.length} ${label} match. Add heading or occurrence.`, matches.map(fmt));
+  const candidates = () => matches.slice(0, MAX_CANDIDATES).map(fmt);
+  if (occ) { if (occ > matches.length) throw fail(NOT_FOUND, `${matches.length} ${label} match; occurrence ${occ} does not exist.`, candidates()); return matches[occ - 1]; }
+  if (matches.length > 1) throw fail(AMBIGUOUS, `${matches.length} ${label} match. Add heading or occurrence.`, candidates());
   return matches[0];
 }
 
