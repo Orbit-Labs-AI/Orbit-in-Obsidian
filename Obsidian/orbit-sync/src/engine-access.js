@@ -490,14 +490,15 @@ class AccessPart {
     if (res.copies.length) res = mergeFile({ path: p, base, ours: disk, theirs, theirsLogin: await this.lastAuthor(theirsPath), now: new Date(at) });
     if (res.content === null) return { done: true, records: [] };
     const records = res.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
-    const now = await this.fs.stat(file).catch(() => null);
-    if (!now || now.mtimeMs !== stat.mtimeMs || now.size !== stat.size) return { done: false, records: [] };
-    for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
-    if (!res.content.equals(disk)) {
-      await this.fs.writeFile(file, res.content);
-      if (settle) return { done: false, records: [] };
-    }
-    return { done: true, records };
+    const changes = !res.content.equals(disk);
+    const written = await this.inFileQueue(async () => {
+      const now = await this.fs.stat(file).catch(() => null);
+      if (!now || now.mtimeMs !== stat.mtimeMs || now.size !== stat.size) return false;
+      for (const c of res.copies) await ensureWrite(this.fs, this.workFile(c.path), c.content);
+      if (changes) await this.fs.writeFile(file, res.content);
+      return true;
+    });
+    return written && !(settle && changes) ? { done: true, records } : { done: false, records: [] };
   }
 
   async mergeHeldEditor(p, { base, theirs, theirsPath, session, at, deadline = Infinity }) {
@@ -843,10 +844,12 @@ class AccessPart {
         else (e.action === "create" ? remove : restore).push(e.path);
       }
       const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = [];
-      for (const item of [...restore, ...remove]) if (await this._backupKept(item, keptRoot, { throwOnChange: true }) === "ok") kept.push(item);
       const inHead = await lsTreeNames(this.git, "HEAD", restore), back = restore.filter(i => inHead.has(i));
-      if (back.length) await this.git.chunked(["checkout", "HEAD"], back);
-      for (const item of remove) await this._removeWorkFile(item);
+      await this.inFileQueue(async () => {
+        for (const item of [...restore, ...remove]) if (await this._backupKept(item, keptRoot, { throwOnChange: true }) === "ok") kept.push(item);
+        if (back.length) await this.checkoutHead(back, { queued: true });
+        for (const item of remove) await this._removeWorkFile(item);
+      });
       if (remove.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], remove);
       const all = [...restore, ...remove];
       await this.dropPending(all);
@@ -875,9 +878,13 @@ class AccessPart {
     const inHead = await lsTreeNames(this.git, "HEAD", paths), kept = [];
     await this.loadPending();
     for (const p of paths) {
-      if (await this._backupKept(p, keptRoot, { useLstat: true }) !== "ok") continue;
-      if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p]);
-      else await this._removeWorkFile(p, { ignoreMissing: false });
+      const gone = await this.inFileQueue(async () => {
+        if (await this._backupKept(p, keptRoot, { useLstat: true }) !== "ok") return false;
+        if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p], { queued: true });
+        else await this._removeWorkFile(p, { ignoreMissing: false });
+        return true;
+      });
+      if (!gone) continue;
       for (const e of [...(this.accessHeld?.values() || [])]) if (e.path === p || e.from === p) { this.accessHeld.delete(e.path); this.heldMoves.delete(e.path); }
       this.pendingHeld.delete(p);
       this.heldOrphans.delete(p);

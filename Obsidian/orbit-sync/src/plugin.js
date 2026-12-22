@@ -600,6 +600,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     clearTimeout(this.conflictTimer);
     window.clearInterval(this.sessionTimer);
     this.sessionTimer = null;
+    this.landing?.dispose();
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     this.engine?.stop();
     void this.log?.dispose?.().catch(() => {});
@@ -760,7 +761,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const { SyncEngine } = require("./engine"), { createGit } = require("./git");
     const { trailerBlock } = require("../../orbit-collab-core/editing");
     let engine = null;
-    const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env });
+    this.landing?.dispose();
+    const landing = (this.landing = require("./landing").createLanding(this.app, { logger: this.log }));
+    const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env, land: landing.write });
     const cfg = (m, fb) => (...a) => this.configSync?.[m]?.(...a) || fb;
     return (engine = new SyncEngine({
       git, fs, root,
@@ -779,6 +782,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         onPrivateSorted: r => this.onPrivateSorted(r),
         onStatus: s => { this.render(); this.claim(s); },
         saveEditors: () => this.saveEditors(),
+        holdRenames: () => landing.holdRenames(),
         editors: list => this.editorSession(list),
         onDeletionsHeld: ({ count, records }) => new Notice(records
           ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
@@ -831,9 +835,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (api.isCold?.("decision", id)) return null;
         const r = api.get("decision", id);
         if (r) {
+          const home = api.reviews?.pageOf?.(id) || "";
+          const row = home ? api.reviews.get?.(home) : null;
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
+            home, review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
+            eligible: r.values?.eligible,
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],
           };
         }
