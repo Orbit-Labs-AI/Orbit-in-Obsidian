@@ -14,7 +14,9 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
   const okP = p => { const e = pass.get(p); if (!e || Date.now() > e) { pass.delete(p); return false; } return true; };
   const thru = async (p, fn, ttl = 0) => {
     pass.set(p, Date.now() + (ttl || 3e4));
-    try { return await fn(); } finally { if (!ttl) pass.delete(p); }
+    let answered = false;
+    try { const result = await fn(); answered = result === true; return result; }
+    finally { if (!ttl || !answered) pass.delete(p); }
   };
   const ask = async (a, fs, o) => { try { return await ctx.intercept(a, fs, o); } catch { return "native"; } };
   const wrap = (n, fn) => {

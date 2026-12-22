@@ -5,6 +5,22 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { installIntercept } = require("../lifecycle-intercept.js");
 
+test("a cancelled or failed native prompt leaves no pass for another delete of the page", async t => {
+  for (const answer of [false, new Error("closed")]) {
+    const file = { path: "Notes/a.md" }, app = { fileManager: { async promptForDeletion() {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    } } };
+    let calls = 0;
+    t.after(installIntercept(app, { intercept: async () => ++calls === 1 ? "native" : "cancelled" }));
+    const ask = () => app.fileManager.promptForDeletion(file);
+    if (answer instanceof Error) await assert.rejects(ask(), /closed/);
+    else assert.equal(await ask(), false);
+    assert.equal(await ask(), false);
+    assert.equal(calls, 2);
+  }
+});
+
 function host({ focus }) {
   const body = { ownerDocument: null, closest: () => null }, doc = { body, activeElement: null };
   body.ownerDocument = doc;
