@@ -344,6 +344,56 @@ test("a notice through the bridge always names its agent, with or without co-sen
   await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent: { harness: "Claude Code", model: "Opus 5.5" }, key: "orbit:x", body: "x" }), /belong to Orbit's own notices/);
 });
 
+test("an unreadable address folder or address file never turns an agent-only message into a member announcement", async () => {
+  for (const operation of ["list", "read", "stat"]) {
+    const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+    const prior = await bob.plugin.postNotice({ to: ["alice"], body: "First." });
+    await alice.plugin.notices({ force: true });
+    await bob.plugin.postNotice({ to: ["*@Codex@GPT-6"], body: "Agents only." });
+    const normal = vault.adapter[operation];
+    vault.adapter[operation] = async path => {
+      if (path.includes("notice-addresses")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return normal(path);
+    };
+    await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+    await alice.plugin.delivery.refresh("alice", [], alice.api);
+    assert.equal(alice.banners.length, 0);
+    assert.deepEqual(alice.plugin.noticesMemo.list.map(i => i.record.id), [prior.notice.id]);
+    vault.adapter[operation] = normal;
+    await alice.plugin.ingestNotices("alice", alice.api);
+    assert.deepEqual(alice.plugin.activity("alice").map(r => r.path), [prior.path]);
+  }
+});
+
+test("a failed withdrawal or expiry leaves the original agent recipients in place", async () => {
+  for (const expire of [false, true]) {
+    const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+    const sent = await bob.plugin.postNotice({ to: ["*@Codex@GPT-6"], body: "Agents only." });
+    const remove = vault.adapter.remove;
+    vault.adapter.remove = async path => {
+      if (path === sent.path) throw Object.assign(new Error("locked"), { code: "EPERM" });
+      return remove(path);
+    };
+    if (expire) await bob.plugin.pruneNotices("bob", await bob.plugin.notices({ force: true }), Date.now() + 100 * 86400000);
+    else await assert.rejects(bob.plugin.withdrawNotice(sent.notice.id), /locked/);
+    assert.equal(vault.files.size, 2);
+    await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+    assert.equal(alice.plugin.activity("alice").length, 0);
+    vault.adapter.remove = remove;
+    await bob.plugin.withdrawNotice(sent.notice.id);
+    assert.equal(vault.files.size, 0);
+  }
+});
+
+test("a withdrawal rechecks its sender after looking up the notice", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const { notice } = await plugin.postNotice({ to: ["alice"], body: "Check the plan." });
+  const list = vault.adapter.list;
+  vault.adapter.list = async path => { plugin.current = () => false; return list(path); };
+  await assert.rejects(plugin.withdrawNotice(notice.id), error => error.code === "CONFLICT");
+  assert.equal(vault.files.size, 1);
+});
+
 test("an address record is an orphan only when its notice file is gone, not when the notice does not read on this device", async () => {
   const vault = memoryVault(), bob = device("bob", vault);
   const posted = await bob.plugin.postNotice({ to: ["alice", "alice@Codex@GPT-6"], body: "For alice and her Codex." });

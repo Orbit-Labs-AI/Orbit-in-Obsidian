@@ -99,18 +99,20 @@ function outcomeText(id, options, fallback) {
   if (found) return found;
   return OUTCOME_FALLBACK[id] ? t(OUTCOME_FALLBACK[id]) : fallback !== undefined ? fallback : plainTitle(id || "", 40);
 }
-async function readJsonCached(adapter, cache, path, maxBytes, parse) {
+async function readJsonCached(adapter, cache, path, maxBytes, parse, onReadError) {
   try {
     const st = await adapter.stat(path), stamp = `${st?.mtime}:${st?.size}`;
     let entry = cache.get(path);
     if (entry?.stamp !== stamp) {
-      if (!(st?.size <= maxBytes)) throw new Error("Record too large.");
+      if (!st) throw new Error("Record not found.");
+      if (!(st.size <= maxBytes)) { cache.delete(path); return null; }
       const text = await adapter.read(path);
-      entry = { stamp, text, record: parse(JSON.parse(text), path) };
+      try { entry = { stamp, text, record: parse(JSON.parse(text), path) }; }
+      catch { cache.delete(path); return null; }
       cache.set(path, entry);
     }
     return entry.record ? entry : null;
-  } catch { cache.delete(path); return null; }
+  } catch (error) { cache.delete(path); onReadError?.(error); return null; }
 }
 function bulletinState(v) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
