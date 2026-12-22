@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { createSandbox } from "../../orbit-testkit/loader.cjs";
 import { forAll } from "../../orbit-testkit/random.mjs";
 
-const { mergeFile } = createRequire(import.meta.url)("../src/merge.js");
+const { mergeFile } = createSandbox({}).source("orbit-sync/src/merge.js");
 const SEED = 20261223, TRIALS = 1500;
 const text = list => list.map(line => `${line}\n`).join("");
 const rows = value => value.split("\n").slice(0, -1);
@@ -13,10 +13,10 @@ function merge(base, ours, theirs, path = "Notes/a.md") {
   const result = mergeFile({ path, base: Buffer.from(base), ours: Buffer.from(ours), theirs: Buffer.from(theirs) });
   return { text: result.content.toString("utf8"), conflicts: result.conflicts };
 }
-const clean = (base, ours, theirs, expected, message) => {
+const clean = (base, ours, theirs, expected) => {
   const result = merge(text(base), text(ours), text(theirs));
-  assert.equal(result.text, text(expected), message);
-  assert.equal(result.conflicts.length, 0, message);
+  assert.equal(result.text, text(expected));
+  assert.equal(result.conflicts.length, 0);
 };
 const asks = (base, ours, theirs) => {
   const result = merge(text(base), text(ours), text(theirs));
@@ -116,9 +116,15 @@ test("two edits of one line merge word by word, but never into a date that neith
 });
 
 test("a clash in one sentence leaves the other sentences of the paragraph merged", () => {
-  const result = merge("周一开会。预算待定。地点在三楼。\n", "周二开会。预算待定。地点在三楼。\n", "周五开会。预算待定。地点在一楼。\n");
-  assert.equal(result.text, "周二开会。预算待定。地点在一楼。\n");
-  assert.equal(result.conflicts[0].theirs, "周五开会。预算待定。地点在一楼。\n");
+  for (const [base, ours, theirs, expected] of [
+    ["周一开会。预算待定。地点在三楼。", "周二开会。预算待定。地点在三楼。", "周五开会。预算待定。地点在一楼。", "周二开会。预算待定。地点在一楼。"],
+    ["周一在三楼开会。预算上限是500元。", "周二在三楼开会。预算上限是500元。", "周一在五楼开会。预算上限是700元。", "周二在三楼开会。预算上限是700元。"],
+  ]) {
+    const result = merge(text([base]), text([ours]), text([theirs]));
+    assert.equal(result.text, text([expected]));
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].theirs, text([theirs]));
+  }
 });
 
 test("a table whose columns both sides padded anew keeps both cells", () => {
@@ -130,7 +136,9 @@ test("a table whose columns both sides padded anew keeps both cells", () => {
 
 test("a code block added below an edited line stays whole, and lines inside a code block never merge word by word", () => {
   const block = ["~~~mermaid", "graph LR", "~~~"];
-  clean(["流程如下。", "", "结束。"], ["流程如下。", "", ...block, "", "结束。"], ["审批流程如下。", "", "结束。"], ["审批流程如下。", "", ...block, "", "结束。"]);
+  for (const gap of [[], [""]]) {
+    clean(["流程如下。", "", "结束。"], ["流程如下。", ...gap, ...block, "", "结束。"], ["审批流程如下。", "", "结束。"], ["审批流程如下。", ...gap, ...block, "", "结束。"]);
+  }
   asks(["~~~js", "timeout = 10 * 60", "~~~"], ["~~~js", "timeout = 20 * 60", "~~~"], ["~~~js", "timeout = 10 * 90", "~~~"]);
 });
 
