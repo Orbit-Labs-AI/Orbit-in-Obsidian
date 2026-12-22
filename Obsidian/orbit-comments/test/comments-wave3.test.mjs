@@ -344,6 +344,7 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   workspace.onLayoutReady = () => {};
   workspace.getActiveViewOfType = () => null;
   const instance = new Plugin();
+  instance.manifest = require("../manifest.json");
   let configuredLang = "en-US";
   instance.app = {
     document: f,

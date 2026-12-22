@@ -92,12 +92,15 @@ test("what a member writes into the records opens no page: a line of their own d
   assert.deepEqual([Boolean(s.remoteText(BOBS)), Boolean(s.remoteText(newDevice)), isPublished(s, PLAN)], [true, false, false]);
 });
 
-test("what everybody may put into a page they cannot edit is still published in a restricted one", async t => {
+test("a decision on a restricted page is published, but a later edit of the prose is not", async t => {
   const s = await team(t), block = ["```orbit-decision", JSON.stringify({ id: DECISION }), "```"].join("\n");
   const bob = device(t, s, { hooks: { accessContext: () => ({ memberRoot: "", members: [{ id: "bob", label: "Bob" }], key: "team", decisionOf: id => (id === DECISION ? { exists: true, deleted: false, owner: "bob" } : null) }) } });
   s.write(s.bob, PLAN, placeBlock(s.read(s.bob, PLAN), {}, { block }).text);
   await bob.sync();
   assert.deepEqual([bob.held(), isPublished(s, PLAN, /orbit-decision/)], [[], true]);
+  edit(s, PLAN);
+  await bob.sync();
+  assert.deepEqual([bob.held(), isPublished(s, PLAN)], [[[PLAN, "edit", ["alice"]]], false]);
 });
 
 test("a member's task page lets others in whatever the folder rules say, but not when its owner restricted the page itself", async t => {
@@ -115,12 +118,17 @@ test("a member's task page lets others in whatever the folder rules say, but not
   assert.deepEqual([bob.held(), isPublished(s, tasks, /again/)], [[[tasks, "edit", ["alice"]]], false]);
 });
 
-test("without rules in force nothing is held and the records are not read", async t => {
-  const s = await team(t), calls = [], bob = device(t, s, { calls, hooks: { access: () => null } });
+test("a page restriction starts holding edits only when the team enforces the rules", async t => {
+  let enforce = false;
+  const s = await team(t), calls = [], bob = device(t, s, { calls, hooks: { access: () => enforce ? bob.guard : null } });
   edit(s, PLAN);
   await bob.sync();
   assert.deepEqual([bob.held(), isPublished(s, PLAN)], [[], true]);
   assert.deepEqual(calls.filter(args => args.some(arg => String(arg).includes("tasks-db"))), []);
+  enforce = true;
+  s.write(s.bob, PLAN, s.read(s.bob, PLAN).replace("by bob", "by bob again"));
+  await bob.sync();
+  assert.deepEqual([bob.held(), isPublished(s, PLAN, /again/)], [[[PLAN, "edit", ["alice"]]], false]);
 });
 
 test("a cycle without a changed page asks Git nothing about pages, and unchanged records are read once", async t => {
@@ -144,4 +152,43 @@ test("while Git cannot read the records, a page that this device knows as restri
   await bob.sync();
   assert.deepEqual([bob.held().map(([path]) => path), isPublished(s, PLAN), isPublished(s, OPEN)], [[PLAN], false, true]);
   assert.equal(bob.engine.status().accessError?.kind, "step");
+});
+
+test("YAML comments and legacy JSON keep the committed owner's restriction and the editors named in the records", async t => {
+  const s = await team(t), json = "Pages/Legacy.md";
+  s.commitAs(s.maint, "notes with comments and JSON", {
+    [PLAN]: page("Text\n", "# Project\n").replaceAll("\n", "\r\n"),
+    [SHARED]: page().replace("Owner: alice", "# Project\nOwner: alice"),
+    [json]: '---\n{ "custom": { "Owner": "bob" }, "orbit_author": "alice" }\n---\nText\n',
+    [ALICES]: s.read(s.maint, ALICES) + line("alice", json, { permission: "owner" }),
+  });
+  const bob = device(t, s);
+  for (const path of [PLAN, SHARED, json]) s.write(s.bob, path, s.read(s.bob, path).replace("Text", "Text by bob"));
+  await bob.sync();
+  assert.deepEqual(bob.held(), [[json, "edit", ["alice"]], [PLAN, "edit", ["alice"]]]);
+  assert.deepEqual([PLAN, SHARED, json].map(path => isPublished(s, path)), [false, true, false]);
+  assert.match(s.read(s.bob, PLAN), /by bob/);
+});
+
+test("when the committed properties cannot be read, a recorded restriction holds the edit and unrelated pages still sync", async t => {
+  const s = await team(t), long = "Pages/Long.md", alias = "Pages/Alias.md";
+  s.commitAs(s.maint, "ambiguous and oversized properties", {
+    [PLAN]: page("Text\n", "Owner: bob\n"),
+    [long]: page("Text\n", "detail: " + "x".repeat(4097) + "\n"),
+    [alias]: page().replace("Owner: alice", "login: &name alice\nOwner: *name"),
+    [OPEN]: page("Text\n", "Owner: bob\n"),
+    [ALICES]: s.read(s.maint, ALICES) + [long, alias].map(path => line("alice", path, { permission: "owner" })).join(""),
+  });
+  const bob = device(t, s);
+  for (const path of [PLAN, long, alias, OPEN]) edit(s, path);
+  await bob.sync();
+  assert.deepEqual(bob.held().map(([path]) => path), [alias, long, PLAN]);
+  assert.deepEqual([PLAN, long, alias, OPEN].map(path => isPublished(s, path)), [false, false, false, true]);
+  assert.match(s.read(s.bob, PLAN), /by bob/);
+  s.commitAs(s.maint, "repair and grant permission", {
+    [PLAN]: page(), [ALICES]: s.read(s.maint, ALICES) + line("alice", PLAN, { permission: "team" }),
+  });
+  await bob.sync();
+  await bob.sync();
+  assert.equal(isPublished(s, PLAN), true);
 });

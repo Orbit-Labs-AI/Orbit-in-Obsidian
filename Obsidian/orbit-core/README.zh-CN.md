@@ -10,7 +10,7 @@
 
 - **跨产品线复用。** `orbit-collab` 与 `orbit-personal` 均基于 `Obsidian/orbit-core/` 构建。根据 `scripts/release-policy.mjs` 规则，`Obsidian/orbit-core/` 的改动随对应的产品分支（`orbit-collab` 或 `orbit-personal`）一并验证发布，不单独发起无归属产品的发布。
 - **零第三方运行时依赖。** 所有模块仅使用 Node.js 内置模块（`node:*`）与 Obsidian 桌面宿主外部模块（`obsidian`、`electron`、`@codemirror/*`、`@lezer/*`）。
-- **单向依赖原则。** 基础层模块（除 `collab/` 与 `locales/collab/` 外）严禁反向引用 `Obsidian/orbit-collab-core/` 或任何业务插件目录。
+- **单向依赖原则。** 这里的模块，包括 `collab/`，都不引用 `Obsidian/orbit-collab-core/` 或任何插件目录。在内部，模块只引用自己的文件夹和排在前面的文件夹：最前面是 `locales/` 和 `styles/`，然后依次是 `runtime/`，`storage/`、`node/` 和 `tasks/`，`markdown/`，`ui/`，`stats/` 和 `collab/`，最后是 `comments/`、`projects/` 和 `split-explorer/`。同一层的文件夹互不引用。[有测试检查这些规则](../orbit-collab-core/docs/development.md#代码结构)。
 
 ## 子目录职责
 
@@ -18,11 +18,11 @@
 | --- | --- |
 | `build/` | 单文件 CommonJS 打包器（`bundler.mjs`）：去掉所打包每个模块的注释，在证明语法树除原始文本外不变后把文本转义为 ASCII，并把被 require 的 `.css` 文件变成包内的字符串模块，因此每款插件的 `styles.css` 只含自己的规则；`outputs.mjs` 列出构建生成的文件，`comments.mjs` 是注释规则工具（`--check`、`--fix`），`ascii.mjs` 负责转义与证明，`install-lib.mjs` 负责安装。`readBuildLabel` 读取 Identity 的 `BUILD`，因此每个包以及组件库样式表的构建标记为 `<套件版本>+<BUILD>`；每次安装新构建都要提升 `BUILD`。 |
 | `runtime/` | 只读冻结的 `app.orbit` 能力注册总线（`capabilities.js`：支持 `collab`、`standalone`、`personal` 三种模式；注册是原子的，提供者会替换自己过期的注册，类实例以其自身注册）、每个应用一个休眠检测器的双层结构化诊断日志（`diagnostics.js`，`SINK_VERSION = 2`）、GitHub 登录名校验（`login.js`：`LOGIN_RE`、`validLogin`）、多语言国际化（`i18n.js`：词典可以是对象，也可以是在第一次查中文时才执行的函数；`languageResolver`、`normalizeLanguage`），以及调度运行时：`frame.js`（每个窗口一个帧、空闲和轮次调度器，`sliceWork`）、`schedule.js`（`frameBatched`：取最新参数，使用给定或当前活动窗口，100 毫秒兜底，隐藏窗口重新显示时立即执行）、`startup.js`（启动调度器及其里程碑）、`change-bus.js`（每个应用一个变更总线）、`visibility.js`（窗口或视图隐藏时等待的工作）和 `error-fields.js`。 |
-| `storage/` | 跨设备账户状态（`account-state.js`）、存储区位置（`store-layout.js`）、库路径校验与原子写入（`vault-paths.js`）以及设备本地快照（`view-snapshot.js`，永不进 Git 或 `data.json`）。 |
+| `storage/` | 跨设备账户状态（`account-state.js`，先合并原有记录，再替换本机文件）、存储区位置（`store-layout.js`）、库路径校验与原子写入（`vault-paths.js`）以及设备本地快照（`view-snapshot.js`，永不进 Git 或 `data.json`）。 |
 | `markdown/` | 单遍 OID 缓存文档 AST（`doc-ast.js`）、防原型污染 YAML 属性解析（`frontmatter.js`）、代码块/公式/`%%` 保护规则（`fences.js`）、任务扫描（`markdown.js`）以及加固的安全 DOM/Markdown 渲染器（`safe-markdown.js`）。 |
 | `projects/` | 双端通用的 GitHub 项目工作区引擎（`entities`、`store`、`engine`、`safe-gfm`、`smart-bind`、`widgets`、`projects.css`），供团队版与个人版复用。 |
 | `comments/` | 版本无关的页边评论轨道、多块结构选择、讨论串、草稿箱与评论侧栏核心。 |
-| `ui/` | 共享 UI 组件库（`ui-kit.js`）及其样式表注入器（`kit-styles.js`）；加载状态与加载外观（`load-state.js`、`loading.js`：占位骨架、进度线、`runBusy`、`loadSurface`）；浮层（`floating.js`、`overlay.js`：浮动面板、确认框、浮动通知、`closeOverlays`）；控件（`controls.js`）、结构（`structures.js`：卡片、对话框、属性、分区面板、分栏视图）、时间线与输入框（`timeline.js`）、差异视图（`diff-view.js`）；按键更新、可键盘导航和虚拟滚动的列表（`keyed-list.js`、`row-nav.js`、`virtual-rows.js`、`windowed-list.js`）；乐观更新（`optimistic.js`）；统计磁贴与支持增量 `.update()` 更新的 SVG 图表（`ui-widgets.js`、`ui-charts.js`）；选择器、日期选择器，以及审阅步骤与轨迹（`trajectory.js`、`stepButtons`）。 |
+| `ui/` | 共享 UI 组件库（`ui-kit.js`）及其样式表注入器（`kit-styles.js`）；加载状态与加载外观（`load-state.js`、`loading.js`：占位骨架、进度线、`runBusy`、`loadSurface`）；浮层（`floating.js`、`overlay.js`：浮动面板、确认框、浮动通知、`closeOverlays`）；控件（`controls.js`）、结构（`structures.js`：对话框、属性、折叠区和元信息）、时间线与输入框（`timeline.js`）、差异视图（`diff-view.js`）；按键更新、可键盘导航和分批加载的列表（`keyed-list.js`、`row-nav.js`、`windowed-list.js`）；乐观更新（`optimistic.js`）；统计磁贴与支持增量 `.update()` 更新的 SVG 图表（`ui-widgets.js`、`ui-charts.js`）；选择器、日期选择器，以及审阅步骤与轨迹（`trajectory.js`、`stepButtons`）。 |
 | `stats/` | 纯函数活跃度评分曲线（`sqrt` 边际递减）、每日上限计算、热力分级、高频词排序，以及跨模式复用的统计仪表盘视图与磁贴（`stats-view.js`、`stats-widgets.js`）。 |
 | `tasks/` | 参数化有向无环任务依赖图引擎（`task-graph.js`），带精确签名缓存和 `prepare()`。 |
 | `split-explorer/` | 跨模式共享的分栏文件浏览器核心（`explorer-core.js`、前缀字典树路径分类器 `classifier.js`、右键面板菜单、横向滚动文件夹栏、磁盘移动、隐藏规则与 JSONL 历史记录），由 Collab 与 Personal 轻量适配层继承扩展。 |
@@ -31,6 +31,8 @@
 | `styles/` | 组件库的样式层（`tokens.css`、`panel.css`、`modals.css`、`cards.css`、`markdown.css`、`loading.css`、`overlay.css`、`controls.css`、`collab-people.css`、`structures.css`、`charts.css`、`stats.css`、`date-picker.css`、`pickers.css`、`trajectory.css`、`windowed-list.css`、`changes.css`、`diff-view.css`、`timeline.css`、`split-explorer.css`、`flash.css`），由 `ui/kit-styles.js` 以每个文档一份样式表的方式注入；插件的样式表只含自己的规则。 |
 | `node/` | 基于 `0700` 私有临时目录与 SHA-256 摘要校验的命令行桥接传输层（`agent.mjs`，请求最大 1 MiB），规避 `obsidian eval` 内联长字符串截断损坏问题；Git 读取器（`git-history.js`）、Git 程序规则（`git-binary.js`：可信位置、干净的环境变量、在 macOS 上一次解析系统转接程序）以及 `git-ignores.js`。 |
 | `test/` | 覆盖打包器解析、能力总线隔离、诊断日志脱敏与休眠守卫、动效与组件库样式规则、具名导入检查（`core-named-imports.test.mjs`）以及核心工具的 Node 单元测试。 |
+
+如果账户记录的时间比本机晚了一天多，Orbit 会保留这条记录，但暂不合并。等本机时间赶上，下次读取或修改时会重新合并这些记录，已被后续操作替代的旧版本除外。
 
 ## 构建与离线检查
 

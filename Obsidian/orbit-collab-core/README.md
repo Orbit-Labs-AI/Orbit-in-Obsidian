@@ -8,9 +8,10 @@ Build coordinator, shared Team collaboration services, suite manifest (`suite.js
 
 - **Suite manifest and bundler (`suite.json`, `build.mjs`, `install.mjs`)**: Compiles all ten Team plugins from `src/` into pure-ASCII, zero-comment CommonJS bundles (`main.js`, `styles.css`) over [`Obsidian/orbit-core`](../orbit-core/README.md) and installs them into an authorized vault.
 - **Unified central collaboration store (`Collaboration/`)**: Coordinates Layout 2's five top-level groups (`team/`, `records/`, `log/`, `state/`, `reports/`), including the priority and permission of pages (`records/tasks-db/`; tasks stay in the members' notes), publication records (`OC-36 B`), and 1:1 Board/Notify section alignment (`OC-38 B`).
-- **Document lifecycle, reviews, and reminders**: Houses the 12-provider reference graph, transactional archive/delete/restore, automatic attachment manifest updates, multi-round agent page reviews, cross-device reminder receipts, and Git history sources.
+- **Document lifecycle, reviews, and reminders**: Houses the 12-provider reference graph, transactional archive/delete/restore, automatic attachment manifest updates, multi-round agent page reviews, cross-device reminder receipts, and Git history sources. If this device’s receipts cannot be read, reminders wait and retry.
 - **Review checks**: Before publishing, await Identity's `api.reviews.check(path)`. A copied banner is not an approval, and a recorded verdict can precede its banner update.
 - **Local Agent Bridge**: Routes validated JSON operations from [`Obsidian/orbit-core/node/agent.mjs`](../orbit-core/README.md) to `orbit-identity` and peer plugins. See [CONTRACT.md](CONTRACT.md) and the [Agent Bridge Reference](../../docs/agent/orbit-collab/agent-bridge-reference.md).
+- **Task history**: A retry can show the readable files while one is busy. Compaction keeps status reversals and removes only consecutive duplicate observations of each item. See the [history rules](CONTRACT.md#index-snapshots-and-observation-history).
 
 ## Build, install and distribution
 

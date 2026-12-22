@@ -35,9 +35,17 @@ function parsed(text) {
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
 }
 
-function readFm(text) {
-  const v = textOf(text), r = v === null ? null : parsed(v);
-  return r?.span && !r.refused ? { v, fm: r.frontmatter } : null;
+function policyFields(read) {
+  if (read.refused === "comment") {
+    const lines = read.span.lines.filter(line => !line.startsWith("#"));
+    read = parsed(["---", ...lines, "---"].join("\n"));
+  }
+  if (read.refused === "syntax") {
+    const raw = read.span.lines.join("\n").trim();
+    if (raw.startsWith("{")) { try { return JSON.parse(raw); } catch {} }
+  }
+  if (read.refused || read.entries.some(e => !e.known && ["Owner", "Author", "orbit_owner", "orbit_author"].includes(e.key))) return null;
+  return read.frontmatter;
 }
 
 function frontOf(text) {
@@ -53,10 +61,13 @@ function frontOf(text) {
   return { has: true, values, raw, body, fm, lines };
 }
 
-function notePolicy(text) {
-  const hit = readFm(text);
-  if (!hit) return null;
-  const fm = hit.fm;
+function notePolicy(text, plain = null) {
+  const v = textOf(text);
+  if (v === null) return null;
+  const read = parsed(v);
+  if (!read.span) return read.refused || /^---[ \t]*\n/.test(v) ? null : plain;
+  const fm = policyFields(read);
+  if (!fm) return null;
   return {
     owner: documentOwner(fm) || "",
     permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",

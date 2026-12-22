@@ -151,6 +151,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
           const code = errCode(e);
           if (!disposed && lastPoll === attempt && previous?.code !== code && !QUIET_FAILURES.has(code)) plugin.logger?.warn?.("projects.inbox-failed", { code });
           attempt.code = code;
+          if (code === "offline" && lastPoll === attempt) lastPoll = previous;
           return null;
         })
         .finally(() => { if (polling === run) polling = null; });

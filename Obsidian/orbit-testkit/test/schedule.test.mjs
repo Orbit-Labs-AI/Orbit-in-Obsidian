@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as realDelay } from "node:timers/promises";
 
 import { createMemoryDisk } from "../disk.mjs";
-import { explore } from "../schedule.mjs";
+import { explore, oneSwapCases } from "../schedule.mjs";
 
 const failureOf = promise => promise.then(() => assert.fail("the exploration should have failed"), error => error);
 const pastedOptions = message => new Function(`return ({ ${/^replay: \[[\s\S]*?^\],|^replay: \[\],/m.exec(message)[0]} });`)();
@@ -79,6 +79,32 @@ describe("exploring the orders of pending operations", () => {
       await Promise.all([go("A"), go("B"), go("C")]);
     }, { runs: 50 });
     assert.deepEqual([result.runs, result.complete], [50, false]);
+  });
+
+  it("independent cases cover the same seeded swaps even when one runs alone or first", async () => {
+    const seen = [];
+    const scenario = async ({ run, step }) => {
+      const order = [];
+      const go = name => run(name, async () => {
+        for (const part of [1, 2, 3]) await step("part " + part, () => order.push(name + part));
+      });
+      await Promise.all([go("A"), go("B"), go("C")]);
+      seen.push(order.join(" "));
+    };
+    const options = { runs: 8, seed: 17 };
+    await explore(scenario, { ...options, swaps: 1 });
+    const expected = seen.splice(0);
+    const cases = oneSwapCases(scenario, options);
+    assert.equal(cases.length, 8);
+    for (const [, run] of cases.toReversed()) await run();
+    assert.deepEqual(seen.splice(0).sort(), [...expected].sort());
+    await oneSwapCases(scenario, options)[4][1]();
+    assert.deepEqual(seen, [expected[0], expected[4]]);
+  });
+
+  it("an isolated swap cannot silently pass if that order no longer exists", async () => {
+    const cases = oneSwapCases(({ step }) => step("only"), { runs: 3 });
+    await assert.rejects(cases[2][1](), /no swap/i);
   });
 
   it("explores random orders from a seed, names the seed, and shrinks the failing order to the pairs that matter", async () => {

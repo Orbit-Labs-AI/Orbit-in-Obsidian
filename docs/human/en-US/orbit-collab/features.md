@@ -1,6 +1,6 @@
 ---
 added: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -129,7 +129,7 @@ When two members edit the same file concurrently, Orbit Sync applies format-awar
 
 ### Conflict Resolution Cards & Non-Disruptive Live Editor Updates
 
-- **Visual conflict cards**: True overlapping edits store the remote variant in `Collaboration/state/conflicts/` and display clean side-by-side resolution cards in the editor and Notify's **Conflicts & Escalations** section—letting you pick **Keep mine**, **Take theirs**, **Keep both**, or edit manually and mark resolved. You can settle neighbouring passages in either order. A choice reaches the note in every view and changes only what the conflict was about: a file that somebody changed afterwards stays as it is, and the card says so. A deleted file goes to the trash. Only members who may edit the file can settle its conflict; the card tells the others who is in charge.
+- **Visual conflict cards**: True overlapping edits store the remote variant in `Collaboration/state/conflicts/` and display clean side-by-side resolution cards in the editor and Notify's **Conflicts & Escalations** section—letting you pick **Keep mine**, **Take theirs**, **Keep both**, or edit manually and mark resolved. You can settle neighbouring passages in either order, even if you deleted a line that a teammate edited. If the same line appears in two sections, the card checks its position and surrounding text so that only the right copy changes. A choice reaches the note in every view and changes only what the conflict was about: a file that somebody changed afterwards stays as it is, and the card says so. A deleted file goes to the trash. Only members who may edit the file can settle its conflict; the card tells the others who is in charge.
 - **Undo-safe live editor patching**: Incoming remote changes to an open note apply through non-history CodeMirror 6 transactions that preserve cursor position, scroll anchor, and your `Cmd/Ctrl+Z` undo stack. Active typing or IME composition defers application until a brief pause so your keystrokes are never overwritten mid-sentence.
 
 ### Team Settings Sync, Workspace Defaults & Protected Paths
@@ -161,7 +161,7 @@ Notes rarely stand alone—each document links to tasks, decisions, reviews, com
 - **Dated archive folders with recorded origin**: Confirmed archive actions move selected notes and chosen exclusive attachments into dated archive folders (such as `Archive/YYYY-MM/`) while recording original paths and related actions in lifecycle logs, immediately removing archived files from every plugin's active scan scope.
 - **One-step full restore**: Right-click an archived note or folder (**Restore with what went with it…**) or run `Orbit Identity: Restore this archived document with what went with it` to preview every item returning to its original location and restore the entire bundle in one confirmation.
 - **Retry and dangling-reference settlement**: Every lifecycle operation receives a unique operation ID supporting interrupted retries (`lifecycle.retry`) and dangling-reference cleanup (`lifecycle.settle` / `lifecycle.collect`).
-- **Cross-commit rename tracking (`PathMoves`)**: A device-local Git move index (`moves-index`) paired with document lifecycle records keeps comments, edit timelines, reviews, and task links attached even when notes move or rename outside Obsidian.
+- **Cross-commit rename tracking (`PathMoves`)**: A device-local Git move index (`moves-index`) paired with document lifecycle records keeps comments, edit timelines, reviews, and task links attached even when notes move or rename outside Obsidian. A note that is cut and pasted elsewhere within the hour counts as moved on every device, and a link to a note that reuses an earlier note's name never jumps to that earlier note.
 
 ### Document Change History View (ChangesView)
 
@@ -207,7 +207,8 @@ Notes rarely stand alone—each document links to tasks, decisions, reviews, com
 
 ### Team Guard Integration & Third-Party Plugin Compatibility
 
-- **Permission-aware guards**: Reflects Orbit Identity folder permissions directly in the tree—showing lock indicators on restricted folders and blocking create, rename, drop, or delete actions when rules are enforced.
+- **Permission-aware guards**: Orbit Split View asks Orbit Identity whether you may change a page or folder when you start an action, and again right before it writes. This covers dragging, cut and paste, archiving, renaming, new notes, files dropped in from outside, Undo and Restore; moving a folder counts for everything inside it. While the rules only remind, you see one reminder per action. Once they are enforced, a refused action changes nothing and names the people to ask. The tooltip of a folder shows who is in charge there.
+- **Right after Obsidian starts**: a new note waits a few seconds until your account and the rules are known; other changes ask you to try again in a moment. In a team's vault you cannot move files in the lists or create notes while Orbit Identity is turned off, and the message says so.
 - **Review badges and quick actions**: Folders and files holding pending agent reviews display subtle status badges and direct context-menu shortcuts into the review workflow.
 - **Ecosystem compatibility**: Works smoothly alongside Iconic folder icons/colors, Git status indicators, and native Obsidian file-menu actions.
 
