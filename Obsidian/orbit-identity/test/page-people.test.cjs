@@ -98,8 +98,11 @@ test("the owner of a page hands it over where the rules let the owner edit, and 
   const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
   const owner = await open({ access: rules });
   assert.deepEqual(await owner.request("document.owner", { path: PLAN, to: "bob" }), { path: PLAN, owner: "bob" });
-  const maintainer = await open({ access: rules, actor: "carol", protection: { paths: ["Notes/"], allow: [] } });
+  const protection = { paths: ["Notes/"], allow: [] }, maintainer = await open({ access: rules, actor: "carol", protection });
   assert.deepEqual(await maintainer.request("document.owner", { path: PLAN, to: "dave" }), { path: PLAN, owner: "dave" });
+  const successor = await open({ access: rules, actor: "dave", protection, files: { [PLAN]: maintainer.disk.get(PLAN) } });
+  await assert.rejects(successor.request("document.owner", { path: PLAN, to: "bob" }), { code: "FORBIDDEN" });
+  assert.equal(successor.properties(PLAN).Owner, "dave");
 });
 
 test("choosing people never brings an old text back: a pane that still shows the text from before a pull is not saved, and the choice is refused", async () => {

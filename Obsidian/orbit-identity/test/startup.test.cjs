@@ -456,7 +456,7 @@ test("letting Obsidian Git sync restores its timers and restarts them", async ()
 test("the Git identity stamp changes with the vault's Git config and is empty outside a repository", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-stamp-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../src/git-identity.js"), {});
+  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
   const env = { HOME: root, XDG_CONFIG_HOME: path.join(root, "xdg") };
   assert.equal(await identityStamp(root, { env }), "");
   fs.mkdirSync(path.join(root, ".git"));

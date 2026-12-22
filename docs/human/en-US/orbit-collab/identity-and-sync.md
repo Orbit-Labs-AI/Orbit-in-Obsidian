@@ -55,11 +55,17 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
 
+Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If the settings file cannot be read, Identity keeps the last known list and tries again.
+
+**Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. For example, if you changed only the priority, the new list of editors stays in place.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
-Instead, **Orbit Sync** places a **commit-time access hold** on the affected path:
+With edit rules enforced, **Orbit Sync** checks the team’s saved page settings even when the properties include YAML comments or use the older JSON format. If it cannot read the properties of a page that may be restricted, it keeps your edit on this device until it can confirm you may edit.
+
+**Orbit Sync** shows these changes as held:
 
 1. Permitted edits in your vault continue syncing to teammates normally without being blocked by the held file.
 2. The status bar says how many changes are not synced for lack of permission, and the sync status lists each held note with the people in charge of it.

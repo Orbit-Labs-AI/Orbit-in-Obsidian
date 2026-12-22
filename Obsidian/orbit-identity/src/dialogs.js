@@ -526,8 +526,7 @@ class DocumentPolicyModal extends IdentityModal {
       await this.plugin.access?.ready?.();
       const { doc } = await this.read();
       if (this.closed || this.base) return;
-      this.base = doc;
-      this.draft = { priority: doc.priority, permission: doc.permission, editors: [...doc.editors] };
+      this.refreshDraft(doc);
       this.errorEl.empty();
       this.render();
       this.priorityButtons.find(i => (i.getAttribute("aria-checked") === "true" || i.getAttribute("aria-pressed") === "true") && !i.disabled)?.focus();
@@ -623,6 +622,10 @@ class DocumentPolicyModal extends IdentityModal {
     }
     if (!this.draft.editors.length) span(this.editorsList, "orbit-identity-muted", t("No editors chosen"));
   }
+  refreshDraft(doc) {
+    this.draft = { priority: doc.priority, permission: doc.permission, editors: [...doc.editors], ...this.patch() };
+    this.base = doc;
+  }
   patch() {
     if (!this.base) return {};
     const v = this.base, out = {};
@@ -639,7 +642,7 @@ class DocumentPolicyModal extends IdentityModal {
   async save(patch) {
     await this.plugin.access?.ready?.();
     const { frontmatter, doc } = await this.read(), actor = this.plugin.getActor(), shown = JSON.stringify(this.base);
-    this.base = doc;
+    this.refreshDraft(doc);
     this.plugin.access?.assert?.("edit", this.file.path, { actor, doc });
     assertCanEdit(doc, actor, patch);
     if (JSON.stringify(doc) !== shown) fail("This note's priority or permission changed meanwhile. Review the current values and save again.");
