@@ -5,6 +5,7 @@ const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
 const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
 const { mergeFile } = require("./merge");
 const { mergeOpen } = require("./note-merge");
@@ -312,18 +313,13 @@ class AccessPart {
   }
 
   async settleAccess(held) {
-    const before = this.accessHeld || new Map(), now = this.clock.now();
     await this.loadPending();
-    for (const [p, e] of held) {
-      const old = before.get(p);
-      e.since = old?.action === e.action ? old.since : now;
-      if (this.heldOrphans.has(p)) e.orphan = true;
-    }
+    const { added, released } = await (this.heldSince ||= new HeldSince()).update(this, held);
+    for (const [p, e] of held) if (this.heldOrphans.has(p)) e.orphan = true;
     this.accessHeld = held;
     let orphans = false;
     for (const p of [...this.heldOrphans.keys()]) if (!held.has(p)) { this.heldOrphans.delete(p); orphans = true; }
     if (orphans) await this.writePending();
-    const added = [...held.keys()].filter(p => !before.has(p)), released = [...before.keys()].filter(p => !held.has(p));
     this.showHeld();
     if (added.length) {
       this._log("info", "sync.access-held", {
@@ -886,6 +882,7 @@ class AccessPart {
         this.heldOrphans?.delete(e.path);
         this.heldMoves?.delete(e.path);
       }
+      await this.heldSince?.update(this, this.accessHeld);
       if (this.heldOrphans) await this.writePending();
       this.showHeld();
       const folderStr = kept.size ? `.git/${folder}` : "";
@@ -918,6 +915,7 @@ class AccessPart {
       kept.push(p);
     }
     if (kept.length) {
+      await this.heldSince?.update(this, this.accessHeld);
       await this.writePending();
       this.showHeld();
       this._log("info", "sync.access-kept-for-pull", { count: kept.length, paths: kept.slice(0, 20), folder: `.git/${folder}` }, { keep: true });
