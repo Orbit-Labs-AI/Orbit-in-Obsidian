@@ -1,24 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin } from "./load-plugin.mjs";
+import { withTimeZone } from "../../orbit-testkit/clock.mjs";
+import { loadModules } from "./modules.mjs";
 
-const names = [
-  "parseHistory", "sortEntries", "historyFile", "undoneIds", "revertLines", "revertText", "laterNames",
-  "actionableEntry", "planRevert", "planSnapshot", "describeEntry", "lineCounts", "formatTime", "STRINGS",
-];
+const { core } = loadModules();
 const {
   parseHistory, sortEntries, historyFile, undoneIds, revertLines, revertText, laterNames,
-  actionableEntry, planRevert, planSnapshot, describeEntry, lineCounts, formatTime, STRINGS,
-} = loadPlugin(names);
+  actionableEntry, planRevert, planSnapshot, describeEntry, lineCounts, formatTime,
+} = core("history");
+const { STRINGS } = core("strings-core");
 
 const agent = { key: "workspace", value: "agent" };
 const human = { key: "workspace", value: "human" };
 
-let clock = 0;
+let minute = 0;
 function entry(fields) {
-  clock += 1;
-  const time = new Date(Date.UTC(2026, 9, 18, 10, clock)).toISOString();
-  return { v: 1, id: `id${String(clock).padStart(3, "0")}`, time, device: "aaaaaa", ...fields };
+  minute += 1;
+  const time = new Date(Date.UTC(2026, 9, 18, 10, minute)).toISOString();
+  return { v: 1, id: `id${String(minute).padStart(3, "0")}`, time, device: "aaaaaa", ...fields };
 }
 
 function state({ vault = "", device = [], notes = {}, key = "workspace" } = {}) {
@@ -364,7 +363,7 @@ test("entries are described in the reader's language", () => {
   assert.equal(describeEntry(first, byId), "The split before the first recorded change");
   assert.equal(describeEntry(future, byId), "A change from a newer version of Orbit Split View");
 
-  const chinese = loadPlugin(["describeEntry"], { locale: "zh" });
+  const chinese = loadModules({ locale: "zh" }).core("history");
   assert.equal(chinese.describeEntry(move, byId), "移到 智能体 区：A、B、C 等 4 项");
   assert.equal(chinese.describeEntry(device, byId, "bbbbbb"), "编辑了本设备的规则（+1 −0）");
 });
@@ -385,7 +384,9 @@ test("rules changes count added and removed lines, blank lines aside", () => {
   assert.deepEqual(lineCounts(undefined), [0, 0]);
 });
 
-test("times are shown in the local time zone, to the minute", () => {
-  assert.match(formatTime("2026-10-18T10:03:00.000Z"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+test("times are shown in the local time zone, to the minute", async () => {
+  for (const [zone, shown] of [["Asia/Shanghai", "2026-10-18 18:03"], ["America/New_York", "2026-10-18 06:03"]]) {
+    await withTimeZone(zone, () => assert.equal(formatTime("2026-10-18T10:03:00.000Z"), shown));
+  }
   assert.equal(formatTime("not a time"), "not a time");
 });

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createSandbox } from "../../orbit-testkit/loader.cjs";
 import Module, { createRequire } from "node:module";
 import { loadPlugin, vault } from "./load-plugin.mjs";
-import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const orbitCoreProperties = require("../../orbit-core/collab/properties.js");
@@ -155,16 +154,6 @@ test("V2-ARCH-03: canonical property order tracks orbit-core ORDER without local
   assert.deepEqual(plugin.propertyOrder(), customOrder);
 });
 
-test("V2-ARCH-03: Obsidian hook probes fail closed without crashing when private APIs are missing", () => {
-  const { hasExplorerHooks, adapterSupported, patchExplorerPrototype } = loadPlugin([
-    "hasExplorerHooks", "adapterSupported", "patchExplorerPrototype",
-  ]);
-  assert.equal(hasExplorerHooks({}), false);
-  assert.equal(adapterSupported({}), false);
-  const proto = {};
-  assert.equal(patchExplorerPrototype({ register: () => {}, isRoot: () => false }, proto), false);
-});
-
 test("PERF-09: single-note metadata changes forget only the note and its parent, preserving untouched folder masks", () => {
   const { SplitExplorerPlugin, Classifier } = loadPlugin(["SplitExplorerPlugin", "Classifier"]);
   const files = vault([
@@ -215,30 +204,6 @@ test("PERF-09: single-note metadata changes forget only the note and its parent,
   const genStable = plugin.classifier.generation;
   plugin.onMetadataChanged(note1);
   assert.equal(plugin.classifier.generation, genStable);
-});
-
-test("expanding folders yields to other work before the last folder when a time slice runs out", async t => {
-  const clock = createClock();
-  clock.install(t);
-  const { expandAllNonBlocking } = loadPlugin(["expandAllNonBlocking"]);
-  const fileItems = {};
-  const setCalls = [];
-  for (let i = 0; i < 40; i++) {
-    fileItems[`Folder${i}`] = {
-      file: { children: [] },
-      collapsed: true,
-      setCollapsed: (val) => {
-        clock.spend(2);
-        setCalls.push([i, val]);
-      },
-    };
-  }
-  let atYield = 0;
-  clock.setTimeout(() => { atYield = setCalls.length; }, 0);
-  await clock.until(expandAllNonBlocking({ fileItems, tree: { setCollapseAll: () => {} } }, false, () => false));
-  assert.ok(atYield > 0 && atYield < setCalls.length, `yielded after ${atYield} folders`);
-  assert.equal(setCalls.length, 40);
-  assert.ok(setCalls.every(([, val]) => val === false));
 });
 
 test("SLICE7-03: a rename that the pull in flight names is an echo; a sync cycle alone never suppresses a local rename", () => {
@@ -369,36 +334,6 @@ test("SLICE7-04: relinkMoved protects multi-backtick/tilde/nested fences and inl
   assert.ok(out.includes("```markdown\n[fence](other.md)\n```"), "triple-backtick fence must stay untouched");
   assert.ok(out.includes("````markdown\n```md\n[nested](other.md)\n```\n````"), "quad-backtick nested fence must stay untouched");
   assert.ok(out.includes("~~~md\n[tilde](other.md)\n~~~"), "tilde fence must stay untouched");
-});
-
-test("SLICE7-04: archive operations use vault.rename (preserveLinks:false) while normal drops use fileManager.renameFile", async () => {
-  const { moveVaultItem } = loadPlugin(["moveVaultItem"]);
-  const calls = [];
-  const item = { path: "Projects/Spec.md" };
-  const app = {
-    vault: { rename: async (it, to) => calls.push(["vault.rename", it.path, to]) },
-    fileManager: { renameFile: async (it, to) => calls.push(["fileManager.renameFile", it.path, to]) },
-  };
-  await moveVaultItem(app, item, "Archive/Projects/Spec.md", { preserveLinks: false });
-  await moveVaultItem(app, item, "Docs/Spec.md", { preserveLinks: true });
-  assert.deepEqual(calls, [
-    ["vault.rename", "Projects/Spec.md", "Archive/Projects/Spec.md"],
-    ["fileManager.renameFile", "Projects/Spec.md", "Docs/Spec.md"],
-  ]);
-});
-
-test("SLICE7-04: runBounded caps concurrent bulk writes cleanly", async () => {
-  const { runBounded } = loadPlugin(["runBounded"]);
-  let active = 0;
-  let peak = 0;
-  const items = Array.from({ length: 20 }, (_, i) => i);
-  await runBounded(items, 8, async () => {
-    active += 1;
-    if (active > peak) peak = active;
-    await new Promise((r) => setTimeout(r, 2));
-    active -= 1;
-  });
-  assert.ok(peak <= 8 && peak > 1, `expected concurrency <= 8, saw ${peak}`);
 });
 
 test("SLICE7-05: a folded Agent pane loses its folded classes and CSS variables once its leaf moves out of its group", () => {

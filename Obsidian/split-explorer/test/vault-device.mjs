@@ -142,6 +142,20 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
       await device.settle();
       return clock.until(plugin.loadHistory());
     },
+    openSettings: () => host.app.setting.openTabById(PLUGIN_ID),
+    setting(name) {
+      const rows = [...plugin.settingTab.containerEl.querySelectorAll(".setting-item")];
+      return rows.find(row => row.querySelector(".setting-item-name")?.textContent === name) ?? null;
+    },
+    write(field, text) {
+      host.dom.click(field);
+      field.select();
+      host.dom.type(text);
+    },
+    async press(row, label) {
+      host.dom.click([...row.querySelectorAll("button")].find(button => button.textContent === label));
+      await device.settle();
+    },
     async confirm() {
       host.dom.click(device.dialog.contentEl.querySelector("button.mod-cta"));
       await device.settle();

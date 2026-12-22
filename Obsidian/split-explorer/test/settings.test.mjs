@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin } from "./load-plugin.mjs";
+import { loadModules } from "./modules.mjs";
+import { identityWith, team } from "./vault-device.mjs";
 
-const { sanitizeSettings, DEFAULTS, STRINGS } = loadPlugin(["sanitizeSettings", "DEFAULTS", "STRINGS"]);
+const { sanitizeSettings, DEFAULTS, STRINGS } = teamSettings();
+
+function teamSettings(options) {
+  const { core, team: suite } = loadModules(options);
+  return { ...suite("policy"), ...core("strings-core") };
+}
 
 const defaults = {
   property: "workspace",
@@ -99,26 +105,19 @@ test("strings that take values are functions in both languages", () => {
   assert.deepEqual(shape(STRINGS.zh), shape(STRINGS.en));
 });
 
-test("rule drafts retain an absent-file baseline through redraws and further typing", () => {
-  const { SplitExplorerSettingTab } = loadPlugin(["SplitExplorerSettingTab"]);
-  const tab = new SplitExplorerSettingTab({}, {});
-  let onChange;
-  const control = () => ({
-    setButtonText() { return this; }, setCta() { return this; },
-    setDisabled() { return this; }, onClick() { return this; },
-  });
-  const setting = {
-    descEl: { createDiv() {} },
-    addTextArea(build) {
-      build({ setValue() { return this; }, onChange(callback) { onChange = callback; return this; }, inputEl: {} });
-    },
-    addButton(build) { build(control()); },
-  };
-  tab.draftArea(setting, "vault", null, 8);
-  onChange("/Draft");
-  tab.draftArea(setting, "vault", "/Pulled\n", 8);
-  onChange("/Draft\n/More");
-  assert.deepEqual(tab.drafts.vault, { before: null, value: "/Draft\n/More" });
+test("rule drafts retain an absent-file baseline through redraws and further typing", async t => {
+  const { d } = await team(t, { identity: identityWith({ actor: "maint" }) });
+  const { drafts } = d.openSettings();
+  const field = () => d.setting("Agent rules for this vault").querySelector("textarea");
+  assert.equal(field().value, "");
+  d.write(field(), "/Draft");
+  await d.pull({ ".split-explorer": "/Pulled\n" });
+  assert.equal(field().value, "/Draft", "the pull redraws the page around the draft");
+  d.write(field(), "/Draft\n/More");
+  assert.deepEqual(drafts.vault, { before: null, value: "/Draft\n/More" });
+  await d.press(d.setting("Agent rules for this vault"), "Save");
+  assert.equal(d.text(".split-explorer"), "/Pulled\n");
+  assert.equal(field().value, "/Draft\n/More", "a refused draft stays in the field");
 });
 
 test("Chinese is the default and explicit English/host-language settings remain available", () => {
@@ -126,8 +125,8 @@ test("Chinese is the default and explicit English/host-language settings remain 
   assert.equal(sanitizeSettings({ language: "en" }).language, "en");
   assert.equal(sanitizeSettings({ language: "auto" }).language, "auto");
   assert.equal(sanitizeSettings({ language: "invalid" }).language, "zh");
-  const chinese = loadPlugin(["T", "STRINGS"], { locale: "zh-cn" });
-  assert.equal(chinese.T, chinese.STRINGS.zh);
-  const english = loadPlugin(["T", "STRINGS"], { locale: "fr" });
-  assert.equal(english.T, english.STRINGS.en);
+  for (const [locale, language] of [["zh-cn", "zh"], ["fr", "en"]]) {
+    const strings = teamSettings({ locale });
+    assert.ok(strings.getT() === strings.STRINGS[language], locale);
+  }
 });
