@@ -1,83 +1,87 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FakeElement, installGlobals } from "./fake-dom.mjs";
-import { loadPlugin } from "./load-plugin.mjs";
+import { cards, startCards } from "./cards.mjs";
 
-const { renderLinks, noteSource } = loadPlugin(["renderLinks", "noteSource"]);
-
-function sectionWith(anchorText, href = "https://example.com/a") {
-  const paragraph = new FakeElement("p");
-  const anchor = paragraph.createEl("a", { cls: "external-link", text: anchorText, attr: { href, title: "card" } });
-  anchor.previousSibling = null;
-  anchor.nextSibling = null;
-  anchor.replaceWith = (node) => { paragraph.removeChild(anchor); paragraph.appendChild(node); };
-  const root = new FakeElement("div");
-  root.appendChild(paragraph);
+function sectionWith(dom, anchorText, href = "https://example.com/a") {
+  const root = dom.document.body.createDiv();
+  root.createEl("p").createEl("a", { cls: "external-link", text: anchorText, attr: { href, title: "card" } });
   return root;
 }
 
-function readingPlugin() {
-  const mounted = [];
-  return { mounted, hydrated: true, settings: { readingView: true, namedLinks: false }, skips: () => false, mount: (host, ref, _change, where, width) => mounted.push({ ref, where, width }) };
+async function reading(t) {
+  const { source, plugin, dom } = await startCards(t);
+  const { renderLinks } = source("live-preview");
+  const read = (label, info) => {
+    const root = sectionWith(dom, label);
+    renderLinks(plugin, root, { sourcePath: "Note.md", getSectionInfo: () => info });
+    const mounted = root.querySelectorAll(".tweet-card-host");
+    assert.equal(mounted.length, 1, info?.text);
+    return mounted[0].orbitCard;
+  };
+  return { read, renderLinks, plugin, dom };
 }
 
-test("a section without links costs no section lookup", () => {
+test("a section without links costs no section lookup", async (t) => {
+  const { renderLinks, plugin, dom } = await reading(t);
   let lookups = 0;
-  const plugin = readingPlugin();
-  renderLinks(plugin, new FakeElement("div"), { sourcePath: "Note.md", getSectionInfo: () => { lookups += 1; return null; } });
+  renderLinks(plugin, dom.window.createDiv(), { sourcePath: "Note.md", getSectionInfo: () => { lookups += 1; return null; } });
   assert.equal(lookups, 0);
 });
 
-test("all sections of one render share one parse of the note", () => {
+test("all sections of one render share one parse of the note", (t) => {
+  const { noteSource } = cards(t).source("live-preview");
   const text = "# Title\n\n[A|480](https://example.com/a \"card\")\n";
   const first = noteSource(text);
-  assert.equal(noteSource(text), first);
+  assert.ok(noteSource(text) === first);
   assert.deepEqual(first.lines, ["# Title", "", "[A|480](https://example.com/a \"card\")", ""]);
 });
 
-test("a section without an end line still reads the card's width from the raw line", () => {
-  const restore = installGlobals();
-  try {
-    const plugin = readingPlugin();
-    const text = "[A|480](https://example.com/a \"card\")";
-    renderLinks(plugin, sectionWith("A|480"), { sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart: 0 }) });
-    assert.equal(plugin.mounted.length, 1);
-    assert.equal(plugin.mounted[0].width, 480);
-  } finally {
-    restore();
-  }
+test("a section without an end line still reads the card's width from the raw line", async (t) => {
+  const { read } = await reading(t);
+  const text = '[A|480](https://example.com/a "card")';
+  assert.equal(read("A|480", { text, lineStart: 0 }).width, 480);
 });
 
-test("without the raw line a card takes the default width instead of guessing from the rendered text", () => {
-  const restore = installGlobals();
-  try {
-    const plugin = readingPlugin();
-    renderLinks(plugin, sectionWith("T|480"), { sourcePath: "Note.md", getSectionInfo: () => null });
-    assert.equal(plugin.mounted.length, 1);
-    assert.equal(plugin.mounted[0].width, null);
-  } finally {
-    restore();
-  }
+test("without the raw line a card takes the default width instead of guessing from the rendered text", async (t) => {
+  const { read } = await reading(t);
+  assert.equal(read("T|480", null).width, null);
 });
 
-test("Reading view keeps a visible card when the long note is not parsed yet or the line has a suffix", (t) => {
-  t.after(installGlobals());
+test("Reading view keeps a visible card when the long note is not parsed yet or the line has a suffix", async (t) => {
+  const { read } = await reading(t);
   const card = '[A|480](https://example.com/a "card")';
   for (const text of ["", card + " ^id", card + " %% comment %%", "---\n" + card, "%%\n" + card]) {
-    const plugin = readingPlugin();
-    renderLinks(plugin, sectionWith("A|480"), {
-      sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart: text ? 0 : 2, lineEnd: 2 }),
-    });
-    assert.equal(plugin.mounted.length, 1, text);
-    assert.equal(plugin.mounted[0].width, null, text);
+    assert.equal(read("A|480", { text, lineStart: text ? 0 : 2, lineEnd: 2 }).width, null, text);
   }
 });
 
-test("a hidden example never supplies the width of the visible card in its section", (t) => {
-  t.after(installGlobals());
-  const plugin = readingPlugin();
+test("a hidden example never supplies the width of the visible card in its section", async (t) => {
+  const { read } = await reading(t);
   const hidden = '[A|480](https://example.com/a "card")';
   const text = ["%%", hidden, "%%", hidden.replace("480", "320")].join("\n");
-  renderLinks(plugin, sectionWith("A|320"), { sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart: 0, lineEnd: 3 }) });
-  assert.equal(plugin.mounted[0]?.width, 320);
+  assert.equal(read("A|320", { text, lineStart: 0, lineEnd: 3 }).width, 320);
+});
+
+test("Reading view ignores escaped widths, retains only section data and releases the card with the render child", async (t) => {
+  const { renderLinks, plugin, dom } = await reading(t);
+  plugin.settings.namedLinks = true;
+  const root = sectionWith(dom, "Title|480");
+  const children = [];
+  renderLinks(plugin, root, {
+    sourcePath: "note.md",
+    getSectionInfo: () => ({ lineStart: 0, lineEnd: 0, text: '[Title\\|480](https://example.com/a "card")' }),
+    addChild: child => children.push(child),
+  });
+  assert.equal(plugin.hosts.size, 1);
+  const [host] = plugin.hosts;
+  const { width, where } = host.orbitCard;
+  assert.equal(width, null);
+  assert.equal("ctx" in where, false);
+  assert.equal("el" in where, false);
+  assert.equal(where.section.lineStart, 0);
+  assert.equal(children.length, 1);
+  children[0].load();
+  children[0].unload();
+  assert.ok(!plugin.hosts.has(host));
+  assert.ok(!plugin.waiting.has(host));
 });

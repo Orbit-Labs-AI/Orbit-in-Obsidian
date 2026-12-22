@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createEditor } from "../../orbit-testkit/obsidian/editor.mjs";
 import { createSandbox } from "../../orbit-testkit/loader.cjs";
 
 const apply = (text, change) => (change ? text.slice(0, change.from) + change.insert + text.slice(change.to) : null);
@@ -150,4 +151,56 @@ test("removing a width never turns a numeric label ending into another width or 
     assert.equal(apply(plain, switchLink(plain, true, false, shortText)), reset);
     assert.equal(apply(card, resizeLink(card, 640, shortText)), card.replace("|480", "|640"));
   }
+});
+
+test("balanced [bracket] labels, (paren) URLs, and even/odd backslash \\| width parity", () => {
+  const { splitWidth, parseLinkLine } = createSandbox({}).source("tweet-card/src/links.js");
+  assert.deepEqual(splitWidth("hello\\|480"), { name: "hello\\|480", width: null });
+  assert.deepEqual(splitWidth("hello\\\\|480"), { name: "hello\\\\", width: 480 });
+
+  const nested = parseLinkLine(
+    '[feat: [v2] parse (test)](https://en.wikipedia.org/wiki/C_(programming_language) "Wiki")'
+  );
+  assert.equal(nested?.url, "https://en.wikipedia.org/wiki/C_(programming_language)");
+  assert.equal(nested?.label, "feat: [v2] parse (test)");
+
+  const escapedPipe = parseLinkLine(
+    "[Pipe \\|480](https://example.com)"
+  );
+  assert.equal(escapedPipe?.width, null, "escaped \\|480 must NOT be parsed as width");
+  assert.equal(escapedPipe?.name, "Pipe \\|480");
+
+  const doubledPipe = parseLinkLine(
+    "[Pipe \\\\|480](https://example.com)"
+  );
+  assert.equal(doubledPipe?.width, 480, "doubled backslash before |480 IS a width");
+});
+
+test("insideBlock honors CommonMark fence length, char type, info strings, and blockquote prefix", () => {
+  const { insideBlock } = createSandbox({}).source("tweet-card/src/links.js");
+  const editor = lines => createEditor({ text: lines.join("\n") });
+
+  const nestedDoc = editor([
+    "````markdown",
+    "```js",
+    "https://x.com/a/status/1",
+    "```",
+    "https://x.com/a/status/2",
+    "````",
+    "https://x.com/a/status/3",
+  ]);
+  assert.equal(insideBlock(nestedDoc, 2), true, "inside inner fence");
+  assert.equal(insideBlock(nestedDoc, 4), true, "after inner fence closing ``` but still inside ````markdown");
+  assert.equal(insideBlock(nestedDoc, 6), false, "after outer ```` close");
+
+  const quotedDoc = editor([
+    "> ```",
+    "> ~~~",
+    "> ```text",
+    "> https://x.com/a/status/4",
+    "> ```",
+    "> https://x.com/a/status/5",
+  ]);
+  assert.equal(insideBlock(quotedDoc, 3), true, "tilde and closing fence with info string do not close blockquote fence");
+  assert.equal(insideBlock(quotedDoc, 5), false, "valid blockquote closing fence closes it");
 });
