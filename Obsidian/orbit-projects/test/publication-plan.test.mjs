@@ -133,6 +133,15 @@ test("the export removes review headers, internal fields and vault destinations 
   assert.ok(out.includes("`[[untouched]]`"));
 });
 
+test("the body between thematic breaks is not a second set of properties that can hide a review line", () => {
+  const { prepare } = projectModules()("publish");
+  const example = "> ```md\n> [!danger] Agent 撰写 · example\n> ```";
+  const raw = "---\ntitle: Report\n---\n---\nIntro\n> [!danger] Agent 撰写 · 待 bob 审阅\n---\n" + example;
+  const out = prepare(raw.replace(/\n/g, "\r\n")).text;
+  assert.doesNotMatch(out, /bob/);
+  assert.ok(out.includes("---\nIntro\n\n---\n" + example));
+});
+
 test("the export leaves out every review line of the page, also below a title, under other words and a second one", () => {
   const { prepare } = projectModules()("publish");
   const hook = "> [!success|orbit-review-10000000-0000-4000-8000-000000000000]";

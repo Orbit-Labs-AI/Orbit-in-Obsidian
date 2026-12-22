@@ -280,10 +280,12 @@ function prepare(raw) {
     front = y.trim() ? `---\n${y}\n---\n` : "";
     body = split.body;
   }
-  if (/Agent 撰写|\|orbit-review-/.test(body)) {
-    const { readCallout, withBanner } = require("../../orbit-core/collab/review-state");
-    while (readCallout(body)) body = withBanner(body, "");
+  let clean = "", offset = 0;
+  for (const { at, line } of require("../../orbit-core/collab/review-callout").bodyCallouts(body)) {
+    clean += body.slice(offset, at);
+    offset = at + line.length;
   }
+  if (offset) body = clean + body.slice(offset);
   const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
