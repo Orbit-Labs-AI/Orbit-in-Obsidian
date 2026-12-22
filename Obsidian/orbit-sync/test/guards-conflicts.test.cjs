@@ -170,6 +170,52 @@ function passages(...parts) {
   return { ...vaultOf(files), ids: ids.slice(0, n), text: () => files.get(path), put: value => files.set(path, value) };
 }
 
+test("a deleted line can be taken back before or after settling a nearby passage", async () => {
+  const time = ["- 时间：周五上午九点\n", "- 时间：周三下午三点半\n"], travel = ["", "- 交通：坐高铁去，票由安娜订\n"];
+  for (const order of [[ID1, ID2], [ID2, ID1]]) {
+    const c = passages("# 周会\n\n", time, "- 地点：线上会议\n", travel, "\n## 备注\n");
+    for (const id of order) { await c.store.load(); await c.store.resolve(id, "theirs"); }
+    assert.equal(c.text(), "# 周会\n\n" + time[1] + "- 地点：线上会议\n" + travel[1] + "\n## 备注\n");
+    assert.equal(c.store.list().length, 0);
+  }
+});
+
+test("a repeated line is settled in the section whose position and full context still match", async () => {
+  const owner = ["- 负责人：小黄\n", "- 负责人：小杨\n"];
+  const c = passages("## 官网\n", owner[0], "\n## 海报\n", owner, "- 状态：未开始\n");
+  await c.store.load();
+  await c.store.resolve(ID1, "theirs");
+  assert.equal(c.text(), "## 官网\n- 负责人：小黄\n\n## 海报\n- 负责人：小杨\n- 状态：未开始\n");
+});
+
+test("neither a repeated line nor a deletion is matched by its offset alone", async () => {
+  for (const quote of ["Monday.\n", ""]) {
+    const c = passages("# First\nMonday.\n\n## Plans\n", [quote, "Friday.\n"], "\nEnd.\n");
+    const edited = c.text().replace("Plans", "Notes");
+    c.put(edited);
+    await c.store.load();
+    await assert.rejects(c.store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+    assert.equal(c.text(), edited);
+    assert.ok(c.store.get(ID1));
+  }
+});
+
+test("a line with no recorded neighbours cannot pick one of two identical lines", async () => {
+  const c = passages(["Monday.\n", "Friday.\n"]);
+  c.put("Monday.\nMonday.\n");
+  await c.store.load();
+  await assert.rejects(c.store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(c.text(), "Monday.\nMonday.\n");
+});
+
+test("two choices about the same gap are not neighbouring passages", async () => {
+  const c = passages("# Plan\n\n", ["", "Tuesday.\n"], ["", "Friday.\n"], "\nEnd.\n");
+  await c.store.load();
+  await c.store.resolve(ID1, "theirs");
+  await assert.rejects(c.store.resolve(ID2, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(c.text(), "# Plan\n\nTuesday.\n\nEnd.\n");
+});
+
 test("the first and last passages keep their place when someone edits the neighbouring line", async () => {
   const total = ["Total: 850\n", "Total: 900\n"], travel = "Travel: 300\n";
   for (const c of [passages(total, "\n", travel), passages(travel, "\n", total)]) {

@@ -119,6 +119,8 @@ Shared team state lives under `Collaboration/` (`store-layout.js` Layout 2) and 
 
 Orbit Sync MUST treat a store record moved outside its place as missing, even if its bytes reappear elsewhere. The exceptions are the same path under another root spelling and the corresponding layout migration target. The deletion guard MUST exclude the receipts and archive flags named by completed restore steps, not whole directories. Identity and Sync use the same operation parser in `orbit-collab-core/lifecycle-records.js`.
 
+Orbit Sync MUST NOT use an offset alone to choose between repeated lines or place a deleted line. After a conflict choice, it MAY track the positions of other passages in memory only if their ranges and recorded context matched before the write. It MUST NOT rewrite those shared [conflict records](../../../Obsidian/orbit-collab-core/CONTRACT.md#conflict-records).
+
 ### 4.2 Shared Plugin Config vs Device-Local State
 
 In shared vaults where `.obsidian/plugins/<id>/data.json` may be tracked or copied across machines, plugins MUST enforce strict storage boundaries:
