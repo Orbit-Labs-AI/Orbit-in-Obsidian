@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
-const { saveOpenNote, hasUnsavedText, unsavedTexts } = createRequire(import.meta.url)("../storage/open-editor.js");
+const { saveOpenNote, unsavedTexts, hasUnsavedText } = createRequire(import.meta.url)("../storage/open-editor.js");
 
 function open(disk, ...panes) {
   const file = { path: "a.md" }, writes = [];

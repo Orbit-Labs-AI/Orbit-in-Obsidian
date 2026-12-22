@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { canvasData } = require("../canvas");
 
-function task(id, status = "todo") { return { id, values: { title: "Work", status, blockedBy: [] }, assignees: ["alice"], source: { path: "Notes/work.md", blockId: `orbit-${id}` } }; }
+function task(id, status = "todo") { return { id, values: { title: "Work", status, blockedBy: [] }, assignees: ["alice"], source: { path: "Notes/work.md", blockId: `orbit-${id}`, linkId: `orbit-${id}` } }; }
 
 test("Canvas uses native file cards, block references, groups and unique dependency edges", () => {
   const first = task("first"), second = task("second", "in-progress"); second.values.blockedBy = ["first", "first", "outside-filter"];

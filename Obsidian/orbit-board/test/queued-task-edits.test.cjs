@@ -12,7 +12,7 @@ async function queueFixture(t) {
   const hold = gate.faults.hold("mutate");
   t.after(async () => { hold.release(); await f.cleanup(); });
   const create = async (title, values = {}) => (await f.createTask({ title, assignees: ["alice"], ...values })).id;
-  const finish = async () => { hold.release(); await f.settle(); await f.view.editQueue; await f.settle(); };
+  const finish = async () => { hold.release(); await f.settle(); await f.settle(); };
   return { f, gate, hold, create, finish };
 }
 
@@ -102,7 +102,6 @@ test("Quick label edits apply only each token change, keeping a colleague's addi
   input.emit("keydown", { key: "Backspace" });
   enter("gamma");
   await finish();
-  await modal.pane.saveQueue;
   assert.deepEqual([...f.stored(id).values.labels], ["alpha", "colleague", "gamma"]);
   assert.doesNotMatch(modal.banner.textContent, /changed since/);
 });
@@ -128,7 +127,6 @@ for (const [field, selector] of [["labels", ".orbit-picker-token-input"], ["proj
     assert.deepEqual(selected(), field === "labels" ? [] : "");
     enter();
     await f.settle();
-    await modal.pane.saveQueue;
     assert.deepEqual(f.stored(id).values[field], field === "labels" ? ["Design"] : "Design");
   });
 }
@@ -146,7 +144,6 @@ test("Two refused label changes leave only the last saved labels, not the first 
   await hold.reached;
   enter("b");
   await finish();
-  await modal.pane.saveQueue;
   await f.settle();
   assert.deepEqual(input.parentNode.value, ["saved"]);
   assert.deepEqual([...f.stored(id).values.labels], ["saved"]);
@@ -165,6 +162,5 @@ test("Two prerequisite removals do not restore one another or discard a newly ad
   await hold.reached;
   remove[1].click();
   await finish();
-  await modal.pane.saveQueue;
   assert.deepEqual([...f.stored(id).values.blockedBy], [c]);
 });

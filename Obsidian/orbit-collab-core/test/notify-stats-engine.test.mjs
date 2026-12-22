@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const OBSIDIAN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const NOTIFY_SRC = path.join(OBSIDIAN_ROOT, "orbit-notify/src");
 
-const { addDays, dayKey, dayStart } = require("../stats");
+const { addDays, dayKey, dayStart, scoreOf } = require("../stats");
 const { StatsEngine, STATS_IDENTITY_WAIT_MS, STATS_PARTIAL_INTERVAL_MS, STATS_READ_IDLE_DEADLINE_MS, STATS_TIMEOUT_CODE } = require(path.join(NOTIFY_SRC, "stats-engine.js"));
 const { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, rulesDigest, legacyRulesDigest, createStatsCache } = require(path.join(NOTIFY_SRC, "stats-cache.js"));
 const { createStatsLock, STATS_PREEMPTED_CODE } = require(path.join(NOTIFY_SRC, "stats-lock.js"));
@@ -503,6 +503,35 @@ describe("statistics engine: the day index", () => {
     git.dayIndex = walk;
     assert.equal((await engine.backfill()).days, 371);
   }));
+
+  const DAY_MS = 24 * HOUR_MS;
+  for (const [title, { active, cards = {}, days }] of Object.entries({
+    "quiet weeks count as quiet days": { active: { alice: [50, 49, 1, 0], bob: [50, 0] }, cards: { alice: 51, bob: 51 }, days: { alice: 7, bob: 7 } },
+    "quiet weeks count as quiet days for members without a card": { active: { alice: [50, 49, 1, 0], bob: [50, 0] }, days: { alice: 7, bob: 7 } },
+    "days before the vault's first commit do not count": { active: { alice: [3, 1, 0], bob: [0] }, cards: { alice: 3, bob: 3 }, days: { alice: 4, bob: 4 } },
+    "days before a new member's card do not count": { active: { alice: [50, 0], bob: [2, 0] }, cards: { alice: 51, bob: 2 }, days: { alice: 7, bob: 3 } },
+    "a member who wrote before the card was made counts from the first commit": { active: { alice: [50, 0], bob: [40, 5, 0] }, cards: { alice: 51, bob: 2 }, days: { alice: 7, bob: 7 } },
+  })) it(`${title}, before the past year is counted as after it`, async () => {
+    const now = new Date(2026, 4, 16, 18).getTime(), logins = Object.keys(active), scheduler = fakeScheduler(), git = fakeGit();
+    const member = login => ({ id: login, history: [{ at: new Date(now - cards[login] * DAY_MS).toISOString() }] });
+    const api = identityApi({ members: logins.map(id => ({ id, label: id })), lists: { member: Object.keys(cards).map(member) } });
+    const written = logins.flatMap(login => active[login].map(back => ({ login, at: now - back * DAY_MS, path: `Notes/${login}.md`, text: `${login} `.repeat(900) })));
+    for (const change of written.sort((a, b) => a.at - b.at)) git.commit(change);
+    const { engine, dir } = makeHost({ git, api, scheduler, timers: fakeTimers(now) });
+    scheduler.reached = () => true;
+    try {
+      const read = async () => {
+        const result = await engine.load({ days: 7 });
+        const own = login => [result.scores.series[login].score, scoreOf(result.days.slice(-days[login]).map(day => day.series[login]), records.SCORE).score];
+        return { scores: logins.map(own), team: result.scores.total, previous: result.scores.previous };
+      };
+      const before = await read();
+      for (const [score, expected] of before.scores) assert.equal(score, expected);
+      assert.ok(before.team > 0);
+      await engine.backfill();
+      assert.deepEqual(await read(), before);
+    } finally { engine.dispose(); cleanup(dir); }
+  });
 
   it("a commit already dated tomorrow is counted after midnight and after restoring the index", async () => {
     const midnight = new Date(2026, 4, 17).getTime(), tomorrow = dayKey(midnight), first = addDays(tomorrow, -3);

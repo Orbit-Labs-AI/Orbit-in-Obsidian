@@ -128,8 +128,8 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   liveEditor.onClose();
   await fLive.cleanup();
 
-  assert.throws(() => f.plugin.api.createTask({ title: "X" }), /Orbit Identity|workspace|enable/i);
-  assert.throws(() => f.plugin.api.updateTask("t-1", { title: "Y" }), /Orbit Identity|workspace|enable/i);
+  await assert.rejects(f.plugin.api.createTask({ title: "X" }), /Orbit Identity|workspace|enable/i);
+  await assert.rejects(f.plugin.api.updateTask("t-1", { title: "Y" }), /Orbit Identity|workspace|enable/i);
   assert.deepEqual(f.plugin.api.history("t-1"), []);
   assert.deepEqual(f.plugin.api.query({}), []);
   await assert.rejects(() => f.plugin.api.exportCanvas([]), /Orbit Identity|workspace|enable|snapshot/i);

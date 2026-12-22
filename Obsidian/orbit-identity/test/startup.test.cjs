@@ -576,7 +576,9 @@ test("Identity refuses a handoff when the device choice cannot be read", async (
   const { restoreObsidianGit } = host.resolveModule("./sync-takeover");
   const writes = [];
   const adapter = { exists: async () => true, read: async () => '{"enabled":', write: async p => writes.push(p) };
-  await assert.rejects(restoreObsidianGit({ vault: { configDir: ".obsidian", adapter } }), /device\.json/);
+  const refused = assert.rejects(restoreObsidianGit({ vault: { configDir: ".obsidian", adapter } }), /device\.json/);
+  await host.clock.advance(200);
+  await refused;
   assert.deepEqual(writes, []);
 });
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { doc, makeApp, makeEngine, loadPlugin, withEngine } from "./shell-host.mjs";
+import { SyncPlugin, doc, makeApp, makeEngine, loadPlugin, withEngine } from "./shell-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { execFile } = require("node:child_process");
@@ -55,14 +55,30 @@ test("where nothing can sync, on a phone, without Git or outside a repository, t
   }
 });
 
-test("a device whose settings cannot be read never gets an engine, so the work runs at once instead of being refused for good", async () => {
-  const plugin = await loadPlugin({ app: makeApp({ files: new Map([[".obsidian/plugins/orbit-sync/device.json", "{"]]) }) });
+test("a device whose settings cannot be read is one on which sync is off: the work runs at once, and a sync that is turned on meanwhile waits for it", async t => {
+  const s = scratchRepos("orbit-sync-shell-hold-"), app = makeApp({ files: new Map([[".obsidian/plugins/orbit-sync/device.json", "{"]]) }), made = [];
+  const plugin = new SyncPlugin(app, { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync", version: "test" }), create = plugin.createEngine;
+  t.after(() => { plugin.unloadAll(); s.cleanup(); });
+  app.vault.adapter.getBasePath = () => s.bob;
+  Object.assign(plugin, { findGit: async () => ({ binary: "git", version: "2.45.0" }), ensureConfig: () => null, claim() {} });
+  plugin.createEngine = (...args) => {
+    const engine = create.apply(plugin, args);
+    engine.git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    engine.start = async () => {};
+    made.push(engine);
+    return engine;
+  };
+  await plugin.onload();
   const hold = await plugin.api.hold("archiving");
+  assert.deepEqual([plugin.api.status().state, made.length], ["off", 1]);
+  assert.match(plugin.api.status().detail, /device\.json/);
+  await plugin.updateLocal({ enabled: true });
+  assert.equal(made.length, 2);
+  await made[1].cycle("startup");
+  assert.equal(made[1].status().state, "paused");
   await hold.release();
-  await plugin.api.releaseHold("op-1");
-  assert.equal(plugin.api.status().state, "off");
-  assert.match(plugin.api.status().detail, /check device\.json/);
-  plugin.unloadAll();
+  await made[1].cycle("startup");
+  assert.equal(made[1].status().state, "synced");
 });
 
 test("a hold that is not granted says why, and that nothing was changed", async () => {

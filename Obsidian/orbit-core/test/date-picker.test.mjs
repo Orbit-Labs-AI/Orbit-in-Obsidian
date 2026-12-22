@@ -111,6 +111,36 @@ describe("date picker on the overlay stack", () => {
     assert.ok(panelOf(doc) === null);
   });
 
+  it("a picker opened for a card stays open and moves along when the control it stands at is drawn again, and closes when the card leaves", () => {
+    const environment = setup();
+    const { doc, picker, key } = environment;
+    const picked = [], card = environment.element("div");
+    card.tabIndex = 0;
+    const draw = top => {
+      card.replaceChildren();
+      const control = card.appendChild(doc.createElement("button"));
+      control.rect = { left: 40, top, width: 80, height: 28 };
+      return control;
+    };
+    const open = () => picker.openDatePicker(card, { reference: () => card.querySelector("button"), onPick: value => picked.push(value) });
+    draw(100);
+    open();
+    const input = panelOf(doc).querySelector(".orbit-ui-date-picker-input"), before = parseInt(panelOf(doc).style.top, 10);
+    typeInto(environment, input, "2031-05-06");
+    draw(160);
+    environment.fireResize();
+    assert.equal(parseInt(panelOf(doc).style.top, 10) - before, 60);
+    assert.equal(input.value, "2031-05-06");
+    key(input, "Enter");
+    assert.deepEqual(picked, ["2031-05-06"]);
+    assert.ok(doc.activeElement === card);
+    open();
+    card.remove();
+    environment.fireResize();
+    assert.ok(panelOf(doc) === null);
+    assert.deepEqual(picked, ["2031-05-06"]);
+  });
+
   it("Escape while a date is being composed leaves the picker open", () => {
     const app = keymapApp();
     const environment = setup({ app });

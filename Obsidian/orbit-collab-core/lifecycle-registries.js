@@ -144,14 +144,14 @@ const sameArr = (a, b) => a.length === b.length && a.every((v, i) => v === b[i])
 function planRegistry(man, spec, facts = {}) {
   const { exists: ex = () => false, size: sz = () => null, forward: fwd = () => "", removed: rm = () => false, counted: cnt = () => false, noteForward: nf = () => "" } = facts;
   const parsed = facts.parsed instanceof Map ? [...facts.parsed] : [], pN = new Set(parsed.map(([n]) => nfc(n)));
-  const rows = man.assets, reg = new Set(rows.filter(r => O(r) && typeof r.path === "string").map(r => norm(r.path)));
+  const rows = man.assets, own = new Set(rows.filter(r => O(r) && typeof r.path === "string").map(r => r.path)), reg = new Set([...own].map(norm));
   const changes = [], dropped = [], findings = [], next = [], miss = [], hist = [], sized = [];
   for (const r of rows) {
     if (!O(r) || typeof r.path !== "string") { next.push(r); continue; }
     const bef = r.path;
     let p = bef;
     if (!ex(bef)) {
-      const tgt = fwd(bef), pr = Boolean(tgt) && !reg.has(norm(tgt)) && ex(tgt);
+      const tgt = fwd(bef), held = norm(tgt) === norm(bef) ? own.has(tgt) : reg.has(norm(tgt)), pr = Boolean(tgt) && !held && ex(tgt);
       const ts = pr ? sz(tgt) : null, bad = pr && ts !== null && Number.isInteger(r.bytes) && ts !== r.bytes;
       if (pr && !bad) { p = tgt; reg.delete(norm(bef)); reg.add(norm(tgt)); }
       else if (rm(bef)) { reg.delete(norm(bef)); dropped.push(r); continue; }

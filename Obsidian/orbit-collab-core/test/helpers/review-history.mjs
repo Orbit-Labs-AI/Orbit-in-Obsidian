@@ -4,10 +4,12 @@ import { MINUTE } from "./review-team.mjs";
 const blobOf = text => (text === undefined ? "" : createHash("sha1").update(text).digest("hex"));
 
 export function recordedHistory(team) {
-  const commits = [], after = sha => commits.findIndex(commit => commit.sha === sha) + 1;
+  const commits = [], trees = [], after = sha => commits.findIndex(commit => commit.sha === sha) + 1;
   let tree = new Map();
+  const textAt = spec => { const [, sha, parent, path] = /^([0-9a-f]{40})(\^?):(.+)$/.exec(spec) || []; return sha && trees[after(sha) - 1 - (parent ? 1 : 0)]?.get(path); };
   const git = {
-    available: async () => true, head: async () => commits.at(-1)?.sha ?? null, isAncestor: async () => true, upstream: async () => null, blobs: async () => new Map(), dispose() {},
+    available: async () => true, head: async () => commits.at(-1)?.sha ?? null, isAncestor: async () => true, upstream: async () => null, dispose() {},
+    blobs: async specs => new Map(specs.flatMap(spec => { const text = textAt(spec); return text === undefined ? [] : [[spec, { text, present: true }]]; })),
     changes: async (from, to) => commits.slice(from ? after(from) : 0, after(to)),
   };
   const read = async device => { await team.settle(device.moves.refresh()); await device.refresh(); };
@@ -24,6 +26,7 @@ export function recordedHistory(team) {
         })),
       });
       tree = next;
+      trees.push(next);
       for (const device of team.devices) await read(device);
       await team.pass(MINUTE);
     },

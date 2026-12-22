@@ -27,6 +27,22 @@ test("a poll that fetches nothing keeps the visible state, fires no pull event a
   } finally { s.cleanup(); }
 });
 
+test("a note that is only half on the disk is not committed, and goes out as soon as it is whole", async () => {
+  const s = scratchRepos();
+  try {
+    let half = true;
+    const bob = engineFor(s, s.bob, { hooks: { notes: { composing: () => [], paths: () => [], expect() {}, settle: async () => [], isHalfWritten: p => half && p === "notes/half.md" } } });
+    s.write(s.bob, "notes/half.md", "first li");
+    s.write(s.bob, "notes/whole.md", "whole\n");
+    await bob.cycle("manual");
+    assert.deepEqual([s.remoteText("notes/half.md"), s.remoteText("notes/whole.md")], [null, "whole\n"]);
+    half = false;
+    s.write(s.bob, "notes/half.md", "first line\n");
+    await bob.cycle("manual");
+    assert.equal(s.remoteText("notes/half.md"), "first line\n");
+  } finally { s.cleanup(); }
+});
+
 test("the status shows syncing only while a cycle commits, pulls or pushes", async () => {
   const s = scratchRepos();
   try {
@@ -110,7 +126,7 @@ test("a fast-forward pull asks Git for its paths once and reads both tips from t
   const s = scratchRepos();
   try {
     const calls = [];
-    const bob = engineFor(s, s.bob, { calls, hooks: { editors: async list => { await list(); await list(); return null; } } });
+    const bob = engineFor(s, s.bob, { calls, hooks: { notes: { composing: () => ["notes/other.md"], paths: () => ["notes/maint.md"], expect() {}, settle: async () => [] } } });
     await bob.cycle("manual");
     s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n", "notes/a.md": null });
     calls.length = 0;
