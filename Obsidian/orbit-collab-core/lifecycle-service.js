@@ -73,7 +73,8 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), departed: new Map(), waits: new Map(), triedAt: new Map(), unsaved: new Map(), hasSynced: false, refs: [], monitorValue: null,
+      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), departed: new Map(), waits: new Map(), triedAt: new Map(), unsaved: new Map(), hasSynced: false, refs: [], monitorValue: null, named: null,
+      refusedOps: new Set(), retries: new Retries(plugin.app),
     });
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
@@ -134,7 +135,7 @@ class LifecycleService {
         this.tick++;
         this.fC = this.tIdx = null;
         this.lC.clear();
-        if (n === "rename" && this.facts().tracked.has(nfc(o))) this.departed.set(nfc(o), f);
+        if (n === "rename" && this.namedPaths().has(nfc(o))) this.departed.set(nfc(o), f);
         if (n !== "delete") this.recognizeSoon(ps);
         this.monitorValue?.touched(ps);
         this.sched();
@@ -148,9 +149,16 @@ class LifecycleService {
     await this.goOn(() => this.ensureLoaded());
     this.monitor()?.start();
   }
+  namedPaths() {
+    if (this.named?.rev !== this.rev) {
+      const documents = [...this.records.values()].flatMap(op => (op.action === "restore" ? [] : op.documents));
+      this.named = { rev: this.rev, paths: new Set(documents.flatMap(({ path, to }) => (to ? [nfc(path), nfc(to)] : [nfc(path)]))) };
+    }
+    return this.named.paths;
+  }
   recognizeSoon(ps) {
-    const { tracked } = this.facts();
-    if (!ps.some(p => tracked.has(nfc(p)))) return;
+    const named = this.namedPaths();
+    if (!ps.some(p => named.has(nfc(p)))) return;
     clearTimeout(this.lookTm);
     this.lookTm = setTimeout(() => void this.recognize().catch(error => warn(this.plugin, "recognize-failed", error)), 0);
   }
