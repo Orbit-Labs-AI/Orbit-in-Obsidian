@@ -6,8 +6,7 @@ const escape = text => String(text || "").replace(/[\\`*_{}[\]()#+.!|<>$]/g, "\\
 
 function statusOf(record) {
   if (record.nativeKind === "mention" || record.nativeKind === "request") return "candidates";
-  const s = record.values?.status;
-  return !s || record.nativeKind === "todo" ? "todo" : s;
+  return record.values?.status || "todo";
 }
 
 function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
@@ -28,7 +27,7 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
     items.forEach((r, row) => {
       const id = `task-${r.id}`, y = row * 350 + 50;
       const people = r.assignees || (r.values?.assignee ? [r.values.assignee] : []);
-      const shownStatus = statusOf(r) === "candidates" ? (r.values?.status || "todo") : statusOf(r);
+      const shownStatus = status === "candidates" ? (r.values?.status || "todo") : status;
       const peopleText = people.map(l => `@${escape(l)}`).join(" · ") || "Unassigned";
       const footer = r.source ? "Linked source below" : "Legacy task snapshot; edit in Orbit Board";
       const caption = `**${escape(r.values?.title)}**\n\n${peopleText} · ${escape(shownStatus)}\n\n${footer}`;
