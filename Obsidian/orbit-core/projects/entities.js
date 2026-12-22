@@ -82,6 +82,9 @@ function mergeEntity(prev, next) {
   const out = { ...prev, ...next };
   if (prev) {
     for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
+    if (prev.review?.reviewedBy && out.review && !out.review.reviewedBy) {
+      out.review = { ...out.review, reviewedBy: prev.review.reviewedBy };
+    }
     if (revisionKey(prev) !== revisionKey(out)) {
       for (const k of ["merge", "additions", "deletions", "changedFiles"]) if (next[k] === undefined) delete out[k];
     }
@@ -157,10 +160,12 @@ function checksSummary(runs, sha = "", at = 0) {
   return summarizeChecks(c, sha, at);
 }
 
-function reviewSummary(reviews, { requested = [], requestedTeams = [], decision, at = 0 } = {}) {
+function reviewSummary(reviews, { requested = [], requestedTeams = [], decision, at = 0, participants = [] } = {}) {
   const latest = {};
+  const reviewedBy = new Set(participants);
   for (const r of arr(reviews)) {
     const l = str(r?.author).toLowerCase();
+    if (l) reviewedBy.add(l);
     if (l && OPINION_STATES.has(r.state)) latest[l] = r.state;
   }
   for (const [l, s] of Object.entries(latest)) if (s === "DISMISSED") delete latest[l];
@@ -168,7 +173,12 @@ function reviewSummary(reviews, { requested = [], requestedTeams = [], decision,
   const derived = st.includes("CHANGES_REQUESTED") ? "changes_requested"
     : st.includes("APPROVED") ? "approved"
     : (requested.length || requestedTeams.length ? "review_required" : null);
-  return { decision: decision === undefined ? derived : decision, latest, requested: [...requested], requestedTeams: [...requestedTeams], at };
+  return { decision: decision === undefined ? derived : decision, latest, reviewedBy: [...reviewedBy], requested: [...requested], requestedTeams: [...requestedTeams], at };
+}
+
+function reviewedBy(e, login, session) {
+  return Boolean(login && (session?.has(itemKey(e.repo, e.number))
+    || e.review?.reviewedBy?.includes(login) || Object.hasOwn(e.review?.latest || {}, login)));
 }
 
 const cardOf = e => (e ? {
@@ -298,6 +308,6 @@ const isSchemaError = errors => arr(errors).some(e => /undefinedField|FIELD_ERRO
 module.exports = {
   REPO_RE, FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, PULL_STATE_BATCH, REACTION_REST,
   repoKey, itemKey, slimItem, revisionKey, mergeEntity, sameValue, slimComment, slimReview, slimFile,
-  slimCheckRun, slimStatus, checksSummary, reviewSummary, cardOf, inboxRowOf,
+  slimCheckRun, slimStatus, checksSummary, reviewSummary, reviewedBy, cardOf, inboxRowOf,
   pullStateQuery, parsePullStates, pullThreadsQuery, parsePullExtras, isSchemaError,
 };

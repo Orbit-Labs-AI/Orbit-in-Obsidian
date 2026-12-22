@@ -25,3 +25,30 @@ test("an explicit unlock restores replies while a partial refresh keeps the conv
   assert.ok(!current().lockReason);
   assert.ok(h.view.item.composer);
 });
+
+test("Related to me counts comment-only reviewers after list and verdict refreshes without inventing approvals", async t => {
+  const reviews = { 1: [{ id: 3, state: "COMMENTED", user: { login: "Alice" } }] };
+  const h = await createViewEnv({ repos: { [repo]: { pulls: [pullRequest(repo, 1), pullRequest(repo, 2)], reviews } } });
+  t.after(() => h.close());
+  const count = () => h.view.countFor("pulls", h.view.current());
+  assert.equal(count(), 0);
+  h.view.openItem(1);
+  await h.settle();
+  const current = () => h.plugin.data.item({ repo, number: 1 });
+  assert.equal(current().review.decision, null);
+  h.view.closeDetail();
+  await h.settle();
+  assert.equal(count(), 1);
+  assert.equal(shownRows(h.view).length, 1);
+  assert.equal(h.plugin.reviewedByMe(repo, 1), true);
+  await h.view.refresh(true);
+  await h.settle();
+  assert.equal(count(), 1);
+  assert.equal(shownRows(h.view).length, 1);
+  assert.equal(current().review.decision, null);
+  h.plugin.reviewedThisSession.add(repo + "#2");
+  h.view.invalidate();
+  await h.settle();
+  assert.equal(count(), 2);
+  assert.equal(shownRows(h.view).length, 2);
+});

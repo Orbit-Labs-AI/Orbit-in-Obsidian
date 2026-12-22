@@ -79,7 +79,8 @@ class ListPanel {
     if (!Array.isArray(items)) return null;
     const { scope, words, viewer } = this.filters();
     const drawing = `${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
-    const ctx = `${drawing}|${scope}|${words.join(" ")}`;
+    const session = this.view.plugin.reviewedThisSession;
+    const ctx = `${drawing}|${scope}|${session?.size}|${words.join(" ")}`;
     if (this.memo?.items === items && this.memo.context === ctx) return this.memo.models;
     const models = [];
     for (const it of items) {
@@ -87,7 +88,7 @@ class ListPanel {
         if (words.length && !parts.matchesWords(`${it.file.basename} ${it.info.repo}:${it.info.path}`.toLowerCase(), words)) continue;
         models.push({ key: it.file.path, sig: `${drawing}\u0000${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
       } else {
-        if (scope === "mine" && !parts.involves(it, viewer)) continue;
+        if (scope === "mine" && !parts.involves(it, viewer, session)) continue;
         if (words.length && !parts.matchesWords(parts.searchTextOf(it), words)) continue;
         models.push({ key: String(it.number), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
       }

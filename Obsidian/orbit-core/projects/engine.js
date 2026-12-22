@@ -1391,7 +1391,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           requested: req,
           review: entities.reviewSummary(
             Object.entries(latest).map(([author, v]) => ({ author, state: v })),
-            { requested: req, requestedTeams: e?.requestedTeams || [], at: now() }
+            { requested: req, requestedTeams: e?.requestedTeams || [], at: now(), participants: [...(e?.review?.reviewedBy || []), login] }
           ),
         };
       };

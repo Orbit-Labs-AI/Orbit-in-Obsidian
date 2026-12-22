@@ -264,10 +264,11 @@ class ProjectsView extends ItemView {
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
     const viewer = this.viewer();
+    const session = this.plugin.reviewedThisSession;
     const memo = this.countMemo.get(tab);
-    if (memo?.items === list.items && memo.viewer === viewer) return memo.count;
-    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer) ? 1 : 0), 0);
-    this.countMemo.set(tab, { items: list.items, viewer, count });
+    if (memo?.items === list.items && memo.viewer === viewer && memo.reviews === session?.size) return memo.count;
+    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer, session) ? 1 : 0), 0);
+    this.countMemo.set(tab, { items: list.items, viewer, reviews: session?.size, count });
     return count;
   }
 
