@@ -54,20 +54,24 @@ function rewritten(text, updates, skip) {
   return properties.length ? withProperties(next, properties, skip) : next;
 }
 
-async function updateCards(vault, updater, file, updates, skip) {
-  const cardOf = updater.canvas?.index?.refNodeIds;
-  const nodes = JSON.parse(await vault.read(file))?.nodes || [];
-  const texts = new Map(nodes.filter(node => node?.type === "text" && typeof node.text === "string").map(node => [node.id, node.text]));
-  const kept = updates.filter(({ reference }) => {
-    if (!has(reference, "position")) return true;
-    const candidates = cardOf?.has?.(reference) ? [texts.get(cardOf.get(reference)) ?? ""] : [...texts.values()];
-    if (candidates.some(text => placeOf(text, reference))) return true;
-    skip(reference);
-    return false;
-  });
-  if (kept.length) await updater.applyUpdates(file, kept);
-  return [...texts.values()].join("\n");
-}
+const rewrittenNote = (raw, updates, skip) => { const text = rewritten(raw, updates, skip); return { raw: text, text }; };
+
+const rewrittenCanvas = cardOf => (raw, updates, skip) => {
+  const canvas = JSON.parse(raw), cards = new Map((canvas?.nodes || []).filter(node => node?.type === "text" && typeof node.text === "string").map(node => [node.id, node]));
+  const ofCard = new Map();
+  for (const update of updates.filter(({ reference }) => has(reference, "position") || has(reference, "key"))) {
+    const card = cards.get(cardOf?.get?.(update.reference));
+    if (card) ofCard.set(card, [...(ofCard.get(card) || []), update]);
+    else skip(update.reference);
+  }
+  let changed = false;
+  for (const [card, list] of ofCard) {
+    const text = rewritten(card.text, list, skip);
+    changed ||= text !== card.text;
+    card.text = text;
+  }
+  return { raw: changed ? require("../orbit-core/storage/json-layout").formatJson(canvas, raw) : raw, text: [...cards.values()].map(card => card.text).join("\n") };
+};
 
 async function updateLinks({ vault, metadataCache }, updates, logger) {
   const failed = [], skipped = [], stale = [];
@@ -76,11 +80,15 @@ async function updateLinks({ vault, metadataCache }, updates, logger) {
     const file = vault.getAbstractFileByPath(path), list = [...(updates.get(path) || [])];
     if (!file || file.children) continue;
     const updater = has(metadataCache.linkUpdaters, file.extension) ? metadataCache.linkUpdaters[file.extension] : null;
+    const rewrite = !updater ? rewrittenNote : file.extension === "canvas" ? rewrittenCanvas(updater.canvas?.index?.refNodeIds) : null;
     let missed = [], text = "";
-    const skip = reference => { missed.push(reference); };
     try {
-      if (!updater) text = await vault.process(file, raw => { missed = []; return rewritten(raw, list, skip); });
-      else if (file.extension === "canvas") text = await updateCards(vault, updater, file, list, skip);
+      if (rewrite) await vault.process(file, raw => {
+        missed = [];
+        const next = rewrite(raw, list, reference => { missed.push(reference); });
+        text = next.text;
+        return next.raw;
+      });
       else await updater.applyUpdates(file, list);
     } catch (error) {
       if (error?.code !== "ENOENT") failed.push({ path, error });
