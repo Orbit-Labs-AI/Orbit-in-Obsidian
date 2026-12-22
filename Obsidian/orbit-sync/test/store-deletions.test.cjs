@@ -266,6 +266,14 @@ test("restoring many individual deletions publishes just the receipts the journa
   assert.equal((await store.sync())?.records, 25);
 });
 
+test("losing a whole small conflict or flag folder is not normal cleanup", async t => {
+  const store = await openStore(t);
+  store.lose("state/conflicts");
+  store.lose("log/flags");
+  assert.equal((await store.sync())?.records, 5);
+  assert.equal(store.left(REMOVABLE), Object.keys(REMOVABLE).length);
+});
+
 test("what Orbit itself takes out of the store goes out as before", async t => {
   const store = await openStore(t);
   store.remove(REMOVABLE);
