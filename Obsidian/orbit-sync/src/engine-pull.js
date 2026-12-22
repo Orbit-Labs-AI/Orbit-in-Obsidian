@@ -3,6 +3,7 @@
 const { blobOid, catCheck, chunksOf, classify, ensureWrite, pathKey, rawChanges } = require("./git");
 const { HASH_RE, SPECIAL, SyncWait, WAITS } = require("./engine-access");
 const { copyPath } = require("./merge");
+const { keptFolder } = require("./protection");
 
 const PULL = "orbit-sync/pull.json", GITLINK = "160000", MISSING = new Set(["ENOENT", "ENOTDIR"]);
 const NOT_HERE_YET = "the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself";
@@ -20,6 +21,16 @@ const holdsEndOf = (text, version) => Boolean(version?.length) && text.includes(
 class PullPart {
   async pulledFiles(before, target) {
     return rawChanges(await this.git.fields(["diff", "--raw", "--no-abbrev", "--no-renames", "-z", before, target]));
+  }
+
+  replaceText(p, was, next, options) { return this.vaultFiles.replace(p, was, next, options); }
+
+  async returnTaken() {
+    const folder = keptFolder(this.clock.now()), { back, kept } = await this.vaultFiles.returnTaken(this._gitRel(folder));
+    for (const p of kept) this.noteAccess({ path: p, kind: "kept", kept: `.git/${folder}` });
+    if (!back.length && !kept.length) return;
+    this.dirty = true;
+    this._log("info", "sync.file-returned", { returned: back.length, kept: kept.length, paths: [...back, ...kept].slice(0, 20) }, { keep: true });
   }
 
   closePull() { return this.fs.unlink(this._gitRel(PULL)).catch(() => {}); }
