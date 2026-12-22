@@ -28,6 +28,7 @@ The upper pane holds the folders that everybody needs, the middle pane the other
 - **Unified view**, beside the tabs at the top of the sidebar, puts all files into one list. **Split view** brings the panes back.
 - If the panes are gone, click **Split view** or run **Show Agent section**.
 - This device remembers the heights, the folded panes and the folder that each pane shows.
+- Icons that you set with the plugin Iconic show in the panes, too.
 
 ## When you cannot find a file
 
@@ -88,7 +89,7 @@ If a task, a decision, a comment or a picture would lose its only page, a dialog
 
 | Choice | What happens to the item |
 | --- | --- |
-| **Keep** | It stays. An open mention becomes a task |
+| **Keep** | It stays. A vote goes on without its page, and an open mention becomes a task. A review cannot be kept |
 | **Archive** | It goes to the archive and comes back with the page. This is chosen at first, also when you delete |
 | **Delete** | It is deleted. Only for a deletion, and only where you may delete the item |
 

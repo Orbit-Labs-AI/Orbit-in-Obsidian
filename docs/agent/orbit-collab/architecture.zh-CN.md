@@ -94,6 +94,7 @@ added: 2026-12-23
 2. 每个打包文件都带有构建标识 `<suite version>+<BUILD>`。`BUILD` 写在 `orbit-identity/src/plugin.js` 里。
 3. 界面组件库的样式表作为文字放在打包文件里。插件的 `styles.css` 只写插件自己的规则；重复了组件库的规则，构建会停下。
 4. 每个窗口里，组件库的每个样式层最多有一个 `<style>` 元素，由第一个需要这一层的部件加上。两个构建版本相遇时，保留较新的那份。最后一个使用组件库的插件卸载时，把它们一并移除。
+5. 有几个文件是构建写出的副本（`Obsidian/orbit-core/build/outputs.mjs` 里的 `GENERATED_MIRRORS`）：两个版本的 `native-notification.js` 来自 `Obsidian/` 以外的 `Pi/pi-notify/shared/notification.js`，`orbit-comments/styles.css` 来自 `orbit-core/comments/styles.css`。要改就改来源，不要改副本。
 
 ## 什么存在哪里
 
