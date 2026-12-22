@@ -179,6 +179,60 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     assert.deepEqual(tree(path.join(target, ".obsidian", "plugins")), { "orbit-board": { "data.json": "{\"keep\":1}\n" } });
   });
 
+  for (const [name, program, hook] of [
+    ["partial enabled-list backup", "cp", '*/backup/community-plugins.json) printf "[" > "$last"; exit 1;;'],
+    ["interrupted build backup", "cp", '*/backup/orbit-board/styles.css) exit 1;;'],
+    ["short build backup", "cp", '*/backup/orbit-board/styles.css) printf "short" > "$last"; exit 0;;'],
+    ["failed uninstall", "rm", '*/plugins/orbit-board/styles.css) exit 1;;'],
+    ["corrupted replacement", "mv", '*/plugins/orbit-sync/main.js) /bin/mv "$@" && printf "short" > "$last"; exit 0;;'],
+    ["failed enabled-list write", "mv", '*/.obsidian/community-plugins.json) exit 1;;'],
+  ]) {
+    it(name + " leaves the whole vault exactly as it was", async () => {
+      const target = vault(name, { plugins: ["orbit-identity", "other-plugin"], files: {
+        "plugins/orbit-identity/main.js": "old",
+        "plugins/orbit-identity/data.json": "{\"keep\":true}",
+        "plugins/orbit-board/main.js": "previous",
+        "plugins/orbit-board/styles.css": "complete css",
+      } });
+      const before = tree(target);
+      const bin = path.join(root, name + "-bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, program), [
+        "#!/bin/sh", 'for last in "$@"; do :; done', 'case "$last" in', hook, 'esac', 'exec /bin/' + program + ' "$@"', "",
+      ].join("\n"), { mode: 0o755 });
+      const operation = program === "rm" ? ["--uninstall"] : ["--offline", release];
+      const result = await install([...operation, "--vault", target, "--yes"], { env: { PATH: bin + path.delimiter + process.env.PATH } });
+      assert.notEqual(result.code, 0, result.out);
+      assert.deepEqual(tree(target), before, result.out);
+      assert.match(result.out, /nothing was changed|restored/i);
+    });
+  }
+
+  it("keeps a complete recovery copy and still restores the other files when one rollback move fails", async () => {
+    const target = vault("locked rollback", { files: {
+      "plugins/orbit-identity/main.js": "first",
+      "plugins/orbit-identity/styles.css": "second",
+      "plugins/orbit-board/main.js": "third",
+    } });
+    const bin = path.join(root, "locked-bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "mv"), [
+      "#!/bin/sh", 'for last in "$@"; do :; done', 'case "$last" in',
+      '  */plugins/orbit-comments/main.js) : > "$HOME/locked"; exit 1;;',
+      '  */plugins/orbit-identity/styles.css) if [ -e "$HOME/locked" ]; then exit 1; fi;;',
+      'esac', 'exec /bin/mv "$@"', "",
+    ].join("\n"), { mode: 0o755 });
+    const result = await install(["--offline", release, "--vault", target, "--yes"], { env: { PATH: bin + path.delimiter + process.env.PATH } });
+    assert.notEqual(result.code, 0, result.out);
+    const backup = result.out.match(/(\/[^\n]+\/backup)$/m)?.[1];
+    assert.ok(backup && existsSync(backup), result.out);
+    assert.equal(readFileSync(path.join(backup, "orbit-identity", "styles.css"), "utf8"), "second");
+    assert.equal(readFileSync(path.join(backup, "orbit-board", "main.js"), "utf8"), "third");
+    assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit-identity", "main.js"), "utf8"), "first");
+    assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit-board", "main.js"), "utf8"), "third");
+    assert.equal(existsSync(path.join(target, ".obsidian", "plugins", "orbit-decisions")), false);
+  });
+
   it("writes each build through a new temporary file, so a link planted at a staged name is never followed and every build ends as a regular file", async () => {
     const outside = path.join(root, "outside-target.js");
     writeFileSync(outside, "// outside the vault\n");
@@ -387,6 +441,34 @@ describe("one-step installer for Windows", () => {
     assert.match(text, /not who published them/);
     assert.doesNotMatch(text, /New-Item -ItemType Directory/, "folders are created with .NET, without wildcard paths");
   });
+  it("backups precede changes, failed removals abort, and recovery is verified before cleanup", () => {
+    assert.ok(text.includes("function Restore-Changes"), "an explicit rollback covers removals too");
+    const save = text.indexOf("Save-Original $enabledFile");
+    assert.ok(save >= 0 && save < text.indexOf("$script:Installing = $true"));
+    assert.ok(text.includes("if (-not $restored)"), "failure retains the backup");
+    assert.ok(text.includes("Assert-SameFile"));
+    assert.ok(!text.includes("Rm-Quiet (P $pluginsDir"));
+    assert.ok(!text.includes("Rm-Quiet $enabledFile"));
+  });
+
+  it("a locked build stops a Windows uninstall without disabling or removing earlier plugins", { skip: supported && "Windows only" }, async () => {
+    const target = vault("Locked on Windows", { plugins: ["orbit-identity", "orbit-board", "other"], files: {
+      "plugins/orbit-identity/main.js": "old",
+      "plugins/orbit-identity/data.json": "{}",
+      "plugins/orbit-board/styles.css": "locked",
+    } });
+    const before = tree(target);
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const locked = path.join(target, ".obsidian", "plugins", "orbit-board", "styles.css");
+    const command = [
+      '$lock = [IO.File]::Open($env:LOCKED, "Open", "Read", "Read")',
+      'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
+    ].join("\n");
+    const env = { ...process.env, APPDATA: root, TEMP: root, TMP: root, LOCKED: locked, SHELL_EXE: shell, INSTALLER: PS1, TARGET: target };
+    await assert.rejects(run(shell, ["-NoProfile", "-Command", command], { env }), e => /restored/i.test(e.stdout + e.stderr));
+    assert.deepEqual(tree(target), before);
+  });
+
   it("lists the same edition as the shared table", () => {
     assert.match(text, new RegExp(`Repo = '${TEAM.repository}'`));
     assert.match(text, new RegExp(`Product = '${TEAM.product}'`));

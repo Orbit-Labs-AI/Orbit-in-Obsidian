@@ -1,10 +1,11 @@
 "use strict";
 
-import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]*$/;
 const DIST_FILES = Object.freeze(["main.js", "manifest.json", "styles.css"]);
+const ENABLED_LIST = "community-plugins.json";
 const isContained = (p, c) => { const rel = path.relative(p, c); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
 const statOrNull = async t => { try { return await lstat(t); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 
@@ -16,83 +17,159 @@ async function assertRealDir(target, missingMsg, parentReal, escapeMsg) {
   return real;
 }
 
-export async function installPlugin({ sourceDir, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, rename: moveEntry = rename }) {
+async function contents(file) {
+  const st = await statOrNull(file);
+  if (!st) return null;
+  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing symlinked or non-regular ${file}.`);
+  return readFile(file);
+}
+
+async function verify(file, expected) {
+  const actual = await contents(file);
+  if (expected === null ? actual !== null : !actual?.equals(expected)) throw new Error(`Verification failed for ${file}.`);
+}
+
+async function pluginPlan({ sourceDir, id }, files, pluginsPath, replace) {
   if (!sourceDir || typeof sourceDir !== "string") throw new Error("Source directory is required.");
+  const source = await assertRealDir(path.resolve(sourceDir), `Invalid plugin source directory: ${sourceDir}`);
+  const manifestFile = path.join(source, "manifest.json");
+  const bytes = await contents(manifestFile);
+  if (!bytes) throw new Error("Missing regular build file: manifest.json.");
+  let manifest;
+  try { manifest = JSON.parse(bytes); }
+  catch { throw new Error(`${manifestFile} is not a readable plugin manifest.`); }
+  if (typeof manifest?.id !== "string" || !PLUGIN_ID.test(manifest.id)) throw new Error(`Invalid plugin manifest id in ${manifestFile}`);
+  if (id && manifest.id !== id) throw new Error(`${sourceDir} holds ${manifest.id}, not ${id}.`);
+
+  const target = path.join(pluginsPath, manifest.id);
+  const exists = await statOrNull(target);
+  if (exists) {
+    const real = await assertRealDir(target, "Refusing a symlinked or non-directory plugin folder.", pluginsPath, "Target plugin directory escaped vault root.");
+    if (real === source) throw new Error("The source is already the installation directory.");
+    if (!replace) throw new Error(`Already installed in ${target}. Pass --replace to upgrade.`);
+  }
+  const changes = [];
+  for (const name of files) {
+    const file = path.join(source, name);
+    const next = name === "manifest.json" ? bytes : await contents(file);
+    if (!next) throw new Error(`Missing regular build file: ${name}. Build from source first.`);
+    const dest = path.join(target, name);
+    changes.push({ dest, source: file, next, before: await contents(dest), key: path.join(manifest.id, name) });
+  }
+  const result = { id: manifest.id, version: manifest.version || "", target, files: [...files] };
+  return { result, changes, exists };
+}
+
+async function enabledChange(config, results) {
+  const dest = path.join(config, ENABLED_LIST);
+  const before = await contents(dest);
+  let list;
+  try { list = before ? JSON.parse(before) : []; }
+  catch { list = null; }
+  if (!Array.isArray(list) || list.some(item => typeof item !== "string")) throw new Error(`${ENABLED_LIST} must be a JSON array of plugin IDs. Nothing was installed.`);
+  for (const { id } of results) if (!list.includes(id)) list.push(id);
+  return { dest, key: ENABLED_LIST, before, next: Buffer.from(`${JSON.stringify(list, null, 2)}\n`) };
+}
+
+async function prepare(work, change) {
+  const { key, before, dest, source, next } = change;
+  change.backup = path.join(work, key);
+  change.stage = path.join(work, ".stage", key);
+  await mkdir(path.dirname(change.stage), { recursive: true });
+  if (source) await copyFile(source, change.stage);
+  else await writeFile(change.stage, next, { flag: "wx" });
+  await verify(change.stage, next);
+  if (before) {
+    await mkdir(path.dirname(change.backup), { recursive: true });
+    await copyFile(dest, change.backup);
+    await verify(change.backup, before);
+  }
+}
+
+async function checkParent(dest) {
+  const parent = path.dirname(dest);
+  if (!(await statOrNull(parent))?.isDirectory() || path.relative(parent, await realpath(parent))) throw new Error(`Unsafe installation directory: ${parent}.`);
+}
+
+async function restore({ dest, before, backup, stage }, move) {
+  await checkParent(dest);
+  const current = await contents(dest);
+  if (before && !current?.equals(before)) {
+    await copyFile(backup, stage);
+    await verify(stage, before);
+    await move(stage, dest);
+  } else if (!before && current) await rm(dest);
+  await verify(dest, before);
+}
+
+export async function installPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, rename: move = rename, signal }) {
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
   if (typeof configDirName !== "string" || !configDirName || configDirName === "." || configDirName === ".." || /[\\/\0\r\n]/.test(configDirName)) {
     throw new Error("The config directory must be a single directory name.");
   }
-
-  const sourceReal = await assertRealDir(path.resolve(sourceDir), `Invalid plugin source directory: ${sourceDir}`);
-  const manifestFile = path.join(sourceReal, "manifest.json");
-  const mStat = await statOrNull(manifestFile);
-  if (!mStat || !mStat.isFile() || mStat.isSymbolicLink()) throw new Error("Missing regular build file: manifest.json.");
-  const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
-  if (!manifest || typeof manifest.id !== "string" || !PLUGIN_ID.test(manifest.id)) throw new Error(`Invalid plugin manifest id in ${manifestFile}`);
-  for (const name of files) {
-    const st = await statOrNull(path.join(sourceReal, name));
-    if (!st || st.isSymbolicLink() || !st.isFile()) throw new Error(`Missing regular build file: ${name}. Build from source first.`);
-  }
-
+  if (!files.length || files.some(name => !DIST_FILES.includes(name)) || new Set(files).size !== files.length) throw new Error("Expected distinct plugin build file names.");
   const cleanedVault = path.resolve(vaultPath);
   if (cleanedVault === path.parse(cleanedVault).root) throw new Error("Refusing filesystem root as vault target.");
-  const vaultReal = await assertRealDir(cleanedVault, "The vault must already exist as a real non-symlink directory. Nothing was installed.");
-  const configReal = await assertRealDir(
-    path.join(vaultReal, configDirName),
+  const vault = await assertRealDir(cleanedVault, "The vault must already exist as a real non-symlink directory. Nothing was installed.");
+  const config = await assertRealDir(
+    path.join(vault, configDirName),
     `The vault config directory ${configDirName} must already exist and must not be a symlink.`,
-    vaultReal, "Vault config directory escaped vault root.",
+    vault, "Vault config directory escaped vault root.",
   );
-
-  const pluginsPath = path.join(configReal, "plugins");
-  if (await statOrNull(pluginsPath)) await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vaultReal, "Plugins directory escaped vault root.");
-
-  const targetPath = path.join(pluginsPath, manifest.id);
-  if (targetPath === sourceReal) throw new Error("The source is already the installation directory.");
-  const targetStat = await statOrNull(targetPath);
-  if (targetStat) {
-    if (targetStat.isSymbolicLink()) throw new Error("Refusing to replace or follow a plugin directory symlink. Preserve your existing installation link.");
-    if (!targetStat.isDirectory()) throw new Error("A plugin directory path is occupied by a non-directory.");
-    const targetReal = await realpath(targetPath);
-    if (targetReal === sourceReal) throw new Error("The source is already the installation directory.");
-    if (!isContained(vaultReal, targetReal)) throw new Error("Target plugin directory escaped vault root.");
-    if (!replace) throw new Error(`Already installed in ${targetPath}. Pass --replace to upgrade.`);
-    for (const name of files) {
-      const st = await statOrNull(path.join(targetReal, name));
-      if (!st) continue;
-      if (st.isSymbolicLink()) throw new Error(`Refusing to replace or follow the existing ${name} symlink.`);
-      if (!st.isFile()) throw new Error(`The destination ${name} is not a regular file.`);
-    }
+  const pluginsPath = path.join(config, "plugins");
+  const directories = [];
+  if (await statOrNull(pluginsPath)) await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vault, "Plugins directory escaped vault root.");
+  else directories.push(pluginsPath);
+  const results = [], changes = [];
+  for (const source of sources) {
+    const plan = await pluginPlan(source, files, pluginsPath, replace);
+    if (results.some(item => item.id === plan.result.id)) throw new Error(`Duplicate plugin: ${plan.result.id}`);
+    if (!plan.exists) directories.push(plan.result.target);
+    results.push(plan.result);
+    changes.push(...plan.changes);
   }
+  if (enable) changes.push(await enabledChange(config, results));
 
-  await mkdir(pluginsPath, { recursive: true });
-  const stageDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-stage-`));
-  let backupDir = "";
-  const backedUp = [], placed = [];
+  const work = await mkdtemp(path.join(config, ".orbit-install-backup-"));
+  const created = [], touched = [];
+  let keep = false;
   try {
-    for (const name of files) await copyFile(path.join(sourceReal, name), path.join(stageDir, name));
-    if (!targetStat) {
-      await moveEntry(stageDir, targetPath);
-    } else {
-      backupDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-backup-`));
-      for (const name of files) {
-        const dest = path.join(targetPath, name), bak = path.join(backupDir, name);
-        if (await statOrNull(dest)) { await moveEntry(dest, bak); backedUp.push({ dest, bak }); }
-        await moveEntry(path.join(stageDir, name), dest);
-        placed.push(dest);
-      }
-      await rm(backupDir, { recursive: true, force: true });
-      await rm(stageDir, { recursive: true, force: true });
+    for (const change of changes) await prepare(work, change);
+    signal?.throwIfAborted();
+    for (const dir of directories) {
+      await mkdir(dir);
+      created.push(dir);
     }
+    for (const change of changes) {
+      signal?.throwIfAborted();
+      await checkParent(change.dest);
+      await verify(change.dest, change.before);
+      touched.push(change);
+      await move(change.stage, change.dest);
+    }
+    for (const change of changes) await verify(change.dest, change.next);
+    signal?.throwIfAborted();
   } catch (error) {
-    if (targetStat) {
-      for (let i = placed.length - 1; i >= 0; i--) await rm(placed[i], { force: true }).catch(() => {});
-      for (let i = backedUp.length - 1; i >= 0; i--) {
-        if (await statOrNull(backedUp[i].bak)) await moveEntry(backedUp[i].bak, backedUp[i].dest).catch(() => {});
-      }
-      if (backupDir) await rm(backupDir, { recursive: true, force: true }).catch(() => {});
+    const failures = [];
+    for (const change of touched.reverse()) {
+      try { await restore(change, move); }
+      catch (failure) { failures.push(failure.message); }
     }
-    await rm(stageDir, { recursive: true, force: true }).catch(() => {});
-    throw error;
+    for (const dir of created.reverse()) {
+      try { await rmdir(dir); }
+      catch (failure) { failures.push(failure.message); }
+    }
+    keep = failures.length > 0;
+    const status = keep ? `Could not restore every file (${failures.join("; ")}). Recover the originals from ${work}`
+      : touched.length ? "The previous installation was restored." : "Nothing was changed.";
+    throw new Error(`${error.message} ${status}`, { cause: error });
+  } finally {
+    if (!keep) await rm(work, { recursive: true, force: true }).catch(error => console.warn(`Cannot remove ${work}: ${error.message}`));
   }
-  return { id: manifest.id, version: manifest.version || "", target: targetPath, files: [...files] };
+  return results;
+}
+
+export async function installPlugin({ sourceDir, ...options }) {
+  const [result] = await installPlugins({ ...options, sources: [{ sourceDir }] });
+  return result;
 }
