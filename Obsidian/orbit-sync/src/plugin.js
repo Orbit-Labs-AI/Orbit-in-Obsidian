@@ -580,6 +580,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       presence: p => (this._presence ? this._presence.list(String(p || ""), Date.now()) : []),
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      wroteAsMaintainer: (login, line) => this.configSync?.wroteAsMaintainer?.(login, line) ?? null,
       readTeamFile: async name => {
         if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
         return this.configSync.readTeamFile(name);
@@ -866,7 +867,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessContext: () => this.accessContext(),
         moves: () => this.identity()?.moves,
         pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
-        verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
+        verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before, i.here),
         pulling: d => this.announcePulling(d),
         pulled: d => this.announcePulled(d),
         afterIntegrate: i => this.afterIntegrate(i),

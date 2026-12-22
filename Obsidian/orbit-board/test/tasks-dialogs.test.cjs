@@ -172,6 +172,20 @@ test("Copy link in task details writes through the clipboard of the dialog's own
   modal.close();
 });
 
+test("Copy link of a to-do in a quote copies the ID that Obsidian knows the quote by, not a link to the whole note", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  const writes = [];
+  f.win.navigator = { clipboard: { writeText: async text => { writes.push(text); } } };
+  f.state.tasks = [f.makeRecord("task", "t1", { title: "Pack", status: "todo", owner: "alice", note: "Notes/copy.md" }, { heads: ["h1"], nativeKind: "todo", source: { path: "Notes/copy.md", text: "> - [ ] Pack", line: 1, blockId: "", linkId: "numbers" } })];
+  f.bumpRevision();
+  const modal = openDetails(f, "t1");
+  await modal.copyLink(f.plugin.snapshot().tasks[0], null);
+  modal.close();
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /Notes\/copy(?:\.md)?#\^numbers/);
+});
+
 test("Converting one mention twice opens one dialog, and its details keep Create personal task off while that dialog is open", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());

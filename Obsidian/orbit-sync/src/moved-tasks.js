@@ -31,18 +31,19 @@ function followText(records, path, text, removed) {
 async function rejoinNote(note, mover, tools) {
   const editor = OTHER[mover], [there, here, base] = [note[mover], note[editor], note.base].map(tasksIn), result = await tools.read(note.path);
   const left = [...tasksIn(result).values()].filter(({ data }) => base.has(data.id) && here.has(data.id) && !there.has(data.id));
-  const homes = left.length ? await homesOf(new Set(left.map(task => task.data.id)), mover, note.path, tools) : new Map(), gone = [];
+  if (!left.length) return;
+  const homes = await homesOf(new Set(left.map(task => task.data.id)), mover, note.path, tools), removed = [];
+  let text = textOf(result);
   for (const { data: { id } } of left) {
-    const home = homes.get(id), blob = home ? await tools.read(home) : null, text = blob && textOf(blob);
-    if (!text || !taskIn(text, id)) continue;
-    const merged = mergeIntoNote(text, { base: base.get(id), other: here.get(id), keeps: mover === "ours" ? "here" : "other" }, { path: home, mergeText });
+    const home = homes.get(id), blob = home ? await tools.read(home) : null, task = taskIn(text, id), rest = withoutTask(text, task);
+    const merged = blob && readNote(rest) && mergeIntoNote(textOf(blob), { base: base.get(id), other: here.get(id), keeps: mover === "ours" ? "here" : "other" }, { path: home, mergeText });
+    if (!merged) continue;
     await tools.put(home, likeFile(merged.text, blob));
     await tools.settle(home, conflictsIn(merged.text, merged.conflicts), mover === "ours" ? note.theirs : blob, { [`${mover}Path`]: home, [`${editor}Path`]: note.path });
-    gone.push(id);
+    removed.push({ at: task.start, size: text.length - rest.length });
+    text = rest;
   }
-  if (!gone.length) return;
-  let text = textOf(result);
-  const removed = gone.map(id => { const { start } = taskIn(text, id), rest = withoutTask(text, taskIn(text, id)), size = text.length - rest.length; text = rest; return { at: start, size }; });
+  if (!removed.length) return;
   if (!note[mover] && !note.twin && !readNote(text).tasks.length && aroundTasks(text) === aroundTasks(textOf(note.base))) return tools.drop(note.path);
   await tools.put(note.path, likeFile(text, result));
   followText(tools.records, note.path, text, removed);
