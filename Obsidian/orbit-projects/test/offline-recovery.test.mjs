@@ -4,10 +4,12 @@ import http from "node:http";
 import net from "node:net";
 import { createRequire } from "node:module";
 import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
-import { answer, cardUrl, item, projectSession, repo } from "./helpers/project-session.mjs";
+import { answer, cardUrl, item, projectSession, repo, turn } from "./helpers/project-session.mjs";
 import { createViewEnv, shownRows } from "./helpers/view-env.mjs";
 
-const { createTransport } = createRequire(import.meta.url)("../src/github.js");
+const require = createRequire(import.meta.url);
+const { createTransport } = require("../src/github.js");
+const { MAX_PARALLEL } = require("../../tweet-card/src/store.js");
 const MINUTE = 60_000, realNow = Date.now;
 function timeTravel(t) {
   let at = realNow();
@@ -84,13 +86,43 @@ test("the online event of a computer that wakes may come before GitHub answers: 
   assert.equal(h.plugin.collab.reviewRows().length, 1);
 });
 
-test("one GitHub card that fails does not stop the cards after it", async t => {
-  const h = await open(t, { issues: [issue("o/r", 1), issue("o/r", 2)] }, { open: false });
-  h.fake.state.offline = true;
-  assert.equal(await h.plugin.fetchCard("https://github.com/o/r/issues/1"), null);
-  h.fake.state.offline = false;
-  await h.wait(20);
-  assert.equal((await h.plugin.fetchCard("https://github.com/o/r/issues/2"))?.number, 2);
+const CARDS = 12;
+async function noteOfNewCards(t, isLost) {
+  const fake = createFakeGitHub({ repos: { "o/r": { issues: Array.from({ length: CARDS }, (_, i) => issue("o/r", i + 1)) } } }), send = fake.request;
+  let asked = 0;
+  fake.request = async q => {
+    if (/\/issues\/\d+$/.test(q.url) && isLost(++asked)) throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    return send(q);
+  };
+  const h = await createViewEnv({ fake, open: false });
+  t.after(() => h.close());
+  await h.plugin.data.client();
+  const waiting = Array.from({ length: CARDS }, (_, i) => i + 1), missing = [];
+  await Promise.all(Array.from({ length: MAX_PARALLEL }, async () => {
+    while (waiting.length) {
+      const number = waiting.shift(), card = await h.plugin.fetchCard("https://github.com/o/r/issues/" + number, { status: true });
+      if (card?.number !== number) missing.push(number);
+    }
+  }));
+  return { asked, missing: missing.sort((a, b) => a - b) };
+}
+
+test("a lost request costs a note full of new GitHub cards only its own card, whichever request it is", async t => {
+  for (let lost = 1; lost <= CARDS; lost++) {
+    const { missing } = await noteOfNewCards(t, nth => nth === lost);
+    assert.equal(missing.length, 1, "request " + lost + " lost, cards without an answer: " + missing.join(", "));
+  }
+});
+
+test("a reset that takes all requests on their way with it costs only their cards", async t => {
+  const { missing } = await noteOfNewCards(t, nth => nth <= MAX_PARALLEL);
+  assert.deepEqual(missing, [1, 2, 3, 4]);
+});
+
+test("without a connection a note full of new GitHub cards stops asking after its second round", async t => {
+  const { asked, missing } = await noteOfNewCards(t, () => true);
+  assert.equal(missing.length, CARDS);
+  assert.equal(asked, 2 * MAX_PARALLEL);
 });
 
 test("the default branch's check state is asked for again after a dropped connection", async t => {
@@ -158,10 +190,12 @@ async function session(t) {
   return h;
 }
 
-test("background reads wait 15 seconds after a failure, then twice as long each time, at most five minutes", async t => {
+test("background reads go on after one lost request; after the second in a row they wait 15 seconds, then twice as long each time, at most five minutes", async t => {
   const h = await session(t);
   h.offline = true;
   await assert.rejects(h.background(), { code: "offline" });
+  await assert.rejects(h.background(), { code: "offline" });
+  assert.equal(h.calls.length, 2);
   const waits = [];
   for (let i = 0; i < 7; i++) {
     const sent = h.calls.length;
@@ -178,20 +212,37 @@ test("background reads wait 15 seconds after a failure, then twice as long each 
   await h.data.loadList({ repo });
   h.offline = true;
   await assert.rejects(h.background(), { code: "offline" });
-  h.pass(15_000);
   h.offline = false;
   await h.background();
   assert.equal(h.data.status().offline, false, "an answer starts the count again");
 });
 
-test("reads that fail together count as one failure", async t => {
+test("reads that were on their way together count as one failure, however far apart they fail", async t => {
   const h = await session(t);
-  h.offline = true;
-  await Promise.allSettled([h.background(), h.data.loadList({ repo, kind: "issues" }, { background: true }), h.data.reviewRequests({ repos: [repo] }), h.data.fetchCard(cardUrl)]);
-  assert.equal(h.calls.length, 4);
-  h.offline = false;
+  const failing = [];
+  h.request = () => new Promise((resolve, reject) => failing.push(() => reject(new Error("Request timed out"))));
+  const together = [h.background(), h.data.loadList({ repo, kind: "issues" }, { background: true }), h.data.reviewRequests({ repos: [repo] }), h.data.fetchCard(cardUrl)];
+  const settled = Promise.allSettled(together);
+  while (failing.length < together.length) await turn();
+  const last = failing.pop();
+  for (const fail of failing) fail();
+  h.pass(MINUTE);
+  await turn();
+  last();
+  await settled;
+  h.request = () => answer([]);
+  await h.background();
+  assert.equal(h.calls.length, together.length + 1);
+});
+
+test("a computer that reports offline stops background reads at once", async t => {
+  const h = await session(t);
+  h.data.setOnline(false);
+  await assert.rejects(h.background(), { code: "offline" });
+  assert.equal(h.calls.length, 0);
   h.pass(15_000);
   await h.background();
+  assert.equal(h.data.status().offline, false);
 });
 
 test("a refusal or a server error is an answer too: it ends the wait and the offline notice", async t => {
