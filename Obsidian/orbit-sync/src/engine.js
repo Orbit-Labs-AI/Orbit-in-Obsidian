@@ -19,8 +19,9 @@ const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
-const { LandingPart } = require("./engine-landing");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
+const { VaultFiles } = require("./vault-files");
+const { removeEmptyFolders } = require("./replace-file");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
 const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
@@ -561,6 +562,12 @@ class SyncEngine {
   checkoutHead(paths, { head = "HEAD", ...opts } = {}) { return this.git.chunked(["checkout", head], paths, opts); }
   inFileQueue(work) { return this.git?.land ? this.git.land(work) : work(); }
   setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
+  get vaultFiles() {
+    return new VaultFiles({
+      fs: this.fs, git: this.git, clock: this.clock, root: this.root, gitDir: this.gitDir,
+      lends: async p => { try { return (await this.hooks.keepsLocal?.(p)) === true; } catch { return false; } },
+    });
+  }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
   workFile(p) { return nodePath.join(this.root, ...p.split("/")); }
   exists(file) { return this.fs.stat(file).then(() => true, () => false); }
@@ -2015,10 +2022,7 @@ class SyncEngine {
   }
   restoredBefore(p, sha, head) { const e = this.keptHash?.get(p); return Boolean(sha && head && e?.head) && e.sha === sha && e.head === head; }
   async keptCopyIntact(e) { if (!e?.file) return false; try { const s = await this.fs.stat(e.file); return s.isFile() && s.size === e.size; } catch { return false; } }
-  async removeEmptyParents(p) {
-    const parts = p.split("/").slice(0, -1);
-    while (parts.length) { try { await this.fs.rmdir(this.workFile(parts.join("/"))); } catch { return; } parts.pop(); }
-  }
+  removeEmptyParents(p) { return removeEmptyFolders(this.fs, this.root, p); }
 
   async sortPrivateStep(reason, repo = null) {
     const folder = await this.readPrivateNames();
@@ -2239,7 +2243,7 @@ class SyncEngine {
   }
 }
 
-for (const part of [AccessPart, CommitPart, LandingPart, PullPart]) {
+for (const part of [AccessPart, CommitPart, PullPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) {
     if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
   }

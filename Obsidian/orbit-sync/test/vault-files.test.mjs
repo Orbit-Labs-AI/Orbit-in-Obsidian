@@ -14,7 +14,8 @@ async function oneDevice(t, hooks = {}) {
   await bob.sync();
   return { team, bob, clock: team.clock, gate: bob.gate, restart: () => bob.restart(), dispose: () => team.dispose() };
 }
-const replace = ({ team, bob }, was = OLD) => team.clock.until(bob.engine.replaceText(NOTE, bytes(was), bytes(NEXT)));
+const replace = ({ team, bob }, was = OLD, next = NEXT, options = {}) => team.clock.until(bob.engine.replaceText(NOTE, was === null ? null : bytes(was), next === null ? null : bytes(next), options));
+const modeOf = (bob, name = NOTE) => fs.statSync(bob.disk.at(name)).mode & 0o777;
 
 describe("a note into which Orbit Sync writes a merged text", () => {
   it("holds the whole new text, keeps its permissions, and is flushed to the disk before it takes the place of the old one", async t => {
@@ -23,7 +24,7 @@ describe("a note into which Orbit Sync writes a merged text", () => {
     const from = bob.disk.log.length;
     assert.equal(await replace(device), true);
     assert.equal(bob.text(NOTE), NEXT);
-    assert.equal(fs.statSync(bob.disk.at(NOTE)).mode & 0o777, 0o600);
+    assert.equal(modeOf(bob), 0o600);
     const steps = bob.disk.log.slice(from).map(entry => [entry.op, entry.to ?? entry.path]);
     const at = (op, path) => steps.findIndex(([name, target]) => name === op && target.includes(path));
     assert.ok(at("handle.sync", "landing/fresh") >= 0 && at("handle.sync", "landing/fresh") < at("link", NOTE), JSON.stringify(steps));
@@ -39,6 +40,55 @@ describe("a note into which Orbit Sync writes a merged text", () => {
     assert.equal(await replace(device), false);
     assert.equal(bob.text(NOTE), null);
     assert.deepEqual(scratch(bob), []);
+  });
+
+  it("is not written anew when somebody deletes it a moment before", async t => {
+    const device = await oneDevice(t), { bob } = device;
+    bob.faults.before("rename", { path: NOTE }, () => bob.disk.outside.remove(NOTE));
+    assert.equal(await replace(device), false);
+    assert.equal(bob.text(NOTE), null);
+    assert.deepEqual(scratch(bob), []);
+  });
+
+  it("comes back where nothing is, never over a file that is there again", async t => {
+    const device = await oneDevice(t), { bob } = device;
+    assert.equal(await replace(device, null), false);
+    assert.equal(bob.text(NOTE), OLD);
+    bob.disk.outside.remove("notes");
+    assert.equal(await replace(device, null), true);
+    assert.equal(bob.text(NOTE), NEXT);
+  });
+
+  it("goes away together with the folders it leaves empty, unless it holds something else", async t => {
+    const device = await oneDevice(t), { bob } = device;
+    assert.equal(await replace(device, "another text\n", null), false);
+    assert.equal(bob.text(NOTE), OLD);
+    assert.equal(await replace(device, OLD, null), true);
+    assert.equal(bob.disk.exists("notes"), false);
+  });
+
+  it("can be kept itself instead of a copy, so that a program which still has it open goes on writing into the kept file", async t => {
+    const device = await oneDevice(t), { bob } = device, KEPT = ".git/orbit-sync/kept/now/notes/a.md";
+    bob.disk.outside.write(KEPT, "an earlier copy\n");
+    const open = fs.openSync(bob.disk.at(NOTE), "a");
+    try {
+      assert.equal(await replace(device, OLD, NEXT, { kept: bob.disk.at(KEPT) }), true);
+      fs.writeSync(open, "written late\n");
+    } finally { fs.closeSync(open); }
+    assert.deepEqual([bob.text(NOTE), bob.text(KEPT)], [NEXT, `${OLD}written late\n`]);
+    bob.disk.outside.write(NOTE, "newer\n");
+    assert.equal(await replace(device, NEXT, OLD, { kept: bob.disk.at(KEPT) }), false);
+    assert.deepEqual([bob.text(NOTE), bob.text(KEPT)], ["newer\n", `${OLD}written late\n`], "what is not replaced is not kept either");
+  });
+
+  it("can be told to be a program or not, whatever it was", async t => {
+    const device = await oneDevice(t), { bob } = device, plain = modeOf(bob);
+    assert.equal(await replace(device, OLD, NEXT, { mode: "100755" }), true);
+    assert.equal(modeOf(bob), plain | ((plain >> 2) & 0o111));
+    assert.equal(await replace(device, NEXT, OLD), true);
+    assert.equal(modeOf(bob), plain | ((plain >> 2) & 0o111), "without a word it stays what it was");
+    assert.equal(await replace(device, OLD, NEXT, { mode: "100644" }), true);
+    assert.equal(modeOf(bob), plain);
   });
 
   it("keeps the old text when the disk is full, and says so", async t => {
