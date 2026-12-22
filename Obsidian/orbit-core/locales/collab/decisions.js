@@ -338,6 +338,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.": "投票刚刚停止，其他设备上投出的票可能还在同步。你可以从 {time} 起拍板。",
   "Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.": "你的两台设备同时修改了这项投票。请在下方选择要保留的版本；在此之前，任何人都不能投票或修改它。",
   "Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.": "{name} 的两台设备同时修改了这项投票。将由 {name} 解决；在此之前，任何人都不能投票或修改它。",
+  "The recorded result “{label}” is no longer among the options.": "已记录的结果“{label}”已不在选项中。",
   "Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.": "你的设备保存了不同版本的：{fields}。请选择要保留的版本，或根据投票重新计算。",
   "No result": "无结果",
   "final counts": "最终计数",

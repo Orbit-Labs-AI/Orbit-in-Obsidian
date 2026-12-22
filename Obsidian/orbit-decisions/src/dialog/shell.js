@@ -1411,10 +1411,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const order = [...(v.options || []).map(o => o.id), "other"], rank = x => { const i = order.indexOf(x); return i < 0 ? order.length : i; };
       const versions = f => [...new Set([...(conflicts[f] || []).map(e => e.value), plan.target[f]].filter(x => typeof x === "string"))]
         .sort((a, b) => (f === "outcome" ? rank(a) - rank(b) : f === "closesAt" ? (Date.parse(a) || 0) - (Date.parse(b) || 0) : 0));
+      const ids = V.optionIds(v), standing = versions("outcome").filter(x => ids.includes(x)), outcomes = standing.length ? standing : ids;
+      const lost = [...new Set((conflicts.outcome || []).map(e => e.value).filter(x => x && !ids.includes(x)))];
+      if (lost.length) el(box, "p", "od-sub is-warning", t("The recorded result “{label}” is no longer among the options.", { label: lost.map(x => (x === "other" ? t("Other") : plainLabel(V.historicLabel(d, x) || x))).join(t(", ")) }));
       const label = (f, x) => (f === "status" ? t(x === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (x ? dateLabel(x) : t("No deadline")) : x ? plainLabel(optionLabel(v, x)) : t("No result"));
       const choose = (f, x) => {
         draft[f] = x;
-        if (f === "status") draft.outcome = x === "closed" ? draft.outcome || plan.target.outcome || versions("outcome").find(Boolean) || "" : "";
+        if (f === "status") draft.outcome = x === "closed" ? draft.outcome || plan.target.outcome || standing[0] || "" : "";
         this.refresh();
       };
       const row = (f, choices, disabled = false) => {
@@ -1422,7 +1425,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         const group = el(line, "div", "od-flex orbit-decisions-repair-choices", undefined, { role: "group", "aria-labelledby": title.id });
         for (const x of choices) kit.button(group, { label: label(f, x), size: "small", pressed: draft[f] === x, disabled: disabled || !writable, onClick: () => choose(f, x) });
       };
-      if (has(conflicts, "status") || has(conflicts, "outcome")) { row("status", ["open", "closed"]); if (!multiple) row("outcome", versions("outcome").filter(Boolean), draft.status !== "closed"); }
+      if (has(conflicts, "status") || has(conflicts, "outcome")) { row("status", ["open", "closed"]); if (!multiple) row("outcome", outcomes, draft.status !== "closed"); }
       if (has(conflicts, "closesAt")) row("closesAt", versions("closesAt"));
       const st = plan.target, summary = st.status === "closed"
         ? [t("Closed"), multiple ? t("final counts") : label("outcome", st.outcome)].join(" · ")
