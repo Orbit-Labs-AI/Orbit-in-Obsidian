@@ -346,6 +346,17 @@ test("peer APIs read the current member folder and store readiness and delegate 
   assert.deepEqual(calls, [["Notes/a.md", "bob"]]);
 });
 
+test("a refused edit request rejects the public API without also showing a notice", async t => {
+  const { plugin } = await started();
+  t.after(() => plugin.unload());
+  const notices = [];
+  plugin.notifyError = error => notices.push(error.message);
+  plugin.workspaceService.createTask = async () => { throw Object.assign(new Error("workspace still loading"), { code: "NOT_READY" }); };
+  await assert.rejects(plugin.api.access.askToEdit("Notes/a.md", "alice"), { code: "NOT_READY", message: "workspace still loading" });
+  await assert.rejects(plugin.api.access.askToEdit("Notes/a.md", ""), /Nobody is in charge|负责人/);
+  assert.deepEqual(notices, []);
+});
+
 test("access rules are read in onload, so verdicts need no layout", async t => {
   const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }) };
   const host = await started({ files, folders: ["Notes", "Restricted"] });

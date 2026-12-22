@@ -354,7 +354,9 @@ class AccessHost {
         span(bar, "orbit-access-bar-text", verdict.owners.length ? t("{owners} in charge · you cannot edit this note", { owners: names }) : t("You cannot edit this note"));
         if (!locked) span(bar, "orbit-access-bar-note", t("A notice only for now"));
         const p = view.file.path;
-        const ask = button(bar, t("Ask to edit"), () => void runBusy(ask, () => this.askToEdit(p, verdict.owners[0])), { quiet: true, hook: "ask" });
+        const ask = button(bar, t("Ask to edit"), () => {
+          void runBusy(ask, () => this.askToEdit(p, verdict.owners[0])).catch(error => this.plugin.notifyError(error));
+        }, { quiet: true, hook: "ask" });
         button(bar, t("Owners and permissions"), () => this.openDialog(p), { quiet: true, hook: "permissions" });
       }
     }
@@ -367,13 +369,9 @@ class AccessHost {
     }
   }
   async askToEdit(p, owner) {
-    try {
-      if (!owner) fail("Nobody is in charge here; ask a maintainer.");
-      await this.plugin.workspaceService.createTask({ title: `${REQUEST_TITLE}${p.split("/").at(-1).replace(/\.md$/i, "")}`, assignees: [owner], links: [p] });
-      new Notice(t("Asked @{login} for edit access.", { login: owner }), 6000);
-    } catch (error) {
-      this.plugin.notifyError(error);
-    }
+    if (!owner) fail("Nobody is in charge here; ask a maintainer.");
+    await this.plugin.workspaceService.createTask({ title: `${REQUEST_TITLE}${p.split("/").at(-1).replace(/\.md$/i, "")}`, assignees: [owner], links: [p] });
+    new Notice(t("Asked @{login} for edit access.", { login: owner }), 6000);
   }
 
   async history(p, { before } = {}) {

@@ -1344,9 +1344,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (entries.some(e => !e)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
     if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
     if (action === "ask") {
-      const a = [];
-      for (const i of wanted) a.push(await this.askToEdit(i));
-      return { ...list(), asked: many ? a : a[0] };
+      const asked = [];
+      for (const p of wanted) {
+        try { asked.push(await this.askToEdit(p)); }
+        catch (err) {
+          if (!many) throw err;
+          const failure = requestErrors().requestError(err);
+          throw requestErrors().requestRefusal(t("Edit requests stopped at {path}: {error}. Already sent: {sent}. Later paths were not tried.", {
+            path: p, error: failure.message, sent: JSON.stringify(wanted.slice(0, asked.length)),
+          }), failure.code, { asked, failed: p, detail: failure.detail });
+        }
+      }
+      return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
     return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };

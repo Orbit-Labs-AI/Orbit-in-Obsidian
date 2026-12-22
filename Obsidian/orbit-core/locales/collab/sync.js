@@ -254,6 +254,7 @@ module.exports = Object.assign({}, require("./common"), {
   "This change is no longer held.": "这处修改已不再保留。",
   "This change is not held.": "这处修改没有被保留。",
   "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
+  "Edit requests stopped at {path}: {error}. Already sent: {sent}. Later paths were not tried.": "申请编辑在 {path} 处停止：{error}。已发出申请的路径：{sent}。后续路径尚未处理。",
   "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
   "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
   "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
