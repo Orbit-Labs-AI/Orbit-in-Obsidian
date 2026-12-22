@@ -42,7 +42,7 @@ class BulletinView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     Object.assign(this, {
-      plugin, range: "visit", query: "", generation: 0, drawing: 0, activeSince: 0, activeMs: 0, shownHead: "", data: null,
+      plugin, range: "visit", query: "", generation: 0, drawing: 0, activeSince: 0, activeMs: 0, shownHead: "", shownFor: null, reader: null, data: null,
       mode: "feed", board: null, feedRead: false, checks: new Map(), expanded: new Set(),
       feedMemo: new BoundedMap(12), countsMemo: new BoundedMap(12), rowNodes: new BoundedMap(300), rowData: new WeakMap(),
       loads: null, surface: null, feedHost: null, frame: null, shownAt: 0, readRange: "",
@@ -84,7 +84,7 @@ class BulletinView extends ItemView {
     this.registerEvent(ws.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
     this.registerEvent(ws.on("orbit-language:changed", () => this.relabel()));
     for (const n of ["orbit-identity:loaded", "orbit-identity:changed"]) {
-      this.registerEvent(ws.on(n, () => { if (this.board?.stats?.coverage?.note) this.statsStale(); }));
+      this.registerEvent(ws.on(n, () => { this.readerChanged(); if (this.board?.stats?.coverage?.note) this.statsStale(); }));
     }
     this.register(require("../../orbit-core/runtime/change-bus").changeBus(this.app).subscribe(["git.head"], () => this.statsStale()));
     this.mode = this.state().view;
@@ -111,6 +111,15 @@ class BulletinView extends ItemView {
     if (this.activeSince) { this.activeMs += now - this.activeSince; this.activeSince = 0; }
     if (leaf === this.leaf && this.mode === "feed") this.activeSince = now;
   }
+  readerNow() { return safely(() => this.plugin.provider()?.getActor?.() || "", ""); }
+  readerChanged() {
+    const reader = this.readerNow();
+    if (!reader || this.reader === null || reader === this.reader) return;
+    Object.assign(this, { shownHead: "", shownFor: null, feedRead: false, readRange: "" });
+    this.track(this.app.workspace.activeLeaf);
+    this.activeMs = 0;
+    if (this.mode === "feed") void this.read();
+  }
   async onClose() {
     clearTimeout(this.reopenTimer);
     this.reopenTimer = null;
@@ -127,7 +136,7 @@ class BulletinView extends ItemView {
     this.stopStats();
     if (this.plugin.unloading || !this.plugin.active || this.openedIn !== this.contentEl?.ownerDocument
       || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
-    try { await this.plugin.markVisit(this.shownHead, this.shownAt); }
+    try { await this.plugin.markVisit(this.shownHead, this.shownAt, this.shownFor); }
     catch (e) { this.plugin.logger?.warn?.("notify.visit-failed", { error: e?.name || "Error" }); }
   }
   disposeFeedLoading() { this.loads?.destroy(); this.surface?.destroy(); this.loads = this.surface = this.feedHost = this.frame = null; }
@@ -178,7 +187,7 @@ class BulletinView extends ItemView {
     this.refreshButton = mkIcon("refresh-cw", "Refresh", "refresh", "1", () => { void this.runRefresh(this.refreshButton, () => this.read()); }, false);
     this.seen = mkBtn(bar.end, "Mark all as seen", {
       action: "seen", variant: "primary",
-      onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead, this.shownAt); this.range = "visit"; await this.read(); }, this.seen),
+      onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead, this.shownAt, this.shownFor); this.range = "visit"; await this.read(); }, this.seen),
     });
     this.feedControls = { start: [this.rangeButton], end: [this.search.el, this.memberButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
     const stats = statsView().boardState(this.state().stats);
@@ -319,6 +328,7 @@ class BulletinView extends ItemView {
     if (!this.loads) return Promise.resolve(null);
     const range = this.range, keepValue = this.readRange === range;
     this.readRange = range;
+    this.reader = this.readerNow();
     this.labels();
     return this.loads.request(({ signal, progress }) => this.loadFeed(range, { signal, progress }), { quiet, keepValue });
   }
@@ -335,7 +345,7 @@ class BulletinView extends ItemView {
     if (!loaded?.data) return;
     this.data = loaded.data;
     if (loaded.checks) this.checks = loaded.checks;
-    if (!loaded.data.partial) { this.shownHead = loaded.data.head; this.shownAt = loaded.data.until || 0; }
+    if (!loaded.data.partial) Object.assign(this, { shownHead: loaded.data.head, shownAt: loaded.data.until || 0, shownFor: loaded.data.actor ?? null });
     this.render();
   }
   feedModel(st = this.state(), data = this.data, { members = st.members, hidden = st.hidden } = {}) {
@@ -913,10 +923,11 @@ class Bulletin {
     }
     return false;
   }
-  async markVisit(head = "", seenAt = 0) {
+  async markVisit(head = "", seenAt = 0, member = null) {
     const going = () => !this.active || this.unloading === true;
     if (going()) throw new Error(ERR.unloading);
     const { api, actor } = this.requireActor();
+    if (member !== null && member !== actor) throw new Error(ERR.changed);
     const store = api ? await this.ensureAccount(actor, api) : null, at = head || await (await this.gitReader()).head();
     if (going()) throw new Error(ERR.unloading);
     if (api && !store) throw new Error(ERR.identity);
