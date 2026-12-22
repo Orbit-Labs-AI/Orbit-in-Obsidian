@@ -1,6 +1,7 @@
 'use strict';
 
 const { DEFAULTS } = require('./settings');
+const cacheAge = (at, now) => require('../../orbit-core/runtime/cache-age').cacheAge(at, now);
 
 const CACHE_VERSION = 3;
 const RETRY_MAX = 5 * 60e3;
@@ -62,18 +63,26 @@ class CardStore {
     return Boolean(prov && entry && cacheable(id, entry) && Number.isFinite(entry.fetched) && prov.valid(entry.data));
   }
 
-  recentFailure(id) {
+  get offline() { return this._offline; }
+
+  set offline(value) {
+    this._offline = Boolean(value);
+    if (this._offline) this.cancelRequests();
+  }
+
+  recentFailure(id, now) {
     const f = this.failures.get(id);
-    return f && Date.now() - f.at < retryAfter(f) ? f : null;
+    return f && cacheAge(f.at, now) < retryAfter(f) ? f : null;
   }
 
   peek(ref) {
     const entry = this.entries.get(ref.id);
-    if (!entry) return this.recentFailure(ref.id);
-    entry.used = Date.now();
+    const now = Date.now();
+    if (!entry) return this.recentFailure(ref.id, now);
+    entry.used = now;
     touch(this.entries, ref.id, entry);
     const ttl = ref.provider.ttl?.(ref.key) ?? this.staleAfter;
-    const stale = !this.offline && Date.now() - entry.fetched > ttl && !this.recentFailure(ref.id);
+    const stale = !this.offline && cacheAge(entry.fetched, now) > ttl && !this.recentFailure(ref.id, now);
     return { state: 'ok', data: entry.data, stale };
   }
 
@@ -86,7 +95,7 @@ class CardStore {
     const previous = this.entries.get(ref.id) || null;
     const current = () => this.loading.get(ref.id) === job;
     const task = async (signal) => {
-      if (signal.aborted || !current()) return { state: 'error' };
+      if (this.offline || signal.aborted || !current()) return { state: 'error' };
       const t0 = Date.now();
       try {
         const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force, signal });
@@ -102,7 +111,7 @@ class CardStore {
       this.pump();
     })
       .catch(() => ({ state: 'error' }))
-      .then((res) => current() ? this.settle(ref, res) : { state: 'error' })
+      .then((res) => current() ? this.settle(ref, res) : { state: this.offline ? 'offline' : 'error' })
       .finally(() => { if (current()) this.loading.delete(ref.id); });
     this.loading.set(ref.id, job);
     return job;
@@ -147,13 +156,15 @@ class CardStore {
 
   fail(ref, state) {
     const prev = this.failures.get(ref.id);
-    const failure = { state, at: Date.now(), count: prev?.state === state ? prev.count + 1 : 1 };
+    const at = Date.now();
+    const repeated = prev?.state === state && Number.isFinite(cacheAge(prev.at, at));
+    const failure = { state, at, count: repeated ? prev.count + 1 : 1 };
     touch(this.failures, ref.id, failure);
     return failure;
   }
 
   pump() {
-    while (!this.disposed && this.active.size < MAX_PARALLEL && this.queue.length) {
+    while (!this.disposed && !this.offline && this.active.size < MAX_PARALLEL && this.queue.length) {
       const job = this.queue.shift();
       const controller = new AbortController();
       const release = () => {
@@ -177,18 +188,22 @@ class CardStore {
     }
   }
 
+  cancelRequests() {
+    this.loading.clear();
+    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
+    for (const cancel of this.active) cancel();
+  }
+
   dispose() {
     this.disposed = true;
-    this.loading.clear();
-    for (const cancel of this.active) cancel();
-    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
+    this.cancelRequests();
   }
 
   trim() {
     capMap(this.entries, Math.max(this.limit, 50));
     const now = Date.now();
-    for (const [id, f] of this.failures) {
-      if (now - f.at >= retryAfter(f)) this.failures.delete(id);
+    for (const id of this.failures.keys()) {
+      if (!this.recentFailure(id, now)) this.failures.delete(id);
     }
     capMap(this.failures, 500);
   }

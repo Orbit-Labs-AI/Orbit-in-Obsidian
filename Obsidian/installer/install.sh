@@ -48,8 +48,9 @@ die_u() { die "$1 Nothing was changed." "${2:-1}"; }
 usage() { say "Usage: install.sh [--vault <folder>] [--version <ver>|latest] [--pre] [--edition team|personal] [--with-network] [--offline <folder>] [--dry-run] [--uninstall] [--yes] [--downgrade] [--team-vault]"; }
 
 on_exit() {
-  local s=$? keep=0
   trap '' INT TERM HUP
+  trap - EXIT
+  local s=$1 keep=0
   if [[ $installing -eq 1 ]]; then
     if restore; then warn "the operation failed; the previous installation was restored."
     else keep=1; warn "could not restore every file; recover the originals from $backup"
@@ -59,8 +60,8 @@ on_exit() {
   if [[ $keep -eq 0 && -n "$work" && -d "$work" ]]; then rm -rf -- "$work" || warn "cannot remove $work."; fi
   exit "$s"
 }
-trap on_exit EXIT
-trap 'exit 130' INT TERM HUP
+trap 'on_exit "$?"' EXIT
+trap 'on_exit 130' INT TERM HUP
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
