@@ -358,8 +358,8 @@ class CommentsService {
 
   canPosition(doc, actor) {
     if (!canEdit(doc, actor)) return false;
-    const policy = this.workspace.recordedOf?.(doc.source.path);
-    return !policy || canEdit(policy, actor);
+    const policy = this.workspace.recordedOf?.(doc.source.path, null, { state: "loading" });
+    return !policy || (policy.state !== "loading" && canEdit(policy, actor));
   }
 
   journalSource(values, id) {

@@ -110,6 +110,10 @@ test("a reviewer without page editing rights can explain a requested change and 
   for (const permission of ["owner", "participants"]) {
     await store.saveDocument(path, { permission }, { frontmatter });
     workspace.documentsChanged();
+    const readCache = app.metadataCache.getFileCache;
+    app.metadataCache.getFileCache = () => null;
+    assert.equal(comments.canHint(thread.id), false, "the old editor list is not authority while the new page metadata is missing");
+    app.metadataCache.getFileCache = readCache;
     assert.equal(comments.canHint(thread.id), false, "the new policy already applies before the scheduled scan");
     await assert.rejects(comments.changeRange(thread.id, anchor), /may edit/);
     assert.equal(await comments.persistHint(thread.id, { path, documentHash, from, to: from + 9, source: "mapped" }), false);
