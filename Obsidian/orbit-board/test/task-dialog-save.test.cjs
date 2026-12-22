@@ -34,6 +34,28 @@ test("Edit task saves what was typed when a colleague changed another field mean
   assert.deepEqual([...assignees], ["alice", "bob"]);
 });
 
+test("Task details keep a new project name that is still being typed when a colleague's change redraws them, and save it only on Enter", async t => {
+  const f = await dialogFixture(t);
+  await f.createTask({ title: "Plan the release", project: "Orbit" });
+  const { id } = await f.createTask({ title: "Write the brief", assignees: ["alice"] });
+  const details = new f.taskModalsModule.TaskDetailModal(f.plugin, id);
+  details.open();
+  t.after(() => details.close());
+  await f.settle();
+  const field = () => details.side.querySelector(".orbit-picker-combo-input"), typed = field();
+  typed.focus();
+  typed.value = "Winter camp";
+  typed.emit("input");
+  await f.change("bob", id, { priority: "high" });
+  await f.settle();
+  assert.ok(field() !== typed, "the change draws the properties again");
+  assert.equal(field().value, "Winter camp");
+  assert.equal(f.stored(id).values.project || "", "");
+  field().emit("keydown", { key: "Enter" });
+  await f.settle();
+  assert.deepEqual([f.stored(id).values.project, f.stored(id).values.priority], ["Winter camp", "high"]);
+});
+
 test("Reload keeps the full saved assignment when my replacement conflicts with an added member", async t => {
   const f = await dialogFixture(t);
   const { id } = await f.createTask({ title: "Plan", assignees: ["alice"] });
