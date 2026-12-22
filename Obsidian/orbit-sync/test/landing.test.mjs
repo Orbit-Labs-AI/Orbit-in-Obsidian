@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { createLanding } = require("../src/landing.js");
+const { createGit } = require("../src/git.js");
 
 const turns = async (count = 40) => { for (let turn = 0; turn < count; turn++) await new Promise(resolve => setImmediate(resolve)); };
 
@@ -112,6 +113,41 @@ describe("Git commands that change files take their turn in Obsidian's file queu
     await (await h.landing.holdRenames())(["a.md"]);
     await (await h.landing.holdRenames())(["a.md"]);
     assert.deepEqual(h.logged.map(entry => entry[1]), ["sync.file-queue-missing", "sync.rename-queue-missing"]);
+  });
+});
+
+describe("Orbit Sync's Git commands and the file queue", () => {
+  function gitWith(land) {
+    const order = [];
+    const execFile = (binary, args, options, done) => {
+      order.push(args[args.indexOf("--literal-pathspecs") + 1]);
+      setImmediate(() => done(null, Buffer.alloc(0), Buffer.alloc(0)));
+      return { stdin: { on() {}, end() {} } };
+    };
+    return { order, git: createGit({ execFile, cwd: "/vault", ...(land ? { land: land(order) } : {}) }) };
+  }
+  const turn = order => async work => { order.push("turn begins"); try { return await work(); } finally { order.push("turn ends"); } };
+
+  it("merge and checkout change files and wait for a turn; every other command runs beside the queue", async () => {
+    const { order, git } = gitWith(turn);
+    await git.run(["status"]);
+    await git.run(["merge", "--ff-only", "abc"]);
+    await git.chunked(["checkout", "HEAD"], ["a.md"]);
+    await git.run(["commit-tree", "abc"]);
+    assert.deepEqual(order, ["status", "turn begins", "merge", "turn ends", "turn begins", "checkout", "turn ends", "commit-tree"]);
+  });
+
+  it("a check and the command that relies on it share one turn, and the command inside does not wait for itself", async () => {
+    const { order, git } = gitWith(turn);
+    await git.land(async () => { order.push("check"); await git.chunked(["checkout", "HEAD"], ["a.md"], { queued: true }); });
+    assert.deepEqual(order, ["turn begins", "check", "checkout", "turn ends"]);
+  });
+
+  it("without a file queue the same calls run at once", async () => {
+    const { order, git } = gitWith(null);
+    await git.run(["merge", "abc"]);
+    assert.equal(await git.land(async () => { await git.run(["checkout", "HEAD", "--", "a.md"], { queued: true }); return "done"; }), "done");
+    assert.deepEqual(order, ["merge", "checkout"]);
   });
 });
 

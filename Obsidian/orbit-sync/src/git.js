@@ -37,6 +37,7 @@ const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
+const WRITES_FILES = new Set(["merge", "checkout"]);
 const mutating = args => MUTATING.has(cmdOf(args)) || (cmdOf(args) === "hash-object" && args.includes("-w"));
 
 function loginOf(email, name, members = [], { strict = false } = {}) {
@@ -271,7 +272,7 @@ async function revParseHead(git) {
 
 function createGit({
   execFile, cwd, binary = "git", env = {}, timeout = 60000,
-  mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS,
+  mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS, land = work => work(),
   clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
 }) {
   const base = { ...env, ...PROMPT_ENV };
@@ -282,7 +283,8 @@ function createGit({
       : !mutating(args) ? tRead
         : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
   );
-  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
+  const run = (args, { queued = false, ...opts } = {}) => (!queued && WRITES_FILES.has(cmdOf(args)) ? land(() => start(args, opts)) : start(args, opts));
+  function start(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] }) {
     const full = [
       "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
       ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
@@ -349,7 +351,7 @@ function createGit({
     GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
     GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
   });
-  return { run, text, trimmed, fields, chunked, running, cwd, binary, configEnv };
+  return { run, text, trimmed, fields, chunked, running, land, cwd, binary, configEnv };
 }
 
 module.exports = {
