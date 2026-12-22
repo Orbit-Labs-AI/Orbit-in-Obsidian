@@ -75,6 +75,19 @@ describe("diagnostics loggers and the sink", () => {
     assert.deepEqual(diagnosticsVersionSites(planted).map(site => `${site.line} ${site.key}`), ["3 version !==", "4 version ==="]);
   });
 
+  it("every Markdown post-processor isolates failures so later processors and embeds still run", () => {
+    const unguarded = [];
+    for (const rel of sourceFiles()) {
+      const { tokens, partner, lineOf } = javaScriptOf(rel);
+      tokens.forEach((token, index) => {
+        if (!isName(token, "registerMarkdownPostProcessor") || !isPunct(tokens[index + 1], "(")) return;
+        const end = partner[index + 1], start = partner[end - 1];
+        if (!isPunct(tokens[end - 1], ")") || !isName(tokens[start - 1], "guardedPostProcessor")) unguarded.push(`${rel}:${lineOf(index)}`);
+      });
+    }
+    assert.deepEqual(unguarded, []);
+  });
+
   it(LOGGER_DISPOSE_RULE, t => {
     const result = checkSites(t, { check: "logger-dispose", rule: LOGGER_DISPOSE_RULE, sites: sourceFiles().flatMap(rel => loggerDisposeSites(javaScriptOf(rel))) });
     assert.ok(result.ok, result.message);
