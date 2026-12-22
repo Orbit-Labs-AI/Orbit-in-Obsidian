@@ -381,6 +381,48 @@ describe("Cancel and Escape after a save that failed", () => {
   });
 });
 
+describe("an option that the owner removes while it is ticked", () => {
+  const OPTIONS = [{ id: "a", label: "First" }, { id: "b", label: "Second" }, { id: "c", label: "Third" }], values = { options: OPTIONS, mode: "multiple" };
+  const removeSecond = host => pull(host, { options: OPTIONS.filter(option => option.id !== "b") });
+  const ticked = child => [...child.optionElements].filter(([, view]) => view.control.getAttribute("aria-checked") === "true").map(([id]) => id);
+  const tick = (host, child, ...ids) => { for (const id of ids) host.click(child.optionElements.get(id).control); };
+  const told = child => child.ballotEl.textContent.split("The vote changed, so nothing was submitted").length - 1;
+
+  for (const [what, other, save] of [["a written answer", "other", child => child.saveButton], ["another tick", "c", child => child.saveAgainButton]]) it(`leaves with its tick, and Save sends ${what} that is still there`, async t => {
+    const { host, child } = await openVote(t, { values });
+    tick(host, child, "b", other);
+    if (other === "other") host.type(child.otherInput.editor.input, "My view");
+    await removeSecond(host);
+    assert.deepEqual([ticked(child), told(child)], [[other], 1]);
+    host.click(save(child));
+    await host.settle(20);
+    assert.deepEqual([host.api.get("ballot", KEY)?.values.choices, ticked(child), told(child)], [[other], [other], 0]);
+  });
+
+  it("is told to a voter who had ticked nothing else, and the next tick is saved as usual", async t => {
+    const { host, modal, child } = await openVote(t, { values });
+    tick(host, child, "b");
+    await removeSecond(host);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 1, true, null]);
+    tick(host, child, "c");
+    child.flushBallot();
+    await host.settle(12);
+    assert.deepEqual([host.api.get("ballot", KEY).values.choices, told(child)], [["c"], 0]);
+  });
+
+  it("leaves a ballot that was saved with it as it is: it is void, nothing counts as unsaved, and closing the vote writes nothing", async t => {
+    const { host, id, modal, child } = await openVote(t, { values });
+    await host.ballot(id, ["b"]);
+    await removeSecond(host);
+    const { heads } = host.api.get("ballot", KEY);
+    assert.match(child.ballotSaved.textContent, /Your vote is void/);
+    assert.deepEqual([ticked(child), told(child), child.saveAgainButton.hidden, modal.pane.editDraft()], [[], 0, true, null]);
+    modal.close();
+    await host.settle(20);
+    assert.deepEqual(host.api.get("ballot", KEY).heads, heads);
+  });
+});
+
 describe("a vote that cannot be saved for a moment", () => {
   const OUTAGES = {
     "Orbit Identity is missing": host => { const slot = host.app.plugins.plugins["orbit-identity"]; slot.api = undefined; return () => { slot.api = host.api; }; },

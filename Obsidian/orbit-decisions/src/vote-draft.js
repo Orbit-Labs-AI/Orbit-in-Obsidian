@@ -113,6 +113,14 @@ class Ballot extends Section {
   answer(change) { this.typed.answer = { choices: this.choices, otherText: this.otherText, ...change }; }
   restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) ? answer : { ...answer, otherText: this.otherText }; }
 
+  fit(options) {
+    this.noOther = !options.has("other");
+    const left = this.choices.filter(id => options.has(id) || (id === "other" && this.written));
+    if (left.length === this.choices.length || !this.dirty || this.saving) return false;
+    this.answer({ choices: left });
+    return true;
+  }
+
   press(answer = this.typed.answer) {
     const sent = { values: { answer: { choices: [...answer.choices], otherText: answer.choices.includes("other") ? answer.otherText : "" } }, wording: this.wording, resolve: this.resolve, over: "" };
     this.asked = writtenIn(answer);

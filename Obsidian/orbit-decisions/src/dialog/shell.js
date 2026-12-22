@@ -470,8 +470,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.ownBallot = own;
     this.ownRevision = V.revision(own);
     const mine = list => (list || []).find(e => e.actor === this.actor) || null;
-    this.updateDraft(own, v, mine(tally.void) ? [] : mine(tally.ballots)?.choices);
+    const news = this.updateDraft(own, v, mine(tally.void) ? [] : mine(tally.ballots)?.choices);
     if (Array.isArray(v.options) && v.options.length >= 2) this.ensureBallot(v);
+    if (news) this.say(news, null, this.ballotStatus, "error");
     if (this.ballotHeading) this.updateBallot(shown, tally, own, { stale, conflict, allowed, diagnostics });
     this.renderOther(tally);
     this.updateOwner(v, api, unavailable, vote);
@@ -669,17 +670,18 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   updateDraft(own, v, counted) {
     const { mine } = this, ballot = this.draft = this.actor ? mine.begin("ballot", own) : mine?.ballot?.unsaved ? mine.ballot : null;
-    if (!ballot) { this.ticked = []; return; }
+    if (!ballot) { this.ticked = []; return ""; }
     const allowed = new Set(V.optionIds(v)), over = ["ended", "closed"].includes(this.vote?.phase);
+    let news = "";
     if (this.actor && this.writable) {
-      ballot.noOther = !allowed.has("other");
-      if (ballot.meet(own)) { this.clearBallot(true); this.say(BALLOT_STALE, null, this.ballotStatus, "error"); }
+      if (ballot.meet(own)) { this.clearBallot(true); news = BALLOT_STALE; }
       if (over && !ballot.written && !ballot.saving) ballot.restore();
-      if (ballot.noOther && !ballot.written && ballot.dirty) ballot.answer({ choices: ballot.choices.filter(id => allowed.has(id)) });
+      if (ballot.fit(allowed)) news ||= P.BALLOT_CHANGED;
     }
     this.ticked = (ballot.dirty && !over ? ballot.choices : counted || ballot.base.answer.choices).filter(id => allowed.has(id));
     this.wordingChanged = ballot.dirty && !!ballot.wording && ballot.wording !== V.ballotWording(v);
     if (this.wordingChanged) this.clearBallot(true);
+    return this.wordingChanged && news === P.BALLOT_CHANGED ? "" : news;
   }
 
   ensureBallot(v) {
