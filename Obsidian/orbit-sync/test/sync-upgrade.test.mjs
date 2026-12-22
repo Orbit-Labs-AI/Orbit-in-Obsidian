@@ -697,7 +697,7 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
         },
       },
     };
-    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder });
+    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder, engine: { changedSince: async () => false } });
     await store.load();
     const settled = await Promise.allSettled([store.resolve(cid, "keep"), store.resolve(cid, "keep")]);
     assert.equal(settled[0].status, "fulfilled");
