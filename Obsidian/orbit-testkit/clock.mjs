@@ -64,6 +64,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
   const powerListeners = new Set();
   const visibilityListeners = new Set();
   const frameHooks = new Set();
+  const errorSources = new Set();
   let renderId = 0;
   const waiters = [];
   const goals = [];
@@ -74,7 +75,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     if (onError) onError(error);
     else thrown.push(error);
   };
-  const raise = () => throwAll(thrown.splice(0));
+  const raise = () => throwAll(allThrown());
 
   let group = null;
   const add = (kind, callback, waitMs, args = [], extra = {}) => {
@@ -210,9 +211,10 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     const waiting = clock.describe();
     return new Error(waiting.length ? `The promise did not settle within ${goal.maxMs} ms; still planned:\n${waiting.join("\n")}` : "The promise can never settle: no timer, frame, idle callback or file operation is left to wake it");
   };
+  const allThrown = () => [...thrown.splice(0), ...[...errorSources].flatMap(source => source())];
   const finish = (goal, error = null) => {
     goals.splice(goals.indexOf(goal), 1);
-    const broken = thrown.splice(0);
+    const broken = allThrown();
     if (broken.length) goal.reject(broken.length === 1 ? broken[0] : new AggregateError(broken, `${broken.length} callbacks of the clock threw; the first: ${broken[0]?.message ?? broken[0]}`));
     else if (error) goal.reject(error);
     else goal.resolve(goal.ran);
@@ -273,6 +275,10 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     onVisibility(listener) {
       visibilityListeners.add(listener);
       return () => visibilityListeners.delete(listener);
+    },
+    errorsFrom(source) {
+      errorSources.add(source);
+      return () => errorSources.delete(source);
     },
     settle,
     advance(ms = 0) {
@@ -423,6 +429,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
         wantFrame,
         onFrame: clock.onFrame,
         onVisibility: clock.onVisibility,
+        errorsFrom: clock.errorsFrom,
         hide: clock.hide,
         show: clock.show,
         get hidden() { return hidden; },
@@ -497,6 +504,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       powerListeners.clear();
       visibilityListeners.clear();
       frameHooks.clear();
+      errorSources.clear();
     },
   };
   return printsAs(clock, () => `clock at ${new RealDate(wallMs).toISOString()} with ${entries.size} planned`);

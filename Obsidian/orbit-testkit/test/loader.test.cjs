@@ -210,6 +210,12 @@ describe("globals of a sandbox", () => {
     assert.throws(() => active.fail(), error => error.stack.includes(`${file("src/active.js")}:4:`));
   });
 
+  it("lets a module give one of its own functions the name of a global, as a script in a window may", t => {
+    const file = moduleTree(t, { "src/own.js": "const sleep = () => \"mine\";\nfunction nextFrame() { return Date.now(); }\nmodule.exports = { sleep, nextFrame };\n" });
+    const own = createSandbox({}, { globals: { sleep: () => "the window's", nextFrame: () => {}, Date: { now: () => 7 } } }).require(file("src/own.js"));
+    assert.deepEqual([own.sleep(), own.nextFrame()], ["mine", 7]);
+  });
+
   it("uses a window as globalThis when the globals bring one", t => {
     const file = moduleTree(t, CLOCKED);
     const window = { Date };

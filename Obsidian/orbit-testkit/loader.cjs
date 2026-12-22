@@ -40,23 +40,27 @@ function resolveRelative(fromFile, specifier) {
   return found;
 }
 
-function compile(source, parameters, isLive, filename) {
-  if (!isLive) return vm.compileFunction(source, parameters, { filename });
-  return vm.compileFunction(`with (${LIVE_SCOPE}) return function (${parameters.join(", ")}) {${source}\n}`, [LIVE_SCOPE], { filename });
+function compile(source, names, isLive, filename) {
+  if (!names.length) {
+    const factory = vm.compileFunction(source, MODULE_PARAMETERS, { filename });
+    return () => factory;
+  }
+  const inner = `return function (${MODULE_PARAMETERS.join(", ")}) {${source}\n}`;
+  return vm.compileFunction(isLive ? `with (${LIVE_SCOPE}) ${inner}` : inner, [LIVE_SCOPE, ...names], { filename });
 }
 
-function compiledFactory(filename, suffix, { names, live }, text) {
+function compiledFactory(filename, suffix, { names, values, live }, text) {
   const liveNames = live ? Object.keys(live).filter(name => new RegExp(`\\b${name}\\b`).test(text)) : [];
   const isLive = liveNames.length > 0;
   const cacheKey = [filename, suffix, isLive, ...names].join("\u0000");
   const source = text + suffix;
   let known = compiledFactories.get(cacheKey);
   if (known?.source !== source) {
-    known = { source, factory: compile(source, [...MODULE_PARAMETERS, ...names], isLive, filename) };
+    known = { source, factoryFor: compile(source, names, isLive, filename) };
     compiledFactories.set(cacheKey, known);
     compiledFactoryCount += 1;
   }
-  return isLive ? known.factory(live) : known.factory;
+  return known.factoryFor(live, ...values);
 }
 
 function compiledModuleCount() {
@@ -110,7 +114,7 @@ function loadModule(filename, scope, suffix = "") {
   };
   const factory = compiledFactory(filename, suffix, scope.globalParameters, text);
   try {
-    factory(localRequire, loaded, loaded.exports, filename, path.dirname(filename), ...scope.globalParameters.values);
+    factory(localRequire, loaded, loaded.exports, filename, path.dirname(filename));
   } catch (error) {
     cache.delete(filename);
     throw error;

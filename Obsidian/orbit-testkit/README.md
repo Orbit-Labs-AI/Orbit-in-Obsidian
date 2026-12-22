@@ -21,6 +21,7 @@ A test imports what it needs by path. The examples below are complete files for 
 | `schedule.mjs` | `explore()`: the orders in which pending operations can finish |
 | `crash.mjs` | `everyCrash()`: the end of a program at every write |
 | `git.mjs`, `devices.mjs` | Real Git with a remote and clones; devices with the real Orbit Sync engine |
+| `dom.mjs` | Windows and documents as strict as a browser, a person who clicks, types and drags, and Obsidian's DOM helpers |
 | `comparisons.mjs`, `print.mjs`, `process-guard.mjs` | Short failures and a limit on memory |
 
 ## Loader and clock
@@ -164,6 +165,39 @@ test("two members who change different lines of a note keep both changes", async
 ```
 
 `team.random({ seed, steps })` lets the devices edit and sync at random and prints the story when a check fails. `device.faults.fail("git push", { code: GIT_FAILURES.offline })` breaks a command, `device.restart()` quits and starts, `team.unchanged(path, text)` checks what a member may not change. `nothingLost()` looks for lines written through `write` and `edit` in notes, conflict records and kept copies. The devices run the engine only, without Orbit Sync's shell, an editor or the edit rules.
+
+## DOM
+
+`createDom({ clock })` gives a window and its document, and `globals()` hands them to a sandbox. Nothing global is touched, so two devices can each have their own.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createDom } from "../../orbit-testkit/dom.mjs";
+
+test("the Enter that ends a composition does not send the reply", () => {
+  const dom = createDom();
+  const sent = [];
+  const reply = dom.document.body.createEl("textarea");
+  reply.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) sent.push(reply.value);
+  });
+  dom.click(reply);
+  dom.compose(["n", "ni"], "你", { key: "Enter" });
+  assert.deepEqual(sent, []);
+  dom.press("Enter");
+  assert.deepEqual(sent, ["你"]);
+});
+```
+
+66 small programs ran in Chrome with real clicks, keys, compositions and drags; a test holds this DOM to the recorded answers (`test/helpers/record-dom-answers.mjs` records them again). So `children` is live and no array, `style.width = 10` changes nothing, a removed element loses the focus with a `blur`, and `focus()` ignores what is hidden, disabled or inert.
+
+- **Acting as a person:** `click`, `rightClick`, `hover`, `type`, `press("Enter", { mod: true })`, `compose`, `paste`, `choose`, `drag`, `dropFiles`, `scroll`, `leaveWindow` and `comeBack`. They reach only what is shown and say why not. If a listener throws, the action throws; any other error fails the next step of the clock. `element.click()` stays what code does.
+- **Size and style:** `<style>` elements and `dom.css(".row", { height: "28px" })` count, with weight, variables and media questions. The layout is simple: blocks stand below each other, a flex row stands side by side, and a character is 8 by 20 pixels. `dom.place(element, { left, top, width, height })` sets a box by hand. Do not test looks here.
+- **Windows:** `openWindow()` opens a second one with classes of its own, as a pop-out has; `resize`, `setMedia({ dark: true })`, `hide` and `setOnline` change the surroundings.
+- **Leftovers:** `const before = dom.snapshot()` and later `dom.leftovers(before)` name every listener, observer, element and class that stayed.
+
+What the DOM lacks fails loudly: shadow trees, pseudo-elements, `execCommand`, unknown media features and unknown style names.
 
 ## Short failures and memory
 

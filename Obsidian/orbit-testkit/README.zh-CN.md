@@ -21,6 +21,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `schedule.mjs` | `explore()`：未完成的操作可能以哪些顺序结束 |
 | `crash.mjs` | `everyCrash()`：让程序在每一次写入处结束 |
 | `git.mjs`、`devices.mjs` | 真实的 Git，含远端和克隆；运行真实 Orbit Sync 引擎的多台设备 |
+| `dom.mjs` | 与浏览器一样严格的窗口和文档，会点击、打字、拖动的“人”，以及 Obsidian 的 DOM 辅助函数 |
 | `comparisons.mjs`、`print.mjs`、`process-guard.mjs` | 简短的失败信息与内存上限 |
 
 ## 加载器与时钟
@@ -164,6 +165,39 @@ test("two members who change different lines of a note keep both changes", async
 ```
 
 `team.random({ seed, steps })` 让各设备随机编辑和同步，检查失败时打印全过程。`device.faults.fail("git push", { code: GIT_FAILURES.offline })` 让某条命令失败，`device.restart()` 退出后重新启动，`team.unchanged(path, text)` 检查成员无权修改的内容没有变。`nothingLost()` 在笔记、冲突记录和保留副本里查找通过 `write` 和 `edit` 写下的每一行。这些设备只运行同步引擎，不含 Orbit Sync 的界面部分、编辑器和编辑规则。
+
+## DOM
+
+`createDom({ clock })` 给出一个窗口和它的文档，`globals()` 把它们交给沙箱。它不改任何全局变量，所以两台设备可以各有一套。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createDom } from "../../orbit-testkit/dom.mjs";
+
+test("the Enter that ends a composition does not send the reply", () => {
+  const dom = createDom();
+  const sent = [];
+  const reply = dom.document.body.createEl("textarea");
+  reply.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) sent.push(reply.value);
+  });
+  dom.click(reply);
+  dom.compose(["n", "ni"], "你", { key: "Enter" });
+  assert.deepEqual(sent, []);
+  dom.press("Enter");
+  assert.deepEqual(sent, ["你"]);
+});
+```
+
+有 66 段小程序在 Chrome 里用真实的点击、按键、输入法和拖动跑过，测试要求这个 DOM 的回答与录下的完全一致（`test/helpers/record-dom-answers.mjs` 可以重新录制）。因此 `children` 会随文档变化，也不是数组；`style.width = 10` 不起作用；有焦点的元素被移除时会收到 `blur`；`focus()` 对隐藏、禁用或 inert 的元素无效。
+
+- **像人一样操作：** `click`、`rightClick`、`hover`、`type`、`press("Enter", { mod: true })`、`compose`、`paste`、`choose`、`drag`、`dropFiles`、`scroll`、`leaveWindow`、`comeBack`。它们只碰得到显示出来的东西，碰不到时会说明原因。监听函数抛错，这个动作就抛错；其他错误会让时钟的下一步失败。`element.click()` 仍然是代码自己触发的点击。
+- **尺寸与样式：** `<style>` 元素和 `dom.css(".row", { height: "28px" })` 都生效，包括权重、变量和媒体查询。布局很简单：块上下排列，flex 行左右排列，一个字符 8×20 像素。`dom.place(element, { left, top, width, height })` 可以手动指定位置。外观不要在这里测。
+- **窗口：** `openWindow()` 打开第二个窗口，它像弹出窗口一样有自己的一套类；`resize`、`setMedia({ dark: true })`、`hide` 和 `setOnline` 改变周围环境。
+- **残留：** 先 `const before = dom.snapshot()`，之后用 `dom.leftovers(before)` 列出留下的每个监听函数、观察器、元素和类名。
+
+这个 DOM 没有的东西会直接报错：shadow 树、伪元素、`execCommand`、不认识的媒体特性和样式名。
 
 ## 简短的失败信息与内存
 
