@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { recordingEnvironment } from "../../../orbit-testkit/impact.mjs";
 import { OBSIDIAN_ROOT } from "./bundle-host.mjs";
 import { LOWER_RATCHETS_COMMAND, lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
 
@@ -35,7 +36,7 @@ export function currentEngine() {
 async function runProbe(script, args, { nodeFlags = [], obsidianRoot = OBSIDIAN_ROOT } = {}) {
   const rootArgs = obsidianRoot === OBSIDIAN_ROOT ? [] : ["--root", obsidianRoot];
   const { stdout } = await execFileAsync(process.execPath, [...nodeFlags, script, ...args, ...rootArgs], {
-    env: { PATH: process.env.PATH ?? "", TZ: PROBE_TIME_ZONE },
+    env: { PATH: process.env.PATH ?? "", TZ: PROBE_TIME_ZONE, ...recordingEnvironment() },
     maxBuffer: PROBE_OUTPUT_LIMIT_BYTES,
     timeout: PROBE_TIMEOUT_MS,
   });

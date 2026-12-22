@@ -6,6 +6,7 @@ const { archivedPath, hiddenPath, stableId } = require("./markdown");
 const { PLACES, place, recordAt, monthFolder, inStore, within: sWithin } = require("./store-layout");
 const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
+const { teamFileReader } = require("./team-file");
 const { newId, isUuid } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { t } = require("../orbit-core/runtime/i18n");
@@ -734,6 +735,8 @@ class LifecycleMonitor {
   }
   async declarations() {
     const ad = this.app?.vault?.adapter, p = teamConfigPath(rootNames(this.app), "registries.json");
+    const sync = teamFileReader(this.app);
+    if (sync) return { path: p, ...parseDeclarations(await sync.readTeamFile("registries.json")) };
     if (!ad || !await ad.exists(p)) { this.decC = null; return { path: p, registries: [], retentionDays: 30, errors: [] }; }
     let sm = "";
     try { sm = typeof ad.stat === "function" ? statK(await ad.stat(p)) : ""; } catch {}

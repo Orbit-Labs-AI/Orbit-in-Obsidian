@@ -51,7 +51,7 @@ test("a registry that keeps changing is left alone, reported as waiting, and rep
 
 test("the registry repair looks at Orbit Sync again right before it writes", async t => {
   let behind = 0;
-  const device = await maintainer(t, { sync: { status: () => ({ behind, waitingMerge: [], conflicts: 0 }) } });
+  const device = await maintainer(t, { sync: { readTeamFile: async () => DECLARATION, status: () => ({ behind, waitingMerge: [], conflicts: 0 }) } });
   await device.vault.rename(device.file("Attachments/old.png"), "Attachments/new.png");
   const before = device.textOf(REGISTRY);
   device.gate.faults.after("read", { path: REGISTRY }, () => { behind = 1; });

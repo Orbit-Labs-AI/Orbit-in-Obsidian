@@ -8,6 +8,8 @@ Orbit in Obsidian Team 的测试部件。每个部件可以单独用，也可以
 node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 ```
 
+运行器用 `impact.mjs` 和 `record-inputs.mjs` [筛选受影响的测试并统计各文件耗时](../orbit-collab-core/docs/testing.md#离线测试)，测试文件不必导入这两个模块。
+
 测试按路径导入需要的部件。下面每个例子都是完整的文件，可以直接放进某个包的 `test/` 文件夹；本包有一个测试会把它们全部跑一遍。
 
 | 文件 | 提供什么 |

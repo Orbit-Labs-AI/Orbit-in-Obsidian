@@ -161,10 +161,11 @@ shape it has.
   its banner and the MIT block only. `test/comment-policy.test.mjs` enforces the rule; its `PENDING_ROOTS` lists the
   files that held comments before the rule and only shrinks (it is empty).
 - Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` runs `build.mjs --check` and then
-  `test/run-suites.mjs`, which runs every test file of the twelve suite folders (`orbit-core`, `orbit-collab-core` and
+  `test/run-suites.mjs`, which runs every test file of the suite folders (`orbit-testkit`, `orbit-core`, `orbit-collab-core` and
   the ten plugins; never `orbit-personal`) in one `node --test` with a 60 s limit per test and a leak guard that fails
   a file which leaves a timer armed after its last test. `node Obsidian/orbit-collab-core/test/run-suites.mjs
-  orbit-board orbit-sync` runs some folders and `--list` prints the files it would run. Each plugin's `npm test` runs
+  orbit-board orbit-sync` runs some folders and `--list` prints the files it would run. Use the [offline suite options](testing.md#offline-suites)
+  for local selection, isolation, shuffling and timing, never to narrow a release run. Each plugin's `npm test` runs
   its own folder (Orbit Comments' runs the collab-core, Identity and Comments folders), and `node --test
   scripts/release-policy.test.mjs` checks the release policy. Add tests only on the maintainer's request; update
   existing tests when behavior changes on purpose.
