@@ -4,7 +4,7 @@ const { MarkdownRenderChild, editorLivePreviewField, editorInfoField } = require
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
-const { LINE_PREFIX, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = require('./links');
+const { LINE_PREFIX, protectedLines, insideBlock, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = require('./links');
 const { setCardWidth } = require('./render');
 const { refusalOf } = require('./controls');
 
@@ -58,6 +58,10 @@ class CardWidget extends WidgetType {
     return host;
   }
 
+  destroy(dom) {
+    if (this.ref.provider.id === 'github') this.plugin.unwatch(dom);
+  }
+
   updateDOM(dom, view) {
     const card = dom.orbitCard;
     if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;
@@ -109,7 +113,7 @@ function cardDecorations(plugin, view) {
       if (ref) {
         tree ??= syntaxTree(state);
         if (lineTo > tree.length) pending = true;
-        if (!matchSyntax(tree.resolveInner(lineFrom + m.start, 1), CODE_NODE)) {
+        else if (!matchSyntax(tree.resolveInner(lineFrom + m.start, 1), CODE_NODE)) {
           builder ??= new RangeSetBuilder();
           lines.push([lineFrom, lineTo]);
           const editing = hitsLine(ranges, lineFrom, lineTo);
@@ -163,7 +167,8 @@ function lineEdge(node, next) {
 function noteSource(text) {
   if (lastNote.text !== text) {
     const norm = text.replace(/\r\n?/g, '\n');
-    lastNote = { text, lines: norm.split('\n'), digest: sectionDigest(norm) };
+    const lines = norm.split('\n');
+    lastNote = { text, lines, blocked: protectedLines(lines), digest: sectionDigest(norm) };
   }
   return lastNote;
 }
@@ -180,10 +185,11 @@ function renderLinks(plugin, el, ctx) {
   let section = null;
   const rawLinks = [];
   if (typeof info?.text === 'string') {
-    const { lines, digest } = noteSource(info.text);
+    const { lines, digest, blocked } = noteSource(info.text);
     const start = Number.isFinite(info.lineStart) ? Math.max(0, info.lineStart) : 0;
     const end = Math.min(lines.length - 1, Number.isFinite(info.lineEnd) ? info.lineEnd : lines.length - 1);
     for (let i = start; i <= end; i += 1) {
+      if (blocked[i]) continue;
       const link = parseLinkLine(lines[i]);
       if (link && isCard(link, plugin.settings.namedLinks)) rawLinks.push(link);
     }
@@ -204,6 +210,7 @@ function renderLinks(plugin, el, ctx) {
     const after = lineEdge(anchor, true);
     if (!after) continue;
     const idx = rawLinks.findIndex((l) => sameUrl(l.url, href) || sameUrl(l.url, ref.url));
+    if (section && idx < 0) continue;
     const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : null;
     const host = createDiv({ cls: 'tweet-card-host' });
     anchor.replaceWith(host);
@@ -219,44 +226,6 @@ function renderLinks(plugin, el, ctx) {
     };
     ctx.addChild(child);
   }
-}
-
-function unquoteLine(line) {
-  const s = String(line || '');
-  const prefix = /^(?:[ \t]{0,3}>[ \t]?)*/.exec(s)[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: s.slice(prefix.length) };
-}
-
-function insideBlock(editor, lineNo) {
-  const { fenceOpener, fenceCloses, fenceLeft, opensMathBlock, closesMathBlock } = require('../../orbit-core/markdown/fences');
-  let open = null;
-  for (let i = 0; i < lineNo; i += 1) {
-    const text = editor.getLine(i);
-    if (i === 0 && /^---\s*$/.test(text)) {
-      let end = 1;
-      while (end < lineNo && !/^(---|\.\.\.)\s*$/.test(editor.getLine(end))) end += 1;
-      if (end >= lineNo) return true;
-      i = end;
-      continue;
-    }
-    if (open) {
-      if (open.math) {
-        const { depth, rest } = unquoteLine(text);
-        if (depth < open.depth || (depth === open.depth && closesMathBlock(rest))) open = null;
-      } else if (fenceLeft(open, text) || fenceCloses(open, text)) {
-        open = null;
-      }
-      continue;
-    }
-    const fence = fenceOpener(text);
-    if (fence) {
-      open = fence;
-      continue;
-    }
-    const { depth, rest } = unquoteLine(text);
-    if (opensMathBlock(rest)) open = { math: true, depth };
-  }
-  return Boolean(open);
 }
 
 function pasteLink(plugin, evt, editor, info) {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -127,6 +127,27 @@ test("a build folder that lacks a plugin of the suite installs nothing and names
     assert.deepEqual(await installedIds(vault), []);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a later conflict, missing build or linked target stops the entire selection before installation starts", async t => {
+  for (const problem of ["existing", "missing", "link"]) {
+    const root = await scratch(problem);
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const out = await buildFolder(root);
+    const vault = await vaultAt(root, { communityPlugins: '["other"]\n' });
+    const plugins = path.join(vault, ".obsidian", "plugins");
+    const last = PLUGIN_IDS.at(-1);
+    const target = path.join(plugins, last);
+    await mkdir(target, { recursive: true });
+    if (problem === "missing") await rm(path.join(out, last, "styles.css"));
+    if (problem === "link") await symlink(path.join(out, last, "main.js"), path.join(target, "main.js"));
+    const result = await tool(INSTALLER, [vault, "--from", out, "--enable", ...(problem === "existing" ? [] : ["--replace"])]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Already installed|Missing regular build file|symlink/);
+    assert.deepEqual(await installedIds(vault), [last], problem);
+    assert.equal(result.stdout, "");
+    assert.equal(await readFile(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"), '["other"]\n');
   }
 });
 

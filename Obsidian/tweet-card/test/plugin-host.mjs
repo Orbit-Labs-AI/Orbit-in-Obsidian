@@ -1,4 +1,5 @@
 import { FakeElement } from "./fake-dom.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 export const MANIFEST = Object.freeze({ id: "orbit-tweet-card", name: "Orbit Cards", version: "0.0.5", dir: ".obsidian/plugins/orbit-tweet-card" });
 export const CACHE_PATH = `${MANIFEST.dir}/cache.json`;
@@ -53,6 +54,7 @@ export function makeApp({ files = {}, notes = {}, data = null, plugins = {}, ena
     loadLocalStorage: (key) => storage[key] ?? null,
     saveLocalStorage: (key, value) => { storage[key] = value; },
   };
+  printsAs(app, describeApp);
   return app;
 }
 

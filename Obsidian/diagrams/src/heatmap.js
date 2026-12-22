@@ -380,22 +380,26 @@ function roomOf(el) {
 class HeatmapMount {
   constructor(plugin, element, source, options) {
     Object.assign(this, { plugin, element, source, options: options || {}, drawn: null, id: `orbit-heatmap-${++hmSeq}` });
-    this.observe();
     this.draw();
-    if (!this.parked && !this.destroyed) plugin.heatmaps.add(this);
-    plugin.watchFonts(element.ownerDocument);
+    this.observe();
   }
 
   observe() {
     const { plugin, element: el } = this;
-    if (plugin.unloaded) return;
+    if (this.destroyed || plugin.unloaded || !el.isConnected) return this.park();
     const win = C.winOf(el);
-    if (this.parked) { this.parked = false; plugin.heatmaps.add(this); }
+    if (!plugin.heatmaps.has(this)) {
+      if (this.parked) this.parked = false;
+      plugin.heatmaps.add(this);
+      plugin.watchFonts(el.ownerDocument);
+    }
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver((es) => (el.isConnected ? this.refresh(false, es?.[es.length - 1]?.contentRect?.width) : this.park()));
-    this.observer.observe(el);
+    const observer = this.observer = new win.ResizeObserver((es) => {
+      if (observer === this.observer) this.refresh(false, es?.[es.length - 1]?.contentRect?.width);
+    });
+    observer.observe(el);
   }
 
   stop() { this.observer?.disconnect(); this.observer = this.win = null; this.plugin.heatmaps.delete(this); }

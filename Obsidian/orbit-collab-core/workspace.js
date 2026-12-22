@@ -1764,8 +1764,15 @@ class WorkspaceService {
     await this.vault.create(p, `${this.personalDocument(member)}\n${personalMod().emptyRegion()}`);
     return p;
   }
+  boardPageKind(path) {
+    const parsed = this.parsed?.get(path), file = this.fileAt(path);
+    if (!parsed?.stamp || this.restored || this.quarantine.has(path) || parsed.document.file !== file || parsed.stamp !== stampOf(file?.stat, true)) return "";
+    return parsed.document.source.boardKind || "";
+  }
   documentSnapshot(path, raw, pre = null) {
     const fm = pre?.fm ?? splitFrontmatter(raw, parseYaml).properties;
+    const boardKind = (personalMod().isPersonalTaskPath(path) || path.endsWith("/个人看板.md"))
+      && require("../orbit-core/collab/board-page").boardNoteKind(raw, path.slice(path.lastIndexOf("/") + 1));
     const documentHash = pre?.documentHash ?? digest(raw), editorHash = pre?.editorHash ?? editorHashOf(raw, documentHash);
     const meta = this.docMetaOf(path), priority = meta?.priority || fm.orbit_priority || undefined;
     return {
@@ -1774,7 +1781,7 @@ class WorkspaceService {
         editors: loginList(meta?.editors ?? fm.orbit_editors), ...(priority !== undefined ? { priority } : {}),
       },
       assignees: loginList(meta?.assignees ?? fm.orbit_assignees),
-      source: { path, documentHash, editorHash },
+      source: { path, documentHash, editorHash, ...(boardKind ? { boardKind } : {}) },
     };
   }
   async verifyCandidate(rec, actor) {
@@ -2680,10 +2687,11 @@ class WorkspaceService {
     catch { return true; }
   }
   setBoardLayout({ nodes } = {}) {
+    const actor = this.actor;
     const run = (this.boardQueue || Promise.resolve()).then(async () => {
-      this.assertWrite();
+      this.assertActor(actor);
       await this.indexReady();
-      const actor = this.actor;
+      this.assertActor(actor);
       const { parse: parseLayout, serialize: serializeLayout, merge: mergeLayout, node: layoutNode, fileName, MAX_NODES } = boardLayoutMod();
       if (!Array.isArray(nodes) || nodes.length > MAX_NODES || nodes.some(i => !layoutNode(i))) {
         fail("Provide nodes as a list of { id, x, y, at }: a task id, two finite numbers and an ISO time.");
@@ -2698,6 +2706,7 @@ class WorkspaceService {
       this.assertActor(actor);
       if (text !== before) {
         await this.ensureFolder(folder);
+        this.assertActor(actor);
         await adapter.write(p, text);
         (this.boardLists ||= new Map()).set(p, { stamp: "", list: parseLayout(text), written: true });
         if (!this.boardListing?.includes(p)) this.boardListing = null;

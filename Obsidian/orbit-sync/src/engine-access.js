@@ -3,14 +3,19 @@
 const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
-const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { boardPageExempt } = require("../../orbit-core/collab/board-page");
+const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { mergeFile } = require("./merge");
-const { keptFolder } = require("./protection");
+const { keptFolder, isProtected } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
   chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
   parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE, lf,
 } = require("./git");
+
+class SyncStop extends Error {
+  constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
+}
 
 class SyncWait extends Error {
   constructor(message, detail = "") {
@@ -21,6 +26,7 @@ class SyncWait extends Error {
   }
 }
 
+const WAITS = "pull";
 const TEXT = /\.(?:md|canvas)$/i, ID_FILE = /^[0-9a-f-]{36}$/, HASH_RE = /^[0-9a-f]{40,64}$/;
 const RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
@@ -153,6 +159,19 @@ class AccessPart {
     return refused;
   }
 
+  async refusalAt(p, action) {
+    const waiting = { reason: "loading", owners: [], pending: true };
+    try {
+      const protection = await this.hooks.protection?.(), guard = await this.hooks.access?.();
+      if (isProtected(p, protection?.rules)) return protection.hold ? waiting : { reason: "protected", owners: [], pending: false };
+      const refused = guard?.rules ? this.pathRefusals([p], () => action, guard).get(p) : null;
+      if (!refused) return null;
+      const context = { rules: guard.rules, enforce: true, protection: null, admins: guard.admins }, team = await this.accessContext();
+      const { held } = this.verdictOf({ path: p, action, before: await this.blobAt(`HEAD:${p}`), after: null, actor: guard.actor, context, follows: null, team });
+      return held ? { reason: guard.actor ? "folder" : "unknown", owners: refused.owners, pending: !guard.actor } : null;
+    } catch { return waiting; }
+  }
+
   async rememberMoves(held) {
     await this.loadPending();
     const now = new Map();
@@ -201,11 +220,7 @@ class AccessPart {
   }
 
   verdictOf({ path, action, before, after, actor, context, follows, team }) {
-    const board = team.memberRoot ? boardPage(path, team.memberRoot) : null;
-    if (board && memberFolderOk(board, team.members)) {
-      if (action === "create" && actor && board.login === actor) return { held: false };
-      if (action === "edit" && before && noteKind(before, board.page) === boardKind(board.page)) return { held: false };
-    }
+    if (boardPageExempt(path, action, actor, team, page => noteKind(before, page))) return { held: false };
     const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
     if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };
     if (action === "edit" && before && after) {
@@ -468,7 +483,8 @@ class AccessPart {
       if (res) return res;
     }
     let disk = null, stat = null;
-    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); } catch { disk = null; }
+    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); }
+    catch (err) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(err?.code)) return { done: false, records: [] }; }
     if (disk === null) return { done: true, records: [] };
     let res = mergeFile({ path: p, base, ours: disk, theirs, now: new Date(at) });
     if (res.copies.length) res = mergeFile({ path: p, base, ours: disk, theirs, theirsLogin: await this.lastAuthor(theirsPath), now: new Date(at) });
@@ -650,9 +666,9 @@ class AccessPart {
     }
   }
 
-  async writeJson(rel, val) {
+  async writeJson(rel, val, opts) {
     const file = this._gitRel(rel), tmp = `${file}.tmp`;
-    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`);
+    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`, opts);
     await this.fs.rename(tmp, file);
   }
 
@@ -680,7 +696,7 @@ class AccessPart {
     const v = read.value || {};
     const fill = (src, dest, parse) => { for (const [k, i] of Object.entries(src || {})) { const val = parse(i); if (val !== null) dest.set(k, val); } };
     fill(v.paths, this.pendingHeld, i => (typeof i?.base === "string"
-      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: "editor" } : {}) }
+      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(["editor", WAITS].includes(i.kind) ? { kind: i.kind } : {}), ...(HASH_RE.test(i.before) ? { before: i.before } : {}) }
       : null));
     fill(v.aside, this.heldAside, i => (typeof i?.file === "string" && ID_FILE.test(i.file) ? { file: i.file, at: num(i.at) } : null));
     fill(v.orphans, this.heldOrphans, num);
@@ -698,7 +714,7 @@ class AccessPart {
       ...(this.heldAside?.size ? { aside: Object.fromEntries(this.heldAside) } : {}),
       ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
       ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}),
-    });
+    }, { flush: true });
   }
 
   async dropPending(paths) {
@@ -717,13 +733,15 @@ class AccessPart {
       if (kept.length) await this.restoreAside(kept, { pulled: false });
       if (gone.length) await this.restoreAside(gone, { pulled: true });
     }
-    if (!pending.size) return;
+    await this.landLate();
+    if (![...pending.values()].some(i => i.kind !== WAITS)) return;
     const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
     const late = i => i.kind === "editor" && at - i.at >= TYPING_FILE_MS;
-    const session = await this.openEditors("", "", async () => [...pending].filter(([, i]) => !late(i)).map(([p]) => p));
+    const session = await this.openEditors("", "", async () => [...pending].filter(([, i]) => i.kind !== WAITS && !late(i)).map(([p]) => p));
     let changed = false;
     try {
       for (const [p, item] of [...pending]) {
+        if (item.kind === WAITS) continue;
         try {
           const res = await this.mergeHeld(p, item.base, late(item) ? null : session, at, item.from || p, { deadline, settle: late(item) });
           records.push(...res.records);
@@ -1063,7 +1081,7 @@ class AccessPart {
 }
 
 module.exports = {
-  AccessPart, SyncWait, SPECIAL, HASH_RE,
+  AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE,
   EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS,
   BLOB_BATCH_BYTES, chunksOf,
 };

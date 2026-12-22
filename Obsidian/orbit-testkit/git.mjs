@@ -13,7 +13,7 @@ const WRITING = new Set([
   "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "clone", "commit", "commit-graph", "commit-tree", "fetch", "gc", "init", "maintenance",
   "merge", "mv", "pull", "push", "read-tree", "rebase", "reset", "restore", "revert", "rm", "stash", "switch", "tag", "update-index", "update-ref", "write-tree",
 ]);
-const HOLDS_INDEX = new Set(["add", "checkout", "commit", "merge", "mv", "read-tree", "reset", "restore", "rm", "stash", "switch", "update-index"]);
+const HOLDS_INDEX = new Set(["add", "checkout", "commit", "merge", "mv", "read-tree", "reset", "restore", "rm", "stash", "switch", "update-index", "write-tree"]);
 
 let gitBinary = null;
 export function realGit() {

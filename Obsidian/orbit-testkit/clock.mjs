@@ -34,15 +34,13 @@ function excerptOf(callback) {
 }
 
 function dateClass(wallNow) {
-  return class Date extends RealDate {
-    constructor(...args) {
-      if (args.length === 0) super(wallNow());
-      else super(...args);
-    }
-    static now() {
-      return wallNow();
-    }
+  const Own = function Date(...args) {
+    if (!new.target) return String(new RealDate(wallNow()));
+    return Reflect.construct(RealDate, args.length ? args : [wallNow()], new.target);
   };
+  Object.setPrototypeOf(Own, RealDate);
+  Object.defineProperties(Own, { prototype: { value: RealDate.prototype }, length: { value: RealDate.length }, now: { value: () => wallNow(), writable: true, configurable: true } });
+  return Own;
 }
 
 function throwAll(errors) {
@@ -64,6 +62,10 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
   const entries = new Map();
   const thrown = [];
   const powerListeners = new Set();
+  const visibilityListeners = new Set();
+  const frameHooks = new Set();
+  const errorSources = new Set();
+  let renderId = 0;
   const waiters = [];
   const goals = [];
   let pumping = false;
@@ -73,7 +75,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     if (onError) onError(error);
     else thrown.push(error);
   };
-  const raise = () => throwAll(thrown.splice(0));
+  const raise = () => throwAll(allThrown());
 
   let group = null;
   const add = (kind, callback, waitMs, args = [], extra = {}) => {
@@ -113,8 +115,9 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
   };
 
   const throttled = entry => hidden && (entry.kind === "timeout" || entry.kind === "interval");
+  const isFrame = entry => entry.kind === "frame" || entry.kind === "render";
   const dueAt = entry => {
-    if (entry.kind === "frame") return hidden ? Infinity : entry.at;
+    if (isFrame(entry)) return hidden ? Infinity : entry.at;
     if (entry.kind === "idle") return hidden ? entry.deadlineAt : Math.min(entry.at, entry.deadlineAt);
     return throttled(entry) ? Math.ceil(entry.at / throttleMs) * throttleMs : entry.at;
   };
@@ -149,11 +152,31 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       fail(error);
     }
   };
+  const wantFrame = () => {
+    if (entries.has(renderId)) return;
+    frameAt ??= awakeMs + FRAME_MS;
+    const before = group;
+    group = null;
+    renderId = add("render", () => {}, frameAt - awakeMs);
+    group = before;
+  };
+  const tellHooks = stage => {
+    for (const hook of [...frameHooks]) {
+      try {
+        hook[stage]?.();
+      } catch (error) {
+        fail(error);
+      }
+    }
+  };
   const runFrame = () => {
-    frameAt = null;
+    entries.delete(renderId);
+    tellHooks("before");
     const batch = [...entries.values()].filter(entry => entry.kind === "frame");
+    frameAt = null;
     const startedAt = monotonicMs;
     for (const entry of batch) if (entries.delete(entry.id)) call(entry, startedAt);
+    tellHooks("after");
     return batch.length;
   };
   const runIdle = (entry, budgetMs = IDLE_BUDGET_MS) => {
@@ -163,7 +186,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     call(entry, { didTimeout, timeRemaining: () => (didTimeout ? 0 : Math.max(0, endsAt - awakeMs)) });
   };
   const run = entry => {
-    if (entry.kind === "frame") return runFrame();
+    if (isFrame(entry)) return runFrame();
     if (entry.kind === "idle") {
       runIdle(entry);
       return 1;
@@ -188,9 +211,10 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     const waiting = clock.describe();
     return new Error(waiting.length ? `The promise did not settle within ${goal.maxMs} ms; still planned:\n${waiting.join("\n")}` : "The promise can never settle: no timer, frame, idle callback or file operation is left to wake it");
   };
+  const allThrown = () => [...thrown.splice(0), ...[...errorSources].flatMap(source => source())];
   const finish = (goal, error = null) => {
     goals.splice(goals.indexOf(goal), 1);
-    const broken = thrown.splice(0);
+    const broken = allThrown();
     if (broken.length) goal.reject(broken.length === 1 ? broken[0] : new AggregateError(broken, `${broken.length} callbacks of the clock threw; the first: ${broken[0]?.message ?? broken[0]}`));
     else if (error) goal.reject(error);
     else goal.resolve(goal.ran);
@@ -241,7 +265,20 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
     now: () => wallMs,
     monotonic: () => monotonicMs,
     get size() {
-      return entries.size;
+      return entries.size - Number(entries.has(renderId));
+    },
+    wantFrame,
+    onFrame(hook) {
+      frameHooks.add(hook);
+      return () => frameHooks.delete(hook);
+    },
+    onVisibility(listener) {
+      visibilityListeners.add(listener);
+      return () => visibilityListeners.delete(listener);
+    },
+    errorsFrom(source) {
+      errorSources.add(source);
+      return () => errorSources.delete(source);
     },
     settle,
     advance(ms = 0) {
@@ -325,12 +362,16 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       wallMs += ms;
     },
     hide({ everyMs = HIDDEN_THROTTLE_MS } = {}) {
+      const changed = !hidden;
       hidden = true;
       throttleMs = everyMs;
+      if (changed) for (const listener of [...visibilityListeners]) listener("hidden");
     },
     show() {
+      const changed = hidden;
       hidden = false;
       if (frameAt !== null && frameAt < awakeMs) frameAt = awakeMs;
+      if (changed) for (const listener of [...visibilityListeners]) listener("visible");
     },
     get hidden() {
       return hidden;
@@ -361,7 +402,7 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       return clock.pending().map(({ kind, inMs, callback }) => `${kind} in ${inMs} ms: ${excerptOf(callback)}`);
     },
     assertIdle({ allow = [] } = {}) {
-      const left = clock.pending().filter(entry => !allow.includes(entry.kind));
+      const left = clock.pending().filter(entry => entry.kind !== "render" && !allow.includes(entry.kind));
       assert.deepEqual(left.map(({ kind, inMs, callback }) => `${kind} in ${inMs} ms: ${excerptOf(callback)}`), [], "Nothing may stay planned on the clock");
     },
     clearAll() {
@@ -384,6 +425,14 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
         now: () => wallMs + offsetMs,
         monotonic: () => monotonicMs,
         random,
+        platform,
+        wantFrame,
+        onFrame: clock.onFrame,
+        onVisibility: clock.onVisibility,
+        errorsFrom: clock.errorsFrom,
+        hide: clock.hide,
+        show: clock.show,
+        get hidden() { return hidden; },
         ...host,
         ...planned,
         globals: () => clock.globals({ offsetMs, host: { ...host, ...planned }, plan: mine(add) }),
@@ -453,6 +502,9 @@ export function createClock({ now = DEFAULT_NOW, platform = "darwin", onError = 
       closed = true;
       clock.clearAll();
       powerListeners.clear();
+      visibilityListeners.clear();
+      frameHooks.clear();
+      errorSources.clear();
     },
   };
   return printsAs(clock, () => `clock at ${new RealDate(wallMs).toISOString()} with ${entries.size} planned`);

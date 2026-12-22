@@ -6,7 +6,7 @@ import { checkSites, classIndex, isMemberName, isName, isPunct, javaScriptOf, so
 const DIRTY_FLAG_RULE = "A view of an Orbit plugin has no property dirty, no method isDirty and no semaphores.dirty: Orbit Sync reads them as unsaved work before it reloads a plugin (development.md, Compatibility).";
 const DIRTY_FLAGS = new Set(["dirty", "isDirty", "semaphores"]);
 const VIEW_BASES = new Set(["ItemView", "View", "FileView", "TextFileView", "EditableFileView", "MarkdownView"]);
-const DIRTY_FLAG_READERS = Object.freeze(["orbit-sync/src/config-apply.js"]);
+const DIRTY_FLAG_READERS = Object.freeze(["orbit-sync/src/config-apply.js", "orbit-core/storage/open-editor.js"]);
 const MEMBER_FOLLOWERS = new Set(["=", ";", "(", "}"]);
 
 function dirtyFlagSites(model, isView) {
@@ -62,12 +62,13 @@ describe("views carry no unsaved-work flag", () => {
     assert.ok(result.ok, result.message);
   });
 
-  it("the readers of the flags are Orbit Sync's modules that exist", () => {
+  it("the readers of the flags exist, and read them from a view instead of declaring one", () => {
     const files = new Set(sourceFiles());
     for (const reader of DIRTY_FLAG_READERS) {
       assert.ok(files.has(reader), `${reader} is a source file`);
       const model = javaScriptOf(reader);
-      assert.ok(model.tokens.some((token, index) => isName(token, "semaphores") && isPunct(model.tokens[index - 1], ".")), `${reader} reads view.semaphores`);
+      assert.ok(model.tokens.some((token, index) => DIRTY_FLAGS.has(token.value) && isMemberName(model, index)), `${reader} reads a flag of a view`);
+      assert.deepEqual(model.classes.filter(cls => VIEW_BASES.has(cls.superName)), [], `${reader} declares no view`);
     }
   });
 });
