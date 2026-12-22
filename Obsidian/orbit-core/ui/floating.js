@@ -79,7 +79,7 @@ function overlayPosition({ box, width, height, viewportWidth, viewportHeight, pl
   return { left: Math.round(left), top: Math.round(top), side: up ? "top" : "bottom" };
 }
 
-const within = (entry, target) => contains(entry.el, target) || contains(entry.anchor, target) || contains(entry.referenceNode?.(), target);
+const within = (entry, target) => contains(entry.el, target) || contains(entry.referenceNode?.() || entry.anchor, target);
 const topmost = (reg, tooltips = true) => {
   for (let i = reg.stack.length - 1; i >= 0; i--) if (tooltips || reg.stack[i].kind !== "tooltip") return reg.stack[i];
   return null;

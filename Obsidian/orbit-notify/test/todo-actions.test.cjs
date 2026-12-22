@@ -189,6 +189,16 @@ test("a card that is drawn again leaves the date picker open with what was typed
   assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
 }));
 
+test("a press on the card beside its button closes the date picker and saves the date that was typed, as any press outside the picker does", t => onBoard(t, async (s, env) => {
+  s.typeDate("2026-12-01");
+  env.fire(s.button("complete"), "pointerdown", { button: 0 });
+  assert.ok(pickerIn(env), "the picker stands at this button");
+  env.fire(s.card().querySelector(".orbit-notify-card-title"), "pointerdown", { button: 0 });
+  await env.clock.settle();
+  assert.ok(!pickerIn(env));
+  assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
+}));
+
 test("Set due date chosen from a menu that was open before its card was drawn again opens the picker, and says so when the to-do has left", t => onBoard(t, async (s, env) => {
   const { run } = s.view.menus.get(taskRow.id).find(item => item.action === "due");
   s.pull("pulled", { priority: "high" });
