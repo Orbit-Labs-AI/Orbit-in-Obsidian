@@ -107,7 +107,7 @@ async function removeBinding(plugin, project, anchor) {
 function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSaved = null } = {}) {
   const { Notice, Setting } = require("obsidian");
   if (!plugin.isMaintainer()) { new Notice(t("Only maintainers bind project folders.")); return null; }
-  const { dialog } = require("../../orbit-core/ui/structures");
+  const { ownDialog } = require("./own-dialog");
   const { runBusy } = require("../../orbit-core/ui/loading");
   const kit = require("../../orbit-core/collab/ui-kit");
   const exceptId = existing?.id || "";
@@ -132,7 +132,7 @@ function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSav
     if (!idEdited && ctrls.id) { draft.id = cf || cr ? bindings.suggestId(cf || draft.name, openedWith, cr) : ""; ctrls.id.setValue(draft.id); }
   };
 
-  handle = dialog(plugin.app, {
+  handle = ownDialog(plugin, {
     title: existing ? t("Edit repository binding") : t("Bind GitHub repository"),
     hero: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
     size: "narrow", className: "op-bind", cancel: true,

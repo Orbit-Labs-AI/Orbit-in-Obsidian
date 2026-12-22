@@ -24,6 +24,8 @@ Orbit Identity requires no separate account server, password prompt, or browser 
 - **Roster matching**: Email addresses or usernames registered in `Collaboration/team.json` map cleanly to your member profile even on custom corporate email domains.
 - **Consistent attribution across humans and agents**: Local AI agents query the same active identity before working on your behalf and record `Assisted-by` commit trailers so human writing and agent assistance stay clearly distinguished in team statistics and audit logs.
 
+**When the Git account changes while a dialog is open.** The dialog hides what was typed and says which account started it. The text is there again when that account is back, unless the dialog was closed meanwhile. This holds for tasks, notices, new decisions, your member card, new notes, page permissions and project bindings.
+
 ### Team Roster, Roles, and Authorship Attribution
 
 **Identity and members** (the status bar's person, or the command **Open identity and collaboration status**) lists the team as rows with each member's avatar, name, login and badges; choose a row to open the member's profile. When notes could not be read for tasks, it explains each one: why in plain words, on which line, and three ways out: **Open at the line** to repair it, **Edit history** to bring back what was lost, and **Check again** once it is fixed. Orbit keeps the tasks it read from such a note last and never changes the note itself.

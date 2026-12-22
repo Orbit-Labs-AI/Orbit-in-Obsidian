@@ -35,6 +35,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
   () => require("./catalog").LOCAL_CATALOG,
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 const ORBIT_SHARED = Symbol.for("orbit.shared.v1");
