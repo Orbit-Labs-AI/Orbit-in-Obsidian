@@ -24,10 +24,7 @@ async function createPageHost(t, {
   for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
   const load = host.sandbox().source;
   const Identity = load("orbit-identity/src/plugin.js");
-  class PageIdentity extends Identity {
-    onload() {}
-    onunload() { this.extension?.dispose(); this.access?.dispose(); }
-  }
+  class PageIdentity extends Identity { onload() {} }
   const plugin = new PageIdentity(app, load("orbit-identity/manifest.json"));
   t.after(async () => {
     plugin.unload();
@@ -46,7 +43,7 @@ async function createPageHost(t, {
   Object.assign(plugin, {
     disposed: false, layoutStarted: true, settingsTrusted: true, lifetime: new AbortController(), changed() {},
     settings: { autoAttributeNewNotes: true, excludedFolders: [], language: "en" }, devices: new Map(), deviceId: () => "11111111-1111-4111-8111-111111111111",
-    getActor: () => state.actor, admins: () => [...admins], isAdmin: login => admins.includes(login), getMembers: () => members.map(id => ({ id, label: id, joined: true })),
+    getActor: () => state.actor, admins: () => [...admins], isAdmin: login => admins.includes(login), getMembers: () => members.map(member => (typeof member === "string" ? { id: member, label: member, joined: true } : member)),
     notifyError(error) { throw error; }, setIssue(key, error) { if (error) issues[key] = error.message; else delete issues[key]; },
     logger: { warn() {}, info() {}, error() {}, span: () => ({ end() {} }) }, journal: { errors: () => [], get: () => ({}), list: () => [], revision: () => 1 },
     workspaceService: {
@@ -56,6 +53,7 @@ async function createPageHost(t, {
     },
   });
   plugin.api = { getMembers: plugin.getMembers, get: () => null };
+  app.plugins.plugins[plugin.manifest.id] = plugin;
   load("orbit-collab-core/permissions.js").configurePermissions({ isAdmin: plugin.isAdmin });
   load("orbit-core/runtime/i18n.js").configureI18n(() => "en");
   plugin.access = new (load("orbit-identity/src/access.js").AccessHost)(plugin);

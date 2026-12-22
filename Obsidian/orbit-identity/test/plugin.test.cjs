@@ -352,6 +352,22 @@ test("settings stay local, validate exclusions, and fail visibly without enablin
   assert.deepEqual(Object.keys(JSON.parse(disk.text(file))).sort(), ["autoAttributeNewNotes", "defaultFolder", "enableFolderAttribution", "excludedFolders", "guidePage", "language", "memberRoot", "remindersEnabled", "textWidthDefault", "textWidthSlider", "textWidthSliderLength", "weeklyFolder"]);
 });
 
+test("default language is Simplified Chinese and saving English notifies consumers without losing guards", async t => {
+  const { plugin, source, disk, triggers } = await loaded(t, { settings: { language: undefined } });
+  const { t: translate } = source("orbit-core/runtime/i18n.js"), { settingsFrom } = source("orbit-identity/src/plugin.js");
+  assert.equal(plugin.settings.language, "zh-CN");
+  assert.equal(translate("My alias"), "我的别名");
+  const draft = { ...plugin.settings, language: "en", excludedFolders: ["Sensitive"], enableFolderAttribution: true, autoAttributeNewNotes: false };
+  await plugin.savePreferences(draft);
+  assert.equal(translate("My alias"), "My alias");
+  assert.deepEqual(JSON.parse(disk.text(plugin.manifest.dir + "/data.json")), draft);
+  assert.ok(triggers.some(({ name, args }) => name === "orbit-language:changed" && args[0] === "en"));
+  assert.throws(() => settingsFrom({ language: "unsupported" }), /invalid/);
+  plugin.saveData = async () => { throw new Error("Disk full"); };
+  await assert.rejects(plugin.savePreferences({ ...draft, language: "zh-CN" }), /Disk full/);
+  assert.equal(plugin.settings.language, "en");
+});
+
 test("guarded missing native task updates never turn into creates", async t => {
   const { plugin, state } = await loaded(t);
   const id = "0be1c180-e617-4bbc-ae89-a89372c03e0f";

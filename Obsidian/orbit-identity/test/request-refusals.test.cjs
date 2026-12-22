@@ -58,3 +58,16 @@ test("an unavailable account, an ongoing operation and a waiting team return act
   await assert.rejects(h.request("store.migrate"), { code: "NOT_READY" });
   assert.deepEqual(h.writes(), []);
 });
+
+test("document.update forwards the reviewed document hash and fails clearly on older workspace providers", async t => {
+  const { plugin } = await host(t), request = { operation: "document.update", path, patch: { priority: "high" }, expectedHash: "hash" };
+  await assert.rejects(plugin.request(request), /unavailable/);
+  let received;
+  plugin.workspaceService.updateDocument = (...args) => { received = args; return "saved"; };
+  assert.equal(await plugin.request(request), "saved");
+  assert.deepEqual(received, [path, request.patch, "hash"]);
+  for (const policyRevision of ["", "0123456789abcdef"]) {
+    assert.equal(await plugin.request({ ...request, policyRevision }), "saved");
+    assert.deepEqual(received, [path, request.patch, "hash", { policyRevision }]);
+  }
+});

@@ -192,6 +192,22 @@ test("a page is handed over only by who may do so at the moment of the write", a
   assert.equal(byOwner.properties(PLAN).Owner, "dave");
 });
 
+test("author edits follow the document policy (team by default) and recheck permission at write", async t => {
+  const note = permission => "---\norbit_author: bob\norbit_permission: " + permission + "\n---\n";
+  const host = await open(t, { files: { [PLAN]: note("owner") } }), { disk, vault } = host;
+  const add = () => host.extension.setAuthor(PLAN, "alice");
+  await assert.rejects(add(), /permission/);
+  assert.equal(disk.text(PLAN), note("owner"));
+  await vault.modify(host.fileAt(PLAN), note("team"));
+  justBeforeTheWrite(host, async () => { disk.outside.write(PLAN, note("owner")); });
+  await assert.rejects(add(), /permission/);
+  assert.equal(disk.text(PLAN), note("owner"));
+  await vault.modify(host.fileAt(PLAN), note("team"));
+  await add();
+  assert.match(disk.text(PLAN), /\nAuthor:\n  - bob\n  - alice\nOwner: bob\norbit_permission: team\n---\n$/);
+  assert.doesNotMatch(disk.text(PLAN), /orbit_author/);
+});
+
 test("removing every reviewer also takes them off a page whose reviewers an earlier build named", async t => {
   const legacy = reviewers => page({ Author: ["alice"], origin: "agent", status: "review", orbit_reviewers: reviewers, orbit_review: "pending", orbit_review_round: 1 });
   const effective = host => { const { reviewersOf, reviewState } = host.load("orbit-core/collab/review-state.js"), fm = host.properties(PLAN); return [reviewersOf(fm), reviewState(fm)?.state || ""]; };
