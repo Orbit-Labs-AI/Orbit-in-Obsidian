@@ -169,10 +169,10 @@ class HeldFiles {
     const res = await this.config.verifyObsidian(p, { context, checkWorktree: false, hint }), login = res.login || "", listed = !trust.OFF_LIST.has(res.reason);
     if (trust.UNVERIFIABLE_REASONS.has(res.reason)) return { unverifiable: true, reason: "unverified", why: res.reason };
     if (res.trusted || res.deleted || (res.untracked && listed)) return { passes: true };
-    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase());
+    const stranger = this.config.rosterKnown() && !this.config.trustedMaintainers().includes(login.toLowerCase()), sha = res.reason === "contested" ? "" : res.sha || "";
     return {
-      reason: listed ? "untrusted" : "manifest", sha: res.sha || "", login,
-      publish: listed && Boolean(res.sha) && stranger && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
+      reason: listed ? "untrusted" : "manifest", sha, login,
+      publish: listed && Boolean(sha) && stranger && (this.publishes.get(p) || 0) < TRIES_PER_SESSION,
     };
   }
   async isListed(p, oid, context) {
@@ -205,13 +205,13 @@ class HeldFiles {
   tellHeld(p, entry, { login = "", sha = "", quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
-      untrusted: () => this.refusedBuild(p, entry)
+      untrusted: () => this.config.contestedList(p) || (this.refusedBuild(p, entry)
         ? t("Orbit Sync moved {path} to {folder} so Obsidian will not load the unapproved file.", { path: p, folder: `.git/${KEPT_DIR}/` })
         : (entry.found
         ? t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" })
         : (sha
           ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path: p, login: login || "?" })
-          : t("{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.", { path: p, login: login || "?" }))),
+          : t("{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.", { path: p, login: login || "?" })))),
       manifest: () => t("The files of {plugin} differ from the build that the team's plugin list names; this device keeps the build it ran until the two agree.", { plugin: id }),
       unverified: () => (entry.found
         ? t("Orbit Sync could not check who wrote {path}; this device keeps it as it is until it can.", { path: p })

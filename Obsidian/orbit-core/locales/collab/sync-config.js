@@ -21,6 +21,8 @@ module.exports = {
   "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.": "{path} 被不负责团队设置的 @{login} 修改；已恢复维护者的版本。",
   "{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.": "{path} 被不负责团队设置的 @{login} 修改；本机继续使用原来的版本。",
   "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
+  "Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.":
+    "{path} 有两个版本，写的维护者不一样，目前由 {maintainers} 共同负责。请其中一位把名单改好并保存这个文件。",
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
   "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",

@@ -666,8 +666,14 @@ class ConfigSync {
   }
   async trustedJson(p) { const text = await this.trustedText(p); if (text == null) return null; try { return JSON.parse(text); } catch { return undefined; } }
 
+  contestedList(p) {
+    return this.authorityMemo?.value.listFileAt?.(p)?.contested
+      ? t("Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.", { path: p, maintainers: this._maint() })
+      : "";
+  }
   reportUntrusted(p, login) {
-    const text = t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path: p, login: login || "?", maintainers: this._maint() });
+    const text = this.contestedList(p)
+      || t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path: p, login: login || "?", maintainers: this._maint() });
     this.problems.set(`untrusted-${p}`, text);
     this._notice(`untrusted:${p}:${login}`, text);
   }

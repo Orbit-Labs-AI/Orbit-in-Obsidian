@@ -365,7 +365,8 @@ function ancestorsOf(graph, start) {
 
 const intersectLists = ls => (ls.length ? ls.slice(1).reduce((k, l) => k.filter(x => l.includes(x)), [...ls[0]]) : null);
 const samePeople = (a, b) => a.length === b.length && a.every(x => b.includes(x));
-const settledByMerge = (list, sides) => [...new Set(sides.flat())].filter(x => list.includes(x) || sides.every(l => l.includes(x)));
+const everyone = lists => [...new Set(lists.flat())];
+const settledByMerge = (list, sides) => everyone(sides).filter(x => list.includes(x) || sides.every(l => l.includes(x)));
 function onMainLine(graph, candidates) {
   let at = candidates.length > 1 ? graph.tip : "";
   while (at && !candidates.includes(at)) at = graph.parents.get(at)?.[0];
@@ -429,7 +430,7 @@ async function buildMaintainerChain(git, hs, opts) {
   });
   const listOfBlob = id => lists.get(oidOfTag(id)) || null;
   const roster = rosterUsed([...touching.values()].map(r => commitOf(r.sha, r.parents.join(" "), r.email, r.name, members)));
-  const history = { graph, touching, blobAt, listOfBlob, loginAt, signed, roster };
+  const history = { graph, touching, blobAt, listOfBlob, loginAt, signed, roster, syncPaths };
   const firstList = sha => listOfBlob(blobAt(sha));
   const genesis = onMainLine(graph, [...decisive].filter(sha => firstList(sha)?.includes(writer(sha)))
     .filter(sha => counts(sha) || (traceable && chainFrom(history, sha).leadsTo(anchor))));
@@ -438,12 +439,23 @@ async function buildMaintainerChain(git, hs, opts) {
   return Object.freeze({ ...known, key: `${known.key}:${ambiguous}:${unsettled}`, error: null, versions: Object.freeze([]), headTrusted: false, roster, ambiguous, unsettled });
 }
 
-function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roster }, genesis) {
+function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roster, syncPaths }, genesis) {
   const adopted = ancestorsOf(graph, genesis), adoptedList = listOfBlob(blobAt(genesis));
   const versions = [], seenOf = new Map(), beforeOf = new Map(), blobOf = new Map(), allowed = new Set(), empty = new Set(), maxCache = new WeakMap();
+  const undecided = new Set(), restated = new Set(), ruleCache = new WeakMap(), listOf = i => versions[i].maintainers;
   const maximal = seen => {
     if (!maxCache.has(seen)) { const l = [...seen]; maxCache.set(seen, l.filter(i => !l.some(o => o !== i && versions[o].ancestors.has(i)))); }
     return maxCache.get(seen);
+  };
+  const tookOff = (i, author, ancestors) => versions[i].author !== author && !listOf(i).includes(author)
+    && maximal(new Set([...versions[i].ancestors].filter(a => ancestors.has(a)))).some(a => listOf(a).includes(author));
+  const ruleOf = tips => {
+    if (!ruleCache.has(tips)) {
+      const agreed = intersectLists(tips.map(listOf)) || [], left = tips.filter(i => !tips.some(o => tookOff(o, versions[i].author, versions[i].ancestors)));
+      const standing = left.length ? left : tips, counted = new Set(standing.flatMap(i => [i, ...versions[i].counted]));
+      ruleCache.set(tips, { standing, counted, list: agreed.length ? agreed : everyone(standing.map(listOf)).sort(), contested: !agreed.length && standing.length > 1 });
+    }
+    return ruleCache.get(tips);
   };
   const unionOf = parents => {
     const sets = parents.map(p => seenOf.get(p) || empty).filter(s => s.size);
@@ -455,27 +467,34 @@ function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roste
   for (const sha of graph.order) {
     const parents = graph.parents.get(sha) || [], parentSeen = unionOf(parents), inForce = maximal(parentSeen), r = touching.get(sha);
     const blob = r ? blobAt(sha) : (parents.length ? blobOf.get(parents[0]) ?? MISSING : MISSING);
-    const beforeList = inForce.length ? intersectLists(inForce.map(i => versions[i].maintainers)) : (adopted.has(sha) && sha !== genesis ? adoptedList : null);
+    const beforeList = inForce.length ? ruleOf(inForce).list : (adopted.has(sha) && sha !== genesis ? adoptedList : null);
     beforeOf.set(sha, beforeList || []);
     if (inForce.length) for (const p of parents) if (!seenOf.get(p)?.size) for (const s of ancestorsOf(graph, p)) if (!beforeOf.get(s).length) beforeOf.set(s, beforeList);
     blobOf.set(sha, blob);
     let seen = parentSeen;
     if (sha === genesis || (r && !(inForce.length && inForce.every(i => versions[i].blob === blob)) && beforeList?.includes(loginAt(r)) && signed(sha))) {
-      const list = listOfBlob(blob) || beforeList, sides = r.parents.length > 1 ? parents.flatMap(p => maximal(seenOf.get(p) || empty)).map(i => versions[i].maintainers) : null;
-      versions.push({ sha, blob, maintainers: Object.freeze(sides ? settledByMerge(list, sides) : [...list]), ancestors: new Set(parentSeen) });
-      seen = new Set([...parentSeen, versions.length - 1]);
-      allowed.add(sha);
+      const written = listOfBlob(blob) || [], merge = r.parents.length > 1, { contested, counted } = ruleOf(inForce);
+      const named = merge ? settledByMerge(written, parents.flatMap(p => ruleOf(maximal(seenOf.get(p) || empty)).standing).map(listOf)) : [...written];
+      const steppedDown = x => inForce.some(i => versions[i].author === x && !listOf(i).includes(x));
+      if (merge && contested && !beforeList.every(x => named.includes(x) || steppedDown(x))) undecided.add(sha);
+      else {
+        if (merge && samePeople(written, named) && [...counted].some(i => versions[i].blob === blob)) restated.add(sha);
+        versions.push({ sha, blob, author: loginAt(r), maintainers: Object.freeze(named.length ? named : beforeList), ancestors: new Set(parentSeen), counted });
+        seen = new Set([...parentSeen, versions.length - 1]);
+        allowed.add(sha);
+      }
     }
     seenOf.set(sha, seen);
   }
-  const tipForce = graph.tip ? maximal(seenOf.get(graph.tip) || empty) : [];
-  const headList = tipForce.length ? intersectLists(tipForce.map(i => versions[i].maintainers)) : [];
+  const tipForce = graph.tip ? maximal(seenOf.get(graph.tip) || empty) : [], { counted, list: headList, contested } = ruleOf(tipForce);
   const headBlob = graph.tip ? blobOf.get(graph.tip) : MISSING;
+  const listFile = Object.freeze({ contested, restated, overruled: new Set([...undecided, ...versions.filter((_, i) => !counted.has(i)).map(v => v.sha)]) });
   return Object.freeze({
     kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify(versions.map(v => [v.sha, v.maintainers])), "utf8"))}`, error: null,
     maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers }))),
     headTrusted: tipForce.length > 0 && tipForce.every(i => versions[i].blob === headBlob),
     roster, ambiguous: false, leadsTo: list => [headList, ...beforeOf.values()].some(l => samePeople(l, list)),
+    listFileAt: p => (syncPaths.includes(p) ? listFile : null),
     allows: c => {
       const s = typeof c?.sha === "string" ? c.sha.toLowerCase() : "";
       if (allowed.has(s)) return true;
@@ -717,7 +736,8 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   const authority = authorityOf(maintainers), unnamed = commits.some(c => !c.login);
   const settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true, ...(unnamed && !r.trusted ? { unnamed } : {}) } : r);
   const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry, head);
-  const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
+  const listFile = authority.listFileAt?.(p), writes = c => (c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha) || listFile?.restated.has(c.sha);
+  const cand = commits.filter(c => authority.allows(c) && writes(c) && !listFile?.overruled.has(c.sha));
   const unsettled = cand.length > 0 && !signersSettled(signers);
   let own = unsettled ? [] : cand;
   if (signers?.active && own.length) {
@@ -769,7 +789,8 @@ async function authorship(git, p, maintainers, members = [], list = null, opts =
   const found = !commits.length
     ? { trusted: true, login: "", sha: null, untracked: true }
     : await checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headTree?.get(p), await signedSinceExempt(git, signers, ctx, opts), headName(hs));
-  const res = maintainers?.unsettled && !found.sha ? { ...found, unsettled: true } : found;
+  const contested = !found.trusted && maintainers?.listFileAt?.(p)?.contested;
+  const res = maintainers?.unsettled && !found.sha ? { ...found, unsettled: true } : contested ? { ...found, reason: "contested" } : found;
   if (ck) hs.authorshipCache.set(ck, res);
   return res;
 }
