@@ -431,19 +431,25 @@ class HistoryStore {
   repeated(changes, observer) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
-      const index = this.ensureItemIndex(), found = new Set();
-      for (const [id, change] of changes) {
-        const about = [...index.get(id) || []].sort((a, b) => cmpTime(a.entry.at, b.entry.at) || cmp(a.entry.id, b.entry.id)), runs = new ChangeRuns();
-        const own = about.findLastIndex(({ entry, location }) => OBSERVATION_ACTIONS.has(entry.action) && (location.pack?.observer ?? entry.observedBy) === observer);
-        if (own < 0) continue;
-        for (const { entry, location } of about.slice(own)) {
-          const record = OBSERVATION_ACTIONS.has(entry.action) ? await this.copy(location) : null;
-          if (record) runs.repeats(id, changeIn(record, id), Date.parse(entry.at)); else runs.end({ taskId: id });
-        }
-        if (runs.repeats(id, change, Infinity)) found.add(id);
-      }
-      return found;
+      const found = await this.repeating(changes, observer);
+      if (!this.stale) return found;
+      await this.refresh();
+      return this.repeating(changes, observer);
     });
+  }
+  async repeating(changes, observer) {
+    const index = this.ensureItemIndex(), found = new Set();
+    for (const [id, change] of changes) {
+      const about = [...index.get(id) || []].sort((a, b) => cmpTime(a.entry.at, b.entry.at) || cmp(a.entry.id, b.entry.id)), runs = new ChangeRuns();
+      const own = about.findLastIndex(({ entry, location }) => OBSERVATION_ACTIONS.has(entry.action) && (location.pack?.observer ?? entry.observedBy) === observer);
+      if (own < 0) continue;
+      for (const { entry, location } of about.slice(own)) {
+        const record = OBSERVATION_ACTIONS.has(entry.action) ? await this.copy(location) : null;
+        if (record) runs.repeats(id, changeIn(record, id), Date.parse(entry.at)); else runs.end({ taskId: id });
+      }
+      if (runs.repeats(id, change, Infinity)) found.add(id);
+    }
+    return found;
   }
   removedItems() {
     return this.locked(async () => {

@@ -89,6 +89,19 @@ describe("HistoryStore", () => {
     assert.deepEqual([...await store.repeated(new Map([["task", change], ["unknown", change]]), "alice")], expected ? ["task"] : []);
   });
 
+  it("finds the repetition although a pull moves the record into a pack while the flush asks", async t => {
+    const record = done(1), adapter = memoryAdapter([record]), store = new HistoryStore(adapter), packer = new HistoryStore(adapter), read = adapter.read;
+    for (const one of [store, packer]) t.after(() => one.dispose());
+    await store.query();
+    adapter.read = async path => {
+      adapter.read = read;
+      await packer.writePack("alice", [JSON.parse(JSON.stringify(record))], record.at);
+      await adapter.remove(path);
+      return read(path);
+    };
+    assert.deepEqual([...await store.repeated(new Map([["task", changeIn(record, "task")]]), "alice")], ["task"]);
+  });
+
   it("a record that cannot be read may have been another change, so the observation is recorded", async t => {
     const records = [done(1), reopened(2, "bob")], adapter = memoryAdapter(records), path = [...adapter.files.keys()][1], store = new HistoryStore(adapter);
     t.after(() => store.dispose());
