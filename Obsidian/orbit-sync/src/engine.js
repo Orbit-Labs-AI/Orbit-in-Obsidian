@@ -19,6 +19,7 @@ const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
+const { LandingPart } = require("./engine-landing");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
@@ -671,6 +672,7 @@ class SyncEngine {
       const repo = await this.preflight();
       if (!repo) return this.state.state === "paused" ? this.pauseDelay() : this.state.state === "waiting" ? 2000 : ERROR_RETRY;
       this.state.reason = reason;
+      await this.returnTaken();
       await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
@@ -2237,7 +2239,7 @@ class SyncEngine {
   }
 }
 
-for (const part of [AccessPart, CommitPart, PullPart]) {
+for (const part of [AccessPart, CommitPart, LandingPart, PullPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) {
     if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
   }

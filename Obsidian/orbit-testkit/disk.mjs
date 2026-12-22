@@ -14,8 +14,8 @@ export const WATCH_DELAY_MS = 20;
 const HANDLE_OPERATIONS = Object.freeze(["read", "write", "sync", "datasync", "close", "stat", "readFile", "writeFile", "appendFile", "truncate"]);
 
 const READS = Object.freeze(["access", "readFile", "stat", "lstat", "readdir", "realpath", "readlink"]);
-const WRITES = Object.freeze(["writeFile", "appendFile", "mkdir", "mkdtemp", "unlink", "rmdir", "rm", "rename", "copyFile", "utimes", "chmod", "symlink", "truncate"]);
-const TWO_PATHS = new Set(["rename", "copyFile"]);
+const WRITES = Object.freeze(["writeFile", "appendFile", "mkdir", "mkdtemp", "unlink", "rmdir", "rm", "rename", "link", "copyFile", "utimes", "chmod", "symlink", "truncate"]);
+const TWO_PATHS = new Set(["rename", "link", "copyFile"]);
 export const DISK_OPERATIONS = Object.freeze([...READS, "open", ...WRITES]);
 
 const contentOf = (data, options) => (typeof data === "string" ? Buffer.from(data, (typeof options === "string" ? options : options?.encoding) ?? "utf8") : Buffer.from(data));
@@ -189,7 +189,7 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
         datasync: () => passed("sync", true, () => real?.datasync()),
         close: async () => {
           openHandles.delete(handle);
-          if (real) await real.close();
+          if (real) await (clock ? clock.track(real.close()) : real.close());
         },
         [Symbol.asyncDispose]: () => handle.close(),
       };
@@ -199,7 +199,11 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
     };
 
     const promises = Object.fromEntries(DISK_OPERATIONS.map(op => [op, (...args) => perform(op, args)]));
-    promises.open = async (target, flags = "r", mode) => wrapHandle(target, await perform("open", [target, flags, mode]));
+    promises.open = async (target, flags = "r", mode) => wrapHandle(target, await perform("open", [target, flags, mode], async () => {
+      const opened = await backend.call("open", [target, flags, mode]);
+      program.endings.add(() => { void opened.close?.().catch(() => {}); });
+      return opened;
+    }));
     promises.constants = nodeFs.constants;
 
     const facade = { promises, constants: nodeFs.constants };
