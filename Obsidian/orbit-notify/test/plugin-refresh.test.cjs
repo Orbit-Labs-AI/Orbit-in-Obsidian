@@ -394,14 +394,14 @@ test("a cycle reuses the reminder snapshot the inbox took in the same epoch: one
 test("sending a page's mentions again reads the access verdict as every writer does: no answer while rules apply waits, an enforced refusal names the owners, rules that only remind let it through", async () => {
   const Notify = loadNotify(), file = new TFile("Notes/Plan.md");
   const { sharedVault, device, disposeDevices } = require("../../orbit-collab-core/test/comment-service-fixture.cjs");
-  const attempt = async (access, edit = false) => {
+  const attempt = async (access, duringRead = null) => {
     const plugin = new Notify(), raw = "---\nOwner: bob\n---\n@carol", vault = sharedVault({ [file.path]: raw });
     const node = device(vault, { actor: "bob", members: [{ id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }] });
     await node.workspace.scan();
-    const api = { ...node.plugin.api, access };
+    const api = { ...node.plugin.api, access, errors: () => [] };
     let front = 0;
-    Object.assign(plugin, { active: true, provider: () => api, current: () => true, allowed: () => true, maintainerLogins: async () => {
-      if (edit) { vault.put(file.path, raw.replace("@carol", "No longer mentioned.")); await node.workspace.scan(); }
+    Object.assign(plugin, { active: true, provider: () => api, allowed: () => true, maintainerLogins: async () => {
+      await duringRead?.(node, vault, raw);
       return [];
     }, app: { vault: { getAbstractFileByPath: () => file, read: async () => vault.files.get(file.path) }, fileManager: { processFrontMatter: async () => { front++; } } } });
     try {
@@ -426,7 +426,14 @@ test("sending a page's mentions again reads the access verdict as every writer d
   assert.match(reminded.text, /^@carol /);
   assert.ok(reminded.id);
   assert.deepEqual(reminded.result, { path: "Notes/Plan.md", commentId: reminded.id });
-  const changed = await attempt({ can: () => ({ ok: true }) }, true);
+  const allowed = { can: () => ({ ok: true }) };
+  const switched = await attempt(allowed, node => node.as("carol"));
+  assert.equal(switched.wrote, 0);
+  assert.match(switched.error, /Identity changed/);
+  const changed = await attempt(allowed, async (node, vault, raw) => {
+    vault.put(file.path, raw.replace("@carol", "No longer mentioned."));
+    await node.workspace.scan();
+  });
   assert.equal(changed.wrote, 0);
   assert.match(changed.error, /Save and reindex|Source revision changed/);
 });

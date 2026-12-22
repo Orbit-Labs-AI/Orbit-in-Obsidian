@@ -1135,7 +1135,7 @@ Row IDs are `rowId(actor, ...parts)`, the SHA-256 of `JSON.stringify([actor, ...
 
 ### Re-sending mentions
 
-Notify’s **Send this page's mentions again** command, **Send mentions again** in the Markdown file menu and `notify.resend` add one document comment through Orbit Comments. They do not edit the page. The sender must be a page owner or contributor, a maintainer, or listed in `orbit_notify_senders` (`all` allows all members), and must pass the page and folder edit checks. The comment mentions each other recipient once, or everyone for a broadcast. The saved text used to collect mentions must match both the captured anchor and the source checked at append; a missing recipient or a revision mismatch stops the write.
+Notify’s **Send this page's mentions again** command, **Send mentions again** in the Markdown file menu and `notify.resend` add one document comment through Orbit Comments. They do not edit the page. The sender must be a page owner or contributor, a maintainer, or listed in `orbit_notify_senders` (`all` allows all members), and must pass the page and folder edit checks. The comment mentions each other recipient once, or everyone for a broadcast. The same sender and Identity provider must still be current after capture. The saved text used to collect mentions must match both the captured anchor and the source checked at append; a missing recipient or a revision mismatch stops the write.
 
 **Legacy pages.** Readers still handle a rise in `orbit_notify_round` (a positive integer since 0.0.8). They use `mayResend` with the previous page properties to check the author of the property change. An authorized rise produces one row per page and round for each reader mentioned; an unauthorized rise produces none.
 

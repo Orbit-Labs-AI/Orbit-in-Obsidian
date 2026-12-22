@@ -1055,6 +1055,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const names = spans.some(s => s.all) ? ["@所有人"] : [...new Set(spans.filter(s => !s.all && s.login && s.login !== actor).map(s => s.login))].map(l => `@${l}`);
     if (!names.length) throw new Error("This page mentions nobody.");
     const anchor = await comments.capture({ path: file.path, expectedHash: mdMod().digest(raw), from: 0, to: 0 });
+    if (!this.current(actor, api)) throw new Error(ERR.changed);
     const rec = await comments.add({ topicKind: "document", text: `${names.join(" ")} ${t("Please read the mentions on this page again.")}`, anchor, expectedSourceHash: anchor.documentHash });
     if (notice) new Notice(t("This page's mentions go out again as a comment on the page."));
     return { path: file.path, commentId: rec?.id || "" };
