@@ -136,6 +136,18 @@ test("files that cannot be moved leave the store as it was with sync running, or
   }
 });
 
+test("the notice that the store is moving goes away with the move, also when the disk is full before its last file", async t => {
+  for (const full of [false, true]) {
+    const { host, sync, adapter, marker } = await vaultInLayout1(t), { write } = adapter;
+    adapter.write = async (file, text) => { if (full && /store\.json$/.test(file)) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); await write(file, text); };
+    const answer = await host.plugin.migrateStore().then(() => "", error => error.message);
+    assert.match(answer, full ? /no space left/ : /^$/);
+    assert.deepEqual(host.state.lasting.map(notice => notice.hidden), [true]);
+    assert.deepEqual([marker(), sync.holds.length], full ? [false, 1] : [true, 0]);
+    host.plugin.unload();
+  }
+});
+
 test("a page that a member keeps in the new store folder is no interrupted move, and a hold that a crash left before the first file ends at the start", async t => {
   const { host, sync } = await vaultInLayout1(t, { ...FILES, "Collaboration/Notes.md": "mine", "Collaboration/README.md": "mine" }, { leftBehind: true });
   await host.clock.advance(30000);
