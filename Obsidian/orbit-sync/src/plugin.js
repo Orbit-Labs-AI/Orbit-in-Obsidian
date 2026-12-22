@@ -856,7 +856,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
-            home: home || api.moves?.resolve?.(require("../../orbit-collab-core/review-pages").linkedPath(r.values?.rationale)) || "",
+            home: home || require("../../orbit-collab-core/review-pages").livePage(r, { moves: api.moves }),
             review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
             eligible: r.values?.eligible,
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],

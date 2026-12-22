@@ -77,6 +77,18 @@ test("a rename keeps the review even when a copy takes the old path", async t =>
   assert.equal(alice.row(COPY).decisionId, decisionId);
 });
 
+test("when a copy takes the old path, a recorded move still identifies the original after it loses its banner", async t => {
+  const { team, alice } = await approved(t);
+  await team.pass(60000);
+  alice.moves.ready = true;
+  alice.rename(PAGE, COPY);
+  alice.write(PAGE, alice.text(COPY));
+  await alice.refresh();
+  assert.equal(alice.review(), "pending, round 1");
+  alice.write(COPY, pageText(["bob"], { line: "" }));
+  assert.equal((await alice.run(reviews => reviews.check(PAGE))).state, "pending");
+});
+
 test("a copy with the earlier review properties starts in its own first round", async t => {
   const team = reviewTeam(t, { files: { [PAGE]: "---\norigin: agent\nstatus: review\norbit_reviewers: [bob]\norbit_review: pending\norbit_review_round: 1\n---\n\nBody\n" } });
   const bob = await team.device("bob");

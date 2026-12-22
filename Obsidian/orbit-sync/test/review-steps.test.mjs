@@ -64,14 +64,19 @@ test("a reviewer may replace a copy's hook with the copy's own decision, not wit
   await judge(bob, before, copy);
 });
 
-test("a reviewer may attach a copy's own review even when the original no longer carries its review line", async t => {
+for (const reused of [false, true]) test(`a reviewer may attach a copy's own review after the original loses its line, at ${reused ? "the old" : "a new"} path`, async t => {
   const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
-  const copy = "Docs/another.md";
+  const other = "Docs/another.md", copy = reused ? PAGE : other;
   await bob.run(reviews => reviews.request(PAGE));
   await bob.step("approved");
   const before = bob.text(), original = bob.row().decisionId;
+  if (reused) {
+    await team.pass(60000);
+    bob.moves.ready = true;
+    bob.rename(PAGE, other);
+  }
   bob.write(copy, before);
-  bob.edit(text => text.replace(/^> \[!success.*\n\n/m, ""));
+  bob.edit(text => text.replace(/^> \[!success.*\n\n/m, ""), reused ? other : PAGE);
   assert.notEqual((await bob.run(reviews => reviews.request(copy))).decisionId, original);
   await judge(bob, before, copy);
 });

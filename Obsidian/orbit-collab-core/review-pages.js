@@ -13,21 +13,33 @@ function copyOutlived(p, named, lifecycle) {
   return Boolean(born) && born.commit !== gone.commit && born.at < gone.at;
 }
 
-function homePage(decision, pages, { moves = null, lifecycle = null, exists = () => false } = {}) {
-  const named = linkedPath(decision?.values?.rationale), only = pages.length === 1 ? pages[0] : "";
-  if (!named || samePath(only, named)) return only;
+function livePage(decision, { moves, exists } = {}) {
+  const named = linkedPath(decision?.values?.rationale);
+  if (!named) return "";
+  const trail = quietly(() => moves?.trail?.(named, { since: beganAt(decision) }), [named]);
+  for (const p of trail) {
+    const live = quietly(() => moves?.resolve?.(p), "");
+    if (live) return live;
+    if (exists?.(p)) return p;
+  }
+  return "";
+}
+
+function homePage(decision, pages, routes = {}) {
+  const { moves, lifecycle } = routes, named = linkedPath(decision?.values?.rationale), only = pages.length === 1 ? pages[0] : "";
+  const live = livePage(decision, routes);
+  if (!named || samePath(only, live || named)) return only;
   const leftAt = p => quietly(() => moves?.history?.(p), []).find(m => samePath(m.from, named) && m.at >= beganAt(decision))?.at;
   const moved = pages.map(p => ({ p, at: leftAt(p) })).filter(m => Number.isFinite(m.at)).sort((a, b) => a.at - b.at)[0];
   if (moved) return moved.p;
-  const now = quietly(() => moves?.resolve?.(named), named), here = pages.find(p => samePath(p, now));
-  return here || (only && !exists(now) && !copyOutlived(only, named, lifecycle) ? only : "");
+  const here = pages.find(p => samePath(p, live || named));
+  return here || (only && !live && !copyOutlived(only, named, lifecycle) ? only : "");
 }
 
-function namedPage(decision, { moves = null, lifecycle = null } = {}) {
-  const named = linkedPath(decision?.values?.rationale);
-  if (!named) return "";
-  const p = quietly(() => moves?.resolve?.(named), named);
-  return quietly(() => lifecycle?.history?.(p), []).some(e => e.event === "deleted" && e.at >= beganAt(decision)) ? "" : p;
+function namedPage(decision, routes = {}) {
+  const p = livePage(decision, routes) || linkedPath(decision?.values?.rationale);
+  if (!p) return "";
+  return quietly(() => routes.lifecycle?.history?.(p), []).some(e => e.event === "deleted" && e.at >= beganAt(decision)) ? "" : p;
 }
 
-module.exports = { linkedPath, startedAt, homePage, namedPage };
+module.exports = { linkedPath, startedAt, livePage, homePage, namedPage };
