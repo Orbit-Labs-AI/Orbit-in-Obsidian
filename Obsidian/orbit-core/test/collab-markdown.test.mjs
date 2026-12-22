@@ -237,6 +237,13 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(secondRescan[0].source.stable, true);
   });
 
+  it("placing a vote does not load the task scanner", () => {
+    const sandbox = require("../../orbit-testkit/loader.cjs").createSandbox({});
+    const { placeBlock } = sandbox.source("orbit-core/collab/placement.js");
+    assert.equal(placeBlock("Intro\n", {}, { block: "Vote" }).text, "Intro\n\nVote\n");
+    assert.ok(!sandbox.loaded().some(file => /[\\/]markdown[\\/]markdown\.js$/.test(file)));
+  });
+
   it("placing a vote keeps mixed line endings on both sides and at the start or end of a note", () => {
     const raw = "\uFEFFIntro\r\nPlan\nTail", vote = { block: "~~~orbit-decision\nid\n~~~" };
     assert.deepEqual(placement.placeBlock(raw, { line: 2 }, vote), { text: "\uFEFFIntro\r\nPlan\n\n" + vote.block + "\n\nTail", line: 4 });

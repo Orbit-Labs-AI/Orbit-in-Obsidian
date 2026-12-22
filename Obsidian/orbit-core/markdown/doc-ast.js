@@ -2,20 +2,13 @@
 
 const { lineClassifier, codeSpanEnd } = require("./fences");
 const { splitFrontmatter } = require("./frontmatter");
+const { lineStartsOf } = require("./source-lines");
 
 const DEFAULT_CACHE_LIMIT = 64, PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]), astCache = new Map();
 
 function stripBom(text) {
   const s = String(text ?? "");
   return s.charCodeAt(0) === 0xfeff ? { text: s.slice(1), hadBom: true } : { text: s, hadBom: false };
-}
-function lineStartsOf(text) {
-  const s = String(text ?? "");
-  let count = 1;
-  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) count++;
-  const starts = new Int32Array(count);
-  for (let i = 0, k = 1; i < s.length; i++) if (s.charCodeAt(i) === 10) starts[k++] = i + 1;
-  return starts;
 }
 function offsetToLineCol(lineStarts, offset) {
   const pos = Math.max(0, Number(offset) || 0);

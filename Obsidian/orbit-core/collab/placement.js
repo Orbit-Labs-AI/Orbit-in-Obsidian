@@ -174,7 +174,7 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const hasContent = l => Boolean(`${splitQuoteIndent(l).indent}${splitQuoteIndent(l).body}`.trim());
   const before = index >= 0 && hasContent(lines[index]) ? [quoteBlank] : [];
   const after = index + 1 < lines.length && hasContent(lines[index + 1]) ? [quoteBlank] : [];
-  const edit = require("../markdown/markdown").editableLines(source, Math.max(index, 0));
+  const edit = require("../markdown/source-lines").editableLines(source, Math.max(index, 0));
   const added = [...before, ...insertion, ...after];
   edit.replaceLine(0, index < 0 ? [...added, edit.lines[0]] : [edit.lines[0], ...added]);
   return { text: edit.render(), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
