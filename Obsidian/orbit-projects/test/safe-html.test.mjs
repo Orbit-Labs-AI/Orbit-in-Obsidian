@@ -90,13 +90,19 @@ test("B-projects-15: the text fallback for an oversized body strips tags in one 
   const doc = miniDocument();
   const unmatched = 80000;
   const body = `${"x".repeat(safe.MAX_HTML + 1)}<b>bold</b>${"<".repeat(unmatched)}`;
-  const original = String.prototype.indexOf;
-  let calls = 0;
-  String.prototype.indexOf = function countedIndexOf(...args) { calls++; return original.apply(this, args); };
-  let fragment;
-  try { fragment = safe.safeFragment(doc, body); } finally { String.prototype.indexOf = original; }
-  assert.ok(calls <= 8, `${calls} scans for ${unmatched} unmatched brackets`);
-  const text = fragment.textContent;
+  let inspected = 0;
+  const counted = {
+    toString: () => body,
+    slice: (...args) => body.slice(...args),
+    indexOf(ch, from = 0) {
+      const end = body.indexOf(ch, from);
+      inspected += (end < 0 ? body.length : end + 1) - from;
+      return end;
+    },
+  };
+  const text = safe.plainTextOf(counted);
+  assert.equal(inspected, body.length, "each character is scanned once, even after the last closing bracket");
+  assert.ok(safe.safeFragment(doc, body).textContent === text);
   assert.equal(text.length, safe.MAX_HTML + 1 + " bold ".length + unmatched);
   assert.ok(text.includes(" bold "));
   for (const [html, expected] of [["a<b>c</b>d", "a c d"], ["<a<b>x", " x"], ["x<y", "x<y"], ["<<>>", " >"], ["", ""], ["no tags", "no tags"]]) {

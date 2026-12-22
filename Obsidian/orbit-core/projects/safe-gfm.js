@@ -25,7 +25,19 @@ function httpsUrl(raw) {
   }
 }
 
-const plainTextOf = html => String(html || "").replace(/<[^>]*>/g, " ");
+function plainTextOf(html) {
+  if (!html) return "";
+  let text = "", from = 0;
+  while (true) {
+    const open = html.indexOf("<", from);
+    if (open < 0) break;
+    const close = html.indexOf(">", open + 1);
+    if (close < 0) break;
+    text += html.slice(from, open) + " ";
+    from = close + 1;
+  }
+  return text + html.slice(from);
+}
 
 function linkNode(doc, href, text) {
   const a = Object.assign(doc.createElement("a"), { href, className: "external-link", rel: "noopener noreferrer", target: "_blank" });
