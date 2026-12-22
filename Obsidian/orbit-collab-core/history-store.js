@@ -14,10 +14,16 @@ const mtimeOf = info => (_vp ||= require("../orbit-core/storage/vault-paths")).s
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 
+const missing = e => e?.code === "ENOENT" || /^ENOENT\b/.test(e?.message);
+async function listingAt(adapter, root) {
+  try { return await adapter.list(root); }
+  catch (e) { if (missing(e)) return null; throw e; }
+}
+
 async function historyFiles(adapter) {
-  const root = HISTORY_ROOT_OF();
-  if (!await adapter.exists(root)) return null;
-  const listing = await adapter.list(root), files = [...listing.files];
+  const listing = await listingAt(adapter, HISTORY_ROOT_OF());
+  if (!listing) return null;
+  const files = [...listing.files];
   if (currentLayout() === 2) {
     const months = listing.folders.filter(f => monthFolder(baseName(f)));
     const lists = await Promise.all(months.map(f => adapter.list(f)));
@@ -183,6 +189,11 @@ class HistoryStore {
     }
     this.justAdded.delete(clean);
     this.loose.delete(clean);
+    this.cached?.delete(clean);
+    this.bodies.delete(clean);
+    const pack = this.packs.get(clean);
+    if (pack) this.bodies.delete(pack.body);
+    this.packs.delete(clean);
     this.stale = true;
     this.changed();
   }
@@ -237,12 +248,22 @@ class HistoryStore {
   locked(op) { const run = this.lock.then(op); this.lock = run.catch(() => {}); return run; }
   read(p) { assertPhysicalPath(this.adapter.getBasePath?.(), p); return this.adapter.read(p); }
   async readLoose(file) { const r = await this.readLooseSized(file); return r ? r.record : r; }
+  async stamp(file) {
+    try {
+      const s = await this.adapter.stat?.(file);
+      return s ? `${s.size}:${mtimeOf(s)}` : "";
+    } catch { return ""; }
+  }
+  async damaged(file, message) {
+    this.problems.set(file, { message, stamp: await this.stamp(file) });
+  }
   async readLooseSized(file) {
     let raw;
-    try { raw = await this.read(file); } catch (e) { if (!await this.adapter.exists(file)) { this.stale = true; return undefined; } throw e; }
+    try { raw = await this.read(file); } catch (e) { if (missing(e)) { this.stale = true; return undefined; } throw e; }
     let record = null; try { record = JSON.parse(raw); } catch {}
     const prob = recordProblem(record, baseName(file).slice(0, -5));
-    if (prob) { this.problems.set(file, prob); return null; }
+    if (prob) { await this.damaged(file, prob); return null; }
+    this.problems.delete(file);
     return { record, bytes: Buffer.byteLength(raw), raw };
   }
   ensureItemIndex() {
@@ -268,16 +289,33 @@ class HistoryStore {
     return idx;
   }
   async refresh({ reuse = false, keepBodies = null } = {}) {
-    const adapter = this.adapter;
-    if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
+    if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) {
+      for (const [file, problem] of this.problems) if (problem.stamp !== await this.stamp(file)) { this.stale = true; break; }
+      if (!this.stale) return;
+    }
+    const revision = this.revision;
     this.stale = false;
-    let listed;
-    try { listed = await historyFiles(adapter); } catch (e) { this.stale = true; throw e; }
-    this.listedAt = Date.now();
+    try {
+      await this.readListing(keepBodies);
+      this.listedAt = Date.now();
+      if (revision !== this.revision) this.stale = true;
+    } catch (e) {
+      this.stale = this.indexDirty = true;
+      throw e;
+    }
+  }
+  async readListing(keepBodies) {
+    const adapter = this.adapter, listed = await historyFiles(adapter);
     const hRoot = HISTORY_ROOT_OF(), pRoot = PACK_ROOT_OF();
     const files = (listed || []).filter(p => within(p, hRoot) && LOOSE.test(baseName(p)));
     const present = new Set(files), cache = await this.loadCache();
-    let fresh = files.filter(f => !this.loose.has(f)), changed = false;
+    for (const file of this.problems.keys()) {
+      this.loose.delete(file);
+      cache.delete(file);
+      this.packs.delete(file);
+      this.bodies.delete(file);
+    }
+    let fresh = files.filter(f => !this.loose.has(f)), changed = this.problems.size > 0;
     for (const f of this.loose.keys()) if (!present.has(f)) { this.loose.delete(f); changed = true; }
     let reused = 0;
     fresh = fresh.filter(f => {
@@ -288,24 +326,37 @@ class HistoryStore {
       return false;
     });
     const span = fresh.length ? this.logger?.span?.("history.load") : null;
-    for (let s = 0; s < fresh.length; s += 64) await Promise.all(fresh.slice(s, s + 64).map(async f => {
-      const sized = keepBodies ? await this.readLooseSized(f) : null;
-      const r = keepBodies ? (sized ? sized.record : sized) : await this.readLoose(f);
-      if (keepBodies && sized) keepBodies.set(f, sized);
-      if (r !== undefined) { this.loose.set(f, r && { ...entryOf(r), observedBy: r.observedBy, file: f }); changed = true; }
-    }));
+    for (let s = 0; s < fresh.length; s += 64) {
+      const batch = fresh.slice(s, s + 64);
+      const results = await Promise.allSettled(batch.map(f => this.readLooseSized(f)));
+      const failed = results.find(r => r.status === "rejected");
+      if (failed) throw failed.reason;
+      results.forEach(({ value }, i) => {
+        if (value === undefined) return;
+        const f = batch[i], r = value?.record;
+        if (value) keepBodies?.set(f, value);
+        this.loose.set(f, r ? { ...entryOf(r), observedBy: r.observedBy, file: f } : null);
+        changed = true;
+      });
+    }
     span?.end({ read: fresh.length, reused, files: files.length });
     if (fresh.length || cache.size !== this.loose.size) {
       this.cached = new Map([...this.loose].filter(([, e]) => e).map(([f, e]) => [f, [e.id, e.at, e.action, e.items, e.taskId, e.observedBy]]));
       this.saveCacheSoon();
     }
-    const indexes = await adapter.exists(pRoot) ? (await adapter.list(pRoot)).files.filter(p => within(p, pRoot) && PACK_INDEX.test(baseName(p))) : [];
+    const indexes = (await listingAt(adapter, pRoot))?.files.filter(p => within(p, pRoot) && PACK_INDEX.test(baseName(p))) || [];
     const known = new Set(indexes);
     for (const f of this.packs.keys()) if (!known.has(f)) { this.packs.delete(f); changed = true; }
     for (const f of indexes) if (!this.packs.has(f)) {
-      let pack = null;
-      try { pack = parsePackIndex(await this.read(f), f); } catch (e) { if (!await adapter.exists(f)) continue; this.problems.set(f, e.message); }
+      let raw, pack = null;
+      try { raw = await this.read(f); }
+      catch (e) { if (missing(e)) { this.stale = true; continue; } throw e; }
+      try { pack = parsePackIndex(raw, f); this.problems.delete(f); }
+      catch (e) { await this.damaged(f, e.message); }
       this.packs.set(f, pack); changed = true;
+    }
+    for (const file of this.problems.keys()) {
+      if (!present.has(file) && !known.has(file) && !known.has(file.replace(/\.json$/, ".index.json"))) this.problems.delete(file);
     }
     if (changed) this.indexDirty = true;
   }
@@ -314,9 +365,10 @@ class HistoryStore {
     if (cached) { this.bodies.delete(pack.body); this.bodies.set(pack.body, cached); return cached.records; }
     let raw;
     try { raw = await this.read(pack.body); }
-    catch (e) { if (await this.adapter.exists(pack.body)) throw e; this.problems.set(pack.body, "the pack body is missing"); return null; }
+    catch (e) { if (!missing(e)) throw e; }
     let records = null;
-    try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (e) { this.problems.set(pack.body, e.message); }
+    if (raw === undefined) await this.damaged(pack.body, "the pack body is missing");
+    else try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (e) { await this.damaged(pack.body, e.message); }
     this.bodies.set(pack.body, { records, bytes: records ? pack.bytes : 0 });
     let total = 0; for (const e of this.bodies.values()) total += e.bytes;
     for (const [p, e] of this.bodies) { if (total <= BODY_CACHE_BYTES || p === pack.body) break; this.bodies.delete(p); total -= e.bytes; }
