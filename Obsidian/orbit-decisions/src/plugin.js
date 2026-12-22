@@ -484,9 +484,8 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  offerDraft(target, author, reopen) {
-    if (!this.active) return;
-    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, author, reopen, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
+  offerDraft(target, authors, reopen, expired = null) {
+    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, authors, reopen, expired, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
   }
 
   async proposeFromTask(id) {

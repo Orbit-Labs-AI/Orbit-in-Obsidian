@@ -1579,8 +1579,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   offerDraft(target, author, reopen) {
-    if (!this.active) return;
-    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, author, reopen, run: fn => this.run("Undo", fn), actor: () => this.provider()?.getActor() });
+    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, authors: [author], reopen, run: fn => this.run("Undo", fn), actor: () => this.provider()?.getActor() });
   }
 
   async propose(id) {
