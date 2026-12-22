@@ -274,6 +274,7 @@ test("A file that came back empty stands in the panel with the size of both vers
   const panel = panelOf(), part = panel.querySelector("[data-part=emptied]");
   assert.match(part.textContent, /came back empty or filled with zeros.*The team keeps their text until you decide/);
   assert.match(part.textContent, /notes\/plan\.md.*0 B here · 2 KB in the team's version.*notes\/old\.md.*deleted here · 900 B in the team's version/);
+  assert.equal(action(part, "restore-all-emptied").textContent, "Restore all 2");
   for (const name of ["restore-emptied", "publish-emptied", "restore-all-emptied"]) action(part, name).click();
   await turns(2);
   assert.deepEqual(calls, [["restore", ["notes/plan.md"]], ["publish", ["notes/plan.md"]], ["restore", undefined]]);

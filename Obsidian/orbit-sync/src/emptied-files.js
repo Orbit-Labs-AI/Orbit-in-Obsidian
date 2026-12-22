@@ -7,7 +7,7 @@ const { isGone } = require("./replace-file");
 const FILE = "orbit-sync/emptied.json", END_BYTES = 65536, ZEROS = 16;
 const isZeros = data => data.every(byte => !byte);
 const endsInZeros = data => data.length > 0 && isZeros(data.subarray(-ZEROS));
-const readKnown = value => (isObj(value) && value.schema === 1 && isObj(value.paths) ? new Map(Object.entries(value.paths)) : null);
+const readKnown = value => (isObj(value) && value.schema === 1 && isObj(value.paths) && Object.values(value.paths).every(isObj) ? new Map(Object.entries(value.paths)) : null);
 
 function isEmptied(now, was) {
   const { left, lines } = linesLeft(now, was);
@@ -76,4 +76,4 @@ class EmptiedFiles {
   }
 }
 
-module.exports = { EmptiedFiles };
+module.exports = { EmptiedFiles, EMPTIED: FILE };

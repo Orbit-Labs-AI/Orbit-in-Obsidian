@@ -3,7 +3,7 @@
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { pathKey, rawChanges } = require("./git");
 
-const COMMIT = "\x01\0", STEPS = 6, EMPTY = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+const COMMIT = "\x01\0", FORMAT = "--format=%x01%x00%H", STEPS = 6, EMPTY = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
 const isFile = entry => /^100/.test(entry?.mode || "");
 const isPage = entry => isFile(entry) && !EMPTY.has(entry.sha);
 
@@ -17,23 +17,24 @@ function nearest(path, others) {
   return (others.length === 1 || most > 0) && ends.filter(end => end === most).length === 1 ? others[ends.indexOf(most)] : "";
 }
 
-function cameFrom(told, to, left) {
-  let from = told.get(to);
-  for (let step = 1; from && !left.has(from) && step < STEPS; step++) from = told.get(from);
+function cameFrom(told, to, left, commit = "") {
+  const before = p => { const seen = told.get(p); return seen && (!seen.commit || seen.commit === commit) ? seen.from : ""; };
+  let from = before(to);
+  for (let step = 1; from && !left.has(from) && step < STEPS; step++) from = before(from);
   return left.has(from) ? from : "";
 }
 
-function seenMoves(entries, told) {
+function seenMoves(entries, told, commit) {
   const left = new Set(entries.filter(e => e.was).map(e => e.path)), moves = new Map();
   for (const { path: to, was } of entries) {
-    const from = was ? "" : cameFrom(told, to, left);
+    const from = was ? "" : cameFrom(told, to, left, commit);
     if (from) moves.set(from, to);
   }
   return moves;
 }
 
-function movesIn(entries, told) {
-  const moves = seenMoves(entries, told), taken = new Set(moves.values()), equal = new Map();
+function movesIn(entries, told, commit) {
+  const moves = seenMoves(entries, told, commit), taken = new Set(moves.values()), equal = new Map();
   for (const { path, was, now } of entries) {
     if ((was && now) || !isPage(was || now) || moves.has(path) || taken.has(path)) continue;
     const { sha } = was || now;
@@ -50,10 +51,10 @@ function movesIn(entries, told) {
 async function knownMoves(git, { base, side, changes, told = new Map() }) {
   const fresh = changes.entries.filter(e => !e.was && isFile(e.now)).map(e => e.path), added = new Set(fresh), named = new Map(fresh.map(p => [pathKey(p), p]));
   if (!fresh.length) return new Map();
-  const log = await git.text(["log", "--no-merges", "--topo-order", "--reverse", "--no-renames", `--diff-filter=AD${told.size ? "M" : ""}`, "--raw", "--no-abbrev", "-z", "--format=%x01", `${base}..${side}`, "--"]);
+  const log = await git.text(["log", "--no-show-signature", "--no-merges", "--topo-order", "--reverse", "--no-renames", `--diff-filter=AD${told.size ? "M" : ""}`, "--raw", "--no-abbrev", "-z", FORMAT, `${base}..${side}`, "--"]);
   const places = new Map(), pages = new Map();
-  for (const commit of log.split(COMMIT)) {
-    const { entries } = rawChanges(commit.replace(/^\n/, "").split("\0").filter(Boolean)), moves = movesIn(entries, told);
+  for (const [commit, ...fields] of log.split(COMMIT).map(part => part.split("\0").filter(Boolean))) {
+    const { entries } = rawChanges(fields.map((field, i) => (i ? field : field.slice(1)))), moves = movesIn(entries, told, commit);
     for (const { path: from, now } of entries) {
       if (now && !moves.has(from)) continue;
       const page = pages.has(from) ? pages.get(from) : places.has(from) ? null : from, to = moves.get(from) || "";

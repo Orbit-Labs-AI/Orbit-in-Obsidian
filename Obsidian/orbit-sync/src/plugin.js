@@ -308,19 +308,17 @@ class SyncPanel extends Modal {
     }
   }
   drawEmptied(box, { count, files }) {
-    const p = this.plugin, s = panelSection(box, t("Emptied files waiting for you"), count), list = kit.rows(s, { cols: "minmax(0, 1fr) auto auto" });
-    list.before(kit.el(s, "p", "orbit-ui-meta", t("These files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text until you decide. Restoring first saves the file as it is now to .git/orbit-sync/kept/.")));
-    list.classList.add("orbit-sync-held");
-    for (const { path, here, team } of files) {
-      const r = kit.row(list), sizes = { here: bytesText(here || 0), team: bytesText(team) };
-      kit.cell(r, "mod-title", path).setAttribute("title", path);
-      kit.cell(r, "mod-meta", here === null ? t("deleted here · {team} in the team's version", sizes) : t("{here} here · {team} in the team's version", sizes));
-      const a = kit.cell(r, "mod-actions");
-      smallBtn(a, t("Restore the file"), this.act(() => p.restoreEmptied([path])), "restore-emptied", "primary");
-      smallBtn(a, t("Publish as it is"), this.act(() => p.publishEmptied([path])), "publish-emptied", "quiet danger");
-    }
-    if (count > files.length) meta(s, t("and {count} more", { count: count - files.length }));
-    if (count > 1) smallBtn(kit.el(s, "div", "orbit-sync-panel-actions"), t("Restore the files"), this.act(() => p.restoreEmptied()), "restore-all-emptied");
+    const p = this.plugin, s = panelSection(box, t("Emptied files waiting for you"), count);
+    meta(s, t("These files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text until you decide. Restoring first saves the file as it is now to .git/orbit-sync/kept/."));
+    drawList(s, files, (r, { path, here, team }) => {
+      const sizes = { here: bytesText(here || 0), team: bytesText(team) };
+      r.classList.add("orbit-sync-choice");
+      kit.el(r, "span", "orbit-sync-list-path", path);
+      kit.el(r, "span", "orbit-sync-list-reason", here === null ? t("deleted here · {team} in the team's version", sizes) : t("{here} here · {team} in the team's version", sizes));
+      smallBtn(r, t("Restore the file"), this.act(() => p.restoreEmptied([path])), "restore-emptied", "");
+      smallBtn(r, t("Publish as it is"), this.act(() => p.publishEmptied([path])), "publish-emptied", "quiet danger");
+    }, { max: files.length, total: count });
+    if (count > 1) smallBtn(kit.el(s, "div", "orbit-sync-panel-actions"), t("Restore all {count}", { count }), this.act(() => p.restoreEmptied()), "restore-all-emptied", "primary");
   }
   drawDeletions(box, held) {
     const s = panelSection(box, t("Deletions waiting for you"), held.count), { count, records } = held;
@@ -905,15 +903,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
           return [this.identity()?.deviceId?.(), device].filter(i => typeof i === "string" && i);
         },
         onConflicts: () => this.queueConflicts(0),
-        onEditorKept: ({ path, folder }) => {
-          const note = path.split("/").pop().replace(/\.md$/i, "");
-          new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder: `${folder}/` }), 15000);
-        },
+        onEditorKept: ({ path, folder }) => this.tellKept(path, `${folder}/`),
         commitTrailer: s => trailerBlock(this._tracker ? this._tracker.sessionsFor(s, Date.now()) : []),
         afterCommit: (s, d) => { this._tracker?.committed(s); this.announceCommit(s, d); void this.configSync?.afterCommit?.(s, d)?.catch?.(() => {}); },
         hot: () => (this._presence ? this._presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()) : false),
       },
     }));
+  }
+  tellKept(path, folder = t("File recovery")) {
+    const note = path.split("/").pop().replace(/\.md$/i, "");
+    new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder }), 15000);
   }
   openPaths() {
     const out = new Set(), add = p => { if (typeof p === "string" && p) out.add(p); };
