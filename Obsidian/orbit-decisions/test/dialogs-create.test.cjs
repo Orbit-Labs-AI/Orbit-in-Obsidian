@@ -77,6 +77,30 @@ describe("new decision", () => {
     modal?.close();
   });
 
+  it("a blocked section refuses the vote before creation and keeps a reference if the fence appears later", async () => {
+    const host = await dialogHost(), { app, api, plugin, obsidian } = host;
+    const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
+    const blocked = "# Sprint\n\n```sh\nrun\n";
+    let text = blocked, saved = "";
+    app.workspace.getLeavesOfType = () => [];
+    app.vault.getAbstractFileByPath = () => file;
+    app.vault.read = async () => text;
+    app.vault.process = async (_, change) => { text = blocked; text = change(text); };
+    api.access = { can: () => ({ ok: true }) };
+    plugin.saveReference = async id => { saved = id; return "Notes/Ref.md"; };
+    const create = insert => plugin.request({
+      operation: "decision.create", values: { title: "Pick", options: ["First", "Second"] }, insert: { path: file.path, ...insert },
+    });
+    for (const insert of [{}, { heading: "Sprint" }]) {
+      await assert.rejects(create(insert), error => error.detail === "invalid" && error.message.includes("line 3"));
+      assert.equal(api.list("decision").length, 0);
+    }
+    text = "# Sprint\n";
+    await assert.rejects(create({ heading: "Sprint" }), error => error.detail === "insert-failed" && error.message.includes("line 3"));
+    assert.equal(text, blocked);
+    assert.deepEqual(api.list("decision").map(d => d.id), [saved]);
+  });
+
   it("protection applied after the journal write leaves the page untouched and saves the agent's reference", async () => {
     const host = await dialogHost(), { app, api, plugin, obsidian } = host;
     const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });

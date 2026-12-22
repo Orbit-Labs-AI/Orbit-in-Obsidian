@@ -99,7 +99,7 @@ describe("S4-13: preserve blockquote, callout headers, and parent list indentati
     for (const [open, close] of [["```js", "```"], ["~~~", "~~~"], ["%%", "%%"], ["<!--", "-->"]]) {
       const raw = "# Sprint\r\n\r\n" + open + "\r\nExample\r\n  \r\n\r\n";
       for (const insert of [{}, { heading: "Sprint" }]) {
-        assert.throws(() => placement.placeBlock(raw, insert, { block }), err => err.code === "invalid" && err.message.includes("3"));
+        assert.throws(() => placement.placeBlock(raw, insert, { block }), err => err.code === "invalid" && err.values.line === 3 && loadDecisionModule("providers.js", obsidian).agentError(err).message.includes("3"));
         const placed = placement.placeBlock(raw + close + "\r\n", insert, { block });
         assert.ok(placed.text.includes(close + "\r\n\r\n```orbit-decision\r\n"));
       }

@@ -2,7 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
-const { parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock, obsidianCommentMarks, startsObsidianComment } = require("./fences");
+const { parseFenceOpen, isMathFenceLine, scanLineProtection } = require("./fences");
 const { splitFrontmatter, bodyEquivalent, parseSimpleFrontmatterYaml } = require("./frontmatter");
 let _docAst = null;
 const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeSlice(text, start, end);
@@ -10,7 +10,7 @@ const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeS
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const DEFAULT_SCOPE = Object.freeze({ version: 1, watchedFolders: Object.freeze([""]), excludedFolders: Object.freeze([]), maxFiles: 5000, maxFileBytes: 1048576 });
-const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/, LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
 const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)*\s*:?-{2,}:?\s*\|?\s*$/;
 const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
 
@@ -71,49 +71,7 @@ function stripColumns(line, width) {
   return text.slice(pos);
 }
 
-function containerProtection(blockLines, wholeDocument) {
-  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
-  if (!rawLines.length) return [];
-  const dequoted = rawLines.map(l => String(l ?? "").replace(QUOTE_PREFIX, ""));
-  const listHead = wholeDocument ? null : LIST_ITEM_PREFIX.exec(dequoted[0] || "");
-  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
-  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
-  const unwrapped = dequoted.map((l, idx) => (idx === 0 ? (listHead ? listHead[3] : l) : (listWidth ? stripColumns(l, listWidth) : l)));
-  const flags = new Array(rawLines.length);
-  let fence = null, fenceExtra = 0, inComment = false, hidden = false;
-  for (let i = 0; i < unwrapped.length; i++) {
-    const line = unwrapped[i], flag = { protected: false, fenceOpen: false, fenceClose: false, comment: false, hidden: false, stripped: line };
-    if (fence) {
-      flag.protected = true;
-      const closed = fence.char === "$" ? closesMathBlock(line) : isFenceClose(line, fence) || (fenceExtra > 0 && isFenceClose(stripColumns(line, fenceExtra), fence));
-      if (closed) { fence = null; fenceExtra = 0; flag.fenceClose = true; }
-      flags[i] = flag;
-      continue;
-    }
-    if (inComment) { flag.protected = flag.comment = true; if (line.includes("-->")) inComment = false; flags[i] = flag; continue; }
-    if (hidden) { flag.protected = flag.comment = flag.hidden = true; if (obsidianCommentMarks(line) % 2) hidden = false; flags[i] = flag; continue; }
-    if (/^\s*<!--/.test(line)) { flag.protected = flag.comment = true; if (!line.includes("-->")) inComment = true; flags[i] = flag; continue; }
-    let cand = line, nextExtra = checkboxExtra;
-    if (!parseFenceOpen(cand) && !isMathFenceLine(cand)) {
-      const nested = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
-      if (nested) { cand = nested[3]; nextExtra = nested[1].replace(/\t/g, "    ").length + (nested[2] ? nested[2].replace(/\t/g, "    ").length : 0); }
-      else if (checkboxExtra > 0 && i > 0) { const extra = stripColumns(line, checkboxExtra); if (parseFenceOpen(extra) || isMathFenceLine(extra)) cand = extra; }
-    }
-    const open = parseFenceOpen(cand);
-    if (open) { flag.protected = flag.fenceOpen = true; fence = open; fenceExtra = nextExtra; flags[i] = flag; continue; }
-    if (isMathFenceLine(cand)) {
-      flag.protected = true;
-      if (opensMathBlock(cand)) { flag.fenceOpen = true; fence = { char: "$", length: 2, marker: "$$" }; fenceExtra = nextExtra; }
-      else flag.fenceClose = true;
-      flags[i] = flag;
-      continue;
-    }
-    if (obsidianCommentMarks(line) % 2) { hidden = true; if (startsObsidianComment(cand)) flag.protected = flag.comment = flag.hidden = true; }
-    flags[i] = flag;
-  }
-  return flags;
-}
-const scanContainerProtection = blockLines => containerProtection(blockLines, false);
+const scanContainerProtection = blockLines => scanLineProtection(Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/));
 
 function hasConflictMarkers(raw) {
   const text = String(raw ?? "");
@@ -143,7 +101,6 @@ const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
 const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
 const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 const isQuoteLine = line => /^ {0,3}> ?/.test(line);
-const isRemarkStart = line => /^\s*<!--/.test(line);
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
 
 const ORBIT_ID = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/;
@@ -226,13 +183,19 @@ function pinBlockAnchor(lines, record, following) {
 
 function structuralBlocks(lines) {
   const source = Array.from(lines), nodes = [];
-  const hidden = source.some(l => String(l ?? "").includes("%%")) ? containerProtection(source, true).map(f => f.hidden) : null;
-  const blank = row => !row.text.trim() || (hidden !== null && hidden[row.line] === true);
+  const flags = source.some(l => /```|~~~|\$\$|<!--|%%/.test(l)) ? scanLineProtection(source) : null;
+  const hidden = line => flags?.[line]?.inComment;
+  const blank = row => !row.text.trim() || hidden(row.line);
   const trimEnd = (rows, start, end) => { while (end > start && blank(rows[end])) end--; return end; };
+  const rich = row => flags?.[row.line]?.isFenceEdge && (parseFenceOpen(row.text) || isMathFenceLine(row.text));
   const richEnd = (rows, start) => {
-    const open = parseFenceOpen(rows[start].text);
-    if (!open && !opensMathBlock(rows[start].text)) return start;
-    for (let end = start + 1; end < rows.length; end++) if (open ? isFenceClose(rows[end].text, open) : closesMathBlock(rows[end].text)) return end;
+    const first = flags[rows[start].line];
+    if (!first.fenceOpen) return start;
+    for (let end = start + 1; end < rows.length; end++) {
+      const current = flags[rows[end].line];
+      if (current.open === first.open) continue;
+      return current.fenceClose && current.inFence === first.inFence ? end : end - 1;
+    }
     return rows.length - 1;
   };
   const anchorOf = (node, firstPass) => {
@@ -263,16 +226,15 @@ function structuralBlocks(lines) {
     };
     const isParaStop = (idx) => {
       const t = rows[idx].text;
-      return blank(rows[idx]) || headingOf(t) || listMarkerOf(t) || isQuoteLine(t) || parseFenceOpen(t) || isMathFenceLine(t)
-        || isRemarkStart(t) || SETEXT_UNDERLINE.test(t) || indentWidth(t) >= 4
+      return blank(rows[idx]) || headingOf(t) || listMarkerOf(t) || isQuoteLine(t) || rich(rows[idx])
+        || SETEXT_UNDERLINE.test(t) || indentWidth(t) >= 4
         || (idx + 1 < rows.length && !blank(rows[idx + 1]) && isGfmTableStart(t, rows[idx + 1].text));
     };
 
     while (i < rows.length) {
       const text = rows[i].text;
       if (blank(rows[i])) { i++; continue; }
-      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
-      if (isRemarkStart(text)) { while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++; i++; continue; }
+      if (rich(rows[i])) { i = richEnd(rows, i) + 1; continue; }
       if (indentWidth(text) >= 4) { i++; continue; }
 
       const h = headingOf(text);
@@ -288,7 +250,7 @@ function structuralBlocks(lines) {
         let end = i + 1;
         while (end + 1 < rows.length) {
           const next = rows[end + 1].text;
-          if (blank(rows[end + 1]) || !next.includes("|") || parseFenceOpen(next) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
+          if (blank(rows[end + 1]) || !next.includes("|") || rich(rows[end + 1]) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
           end++;
         }
         const header = splitTableCells(text);
@@ -339,7 +301,7 @@ function structuralBlocks(lines) {
       while (end + 1 < rows.length) {
         let next = end + 1;
         if (blank(rows[next])) next++;
-        if (next >= rows.length || blank(rows[next]) || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
+        if (next >= rows.length || blank(rows[next]) || !rich(rows[next])) break;
         end = richEnd(rows, next);
       }
       add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(r => r.text).join("\n"), { ownEnd: rows[ownEnd].line });
@@ -347,7 +309,7 @@ function structuralBlocks(lines) {
     }
   };
   parse(source.map((text, line) => ({ text, line })), null, false);
-  for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
+  for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || hidden(node.end))) node.end--;
   return nodes;
 }
 

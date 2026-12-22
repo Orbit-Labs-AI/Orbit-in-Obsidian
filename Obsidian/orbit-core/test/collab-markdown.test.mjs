@@ -257,6 +257,71 @@ describe("collab markdown scanner: conflicts, completion context and work", () =
     assert.throws(() => md.scanMarkdown("Notes/c.md", "<<<<<<< ours\n- [ ] a @bob\n=======\n- [ ] b\n>>>>>>> theirs\n", null, members), /conflict markers/);
   });
 
+  it("task, link, mention and vote readers agree when code, math and comments leave a quote or list", () => {
+    const { parseDocument } = require("../markdown/doc-ast");
+    const { scanLineProtection } = require("../markdown/fences");
+    const { scanContainerProtection } = require("../markdown/markdown");
+    const cases = [
+      ["> ```", "> "], ["> $$", "> "], ["> %%", "> "], ["> <!--", "> "],
+      ["- ~~~", "  "], ["- step\n  ```js", "  "], ["1. $$", "   "], ["- %%", "  "], ["- <!--", "  "],
+    ];
+    for (const [start, prefix] of cases) {
+      const text = start + "\n" + prefix + "- [ ] hidden @alice [[Hidden]]\n# Live\n- [ ] shown @bob [[Shown]]";
+      const lines = text.split("\n"), at = lines.length - 3;
+      const ast = parseDocument(text);
+      assert.deepEqual(ast.links.map(link => link.target), ["Shown"], start);
+      assert.deepEqual(ast.headings.map(h => h.text), ["Live"], start);
+      assert.deepEqual(md.mentions(text, members), ["bob"], start);
+      assert.deepEqual(md.scanMarkdown("Notes/literal.md", text, null, members).map(r => r.assignees), [["bob"]], start);
+      for (const flags of [scanLineProtection(lines), scanContainerProtection(lines)]) {
+        assert.deepEqual(flags.slice(at).map(f => f.protected), [true, false, false], start);
+      }
+      assert.deepEqual(placement.layout(lines).blocked.slice(at), [true, false, false], start);
+    }
+  });
+
+  it("an inline comment ends at a paragraph break, while one on a line of its own stays open", () => {
+    for (const marker of ["%%", "<!--"]) for (const before of ["Text ", ""]) {
+      const raw = before + marker + " hidden\n\n- [ ] Live @bob [[Visible]]";
+      assert.deepEqual(md.mentions(raw, members), before ? ["bob"] : []);
+      assert.deepEqual(md.scanMarkdown("Notes/a.md", raw, null, members).map(r => r.nativeKind), before ? ["todo"] : []);
+      assert.deepEqual(require("../markdown/doc-ast").extractLinks(raw).map(l => l.target), before ? ["Visible"] : []);
+      assert.equal(placement.blockedAt(raw), !before);
+    }
+  });
+
+  it("a new code or math block ends an unfinished inline aside, not the other way round", () => {
+    for (const marker of ["~~~md", "```js", "$$", "<!--", "%% private"]) {
+      const raw = "Intro %% unfinished\n" + marker + "\n\n- [ ] hidden @alice [[Hidden]]";
+      assert.equal(placement.blockedAt(raw), true, marker);
+      assert.deepEqual(md.mentions(raw, members), [], marker);
+      assert.deepEqual(require("../markdown/doc-ast").extractLinks(raw), [], marker);
+      assert.deepEqual(md.scanMarkdown("Notes/a.md", raw, null, members).map(r => r.nativeKind), [], marker);
+    }
+  });
+
+  it("text after a display formula still respects literal comments", () => {
+    for (const raw of ["$$x$$ %% @alice %% @bob", "$$\nx$$ <!-- @alice --> @bob"]) {
+      assert.deepEqual(md.mentions(raw, members), ["bob"]);
+    }
+  });
+
+  it("a standalone math opener after prose starts its own block even if the prose also contains dollars", () => {
+    const raw = "Plan $$ text\n$$\n\n- [ ] hidden @alice";
+    assert.deepEqual(md.mentions(raw, members), []);
+    assert.equal(placement.blockedAt(raw), true);
+  });
+
+  it("inline code cannot start a hidden section, and only a live link on a mixed line is indexed", () => {
+    const text = "Use `%%` and `<!--`\n<!--\n[[Hidden]]\n-->\n[[One]] <!-- [[Two]] --> %% [[Three]] %% [[Four]]";
+    const ast = require("../markdown/doc-ast").parseDocument(text);
+    assert.deepEqual(ast.links.map(link => link.target), ["One", "Four"]);
+    assert.deepEqual(require("../markdown/doc-ast").extractLinks("%% [[Hidden]] %% [[Shown]]").map(l => l.target), ["Shown"]);
+    assert.deepEqual(placement.layout(text.split("\n")).blocked, [false, true, true, false, false]);
+    assert.equal(placement.blockedAt("$$\nx = 1"), true);
+    assert.equal(placement.blockedAt("$$\nx = 1$$"), false);
+  });
+
   it("the @ completion context ignores comment openers inside fences and follows Obsidian comments and display math", () => {
     assert.deepEqual(md.lineContext("```html\n<!-- x\n```\nnow"), { fence: null, yaml: false, comment: false });
     assert.deepEqual(md.lineContext("<!-- a\nb --> c <!-- d\nnow"), { fence: null, yaml: false, comment: true });

@@ -1,10 +1,9 @@
 "use strict";
 
-const { t } = require("../runtime/i18n");
-const { fenceOpener, fenceCloses, fenceLeft } = require("../markdown/fences");
+const { lineClassifier, fenceOpener } = require("../markdown/fences");
 
 const MAX_SCAN_LINE = 4096;
-const refuse = (code, message) => Object.assign(new Error(message), { code });
+const refuse = (code, message, values = {}) => Object.assign(new Error(message), { code, values });
 const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
 const closeFrontMatter = lines => lines.findIndex((l, i) => i > 0 && (l === "---" || l === "..."));
 
@@ -49,14 +48,6 @@ function insideCallout(lines, index) {
   return false;
 }
 
-function marks(line) {
-  const raw = String(line ?? "");
-  if (!raw || raw.length > MAX_SCAN_LINE || !raw.includes("%%")) return 0;
-  let count = 0;
-  for (let at = 0; (at = raw.indexOf("%%", at)) >= 0; at += 2) count++;
-  return count;
-}
-
 function layout(lines, { bodyOnly = false } = {}) {
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
@@ -64,21 +55,12 @@ function layout(lines, { bodyOnly = false } = {}) {
     const end = closeFrontMatter(lines);
     if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
   }
-  let fence = null, comment = false, hidden = false;
+  const classify = lineClassifier(), openedAt = [];
   for (; index < lines.length; index++) {
-    const line = lines[index];
-    if (fence && fenceLeft(fence, line)) fence = null;
-    if (fence) { const closes = fenceCloses(fence, line); blocked[index] = !closes; if (closes) fence = null; }
-    else if (comment) { if (line.includes("-->")) comment = false; else blocked[index] = true; }
-    else if (hidden) { if (marks(line) % 2) hidden = false; else blocked[index] = true; }
-    else {
-      const opener = fenceOpener(line);
-      if (opener) { fence = opener; blocked[index] = true; }
-      else if (line.includes("<!--") && line.lastIndexOf("<!--") > line.lastIndexOf("-->")) { comment = true; blocked[index] = true; }
-      else if (marks(line) % 2) { hidden = true; blocked[index] = true; }
-    }
+    const { open } = classify(lines[index]);
+    if (open) { blocked[index] = true; openedAt[index] = body + open.start; }
   }
-  return { blocked, body };
+  return { blocked, body, openedAt };
 }
 
 const blockedAtLines = lines => (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) || layout(lines).blocked[lines.length - 1] === true;
@@ -121,7 +103,7 @@ function unique(indices, exact, partial, what) {
   return list[0];
 }
 
-function anchorIndex(lines, insert, { blocked, body }) {
+function anchorIndex(lines, insert, { blocked, body, openedAt }) {
   const free = lines.map((_, i) => i).filter(i => i >= body && !blocked[i]), open = new Set(free);
   const modes = ["line", "after", "heading"].filter(k => insert[k] !== undefined);
   if (modes.length > 1) throw refuse("invalid", "Give at most one of insert.line, insert.after and insert.heading.");
@@ -129,9 +111,8 @@ function anchorIndex(lines, insert, { blocked, body }) {
     let end = next - 1;
     while (end >= body && !lines[end].trim()) end--;
     if (blocked[end]) {
-      let start = end;
-      while (start > body && blocked[start - 1]) start--;
-      throw refuse("invalid", t("Close the block or comment that starts on line {line} before placing the vote; the note is unchanged.", { line: start + 1 }));
+      const start = openedAt[end];
+      throw refuse("invalid", "Close the block or comment that starts on line {line} before placing the vote; the note is unchanged.", { line: start + 1 });
     }
     return end;
   };
@@ -186,7 +167,7 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const source = String(raw ?? ""), eol = source.includes("\r\n") ? "\r\n" : "\n", trailing = /\r?\n$/.test(source);
   const lines = source ? source.split(/\r?\n/) : [];
   if (trailing) lines.pop();
-  if (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) throw refuse("invalid", t("Close the front matter before placing the vote; the note is unchanged."));
+  if (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) throw refuse("invalid", "Close the front matter before placing the vote; the note is unchanged.");
   const index = anchorIndex(lines, insert || {}, layout(lines)), prefix = placementPrefix(lines, index, insert || {});
   const quoteBlank = quoteBlankOf(prefix), pre = t => (prefix ? `${prefix}${t}` : t);
   const insertion = [...(mention ? [pre(mention)] : []), ...String(block).split("\n").map(pre)];
