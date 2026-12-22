@@ -325,7 +325,9 @@ test("a new note's draft is not offered in a note that used to have its name", a
   const ideas = "Ask Lin about the draft.", vault = sharedVault({ "Plan.md": NOTE, "Untitled.md": ideas });
   const alice = device(vault), { api } = alice.plugin, moves = new PathMoves({ app: alice.app });
   moves.noteRename("Untitled.md", "Plan.md");
-  api.moves = { history: name => moves.history(name) };
+  moves.noteCreation("Untitled.md");
+  moves.ready = true;
+  api.moves = { ready: () => true, trail: (name, record) => moves.trail(name, record), leftFrom: name => moves.leftFrom(name) };
   const plugin = Object.assign(Object.create(CommentsCorePlugin.prototype), { app: alice.app, provider: () => api, composeDrafts: new ComposeDrafts(), rails: new Set() });
   await alice.workspace.scan();
   const open = async (name, words) => {
@@ -354,7 +356,7 @@ test("an unsent comment comes back at its passage after a colleague's rename of 
   (await scene.select(PASSAGE)).type("Half an hour of thought");
   scene.close();
   scene.note.file.path = "b.md";
-  scene.plugin.provider().moves = { history: path => (path === "b.md" ? [{ from: "a.md", to: "b.md" }] : []) };
+  scene.plugin.provider().moves = { ready: () => true, trail: path => (path === "a.md" ? ["b.md"] : [path]), leftFrom: () => ({ gone: "", reused: false }) };
   assert.equal((await scene.select(PASSAGE)).getValue(), "Half an hour of thought");
   assert.equal(scene.shownText().includes(LOST_PASSAGE), false);
   scene.stop();

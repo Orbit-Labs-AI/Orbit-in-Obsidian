@@ -4,7 +4,6 @@ const { lineClassifier, fenceOpener } = require("../markdown/fences");
 
 const MAX_SCAN_LINE = 4096;
 const refuse = (code, message, values = {}) => Object.assign(new Error(message), { code, values });
-const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
 const closeFrontMatter = lines => lines.findIndex((l, i) => i > 0 && (l === "---" || l === "..."));
 
 function splitQuoteIndent(line) {
@@ -48,10 +47,12 @@ function insideCallout(lines, index) {
   return false;
 }
 
-function layout(lines, { bodyOnly = false } = {}) {
+function layout(source, { bodyOnly = false } = {}) {
+  const lines = source.length ? [require("../storage/note-text").bare(source[0]), ...source.slice(1)] : source;
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
-  if (!bodyOnly && opensFrontMatter(lines)) {
+  const frontMatter = !bodyOnly && lines[0] === "---";
+  if (frontMatter) {
     const end = closeFrontMatter(lines);
     if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
   }
@@ -60,10 +61,13 @@ function layout(lines, { bodyOnly = false } = {}) {
     const { open } = classify(lines[index]);
     if (open) { blocked[index] = true; openedAt[index] = body + open.start; }
   }
-  return { blocked, body, openedAt };
+  return { lines, blocked, body, openedAt, openFrontMatter: frontMatter && !body };
 }
 
-const blockedAtLines = lines => (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) || layout(lines).blocked[lines.length - 1] === true;
+function blockedAtLines(lines) {
+  const { blocked, openFrontMatter } = layout(lines);
+  return openFrontMatter || blocked[lines.length - 1] === true;
+}
 const blockedAt = before => blockedAtLines(String(before ?? "").split(/\r?\n/));
 
 function blockedAtLine(editor, line, cursor = null) {
@@ -165,10 +169,11 @@ function placementPrefix(lines, index, insert = {}) {
 
 function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const source = String(raw ?? ""), trailing = /\r?\n$/.test(source);
-  const lines = source ? source.split(/\r?\n/) : [];
-  if (trailing) lines.pop();
-  if (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) throw refuse("invalid", "Close the front matter before placing the vote; the note is unchanged.");
-  const index = anchorIndex(lines, insert || {}, layout(lines)), prefix = placementPrefix(lines, index, insert || {});
+  const input = source ? source.split(/\r?\n/) : [];
+  if (trailing) input.pop();
+  const plan = layout(input), { lines } = plan;
+  if (plan.openFrontMatter) throw refuse("invalid", "Close the front matter before placing the vote; the note is unchanged.");
+  const index = anchorIndex(lines, insert || {}, plan), prefix = placementPrefix(lines, index, insert || {});
   const quoteBlank = quoteBlankOf(prefix), pre = t => (prefix ? `${prefix}${t}` : t);
   const insertion = [...(mention ? [pre(mention)] : []), ...String(block).split("\n").map(pre)];
   const hasContent = l => Boolean(`${splitQuoteIndent(l).indent}${splitQuoteIndent(l).body}`.trim());
