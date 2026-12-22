@@ -10,7 +10,7 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 
 - **Shared across product lines.** Both `orbit-collab` and `orbit-personal` build against `Obsidian/orbit-core/`. In `scripts/release-policy.mjs`, changes under `Obsidian/orbit-core/` ship alongside whichever product branch (`orbit-collab` or `orbit-personal`) is releasing, never as an unattached governance-only release.
 - **Zero runtime npm packages.** Modules use only Node built-ins (`node:*`) and Obsidian desktop host externals (`obsidian`, `electron`, `@codemirror/*`, `@lezer/*`).
-- **One-way dependency direction.** Core modules (outside `collab/` and `locales/collab/`) must never import from `Obsidian/orbit-collab-core/` or any plugin folder.
+- **One-way dependency direction.** No module here, `collab/` included, imports from `Obsidian/orbit-collab-core/` or a plugin folder. Inside, a module imports only from its own folder and from the folders before it: first `locales/` and `styles/`, then `runtime/`, then `storage/`, `node/` and `tasks/`, then `markdown/`, then `ui/`, then `stats/` and `collab/`, and last `comments/`, `projects/` and `split-explorer/`. Folders of one step never import each other. [Tests check this](../orbit-collab-core/docs/development.md#structure-of-the-code).
 
 ## Subpackage Layout
 

@@ -10,7 +10,7 @@
 
 - **跨产品线复用。** `orbit-collab` 与 `orbit-personal` 均基于 `Obsidian/orbit-core/` 构建。根据 `scripts/release-policy.mjs` 规则，`Obsidian/orbit-core/` 的改动随对应的产品分支（`orbit-collab` 或 `orbit-personal`）一并验证发布，不单独发起无归属产品的发布。
 - **零第三方运行时依赖。** 所有模块仅使用 Node.js 内置模块（`node:*`）与 Obsidian 桌面宿主外部模块（`obsidian`、`electron`、`@codemirror/*`、`@lezer/*`）。
-- **单向依赖原则。** 基础层模块（除 `collab/` 与 `locales/collab/` 外）严禁反向引用 `Obsidian/orbit-collab-core/` 或任何业务插件目录。
+- **单向依赖原则。** 这里的模块，包括 `collab/`，都不引用 `Obsidian/orbit-collab-core/` 或任何插件目录。在内部，模块只引用自己的文件夹和排在前面的文件夹：最前面是 `locales/` 和 `styles/`，然后依次是 `runtime/`，`storage/`、`node/` 和 `tasks/`，`markdown/`，`ui/`，`stats/` 和 `collab/`，最后是 `comments/`、`projects/` 和 `split-explorer/`。同一层的文件夹互不引用。[有测试检查这些规则](../orbit-collab-core/docs/development.md#代码结构)。
 
 ## 子目录职责
 
