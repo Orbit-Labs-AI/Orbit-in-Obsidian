@@ -111,6 +111,29 @@ test("leaving an edit with Escape or Cancel offers the words back", async () => 
   }
 });
 
+test("an edit that a view still holds from the build before the update opens with its words", async () => {
+  const scene = threadScene({ records: thread() }), held = new Map([["document:t1", { text: "", open: true, parentId: "", editDrafts: { c1: "Short, half rewritten" } }]]);
+  const view = scene.open(held);
+  press(view, "Edit");
+  await settle();
+  assert.equal(scene.composer().getValue(), "Short, half rewritten");
+});
+
+test("an edit that cannot be saved leaves the focus where the reader went meanwhile, and takes it back only when nothing has it", async () => {
+  for (const [away, returns] of [[true, false], [false, true]]) {
+    let refuse = null;
+    const { scene, save } = await editing({ edit: () => new Promise((_, reject) => { refuse = () => reject(new Error("offline")); }) }), elsewhere = scene.doc.createElement("input");
+    scene.doc.body.appendChild(elsewhere);
+    scene.composer().type("Short, now rewritten at length");
+    await save();
+    if (away) elsewhere.focus(); else scene.doc.activeElement = scene.doc.body;
+    refuse();
+    await settle();
+    assert.equal(scene.composer().hasFocus(), returns);
+    assert.equal(scene.doc.activeElement === elsewhere, away);
+  }
+});
+
 test("leaving an edit without a change asks nothing", async () => {
   const { scene } = await editing();
   scene.composer().options.onEscape();

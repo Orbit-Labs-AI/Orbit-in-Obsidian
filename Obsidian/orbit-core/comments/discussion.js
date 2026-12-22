@@ -226,6 +226,7 @@ function renderDiscussion(parent, options = {}) {
 
   const release = child => { if (child) component.removeChild(child); };
   const hasDraftText = () => Boolean((draft.text || "").trim());
+  const focusIsFree = () => { const at = doc.activeElement; return !at || at === doc.body || at === doc.documentElement || at.isConnected === false || root.contains(at); };
   const openReplies = id => { draft.replies = [...new Set([...(draft.replies || []), id])]; };
   const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; touchDraft(); };
   const keepEdit = (id, text, original) => {
@@ -583,7 +584,8 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function beginEdit(record) {
-    const text = record.values.text || "", kept = draft.editDrafts?.[record.id] || { text, original: text };
+    const text = record.values.text || "", held = draft.editDrafts?.[record.id];
+    const kept = typeof held === "string" ? { text: held, original: text } : held || { text, original: text };
     Object.assign(draft, {
       editId: record.id, editOriginal: kept.original, editText: kept.text, editHeads: revision(record), resolve: false, editActor: provider()?.getActor(),
     });
@@ -635,7 +637,7 @@ function renderDiscussion(parent, options = {}) {
         if (draft.editText === saved) { resetEdit(record.id); return; }
         draft.editHeads = revision(done?.heads ? done : live.get("comment", record.id));
         keepEdit(record.id, draft.editText, saved);
-      }, "", { control: saveBtn }).then(ok => { if (!ok && draft.editId === record.id) S.editEditor?.focus(); });
+      }, "", { control: saveBtn }).then(ok => { if (!ok && draft.editId === record.id && focusIsFree()) S.editEditor?.focus(); });
     };
     S.editEditor = createLiveEditor(app, form, {
       owner: formOwner, value: draft.editText || "", sourcePath: renderPath,
