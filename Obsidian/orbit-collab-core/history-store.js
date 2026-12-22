@@ -1,11 +1,12 @@
 "use strict";
-const { createHash } = require("node:crypto");
+
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { assertPhysicalPath } = require("./markdown");
 const { place, recordAt, currentLayout, monthFolder, within } = require("./store-layout");
 const { t } = require("../orbit-core/runtime/i18n");
+const { OBSERVATIONS, changedPair, compactedFrom, entryOf, observedItem, plain, recordedText, sameChange, stable } = require("./history-record");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
@@ -37,67 +38,17 @@ const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecor
 const BODY_CACHE_BYTES = 16 * MIB, CACHE_SAVE_MS = 5000, LISTING_REUSE_MS = 600000;
 const LOOSE = /^[0-9a-f-]{36}\.json$/, TEMPORARY = /^[0-9a-f-]{36}\.json\.tmp$/, RECORD_ID = /^[0-9a-f-]{36}$/;
 const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.index\.json$/;
-const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
-const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
-const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
-const MEMBER_META = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
-const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
-const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
-const OBSERVATION_ACTIONS = new Set(["source-observation", "initial-index"]);
+
 const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
 
-const recordedText = text => (typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? `sha256:${createHash("sha256").update(text).digest("hex")}` : text);
-const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const clone = v => JSON.parse(JSON.stringify(v));
 const ensure = (ok, msg) => { if (!ok) throw new Error(msg); };
-const pick = (obj, keys) => { const r = {}; for (const k of keys) if (obj[k] !== undefined) r[k] = obj[k]; return r; };
-const stable = v => {
-  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
-  if (!plain(v)) return JSON.stringify(v) ?? "null";
-  return `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
-};
+
 const isoTime = v => { try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; } catch { return false; } };
 const sameKeys = (v, keys) => plain(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const inOrder = list => list.every((it, i) => !i || cmpTime(list[i - 1].at, it.at) < 0 || (list[i - 1].at === it.at && cmp(list[i - 1].id, it.id) < 0));
 const tmpOf = p => `${p}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-
-function observedItem(item) {
-  if (!plain(item)) return null;
-  const r = pick(item, ITEM_FIELDS);
-  if (plain(item.values)) r.values = pick(item.values, VALUE_FIELDS);
-  if (plain(item.source)) r.source = pick(item.source, SOURCE_FIELDS);
-  if (item.source?.personal === true && typeof r.source.text === "string") r.source.text = r.source.text.replace(MEMBER_META, "").replace(MEMBER_LINE, "").replace(MEMBER_COMMENTS, "");
-  if (typeof r.source?.text === "string") r.source.text = recordedText(r.source.text);
-  return r;
-}
-
-function changedPair(before, after) {
-  const left = { id: before?.id ?? after?.id }, right = { id: after?.id ?? before?.id };
-  for (const k of ITEM_FIELDS) {
-    if (k === "id" || stable(before?.[k]) === stable(after?.[k])) continue;
-    if (before?.[k] !== undefined) left[k] = before[k];
-    if (after?.[k] !== undefined) right[k] = after[k];
-  }
-  for (const [part, keys] of [["values", VALUE_FIELDS], ["source", SOURCE_FIELDS]]) {
-    const a = plain(before?.[part]) ? before[part] : {}, b = plain(after?.[part]) ? after[part] : {}, l = {}, r = {};
-    let any = false;
-    for (const k of keys) {
-      if (stable(a[k]) === stable(b[k])) continue;
-      any = true;
-      if (a[k] !== undefined) l[k] = a[k];
-      if (b[k] !== undefined) r[k] = b[k];
-    }
-    if (any) { left[part] = l; right[part] = r; }
-  }
-  return [left, right];
-}
-
-function sameChange(record, id, pair) {
-  const find = l => (Array.isArray(l) ? l.find(i => plain(i) && i.id === id) : undefined);
-  const b = find(record?.before), a = find(record?.after);
-  return Boolean(b && a) && stable(changedPair(observedItem(b), observedItem(a))) === stable(pair);
-}
 
 function involved(before, after, observer) {
   const sides = [before, after].filter(plain).map(i => ({
@@ -109,13 +60,6 @@ function involved(before, after, observer) {
   if (sides.some(s => s.assignees.length || s.owner)) return false;
   if (sides.some(s => s.authors.includes(observer))) return true;
   return !sides.some(s => s.authors.length);
-}
-
-function entryOf(record) {
-  const items = new Set();
-  for (const list of [record.before, record.after]) if (Array.isArray(list)) for (const i of list) if (plain(i) && typeof i.id === "string") items.add(i.id);
-  if (Array.isArray(record.ids)) for (const id of record.ids) if (typeof id === "string") items.add(id);
-  return { id: record.id, at: record.at, action: record.action, items: [...items], taskId: typeof record.taskId === "string" ? record.taskId : "" };
 }
 
 function recordProblem(record, name) {
@@ -420,7 +364,6 @@ class HistoryStore {
       if (!copies.length) continue;
       let copy = copies[0];
       if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
-        const { compactedFrom } = require("./history-compact");
         copy = copies.reduce((s, n) => (JSON.stringify(n).length < JSON.stringify(s).length ? n : s));
         if (!copies.every(o => compactedFrom(copy, o))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
       }
@@ -433,7 +376,7 @@ class HistoryStore {
       await this.refresh({ reuse: true });
       const wanted = new Set(ids), best = new Map();
       const consider = (e, by, loc) => {
-        if (by !== observer || !OBSERVATION_ACTIONS.has(e.action)) return;
+        if (by !== observer || !OBSERVATIONS.has(e.action)) return;
         for (const id of e.items) {
           if (!wanted.has(id)) continue;
           const cur = best.get(id);
@@ -474,7 +417,7 @@ class HistoryStore {
   async removeLoose(file, copy) {
     const cur = await this.readLoose(file);
     if (cur === undefined) { this.loose.delete(file); this.indexDirty = true; return false; }
-    if (!cur || (stable(cur) !== stable(copy) && !require("./history-compact").compactedFrom(copy, cur))) {
+    if (!cur || (stable(cur) !== stable(copy) && !compactedFrom(copy, cur))) {
       throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
     }
     assertPhysicalPath(this.adapter.getBasePath?.(), file);

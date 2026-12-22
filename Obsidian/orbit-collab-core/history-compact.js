@@ -3,70 +3,15 @@ const { createHash } = require("node:crypto");
 const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { assertPhysicalPath } = require("./markdown");
-const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = require("./history-store");
+const { packChunks, PACK_LIMITS } = require("./history-store");
+const { OBSERVATIONS, compactRecord, compactedFrom, entryOf, sideOf, stable } = require("./history-record");
 const { t } = require("../orbit-core/runtime/i18n");
 
-const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const HOUR_MS = 36e5, READ_BATCH = 64;
-const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 const digest = text => createHash("sha256").update(text).digest("hex");
-
-function sideOf(list) {
-  if (list === undefined) return new Map();
-  if (!Array.isArray(list)) return null;
-  const items = new Map();
-  for (const item of list) {
-    if (!plain(item) || typeof item.id !== "string" || !item.id || items.has(item.id)) return null;
-    items.set(item.id, item);
-  }
-  return items;
-}
-
-function compactRecord(record) {
-  if (!plain(record) || typeof record.action !== "string") return record;
-  if (/-intent$/.test(record.action) && plain(record.before)) { const { before: _, ...rest } = record; return rest; }
-  if (!OBSERVATIONS.has(record.action) || (record.before === undefined && record.after === undefined)) return record;
-  const before = sideOf(record.before), after = sideOf(record.after);
-  if (!before || !after) return record;
-  const left = [], right = [];
-  let pairs = false, changed = false;
-  for (const id of new Set([...before.keys(), ...after.keys()])) {
-    const rawOld = before.has(id) ? before.get(id) : null, rawNext = after.has(id) ? after.get(id) : null;
-    const old = rawOld ? observedItem(rawOld) : null, next = rawNext ? observedItem(rawNext) : null;
-    if (old && next) {
-      const [l, r] = changedPair(old, next);
-      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) { changed = true; continue; }
-      left.push(l); right.push(r); pairs = true;
-      if (!changed && (Object.keys(l).length !== Object.keys(rawOld).length || Object.keys(r).length !== Object.keys(rawNext).length)) changed = true;
-    } else if (old) {
-      left.push(old);
-      if (!changed && old !== rawOld && Object.keys(old).length !== Object.keys(rawOld).length) changed = true;
-    } else {
-      right.push(next);
-      if (!changed && next !== rawNext && Object.keys(next).length !== Object.keys(rawNext).length) changed = true;
-    }
-  }
-  if (pairs && record.changes !== "fields") changed = true;
-  const compact = { ...record, before: left, after: right };
-  if (pairs) compact.changes = "fields";
-  if (changed) return compact;
-  return stable(compact) === stable(record) ? record : compact;
-}
-
-function compactedFrom(copy, original) {
-  if (stable(copy) === stable(original)) return true;
-  try {
-    const full = compactRecord(original);
-    if (stable(copy) === stable(full)) return true;
-    if (!plain(copy) || !OBSERVATIONS.has(full.action) || !Array.isArray(copy.before) || !Array.isArray(copy.after) || !Array.isArray(full.before) || !Array.isArray(full.after)) return false;
-    const { before: fb, after: fa, ...head } = full, { before: cb, after: ca, ...ch } = copy;
-    const withinSet = (items, list) => { const known = new Set(list.map(stable)); return items.every(i => known.has(stable(i))); };
-    return stable(head) === stable(ch) && withinSet(cb, fb) && withinSet(ca, fa);
-  } catch { return false; }
-}
 
 const itemless = r => OBSERVATIONS.has(r.action) && Array.isArray(r.before) && Array.isArray(r.after) && !r.before.length && !r.after.length;
 
