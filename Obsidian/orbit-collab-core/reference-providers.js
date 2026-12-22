@@ -1,6 +1,7 @@
 "use strict";
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
+const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { KIND, T, O, A } = require("./lifecycle-records");
 
@@ -296,7 +297,7 @@ function builtInProviders() {
   const K = keyOf, ks = (k, xs) => A(xs).map(x => K(k, x));
   return [
     def("task", "tasks", "person", c => {
-      const all = nat(c), recs = all.filter(r => r.nativeKind === "task" || (!r.nativeKind && r.kind === "task"));
+      const all = nat(c), recs = all.filter(r => nk(r) === "task");
       const seen = new Set(recs.map(r => r.id));
       const jt = J(c, "task").filter(r => r && !seen.has(r.id)), kids = new Map();
       for (const r of [...all, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
@@ -366,7 +367,11 @@ function builtInProviders() {
         for (const l of A(ps).slice(0, 50)) if (typeof l === "string" && l) o.push({ id: `${K(k, id)}>${l}`, owner: l, people: [l], of: K(k, id), may: NK });
       };
       for (const r of actNat(c)) put(nk(r), r.id, r.assignees);
-      for (const r of A(c.reviews)) if (r && T(r.path) && (r.state === "requested" || r.state === "changes-requested")) put("review", r.path, r.reviewers);
+      for (const r of A(c.reviews)) if (r && T(r.path)) {
+        const info = { ...r, reviewers: A(r.reviewers), authors: A(r.authors) };
+        const people = new Set([...info.reviewers, ...info.authors, r.requester]);
+        put("review", r.path, [...people].filter(actor => waitsFor(info, actor, r.requester)));
+      }
       for (const r of openDec(c)) put("decision", r.id, r.values?.eligible);
       return o;
     }),
