@@ -231,8 +231,13 @@ test("only real head boundaries stop a web card, even when markup arrives one by
   globalThis.DOMParser = class {
     parseFromString(html) { source = html; return { title: "", querySelectorAll: () => [] }; }
   };
-  for (const tag of ["<!-- <body> -->", "<title>Why <body> matters</title>", '<base data-tip="> </head>">',
-    "<style>p::after {content: '<body>'}</style>", "<script>let s = '</head>'</script>"]) {
+  for (const tag of [
+    "<!-- <body> -->", "<title>Why <body> matters</title>", '<base data-tip = "> </head>">',
+    "<style>p::after {content: '<body>'}</style>", "<script>let s = '</head>'</script>",
+    "<meta name='description' content='It's here'>", '<meta name="description" content="A 27" screen">',
+    '<link rel="stylesheet" href="a.css"">', "<meta name=author content=O'Brien>", '<link href=page?a="x>',
+    "<!-->", "<!--->", "<!-- x --!>", "<!--!> <body> -->",
+  ]) {
     const html = "<head>" + tag + '<meta property="og:title" content="Wanted"></head><body><meta content="Not wanted">';
     for (const body of [html, [...html]]) {
       const { ref, store } = webPage(body, { "content-encoding": "identity" });
