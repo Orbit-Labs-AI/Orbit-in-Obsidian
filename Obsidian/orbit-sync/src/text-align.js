@@ -1,12 +1,18 @@
 "use strict";
 
 const { diffKeys } = require("../../orbit-core/ui/diff");
-const { join, same, blank, wordy, wordsOf } = require("./text-units");
+const { join, blank, wordy, wordsOf } = require("./text-units");
 const { kindOf, insideCode, rowsOf, seatOf, sitsAt } = require("./text-outline");
 
 const MAX_EDITS = 4000, MAX_PAIRS = 90000;
 
-const keyOf = line => (kindOf(line) === "rule" ? "|-|" : line.trim().replace(/\s+/g, " "));
+const keyOf = line => {
+  const row = /^([ \t]*\|)(.*)\|[ \t]*\n?$/.exec(line);
+  if (!row || line.includes("\\|") || line.includes("`")) return line;
+  const rule = kindOf(line) === "rule", cells = row[2].split("|").map(cell => cell.trim());
+  return row[1] + cells.map(cell => rule && /^:?-+:?$/.test(cell) ? cell.replace(/-+/, "-") : cell).join("|") + "|";
+};
+const blockId = line => /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(line)?.[1];
 const crosses = (to, i, j) => to.some((n, m) => n >= 0 && m !== i && (i - m) * (j - n) <= 0);
 const matched = to => to.reduce((sum, j) => sum + (j >= 0), 0);
 
@@ -65,14 +71,26 @@ function align([base, ...sides]) {
 const alignTokens = lists => align(lists.map(list => ({ list, keys: list }))).maps;
 
 const kept = (a, b) => a.length - diffKeys(a, b, MAX_EDITS).reduce((sum, h) => sum + h.a1 - h.a0, 0);
-const apart = (a, b, common = kept(a, b)) => a.length + b.length - 2 * common;
-const close = (a, b) => apart(a, b) * 8 <= a.length + b.length;
-const unlike = (a, b) => kept(a, b) * 3 <= Math.min(a.length, b.length);
 
 function inCommon(a, b) {
   const left = new Map();
   for (const word of a) left.set(word, (left.get(word) || 0) + 1);
   return b.reduce((sum, word) => { const n = left.get(word) || 0; if (n) left.set(word, n - 1); return sum + (n > 0); }, 0);
+}
+
+function repeatedLines(lists) {
+  const counts = new Map(), uncertain = new Set();
+  lists.forEach((list, s) => {
+    for (const line of list) {
+      if (!s && wordy(line) && !counts.has(line)) counts.set(line, [0, 0, 0]);
+      const row = counts.get(line);
+      if (row) row[s]++;
+    }
+  });
+  for (const [line, [base, ours, theirs]] of counts) {
+    if (Math.max(base, ours, theirs) > 1 && (base !== ours || base !== theirs)) uncertain.add(line);
+  }
+  return uncertain;
 }
 
 class LineAlignment {
@@ -81,49 +99,45 @@ class LineAlignment {
     Object.assign(this, align(lists.map(list => ({ list, keys: list.map(keyOf) }))));
     this.known = lists.map(() => []);
     this.code = lists.map(insideCode);
-  }
-
-  unchanged(i) { return this.maps.every((to, s) => to[i] >= 0 && this.lists[s + 1][to[i]] === this.lists[0][i]); }
-
-  words(s, n) { return (this.known[s][n] ??= Object.assign(this.code[s][n] ? [] : wordsOf(this.lists[s][n]), { kind: kindOf(this.lists[s][n]) })); }
-
-  nearestTo(i, text) {
-    const line = this.words(0, i), own = kept(line, text);
-    const clearOf = (other, common, both) => 2 * (own - common) >= line.length - both || 2 * (other.length - line.length + 2 * (own - common)) >= other.length + line.length - 2 * both;
-    return this.lists[0].every((_, n) => {
-      const other = this.words(0, n);
-      return n === i || same(other, line) || clearOf(other, inCommon(other, text), 0) || clearOf(other, kept(other, text), kept(line, other));
+    this.repeated = repeatedLines(lists);
+    this.unmatched = this.maps.map((to, s) => {
+      const taken = new Set(to);
+      return [[...to.keys()].filter(i => to[i] < 0), [...lists[s + 1].keys()].filter(j => !taken.has(j))];
     });
   }
 
-  isEdit(i, text) {
-    const line = this.words(0, i), away = apart(line, text), size = line.length + text.length;
-    return close(line, text) || (line.kind === text.kind && (away * 3 <= size || (line.length >= 4 && away === text.length - line.length)) && this.nearestTo(i, text));
-  }
+  unchanged(i) { return !this.repeated.has(this.lists[0][i]) && this.maps.every((to, s) => to[i] >= 0 && this.lists[s + 1][to[i]] === this.lists[0][i]); }
 
-  editedForm(i, s, low, high) {
-    const line = this.words(0, i), missing = j => (this.words(s, j).length ? line.length - kept(line, this.words(s, j)) : Infinity), atLeast = j => line.length - inCommon(line, this.words(s, j));
-    let best = -1, least = Infinity, next = Infinity;
-    for (let j = low; j < high; j++) {
-      const lost = atLeast(j) < next ? missing(j) : Infinity;
-      if (lost < least) { next = least; least = lost; best = j; } else next = Math.min(next, lost);
-    }
-    if (best < 0 || least * 2 >= next || !this.isEdit(i, this.words(s, best))) return -1;
-    const own = (this.own ??= this.maps.map(to => new Set(to)))[s - 1];
-    return this.lists[s].some((_, j) => (j < low || j >= high) && !own.has(j) && atLeast(j) < least && missing(j) < least) ? -1 : best;
+  words(s, n) { return (this.known[s][n] ??= Object.assign(this.code[s][n] ? [] : wordsOf(this.lists[s][n]), { kind: kindOf(this.lists[s][n]) })); }
+
+  isEdit(i, s, j) {
+    const line = this.words(0, i), text = this.words(s, j), id = blockId(this.lists[0][i]);
+    if (!line.length || !text.length || line.kind !== text.kind || id !== blockId(this.lists[s][j])) return false;
+    const [old, fresh] = this.unmatched[s - 1];
+    if (old.length * fresh.length > MAX_PAIRS) return false;
+    const common = kept(line, text);
+    if (common * 3 < line.length + text.length && !(line.length >= 4 && common === line.length)) return false;
+    const alternative = (side, n, target) => {
+      if (id) return blockId(this.lists[side][n]) === id;
+      const other = this.words(side, n);
+      return other.kind === target.kind && other.length && inCommon(target, other) * 2 >= Math.min(target.length, other.length);
+    };
+    return !fresh.some(n => n !== j && alternative(s, n, line)) && !old.some(n => n !== i && alternative(0, n, text));
   }
 
   pairEdited({ at, end }, s, to, explained) {
-    for (let pairs = null; !pairs || pairs.length;) {
-      const found = [];
-      for (const [from, stop, low, high] of gapsIn(to, end[s] - at[s])) {
-        for (let i = from; i < stop && (stop - from) * (high - low) <= MAX_PAIRS; i++) {
-          const j = this.words(0, at[0] + i).length ? this.editedForm(at[0] + i, s, at[s] + low, at[s] + high) - at[s] : -1;
-          if (j >= 0 && !explained.has(j)) found.push([i, j]);
-        }
+    const only = (side, from, stop) => {
+      let result = -1;
+      for (let n = from; n < stop; n++) {
+        if (blank(this.lists[side][at[side] + n])) continue;
+        if (result >= 0) return -1;
+        result = n;
       }
-      pairs = found.filter(([i, j]) => !found.some(([m, n]) => m !== i && (i - m) * (j - n) <= 0));
-      for (const [i, j] of pairs) to[i] = j;
+      return result;
+    };
+    for (const [from, stop, low, high] of gapsIn(to, end[s] - at[s])) {
+      const i = only(0, from, stop), j = only(s, low, high);
+      if (i >= 0 && j >= 0 && !explained.has(j) && this.isEdit(at[0] + i, s, at[s] + j)) to[i] = j;
     }
   }
 
@@ -131,7 +145,8 @@ class LineAlignment {
     const { at, end } = piece, { near } = this, far = 1 - near;
     const inside = (to, from, s) => to.slice(at[from], end[from]).map(j => (j < at[s] || j >= end[s] ? -1 : j - at[s]));
     const lists = this.lists.map((list, s) => list.slice(at[s], end[s])), start = this.maps.map((to, s) => inside(to, 0, s + 1)), on = inside(this.on, near + 1, far + 1);
-    const maps = start.map(to => to.map((j, i) => (wordy(lists[0][i]) ? j : -1)));
+    if (this.repeated.size && repeatedLines(lists).size) return null;
+    const maps = start.map(to => to.map((j, i) => (wordy(lists[0][i]) || kindOf(lists[0][i]) === "rule" ? j : -1)));
     this.pairEdited(piece, near + 1, maps[near], new Set());
     maps[near].forEach((j, i) => { if (j >= 0 && on[j] >= 0 && maps[far][i] < 0 && !crosses(maps[far], i, on[j])) maps[far][i] = on[j]; });
     this.pairEdited(piece, far + 1, maps[far], new Set(on));
@@ -144,33 +159,41 @@ function sharedAdditions(texts, maps, on) {
   const origins = maps.map(to => new Map(to.map((j, i) => [j, i]))), twins = [new Map(), new Map()];
   on.forEach((k, j) => { if (k >= 0 && texts[0][j] === texts[1][k] && !origins[0].has(j) && !origins[1].has(k)) { twins[0].set(j, k); twins[1].set(k, j); } });
   const rows = texts.map((list, s) => rowsOf(list, n => origins[s].get(n) ?? (twins[s].has(n) ? `both:${s ? twins[1].get(n) : n}` : `${s}:${n}`)));
-  const present = rows.map(list => new Set(list.map(row => row.id)));
-  const sameSeat = (s, n) => {
-    const m = twins[s].get(n), [here, there] = [[s, n], [1 - s, m]].map(([side, at]) => (m === undefined ? undefined : seatOf(rows[side], at, id => present[1 - side].has(id))));
-    return m !== undefined && (here !== undefined ? sitsAt(rows[1 - s], m, here) : there === undefined || sitsAt(rows[s], n, there));
-  };
-  const found = new Set(), spare = [new Set(), new Set()];
-  for (const s of [0, 1]) {
-    for (let n = 0, run = []; n <= texts[s].length; n++) {
-      if (n < texts[s].length && !origins[s].has(n)) { run.push(n); continue; }
-      const own = run, solid = own.filter(m => !blank(texts[s][m]));
-      run = [];
-      if (!solid.length || !solid.every(m => sameSeat(s, m))) continue;
-      const first = solid.map(m => (s ? twins[1].get(m) : m));
-      if (!first.every(j => found.has(j))) for (const m of own) if (blank(texts[s][m])) spare[s].add(m);
-      for (const j of first) found.add(j);
+  const shared = new Set(maps[0].flatMap((j, i) => j >= 0 && maps[1][i] >= 0 ? [i] : []));
+  const pairs = [...twins[0]];
+  for (const [j, k] of pairs) {
+    if (blank(texts[0][j])) continue;
+    const here = seatOf(rows[0], j, id => shared.has(id)), there = seatOf(rows[1], k, id => shared.has(id));
+    if (here === undefined && there === undefined) continue;
+    if (here !== undefined && !sitsAt(rows[1], k, here)) continue;
+    if (there !== undefined && !sitsAt(rows[0], j, there)) continue;
+    shared.add(rows[0][j].id);
+  }
+  for (const step of [1, -1]) {
+    for (const [j, k] of step === 1 ? pairs : [...pairs].reverse()) {
+      if (blank(texts[0][j]) && twins[0].get(j - step) === k - step && shared.has(rows[0][j - step].id)) shared.add(rows[0][j].id);
     }
   }
-  return { pairs: [...found].sort((a, b) => a - b).map(j => [j, twins[0].get(j)]), spare };
+  return pairs.filter(([j]) => shared.has(rows[0][j].id));
 }
 
 function joinAdditions(lists, maps, near, on) {
-  const order = [near, 1 - near], texts = order.map(s => lists[s + 1]), tos = order.map(s => maps[s]), { pairs, spare } = sharedAdditions(texts, tos, on);
+  const order = [near, 1 - near], texts = order.map(s => lists[s + 1]), tos = order.map(s => maps[s]), pairs = sharedAdditions(texts, tos, on);
   const between = (to, n, counts) => [to.findLastIndex((j, i) => j >= 0 && j < n && counts(i)) + 1, to.findIndex((j, i) => j > n && counts(i))].map(p => (p < 0 ? to.length : p));
-  const added = [];
+  const shared = [0, 1].map(s => new Set(pairs.map(pair => pair[s]))), added = [];
   for (const pair of pairs) {
     const last = added.at(-1);
     if (last && last.pair[1] > pair[1]) continue;
+    const spans = pair.map((n, s) => between(tos[s], n, () => true));
+    const replacing = spans.map(([from, end]) => lists[0].slice(from, end).some(wordy));
+    if (replacing.every(Boolean)) {
+      const [[a, b], [c, d]] = spans;
+      if (!lists[0].slice(Math.max(a, c), Math.min(b, d)).some(wordy)) return null;
+    } else if (replacing.some(Boolean)) {
+      const s = replacing.indexOf(true), [from, end] = spans[s];
+      const low = from ? tos[s][from - 1] + 1 : 0, high = tos[s][end] ?? texts[s].length;
+      for (let n = low; n < high; n++) if (!blank(texts[s][n]) && !shared[s].has(n)) return null;
+    }
     for (const counts of [() => true, i => !blank(lists[0][i])]) {
       const [[a, b], [c, d]] = pair.map((n, s) => between(tos[s], n, counts)), at = Math.max(a, c, last?.at ?? 0);
       if (at <= Math.min(b, d)) { added.push({ at, pair }); break; }
@@ -185,11 +208,8 @@ function joinAdditions(lists, maps, near, on) {
   out.forEach((to, s) => {
     base.forEach((line, i) => { if (blank(line) && to[i] >= 0 && crosses(to, i, to[i])) to[i] = -1; });
     matchBeside(base.map(keyOf), texts[s].map(keyOf), to);
-    const known = new Set(to), stay = [...texts[s].keys()].filter(n => known.has(n) || !spare[s].has(n)), place = new Map(stay.map((n, m) => [n, m]));
-    texts[s] = stay.map(n => texts[s][n]);
-    out[s] = to.map(n => place.get(n) ?? -1);
   });
   return { lists: [base, texts[near], texts[1 - near]], maps: [out[near], out[1 - near]] };
 }
 
-module.exports = { matches, alignTokens, close, unlike, LineAlignment };
+module.exports = { matches, alignTokens, keyOf, blockId, LineAlignment };

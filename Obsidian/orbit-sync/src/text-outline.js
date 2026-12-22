@@ -1,6 +1,6 @@
 "use strict";
 
-const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+const { fenceOpener, fenceCloses, fenceLeft } = require("../../orbit-core/markdown/fences");
 const { blank, wordy } = require("./text-units");
 
 const HEADING = /^ {0,3}(#{1,6})\s/, MARK = /^\s*([-*+](?=\s)|\d+[.)](?=\s)|[>|]|`{3}|~{3})/, OWN_BLOCK = /^[-*+1>`~]/, TABLE_RULE = /^\s*\|?\s*:?-+:?\s*\|[\s|:-]*$/;
@@ -12,14 +12,23 @@ const kindOf = line => (HEADING.test(line) ? "#" : TABLE_RULE.test(line) ? "rule
 
 const rowOf = (line, id) => ({ id, line, rank: blank(line) ? Infinity : rankOf(line), mark: markOf(line), wordy: wordy(line) });
 
-function fenceAfter(open, list) {
-  return list.map(line => line.replace(/\r?\n$/, "")).reduce((fence, line) => (!fence ? parseFenceOpen(line) : isFenceClose(line, fence) ? null : fence), open);
+const withoutEnd = line => line.replace(/\r?\n$/, "");
+const hasFence = list => list.some(line => fenceOpener(withoutEnd(line)));
+
+function advance(open, line) {
+  if (!open || fenceLeft(open, line)) return fenceOpener(line);
+  return fenceCloses(open, line) ? null : open;
 }
-const hasFence = list => list.some(line => parseFenceOpen(line.replace(/\r?\n$/, "")) !== null || /^ {0,3}(?:`{3,}|~{3,})[ \t]*\r?\n?$/.test(line));
+
+const fenceAfter = (open, list) => list.reduce((fence, raw) => advance(fence, withoutEnd(raw)), open);
 
 function insideCode(list) {
   let fence = null;
-  return list.map(line => { const inside = fence !== null; fence = fenceAfter(fence, [line]); return inside; });
+  return list.map(raw => {
+    const line = withoutEnd(raw), inside = fence && !fenceLeft(fence, line);
+    fence = advance(fence, line);
+    return !!inside;
+  });
 }
 
 function rowsOf(list, idOf) {

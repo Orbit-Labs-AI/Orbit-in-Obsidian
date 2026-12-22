@@ -96,6 +96,160 @@ test("merging a finished merge with the same side again changes nothing", async 
   });
 });
 
+test("a new copy never takes the deadline of the item it came from, with or without a block ID", async () => {
+  await forAll({
+    name: "copied item", trials: 320, seed: SEED + 2,
+    gen: random => ({
+      shape: random.pick(["- ", "- [ ] ", "| ", ""]), ids: random.bool(), before: random.bool(), crlf: random.bool(),
+      who: random.pick(PEOPLE), date: random.pick(DAYS.slice(0, 4)), copy: random.pick(THINGS),
+    }),
+    check: ({ shape, ids, before, crlf, who, date, copy }) => {
+      const item = (name, group, due, destination, id) => shape + name + "负责" + group + "组，" + due + "前" + destination + (shape === "| " ? " |" : "") + (ids ? " ^" + id : "");
+      const original = item("张三", "B", "周五", "交给客户", "b"), first = item("张三", copy, "周五", "交给客户", "a");
+      const reassigned = item(who, "B", "周五", "发给设计部", "b"), updated = item("张三", "B", date, "交给客户", "b");
+      const header = ["---", "status: open", "---", "# 交付", ...(shape === "| " ? ["| 工作 |", "| ---- |"] : [])];
+      const note = list => text([...header, ...list]).replaceAll("\n", crlf ? "\r\n" : "\n");
+      const withCopy = line => before ? [first, line] : [line, first];
+      const base = note([original]), ours = withCopy(reassigned), theirs = [updated], combined = note(withCopy(item(who, "B", date, "发给设计部", "b")));
+      const results = [[ours, theirs], [theirs, ours]].map(([left, right]) => {
+        const result = merge(base, note(left), note(right));
+        if (!result.conflicts.length) assert.equal(result.text, combined);
+        else {
+          assert.equal(result.text, note(left));
+          assert.equal(result.conflicts.length, 1);
+          const [record] = result.conflicts;
+          assert.deepEqual([record.base, record.ours, record.theirs], [text([original]), text(left), text(right)]);
+        }
+        assert.equal(merge(base, note(left), base).text, note(left));
+        assert.equal(merge(base, base, note(right)).text, note(right));
+        assert.equal(merge(base, note(left), note(left)).text, note(left));
+        return result.conflicts.length;
+      });
+      assert.equal(results[0], results[1]);
+      const assigned = item("李四", "B", "周五", "交给客户", "b"), expected = item("李四", "B", date, "交给客户", "b");
+      for (const [left, right] of [[assigned, updated], [updated, assigned]]) {
+        const result = merge(base, note([left]), note([right]));
+        assert.equal(result.text, note([expected]));
+        assert.equal(result.conflicts.length, 0);
+      }
+    },
+  });
+});
+
+test("moving and reassigning the original past a neighbouring item never gives the new copy its deadline", () => {
+  const base = "- 张三负责B组，周五前交给客户", fixed = "- 固定条目";
+  const ours = ["- 张三负责A组，周五前交给客户", fixed, "- 李四负责B组，周五前发给设计部"], theirs = [base.replace("五", "四"), fixed];
+  const record = asks([base, fixed], ours, theirs);
+  assert.equal(record.theirs, text([theirs[0]]));
+});
+
+test("a repeated anchor or a shared line that could be a replacement never erases an edit or replays the passage", () => {
+  const item = "- 报价", added = "- 跟进", changed = "- 合同";
+  for (const [base, ours, theirs] of [
+    [[item], [changed, added, item], [item, added, item]],
+    [[item, item], [item], [changed, item]],
+    [[item], [changed, added], [added, item]],
+    [[item, added], [item, changed], [changed, added]],
+  ]) for (const [left, right] of [[ours, theirs], [theirs, ours]]) {
+    const record = asks(base, left, right);
+    assert.equal(record.theirs, text(right));
+  }
+});
+
+test("a minus sign, a checkbox state and punctuation are edits, not table padding", () => {
+  for (const [base, ours, theirs] of [
+    ["本周净利润为 1000 元。", "本周净利润为 -1000 元。", "本周净利润为 2000 元。"],
+    ["| 净利润 | 1000 |", "| 净利润 | -1000 |", "| 净利润 | 2000 |"],
+    ["- [ ]", "- [-]", "- [x]"],
+    ["- [ ] 完成阶段一报告", "- [-] 完成阶段一报告", "- [x] 完成阶段一报告"],
+    ["The ratio is 1:2 now.", "The ratio is 1:3 now.", "The ratio is 2:2 now."],
+  ]) for (const [left, right] of [[ours, theirs], [theirs, ours]]) {
+    const record = asks([base], [left], [right]);
+    assert.equal(record.theirs, text([right]));
+  }
+});
+
+test("deleting an item and rewriting it in the same gap keeps ours and records the other side, however different the words", () => {
+  const old = "- 待定", replacement = "- 客户取消了订单";
+  for (const [left, right] of [[[], [replacement]], [[replacement], []]]) {
+    const record = asks(["# 交付", old, "# 其他"], ["# 交付", ...left, "# 其他"], ["# 交付", ...right, "# 其他"]);
+    assert.deepEqual([record.base, record.ours, record.theirs], [text([old]), text(left), text(right)]);
+  }
+});
+
+test("fenced code inside quotes and indented lists merges by line even when the changed words are far apart", () => {
+  const base = "const budget = (1000 + overhead) * 1.2;";
+  const ours = base.replace("1000", "1200"), theirs = base.replace("1.2", "1.6");
+  for (const prefix of ["> ", "    ", "> > ", "\t", ">     "]) {
+    const block = line => ["- 参考", prefix + "~~~js", prefix + line, prefix + "~~~"];
+    const record = asks(block(base), block(ours), block(theirs));
+    assert.equal(record.theirs, text([prefix + theirs]));
+  }
+});
+
+test("the same opening and closing fences on two added blocks are not evidence that the code belongs together", () => {
+  for (const prefix of ["", "> ", "    "]) {
+    const block = line => [prefix + "~~~js", prefix + line, prefix + "~~~"];
+    const other = block("const budget = 2000;");
+    const record = asks([], block("const budget = 1000;"), other);
+    assert.equal(record.theirs, text(other));
+  }
+});
+
+test("leaving a quoted fence ends its protection before the first line of prose", () => {
+  const body = line => ["> ~~~js", "> let n = 1;", line];
+  clean(body("今年预算净利润为 1000 元。"), body("去年预算净利润为 1000 元。"), body("今年预算净利润为 2000 元。"), body("去年预算净利润为 2000 元。"));
+});
+
+test("the same new lines in the middle or at either end of two additions stand once, and a retry adds nothing", () => {
+  const base = ["# 报价"], first = "- [ ] 初稿", second = "- [ ] 复核", third = "- [ ] 签字", mine = "- [ ] 合同", other = "- [ ] 跟进";
+  for (const at of [0, 1, 3]) {
+    const note = (...extra) => [...base, ...[first, second, third].toSpliced(at, 0, ...extra)];
+    for (const [left, right] of [[mine, other], [other, mine]]) {
+      const expected = note(left, right);
+      clean(base, note(left), note(right), expected);
+      clean(base, expected, note(right), expected);
+      clean(base, note(left), expected, expected);
+    }
+  }
+});
+
+test("equal lines under different new headings or list items are separate additions, including nested ones", () => {
+  for (const parents of [["## 甲", "## 乙"], ["- 甲", "- 乙"]]) {
+    const [left, right] = parents.map(parent => [parent, "  - 待定", "    - 请确认"]);
+    clean([], left, right, [...left, ...right]);
+    clean([], right, left, [...right, ...left]);
+  }
+});
+
+test("a shared paragraph takes its blank lines with it on a retry after a deletion", () => {
+  const base = ["正文", ""], theirs = ["报价", "合同", "", ...base], once = ["报价", "合同", "", ""];
+  clean(base, [""], theirs, once);
+  clean(base, once, theirs, once);
+});
+
+test("a retry keeps the spacing around a shared addition even after a clash in an earlier section", () => {
+  const base = ["# 官网", "", "正文", ""];
+  const ours = ["# 官网", "", "摘要", "", "正文", "报价", "合同", "", "", "说明", "进度", ""];
+  const theirs = ["# 新官网", "", "目标", "范围", "", "正文", "", "说明", "进度", ""];
+  const result = merge(text(base), text(ours), text(theirs));
+  assert.equal(result.text, text(ours));
+  assert.equal(result.conflicts.length, 1);
+  assert.match(result.conflicts[0].theirs, /目标/);
+});
+
+test("replaying a pull against an old base cannot add both states of a newly checked item", () => {
+  const base = ["# 交付"], pulled = ["- [ ] 报价", "- [ ] 合同"];
+  for (const at of [0, 1]) {
+    const checked = pulled.with(at, pulled[at].replace("[ ]", "[x]"));
+    clean([...base, ...pulled], [...base, ...checked], [...base, ...pulled], [...base, ...checked]);
+    for (const [left, right] of [[checked, pulled], [pulled, checked]]) {
+      const record = asks(base, [...base, ...left], [...base, ...right]);
+      assert.equal(record.theirs, text([right[at]]));
+    }
+  }
+});
+
 test("an added line stands below the line it was written under; where that line is gone, the merge asks", () => {
   clean(["- 张三", "- 李四"], ["- 张三", "- 王五", "- 李四"], ["- 张三", "  - 备注：周五前", "- 李四"], ["- 张三", "  - 备注：周五前", "- 王五", "- 李四"]);
   clean(["## 待办", "- 报价"], ["## 待办", "- 报价", "", "## 已完成", "- 海报"], ["## 待办", "- 报价", "- 合同"], ["## 待办", "- 报价", "- 合同", "", "## 已完成", "- 海报"]);
