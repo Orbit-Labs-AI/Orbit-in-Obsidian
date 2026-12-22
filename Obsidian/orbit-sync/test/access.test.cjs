@@ -441,16 +441,18 @@ test("engine: a pull that deletes or moves away a held note leaves the member's 
     s.write(s.bob, "产品/规则/丢弃页.md", "原文。bob 的修改。\n");
     await bob.cycle("manual");
     assert.equal(bob.status().heldAccess.length, 2);
+    const { ino } = fs.statSync(path.join(s.bob, "产品/规则/说明.md"));
     s.git(s.maint, "rm", "-q", "产品/规则/说明.md");
     s.git(s.maint, "mv", "产品/规则/丢弃页.md", "产品/规则/改名页.md");
     s.git(s.maint, "commit", "-q", "-m", "delete and rename"); s.git(s.maint, "push", "-q", "origin", "collab");
     await bob.cycle("manual");
     assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "the pull went through");
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), "bob 改过的说明。\n", "the member's text stays at its path");
+    assert.equal(fs.statSync(path.join(s.bob, "产品/规则/说明.md")).ino, ino, "it never left its place, so Obsidian keeps its tab open");
     assert.equal(s.read(s.bob, "产品/规则/丢弃页.md"), "原文。bob 的修改。\n");
     assert.equal(s.read(s.bob, "产品/规则/改名页.md"), "原文。\n", "the team's renamed note arrived");
     assert.deepEqual(s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflict/i.test(line)), [], "nothing was set aside as a copy");
-    assert.deepEqual(fs.readdirSync(path.join(s.bob, ".git/orbit-sync/held-aside")), [], "nothing left aside");
+    assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-aside")), false, "nothing was moved aside");
     assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]).sort(), [["orphan", "产品/规则/丢弃页.md"], ["orphan", "产品/规则/说明.md"]]);
     const deleted = heldRecords(s.bob).map(name => JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-conflicts", name), "utf8")));
     assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]).sort(), [["deleted", "theirs", "产品/规则/丢弃页.md", "maint"], ["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
@@ -794,7 +796,7 @@ test("engine: a verdict is judged again after a rewrite that keeps the size and 
   } finally { s.cleanup(); }
 });
 
-test("engine: the fast-forward never stashes held files, whatever merge.autoStash says (review N10)", async () => {
+test("engine: a pull never stashes held files, whatever merge.autoStash says (review N10)", async () => {
   const s = scratch();
   try {
     s.git(s.bob, "config", "merge.autoStash", "true");
@@ -806,8 +808,7 @@ test("engine: the fast-forward never stashes held files, whatever merge.autoStas
     s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint。"));
     await maint.cycle("manual");
     await bob.cycle("manual");
-    const merge = calls.find(args => args.includes("merge") && args.includes("--ff-only"));
-    assert.ok(merge.includes("--no-autostash"), merge.join(" "));
+    assert.deepEqual(calls.filter(args => args.includes("merge") || args.includes("stash")), []);
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), SAID.replace("第一段原文。", "第一段原文。bob。").replace("第三段原文。", "第三段原文。maint。"));
     assert.equal(s.git(s.bob, "stash", "list").trim(), "");
   } finally { s.cleanup(); }

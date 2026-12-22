@@ -28,7 +28,7 @@ class SyncWait extends Error {
   }
 }
 
-const WAITS = "pull";
+const UNREAD_MERGES = "Orbit Sync cannot read yet which changes are still to be merged, so it commits nothing until it can. Your files stay as they are.";
 const TEXT = /\.(?:md|canvas)$/i, ID_FILE = /^[0-9a-f-]{36}$/, HASH_RE = /^[0-9a-f]{40,64}$/;
 const RENAME_MS = 3600000, RENAME_MAX = 5000, AUDIT_DELAY_MS = 5000;
 const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
@@ -428,7 +428,7 @@ class AccessPart {
     const [status, theirs, bases, pending] = await Promise.all([
       this.statusOf(touched), this.treeEntries(target, touched), this.treeEntries(before, touched), this.loadPending(),
     ]);
-    const prep = { paths: [], base: new Map(), from: new Map(), added: [], sources: [], aside: [] }, at = this.clock.now();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] }, at = this.clock.now();
     const merge = (p, base, from = "") => {
       prep.paths.push(p);
       prep.base.set(p, base);
@@ -444,37 +444,28 @@ class AccessPart {
             this._log("info", "sync.access-move-source-back", { path: p, to: e.path }, { keep: true });
             continue;
           }
-          prep.sources.push({ path: p, mode: pulled.mode, sha: pulled.sha });
           merge(e.path, was.sha, p);
         } else if (e.action === "delete" && pulled) this.noteAccess({ path: p, kind: "restored" });
         continue;
       }
-      if (!pulled) { if (was) prep.aside.push(p); continue; }
+      if (!pulled) { if (was) prep.orphans.push(p); continue; }
       merge(p, pending.has(p) ? pending.get(p).base : was?.sha || "");
     }
-    if (!prep.paths.length && !prep.sources.length && !prep.aside.length) return null;
-    if (prep.added.length) await this.writePending();
-    const index = [...prep.paths.filter(p => !prep.from.has(p)).map(p => [p, theirs.get(p)]), ...prep.sources.map(i => [i.path, i])];
-    if (index.length) {
-      await this.git.run(["update-index", "-z", "--index-info"], { input: Buffer.from(index.map(([p, i]) => `${i.mode} ${i.sha}\t${p}\0`).join(""), "utf8") });
-    }
-    if (prep.aside.length) {
-      try { await this.putAside(prep); } catch (err) { await this.unstageHeld(prep).catch(() => {}); throw err; }
-    }
+    if (!prep.paths.length && !prep.orphans.length) return null;
+    for (const p of prep.orphans) this.heldOrphans.set(p, at);
+    if (prep.added.length || prep.orphans.length) await this.writePending();
     return prep;
   }
 
   async unstageHeld(prep) {
     if (!prep) return;
-    const paths = [...prep.paths.filter(p => !prep.from.has(p)), ...prep.sources.map(i => i.path)];
-    if (paths.length) { try { await this.git.chunked(["reset", "-q"], paths); } catch {} }
-    await this.dropPending(prep.added || []);
-    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: false });
+    for (const p of prep.orphans) this.heldOrphans.delete(p);
+    for (const p of prep.added) this.pendingHeld.delete(p);
+    await this.writePending();
   }
 
   async settleHeld(prep, session) {
     if (!prep) return;
-    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: true });
     if (!prep.paths.length) return;
     const at = this.clock.now(), records = [];
     for (const p of prep.paths) {
@@ -623,21 +614,6 @@ class AccessPart {
     catch { return ""; }
   }
 
-  async putAside(prep) {
-    const dir = this._gitRel(ASIDE), now = this.clock.now();
-    const planned = prep.aside.map(p => ({ path: p, id: randomUUID() })), moved = [];
-    for (const i of planned) this.heldAside.set(i.path, { file: i.id, at: now });
-    await this.writePending();
-    await this.fs.mkdir(dir, { recursive: true });
-    for (const i of planned) {
-      try { await this.moveFile(this.workFile(i.path), nodePath.join(dir, i.id)); moved.push(i); }
-      catch (err) { this.heldAside.delete(i.path); this._log("warn", "sync.access-aside-failed", { path: i.path, error: errCode(err) }); }
-    }
-    if (moved.length !== planned.length) await this.writePending();
-    prep.aside = moved;
-    if (moved.length) this._log("info", "sync.access-aside", { count: moved.length, paths: moved.map(i => i.path).slice(0, 20) }, { keep: true });
-  }
-
   async restoreAside(items, { pulled }) {
     const dir = this._gitRel(ASIDE), now = this.clock.now(), orphans = [];
     for (const { path: p, id } of items) {
@@ -679,13 +655,14 @@ class AccessPart {
 
   async writeJson(rel, val, opts) {
     const file = this._gitRel(rel), tmp = `${file}.tmp`;
-    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`, opts);
+    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`);
+    if (opts?.flush) await this.vaultFiles.flush(tmp);
     await this.fs.rename(tmp, file);
   }
 
   async readJson(rel) {
     let text;
-    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true }; }
+    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true, failed: e }; }
     try { return { value: JSON.parse(text) }; } catch { return { unreadable: true }; }
   }
 
@@ -696,18 +673,21 @@ class AccessPart {
     this._log("warn", "sync.access-file-unreadable", { file: `.git/${rel}` });
   }
 
+  async refreshPending() { if (this.pendingUnsaved) await this.writePending(); else this.pendingHeld = null; }
+
   async loadPending() {
     if (this.pendingHeld) return this.pendingHeld;
+    const read = await this.readJson(PENDING);
+    if (read.failed) throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${read.failed.code || "Error"})`);
     this.pendingHeld = new Map();
     this.heldAside = new Map();
     this.heldOrphans = new Map();
     this.heldMoves = new Map();
-    const read = await this.readJson(PENDING);
     if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
     const v = read.value || {};
     const fill = (src, dest, parse) => { for (const [k, i] of Object.entries(src || {})) { const val = parse(i); if (val !== null) dest.set(k, val); } };
     fill(v.paths, this.pendingHeld, i => (typeof i?.base === "string"
-      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(["editor", WAITS].includes(i.kind) ? { kind: i.kind } : {}), ...(HASH_RE.test(i.before) ? { before: i.before } : {}) }
+      ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: i.kind } : {}) }
       : null));
     fill(v.aside, this.heldAside, i => (typeof i?.file === "string" && ID_FILE.test(i.file) ? { file: i.file, at: num(i.at) } : null));
     fill(v.orphans, this.heldOrphans, num);
@@ -716,6 +696,12 @@ class AccessPart {
   }
 
   async writePending() {
+    this.pendingUnsaved = true;
+    await this.savePending();
+    this.pendingUnsaved = false;
+  }
+
+  async savePending() {
     if (!this.pendingHeld?.size && !this.heldAside?.size && !this.heldOrphans?.size && !this.heldMoves?.size) {
       await this.fs.unlink(this._gitRel(PENDING)).catch(() => {});
       return;
@@ -745,14 +731,13 @@ class AccessPart {
       if (gone.length) await this.restoreAside(gone, { pulled: true });
     }
     await this.landLate();
-    if (![...pending.values()].some(i => i.kind !== WAITS)) return;
+    if (!pending.size) return;
     const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
     const late = i => i.kind === "editor" && at - i.at >= TYPING_FILE_MS;
-    const session = await this.openEditors("", "", async () => [...pending].filter(([, i]) => i.kind !== WAITS && !late(i)).map(([p]) => p));
+    const session = await this.openEditors("", "", async () => [...pending].filter(([, i]) => !late(i)).map(([p]) => p));
     let changed = false;
     try {
       for (const [p, item] of [...pending]) {
-        if (item.kind === WAITS) continue;
         try {
           const res = await this.mergeHeld(p, item.base, late(item) ? null : session, at, item.from || p, { deadline, settle: late(item) });
           records.push(...res.records);
@@ -920,6 +905,7 @@ class AccessPart {
   async loadAudit() {
     if (this.auditState) return this.auditState;
     const read = await this.readJson(AUDIT);
+    if (read.failed) throw read.failed;
     if (read.unreadable) await this.keepUnreadable(AUDIT, "audit");
     const v = read.value || {};
     this.auditState = {
@@ -1098,7 +1084,7 @@ class AccessPart {
 }
 
 module.exports = {
-  AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE,
+  AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE,
   EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS,
   BLOB_BATCH_BYTES, chunksOf,
 };

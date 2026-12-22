@@ -52,13 +52,13 @@ describe("a pull and Obsidian's own writes take turns", () => {
   });
 
   it("an edit that begins while the pull lands waits for it and changes the pulled note", async t => {
-    const { team, bob, adapter, both, finish } = await pullInto(t), merging = bob.faults.hold("git merge"), read = [];
+    const { team, bob, adapter, both, finish } = await pullInto(t), landing = bob.faults.hold("rename", { path: NOTE }), read = [];
     const pull = bob.engine.cycle("manual");
-    await team.clock.until(merging.reached);
+    await team.clock.until(landing.reached);
     const edit = adapter.process(NOTE, text => { read.push(text); return finish(text); });
     await team.clock.advance(200);
     assert.deepEqual(read, []);
-    merging.release();
+    landing.release();
     await team.clock.until(Promise.all([edit, pull]));
     assert.deepEqual(read, ["- [ ] Task\n\nApproved by the team\n"]);
     await both();
@@ -89,8 +89,7 @@ describe("Sync checks a file and replaces it in one turn, so a write that was ah
     s.write(s.bob, FILE, "bob's own\n");
     bob.touch(FILE);
     s.commitAs(s.maint, "a hidden folder by hand", { [FILE]: "the team's\n" });
-    let merges = 0;
-    once(() => merges++ > 0, write(FILE, NEWEST));
+    once(() => true, write(FILE, NEWEST));
     await bob.cycle("change");
     used();
     assert.equal(s.read(s.bob, FILE), "the team's\n");
@@ -214,7 +213,7 @@ describe("a pull and renames with their link updates", () => {
     assert.deepEqual(order.splice(0), ["renames wait", "the pull lands", "it landed", "renames go on, told notes/a.md"]);
     s.commitAs(s.maint, "again", { "notes/a.md": "a, by the team again\n" });
     const run = bob.git.run;
-    bob.git.run = (args, options) => (args[0] === "merge" ? Promise.reject(Object.assign(new Error("Git timed out: git merge"), { code: "TIMEOUT" })) : run(args, options));
+    bob.git.run = (args, options) => (args[0] === "checkout-index" ? Promise.reject(Object.assign(new Error("Git timed out: git checkout-index"), { code: "TIMEOUT" })) : run(args, options));
     await bob.cycle("manual");
     assert.deepEqual(order.splice(0), ["renames wait", "the pull lands", "it failed", "renames go on, told nothing"]);
     bob.git.run = run;
