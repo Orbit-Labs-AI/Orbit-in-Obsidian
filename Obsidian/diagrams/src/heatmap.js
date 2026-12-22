@@ -1,6 +1,6 @@
 'use strict';
 
-const { C } = require('./plugin');
+const C = require('./constants');
 
 const SEQ = {
   light: ['#e8f1fd', '#9ec5f4', '#5598e7', '#256abf', '#0d366b'],

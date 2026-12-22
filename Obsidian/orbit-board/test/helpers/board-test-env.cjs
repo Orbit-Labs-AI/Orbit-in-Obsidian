@@ -5,7 +5,6 @@ const { createSandbox } = require("../../../orbit-collab-core/test/load.cjs");
 const { describeApp, describeElement, describeHost, describeView, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const BOARD_SRC_DIR = path.resolve(__dirname, "../../src");
-const COLLAB_CORE_DIR = path.resolve(__dirname, "../../../orbit-collab-core");
 
 function parseTagAttrs(raw) {
   const attrs = [];
@@ -565,10 +564,8 @@ function createHost({ renderHook } = {}) {
 function loadBoard(host) {
   const sandbox = createSandbox(host);
   const board = name => sandbox.require(path.join(BOARD_SRC_DIR, name));
-  const core = sandbox.require(path.join(COLLAB_CORE_DIR, "core.js"));
   const pluginModule = board("plugin.js");
   return {
-    core,
     pluginModule,
     moduleOf: rel => sandbox.require(path.resolve(BOARD_SRC_DIR, "../..", rel)),
     uiModule: board("ui.js"),

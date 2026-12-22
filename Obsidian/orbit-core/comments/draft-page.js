@@ -13,9 +13,12 @@ class DraftPages {
     return { account, documentKey, path, file: this.fileAt?.(path) || null, since: Date.now(), gone: this.goneFrom(path) };
   }
 
-  get indexed() { return safe(() => this.moves.ready()) === true; }
+  knows(path) { return safe(() => this.moves.ready(path)) === true; }
   goneFrom(path) { return safe(() => this.moves.leftFrom(path).gone) ?? undefined; }
-  trail({ path, since, gone }) { return this.indexed ? safe(() => this.moves.trail(path, { since, gone })) : null; }
+  trail({ path, since, gone }) {
+    const places = this.knows(path) && safe(() => this.moves.trail(path, { since, gone }));
+    return places && places.every(place => this.knows(place)) ? places : null;
+  }
   withKey(key) { return (safe(() => this.comments.documents()) || []).filter(d => d.documentKey === key).map(d => d.path); }
 
   standing(path) {
@@ -31,7 +34,9 @@ class DraftPages {
 
   placeOf(bound) {
     const { documentKey, path, file } = bound, here = file && this.fileAt(file.path) === file ? file.path : "";
-    const places = documentKey ? this.withKey(documentKey) : (this.trail(bound) || [here || path]).map(p => this.standing(p)).filter(Boolean);
+    const trail = documentKey ? null : this.trail(bound);
+    if (!documentKey && !trail && this.goneFrom(path) !== undefined) return "";
+    const places = documentKey ? this.withKey(documentKey) : (trail || [here || path]).map(p => this.standing(p)).filter(Boolean);
     const at = places.includes(here) ? here : places.length === 1 ? places[0] : documentKey && places.includes(path) ? path : "";
     return at === path && !documentKey && this.replaced(bound) ? "" : at;
   }
@@ -48,7 +53,7 @@ class DraftPages {
     return true;
   }
 
-  async upToDate() { if (this.indexed) await Promise.resolve(safe(() => this.moves.current())).catch(() => false); }
+  async upToDate() { await Promise.resolve(safe(() => this.moves.current())).catch(() => false); }
 
   async find(bound, seen, read) {
     const { digest } = require("../markdown/markdown"), { documentOf } = require("./comment-ranges");

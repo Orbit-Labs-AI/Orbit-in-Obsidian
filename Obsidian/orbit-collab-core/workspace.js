@@ -48,6 +48,7 @@ const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
 const toTime = v => { const at = Date.parse(v || ""); return Number.isFinite(at) ? at : 0; };
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
+const storedLinks = (shown, moved) => [...new Set(shown.flatMap(p => (moved && has(moved, p) ? moved[p] : [p])))];
 const mtimeMsOf = s => (
   typeof s?.mtimeMs === "number" && Number.isFinite(s.mtimeMs) ? s.mtimeMs
     : typeof s?.mtime === "number" && Number.isFinite(s.mtime) ? s.mtime
@@ -572,12 +573,11 @@ class WorkspaceService {
   follow(path, hint = null) {
     if (typeof path !== "string" || !path) return path;
     const { moves } = this.plugin;
-    let next = null, unclear = false;
-    try { next = moves?.resolve?.(path, { sure: true }) ?? null; unclear = moves?.isUnclear?.(path) === true; } catch {}
-    if (next && next !== path && safeNotePath(next) && !archivedPath(next, this.app)) return next;
-    const base = v => v.split("/").at(-1), to = hint?.path;
-    return to && to !== path && hint.target !== path && base(to) === base(path) && !next && !unclear
-      && !this.fileAt(path) && safeNotePath(to) && !archivedPath(to, this.app) && this.fileAt(to) ? to : path;
+    let found = { state: "unread" };
+    try { found = moves?.whereabouts?.(path) || { state: "unseen" }; } catch {}
+    const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
+    const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
+    return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
   }
   metaHints(text, sourcePath) {
     const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row));
@@ -598,21 +598,29 @@ class WorkspaceService {
   async movesRead() {
     try { return await this.plugin.moves?.current?.() !== false; } catch { return false; }
   }
-  followLinks(links, hints = []) { return [...new Set(links.map((p, i) => this.follow(p, hints.length === links.length ? hints[i] : null)))]; }
+  followedLinks(links, hints = []) {
+    const stored = new Map();
+    links.forEach((p, i) => pushMap(stored, this.follow(p, hints.length === links.length ? hints[i] : null), p));
+    return stored;
+  }
+  followLinks(links, hints = []) { return [...this.followedLinks(links, hints).keys()]; }
+  placesKey() { return `${this.movesSeen}:${this.plugin.moves?.turn}:${this.vaultGeneration}`; }
   relations(rec) {
     const v = rec?.values, hasLinks = Array.isArray(v?.links) && v.links.length > 0;
     const hasNote = typeof v?.note === "string" && v.note !== "" && v.note !== rec.source?.path;
     if (!hasLinks && !hasNote) return null;
-    const key = `${this.movesSeen}:${this.vaultGeneration}`, cached = this.relationMemo.get(rec);
+    const key = this.placesKey(), cached = this.relationMemo.get(rec);
     if (cached?.key === key) return cached;
-    const hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [];
-    const found = { key, links: hasLinks ? this.followLinks(v.links, hints) : null, note: hasNote ? this.follow(v.note) : null };
+    const hints = hasLinks && rec.source?.personal ? this.metaHints(rec.source.text, rec.source.path) : [], stored = hasLinks ? this.followedLinks(v.links, hints) : new Map();
+    const moved = [...stored].filter(([shown, paths]) => paths.length > 1 || paths[0] !== shown);
+    const found = { key, links: hasLinks ? [...stored.keys()] : null, movedLinks: moved.length ? Object.fromEntries(moved) : null, note: hasNote ? this.follow(v.note) : null };
     this.relationMemo.set(rec, found);
     return found;
   }
   view(rec) {
     const copy = clone(rec), moved = this.relations(rec);
     if (moved?.links) copy.values.links = [...moved.links];
+    if (moved?.movedLinks) copy.movedLinks = clone(moved.movedLinks);
     if (moved?.note) copy.values.note = moved.note;
     return copy;
   }
@@ -630,7 +638,7 @@ class WorkspaceService {
   }
   projection(rec) {
     const note = rec?.values?.note, moving = typeof note === "string" && note !== "" && note !== rec.source?.path;
-    const key = moving ? `${this.movesSeen}:${this.vaultGeneration}` : "", cached = this.projections.get(rec);
+    const key = moving ? this.placesKey() : "", cached = this.projections.get(rec);
     if (cached?.key === key) return cached;
     const item = clone(historyMod().observedItem(rec));
     if (moving && item.values) item.values.note = this.follow(note);
@@ -1986,7 +1994,9 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
         const { updatePersonalTask } = personalMod();
-        const base = { ...(repairs ? this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) : null), ...patch };
+        const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
+        const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
+        if (repairs && patch.links) base.links = this.followLinks(patch.links, patch.links.map(p => (hints.length === known.length && hints[known.indexOf(p)]) || null));
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -2043,6 +2053,7 @@ class WorkspaceService {
     assertCanEdit(rec, actor, patch);
     this.assertEditDoc(rec.source.path, this.documents.get(rec.source.path), actor);
     if (options.expectedHeads && !sameJson(options.expectedHeads, rec.heads)) fail("Task changed after display; review before saving.");
+    if (patch.links) patch.links = storedLinks(patch.links, options.movedLinks || rec.movedLinks);
     this.validateRelations(id, { ...rec.values, ...patch }, rec.values);
     const stored = Array.isArray(rec.values.related) ? rec.values.related : [], related = patch.related || stored;
     const relatedNoop = has(patch, "related") && !options.beforeWrite && Object.keys(patch).length === 1 && stable(stored) === stable(related);

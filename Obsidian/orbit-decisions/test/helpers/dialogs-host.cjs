@@ -6,7 +6,7 @@ const { pathToFileURL } = require("node:url");
 
 const OBSIDIAN_ROOT = path.resolve(__dirname, "../../..");
 const KIT_DOM = path.join(OBSIDIAN_ROOT, "orbit-core/test/helpers/kit-dom.mjs");
-const { Journal } = require(path.join(OBSIDIAN_ROOT, "orbit-core/collab/core.js"));
+const { Journal } = require(path.join(OBSIDIAN_ROOT, "orbit-core/collab/journal.js"));
 const { describeApp, describeHost, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const DECISION_ID = "11111111-1111-4111-8111-111111111111";

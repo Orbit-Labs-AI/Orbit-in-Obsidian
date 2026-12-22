@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createRandom } from "../../orbit-testkit/random.mjs";
 
 const { readPages } = createRequire(import.meta.url)("../../orbit-core/projects/pages.js");
 const START = "https://api.github.com/repos/o/r/issues/7/comments?per_page=3";
 
 for (const newest of ["first", "last"]) test("a list with its newest rows " + newest + " that changes between and during its reads never comes out with a row missing, repeated or outdated", async () => {
-  let seed = 7;
-  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-  const below = n => Math.floor(random() * n);
+  const random = createRandom(7);
+  const below = n => Math.floor(random.next() * n);
   for (let run = 0; run < 300; run++) {
     let id = 0, rows = [], versions = [], moving = false, saved = new Map();
     const add = () => { rows = newest === "first" ? [{ id: ++id, edits: 0 }, ...rows] : [...rows, { id: ++id, edits: 0 }]; };
