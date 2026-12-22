@@ -53,6 +53,11 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   };
   const bound = () => new Set(plugin.projects().map(p => lower(p.repo)));
 
+  function recent(rows) {
+    const cutoff = now() - NEWS_KEEP_MS;
+    return rows.filter(r => validRow(r) && r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+  }
+
   function syncNews() {
     const acct = plugin.data.account();
     if (acct === newsAccount) return Boolean(newsSnap);
@@ -62,7 +67,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
     const stored = newsSnap?.read()?.model;
     news = {
       seen: stored?.seen && typeof stored.seen === "object" && !Array.isArray(stored.seen) ? { ...stored.seen } : {},
-      rows: Array.isArray(stored?.rows) ? stored.rows.filter(validRow) : [],
+      rows: Array.isArray(stored?.rows) ? recent(stored.rows) : [],
     };
     return Boolean(newsSnap);
   }
@@ -86,6 +91,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
   function newsRows() {
     if (disposed || !plugin.active || !syncNews()) return [];
     const set = bound();
+    news.rows = recent(news.rows);
     return news.rows.filter(r => set.has(lower(r.repo))).map(r => ({
       id: r.id,
       section: "activity",
@@ -207,8 +213,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
         changed = true;
       }
       if (!changed) return;
-      const cutoff = now() - NEWS_KEEP_MS;
-      news.rows = news.rows.filter(r => r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+      news.rows = recent(news.rows);
       const ks = Object.keys(news.seen);
       if (ks.length > MAX_NEWS_BASELINE) {
         ks.sort((a, b) => (news.seen[a]?.at || 0) - (news.seen[b]?.at || 0));

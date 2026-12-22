@@ -39,7 +39,7 @@ function decisionTodos(record, vote, actor, { team = null, memberIds = [], membe
     if (v.owner === actor) todos.push({ category: "draft", key: ["draft"], due: "" });
     return todos;
   }
-  if (v.status !== "open" || !vote) return todos;
+  if (v.status !== "open" || !vote || vote.result?.incomplete) return todos;
   const breaker = team?.tieBreaker || v.owner, due = vote.deadline || "", eligible = !v.eligible?.length || v.eligible.includes(actor);
   if (vote.phase === "ended") {
     if (vote.waiting === "owner" && vote.result?.other) {

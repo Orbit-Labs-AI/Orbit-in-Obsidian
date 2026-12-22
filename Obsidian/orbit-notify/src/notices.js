@@ -11,6 +11,14 @@ const refuse = (msg, code = "INVALID_ARGUMENT") => Object.assign(new Error(msg),
 const NOTICE_GROUP = "message:", AGENT_GROUP = "agent:notice:";
 const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
 
+async function removeNotice(adapter, item, logger) {
+  await adapter.remove(item.path);
+  if (item.addressesPath) {
+    try { await adapter.remove(item.addressesPath); }
+    catch (e) { logger?.warn?.("notify.notice-addresses-remove-failed", { error: errCode(e) }); }
+  }
+}
+
 class Notices {
   invalidateNotices() { if (this.noticesMemo) this.noticesMemo = { ...this.noticesMemo, at: 0 }; }
   notices({ force = false } = {}) {
@@ -19,16 +27,20 @@ class Notices {
   }
   async readNotices() {
     const now = Date.now(), memo = this.noticesMemo;
-    if (memo && now - memo.at < 30000) return memo.list;
+    if (memo && !memo.incomplete && now - memo.at < 30000) return memo.list;
     const adapter = this.app?.vault?.adapter, folder = place("notices"), cache = (this.noticeCache ||= new Map());
-    const remember = list => {
+    const remember = (list, keys = new Map()) => {
       const prev = this.noticesMemo?.list;
-      this.noticesMemo = { at: now, list, index: new Map(list.map(i => [i.record.id, i])) };
+      this.noticesMemo = { at: now, list, keys, index: new Map(list.map(i => [i.record.id, i])) };
       if (!prev || prev.length !== list.length || prev.some((i, n) => i.record !== list[n].record || i.path !== list[n].path || i.addresses !== list[n].addresses)) this.changed();
       return list;
     };
-    try { if (!adapter?.exists || !await adapter.exists(folder)) return remember([]); }
-    catch { return this.noticesMemo?.list || []; }
+    const incomplete = error => {
+      this.noticesMemo = { list: [], index: new Map(), ...memo, at: 0, incomplete: true };
+      this.logger?.warn?.("notify.notice-read-failed", { error: errCode(error) });
+      return this.noticesMemo.list;
+    };
+    if (!adapter?.exists) return remember([]);
     const cutoff = monthOf(now - 3 * 31 * DAY);
     const listFolder = async root => {
       if (!await adapter.exists(root)) return [];
@@ -39,22 +51,24 @@ class Notices {
       }
       return found.filter(p => p.endsWith(".json"));
     };
-    let files, addrFiles = [];
-    try { files = await listFolder(folder); } catch { return this.noticesMemo?.list || []; }
-    try { addrFiles = await listFolder(place("noticeAddresses")); } catch {}
+    let files, addrFiles, failed;
+    try { files = await listFolder(folder); addrFiles = await listFolder(place("noticeAddresses")); }
+    catch (error) { return incomplete(error); }
     const span = this.logger?.span?.("notify.notices"), M = model();
-    const read = (p, validate) => readJsonCached(adapter, cache, p, M.NOTICE_BYTES_MAX, (raw, fp) => validate(raw, fp.split("/").at(-1)))
+    const read = (p, validate) => readJsonCached(adapter, cache, p, M.NOTICE_BYTES_MAX, (raw, fp) => validate(raw, fp.split("/").at(-1)), error => { failed ||= error; })
       .then(e => (e ? { path: p, record: e.record } : null));
     const [notices, addressed] = await Promise.all([
       Promise.all(files.map(p => read(p, M.validNotice))),
       Promise.all(addrFiles.map(p => read(p, M.validAddresses))),
     ]);
+    if (failed) { span?.end?.({ failed: true }); return incomplete(failed); }
     const addresses = new Map(addressed.filter(Boolean).map(i => [i.record.id, i]));
     const list = notices.filter(Boolean).map(item => {
       const a = addresses.get(item.record.id);
       return a && M.consistentAddresses(item.record, a.record) ? { ...item, addresses: a.record, addressesPath: a.path } : item;
     });
-    const kept = M.withoutRepeatedSystemNotices(list)
+    const { unique, keys } = M.uniqueNotices(list);
+    const kept = unique
       .sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at) || a.record.id.localeCompare(b.record.id))
       .slice(0, 500);
     const listed = new Set([...files, ...addrFiles]);
@@ -62,7 +76,7 @@ class Notices {
     const noticeIds = new Set(files.map(p => p.split("/").at(-1).slice(0, -5)));
     this.orphanAddresses = addressed.filter(i => i && !noticeIds.has(i.record.id));
     span?.end?.({ files: files.length, notices: kept.length, addressed: addresses.size });
-    return remember(kept);
+    return remember(kept, keys);
   }
   noticeOf(row) { const id = typeof row === "string" ? row : noticeIdOf(row); return id ? this.noticesMemo?.index.get(id) || null : null; }
   noticeRecipientsOf(rec) { const i = this.noticesMemo?.index.get(rec?.id); return model().noticeRecipients(rec, i?.record === rec ? i.addresses || null : null); }
@@ -101,7 +115,7 @@ class Notices {
   }
   noticeRows(actor, list, now = Date.now()) {
     const M = model();
-    return list.filter(({ record: r }) => M.shownUntil(r) > now).map(({ path, record: r }) => this.noticeRowOf(actor, path, r)).filter(Boolean);
+    return list.filter(({ record: r }) => M.shownUntil(r) > now).map(({ path, record: r, addresses }) => this.noticeRowOf(actor, path, r, M.noticeRecipients(r, addresses))).filter(Boolean);
   }
   noticeShown(row, now = Date.now(), actor = row?.sender) {
     if ((row?.kind !== "message" && row?.kind !== "agent") || !this.noticesMemo) return true;
@@ -127,6 +141,7 @@ class Notices {
   async ingestNotices(actor, api, { force = false } = {}) {
     if (!this.delivery) return;
     const list = await this.notices({ force }), now = Date.now();
+    if (this.noticesMemo?.incomplete || list !== this.noticesMemo?.list) return;
     if (now - (this.noticesPrunedAt || 0) >= DAY) { this.noticesPrunedAt = now; await this.pruneNotices(actor, list, now); }
     const unseen = this.noticeRows(actor, list, now).filter(r => !this.delivery.receipt(actor, r.id));
     await this.ingestAged(actor, unseen, api, now);
@@ -138,9 +153,9 @@ class Notices {
       ...(this.orphanAddresses || []).filter(({ record: r }) => r.by === actor && now - Date.parse(r.at) > 2 * DAY),
     ];
     let removed = 0;
-    for (const { path, addressesPath } of targets) {
-      try { if (addressesPath) await adapter.remove(addressesPath); await adapter.remove(path); removed++; }
-      catch (e) { this.logger?.warn("notify.notice-prune-failed", { path, error: errCode(e) }); }
+    for (const item of targets) {
+      try { await removeNotice(adapter, item, this.logger); removed++; }
+      catch (e) { this.logger?.warn("notify.notice-prune-failed", { path: item.path, error: errCode(e) }); }
     }
     if (removed) { this.invalidateNotices(); this.logger?.info?.("notify.notices-pruned", { count: removed }); }
   }
@@ -166,30 +181,43 @@ class Notices {
     for (const { login } of extra) if (!roster.has(login)) throw refuse(`Not a member of the team: ${login}`);
     for (const id of tasks || []) if (!api.get("task", id)) throw refuse(`Task not found: ${id}`, "NOT_FOUND");
     for (const id of decisions || []) if (!api.get("decision", id)) throw refuse(`Decision not found: ${id}`, "NOT_FOUND");
-    const list = await this.notices({ force: true });
-    if (storedKey) {
-      const same = list.find(({ record: r }) => r.key === storedKey && (system || r.by === actor));
-      if (same) return { notice: same.record, path: same.path, duplicate: true };
-    }
-    const id = globalThis.crypto.randomUUID(), adapter = this.app.vault.adapter;
-    const rec = M.createNotice({
-      id, at: new Date().toISOString(), by: actor, agent, byAgent, to: M.loginsOf(recipients),
-      title, body, paths, tasks, decisions, key: storedKey, ...(days === undefined ? {} : { days }),
-    });
-    const path = recordAt("notices", id, rec.at), poster = M.noticeSender(rec);
-    const from = [poster, ...extra.filter(i => I.identityId(i) !== I.identityId(poster))];
-    const addressed = M.needsAddresses(recipients, from) ? M.createAddresses({ id, at: rec.at, by: actor, from, to: recipients }) : null;
-    const write = async (p, v) => { await this.ensureFolders(adapter, p.slice(0, p.lastIndexOf("/"))); await adapter.write(p, `${JSON.stringify(v, null, 2)}\n`); };
-    if (addressed) await write(recordAt("noticeAddresses", id, rec.at), addressed.record);
-    await write(path, rec);
-    this.invalidateNotices();
-    this.changed();
-    void this.refresh().catch(() => {});
-    return {
-      notice: rec, path, duplicate: false,
-      recipients: addressed ? addressed.valid.to : M.projectedRecipients(rec),
-      senders: addressed?.valid.from || [poster],
+    const post = async () => {
+      if (this.noticesRun) await this.noticesRun;
+      await this.notices({ force: true });
+      const check = () => { if (!this.current(actor, api)) throw refuse("Identity changed. Refresh before acting on notifications.", "CONFLICT"); };
+      check();
+      if (storedKey) {
+        if (this.noticesMemo?.incomplete) throw refuse("The notice list could not be checked, so nothing was sent. Please try again.", "NOT_READY");
+        const same = this.noticesMemo?.keys?.get(M.noticeKey(storedKey, system ? "" : actor));
+        if (same) return { notice: same.record, path: same.path, duplicate: true };
+      }
+      const id = globalThis.crypto.randomUUID(), adapter = this.app.vault.adapter;
+      const rec = M.createNotice({
+        id, at: new Date().toISOString(), by: actor, agent, byAgent, to: M.loginsOf(recipients),
+        title, body, paths, tasks, decisions, key: storedKey, ...(days === undefined ? {} : { days }),
+      });
+      const path = recordAt("notices", id, rec.at), poster = M.noticeSender(rec);
+      const from = [poster, ...extra.filter(i => I.identityId(i) !== I.identityId(poster))];
+      const addressed = M.needsAddresses(recipients, from) ? M.createAddresses({ id, at: rec.at, by: actor, from, to: recipients }) : null;
+      const write = async (p, v) => {
+        await this.ensureFolders(adapter, p.slice(0, p.lastIndexOf("/")));
+        check();
+        await adapter.write(p, `${JSON.stringify(v, null, 2)}\n`);
+      };
+      if (addressed) await write(recordAt("noticeAddresses", id, rec.at), addressed.record);
+      await write(path, rec);
+      this.invalidateNotices();
+      this.changed();
+      void this.refresh().catch(() => {});
+      return {
+        notice: rec, path, duplicate: false,
+        recipients: addressed ? addressed.valid.to : M.projectedRecipients(rec),
+        senders: addressed?.valid.from || [poster],
+      };
     };
+    const run = (this.noticePosts || Promise.resolve()).then(post);
+    this.noticePosts = run.catch(() => {});
+    return run;
   }
   async ensureFolders(adapter, folder) {
     const parts = folder.split("/");
@@ -204,11 +232,8 @@ class Notices {
     const item = (await this.notices({ force: true })).find(({ record: r }) => r.id === id);
     if (!item) throw refuse("This notice is no longer on the message board.", "NOT_FOUND");
     if (item.record.by !== actor) throw refuse("Only the member who sent a notice can withdraw it.", "FORBIDDEN");
-    if (item.addressesPath) {
-      try { await this.app.vault.adapter.remove(item.addressesPath); }
-      catch (e) { this.logger?.warn?.("notify.notice-addresses-remove-failed", { error: errCode(e) }); }
-    }
-    await this.app.vault.adapter.remove(item.path);
+    if (!this.current(actor, api)) throw refuse("Identity changed. Refresh before acting on notifications.", "CONFLICT");
+    await removeNotice(this.app.vault.adapter, item, this.logger);
     if (this.noticesMemo) {
       const list = this.noticesMemo.list.filter(e => e.record.id !== id);
       this.noticesMemo = { at: 0, list, index: new Map(list.map(e => [e.record.id, e])) };

@@ -1,7 +1,8 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { digest } = require("../markdown/markdown");
+const activityParts = () => require("./activity-parts");
+const rowId = (...args) => activityParts().rowId(...args);
 const { t, language } = require("../runtime/i18n");
 const links = require("./notification-links");
 
@@ -106,7 +107,6 @@ const exactKeys = (v, ks) => { const own = Object.keys(v); return own.length ===
 const shaText = v => typeof v === "string" && SHA.test(v);
 const optSha = v => v === "" || shaText(v);
 const hex16 = v => typeof v === "string" && HEX16.test(v);
-const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const rank = r => (Object.hasOwn(RANK, r) ? RANK[r] : -1);
 const lasting = r => !SEPARATE.has(r.reason) && !["notice", "release", "message"].includes(r.kind);
 const frozenRow = row => { for (const v of Object.values(row)) if (v && typeof v === "object") Object.freeze(v); return Object.freeze(row); };
@@ -127,6 +127,8 @@ const FIELDS = {
   agent: bool, request: bool, at: stamp, count: int(1, 1e6), head: optSha, base: optSha, paths: strings(1024),
   decisions: strings(256), tasks: strings(256), summary: text(200), read: bool, added: int(0, 1e6), removed: int(0, 1e6),
   endLine: stamp, lineKey: hex16, blockKey: hex16, change: validChange,
+  parts: v => Array.isArray(v) && v.length > 0 && v.length <= activityParts().MAX_PARTS && v.every(id => FIELDS.id(id)),
+  mentionChange: v => FIELDS.id(v),
 };
 const validReceipt = (id, e) => HASH.test(id) && object(e) && exactKeys(e, RECEIPT_KEYS) && STATUSES.includes(e.status) && stamp(e.at) && stamp(e.until);
 const validFold = (g, tm) => FIELDS.group(g) && stamp(tm);
@@ -558,8 +560,9 @@ class NotificationDelivery {
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor)) || (batch.remove !== undefined && !Array.isArray(batch.remove))) {
         throw new Error("Invalid activity batch.");
       }
+      if (batch.unread?.some(row => this.shared.read(row))) return { status: "stale" };
       const now = this.clock(), st = this.state, b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
-      const created = new Map(), rebuilding = b.cursor === null;
+      const rebuilding = b.cursor === null;
       let inbox = batch.reset === true ? [] : [...b.inbox], added = 0, folded = 0, duplicates = 0;
       if (Array.isArray(batch.remove) && batch.remove.length) {
         const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
@@ -596,9 +599,8 @@ class NotificationDelivery {
           added++;
           continue;
         }
-        const rec = this.recent(st, b, r.group, now) || created.has(r.group) || this.unreadEntry(inbox, b.receipts, r);
+        const rec = this.recent(st, b, r.group, now) || this.unreadEntry(inbox, b.receipts, r);
         keep(r);
-        created.set(r.group, r);
         b.setReceipt(r.id, receipt(rec ? "folded" : "pending", now));
         if (rec) folded++;
         else added++;
@@ -637,7 +639,7 @@ class NotificationDelivery {
         if (b.changed) await this.persist(actor, b);
         return { status: baseline ? "baseline" : "disabled", count: 0 };
       }
-      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
+      const groups = new Map(), quiet = [], previous = new Map(), shared = this.shared;
       const reserve = g => {
         if (!previous.has(g)) previous.set(g, b.folds[g]);
         b.setFold(g, now);
@@ -646,13 +648,19 @@ class NotificationDelivery {
         if (b.receipts[r.id]?.status !== "pending") continue;
         const show = r.kind !== "notice" && st.kinds[ACTIVITY_KIND[r.kind]] !== false
           && !shared.seen(r.id, true) && !shared.read(r) && !told(r);
-        (show ? banner : quiet).push({ activity: true, row: r });
+        const item = { activity: true, row: r }, lead = groups.get(r.group);
+        if (!show || (lead && rank(lead.row.reason) >= rank(r.reason))) quiet.push(item);
+        else {
+          if (lead) quiet.push(lead);
+          groups.set(r.group, item);
+        }
       }
       for (const r of rows) {
         const sn = shared.snooze(r.id), e = b.receipts[r.id];
         if (!sn || !Number.isSafeInteger(sn.until) || (e?.status === "snoozed" && e.until === sn.until)) continue;
         if (!e || e.at < sn.at || (e.status === "baseline" && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
       }
+      const banner = [...groups.values()];
       banner.sort((a, b0) => (b0.row.kind === "agent") - (a.row.kind === "agent") || b0.row.at - a.row.at);
       for (const { row } of banner) {
         reserve(row.group);
@@ -763,6 +771,6 @@ class NotificationDelivery {
 module.exports = {
   ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initialState, validateState, validateBucket, migrateState,
   validRecent, validChange, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle,
-  rowId, dateText, cluster, missedByFeed, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
+  rowId, RECENT, dateText, cluster, missedByFeed, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
   ...links,
 };

@@ -22,6 +22,31 @@ const ISSUE_3 = "https://github.com/acme/widgets/issues/3";
 const ISSUE_4 = "https://github.com/acme/widgets/issues/4";
 const card = (number, title) => ({ kind: "issue", repo: "acme/widgets", number, title, state: "open", author: "maint", updated: "2026-11-01T00:00:00Z" });
 
+test("connected GitHub cards look up and fetch the canonical target without rewriting the pasted link", async () => {
+  const { app } = projectsApp({});
+  const api = app.plugins.plugins["orbit-projects"].api;
+  const calls = [];
+  api.lookup = url => { calls.push(url); return null; };
+  api.fetchCard = async url => { calls.push(url); return { repo: "acme/widgets", title: "Widgets" }; };
+  for (const [pasted, suffix] of [
+    ["https://github.com/acme/widgets.git", ""],
+    ["https://www.github.com/acme/widgets", ""],
+    ["http://github.com/acme/widgets", ""],
+    ["http://www.github.com/acme/widgets/pull/3/files", "/pull/3"],
+    ["https://www.github.com/acme/widgets/issues/4#discussion", "/issues/4"],
+    ["https://www.github.com/acme/widgets/commit/ABC1234", "/commit/abc1234"],
+  ]) {
+    const ref = resolve(pasted, true);
+    const target = "https://github.com/acme/widgets" + suffix;
+    githubProvider.local(ref, app);
+    assert.equal((await githubProvider.fetch(ref, { app })).state, "ok");
+    assert.deepEqual(calls.splice(0), [target, target, target]);
+    assert.equal(ref.url, pasted);
+  }
+  assert.ok(!githubProvider.match("https://github.com.example.org/acme/widgets"));
+  assert.ok(!githubProvider.match("https://user@github.com/acme/widgets"));
+});
+
 async function twoGithubCards() {
   const cards = { [ISSUE_3]: card(3, "Three"), [ISSUE_4]: card(4, "Four") };
   const { state, app } = projectsApp(cards);
