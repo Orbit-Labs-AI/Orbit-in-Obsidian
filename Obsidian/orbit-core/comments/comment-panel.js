@@ -9,7 +9,10 @@ const loadingMod = () => require("../ui/loading");
 const liveMarkdown = (...a) => require("../collab/comment-render").liveMarkdown(...a);
 const excerptMod = () => require("../collab/excerpt");
 
-const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
+const POST_ERRORS = [
+  "Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first.",
+  "The passage changed while you were writing. Select it again; your text is kept.", "Save the source before capturing a comment.",
+];
 const BUTTON_BAND_PX = 24, FOLDED_QUOTE_CHARS = 4000, FULL_QUOTE_CHARS = 200000, CUT_MARK = "\n…\n";
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [contenteditable='true'], .copy-code-button, .callout-fold, .orbit-ui-agent-tags";
 const FOLLOW_REASONS = Object.freeze({
@@ -20,6 +23,7 @@ const resizeHubs = new WeakMap();
 let quoteSerial = 0;
 
 const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
+const noteName = path => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 const listen = (bag, target, ev, cb, opts) => { target?.addEventListener?.(ev, cb, opts); bag.push(() => target?.removeEventListener?.(ev, cb, opts)); };
 const rectOf = anchor => safe(() => {
   const tgt = typeof anchor === "function" ? anchor() : anchor;
@@ -80,42 +84,39 @@ const nearButtons = (pt, rects, band = BUTTON_BAND_PX) => Boolean(pt && Number.i
 const edgeUnfolds = ({ foldable = true, handedOff = false, gliding = false, nearButtons: near = false } = {}) => Boolean(foldable) && !handedOff && !gliding && !near;
 const commentsButtonAction = ({ mode = "", commentable = true, handedOff = false } = {}) => (mode === "compact" || commentable === false || handedOff ? "sidebar" : "margin");
 
-function createSender({ text, write, written = () => {}, shown, posted, failed, sentNode, live }) {
+function createSender({ text, write, written = () => {}, shown, posted, failed, lost = () => {}, sentNode, live }) {
   let attempt = null, sending = false;
-  const errMsg = err => (err instanceof Error ? err.message : "");
-  const settleLate = cur => cur.done.then(
-    res => { if (attempt === cur && !sending && live()) { attempt = null; posted(res); } },
-    err => { if (attempt === cur && !sending && live()) { attempt = null; failed(errMsg(err)); } },
-  );
+  const start = body => {
+    const cur = { text: body, done: Promise.resolve().then(() => write(body)) };
+    cur.ended = cur.done.then(res => { written(res); return () => (live() ? posted(res) : undefined); }, err => () => (live() ? failed(err instanceof Error ? err.message : "") : lost()))
+      .then(tell => { if (attempt === cur) attempt = null; tell(); });
+    return cur;
+  };
   async function send() {
     if (sending || !live()) return;
     const body = attempt ? attempt.text : text();
     if (!attempt && !String(body || "").trim()) return failed("Enter a comment first.");
     sending = true;
     shown(body);
-    const cur = attempt ||= { text: body, done: Promise.resolve().then(() => write(body)).then(res => { written(res); return res; }) };
-    try {
-      const res = await loadingMod().runBusy(null, () => cur.done);
-      if (attempt === cur) attempt = null;
-      if (live()) posted(res);
-    } catch (err) {
-      if (!live()) return;
-      if (err?.code === SEND_TIMEOUT_CODE) { loadingMod().markFailed(sentNode(), { message: t("Not saved."), retry: () => send() }); return settleLate(cur); }
-      if (attempt === cur) attempt = null;
-      failed(errMsg(err));
-    } finally { sending = false; }
+    const cur = attempt ||= start(body);
+    try { await loadingMod().runBusy(null, () => cur.ended); }
+    catch (err) { if (err?.code === SEND_TIMEOUT_CODE && attempt === cur && live()) loadingMod().markFailed(sentNode(), { message: t("Not saved."), retry: () => send() }); }
+    finally { sending = false; }
   }
   return { send, get busy() { return sending || Boolean(attempt); } };
 }
 
 function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "", onCancel, onLive, onPosted, onLayout = () => {} }) {
-  const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor"), path = capture.anchor.path;
-  const kept = (plugin.composeDrafts ||= new Map()), draftKey = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
+  const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor"), kept = plugin.composeDrafts, path = () => capture.file?.path || capture.anchor.path;
+  if (!capture.draft) Object.assign(capture, kept.open(capture));
+  const { draft, spot } = capture;
   let sentPreview = null, sentText = "";
+  draft.notice?.close();
+  if (capture.lost) node(parent, "p", "orbit-comments-follow-line", { text: "You wrote this text for a passage that is no longer in the note.", role: "status" });
   const editor = createLiveEditor(app, parent, {
-    owner, value: kept.get(draftKey) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
+    owner, value: draft.text, placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
     className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-    onChange: text => kept.set(draftKey, text), onSubmit: () => { void sender.send(); }, onEscape: onCancel,
+    onChange: text => { draft.text = text; draft.notice?.close(); kept.keep(draft, spot); }, onSubmit: () => { void sender.send(); }, onEscape: onCancel,
   });
   const sent = node(parent, "div", "orbit-comments-sent markdown-rendered", { hidden: true });
   const actions = node(parent, "div", `orbit-discussion-submit ${actionsClass}`.trim());
@@ -125,7 +126,14 @@ function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "",
   postButton.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
   const error = node(parent, "p", "orbit-discussion-error", { role: "alert", hidden: true });
   const sender = createSender({
-    text: () => editor.getValue(), write: text => plugin.postCapture(capture, text), written: () => kept.delete(draftKey), sentNode: () => sent, live: onLive,
+    text: () => editor.getValue(), sentNode: () => sent, live: onLive,
+    write: async text => {
+      Object.assign(draft, { text, sending: true });
+      draft.notice?.close();
+      kept.keep(draft, spot, true);
+      try { return await plugin.postCapture(capture, text); } finally { draft.sending = false; }
+    },
+    written: () => kept.drop(draft), lost: () => plugin.commentUnsent(capture),
     shown: text => {
       error.hidden = true;
       parent.classList.add("is-sent");
@@ -135,7 +143,7 @@ function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "",
       loadingMod().markPending(sent);
       onLayout();
     },
-    posted: res => { kept.delete(draftKey); onPosted(res, sent); },
+    posted: res => onPosted(res, sent),
     failed: msg => {
       loadingMod().clearMark(sent);
       parent.classList.remove("is-sent");
@@ -144,10 +152,11 @@ function mountComposer(parent, { app, owner, capture, plugin, actionsClass = "",
       error.textContent = t(POST_ERRORS.includes(msg) ? msg : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
       error.hidden = false;
       onLayout();
-      editor.focus?.();
+      if (parent.getClientRects && !parent.getClientRects().length) plugin.commentUnsent(capture);
+      else editor.focus?.();
     },
   });
-  return { editor, sent, actions, postButton, error, sender, draftKey };
+  return { editor, sent, actions, postButton, error, sender };
 }
 
 function sameQuote(slice, quote) {
@@ -326,7 +335,7 @@ function renderPassageChanges(parent, { before = "", after = "", ended = false }
 }
 
 module.exports = {
-  safe, listen, rectOf, moveNode, reveal, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
+  safe, noteName, listen, rectOf, moveNode, reveal, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
   mountComposer, createSender, SEND_TIMEOUT_CODE,
   BUTTON_BAND_PX, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
   FOLDED_QUOTE_CHARS, FULL_QUOTE_CHARS, sameQuote, threadQuote, anchorQuote,

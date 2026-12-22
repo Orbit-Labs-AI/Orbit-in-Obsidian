@@ -951,7 +951,6 @@ class MarginRail {
   cancelDraft(focusSource = true) { this.finishDraft(this.draft, focusSource); }
 
   posted(draft, res) {
-    this.plugin.composeDrafts?.delete(draft.draftKey || draft.capture.anchor.path);
     if (!res?.id) { this.finishDraft(draft); this.requestSync(); return; }
     this.adapter.provisional?.(res.id, draft.capture.anchor, this);
     this.pendingActive = res.id;

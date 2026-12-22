@@ -3,6 +3,7 @@
 const { Plugin, MarkdownView, MarkdownRenderChild, Notice, Component } = require("obsidian");
 const { t, language, configureI18n, languageResolver } = require("../runtime/i18n");
 const { useEdition, wordingOf, eventsOf, hostOf, archivedIn, hiddenIn } = require("./edition");
+const { KeptDrafts, ComposeDrafts, draftKeeper, samePassage } = require("./drafts");
 
 const digest = text => require("../markdown/markdown").digest(text);
 const normalized = text => require("../collab/comment-anchor").normalized(text);
@@ -18,20 +19,17 @@ const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
 const RETIRED_VIEW = "orbit-comments";
 const SIDEBAR_VIEW = "orbit-comments-sidebar";
 const CHANGED = "Source or identity changed. Capture the passage again.";
+const RECAPTURE = "Identity or view changed. Recapture the passage; your text is kept.";
+const PASSAGE_CHANGED = "The passage changed while you were writing. Select it again; your text is kept.";
+const UNSAVED_NOTE = "Save the source before capturing a comment.";
+const NOT_KEPT = "What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.";
+const NOTE_SAVE_MS = 4000, NOTE_LOOK_MS = 250;
 const BUS_KINDS = Object.freeze(["store.records", "vault.content", "vault.metadata", "identity.actor", "settings", "git.head"]);
 const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const API_PASS = ["query", "capture", "add", "edit", "remove", "displayQuote", "resolve", "reattach", "react", "reactions", "threads", "thread", "threadsRevision"];
 const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
 const SHOW_RESOLVED = "orbit-comments-show-resolved";
-const DRAFTS_PREFIX = "orbit-comments-drafts:";
-const DRAFTS_VERSION = 1, DRAFTS_SAVE_MS = 400, DRAFTS_MAX_ENTRIES = 64, DRAFTS_MAX_CHARS = 200000;
-const REPLY_FIELDS = Object.freeze(["text", "open", "compose", "parentId", "parentHeads", "topicRevision", "actor"]);
-const POST_FIELDS = Object.freeze(["token", "text", "parentId", "parentHeads", "topicRevision", "actor", "at", "message"]);
-const filled = s => typeof s === "string" && s.trim().length > 0;
-const pick = (src, fields) => Object.fromEntries(fields.filter(f => src[f] !== undefined).map(f => [f, src[f]]));
-const unsavedPosts = d => (Array.isArray(d?.pendingPosts) ? d.pendingPosts : []).filter(p => filled(p?.text) && (p.state === "pending" || p.state === "failed"));
-const unsavedEdits = d => Object.entries(d?.editDrafts || {}).filter(([, e]) => filled(e?.text));
 const showResolvedKey = (login, key = SHOW_RESOLVED) => (login ? `${key}:${login}` : key);
 
 function settingsFrom(data) {
@@ -54,77 +52,6 @@ function saveDeviceSettings(app, settings, login = "", key = SHOW_RESOLVED) {
   const showResolved = Boolean(settings?.showResolved);
   safe(() => app?.saveLocalStorage?.(showResolvedKey(login, key), showResolved));
   return { showResolved };
-}
-
-class KeptDrafts extends Map {
-  constructor(onChange = null) { super(); this.onChange = onChange; }
-  set(k, v) { super.set(k, v); this.onChange?.(); return this; }
-  delete(k) { const r = super.delete(k); if (r) this.onChange?.(); return r; }
-  touch() { this.onChange?.(); }
-  restore(k, v) { if (!super.has(k)) super.set(k, v); }
-  forget() { super.clear(); }
-}
-
-function keptReply(d) {
-  const posts = unsavedPosts(d).map(p => ({ ...pick(p, POST_FIELDS), state: "failed" })), edits = unsavedEdits(d);
-  if (!filled(d?.text) && !posts.length && !edits.length) return null;
-  const extra = { ...(posts.length ? { pendingPosts: posts } : {}), ...(edits.length ? { edits: Object.fromEntries(edits) } : {}) };
-  const words = [d.text, ...posts.map(p => p.text), ...edits.flatMap(([, e]) => [e.text, e.original])];
-  return { kept: JSON.parse(JSON.stringify({ ...pick(d, REPLY_FIELDS), ...extra })), size: words.reduce((sum, text) => sum + String(text || "").length, 0) };
-}
-
-function storedReply(d) {
-  if (!d || typeof d !== "object") return null;
-  const { edits, ...rest } = d, reply = { text: "", ...rest, editDrafts: Object.fromEntries(unsavedEdits({ editDrafts: edits })) };
-  return keptReply(reply) ? reply : null;
-}
-
-function draftsSnapshot(compose, replies) {
-  const snap = { version: DRAFTS_VERSION, compose: {}, replies: {} };
-  let entries = 0, chars = 0;
-  const fits = size => entries < DRAFTS_MAX_ENTRIES && chars + size <= DRAFTS_MAX_CHARS;
-  for (const [k, text] of compose) if (filled(text) && fits(text.length)) { snap.compose[k] = text; entries++; chars += text.length; }
-  for (const [k, d] of replies) {
-    const reply = safe(() => keptReply(d));
-    if (!reply || !fits(reply.size)) continue;
-    snap.replies[k] = reply.kept;
-    entries++;
-    chars += reply.size;
-  }
-  return snap;
-}
-
-function draftKeeper(app, { compose, replies, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
-  let login = "", timer = null, disposed = false;
-  const key = name => `${DRAFTS_PREFIX}${name}`;
-  const write = () => {
-    if (timer !== null) { clearTimer(timer); timer = null; }
-    if (!login) return;
-    const snap = draftsSnapshot(compose, replies);
-    const empty = !Object.keys(snap.compose).length && !Object.keys(snap.replies).length;
-    safe(() => app?.saveLocalStorage?.(key(login), empty ? null : snap));
-  };
-  const read = name => {
-    let stored = safe(() => app?.loadLocalStorage?.(key(name)));
-    if (typeof stored === "string") stored = safe(() => JSON.parse(stored));
-    if (!stored || typeof stored !== "object" || stored.version !== DRAFTS_VERSION) return;
-    for (const [k, text] of Object.entries(stored.compose || {})) if (filled(text)) compose.restore(k, text);
-    for (const [k, d] of Object.entries(stored.replies || {})) { const reply = safe(() => storedReply(d)); if (reply) replies.restore(k, reply); }
-  };
-  return {
-    get account() { return login; },
-    useAccount(next) {
-      const name = typeof next === "string" ? next : "";
-      if (disposed || name === login) return false;
-      if (login) { write(); compose.forget(); replies.forget(); }
-      login = name;
-      if (login) read(login);
-      return true;
-    },
-    changed() { if (!disposed && login && timer === null) timer = setTimer(() => { timer = null; write(); }, DRAFTS_SAVE_MS); },
-    flush: write,
-    dispose() { if (!disposed) { write(); disposed = true; } },
-  };
 }
 
 const onScreen = view => { const el = view?.containerEl ?? view?.contentEl; return !el || el.nodeType !== 1 || require("../runtime/visibility").leafVisible(view); };
@@ -161,13 +88,16 @@ class CommentsCorePlugin extends Plugin {
   async onload() {
     this.releaseEdition = useEdition(this.adapter);
     this.startEdition();
+    const changed = now => this.draftKeeper?.changed(now);
     Object.assign(this, {
       active: true, reattaching: null, bubbles: new Map(), sourceSnapshots: new Map(), toolbars: new Map(), toolbarLifetimes: new Map(),
-      drafts: new KeptDrafts(() => this.draftKeeper?.changed()), composeDrafts: new KeptDrafts(() => this.draftKeeper?.changed()),
+      drafts: new KeptDrafts(changed), composeDrafts: new ComposeDrafts(changed),
       discussions: new Set(), rails: new Set(), readingRails: new Map(), readingSections: new Map(),
       sectionMemo: new WeakMap(), revivedViews: new WeakMap(), thaws: new Map(), railWaiters: new Set(), pendingDirty: new Set(),
     });
-    this.draftKeeper = draftKeeper(this.app, { compose: this.composeDrafts, replies: this.drafts });
+    this.draftKeeper = draftKeeper(this.app, {
+      compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(NOT_KEPT), 10000); },
+    });
     this.settingsAccount = this.account();
     this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null, this.settingsAccount, this.deviceKey()) };
     this.useLanguage();
@@ -263,7 +193,7 @@ class CommentsCorePlugin extends Plugin {
 
   useAccount() {
     const account = this.account();
-    this.draftKeeper.useAccount(account);
+    if (this.draftKeeper.useAccount(account) && this.drafts.size) this.app.workspace.trigger("orbit-comments:changed");
     if (account === this.settingsAccount) return;
     this.settingsAccount = account;
     const { showResolved } = deviceSettings(this.app, this.settings, account, this.deviceKey());
@@ -320,14 +250,7 @@ class CommentsCorePlugin extends Plugin {
 
   renamed(file, oldPath) {
     const path = file?.path;
-    if (!this.active || typeof oldPath !== "string" || typeof path !== "string" || oldPath === path) return;
-    const prefix = `${oldPath}::`;
-    for (const [k, text] of [...this.composeDrafts]) {
-      if (!k.startsWith(prefix)) continue;
-      this.composeDrafts.delete(k);
-      const nextKey = `${path}::${k.slice(prefix.length)}`;
-      if (!this.composeDrafts.has(nextKey)) this.composeDrafts.set(nextKey, text);
-    }
+    if (this.active && typeof oldPath === "string" && typeof path === "string" && oldPath !== path) this.composeDrafts.renamed(oldPath, path);
   }
 
   readingRailFor(p) { for (const [v, r] of this.readingRails || []) if (r.alive && v.file?.path === p) return r; return null; }
@@ -551,7 +474,6 @@ class CommentsCorePlugin extends Plugin {
   passageMarkdown(a) { return this.passageQuote(a).markdown; }
   passageQuote(a, loc = null) { return a?.kind === "range" ? panelMod().anchorQuote(a, this.sourceSnapshots.get(a.path), loc) : { markdown: "", full: "", source: "none" }; }
   hasBoard() { const b = this.app.plugins?.plugins?.["orbit-board"]?.api; return b?.version === 1 && typeof b.openPosts === "function"; }
-  composeDraftKey(a) { return !a?.path ? "" : a.kind === "document" ? `${a.path}::document` : `${a.path}::range::${a.from}::${a.to}`; }
 
   reviveReadingViews(leaves, docs) {
     for (const { view } of leaves) {
@@ -607,12 +529,60 @@ class CommentsCorePlugin extends Plugin {
   }
 
   async postCapture(cap, text, reattachId = "") {
-    const api = this.provider();
-    if (!this.active || !cap || api !== cap.api || api?.getActor() !== cap.actor) throw new Error("Identity or view changed. Recapture the passage; your text is kept.");
-    if (!reattachId && !String(text || "").trim()) throw new Error("Enter a comment first.");
-    return reattachId
-      ? api.comments.changeRange(reattachId, cap.anchor)
-      : api.comments.add({ topicKind: "document", anchor: cap.anchor, text, expectedSourceHash: cap.anchor.documentHash, expectedTopicHeads: [] });
+    const live = () => {
+      const api = this.provider();
+      if (!this.active || !cap || api !== cap.api || api?.getActor() !== cap.actor) throw new Error(RECAPTURE);
+      return api;
+    };
+    const api = live(), { comments } = api;
+    if (reattachId) return comments.changeRange(reattachId, cap.anchor);
+    if (!String(text || "").trim()) throw new Error("Enter a comment first.");
+    const { id } = cap.draft, saved = () => safe(() => api.get("comment", id));
+    if (saved()) return saved();
+    await this.followPassage(cap, comments);
+    live();
+    try { return await comments.add({ id, topicKind: "document", anchor: cap.anchor, text, expectedSourceHash: cap.anchor.documentHash, expectedTopicHeads: [] }); }
+    catch (err) { const record = saved(); if (record) return record; throw err; }
+  }
+
+  async followPassage(cap, comments) {
+    const { file, passage } = cap, path = file?.path || cap.anchor.path, raw = await this.savedNote(file), hash = digest(raw);
+    if (hash === cap.anchor.documentHash && path === cap.anchor.path) return;
+    const text = normalized(raw), mode = passage?.mode || "text", at = cap.anchor.kind === "document" ? { from: 0, to: 0 } : samePassage(passage, text);
+    if (!at) throw new Error(PASSAGE_CHANGED);
+    if (rangesMod().documentOf(comments, path)?.documentHash !== hash) await comments.refresh({ scan: true });
+    cap.anchor = await comments.capture({ path, expectedHash: hash, ...at, mode }).catch(err => { throw mode === "structure" ? new Error(PASSAGE_CHANGED) : err; });
+    cap.passage = { text, ...at, mode };
+  }
+
+  async savedNote(file) {
+    const typed = ({ view }) => (view?.file === file && view.getMode?.() !== "preview" ? view.editor?.getValue?.() : null);
+    for (const until = Date.now() + NOTE_SAVE_MS; ;) {
+      const raw = await this.app.vault.read(file), saved = normalized(raw);
+      if (this.mdLeaves().map(typed).every(text => typeof text !== "string" || normalized(text) === saved)) return raw;
+      if (Date.now() >= until) throw new Error(UNSAVED_NOTE);
+      await new Promise(resolve => setTimeout(resolve, NOTE_LOOK_MS));
+    }
+  }
+
+  openDraft(cap) {
+    const { api, anchor } = cap, landed = id => Boolean(api.get?.("comment", id) || safe(() => api.hidden?.("comment", id)));
+    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor }, { paths: this.pathsOf(anchor.path), landed }));
+    this.closeComposers(cap.draft);
+    return cap;
+  }
+
+  closeComposers(draft) {
+    for (const r of this.rails || []) if (r.draft?.capture.draft === draft) r.cancelDraft(false);
+    if (this.popoverInstance?.current?.capture?.draft === draft) this.popoverInstance.close();
+  }
+
+  commentUnsent(cap) {
+    if (!this.active) return;
+    cap.draft.notice = require("../ui/overlay").toast(this.app.workspace.containerEl.ownerDocument.body, {
+      text: t("Your comment on “{name}” was not saved. The text is kept.", { name: panelMod().noteName(cap.file?.path || cap.anchor.path) }), timeoutMs: 0,
+      action: { label: t("Open"), onClick: () => { void this.run(async () => { this.closeComposers(cap.draft); this.popover.compose(cap, null); }); } },
+    });
   }
 
   composeEnded(cap) {
@@ -625,7 +595,7 @@ class CommentsCorePlugin extends Plugin {
     }, 0);
   }
 
-  async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null, onEnd = null } = {}) {
+  async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null, onEnd = null, passage = null } = {}) {
     const reattach = this.reattaching, file = view?.file || this.fileAt(anchor.path);
     if (reattach && reattach.path === anchor.path) {
       if (anchor.kind !== "range") throw new Error("Select the new passage first.");
@@ -635,7 +605,7 @@ class CommentsCorePlugin extends Plugin {
       await api.comments.refresh();
       try { return await this.reveal({ topicId: reattach.id }); } finally { if (typeof onEnd === "function") safe(onEnd); }
     }
-    const cap = { anchor, api, actor, file, ...(typeof onEnd === "function" ? { onEnd } : {}) };
+    const cap = this.openDraft({ anchor, api, actor, file, passage, ...(typeof onEnd === "function" ? { onEnd } : {}) });
     for (const r of this.rails || []) {
       if (r.shown && !r.handedOff && r.adapter.kind === kind && (element ? r.contains(element) : r.adapter.source() === view) && r.compose(cap, ref)) return r;
     }
@@ -734,7 +704,7 @@ class CommentsCorePlugin extends Plugin {
     if (!rangesMod().documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
     const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to, mode });
     if (!cur()) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry, onEnd });
+    await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry, onEnd, passage: { text: normalized(saved), from, to, mode } });
   }
 
   async captureActive(sel = true) {
@@ -746,15 +716,16 @@ class CommentsCorePlugin extends Plugin {
     if (!view?.file) throw new Error("Open a Markdown document first.");
     const api = this.requireProvider(), file = view.file, path = file.path, actor = api.getActor();
     const anchor = await api.comments.capture({ path, expectedHash: rangesMod().documentOf(api.comments, path)?.documentHash });
+    const text = normalized(await this.app.vault.read(file));
     if (!this.sameFile(path, file, api, actor, view)) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
+    await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl, passage: { text, from: 0, to: 0, mode: "text" } });
   }
 
   async captureReading(path, snap, from, to, geometry, container = null, mode = "text", { onEnd = null } = {}) {
     const api = this.requireProvider(), actor = api.getActor();
     const anchor = await api.comments.capture({ path, expectedHash: snap.hash, from, to, mode });
     if (!this.sameFile(path, snap.file, api, actor)) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry, onEnd });
+    await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry, onEnd, passage: { text: snap.text, from, to, mode } });
   }
 
   async capturePassage(path, info, geometry = null, expectedFile = null) {
@@ -770,7 +741,7 @@ class CommentsCorePlugin extends Plugin {
     const anchor = await api.comments.capture({ path, expectedHash: doc.documentHash, from, to });
     if (!this.sameFile(path, file, api, actor)) throw new Error(CHANGED);
     const element = typeof geometry?.getBoundingClientRect === "function" && geometry.ownerDocument ? geometry : null;
-    await this.stageCapture(anchor, api, actor, { kind: "reading", element, ref: element ? { element } : null, geometry });
+    await this.stageCapture(anchor, api, actor, { kind: "reading", element, ref: element ? { element } : null, geometry, passage: { text, from, to, mode: "text" } });
   }
 
   addSection(e) {
@@ -1019,8 +990,9 @@ class CommentsCorePlugin extends Plugin {
     for (const r of this.rails || []) if (r.draft && (r.draft.busy || hasText(r.draft.editor))) return true;
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
+    for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
     for (const d of this.drafts?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending")) return true;
-    return false;
+    return this.draftKeeper?.flush() === false;
   }
 
   onunload() {
@@ -1063,6 +1035,5 @@ class CommentsCorePlugin extends Plugin {
 
 module.exports = {
   CommentsCorePlugin, DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, storedValues, deviceSettings, saveDeviceSettings,
-  DRAFTS_STORAGE_PREFIX: DRAFTS_PREFIX, DRAFTS_VERSION, DRAFTS_SAVE_MS, DRAFTS_MAX_ENTRIES, DRAFTS_MAX_CHARS,
-  KeptDrafts, draftsSnapshot, draftKeeper,
+  KeptDrafts, ComposeDrafts, draftKeeper,
 };

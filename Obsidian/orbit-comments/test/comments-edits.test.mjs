@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { commentRecord, errorsOf, nextFrame, press, settle, threadScene, toastAction } from "./helpers-threads.mjs";
+import { commentRecord, errorsOf, nextFrame, press, rowOf, settle, threadScene, toastAction } from "./helpers-threads.mjs";
 
 const CHANGED = "This comment changed while you were editing it. Compare your text with the latest version, then save again.";
 const LATEST = "The latest version of this comment:";
+const TOPIC_CHANGED = "This topic changed while you were editing. Read its latest version, then save again.";
+const CONFIRM_FIRST = "Confirm every comment conflict before saving.";
+const pressIn = (view, id, label) => press({ root: rowOf(view, id) }, label);
 const thread = () => [commentRecord("t1", { owner: "bob" }), commentRecord("c1", { parentId: "t1", text: "Short", at: "2026-11-20T11:00:00.000Z" })];
 const savedEdits = scene => scene.state.calls.filter(([name]) => name === "edit").map(([, id, patch]) => [id, patch.text]);
 const changeElsewhere = (scene, patch, heads) => { const own = scene.records[1]; Object.assign(own.values, patch); own.heads = heads; scene.state.revision++; };
@@ -132,6 +135,256 @@ test("an edit that cannot be saved leaves the focus where the reader went meanwh
     assert.equal(scene.composer().hasFocus(), returns);
     assert.equal(scene.doc.activeElement === elsewhere, away);
   }
+});
+
+test("each of two views saves the words of its own form, also when both comments began with the same words", async () => {
+  const scene = threadScene({ records: [commentRecord("t1", { owner: "bob" }), ...["c1", "c2"].map(id => commentRecord(id, { parentId: "t1", text: "Same words" }))] });
+  const device = scene.device(), left = scene.open(device.replies), right = scene.open(device.replies);
+  pressIn(left, "c1", "Edit");
+  scene.form(left).type("Meant for the first comment");
+  pressIn(right, "c2", "Edit");
+  scene.form(right).type("Meant for the second comment");
+  scene.form(left).options.onSubmit();
+  await settle();
+  assert.deepEqual(savedEdits(scene), [["c1", "Meant for the first comment"]]);
+  assert.equal(scene.form(right).getValue(), "Meant for the second comment");
+  scene.form(right).options.onSubmit();
+  await settle();
+  assert.deepEqual(savedEdits(scene), [["c1", "Meant for the first comment"], ["c2", "Meant for the second comment"]]);
+  device.saveWhenDue();
+  assert.equal(scene.stored(), null);
+});
+
+test("Save publishes the words that stood in the form when it was pressed, and words typed after that stay unpublished", async () => {
+  let refreshed = null;
+  const { scene, device, view, save } = await editing({ refresh: () => new Promise(resolve => { refreshed = resolve; }) });
+  scene.form(view).type("Approved wording");
+  await save();
+  scene.form(view).type("Approved wording, and an unfinished private sentence");
+  refreshed();
+  await settle();
+  assert.deepEqual(savedEdits(scene), [["c1", "Approved wording"]]);
+  assert.equal(scene.form(view).getValue(), "Approved wording, and an unfinished private sentence");
+  device.saveWhenDue();
+  assert.ok(JSON.stringify(scene.stored()).includes("unfinished private sentence"));
+  await save();
+  refreshed();
+  await settle();
+  assert.deepEqual(errorsOf(view), []);
+  assert.deepEqual(savedEdits(scene).at(-1), ["c1", "Approved wording, and an unfinished private sentence"]);
+});
+
+test("Undo of a discarded edit never replaces words typed since then", async () => {
+  const { scene, device, view, save } = await editing();
+  scene.form(view).type("Abandoned first attempt");
+  scene.form(view).options.onEscape();
+  await nextFrame();
+  const undo = toastAction(scene.doc);
+  press(view, "Edit");
+  await settle();
+  scene.form(view).type("The attempt that matters");
+  undo.emit("click");
+  await settle();
+  assert.equal(toastAction(scene.doc) === undefined, true);
+  assert.equal(scene.form(view).getValue(), "The attempt that matters");
+  device.saveWhenDue();
+  assert.equal(JSON.stringify(scene.stored()).includes("Abandoned"), false);
+  await save();
+  assert.deepEqual(savedEdits(scene), [["c1", "The attempt that matters"]]);
+});
+
+test("Undo brings a discarded edit back into a form that was opened again and not changed", async () => {
+  const { scene, view, save } = await editing();
+  scene.form(view).type("Worth keeping after all");
+  scene.form(view).options.onEscape();
+  await nextFrame();
+  press(view, "Edit");
+  await settle();
+  assert.equal(scene.form(view).getValue(), "Short");
+  toastAction(scene.doc).emit("click");
+  await settle();
+  assert.equal(scene.form(view).getValue(), "Worth keeping after all");
+  await save();
+  assert.deepEqual(savedEdits(scene), [["c1", "Worth keeping after all"]]);
+});
+
+test("the consent to resolve a conflict counts only for the versions that were shown with it", async () => {
+  const clash = (own, heads, words) => Object.assign(own, { heads, conflicts: { text: words.map(value => ({ value })) } });
+  const records = thread(), { scene, view, save } = await editing({ records: [records[0], clash(records[1], ["h1", "h2"], ["Mine", "From the laptop"])] });
+  const box = () => view.root.querySelector(".orbit-discussion-edit").querySelectorAll("input").at(-1), agree = () => { box().checked = true; box().emit("change"); };
+  scene.form(view).type("Both joined");
+  agree();
+  clash(scene.records[1], ["h1", "h3"], ["Mine", "From the phone"]);
+  scene.state.revision++;
+  await save();
+  assert.deepEqual(savedEdits(scene), []);
+  assert.ok(view.root.textContent.includes("From the phone"));
+  assert.equal(Boolean(box().checked), false);
+  await save();
+  assert.deepEqual(savedEdits(scene), []);
+  assert.deepEqual(errorsOf(view), [CONFIRM_FIRST]);
+  agree();
+  await save();
+  assert.deepEqual(savedEdits(scene), [["c1", "Both joined"]]);
+  assert.deepEqual([scene.state.calls.at(-1)[3].expectedHeads, scene.state.calls.at(-1)[3].resolve], [["h1", "h3"], true]);
+});
+
+test("an edit of a reply asks once when the discussion's first comment was rewritten meanwhile, and shows it", async () => {
+  for (const during of ["the typing", "the save"]) {
+    let late = null;
+    const { scene, view, save } = await editing({ refresh: async () => { late?.(); late = null; } });
+    const rewrite = () => { scene.records[0].values.text = "Quite another question"; scene.records[0].heads = ["h-rewritten"]; scene.state.revision++; };
+    scene.form(view).type("My answer, reworded");
+    if (during === "the typing") { rewrite(); view.refresh(); } else late = rewrite;
+    await save();
+    assert.deepEqual(savedEdits(scene), [], during);
+    assert.deepEqual(errorsOf(view), [TOPIC_CHANGED], during);
+    assert.ok(view.root.querySelector(".orbit-discussion-edit").textContent.includes("Quite another question"), during);
+    assert.equal(scene.form(view).getValue(), "My answer, reworded");
+    await save();
+    assert.deepEqual(savedEdits(scene), [["c1", "My answer, reworded"]], during);
+    assert.deepEqual(scene.state.calls.at(-1)[3].expectedTopicHeads, ["h-rewritten"]);
+  }
+});
+
+test("an edit that cannot be saved leaves the focus in a reply that is being written in the same discussion", async () => {
+  let refuse = null;
+  const { scene, view, save } = await editing({ edit: () => new Promise((_, reject) => { refuse = () => reject(new Error("offline")); }) });
+  scene.form(view).type("Short, now rewritten at length");
+  await save();
+  view.compose();
+  scene.reply(view).focus();
+  scene.reply(view).type("A fresh reply");
+  refuse();
+  await settle();
+  assert.equal(scene.reply(view).hasFocus(), true);
+  assert.equal(scene.form(view).hasFocus(), false);
+});
+
+test("an edit in progress is open again with its words, without taking the focus, when its thread is shown after Obsidian closed", async () => {
+  const { scene, device, view } = await editing();
+  scene.form(view).type("Short, half rewritten");
+  device.saveWhenDue();
+  view();
+  scene.doc.activeElement = scene.doc.body;
+  const later = scene.open(scene.device().replies);
+  await settle();
+  assert.equal(scene.form(later)?.getValue(), "Short, half rewritten");
+  assert.equal(scene.form(later).hasFocus(), false);
+});
+
+test("an edit that reached the journal before Obsidian closed is not offered again", async () => {
+  const { scene, device, view, save } = await editing({ edit: (id, patch, write) => { write(id, patch); return new Promise(() => {}); } });
+  scene.form(view).type("Saved after all");
+  await save();
+  device.saveWhenDue();
+  view();
+  const next = scene.device(), later = scene.open(next.replies);
+  await settle();
+  assert.equal(scene.form(later) === undefined, true);
+  press(later, "Edit");
+  await settle();
+  assert.equal(scene.form(later).getValue(), "Saved after all");
+  assert.equal(later.root.textContent.includes(LATEST), false);
+  next.saveWhenDue();
+  assert.equal(scene.stored(), null);
+});
+
+test("an edit stays open when its comment is deleted elsewhere, and saving it brings the comment back", async () => {
+  const { scene, view, save } = await editing();
+  scene.form(view).type("Short, now rewritten at length");
+  changeElsewhere(scene, { deleted: true }, ["h-deleted"]);
+  await save();
+  assert.deepEqual(savedEdits(scene), []);
+  assert.deepEqual(errorsOf(view), [CHANGED]);
+  assert.equal(scene.form(view)?.getValue(), "Short, now rewritten at length");
+  await save();
+  assert.deepEqual(scene.state.calls.at(-1)[2], { text: "Short, now rewritten at length", deleted: false });
+});
+
+test("an edit that was shown the latest version is not asked again when only the comment's state changes after that", async () => {
+  const { scene, view, save } = await editing();
+  scene.form(view).type("Short, now rewritten at length");
+  changeElsewhere(scene, { text: "Short, from the laptop" }, ["h-laptop"]);
+  await save();
+  changeElsewhere(scene, { resolved: true }, ["h-resolved"]);
+  await save();
+  assert.deepEqual(savedEdits(scene), [["c1", "Short, now rewritten at length"]]);
+  assert.deepEqual(scene.state.calls.at(-1)[3].expectedHeads, ["h-resolved"]);
+});
+
+test("the words of an edit whose comment was deleted for good move to the reply box, before what stands there", async () => {
+  const { scene, device, view } = await editing();
+  scene.form(view).type("Short, now rewritten at length");
+  view.compose();
+  scene.reply(view).type("A reply begun meanwhile");
+  scene.doc.activeElement = scene.doc.body;
+  scene.records.splice(1, 1);
+  scene.api.hidden = (_kind, id) => (id === "c1" ? { receipt: "gone", actor: "bob", at: new Date(0).toISOString() } : null);
+  scene.state.revision++;
+  view.refresh();
+  assert.equal(scene.form(view) === undefined, true);
+  assert.equal(scene.reply(view).getValue(), "Short, now rewritten at length\n\nA reply begun meanwhile");
+  assert.deepEqual(errorsOf(view), ["The comment you were editing was deleted. Your text is in the reply box."]);
+  device.keeper.flush();
+  assert.equal(scene.stored().length, 1);
+});
+
+test("Escape while an edit is being saved discards nothing, and its words are offered again only if the save fails", async () => {
+  for (const fails of [false, true]) {
+    let finish = null;
+    const { scene, device, view, save } = await editing({ edit: (id, patch, write) => new Promise((resolve, reject) => { finish = () => (fails ? reject(new Error("offline")) : resolve(write(id, patch))); }) });
+    scene.form(view).type("Short, now rewritten at length");
+    await save();
+    scene.form(view).options.onEscape();
+    await nextFrame();
+    assert.equal(toastAction(scene.doc) === undefined, true);
+    assert.equal(scene.form(view) === undefined, true);
+    finish();
+    await settle();
+    device.saveWhenDue();
+    assert.equal(scene.stored() !== null, fails);
+    press(view, "Edit");
+    await settle();
+    assert.equal(scene.form(view).getValue(), "Short, now rewritten at length");
+  }
+});
+
+test("Edit in a second view of a discussion continues the edit there, and one view shows its form", async () => {
+  const { scene, device, view } = await editing(), second = scene.open(device.replies);
+  scene.form(view).type("Half a sentence");
+  press(second, "Edit");
+  await settle();
+  assert.equal(scene.form(second).getValue(), "Half a sentence");
+  assert.equal(scene.form(view) === undefined, true);
+  scene.form(second).type("Half a sentence, now whole");
+  second();
+  await settle();
+  assert.equal(scene.form(view)?.getValue(), "Half a sentence, now whole");
+});
+
+test("a second view that opens later never takes the form from the view in which an edit is being typed", async () => {
+  const { scene, device, view } = await editing();
+  scene.form(view).type("Half a sentence");
+  const editor = scene.form(view), second = scene.open(device.replies);
+  await settle();
+  assert.equal(scene.form(view) === editor, true);
+  assert.equal(scene.form(second) === undefined, true);
+});
+
+test("an edit that fails after its thread was closed says so, and its words are there when the thread opens again", async () => {
+  let refuse = null;
+  const { scene, device, view, save } = await editing({ edit: () => new Promise((_, reject) => { refuse = () => reject(new Error("offline")); }) });
+  scene.form(view).type("Short, now rewritten at length");
+  await save();
+  view();
+  refuse();
+  await settle();
+  await nextFrame();
+  assert.ok(scene.doc.body.querySelector(".orbit-ui-toast")?.textContent.includes("What you wrote in “a” was not saved. The text is kept there."));
+  const later = scene.open(device.replies);
+  await settle();
+  assert.equal(scene.form(later)?.getValue(), "Short, now rewritten at length");
 });
 
 test("leaving an edit without a change asks nothing", async () => {

@@ -23,6 +23,8 @@ if (!("insertBefore" in Element.prototype)) {
 
 export const THREAD_KEY = "document:t1";
 export const STORED_DRAFTS = "orbit-comments-drafts:alice";
+export const STORED_UNSENT = "orbit-comments-unsent:alice";
+export const ID_TAKEN = "This record changed during your action. Refresh and review before saving; your draft is not discarded.";
 export const nextFrame = () => new Promise(resolve => setTimeout(resolve, 0));
 export const settle = async (turns = 12) => { for (let turn = 0; turn < turns; turn++) await tick(); };
 
@@ -73,7 +75,9 @@ export function threadService(records, { add = null, edit = null, refresh = asyn
     return saved;
   };
   const create = options => {
-    const saved = commentRecord(`r${records.length}`, { owner: state.actor, text: options.text, parentId: options.parentId, at: new Date().toISOString() });
+    const id = options.id || `r${records.length}`;
+    if (records.some(item => item.id === id)) throw new Error(ID_TAKEN);
+    const saved = commentRecord(id, { owner: state.actor, text: options.text, parentId: options.parentId, at: new Date().toISOString() });
     records.push(saved);
     state.revision++;
     return saved;
@@ -108,14 +112,15 @@ export function threadScene(options = {}) {
   const { api, state, create, save } = threadService(records, options), app = storageApp(doc);
   app.plugins.plugins["orbit-identity"] = { api, settings: { language: "en" } };
   box.core("edition.js").useEdition(box.source("team-adapter.js").TEAM_ADAPTER);
-  const { KeptDrafts, draftKeeper } = box.core("plugin-core.js"), { renderDiscussion } = box.core("discussion.js");
+  const { ComposeDrafts, KeptDrafts, draftKeeper } = box.core("plugin-core.js"), { renderDiscussion } = box.core("discussion.js");
   const device = ({ account = "alice" } = {}) => {
     let keeper = null, due = null;
-    const compose = new KeptDrafts(() => keeper?.changed()), replies = new KeptDrafts(() => keeper?.changed());
-    keeper = draftKeeper(app, { compose, replies, setTimer: save => (due = save), clearTimer() { due = null; } });
+    const reports = [], changed = now => keeper?.changed(now), compose = new (ComposeDrafts || KeptDrafts)(changed), replies = new KeptDrafts(changed);
+    keeper = draftKeeper(app, { compose, replies, report: kept => reports.push(kept), setTimer: save => (due = save), clearTimer() { due = null; } });
     if (account) keeper.useAccount(account);
-    return { compose, replies, keeper, saveWhenDue() { const save = due; due = null; save?.(); } };
+    return { compose, replies, keeper, reports, saveWhenDue() { const save = due; due = null; save?.(); } };
   };
+  const editorIn = (view, place) => box.editors.find(editor => !editor.destroyed && view.root.querySelector(place)?.contains(editor.el));
   const open = drafts => {
     const owner = new Component(), slot = doc.createElement("div");
     owner.load();
@@ -123,8 +128,25 @@ export function threadScene(options = {}) {
     return renderDiscussion(slot, { app, owner, topicKind: "document", topicId: "t1", sourcePath: "a.md", drafts, initiallyOpen: true, collapsed: false, foldStyle: "none" });
   };
   const composer = () => box.editors.filter(editor => !editor.destroyed).at(-1);
-  return { doc, box, app, api, state, records, create, save, device, open, composer, stored: () => app.loadLocalStorage(STORED_DRAFTS) };
+  const stored = () => { const kept = [STORED_DRAFTS, STORED_UNSENT].map(key => app.loadLocalStorage(key)).filter(Boolean); return kept.length ? kept : null; };
+  return { doc, box, app, api, state, records, create, save, device, open, composer, stored, form: view => editorIn(view, ".orbit-discussion-edit"), reply: view => editorIn(view, ".orbit-discussion-editor") };
 }
+
+export function olderBuild(app, login = "alice") {
+  const key = `orbit-comments-drafts:${login}`, kept = app.loadLocalStorage(key) || { compose: {}, replies: {} }, filled = text => typeof text === "string" && text.trim().length > 0;
+  const compose = new Map(Object.entries(kept.compose).filter(([, text]) => filled(text))), replies = new Map(Object.entries(kept.replies).filter(([, draft]) => filled(draft.text)).map(([topic, draft]) => [topic, { ...draft }]));
+  const fields = ["text", "open", "compose", "parentId", "parentHeads", "topicRevision", "actor"];
+  return {
+    compose, replies,
+    quit() {
+      const snap = { version: 1, compose: Object.fromEntries([...compose].filter(([, text]) => filled(text))), replies: {} };
+      for (const [topic, draft] of replies) if (filled(draft.text)) snap.replies[topic] = JSON.parse(JSON.stringify(Object.fromEntries(fields.filter(field => draft[field] !== undefined).map(field => [field, draft[field]]))));
+      app.saveLocalStorage(key, Object.keys(snap.compose).length || Object.keys(snap.replies).length ? snap : null);
+    },
+  };
+}
+
+export const rowOf = (thread, id) => [...thread.root.querySelectorAll(".orbit-discussion-comment")].find(row => row.dataset.commentId === id);
 
 export const buttonsOf = (thread, label) => [...thread.root.querySelectorAll("button")].filter(button => button.getAttribute("aria-label") === label || button.textContent === label);
 export const press = (thread, label) => { const button = buttonsOf(thread, label).at(-1); if (!button) throw new Error(`No button "${label}"`); button.emit("click"); };
