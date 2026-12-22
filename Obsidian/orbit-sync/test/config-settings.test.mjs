@@ -239,3 +239,18 @@ test("a plugin that never answers a live update cannot block the next team setti
   assert.ok(config.status().problems.some(text => text.includes("alpha")));
   assert.equal(JSON.parse(disk.text(".obsidian/plugins/beta/data.json")).size, 2);
 });
+
+test("the first settings of a plugin arrive with the next apply when their first write failed, and an empty file left behind is no obstacle", async t => {
+  const { config, disk, plugin } = settings(t, null, { size: 2 });
+  config.role = "member";
+  plugin.onExternalSettingsChange = async () => {};
+  disk.faults.fail("writeFile", { path: DATA, code: "EBUSY" });
+  await config.applySettings("alpha");
+  disk.faults.assertUsed();
+  assert.ok(config.problems.has("settings-alpha"));
+  await config.applySettings("alpha");
+  assert.deepEqual([JSON.parse(disk.text(DATA)), config.problems.has("settings-alpha")], [{ size: 2 }, false]);
+  disk.outside.write(DATA, "{\"size\":");
+  await config.applySettings("alpha");
+  assert.equal(disk.text(DATA), "{\"size\":", "a damaged file is still left as it is");
+});

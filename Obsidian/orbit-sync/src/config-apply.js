@@ -39,7 +39,8 @@ async function pluginsSettled(plugins, waitMs = PLUGIN_SETTLE_WAIT_MS) {
 async function readJson(adapter, p, onErr = undefined) {
   try {
     if (adapter.exists && !(await adapter.exists(p))) return null;
-    return JSON.parse(await adapter.read(p));
+    const text = await adapter.read(p);
+    return text === "" ? null : JSON.parse(text);
   } catch { return onErr; }
 }
 
