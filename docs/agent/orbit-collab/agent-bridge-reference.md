@@ -290,8 +290,8 @@ The older requests work with anchors. They also reach the discussions of tasks a
 | `journal.restore` | `receipt` | [Undoes a deletion](contract/journal.md#deletion-and-restore) by its `receipt`. For the member who deleted, and the maintainers. Answers the keys, such as `decision/<id>`. Only when a person asks for it |
 | `journal.held` | none | `{ files, records, ignored }`: [what does not count](contract/journal.md#files-that-do-not-count) on this device, why, and who added it |
 | `journal.capacity` | none | `{ active, limit, hidden, loose, packs, coldTopics, settleDays, warning }`: how full the journal is |
-| `journal.cold` | `keys`, `kind`, `path`, `review`, `hidden` | The [packed](contract/journal.md#packing) topics that are not loaded: `{ count, topics }`. `kind` is `decision`, with `review` if wanted, or `thread`, with a `path`; or `hidden: true`; or `keys` such as `["decision/<id>"]` |
-| `journal.thaw` | `keys`, `kind`, `path`, `review`, `hidden` | Loads such topics for this session; one of these parameters is required. Answers their number |
+| `journal.cold` | `keys`, `kind`, `path`, `review`, `hidden` | The [packed](contract/journal.md#packing) topics that are not loaded: `{ count, topics }`. `kind` is `decision`, with `review` if wanted, or `thread`, with a `path` if wanted; or `hidden: true`; or `keys` such as `["decision/<id>"]` |
+| `journal.thaw` | `keys`, `kind`, `path`, `review`, `hidden` | Loads such topics for this session; it needs one of `keys`, `kind` and `hidden`. Answers their number |
 | `journal.compact` | none | Packs settled topics now. Answers `{ packs, topics, events, removed, repaired, healed, temporary }`, and the `reason` if nothing was done |
 | `history.query` | `id`, `limit` | The [observed history](contract/journal.md#observed-history) of tasks and mentions, of all or of one `id`, the newest first. `limit` is 1 to 500, 50 by default |
 | `history.compact` | `dryRun` | Packs this history. For maintainers, also the dry run. Answers `{ dryRun, records, bytes, packs, removed }` |

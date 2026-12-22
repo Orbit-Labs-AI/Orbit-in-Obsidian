@@ -291,7 +291,7 @@ node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <abso
 | `journal.held` | 无 | `{ files, records, ignored }`：这台设备上[不算数的内容](contract/journal.zh-CN.md#不算数的文件)、原因，以及由谁加入 |
 | `journal.capacity` | 无 | `{ active, limit, hidden, loose, packs, coldTopics, settleDays, warning }`：协作日志有多满 |
 | `journal.cold` | `keys`、`kind`、`path`、`review`、`hidden` | 还没有加载的[已打包](contract/journal.zh-CN.md#打包)主题：`{ count, topics }`。`kind` 是 `decision`（可以加 `review`）或 `thread`（可以加 `path`）；或者写 `hidden: true`；或者写 `keys`，例如 `["decision/<id>"]` |
-| `journal.thaw` | `keys`、`kind`、`path`、`review`、`hidden` | 为这次会话加载这样的主题；必须给出其中一种条件。回答数量 |
+| `journal.thaw` | `keys`、`kind`、`path`、`review`、`hidden` | 为这次会话加载这样的主题；`keys`、`kind` 和 `hidden` 必须给出一个。回答数量 |
 | `journal.compact` | 无 | 马上打包已了结的主题。回答 `{ packs, topics, events, removed, repaired, healed, temporary }`；什么都没做时有 `reason` |
 | `history.query` | `id`、`limit` | 任务和提及的[观察到的历史](contract/journal.zh-CN.md#观察到的历史)，全部的，或某个 `id` 的，最新的在前。`limit` 是 1 到 500，默认 50 |
 | `history.compact` | `dryRun` | 打包这些历史。只看说明也要由维护者发送。回答 `{ dryRun, records, bytes, packs, removed }` |
