@@ -124,18 +124,38 @@ describe("a Git command that fails while Notify reads the team's changes", () =>
     const failure = bob.commands.fail("diff", { about: PLAN, times: 3 });
     team.commit("alice", { [OTHER]: page(["# Other", "@小鲍 this too."]) }, { session: OTHER_SESSION });
     await bob.pulled();
-    while (!failure.met) await team.clock.advance(SECOND);
+    for (let elapsed = 0; !failure.met && elapsed < 2 * MINUTE; elapsed += SECOND) await team.clock.advance(SECOND);
+    assert.equal(failure.met, 1);
     const began = team.clock.now();
     assert.deepEqual(kinds(bob), ["mention alice " + OTHER]);
     assert.notEqual(bob.cursor(), bob.head());
     for (let met = failure.met; !kinds(bob).includes(MENTION); met = failure.met) {
-      while (failure.met === met && !kinds(bob).includes(MENTION)) await team.clock.advance(SECOND);
+      while (failure.met === met && !kinds(bob).includes(MENTION)) {
+        assert.ok(team.clock.now() - began < 3 * MINUTE, "the last retry delivers the mention");
+        await team.clock.advance(SECOND);
+      }
       tries.push(Math.round((team.clock.now() - began) / SECOND));
       assert.ok(tries.length < 10);
     }
     assert.deepEqual(tries.map((at, index) => at - (tries[index - 1] ?? 0) <= [6, 31, 121][index]), [true, true, true], String(tries));
     assert.equal(bob.cursor(), bob.head());
     assert.equal(bob.banners.length, 2);
+  });
+
+  it("on two pages of one editor loses neither page, although Obsidian is closed before the last try", async t => {
+    const team = createTeam(t, { files });
+    const bob = await team.ready("bob");
+    team.commit("alice", { ...plan("@小鲍 the plan."), ...other("@小鲍 and this.") }, { session: SESSION });
+    const failures = [PLAN, OTHER].map(about => bob.commands.fail("diff", { about, times: 2 }));
+    await bob.pulled();
+    await team.clock.advance(READ + 10 * SECOND);
+    assert.deepEqual(failures.map(failure => failure.met), [2, 2]);
+    assert.deepEqual(bob.rows(), []);
+    await bob.restart();
+    await team.clock.advance(3 * MINUTE);
+    assert.deepEqual(kinds(bob), [EDIT, "mention alice " + OTHER, MENTION].sort());
+    assert.equal(bob.banners.length, 1);
+    assert.equal(bob.cursor(), bob.head());
   });
 
   it("again and again ends in a notice that names the page, and the mention's reminder then rings and is listed", async t => {
