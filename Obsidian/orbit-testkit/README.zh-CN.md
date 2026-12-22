@@ -233,7 +233,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 工作区与窗格
 
-`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口；`workspace.moveLeafToPopout(leaf)` 把已打开的标签页移进新窗口。和 Obsidian 一样，视图先原样跟过去，等插件调用 `leaf.rebuildView()` 才换成新视图，并把旧视图的临时状态（例如还没保存的文字）交给它。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
 
 ## Obsidian 宿主
 

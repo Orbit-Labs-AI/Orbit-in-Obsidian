@@ -61,7 +61,7 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
         const leaf = new WorkspaceLeaf(parent, state.id);
         leaves.add(leaf);
         leaf.containerEl.toggle(visible);
-        await leaf.setViewState(state.state, { deferred: !visible });
+        await leaf.setViewState(state.state, null, { deferred: !visible });
         return leaf;
       }
       const split = new WorkspaceSplit(parent, container.createDiv("workspace-" + (state.type ?? "split")), state);
@@ -99,15 +99,26 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
       const tabs = !split && parent.children.find(item => item.type === "tabs");
       return this.createLeafInParent(tabs || new WorkspaceSplit(parent, parent.containerEl.createDiv("workspace-tabs"), { type: "tabs" }));
     }
+    #popout() {
+      const win = dom.openWindow();
+      const root = new WorkspaceSplit(null, win.document.body.createDiv("workspace"));
+      windows.add(root);
+      this.trigger("window-open", root, win);
+      return root;
+    }
+    moveLeafToPopout(leaf) {
+      const root = this.#popout();
+      const tabs = new WorkspaceSplit(root, root.containerEl.createDiv("workspace-tabs"), { type: "tabs" });
+      leaf.parent.children.splice(leaf.parent.children.indexOf(leaf), 1);
+      leaf.parent = tabs;
+      tabs.children.push(leaf);
+      tabs.containerEl.appendChild(leaf.containerEl);
+      this.trigger("layout-change");
+      return root;
+    }
     getLeaf(kind = false) {
       if (!kind && this.#recent && !this.#recent.getViewState().pinned) return this.#recent;
-      if (kind === "window") {
-        const win = dom.openWindow();
-        const root = new WorkspaceSplit(null, win.document.body.createDiv("workspace"));
-        windows.add(root);
-        this.trigger("window-open", root, win);
-        return this.#tab(root, true);
-      }
+      if (kind === "window") return this.#tab(this.#popout(), true);
       return this.#tab(this.rootSplit, kind === "split");
     }
     getLeftLeaf(split) { return this.#tab(this.leftSplit, split); }

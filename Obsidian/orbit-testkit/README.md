@@ -233,7 +233,7 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Workspace and leaves
 
-`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Call `await workspace.dispose()` to close views and windows.
+`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out, and `workspace.moveLeafToPopout(leaf)` moves an open tab into one. As in Obsidian, the view goes along until its plugin calls `leaf.rebuildView()`; the new view then gets the ephemeral state of the old one, such as words not yet saved. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Call `await workspace.dispose()` to close views and windows.
 
 ## Obsidian host
 

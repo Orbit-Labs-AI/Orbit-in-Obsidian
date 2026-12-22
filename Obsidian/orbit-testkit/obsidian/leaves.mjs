@@ -70,7 +70,7 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
       view.unload();
       view.containerEl.remove();
     }
-    setViewState(state, { deferred = false, rebuild = false } = {}) {
+    setViewState(state, ephemeral = null, { deferred = false, rebuild = false } = {}) {
       return this.#queue(async () => {
         if (!this.parent) throw new Error("Detached leaf");
         const { type, state: data = {}, active, ...rest } = state;
@@ -87,10 +87,11 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
         await this.view.setState(data, { history: false });
         this.updateHeader();
         if (active) workspace.setActiveLeaf(this);
+        if (ephemeral) this.setEphemeralState(ephemeral);
         workspace.trigger("layout-change");
       });
     }
-    rebuildView() { return this.setViewState(this.getViewState(), { rebuild: true, deferred: this.isDeferred }); }
+    rebuildView() { return this.setViewState(this.getViewState(), this.getEphemeralState(), { rebuild: true, deferred: this.isDeferred }); }
     async loadIfDeferred() {
       if (this.isDeferred) await this.setViewState(this.getViewState());
     }
