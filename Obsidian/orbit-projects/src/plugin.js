@@ -6,7 +6,7 @@ const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
-const { teamFileReader } = require("../../orbit-core/collab/team-file");
+const { teamFileReader } = require("../../orbit-collab-core/team-file");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
 const github = () => require("./github");

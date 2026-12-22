@@ -604,7 +604,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
       readTeamFile: async name => {
-        if (!this.configSync) throw require("../../orbit-core/collab/team-file").teamFileUnavailable();
+        if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
         return this.configSync.readTeamFile(name);
       },
       delivery: p => this.delivery(p),

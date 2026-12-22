@@ -538,7 +538,7 @@ class ConfigSync {
   }
   async readTeamFile(name) {
     if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
-    const { teamFileUnavailable } = require("../../orbit-core/collab/team-file");
+    const { teamFileUnavailable } = require("../../orbit-collab-core/team-file");
     if (!this.git || this.stopped) throw teamFileUnavailable();
     await this._readyRole();
     const head = this.currentHead(), p = this.teamPath(name);
