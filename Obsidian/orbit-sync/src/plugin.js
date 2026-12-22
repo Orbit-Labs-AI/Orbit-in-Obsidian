@@ -853,7 +853,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessAudit: cfg("accessAudit", null),
         onAccessHeld: r => this.onAccessHeld(r),
         accessContext: () => this.accessContext(),
-        moves: async () => { const moves = this.identity()?.moves; try { await moves?.current?.(); } catch {} return moves; },
+        moves: () => this.identity()?.moves,
         pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
         verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
         pulling: d => this.announcePulling(d),
@@ -1161,7 +1161,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record),
+      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record), titleOf: id => this.store.titleOf(id),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),

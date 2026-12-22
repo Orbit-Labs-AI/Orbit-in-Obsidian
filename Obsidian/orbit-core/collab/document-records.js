@@ -3,6 +3,7 @@
 const { createHash } = require("node:crypto");
 const { isUuid, newId } = require("../runtime/ids");
 const { validLogin } = require("../runtime/login");
+const { NOBODY, PASTS_MAX, pastsOf } = require("./document-owners");
 const { PERMISSIONS, PRIORITIES } = require("./permissions");
 
 const KIND = "doc-meta", DAY = 864e5, LIST_MAX = 100, LOCAL = "";
@@ -87,7 +88,7 @@ function orderedByCause(entries) {
   return ordered;
 }
 
-const setsPolicy = line => POLICY_FIELDS.some(field => own(line.patch, field));
+const setsPolicy = line => POLICY_FIELDS.some(field => own(line.patch, field)), setsWhole = line => line.op === "update" && POLICY_FIELDS.every(field => own(line.patch, field));
 const saw = (line, earlier) => { for (let link = line.answers; link; link = link.answers) if (link.sign === earlier.sign) return true; return false; };
 
 function fold(entries) {
@@ -159,7 +160,7 @@ function replay(docs, start, trusted) {
   for (const line of timeline) {
     const doc = byLine.get(line) || docs.find(near => near.lines[0].order < line.order && !places.get(near).removed && isAt(places.get(near), line.path));
     if (!doc) continue;
-    const inCharge = trusted(doc, line), entitled = inCharge || mayEdit(rights, line.actor);
+    const inCharge = trusted(line), entitled = inCharge || mayEdit(rights, line.actor);
     follow(places.get(doc), line, { inCharge, entitled });
     if (line.op !== "update") continue;
     const here = entitled || isAt(places.get(doc), line.path);
@@ -178,13 +179,10 @@ function narrower(one, other) {
   return { ...one, rights: { ...one.rights, editors: both(editors), assignees: both(assignees) } };
 }
 
-function formerOwners(doc, owner, vouches) {
-  const until = new Map(owner ? [[owner, Infinity]] : []);
-  for (const hand of doc.lines.filter(line => line.op === "owner").reverse()) {
-    if (!hand.from || !((until.get(hand.to) ?? -Infinity) >= hand.time) || !vouches(hand)) continue;
-    until.set(hand.from, Math.max(until.get(hand.from) ?? -Infinity, hand.time));
-  }
-  return until;
+function unclear({ found, rights }, docs, isInCharge) {
+  const last = docs.flatMap(doc => doc.lines).reduce((order, line) => (line.op === "owner" ? Math.max(order, line.order) : order), -1);
+  const isSettled = found.some(doc => doc.lines.some(line => line.order > last && isInCharge(line) && setsWhole(line)));
+  return { found, rights: isSettled ? rights : { ...rights, permission: "owner", editors: Object.freeze([]) }, disputed: !isSettled };
 }
 
 function startOf(page) {
@@ -241,15 +239,13 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     return { found, rights: found.length === 1 ? alone.get(found[0]).rights : replay(found, start, trusted).rights };
   }
   function answerFor(path, page, isHere = standsAt(path)) {
-    const owner = loginOf(page.owner), claimed = claiming(path), byAdmin = line => isAdmin(line.actor);
-    const ownersBy = vouches => {
-      const terms = new Map(claimed.map(doc => [doc, formerOwners(doc, owner, vouches)]));
-      return judge(path, page, (doc, line) => byAdmin(line) || (terms.get(doc).get(line.actor) ?? -Infinity) >= line.time, isHere);
-    };
-    const proven = ownersBy(byAdmin);
-    if (!claimed.some(doc => doc.lines.some(line => line.op === "owner"))) return { ...proven, disputed: false };
-    const claims = ownersBy(hand => hand.actor === hand.from || byAdmin(hand));
-    return { ...narrower(claims, proven), disputed: POLICY_FIELDS.some(field => JSON.stringify(claims.rights[field]) !== JSON.stringify(proven.rights[field])) };
+    const owner = loginOf(page.owner), claimed = claiming(path), isInCharge = line => (owner !== "" && line.actor === owner) || isAdmin(line.actor);
+    const hear = had => judge(path, page, line => isInCharge(line) || line.order <= (had.get(line.actor) ?? -1), isHere), tellers = new Map();
+    for (const doc of claimed) for (const had of pastsOf(doc.lines, owner, isAdmin) || [null]) put(tellers, had, doc);
+    if (tellers.has(null) || tellers.size > PASTS_MAX) return unclear(hear(NOBODY), claimed, isInCharge);
+    const told = [...tellers].map(([had, docs]) => ({ docs, ...hear(had) })).filter(({ docs, found }) => found.some(doc => docs.includes(doc))), [first] = told;
+    if (!first) return { found: [], rights: startOf(page), disputed: false };
+    return { ...told.reduce(narrower), disputed: told.some(({ rights }) => POLICY_FIELDS.some(field => JSON.stringify(rights[field]) !== JSON.stringify(first.rights[field]))) };
   }
   function inherited(path, page) {
     const { rights, disputed } = answerFor(path, page);

@@ -194,6 +194,14 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.match(patchedPrefix, /^> \[!note\]\+ Edited/);
   });
 
+  it("an empty checkbox keeps its own ID and an empty name when it is checked, and the item inside it stays another task", () => {
+    const raw = "- [ ] \n  - [ ] Deliver @alice\n", [parent, child] = md.scanMarkdown("Notes/empty.md", raw, null, members), next = md.patchBlock(raw, parent, { status: "done" }, false, members);
+    assert.equal(next, `- [x] ^orbit-${parent.id}\n  - [ ] Deliver @alice\n`);
+    const [after, inner] = md.scanMarkdown("Notes/empty.md", next, null, members);
+    assert.deepEqual([after.id, after.values.title, after.values.status, after.source.stable], [parent.id, parent.values.title, "done", true]);
+    assert.deepEqual([inner.id, inner.values.title, inner.values.status, inner.parentId], [child.id, child.values.title, "todo", parent.id]);
+  });
+
   it("handles list-wrapped code fences (- ```js and - [ ] ```js) with safe anchors and zero duplicates on re-scan (S4-01)", () => {
     const todoFence = [
       "- [ ] ```js",

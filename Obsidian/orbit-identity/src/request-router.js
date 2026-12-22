@@ -170,6 +170,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "document.update":
       if (typeof ws.updateDocument !== "function") throw refuse(t("Document updates are unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       await assertWriteAccess(plugin, "edit", args.path, await docForPath(plugin.app, args.path));
+      if (args.policyRevision !== undefined) return ws.updateDocument(args.path, args.patch, args.expectedHash, { policyRevision: args.policyRevision });
       return ws.updateDocument(args.path, args.patch, args.expectedHash);
     case "maintenance.status": return require("./maintenance").status(plugin);
     case "maintenance.clean": return require("./maintenance").clean(plugin, args);
