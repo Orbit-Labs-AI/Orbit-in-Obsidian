@@ -15,7 +15,7 @@ async function sidebar(t, ids = ["t1"], options = {}) {
     threadsRevision: () => String(state.revision),
     healthy: () => !state.offline,
     document: p => p === file.path && !state.offline && !state.scanning ? { path: p } : null,
-    pathThreads: async path => path !== file.path || state.offline ? [] : ids.map(id => ({
+    pathThreads: async path => path !== file.path || state.offline || state.scanning ? [] : ids.map(id => ({
       id, path, state: "open", anchor: { mode: "text", from: positions.get(id), headings: [], quote: id, original: id },
       comments: [{ id, author: "bob", authors: ["bob"], body: "Reply" }],
     })),
@@ -35,6 +35,69 @@ async function sidebar(t, ids = ["t1"], options = {}) {
   assert.equal(view.cards.size, ids.length);
   return { ...s, view, file, positions };
 }
+
+async function replying(t) {
+  const scene = await sidebar(t);
+  scene.view.cards.get("t1").discussion.compose();
+  const editor = scene.composer();
+  editor.focus();
+  editor.type("Half a reply");
+  return { ...scene, editor };
+}
+
+test("a reply being typed in the sidebar stays where it is while the comment service is unavailable for a moment", async t => {
+  const { view, state, editor } = await replying(t);
+  editor.composing = true;
+  state.offline = true;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus(), "the reply box was removed during the interruption");
+  state.offline = false;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus(), "the reply box was removed after the interruption");
+  assert.equal(editor.getValue(), "Half a reply");
+});
+
+test("after a rename the sidebar keeps the threads until the new path is indexed and does not call the note unshared", async t => {
+  const { view, state, file, app, editor } = await replying(t);
+  file.path = "notes/b.md";
+  file.basename = "b";
+  state.scanning = true;
+  app.workspace.trigger("rename", file, "notes/a.md");
+  await settle();
+  assert.equal(view.path, "notes/b.md");
+  assert.match(view.status.textContent, /not ready/);
+  assert.ok(view.addButton.disabled && view.structureButton.disabled);
+  assert.equal(view.cards.size, 1);
+  assert.ok(!editor.destroyed && editor.hasFocus(), "the reply box was removed by the rename");
+  state.scanning = false;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.hasFocus());
+  assert.equal(view.cards.get("t1").thread_.path, file.path);
+  assert.ok(!view.addButton.disabled && !view.structureButton.disabled);
+});
+
+test("during a scan the sidebar never keeps another note's threads or those of a note that has left the workspace", async t => {
+  const { view, state, file, api } = await sidebar(t);
+  state.scanning = true;
+  api.workspace.allowedSource = path => path !== "private.md";
+  file.path = "private.md";
+  view.setPath(file.path);
+  await settle();
+  assert.equal(view.cards.size, 0);
+  assert.match(view.status.textContent, /outside the shared workspace/);
+  file.path = "notes/a.md";
+  state.scanning = false;
+  view.setPath(file.path);
+  await settle();
+  assert.equal(view.cards.size, 1);
+  state.offline = true;
+  view.setPath("notes/other.md");
+  await settle();
+  assert.equal(view.cards.size, 0);
+  assert.equal(view.threads.length, 0);
+  assert.ok(view.countEl.hidden);
+  assert.match(view.status.textContent, /not ready/);
+});
 
 test("the sidebar follows the open file and its parent folder without losing the selected thread or filter", async t => {
   const { view, app, file, state } = await sidebar(t);
@@ -77,7 +140,7 @@ for (const outage of ["offline", "missing"]) test(`the sidebar recovers at the s
   const { view, state } = await sidebar(t);
   state[outage] = true;
   await view.reload();
-  assert.equal(view.cards.size, 0);
+  assert.equal(view.cards.size, outage === "missing" ? 0 : 1);
   assert.ok(view.addButton.disabled);
   assert.match(view.status.textContent, /not ready|Identity/);
   state[outage] = false;
