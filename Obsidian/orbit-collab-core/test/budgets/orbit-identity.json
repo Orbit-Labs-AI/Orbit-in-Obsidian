@@ -37,7 +37,6 @@
       "orbit-core/markdown/fences.js",
       "orbit-core/markdown/frontmatter.js",
       "orbit-core/markdown/markdown.js",
-      "orbit-core/node/git-ignores.js",
       "orbit-core/runtime/i18n.js",
       "orbit-core/runtime/ids.js",
       "orbit-core/runtime/login.js",
