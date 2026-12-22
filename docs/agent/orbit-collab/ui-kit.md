@@ -29,7 +29,7 @@ Source: in `Obsidian/orbit-core/` the folders `ui/` and `styles/`, and the files
 | The language changes | Draws again on `orbit-language:changed`. A part keeps the words it was given |
 | The tab moves to another window | Calls `rebuildWhenMoved(this)` in `onOpen()`. A part's timers and observers belong to the window it was drawn in, so the tab opens once more in the new one. What is not saved yet goes along in `getEphemeralState()` |
 | The view is hidden | Leaves work to `whenVisible(view, work)` until the view shows, and a repeated check to `pollWhileVisible(work, { intervalMs, view })`. Both end with the view |
-| An action or a load fails | Throws `memberError(text, cause)` of `runtime/error-text.js`, a refusal (`requestRefusal`), or an error whose message is in a catalog. Of any other error `dialog`, `loadSurface`, `composer` and the pickers say only that it did not work; the diagnostics get the rest |
+| An action or a load fails | Throws `memberError(text, cause)` of `runtime/error-text.js`, a refusal (`requestRefusal`), or an error whose message is in a catalog. Of any other error `dialog`, `loadSurface`, `composer` and the pickers say only that it did not work; the diagnostics get the rest. A view or notice of its own shows `actionError(err, win, event, action)` of `ui/action-error.js`: the same words, with the cause recorded under `event` |
 
 ## Controls
 
