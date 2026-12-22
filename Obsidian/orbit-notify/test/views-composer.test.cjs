@@ -1,0 +1,209 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { viewsEnv, identityApi, inboxPlugin, openView, hex, FIXTURE_NOW_MS } = require("./views-env.cjs");
+
+const CARD = ".orbit-notify-row.is-comment", FIELD = ".orbit-notify-composer textarea";
+const comment = (id, author, body, ago) => ({ id, author, authors: [author], agent: null, body, createdAt: new Date(FIXTURE_NOW_MS - ago).toISOString(), deleted: false, heads: [`h-${id}`] });
+const commentRow = (n, commentId, sender, ago) => ({
+  id: hex(n), group: "thread:document:root-1", kind: "comment", reason: "comment", sender, senders: [sender], path: "Notes/Plan.md", line: 12,
+  commentId, topicKind: "document", topicId: "root-1", at: FIXTURE_NOW_MS - ago, count: 1, read: false,
+});
+
+const same = (actual, expected, message) => assert.ok(actual === expected, message);
+
+async function inbox(env, { add } = {}) {
+  const api = identityApi();
+  api.comments = { revision: () => ({ expectedTopicHeads: ["h-root-1"], expectedSourceHash: "hash-1" }) };
+  const plugin = inboxPlugin(env, { api, inbox: [commentRow(8, "comment-2", "alice", 60000)] });
+  const thread = {
+    id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root-1"], anchor: { quote: "the plan", original: "", headings: ["Plan"], startLine: 12 },
+    comments: [comment("root-1", "bob", "Is this right?", 120000), comment("comment-2", "alice", "Please check the numbers.", 60000)],
+  };
+  const posted = [], state = { revision: 1 };
+  env.host.app.plugins.plugins["orbit-comments"] = { api: {
+    version: 1, thread: async () => structuredClone(thread), threadsRevision: () => String(state.revision),
+    add: add ? request => add(request, posted) : async request => { posted.push(request); return { ok: true }; },
+  } };
+  const view = openView(env, env.ReminderView, plugin);
+  await view.onOpen();
+  await env.advance(2000);
+  const setInbox = rows => {
+    const all = plugin.delivery.state;
+    plugin.delivery.state = { ...all, actors: { ...all.actors, bob: { ...all.actors.bob, inbox: rows } } };
+  };
+  const redraw = async () => { state.revision++; env.host.app.workspace.trigger("orbit-comments:changed"); plugin.changed(); await env.advance(2000); };
+  const newer = async () => {
+    thread.comments.push(comment("comment-3", "carol", "I will look too.", 0));
+    setInbox([commentRow(9, "comment-3", "carol", 0), commentRow(8, "comment-2", "alice", 60000)]);
+    await redraw();
+  };
+  const card = () => view.contentEl.querySelector(CARD), field = () => view.contentEl.querySelector(FIELD);
+  const reply = text => {
+    card().querySelector('[data-action="reply"]').click();
+    const input = field();
+    input.focus();
+    input.value = text;
+    env.fire(input, "input");
+    return input;
+  };
+  const key = (init, target = field()) => env.fire(target, "keydown", init);
+  return { api, plugin, view, thread, posted, setInbox, redraw, newer, card, field, reply, key, doc: view.contentEl.ownerDocument };
+}
+
+async function scene(options, run) {
+  const env = await viewsEnv();
+  try {
+    const ctx = await inbox(env, options);
+    await run(ctx, env);
+    await ctx.view.onClose();
+  } finally { env.done(); }
+}
+
+test("a reply under way stays in its card with its text when a newer comment leads the card, says whom it answers and is sent to that comment", () => scene({}, async ({ card, field, reply, newer, posted }, env) => {
+  const input = reply("Line 4 is off by one");
+  assert.equal(card().querySelector(".orbit-notify-composer-for")?.hidden, true, "while the answered comment leads, the card itself says whom the reply answers");
+  await newer();
+  assert.equal(card().dataset.comment, "comment-3", "the newer comment leads the card");
+  same(field(), input, "the reply field is the same element");
+  assert.equal(input.value, "Line 4 is off by one");
+  const target = card().querySelector(".orbit-notify-composer-for");
+  assert.equal(target.hidden, false);
+  assert.match(target.textContent, /Alice/);
+  assert.match(target.textContent, /Please check the numbers/);
+  card().querySelector('[data-action="send"]').click();
+  await env.advance(1000);
+  assert.deepEqual(posted.map(item => [item.parentId, item.text, item.expectedParentHeads]), [["comment-2", "Line 4 is off by one", ["h-comment-2"]]]);
+  same(field(), null, "a sent reply leaves the card");
+}));
+
+test("Reply on a card whose newer comment leads turns the reply under way to that comment and keeps its text", () => scene({}, async ({ card, field, reply, newer, posted }, env) => {
+  const input = reply("Thanks, both");
+  await newer();
+  card().querySelector('[data-action="reply"]').click();
+  same(field(), input, "the reply field is the same element");
+  assert.equal(input.value, "Thanks, both");
+  assert.equal(card().querySelector(".orbit-notify-composer-for").hidden, true);
+  card().querySelector('[data-action="send"]').click();
+  await env.advance(1000);
+  assert.deepEqual(posted.map(item => [item.parentId, item.text]), [["comment-3", "Thanks, both"]]);
+}));
+
+test("a card that is drawn again leaves the reply field in the document, with the focus in it", () => scene({}, async ({ card, field, reply, redraw, thread, doc }) => {
+  const input = reply("Checked line 4");
+  let left = 0;
+  const removed = input.parentNode.remove;
+  input.parentNode.remove = function () { left++; return removed.call(this); };
+  thread.state = "resolved";
+  await redraw();
+  assert.match(card().textContent, /已解决|Resolved/, "the card was drawn again");
+  same(field(), input, "the reply field is the same element");
+  same(doc.activeElement, input, "the focus stays in the reply field");
+  assert.equal(left, 0);
+}));
+
+test("a card with a reply under way stays in its section when it is read elsewhere, and moves to Read once the reply is given up", () => scene({}, async ({ card, field, reply, plugin, view }, env) => {
+  reply("Half a sentence");
+  plugin.markActivity([hex(8)], true);
+  await env.advance(1000);
+  assert.equal(card()?.closest("[data-pane]").dataset.pane, "discussions");
+  assert.equal(field()?.value, "Half a sentence");
+  card().querySelector('[data-action="cancel"]').click();
+  await env.advance(1500);
+  same(view.contentEl.querySelector('[data-pane="discussions"] ' + CARD), null, "the card has left Discussions");
+}));
+
+test("the send key posts a reply once, however often it is pressed or repeats while the post runs, and the Send button shares the guard", () => scene({
+  add: (request, posted) => new Promise(resolve => setTimeout(() => { posted.push(request); resolve({ ok: true }); }, 300)),
+}, async ({ card, field, reply, key, posted }, env) => {
+  const input = reply("Checked, they add up.");
+  key({ key: "Enter", metaKey: true });
+  await env.advance(30);
+  key({ key: "Enter", metaKey: true, repeat: true });
+  key({ key: "Enter", ctrlKey: true });
+  card().querySelector('[data-action="send"]').click();
+  assert.equal(input.readOnly, true, "nothing can be typed into a reply that is being sent");
+  await env.advance(2000);
+  assert.equal(posted.length, 1);
+  same(field(), null, "the reply field has left");
+}));
+
+test("a key that belongs to an input method neither closes nor sends the reply", () => scene({}, async ({ field, reply, key, posted }, env) => {
+  const input = reply("第二段的数字需要改成 shuzi");
+  key({ key: "Escape", isComposing: true });
+  key({ key: "Escape", keyCode: 229 });
+  key({ key: "Enter", metaKey: true, isComposing: true });
+  await env.advance(500);
+  same(field(), input, "the reply field is the same element");
+  assert.equal(input.value, "第二段的数字需要改成 shuzi");
+  assert.deepEqual(posted, []);
+}));
+
+test("Escape puts a reply aside and Reply brings its text back; Cancel discards it; the focus returns to Reply", () => scene({}, async ({ card, field, reply, redraw, key, doc }) => {
+  reply("Half a sentence");
+  key({ key: "Escape" });
+  same(field(), null, "the reply field has left");
+  same(doc.activeElement, card().querySelector('[data-action="reply"]'), "the focus returns to Reply");
+  await redraw();
+  same(field(), null, "a reply put aside stays aside when the card is drawn again");
+  card().querySelector('[data-action="reply"]').click();
+  assert.equal(field().value, "Half a sentence");
+  card().querySelector('[data-action="cancel"]').click();
+  same(doc.activeElement, card().querySelector('[data-action="reply"]'), "the focus returns to Reply");
+  card().querySelector('[data-action="reply"]').click();
+  assert.equal(field().value, "");
+}));
+
+test("why a reply was not sent stays in the composer with the text, also when the card changed while it was sent", () => scene({
+  add: () => new Promise((resolve, reject) => setTimeout(() => reject(new Error("Document thread changed. Review it before replying.")), 1500)),
+}, async ({ card, field, reply, newer, redraw }, env) => {
+  const input = reply("Line 4 is off by one");
+  card().querySelector('[data-action="send"]').click();
+  await newer();
+  await env.advance(2000);
+  const reason = () => card().querySelector(".orbit-notify-composer [role=alert]")?.textContent || "";
+  assert.notEqual(reason(), "");
+  await redraw();
+  assert.notEqual(reason(), "", "and through the next drawing");
+  same(field(), input, "the reply field is the same element");
+  assert.equal(input.value, "Line 4 is off by one");
+  assert.equal(input.readOnly, false);
+}));
+
+test("a reply whose post gives no answer says so after two minutes and keeps its text; a late answer closes it only while the text is the one that was sent", async () => {
+  for (const edited of [false, true]) {
+    let answer = null;
+    await scene({ add: () => new Promise(resolve => { answer = () => resolve({ ok: true }); }) }, async ({ card, field, reply }, env) => {
+      const input = reply("Line 4 is off by one");
+      card().querySelector('[data-action="send"]').click();
+      await env.advance(121000);
+      assert.match(card().querySelector(".orbit-notify-composer [role=alert]").textContent, /不确定|not certain/);
+      assert.equal(input.readOnly, false);
+      if (edited) { input.value = "Line 4 and line 9 are off by one"; env.fire(input, "input"); }
+      answer();
+      await env.advance(1000);
+      assert.equal(field()?.value ?? "", edited ? "Line 4 and line 9 are off by one" : "");
+    });
+  }
+});
+
+test("a reply with text is unsaved work, so an update does not reload the plugin over it; an empty, sent or long forgotten one is not", () => scene({}, async ({ plugin, card, field, reply, key }, env) => {
+  const unsaved = () => plugin.hasUnsavedWork();
+  assert.equal(unsaved(), false, "before any reply was opened");
+  card().querySelector('[data-action="reply"]').click();
+  assert.equal(unsaved(), false);
+  reply("Half a sentence");
+  assert.equal(unsaved(), true);
+  key({ key: "Escape" });
+  assert.equal(unsaved(), true, "a reply put aside lives in memory only");
+  await env.advance(13 * 3600000);
+  assert.equal(unsaved(), false, "a forgotten reply does not hold updates back for good");
+  card().querySelector('[data-action="reply"]').click();
+  assert.equal(field().value, "Half a sentence", "but it is still there");
+  field().value = "Half a sentence more";
+  env.fire(field(), "input");
+  assert.equal(unsaved(), true);
+  card().querySelector('[data-action="send"]').click();
+  await env.advance(1000);
+  assert.equal(unsaved(), false, "a sent reply is saved work");
+}));
