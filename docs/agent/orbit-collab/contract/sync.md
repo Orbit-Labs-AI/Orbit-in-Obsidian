@@ -233,16 +233,11 @@ The shared clean-up, `document.normalizeAll` and the move of finished tasks hold
 
 ## Errors
 
+The [guide](../../../human/en-US/orbit-collab/sync.md#when-sync-stops) lists the messages of a sync that has stopped, with what to do. Other messages:
+
 | The member reads | When |
 | --- | --- |
-| **Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.** | Git, rule 2 |
-| **A stale Git lock stops sync** | Git, rule 5 |
-| **Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.** | A merge by hand is not finished. A rebase, cherry-pick, revert or bisect stops sync in the same way |
-| **The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.** | A pull, rule 1 |
-| **Two names for one file** | A pull, rule 3 |
-| **The note about an unfinished pull is damaged, so Orbit Sync commits nothing on this device. Your files stay as they are; ask a maintainer to look at the file named below.** | Records, rule 2 |
-| **A commit to push has a file name that Windows cannot use. Rename the file, then sync again.** | A push, rule 3 |
-| **Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.** | A push, rule 4 |
+| **Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.** | A merge by hand is not finished. It stops sync, as a rebase, cherry-pick, revert or bisect does |
 | **This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.** | Conflict records, rule 2 |
 | **This note changed a moment ago. Try again in a moment.** | Open notes, rule 2 |
 | **Nothing was changed, because Orbit Sync could not stop first: {error} Try again in a moment.** | Holds, rule 1 |
