@@ -178,3 +178,103 @@ test("a change that waits for the store is refused when the account or the shown
     });
   }
 });
+
+const slowBoard = () => {
+  const started = [];
+  return { started, updateTask: () => new Promise((resolve, reject) => started.push({ resolve, reject })), openTask: () => new Promise((resolve, reject) => started.push({ resolve, reject })) };
+};
+
+test("a change that takes longer than fifteen seconds says that it still runs, and its button starts no second one", async () => {
+  const board = slowBoard();
+  await scene({ row: taskRow, records: { task: [TASK] }, board }, async (s, env) => {
+    s.button("complete").click();
+    await env.advance(14000);
+    assert.equal(s.line().textContent, "");
+    await env.advance(1500);
+    assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["仍在处理…", "info"]);
+    assert.equal(s.button("complete").getAttribute("aria-disabled"), "true");
+    s.button("complete").click();
+    env.fire(s.button("complete"), "click");
+    await env.advance(60000);
+    assert.equal(board.started.length, 1);
+    board.started[0].reject(new Error("This task is no longer available."));
+    await env.advance(500);
+    assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["此任务已不可用。", "error"]);
+    assert.equal(s.button("complete").getAttribute("aria-disabled"), null);
+    s.button("complete").click();
+    await env.advance(16000);
+    assert.equal(board.started.length, 2);
+    board.started[1].resolve();
+    await env.drain();
+    assert.equal(s.people.bob.store.entries("a:").size, 1);
+    assert.equal([...s.view.rowErrors.values()].length, 0);
+  });
+});
+
+test("a card that is drawn again while its change runs stays busy, keeps saying so, and starts no second one", async () => {
+  const board = slowBoard(), records = { task: [structuredClone(TASK)] };
+  await scene({ row: taskRow, records, board }, async (s, env) => {
+    const redraw = async priority => { records.task[0].values.priority = priority; s.plugin.epoch++; s.plugin.changed(); await env.advance(1000); };
+    s.button("complete").click();
+    const pressed = s.button("complete");
+    await redraw("high");
+    assert.ok(s.button("complete") !== pressed, "the card was drawn again");
+    assert.equal(s.button("complete").getAttribute("aria-disabled"), "true");
+    s.button("complete").click();
+    s.choose("complete");
+    await env.advance(15000);
+    assert.equal(s.line().textContent, "仍在处理…");
+    await redraw("low");
+    assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["仍在处理…", "info"]);
+    assert.equal(board.started.length, 1);
+    board.started[0].resolve();
+    await env.drain();
+    assert.equal(s.people.bob.store.entries("a:").size, 1);
+    assert.equal(s.view.running.size, 0);
+  });
+});
+
+test("an item that does not open within fifteen seconds says so in the reader's language and can be opened again", async () => {
+  const board = slowBoard();
+  await scene({ row: taskRow, records: { task: [TASK] }, board }, async (s, env) => {
+    env.fire(s.card(), "click", { button: 0 });
+    await env.advance(5000);
+    env.fire(s.card(), "click", { button: 0 });
+    await env.advance(11000);
+    assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["加载用时过长。", "error"]);
+    assert.equal(board.started.length, 1);
+    env.fire(s.card(), "click", { button: 0 });
+    await env.drain();
+    assert.equal(board.started.length, 2);
+    board.started[1].resolve(true);
+    await env.drain();
+    assert.equal(s.line().textContent, "");
+    assert.equal(s.people.bob.store.get("t:" + taskRow.id), 1);
+  });
+});
+
+test("a button of the inbox's header that works for longer than fifteen seconds is not called failed", () => scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
+  let started = 0, finish;
+  s.plugin.refresh = () => { started++; return new Promise(resolve => { finish = resolve; }); };
+  const refresh = s.view.contentEl.querySelector(".orbit-notify-refresh");
+  refresh.click();
+  await env.advance(20000);
+  refresh.click();
+  assert.equal(started, 1);
+  assert.equal(s.view.contentEl.querySelector('[data-banner="view-error"]'), null);
+  finish();
+  await env.advance(1000);
+  assert.equal(s.view.contentEl.querySelector('[data-banner="view-error"]'), null);
+}));
+
+test("a second date chosen while the first is still being saved is never dropped without a word", () => onBoard(async (s, env) => {
+  const gate = Promise.withResolvers();
+  s.hold(gate.promise);
+  s.typeDate("2026-12-01")();
+  await env.drain();
+  s.typeDate("2026-12-05")();
+  gate.resolve();
+  await env.drain();
+  assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
+  assert.match(s.line().textContent, /任务在打开后有了变化/);
+}));

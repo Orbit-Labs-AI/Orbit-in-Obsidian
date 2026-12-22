@@ -12,7 +12,7 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { openPlace } = require("../../orbit-core/collab/reveal");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, sentinel } = require("../../orbit-core/ui/windowed-list");
-const { BULLETIN, DAY, ERR, memberList, fileOf, outcomeText, bulletinState, safely, BoundedMap } = require("./common");
+const { BULLETIN, DAY, ERR, memberList, fileOf, outcomeText, bulletinState, safely, BoundedMap, failText } = require("./common");
 const feed = require("./team-feed");
 
 const loadState = () => require("../../orbit-core/ui/load-state");
@@ -312,7 +312,7 @@ class BulletinView extends ItemView {
     this.bar.fit();
   }
   typesChanged(st = this.state()) { return [...st.hidden].sort().join() !== [...feed.HIDDEN_TYPES].sort().join(); }
-  act(task, btn = null) { return loading().runBusy(btn, task).catch(e => { new Notice(t(e?.message || "Team activity is unavailable.")); }); }
+  act(task, btn = null) { return loading().runBusy(btn, task).catch(e => { new Notice(failText(e, "Team activity is unavailable.")); }); }
   runRefresh(ctrl, load) { return loading().runBusy(ctrl, load).catch(e => { this.plugin.logger?.warn?.("notify.refresh-failed", { error: e?.name || "Error" }); }); }
   read({ quiet = false } = {}) {
     this.feedRead = true;
