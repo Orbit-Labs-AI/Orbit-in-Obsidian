@@ -39,7 +39,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 
 1. Exactly one of `taskId`, `decisionId` and `documentId` is set. A thread on a page has the ID of its first comment: there `documentId` is the comment's own ID, and all replies carry it. `parentId` names the comment that a reply answers.
 2. Only the first comment of a thread on a page has an `anchor`: for the whole page (`document`) or for a passage (`range`). `documentKey` is the page's `orbit_document_id`, if it has one. Offsets count UTF-16 units of the text with `\n` as line end and without a byte order mark. `quote` holds at most 4,000 characters, `prefix` and `suffix` 64 each.
-3. `range` adds the full length and both ends of a passage, so it can be longer than `quote`. With `mode: "structure"` it stands for a whole structure: a paragraph, a list, an item, code, a formula, a table, a callout, a quote, an embed, a footnote, an HTML block, or a heading with its section.
+3. `range` adds the full length and both ends of a passage, so it can be longer than `quote`. With `mode: "structure"` it stands for a whole structure: a paragraph, a list, an item, code, a formula, a table, a callout, a quote, an embed, a footnote, an HTML block, a divider, a hidden comment, or a heading with its section.
 4. `origin` says what a comment or a reply on a page was written on, and never changes: the version (SHA-256 of the file and Git's blob ID), the passage as it stood, cut to 1,000 characters, its lines and headings.
 5. `authors` names the member, after `agent` if an agent wrote the comment; `agent` then holds its harness and model. The journal sets both.
 6. A text has at most 10,000 characters. Pictures and media from outside the vault are never loaded; of a picture its description is shown.
@@ -74,7 +74,7 @@ Board and Decisions keep the replies that are written there in the same way, und
 | `detached` | Has lost its passage or its page | **The commented text was changed or removed.** |
 | `deleted` | Has lost its page through a deletion | It is in no list |
 
-A lost thread keeps a `fallback`: the nearest structure under its old headings, else the section, else the page. `follow` tells what the history says: **Changed since the comment**, or **Following ended** with the reason and the version.
+A lost thread keeps a `fallback`: the nearest structure under its old headings, else the section, else the page. `follow` tells what the history says: **Changed since the comment**, or **Following ended** with the reason and the version. In the answers to requests `exact: false` reads `moved`, and a thread on the whole page has the status `document`.
 
 ## Following a passage
 
@@ -111,7 +111,7 @@ A passage is followed through every committed version of its page, from the vers
 3. Devices also write hints by themselves: `mapped`, 2 seconds after the member's own typing moved a passage, at most every 10 seconds for a thread; `confirmed`, when the owner's device has found the changed passage twice at the same place, 5 seconds apart, and no other device wrote a hint in the last 10 minutes. Both only for open threads, and only if the stored words do not already find the place.
 4. A hint counts while its writer is a member who may edit the page. While the page's rights are not known, no hint counts and none is removed.
 5. A device removes its own hints when the thread is deleted permanently, was given a new `anchor`, is resolved or packed. Any device removes a hint that is older than the newest choice, or than the new `anchor`, the resolution or the deletion; and after 30 days one whose thread or device is unknown.
-6. A chosen passage stays while its thread is resolved or packed. A thread that this device cannot read keeps all its hints.
+6. What a member chose is kept while the thread is resolved or packed. A thread that this device cannot read keeps all its hints.
 7. A file above 16 KB, or dated more than a day ahead, is ignored.
 
 ```json
@@ -218,9 +218,9 @@ Other plugins use `app.plugins.plugins["orbit-comments"].api`, version 1. Every 
 
 ### The two editions
 
-The Team and the Personal edition share the interface of the comments, `Obsidian/orbit-core/comments/`. What differs comes from an adapter. The plugin extends `CommentsCorePlugin` and has `this.adapter` before `onload`; code that runs without the plugin installs it with `useEdition(adapter)` before the journal is read. The Team's is `TEAM_ADAPTER`. Where a member is not enough, an edition overrides a method of the class, such as `watchChanges`.
+The Team and the Personal edition share the interface of the comments, `Obsidian/orbit-core/comments/`. What differs comes from an adapter. The plugin extends `CommentsCorePlugin` and has `this.adapter` before `onload`; code that runs without the plugin installs it with `useEdition(adapter)` before the journal is read. The Team's is `TEAM_ADAPTER`. Where its fields are not enough, an edition overrides a method of the class, such as `watchChanges`.
 
-| Member | Gives | Without it |
+| Field | Gives | Without it |
 | --- | --- | --- |
 | `service(app)` | The API with the comments, or `null` while it is not ready | No comments |
 | `connect(plugin)` | Registers the comment service; sets `plugin.service` and `plugin.unregister` | |
@@ -247,6 +247,6 @@ The Team and the Personal edition share the interface of the comments, `Obsidian
 ## Older builds
 
 - Comments from builds before 0.1.0-dev.18 have no `authors`, `origin` and `range`; their owner counts as author. Those builds do not know the fields: from the first such comment on they read nothing new and refuse every write.
-- Builds up to 0.1.0-dev.22 delete a chosen passage when its thread is resolved or packed.
+- Builds up to 0.1.0-dev.22 forget the range that a member chose when its thread is resolved or packed.
 - Builds up to 0.1.0-dev.22 keep how far a thread was followed in another format. After the update each device follows every thread once more from its start.
 - Builds 0.0.2 and 0.0.3 do not know `selected` and show the old passage.
