@@ -347,14 +347,27 @@ describe("A rules file that cannot be used is not an empty file", () => {
     assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), bob.held(), bob.problem("signers")], ["guide\n", "bob changed the numbers\n", [], ""]);
   });
 
+  const publishedBy = async (s, bob, when) => {
+    for (const [file, text] of [[GUIDE, "bob rewrote the guide"], [MONEY, "bob changed the numbers"], [DIARY, "private"], [NOTE, "shared"]]) bob.write(file, `${text} ${when}\n`);
+    await bob.sync();
+    return [s.remoteText(GUIDE), s.remoteText(MONEY), s.remoteText(DIARY), s.remoteText(NOTE), bob.held()];
+  };
+  const onlyTheNote = when => ["guide\n", "numbers\n", null, `shared ${when}\n`, [MONEY]];
+
+  it("two first maintainer lists by the same maintainer can be verified, so the rules stay in force and no warning asks for help", async t => {
+    const s = team(t), bob = await joined(s), folder = secondBeginning(s, "maint", { [SYNC]: syncFile(["maint"]) });
+    s.git(folder, "checkout", "-q", "collab");
+    s.git(folder, "merge", "-q", "-s", "ours", "--allow-unrelated-histories", "-m", "both", "beginning");
+    s.git(folder, "push", "-q", "origin", "collab");
+    await bob.sync();
+    for (const when of ["in the session", "after a restart"]) {
+      if (when === "after a restart") bob.restart();
+      assert.deepEqual(await publishedBy(s, bob, when), onlyTheNote(when), when);
+      assert.deepEqual([bob.problem("maintainer-history"), bob.problem("sync")], ["", ""], when);
+    }
+  });
+
   for (const [what, arrive] of [
-    ["has two first maintainer lists", async (s, bob) => {
-      const folder = secondBeginning(s, "maint", { [SYNC]: syncFile(["maint"]) });
-      s.git(folder, "checkout", "-q", "collab");
-      s.git(folder, "merge", "-q", "-s", "ours", "--allow-unrelated-histories", "-m", "both", "beginning");
-      s.git(folder, "push", "-q", "origin", "collab");
-      await bob.sync();
-    }],
     ["was replaced by a stranger's, without any rules file,", async s => {
       const folder = secondBeginning(s, "mallory", { [SYNC]: syncFile(["mallory"]), [GUIDE]: "guide\n", [MONEY]: "numbers\n", [NOTE]: "a\n" });
       s.git(folder, "push", "-qf", "origin", "beginning:collab");
@@ -370,9 +383,7 @@ describe("A rules file that cannot be used is not an empty file", () => {
     await arrive(s, bob);
     for (const when of ["in the session", "after a restart"]) {
       if (when === "after a restart") bob.restart();
-      for (const [file, text] of [[GUIDE, "bob rewrote the guide"], [MONEY, "bob changed the numbers"], [DIARY, "private"], [NOTE, "shared"]]) bob.write(file, `${text} ${when}\n`);
-      await bob.sync();
-      assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), s.remoteText(DIARY), s.remoteText(NOTE), bob.held()], ["guide\n", "numbers\n", null, `shared ${when}\n`, [MONEY]], when);
+      assert.deepEqual(await publishedBy(s, bob, when), onlyTheNote(when), when);
       assert.match(bob.problem("maintainer-history"), /first maintainer list|首份维护者名单/, when);
       assert.match(bob.problem("sync"), /shallow/.test(what) ? /fetch --unshallow/ : /cannot confirm yet who wrote it|暂时无法确认它由谁写入/, when);
       assert.deepEqual([...bob.config.problems.keys()].filter(key => key.startsWith("untrusted-")), [], "nobody is blamed");
