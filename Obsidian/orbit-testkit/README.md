@@ -78,7 +78,7 @@ test("a full disk leaves the last saved state readable", async () => {
 
 `faults` has `fail`, `tear`, `delay`, `hold`, `before` and `after`. A filter takes `path` (text or pattern), `nth` and `times`; the operation is a name such as `"rename"`, or `"writes"`. `disk.outside` changes files as another program does, also with `{ eol: "\r\n", bom: true }`.
 
-`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps.
+`createVault(disk, { clock })` is `app.vault` over that disk; `await vault.load()` lists the files. A test holds its answers, events and errors to those of Obsidian 1.15.1's own classes. As there, what another program writes is seen a moment later, a rename fires one event for each file, and `vault.read()` drops a byte order mark that `adapter.read()` keeps. A rejected `adapter.read()` does not trigger a `raw` event, so a plugin must arrange its own retry. A rejected `adapter.readBinary()` queues a file check that emits `raw`.
 
 ## Orders of operations
 
