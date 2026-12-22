@@ -223,6 +223,86 @@ test("a hook that stages another file does not add it to the commit", async () =
   } finally { s.cleanup(); }
 });
 
+test("a hook sees exactly what the commit will hold, whatever somebody stages a moment before it runs", async t => {
+  const s = scratchRepos();
+  t.after(s.cleanup);
+  let staged = false;
+  const git = gitWith(s.env, s.bob, args => {
+    if (args[0] === "hook" && !staged) { staged = true; s.write(s.bob, NOTE, "a\nlater\n"); s.git(s.bob, "add", "--", DRAFT, NOTE); }
+    return null;
+  });
+  const engine = engineFor(s, s.bob, { git, hooks: { privateFolder: () => "Private" }, settings: { branch: "collab" } });
+  t.after(() => engine.stop());
+  hook(s, "pre-commit", "git diff --cached --name-only > .git/seen; git show :notes/a.md >> .git/seen; git diff-files --name-only -- notes/new.md >> .git/seen");
+  hook(s, "commit-msg", "git diff --cached --name-only > .git/seen-with-message");
+  s.write(s.bob, DRAFT, "only for bob\n");
+  s.write(s.bob, NOTE, "a\nchecked\n");
+  s.write(s.bob, "notes/new.md", "new\n");
+  await engine.cycle("manual");
+  assert.equal(staged, true);
+  assert.equal(s.read(s.bob, ".git/seen"), `${NOTE}\nnotes/new.md\na\nchecked\n`);
+  assert.equal(s.read(s.bob, ".git/seen-with-message"), `${NOTE}\nnotes/new.md\n`);
+  assert.equal(s.remoteText(NOTE), "a\nchecked\n");
+  assert.equal(s.remoteText(DRAFT), null);
+});
+
+test("a change that was staged by hand and taken back leaves nothing staged behind", async t => {
+  const s = scratchRepos();
+  t.after(s.cleanup);
+  const bob = device(s), added = "notes/never.md";
+  t.after(() => bob.engine.stop());
+  await bob.commit();
+  bob.edit("a\nstaged\n");
+  bob.edit("staged, then deleted\n", added);
+  s.git(s.bob, "add", "--", NOTE, added);
+  bob.edit("a\n");
+  fs.unlinkSync(path.join(s.bob, added));
+  const tip = branchOf(s, "collab"), status = await bob.commit();
+  assert.equal(status.state, "synced", status.detail);
+  assert.equal(branchOf(s, "collab"), tip, "there is nothing to commit");
+  assert.equal(s.git(s.bob, "status", "--porcelain"), "");
+});
+
+test("a link that this device keeps as a text file is listed as not synced and does not keep Sync busy", async t => {
+  const s = scratchRepos(), link = "notes/link.md";
+  t.after(s.cleanup);
+  s.write(s.maint, link, "a.md");
+  s.git(s.maint, "update-index", "--add", "--cacheinfo", `120000,${s.git(s.maint, "hash-object", "-w", link).trim()},${link}`);
+  s.git(s.maint, "commit", "-q", "-m", "a link");
+  s.git(s.maint, "push", "-q", "origin", "collab");
+  s.git(s.bob, "config", "core.symlinks", "false");
+  const bob = device(s);
+  t.after(() => bob.engine.stop());
+  await bob.commit();
+  assert.equal(s.read(s.bob, link), "a.md");
+  bob.edit("b.md", link);
+  bob.edit("a\nbob\n");
+  const status = await bob.commit();
+  assert.equal(status.state, "synced", status.detail);
+  assert.deepEqual(status.skipped, [{ path: link, reason: "symbolic link" }]);
+  assert.equal(bob.engine.dirty, false);
+  assert.deepEqual([s.remoteText(NOTE), s.remoteText(link)], ["a\nbob\n", "a.md"]);
+});
+
+test("a file that cannot be read waits by itself, is listed with the reason, and goes out once it can be read", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+  const s = scratchRepos(), locked = "notes/recording.mp4", file = path.join(s.bob, locked);
+  t.after(() => { fs.chmodSync(file, 0o644); s.cleanup(); });
+  const bob = device(s);
+  t.after(() => bob.engine.stop());
+  await bob.commit();
+  bob.edit("still recording\n", locked);
+  fs.chmodSync(file, 0o000);
+  bob.edit("a\nbob\n");
+  s.commitAs(s.maint, "the team goes on", { "README.md": "by the team\n" });
+  const status = await bob.commit();
+  assert.equal(status.state, "synced", status.detail);
+  assert.deepEqual(status.skipped, [{ path: locked, reason: "cannot be read: another program has the file open, or this device may not read it; Orbit Sync tries again by itself" }]);
+  assert.deepEqual([s.remoteText(NOTE), s.read(s.bob, "README.md"), s.remoteText(locked)], ["a\nbob\n", "by the team\n", null]);
+  fs.chmodSync(file, 0o644);
+  assert.deepEqual((await (bob.engine.touch(locked), bob.commit())).skipped, []);
+  assert.equal(s.remoteText(locked), "still recording\n");
+});
+
 test("what is written after sync was switched off at any moment of a commit stays on the device, and what was committed before still goes out", async () => {
   const s = scratchRepos();
   try {

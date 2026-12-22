@@ -5,7 +5,7 @@ const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const {
   classify, GitError, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
-  chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseMergeTree, parseStatus, nameStatus, ensureWrite, copyFileSafe,
+  chunksOf, catBatch, lsTreeBlobs, parseMergeTree, parseStatus, nameStatus, ensureWrite, copyFileSafe,
   isAncestor, revParseHead, loginOf, lf, pathKey, blobOid, bytesForBlob,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
@@ -19,6 +19,7 @@ const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
+const { BEHIND_LINK, IS_LINK, TOO_LARGE } = require("./commit-index");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
 const { sameFile, removeEmptyFolders } = require("./replace-file");
@@ -57,7 +58,7 @@ const RECORD = /^(?:collaboration\/(?:log\/(?:events|purged|flags|admin|document
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
 const PRIVATE_UNKNOWN = "waits until Orbit Sync can read which folder is private";
-const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder", PRIVATE_UNKNOWN]);
+const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder", PRIVATE_UNKNOWN, BEHIND_LINK]);
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
 const BINARY_EXTENSIONS = new Set(
   "pdf png jpg jpeg gif webp bmp ico heic tif tiff zip gz 7z rar doc docx xls xlsx ppt pptx key pages numbers epub mp3 m4a wav ogg mp4 mov webm psd ai sketch fig ttf otf woff woff2".split(" "),
@@ -1056,11 +1057,10 @@ class SyncEngine {
     const blocked = [...new Set(named.map(p => acc.get(p.toLowerCase())).filter(Boolean))], free = named.filter(p => !acc.has(p.toLowerCase()) && !typing.has(p));
     if (blocked.length) await this.keepHeldForPull(blocked);
     if (!free.length) return [];
-    const cached = this.trackedCache?.head && this.trackedCache.head === this.lastTips.head ? this.trackedCache.tracked : null;
-    const inHead = cached ? new Set(free.filter(p => cached.has(p))) : await lsTreeNames(this.git, "HEAD", free);
+    const { tracked } = await this.trackedFiles(this.repo), inHead = new Set(free.filter(p => tracked.has(p)));
     const unknown = free.filter(p => !this.held.has(p) && !inHead.has(p)), ignored = unknown.length ? await this.ignoredPaths(unknown) : new Set();
     if (ignored.size) await this.keepHeldForPull(unknown.filter(p => ignored.has(nfc(p))));
-    const paths = free.filter(p => this.held.has(p));
+    const isTeamFolder = p => [...tracked].some(f => f.startsWith(`${p}/`)), paths = free.filter(p => this.held.has(p) && !isTeamFolder(p));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
     for (const p of paths) {
       let copy = copyPath(p, login, now);
@@ -1141,13 +1141,14 @@ class SyncEngine {
     this.lastFetch = { tracking: repo.tracking, url: repo.url, at: this.clock.now(), empty };
   }
 
-  async commitLocal(repo, { flush = false } = {}) {
+  commitLocal(repo, options) { return this.withCommitIndex(index => this.commitThrough(index, repo, options)); }
+  async commitThrough(index, repo, { flush = false } = {}) {
     this.dirty = false; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq;
     await this.readPrivateNames();
     await this.settlePending();
     if (!this.auditState) await this.loadAudit().catch(() => {});
     const kept = await this.keptConfig();
-    const raw = await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]), entries = parseStatus(raw);
+    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
     if (!entries.length) {
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
@@ -1219,7 +1220,7 @@ class SyncEngine {
           else lower.set(k, p);
         }
         if (!reason && !deleted) {
-          try { const st = await this.fs.lstat(this.workFile(p)); reason = st.isSymbolicLink() ? "symbolic link" : st.size > this.settings.maxBytes ? "larger than 50 MB" : ""; } catch {}
+          try { const st = await this.fs.lstat(this.workFile(p)); reason = st.isSymbolicLink() ? IS_LINK : st.size > this.settings.maxBytes ? TOO_LARGE : ""; } catch {}
         }
         if (reason) skipped.push({ path: p, reason });
         else candidates.set(p, { path: p, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
@@ -1278,8 +1279,10 @@ class SyncEngine {
       const unsigned = stage.filter(needsSigning);
       if (unsigned.length) { stage = stage.filter(p => !unsigned.includes(p)); holdUnsigned(unsigned, false); }
     }
-    stage = await this.holdDeletions(stage, candidates, tracked, raw);
-    stage = await this.accessStep(stage, candidates, tracked, entries);
+    const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
+    index.begin({ parent, staged: stagedByHand, deleted: new Set(list.filter(deletedOf).map(i => i.path)), leaving: caseVariant });
+    stage = await this.holdDeletions(stage, candidates, tracked, index);
+    stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
     if (stage.length && stage.every(p => storeStateWaitMs(p) > 0) && !revert.length && !flush) {
       const now = this.clock.now(), present = new Set(stage.map(storeStateWaitMs));
@@ -1288,19 +1291,15 @@ class SyncEngine {
       if (now < this.storeStateDue()) { deferred = new Set(stage); stage = []; this.stats.lazyDeferred++; this.armStoreState(now); }
     }
     if (stage.length) this.clearLazy();
-    const staging = new Set(stage);
+    const now = await index.take(stage), barred = [...index.left].filter(([, reason]) => reason).map(([path, reason]) => ({ path, reason }));
+    if (barred.length) { skipped.push(...barred); this.setSkipped(skipped); }
+    const staging = new Set(stage.filter(p => !index.left.get(p)));
     this.held = new Set([...skipped, ...keptHere].map(i => i.path).concat(list.map(i => i.path).filter(p => !staging.has(p) && !reverting.includes(p) && !deferred.has(p))));
-    const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
-    const unstaged = [...stagedByHand].filter(p => this.held.has(p) || temporary.has(p));
+    const unstaged = [...stagedByHand].filter(p => this.held.has(p) || temporary.has(p) || (staging.has(p) && !now.has(p) && !index.left.has(p)));
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
-    if (!stage.length) return 0;
+    if (!now.size) return 0;
     this.working();
-    const updateIdx = (flags, ps) => this.git.run(["update-index", ...flags, "-z", "--stdin"], { input: Buffer.from(ps.map(p => `${p}\0`).join(""), "utf8") });
-    const forced = stage.filter(p => caseVariant.has(p)), plain = stage.filter(p => !caseVariant.has(p));
-    if (forced.length) await updateIdx(["--force-remove"], forced);
-    if (plain.length) await updateIdx(["--add", "--remove"], plain);
-    const checked = new Map(stage.map(p => [p, deletedOf(candidates.get(p) || {}) ? "deleted" : "kept"]));
-    const made = await this.commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups });
+    const made = await this.commitChecked(repo, index, stage, { signing, needsSigning, holdUnsigned, groups: filtered?.checkedGroups });
     if (!made) return 0;
     await this.tips(repo);
     this.noteCommitted(made.paths);
@@ -1350,9 +1349,9 @@ class SyncEngine {
     this.trackedCache = head ? val : null;
     return val;
   }
-  async accessStep(stage, candidates, tracked, entries) {
+  async accessStep(stage, candidates, tracked, entries, index) {
     try {
-      const out = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries), () => ({ held: this.accessHeld?.size || 0 }));
+      const out = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries, index), () => ({ held: this.accessHeld?.size || 0 }));
       if (this.state.accessError?.kind === "step") this.set({ accessError: null });
       return out;
     } catch (err) {
@@ -1375,12 +1374,13 @@ class SyncEngine {
       return stage.filter(p => !skip.has(p));
     }
   }
-  async holdDeletions(stage, candidates, tracked, raw) {
-    const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p))), key = `${this.lastTips.head}\0${raw}`;
+  async holdDeletions(stage, candidates, tracked, index) {
+    const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p)));
     if (!doubtful(gone).length) this.deleteCheck = null;
-    else if (this.deleteCheck?.key !== key) {
-      const written = stage.filter(p => !deletedOf(candidates.get(p)));
-      this.deleteCheck = { key, lost: await lostFiles(this, { deleted: gone, written, tracked }) };
+    else {
+      const now = await index.take(stage.filter(p => !deletedOf(candidates.get(p)))), written = new Map([...now].flatMap(([p, e]) => (e ? [[p, e.sha]] : [])));
+      const key = JSON.stringify([this.lastTips.head, gone, [...written]]);
+      if (this.deleteCheck?.key !== key) this.deleteCheck = { key, lost: await lostFiles(this, { deleted: gone, written, tracked }) };
     }
     const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)));
     if (!waiting.length) {

@@ -184,14 +184,25 @@ describe("the files of a pull", () => {
     assert.equal(at.disk.exists("module"), false);
   });
 
-  it("change the case of a name without a second copy, also of a page that somebody edited", async () => {
-    for (const [content, mine] of [["plan\n", []], ["plan, edited\n", ["team/plan.md"]]]) {
-      const at = vaultOf({ "team/Plan.md": content }, [change("team/Plan.md", text("plan\n"), null), change("team/plan.md", null, text("plan by the team\n"))]);
-      const result = await at.land();
-      assert.deepEqual([pathsOf(result.mine), result.waits], [mine, []]);
-      assert.deepEqual(at.seen(), mine.length ? { "team/Plan.md": content } : { "team/plan.md": "plan by the team\n" });
-      if (mine.length) assert.equal(result.mine[0].was.sha, oid("plan\n"), "the version its text rests on");
-    }
+  for (const [from, to] of [["team/Plan.md", "team/plan.md"], ["drafts/plan.md", "Drafts/plan.md"], ["team/old/Plan.md", "Team/Old/plan.md"]]) {
+    it(`change the letter case of ${from} to ${to} without a second copy, with the same text, a new one, or one that somebody edited`, async () => {
+      for (const [content, next, mine] of [["plan\n", "plan\n", false], ["plan\n", "plan by the team\n", false], ["plan, edited\n", "plan by the team\n", true], ["plan, edited\n", "plan\n", true]]) {
+        const at = vaultOf({ [from]: content }, [change(from, text("plan\n"), null), change(to, null, text(next))]);
+        for (const again of [false, true]) {
+          const result = await at.land({ cut: again });
+          assert.deepEqual([pathsOf(result.mine), result.waits], [mine ? [to] : [], []]);
+          assert.deepEqual(at.seen(), { [to]: mine ? content : next }, "the name is the team's");
+          if (mine) assert.equal(result.mine[0].was.sha, oid("plan\n"), "the version its text rests on");
+        }
+      }
+    });
+  }
+
+  it("leave a page under its old letter case when another program keeps the name, and hold nothing up for it", async () => {
+    const at = vaultOf({ "team/Plan.md": "plan\n" }, [change("team/Plan.md", text("plan\n"), null), change("team/plan.md", null, text("plan\n"))]);
+    at.disk.faults.fail("rename", { path: "team/Plan.md", code: "EBUSY" });
+    assert.deepEqual(await at.land(), { mine: [], waits: [], lent: [], codes: [] });
+    assert.deepEqual(at.seen(), { "team/Plan.md": "plan\n" });
   });
 
   it("take in a page that a power cut left half written or filled with zeros, but only after a cut", async () => {
