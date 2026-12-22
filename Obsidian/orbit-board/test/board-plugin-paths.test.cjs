@@ -359,10 +359,10 @@ const boardModules = sandbox => sandbox.loaded()
   .filter(file => path.dirname(file) === path.resolve(__dirname, "../src"))
   .map(file => path.basename(file));
 
-test("Each Board tab and dialog loads without the plugin, the view or another tab", () => {
+test("Board tabs, dialogs and the view load without the plugin or another tab", () => {
   const modules = [
     "tasks-panel", "mentions-panel", "reviews-panel", "posts-panel", "decisions-panel", "notices-panel",
-    "notice-dialog", "decision-summary", "task-parts", "task-editor", "task-detail",
+    "notice-dialog", "decision-summary", "task-parts", "task-editor", "task-detail", "board-view",
   ];
   for (const name of modules) {
     const sandbox = createSandbox(createHost());
@@ -380,7 +380,7 @@ test("Loading the plugin evaluates no view panel, dialog or view option until a 
     metadataCache: { on: () => ({}) }, plugins: { plugins: {} } };
   const plugin = new Plugin(app, { id: "orbit-board", version: "test" });
   await plugin.onload();
-  assert.deepEqual(boardModules(sandbox).filter(file => !["plugin.js", "board-view.js", "catalog.js"].includes(file)), []);
+  assert.deepEqual(boardModules(sandbox).filter(file => !["plugin.js", "catalog.js"].includes(file)), []);
   plugin.onunload();
 });
 

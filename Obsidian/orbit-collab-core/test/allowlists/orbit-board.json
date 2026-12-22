@@ -1,6 +1,6 @@
 {
   "foreign-method": {
-    "orbit-board/src/plugin.js": [
+    "orbit-board/src/board-view.js": [
       "runs methods of decisionsPanel",
       "runs methods of mentionsPanel",
       "runs methods of noticesPanel",
@@ -17,7 +17,7 @@
     ]
   },
   "kit-control-class": {
-    "orbit-board/src/plugin.js": [
+    "orbit-board/src/board-view.js": [
       "orbit-ui-banner"
     ],
     "orbit-board/src/tasks-panel.js": [
@@ -42,9 +42,6 @@
     ]
   },
   "module-size": {
-    "orbit-board/src/plugin.js": [
-      "more than 1000 lines"
-    ],
     "orbit-board/src/tasks-panel.js": [
       "more than 1000 lines"
     ]

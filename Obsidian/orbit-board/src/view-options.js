@@ -62,6 +62,8 @@ const SEARCH_DELAY = 150;
 const ARCHIVED_GROUP = "decisions:archived";
 const REFRESH_DEADLINE_MS = 120000;
 
+const tabIds = () => TABS.map(([id]) => id);
+const isTab = id => tabIds().includes(id);
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const oneOf = (list, v) => list.some(([id]) => id === v) ? v : undefined;
 const flag = v => typeof v === "boolean" ? v : undefined;
@@ -813,4 +815,4 @@ const viewOptions = {
   },
 };
 
-module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom };
+module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom, tabIds, isTab };

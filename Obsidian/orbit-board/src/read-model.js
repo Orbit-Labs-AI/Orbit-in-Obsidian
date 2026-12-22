@@ -11,6 +11,7 @@ let providerSerial = 0;
 const providerId = api => api && typeof api === "object" ? (providerIds.get(api) || providerIds.set(api, ++providerSerial).get(api)) : 0;
 const frozenSameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a !== b && a.length === b.length && b.every((v, i) => v === a[i] && Object.isFrozen(v));
 const strings = v => Array.isArray(v) && v.every(x => typeof x === "string") ? v : null;
+const invoke = fn => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } };
 const readNumber = fn => { try { const v = fn(); return Number.isFinite(v) ? v : null; } catch { return null; } };
 const readText = fn => { try { const v = fn(); return v == null ? null : String(v); } catch { return null; } };
 
@@ -117,5 +118,5 @@ function applyTaskDelta(tasks, touched, read) {
 module.exports = {
   PROVIDER_FRESH_MS, ACTION_DEADLINE_MS, DATA_WAIT_MS,
   decActivity, linkedDecisions, indexBallots,
-  providerId, frozenSameList, journalKindsOf, recordDeltaOf, readNumber, readText, applyTaskDelta, ReadModel,
+  providerId, frozenSameList, journalKindsOf, recordDeltaOf, invoke, readNumber, readText, applyTaskDelta, ReadModel,
 };
