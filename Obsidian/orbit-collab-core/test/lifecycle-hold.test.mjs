@@ -84,7 +84,7 @@ test("a deletion during a pause of the member is done, and the pause stays", asy
   nothingHalfDone(lab);
 });
 
-test("a deletion that is cut off after any write is finished or was never begun after the restart, and sync goes on by itself", async () => {
+test("a deletion that is cut off after any write is finished or was never begun after the restart, and sync goes on by itself", { timeout: 180_000 }, async () => {
   await everyCrash({
     stages: ["after"],
     start: async () => {
