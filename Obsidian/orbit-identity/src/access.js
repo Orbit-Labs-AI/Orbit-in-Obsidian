@@ -158,7 +158,7 @@ class AccessHost {
   }
   can(action, p, { actor, to, doc } = {}) {
     try {
-      const targetDoc = doc !== undefined ? doc : (action === "manage" || !access.validAccessPath(p) ? null : this.docOf(p));
+      const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(p));
       const login = actor === undefined ? this.plugin.getActor() : actor;
       const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to });
       if (verdict.reason === "document" && targetDoc?.state === "loading") return { ...verdict, reason: "loading", enforced: true };

@@ -202,13 +202,22 @@ function protectionPatterns(protection, actor) {
 }
 const protectedFor = (protection, actor, path) => protectedForCompiled(compileProtection(protection), actor, fold(path));
 
+const isVaultPath = p => typeof p === "string" && !/^[a-z]:\/|^\/|\/\/|(?:^|\/)\.\.?(?:\/|$)|[\\\0]/i.test(p);
+const pathOnWindows = p => p.replace(/(?<![. ])[. ]+(?=\/|$)/g, "");
 function validAccessPath(p) {
-  return typeof p === "string" && Boolean(p) && !/^[a-z]:|^\/|\/\/|[. ](?:\/|$)|[\\\u0000-\u001f\u007f]/i.test(p);
+  return isVaultPath(p) && p !== "" && pathOnWindows(p) === p && !/^[a-z]:|[\u0000-\u001f\u007f]/i.test(p);
 }
 
 function can(context, actor, action, path, { doc = null, to = null } = {}) {
+  const verdict = judge(context, actor, action, path, doc, to);
+  if (!verdict.ok) return verdict;
+  const stored = pathOnWindows(path), storedTo = to && pathOnWindows(to);
+  return stored === path && storedTo === to ? verdict : judge(context, actor, action, stored, doc, storedTo);
+}
+
+function judge(context, actor, action, path, doc, to) {
   const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
-  if ((!(action === "manage" && path === "") && !validAccessPath(path)) || (to !== null && !validAccessPath(to))) {
+  if (!isVaultPath(path) || (to !== null && (!to || !isVaultPath(to)))) {
     return { ok: false, reason: "unknown", owners: admins.slice(), enforced: true };
   }
   if (context?.loading === true) return { ok: false, reason: "loading", owners: admins.slice(), enforced: true };

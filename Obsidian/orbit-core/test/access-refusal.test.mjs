@@ -62,11 +62,35 @@ describe("editRefusal: one reading of an edit verdict for every writer", () => {
 describe("one vault path for each permission check", () => {
   const context = { admins: ["maint"], protection: { paths: ["Tools/"], allow: [] } };
   it("refuses ambiguous paths even outside a managed vault and on either side of a move", () => {
-    for (const p of ["./Tools/a.md", "/Tools/a.md", "Docs/../Tools/a.md", "Tools\\a.md", "Tools//a.md", "Tools./a.md", "Tools /a.md", "C:/Tools/a.md", "Tools/a.md\0", ""]) {
-      for (const v of [can(context, "bob", "edit", p), can(context, "bob", "move", "Notes/a.md", { to: p })]) {
-        assert.deepEqual([v.ok, v.reason, v.enforced], [false, "unknown", true], p);
+    for (const p of ["./Tools/a.md", "/Tools/a.md", "Docs/../Tools/a.md", "Tools\\a.md", "Tools//a.md", "C:/Tools/a.md", "Tools/a.md\0", undefined, 12]) {
+      for (const v of [can(context, "bob", "edit", p), can(context, "bob", "move", "Notes/a.md", { to: p ?? "" })]) {
+        assert.deepEqual([v.ok, v.reason, v.enforced], [false, "unknown", true], String(p));
       }
     }
+  });
+  it("answers for the vault root, the empty path, which no rule covers, so the answer there tells whether permissions are known", () => {
+    for (const action of ["edit", "create", "rename", "move", "delete"]) {
+      assert.deepEqual(can({ ...context, managed: true, enforce: true }, "bob", action, ""), { ok: true, reason: "", owners: [], enforced: true }, action);
+      assert.equal(can({ ...context, loading: true }, "bob", action, "").reason, "loading", action);
+      assert.equal(can(context, null, action, "").reason, "unknown", action);
+    }
+  });
+  it("judges a name that only a Mac can hold by the rules, so that people can go on with the file and give it a name for every device", () => {
+    for (const p of ["Acme Inc./Plan.md", "Minutes /a.md", "Notes/a.md.", "A:B test.md", "Work/Icon\r"]) assert.equal(can(context, "bob", "edit", p).ok, true, p);
+    assert.equal(can(context, "bob", "rename", "Acme Inc./", { to: "Acme Inc/" }).ok, true);
+    assert.equal(can(context, "maint", "manage", "Acme Inc./").ok, true);
+    const ruled = { ...context, enforce: true, rules: { "Acme Inc./": { owners: ["ann"], editors: [] } } };
+    assert.deepEqual(can(ruled, "bob", "edit", "Acme Inc./Plan.md").owners, ["ann"]);
+    assert.equal(can(ruled, "ann", "edit", "Acme Inc./Plan.md").ok, true);
+  });
+  it("applies the rules of the name that Windows stores to a name with dots or spaces behind it, on either side of a move", () => {
+    const ruled = { ...context, enforce: true, rules: { "Finance/": { owners: ["ann"], editors: [] } } };
+    for (const [folder, reason, owners] of [["Tools", "protected", ["maint"]], ["Finance", "folder", ["ann"]]]) {
+      for (const p of [folder + "./a.md", folder + " /a.md", folder + ". ./a.md"]) {
+        for (const v of [can(ruled, "bob", "edit", p), can(ruled, "bob", "move", "Notes/a.md", { to: p })]) assert.deepEqual([v.ok, v.reason, v.owners, v.enforced], [false, reason, owners, true], p);
+      }
+    }
+    assert.equal(can(context, "bob", "edit", "Docs/. ./a.md").reason, "unknown", "Windows stores no name of dots and spaces alone");
   });
   it("preserves folder checks, hidden entries, ordinary files and the internal administrator check", () => {
     assert.equal(can(context, "bob", "edit", "Tools/").reason, "protected");

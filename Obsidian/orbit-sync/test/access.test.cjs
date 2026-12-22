@@ -384,6 +384,19 @@ test("engine: a refused edit stays in place and unpublished; exempt writes, a gr
   } finally { s.cleanup(); }
 });
 
+test("engine: an edit to a shared note in a folder whose name ends in a dot goes out where the rules allow it", async t => {
+  const s = scratch(), note = "公开/Acme Inc./纪要.md";
+  t.after(s.cleanup);
+  s.write(s.maint, note, "第一行。\n");
+  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "note"); s.git(s.maint, "push", "-q");
+  s.git(s.bob, "pull", "-q");
+  const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+  s.write(s.bob, note, "第一行。\nbob 的补充。\n");
+  await bob.cycle("manual");
+  assert.deepEqual(bob.status().heldAccess, []);
+  assert.match(s.remoteText(note), /bob 的补充/);
+});
+
 test("engine: a pull merges into a held file without writing over it; its conflict records stay on the device until the change is published (review S10)", async () => {
   const s = scratch();
   try {
