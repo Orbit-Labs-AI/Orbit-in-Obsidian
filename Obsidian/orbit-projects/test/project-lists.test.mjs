@@ -138,3 +138,33 @@ test("a task lookup cannot create for a replacement actor or leave a failed item
   h.wait = null;
   assert.equal((await h.create()).created, true);
 });
+
+test("failed review searches consume the five-minute focus interval for that account and repository set", async t => {
+  const { createCollab, REVIEW_POLL_INTERVAL_MS } = projectModules()("collab");
+  let now = 1000000, calls = 0, warned = 0, account = "alice";
+  const projects = [{ repo }, { repo: "o/s" }];
+  const plugin = {
+    active: true, connected: () => true, projects: () => projects,
+    data: { account: () => account, reviewRequests: async () => { calls++; throw Object.assign(new Error(), { code: "server" }); } },
+    logger: { warn() { warned++; } },
+  };
+  const c = createCollab({ plugin, now: () => now });
+  t.after(() => c.dispose());
+  await c.poll();
+  projects.reverse();
+  now += REVIEW_POLL_INTERVAL_MS - 1;
+  await c.poll();
+  assert.equal(calls, 1);
+  now++;
+  await c.poll();
+  assert.equal(calls, 2);
+  assert.equal(warned, 1);
+  await c.poll({ force: true });
+  assert.equal(calls, 3);
+  projects.pop();
+  await c.poll();
+  assert.equal(calls, 4);
+  account = "bob";
+  await c.poll();
+  assert.equal(calls, 5);
+});
