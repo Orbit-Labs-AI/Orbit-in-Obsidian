@@ -873,8 +873,9 @@ describe("an answer about a page", () => {
     assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1], "whoever asked meanwhile is told to ask again");
   });
 
-  it("stands again when the pull failed, and through a pull that adds, moves or deletes no page", async t => {
-    for (const [news, end] of [[undefined, { after: sha(2), failed: true }], [[commit(3, [])], { after: sha(3), failed: false }]]) {
+  it("stands again when the pull failed, and through a pull that brings records of the store and changes of pages alone", async t => {
+    const record = add("collaboration/log/events/2026-12/00000000-0000-4000-8000-000000000001.json", 8);
+    for (const [news, end] of [[undefined, { after: sha(2), failed: true }], [[commit(3, [])], { after: sha(3), failed: false }], [[commit(3, [record])], { after: sha(3), failed: false }]]) {
       const d = await device(t, news);
       d.fire("pulling", d.pull);
       await d.moves.refresh();

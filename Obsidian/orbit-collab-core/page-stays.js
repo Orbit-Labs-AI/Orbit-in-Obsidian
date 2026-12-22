@@ -15,11 +15,11 @@ const byStep = (a, b) => inOrder(stepOf(a), stepOf(b));
 const byArrival = (a, b) => inOrder(a.came, b.came) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 const isHere = stay => !stay.left.length;
 const hasText = blob => Boolean(blob) && !EMPTY_FILES.has(blob);
-const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path);
+const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path), isOfPages = ({ path, oldPath }) => !(isRecord(path) && isRecord(oldPath || path));
 const once = (list, key) => [...new Map(list.map(item => [key(item), item])).values()];
 const need = ok => { if (!ok) throw new Error("The saved index of moves is damaged."); };
 const whole = (value, end = Infinity) => Number.isSafeInteger(value) && value >= 0 && value < end;
-const namesIn = commits => new Set(commits.flatMap(({ changes }) => changes.flatMap(({ path, oldPath }) => [path, oldPath].filter(Boolean).map(nfc))));
+const namesIn = commits => new Set(commits.flatMap(({ changes }) => changes.filter(isOfPages).flatMap(({ path, oldPath }) => [path, oldPath].filter(Boolean).map(nfc))));
 
 class PageStays {
   constructor() { Object.assign(this, { graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), turns: 0, left: 0, changes: 0 }); }
@@ -68,8 +68,7 @@ class PageStays {
       const node = nodeOf(sha), by = { sha, login: login || null, email, at, node };
       this.head = node;
       const renamed = [], removed = new Map(), added = new Map();
-      for (const change of changes) {
-        if (isRecord(change.path) && isRecord(change.oldPath || change.path)) continue;
+      for (const change of changes.filter(isOfPages)) {
         if (change.status === "R") renamed.push([change.path, this.leave(change.oldPath, by)]);
         else if (change.status === "D") push(removed, change.oldBlob, this.leave(change.oldPath, by, change.oldBlob));
         else if (change.status === "A") push(added, change.newBlob, change.path);
