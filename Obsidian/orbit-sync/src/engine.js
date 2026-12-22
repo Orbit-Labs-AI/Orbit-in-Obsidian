@@ -1902,6 +1902,15 @@ class SyncEngine {
         if ([mine, other].every(blob => blob && readableTaskNote(lf(blob.toString("utf8"))))) await merge(p, base, mine, other, "100644");
         continue;
       }
+      if (ext === "md") {
+        const specs = [mergeBase, ours, theirs].map(rev => `${rev}:${p}`), blobs = await this.catBlobs(specs);
+        const texts = specs.map(spec => blobs.get(spec));
+        if (texts.every(b => b && !b.includes(0)) && require("./text-merge").crossesSection(texts.map(b => lf(b.toString("utf8"))))) {
+          const entry = (await this.treeEntries(tree, [p])).get(p);
+          if (entry?.mode.startsWith("100")) await merge(p, ...texts, entry.mode);
+        }
+        continue;
+      }
       if (!["json", "canvas", "excalidraw.md"].includes(ext)) continue;
       const merged = await read(p);
       if (merged === null) continue;
