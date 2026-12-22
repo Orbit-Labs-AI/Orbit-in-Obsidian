@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 import { connect, createDevice, decisionAbout, startDevice, uuid, whileWaitingForSync } from "./helpers/lifecycle-devices.mjs";
 
 const FIRST = "Notes/a.md", SECOND = "Notes/Sub/会议 纪要.md", LOCKED = "Pages/locked.md";
@@ -46,6 +50,20 @@ for (const action of ["archive", "delete"]) test("a folder that came back in par
       if (action === "delete") assert.equal(settingsOf(device, path), RESTRICTED, label + ": the settings of " + path + " at the end");
     }
   }
+});
+
+test("the restore dialog counts the pages that are in place, names the ones that are missing and says whose settings apply again", async t => {
+  const device = await startDevice(t, Object.fromEntries(TEXTS), { admins: ["alice"] }), host = createObsidian();
+  t.after(() => host.dispose());
+  await restrict(device, PAGES);
+  await device.service.apply({ action: "delete", paths: ["Notes"] });
+  device.put(FIRST, "alpha text, edited\n");
+  await device.settle();
+  const { openRestoreDialog } = host.sandbox().require(path.join(path.dirname(fileURLToPath(import.meta.url)), "../lifecycle-dialog.js"));
+  const textOf = async at => { void openRestoreDialog(device.service, { path: at, plan: await device.service.restoreOffer({ path: at }) }); return [...host.modals].pop().contentEl.textContent; };
+  const folder = await textOf("Notes"), page = await textOf(FIRST);
+  for (const text of [folder, page]) assert.match(text, /1 page\(s\) already in place.*the earlier permission and priority of Notes\/a\.md apply again.*Restore 1 page\(s\)/s);
+  assert.deepEqual([folder.includes("Restore " + SECOND + " from the trash"), page.includes(SECOND)], [true, false]);
 });
 
 for (const when of ["before the retry", "while the retry waits for Orbit Sync"]) {
