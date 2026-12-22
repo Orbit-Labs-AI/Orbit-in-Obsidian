@@ -360,11 +360,16 @@ const boardModules = sandbox => sandbox.loaded()
   .map(file => path.basename(file));
 
 test("Each Board tab and dialog loads without the plugin, the view or another tab", () => {
-  for (const name of ["tasks-panel", "mentions-panel", "reviews-panel", "posts-panel", "decisions-panel", "notices-panel", "notice-dialog", "decision-summary"]) {
+  const modules = [
+    "tasks-panel", "mentions-panel", "reviews-panel", "posts-panel", "decisions-panel", "notices-panel",
+    "notice-dialog", "decision-summary", "task-parts", "task-editor", "task-detail",
+  ];
+  for (const name of modules) {
     const sandbox = createSandbox(createHost());
     sandbox.source(`orbit-board/src/${name}.js`);
     const hosts = boardModules(sandbox).filter(file => file !== `${name}.js` && /^(?:plugin|board-view|.*-panel)\.js$/.test(file));
     assert.deepEqual(hosts, [], name);
+    if (name.startsWith("task-")) assert.ok(!boardModules(sandbox).includes("view-options.js"), name);
   }
 });
 

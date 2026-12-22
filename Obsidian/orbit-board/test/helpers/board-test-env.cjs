@@ -575,9 +575,9 @@ function loadBoard(host) {
     decisionsModule: { ...board("decision-state.js"), ...board("decision-summary.js") },
     rowsModule: board("rows.js"),
     whiteboardModule: board("whiteboard-panel.js"),
-    taskModalsModule: board("task-modals.js"),
+    taskModalsModule: { ...board("task-editor.js"), ...board("task-detail.js") },
     modalsModule: board("modals.js"),
-    activityModule: board("task-modals.js"),
+    activityModule: board("task-detail.js"),
   };
 }
 

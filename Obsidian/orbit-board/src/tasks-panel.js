@@ -1511,7 +1511,7 @@ const tasksPanel = {
     return live && this.editLayer ? this.editLayer.apply(id, live) : live;
   },
   runTask(label, action, control) { return this.plugin.run(label, action, control, this); },
-  openEditor(record, defaults = {}) { new (require("./task-modals").TaskEditorModal)(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open(); },
+  openEditor(record, defaults = {}) { new (require("./task-editor").TaskEditorModal)(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open(); },
 
   dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
     const task = this.projectedTask(id);

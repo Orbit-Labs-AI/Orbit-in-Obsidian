@@ -5,7 +5,10 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { formatFrequency } = require("../../orbit-collab-core/pickers");
 const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants");
-const { pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, INVOLVED, kitLoading } = require("./ui");
+const {
+  pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, INVOLVED,
+  kitLoading, projectRootOf,
+} = require("./ui");
 const { BOARD_TABS: TABS, categoryOfTab, groupStarts } = require("../../orbit-collab-core/categories");
 
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
@@ -99,11 +102,6 @@ function tabPrefs(tab, raw) {
   }
   if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(f => [f, valuesOf(raw.filters[f])]).filter(([, l]) => l.length));
   return out;
-}
-
-function projectRootOf(value) {
-  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? path : "项目";
 }
 
 function teamPrefsFrom(data) {
@@ -314,7 +312,7 @@ const viewOptions = {
 
   primaryFor(mode) {
     const app = this.app || this.plugin.app;
-    if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new (require("./task-modals").TaskEditorModal)(this.plugin).open() };
+    if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new (require("./task-editor").TaskEditorModal)(this.plugin).open() };
     const decisions = pluginApi(app, "orbit-decisions");
     if (mode === "decisions" && typeof decisions?.create === "function") {
       return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
@@ -815,4 +813,4 @@ const viewOptions = {
   },
 };
 
-module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom, projectRootOf };
+module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom };

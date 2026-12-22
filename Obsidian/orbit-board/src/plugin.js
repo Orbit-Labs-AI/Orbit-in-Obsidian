@@ -13,7 +13,6 @@ const ui = () => require("./ui");
 const kitMod = () => require("../../orbit-collab-core/ui-kit");
 const notifySections = () => require("../../orbit-collab-core/notify-sections");
 const readModel = () => require("./read-model");
-const taskModals = () => require("./task-modals");
 const viewOptionsMod = () => require("./view-options");
 const sharedTab = () => require("../../orbit-core/collab/shared-tab");
 
@@ -302,7 +301,7 @@ class OrbitBoardView extends ItemView {
       if (kind === "task") {
         const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
         entry.cleanup = () => host.dispose();
-        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, pickerDrafts: options?.pickerDrafts });
+        const pane = entry.pane = new (require("./task-detail").TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, pickerDrafts: options?.pickerDrafts });
         host.showError = err => { pane.error = err; pane.update(); };
         entry.cleanup = () => { pane.dispose(); host.dispose(); };
         pane.mount();
@@ -1526,9 +1525,9 @@ class OrbitBoardPlugin extends Plugin {
     return typeof leaf.view?.selectTab === "function" ? leaf.view : null;
   }
 
-  openNewTask() { this.liveProvider(); new (taskModals().TaskEditorModal)(this).open(); }
+  openNewTask() { this.liveProvider(); new (require("./task-editor").TaskEditorModal)(this).open(); }
 
-  documentControls(parent, record, opts) { return taskModals().documentControls(this, parent, record, opts); }
+  documentControls(parent, record, opts) { return require("./task-parts").documentControls(this, parent, record, opts); }
 
   canonicalMember(member) {
     const { validLogin } = require("../../orbit-core/runtime/login");
@@ -1610,7 +1609,7 @@ class OrbitBoardPlugin extends Plugin {
     const api = this.writableProvider(), { conflicted, same } = ui();
     const cur = api.get("task", record.id);
     if (!cur || conflicted(cur) || !same(cur.heads, record.heads)) throw new Error("This source changed. Refresh and review it before creating a personal task.");
-    return taskModals().openConvertTask(this, cur);
+    return require("./task-editor").openConvertTask(this, cur);
   }
 
   linkMention(record, onLinked) { return require("./mentions-panel").linkMention(this, record, onLinked); }
@@ -1669,7 +1668,7 @@ class OrbitBoardPlugin extends Plugin {
       const view = await this.openBoard();
       if (view && view.openDetail("task", id, { commentId: options?.commentId })) return view;
     }
-    new (taskModals().TaskDetailModal)(this, id, { commentId: options?.commentId, pickerDrafts: options?.pickerDrafts }).open();
+    new (require("./task-detail").TaskDetailModal)(this, id, { commentId: options?.commentId, pickerDrafts: options?.pickerDrafts }).open();
   }
 
   async openThread({ topicKind = "document", topicId = "", commentId = "" } = {}) {

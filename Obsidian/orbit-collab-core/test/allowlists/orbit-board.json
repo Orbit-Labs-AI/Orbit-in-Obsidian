@@ -11,14 +11,6 @@
       "runs methods of whiteboardPanel"
     ]
   },
-  "import-cycle": {
-    "orbit-board/src/task-modals.js": [
-      "requires ./view-options"
-    ],
-    "orbit-board/src/view-options.js": [
-      "requires ./task-modals"
-    ]
-  },
   "kit-class-scope": {
     "orbit-board/styles/10-board.css": [
       ".orbit-ui-popover .orbit-ui-pop-icon > .orbit-person"
@@ -51,9 +43,6 @@
   },
   "module-size": {
     "orbit-board/src/plugin.js": [
-      "more than 1000 lines"
-    ],
-    "orbit-board/src/task-modals.js": [
       "more than 1000 lines"
     ],
     "orbit-board/src/tasks-panel.js": [
