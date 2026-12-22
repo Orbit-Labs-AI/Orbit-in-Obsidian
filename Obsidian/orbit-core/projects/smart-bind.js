@@ -5,6 +5,7 @@ const { REPO_RE, itemKey } = require("./entities");
 const { GITHUB_WEB, webBase, webUrl } = require("./web-origin");
 
 const ITEM_URL_RE = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d{1,9})(?=$|[^0-9])/gi;
+const LINK_SCAN_ATTEMPTS = 5;
 const LINKED_TASKS_REUSE_MS = 60000;
 const linkKey = (origin, repo, number) => `${origin}/${itemKey(repo, number)}`;
 function itemAddress(match) {
@@ -102,7 +103,7 @@ async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFi
 function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
   const byPath = new Map();
   const inverted = new Map();
-  const scanned = new Map();
+  let scanned = new Map();
   const detach = fp => {
     for (const ref of byPath.get(fp)?.refs || []) {
       const s = inverted.get(ref);
@@ -143,23 +144,30 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
     for (const p of [...byPath.keys()]) if (p.toLowerCase().startsWith(prefix) && !seen.has(p)) detach(p);
     scan.at = now();
   }
+  function currentScan(folder, key) {
+    const current = scanned.get(key);
+    if (current && (current.at === null || now() - current.at < scanTtlMs)) return current;
+    const scan = { at: null };
+    scanned.set(key, scan);
+    scan.work = scanFolder(folder, key, scan).catch(error => {
+      if (scanned.get(key) === scan) scanned.delete(key);
+      throw error;
+    });
+    return scan;
+  }
   return {
     async notesFor(folder, repo, number, origin = GITHUB_WEB) {
       if (!folder || !repo || !number) return [];
       const clean = cleanPath(folder);
       const fKey = clean.toLowerCase();
       if (!fKey) return [];
-      let scan = scanned.get(fKey);
-      if (!scan || (scan.at !== null && now() - scan.at >= scanTtlMs)) {
-        scan = { at: null };
-        scanned.set(fKey, scan);
-        scan.work = scanFolder(clean, fKey, scan).catch(error => {
-          if (scanned.get(fKey) === scan) scanned.delete(fKey);
-          throw error;
-        });
+      const session = scanned;
+      for (let attempt = 0; attempt < LINK_SCAN_ATTEMPTS; attempt++) {
+        const scan = currentScan(clean, fKey);
+        await scan.work;
+        if (scanned !== session) return [];
+        if (scanned.get(fKey) === scan) break;
       }
-      await scan.work;
-      if (scanned.get(fKey) !== scan) return [];
       const hits = inverted.get(linkKey(origin, repo, number));
       if (!hits?.size) return [];
       const pfx = `${fKey}/`;
@@ -172,7 +180,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
       return out.sort((a, b) => a.path.localeCompare(b.path));
     },
     forget(fp) {
-      if (!fp) { byPath.clear(); inverted.clear(); scanned.clear(); return; }
+      if (!fp) { byPath.clear(); inverted.clear(); scanned = new Map(); return; }
       detach(fp);
       const c = cleanPath(fp);
       if (!c) return;
