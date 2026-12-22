@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { projectModules } from "./helpers/project-session.mjs";
 import { depthOf, elementsOf, miniDocument, replayParser, textsOf } from "./helpers/mini-dom.mjs";
 
-const require = createRequire(import.meta.url);
-const safe = require("../../orbit-core/projects/safe-gfm.js");
+const load = projectModules();
+const safe = load("orbit-core/projects/safe-gfm");
 const fixtures = JSON.parse(fs.readFileSync(new URL("./fixtures/html-trees.json", import.meta.url), "utf8"));
 const parse = replayParser(fixtures);
 
@@ -90,19 +90,60 @@ test("B-projects-15: the text fallback for an oversized body strips tags in one 
   const doc = miniDocument();
   const unmatched = 80000;
   const body = `${"x".repeat(safe.MAX_HTML + 1)}<b>bold</b>${"<".repeat(unmatched)}`;
-  const original = String.prototype.indexOf;
-  let calls = 0;
-  String.prototype.indexOf = function countedIndexOf(...args) { calls++; return original.apply(this, args); };
-  let fragment;
-  try { fragment = safe.safeFragment(doc, body); } finally { String.prototype.indexOf = original; }
-  assert.ok(calls <= 8, `${calls} scans for ${unmatched} unmatched brackets`);
-  const text = fragment.textContent;
+  let inspected = 0;
+  const counted = {
+    toString: () => body,
+    slice: (...args) => body.slice(...args),
+    indexOf(ch, from = 0) {
+      const end = body.indexOf(ch, from);
+      inspected += (end < 0 ? body.length : end + 1) - from;
+      return end;
+    },
+  };
+  const text = safe.plainTextOf(counted);
+  assert.equal(inspected, body.length, "each character is scanned once, even after the last closing bracket");
+  assert.ok(safe.safeFragment(doc, body).textContent === text);
   assert.equal(text.length, safe.MAX_HTML + 1 + " bold ".length + unmatched);
   assert.ok(text.includes(" bold "));
   for (const [html, expected] of [["a<b>c</b>d", "a c d"], ["<a<b>x", " x"], ["x<y", "x<y"], ["<<>>", " >"], ["", ""], ["no tags", "no tags"]]) {
     assert.equal(safe.plainTextOf(html), html.replace(/<[^>]*>/g, " "), html);
     assert.equal(safe.plainTextOf(html), expected, html);
   }
+});
+
+test("a pending GitHub reply closes code only on a matching fence at least as long as its opener", () => {
+  const doc = miniDocument();
+  const host = doc.createElement("div");
+  for (const mark of ["~", "`"]) {
+    const inner = [mark.repeat(3), "inside", mark.repeat(4) + "not a closer", mark.repeat(3)].join("\n");
+    safe.renderBody(host, { body: ["before", "  " + mark.repeat(4) + "md", inner, mark.repeat(5) + "  ", "after"].join("\n") });
+    const pre = elementsOf(host).filter(el => el.localName === "pre");
+    assert.equal(pre.length, 1);
+    assert.equal(pre[0].textContent, inner);
+    assert.equal(elementsOf(host).at(-1).textContent, "after");
+  }
+});
+
+test("the shared Markdown destination parser keeps the raw path, decoded link and title separately", () => {
+  const { parseParenTarget } = load("orbit-core/markdown/link-target");
+  const rawDest = "https://example.org/(one\\(two\\))";
+  const source = '[label](' + rawDest + ' "card")';
+  const link = parseParenTarget(source + " afterwards", 7);
+  assert.equal(link.rawDest, rawDest);
+  assert.equal(link.target, "https://example.org/(one(two))");
+  assert.equal(link.title, "card");
+  assert.equal(link.end, source.length);
+  assert.equal(parseParenTarget(source.slice(0, -1), 7), null);
+});
+
+test("a pending GitHub reply keeps balanced link targets and leaves an unclosed link as text", () => {
+  const doc = miniDocument();
+  const host = doc.createElement("div");
+  const target = "https://example.org/wiki/Plant_(biology_(botany))";
+  const broken = "[broken](https://example.org/wiki/Plant_(biology)";
+  safe.renderBody(host, { body: "[wiki](" + target + ") [next](https://example.org/a\\(b\\)) " + broken });
+  assert.deepEqual(elementsOf(host).filter(el => el.localName === "a").map(el => el.href), [target, "https://example.org/a(b)"]);
+  assert.equal(host.textContent, "wiki next " + broken);
 });
 
 test("a body without body_html is shown as plain text paragraphs, never interpreted", () => {

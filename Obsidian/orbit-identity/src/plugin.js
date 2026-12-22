@@ -349,6 +349,8 @@ class OrbitIdentityPlugin extends Plugin {
       held: active((kind, id) => (kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id))),
       heldFiles: active(() => this.heldWithAuthors()),
       readiness: active(() => this.readiness()),
+      storeReadiness: active(() => this.storeReadiness()),
+      memberRoot: () => this.settings?.memberRoot,
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
@@ -384,7 +386,7 @@ class OrbitIdentityPlugin extends Plugin {
     const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
     const accessApi = Object.freeze({
       version: 1,
-      ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history"]),
+      ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
       can: (a, p, o = {}) => this.access.can(a, p, { actor: o?.actor, to: o?.to }),
       editRefusal: (p, o = {}) => this.access.editRefusal(p, { actor: o?.actor }),
     });
@@ -1024,7 +1026,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
   teamChanged() { this.emit("orbit-team:changed"); this.emit("orbit-collab:changed"); }
-  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now); }
+  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now, { lasting: true }); }
   buildReadiness(reads, now = Date.now(), opts = {}) { return teamAdminMod().buildReadiness(this, reads, now, opts); }
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
   adminsKnown() { return !this.disposed && Array.isArray(this.adminList); }
@@ -1190,8 +1192,6 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.access) {
         await this.access.ready?.();
         this.assertActive();
-        if (existing) { if (existing.source?.path) this.access.assert("edit", existing.source.path); }
-        else await routerReqMod().assertTaskCreateAccess(this, patch);
       }
       return existing ? this.workspaceService.updateTask(id, patch, options) : this.workspaceService.createTask(patch, id);
     }
@@ -1585,15 +1585,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.changed();
     }
   }
-  memberTaskFile(login) {
-    if (!validLogin(login)) return null;
-    for (const f of this.app.vault.getMarkdownFiles?.() || []) {
-      if (f.name !== "任务与待办.md") continue;
-      const fm = this.app.metadataCache?.getFileCache?.(f)?.frontmatter;
-      if (Object.hasOwn(fm || {}, "orbit_member") ? (fm.orbit_kind === "personal-tasks" && fm.orbit_member === login) : f.parent?.name?.toLowerCase().endsWith(`(@${login})`)) return f;
-    }
-    return null;
-  }
+  memberTaskFile(login) { return this.extension.memberFolders.taskFile(login); }
   preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
   applySettings(next) {
     const old = this.settings;

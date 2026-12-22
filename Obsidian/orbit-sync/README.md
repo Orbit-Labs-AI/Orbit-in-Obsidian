@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/
 
 Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive live editor patching, team settings distribution, and safety guardrails for **Orbit in Obsidian Team** (`0.1.0-dev.20`). Works standalone on any Git-backed Obsidian vault and adds team guards when paired with Orbit Identity.
 
+Orbit Sync uses the vault’s Git repository, including reftable clones. It can push the first commit to an empty remote. If you clone another repository inside the vault, look for its folder under **Not synced** and sync it separately.
+
 ## Key capabilities
 
 - **Automated background Git cycles**: Replaces Obsidian Git polling with quiet commit, pull, merge, and push cycles plus a status-bar chip and popover (**Sync now**, **Pause/Resume**, recent activity).
@@ -12,6 +14,8 @@ Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive
 - **Shared records**: Sync holds suspicious deletions even if someone dragged the store to another folder. Restoring a page brings its discussions and votes back for the team without a deletion prompt.
 - **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
 - **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work. Sync never commits the collaboration store’s temporary files, even without a `*.tmp` ignore rule.
+
+Orbit Projects can ask which Git program you set on this device. The getting started guide can check whether a plugin update is waiting.
 
 ## Build and install
 

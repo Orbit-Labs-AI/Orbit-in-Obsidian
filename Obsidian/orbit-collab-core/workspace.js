@@ -470,6 +470,7 @@ class WorkspaceService {
   }
   accessDenied(v) { return Boolean(v && !v.ok && (v.enforced || ["loading", "protected", "manage", "unknown"].includes(v.reason))); }
   assertAccess(action, path, opts = {}) {
+    if (typeof this.plugin.access?.assert === "function") return this.plugin.access.assert(action, path, opts);
     const v = this.accessVerdict(action, path, opts);
     if (!this.accessDenied(v)) return;
     const host = this.plugin.access, owners = Array.isArray(v.owners) && v.owners.length ? ` (${v.owners.map(id => `@${id}`).join(", ")})` : "";

@@ -12,8 +12,11 @@ Right-sidebar action inbox, native desktop notification banners, full-screen Tea
 - **Native OS banners & team notices**: Sends configurable macOS/Windows system banners with privacy preview toggles, supports multi-sender and agent-addressed notices, and delivers maintainer-committed suite release announcements.
 - **Bulletin & 6-dimension Statistics Dashboard**: Deduplicates local Git commits into a filterable Team Activity feed and computes 12 interactive SVG widgets across six calibrated activity dimensions with Git-ignored local daily caching (`stats-cache/days-v1.json`).
 - **Full page review titles**: Page reviews show the full note title and wrap it to fit the sidebar.
+- **Replies in the inbox**: A draft stays in memory with its thread. **Escape** puts it aside; **Cancel** discards it. If you use **Send** and the post fails, the draft remains and the button keeps keyboard focus.
 - **Copying discussion notifications**: Use **Copy comment** on a discussion notification to copy that comment’s complete Markdown, including any text beyond the preview.
 - **One tab with Orbit Board**: Team activity shares its tab with Orbit Board; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
+
+The getting started tour points to the bell in the ribbon. To see why you cannot turn off task notifications yet, check the list of members still waiting for an update in **Settings**.
 
 ## Build and install
 

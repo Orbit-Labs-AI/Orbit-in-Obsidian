@@ -160,10 +160,10 @@ function sanitizeBoardMarkdown(root) {
   return root;
 }
 
-function renderMarkdown(app, parent, text, sourcePath, owner) {
+function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   const draw = async () => {
-    await MarkdownRenderer.render(app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
+    await MarkdownRenderer.render(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
     sanitizeBoardMarkdown(target);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
@@ -172,7 +172,7 @@ function renderMarkdown(app, parent, text, sourcePath, owner) {
   };
   draw().catch(error => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
-    app?.plugins?.plugins?.["orbit-board"]?.reportOnce?.("board.markdown-failed", error);
+    plugin.reportOnce?.("board.markdown-failed", error);
   });
   return target;
 }
@@ -244,7 +244,8 @@ function memberTaskNotePath(app, snapshot, login) {
   if (!norm) return "";
   const known = snapshot?.tasks?.find(r => r.source?.personal && String(r.source.path || "").toLowerCase().endsWith(` (@${norm})/任务与待办.md`));
   if (known) return friendly(known.source.path);
-  const label = memberLabelMap(snapshot).get(login) || login, root = app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+  const label = memberLabelMap(snapshot).get(login) || login, identity = app?.plugins?.plugins?.["orbit-identity"];
+  const root = typeof identity?.api?.memberRoot === "function" ? identity.api.memberRoot() : identity?.settings?.memberRoot;
   return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
 }
 

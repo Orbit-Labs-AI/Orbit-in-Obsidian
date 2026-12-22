@@ -94,6 +94,22 @@ describe("review trajectory and decision history dialogs", () => {
     modal.close();
   });
 
+  it("decision history uses Decisions, then Board's API or its older entry point", async () => {
+    const { trajectory } = setup(), app = appWith(null), opened = [];
+    const board = { openDecision: id => opened.push("legacy:" + id) };
+    app.plugins.plugins["orbit-board"] = board;
+    const open = async id => {
+      const modal = await trajectory.openDecisionHistory(app, id);
+      await modal.showDecision();
+    };
+    await open("a");
+    board.api = { openDecision: id => opened.push("board:" + id) };
+    await open("b");
+    app.plugins.plugins["orbit-decisions"] = { api: { version: 1, openDecision: id => opened.push("decisions:" + id) } };
+    await open("c");
+    assert.deepEqual(opened, ["legacy:a", "board:b", "decisions:c"]);
+  });
+
   it("closing a dialog while it loads leaves no timer of its load behind", async () => {
     const { env, trajectory } = setup();
     const modal = await trajectory.openTrajectory(appWith(reviewIdentity({ timeline: () => new Promise(() => {}) })), "Notes/a.md");
