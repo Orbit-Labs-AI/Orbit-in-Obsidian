@@ -25,4 +25,6 @@ node Obsidian/orbit-collab-core/build.mjs
 bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 ```
 
+**应用更新**：团队设置不会覆盖本机专用的设置，即使你刚刚保存了更改。所有窗口都停下输入、没有未保存的草稿后，插件才会重载。点**立即应用团队设置**可以重新尝试开启插件。未通过审核的新插件文件保留在插件目录外的 `.git/orbit-sync/kept/`。
+
 完整说明见 [身份归属与自动同步指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) 与 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
