@@ -72,6 +72,11 @@ const alignTokens = lists => align(lists.map(list => ({ list, keys: list }))).ma
 
 const kept = (a, b) => a.length - diffKeys(a, b, MAX_EDITS).reduce((sum, h) => sum + h.a1 - h.a0, 0);
 
+function similar(old, fresh) {
+  const common = kept(old, fresh);
+  return common * 3 >= old.length + fresh.length || (old.length >= 4 && common === old.length);
+}
+
 function inCommon(a, b) {
   const left = new Map();
   for (const word of a) left.set(word, (left.get(word) || 0) + 1);
@@ -114,9 +119,7 @@ class LineAlignment {
     const line = this.words(0, i), text = this.words(s, j), id = blockId(this.lists[0][i]);
     if (!line.length || !text.length || line.kind !== text.kind || id !== blockId(this.lists[s][j])) return false;
     const [old, fresh] = this.unmatched[s - 1];
-    if (old.length * fresh.length > MAX_PAIRS) return false;
-    const common = kept(line, text);
-    if (common * 3 < line.length + text.length && !(line.length >= 4 && common === line.length)) return false;
+    if (old.length * fresh.length > MAX_PAIRS || !similar(line, text)) return false;
     const alternative = (side, n, target) => {
       if (id) return blockId(this.lists[side][n]) === id;
       const other = this.words(side, n);
@@ -177,10 +180,23 @@ function sharedAdditions(texts, maps, on) {
   return pairs.filter(([j]) => shared.has(rows[0][j].id));
 }
 
+function carries(line, next) {
+  if (!next || kindOf(line) !== kindOf(next) || blockId(line) !== blockId(next)) return false;
+  const old = wordsOf(line), fresh = wordsOf(next);
+  return old.length > 0 && (old.every((word, i) => word === fresh[i]) || similar(old, fresh));
+}
+
 function joinAdditions(lists, maps, near, on) {
   const order = [near, 1 - near], texts = order.map(s => lists[s + 1]), tos = order.map(s => maps[s]), pairs = sharedAdditions(texts, tos, on);
   const between = (to, n, counts) => [to.findLastIndex((j, i) => j >= 0 && j < n && counts(i)) + 1, to.findIndex((j, i) => j > n && counts(i))].map(p => (p < 0 ? to.length : p));
   const shared = [0, 1].map(s => new Set(pairs.map(pair => pair[s]))), added = [];
+  const sharedRevision = (pair, from, end) => {
+    if (!pair.every((n, s) => n === (from ? tos[s][from - 1] + 1 : 0))) return false;
+    const old = lists[0].slice(from, end);
+    if (!old.every((line, i) => shared[0].has(pair[0] + i) && on[pair[0] + i] === pair[1] + i && carries(line, texts[0][pair[0] + i]))) return false;
+    const rest = pair.flatMap((n, s) => texts[s].slice(n + old.length, tos[s][end]));
+    return rest.length * old.length <= MAX_PAIRS && !rest.some(next => old.some(line => carries(line, next)));
+  };
   for (const pair of pairs) {
     const last = added.at(-1);
     if (last && last.pair[1] > pair[1]) continue;
@@ -189,10 +205,18 @@ function joinAdditions(lists, maps, near, on) {
     if (replacing.every(Boolean)) {
       const [[a, b], [c, d]] = spans;
       if (!lists[0].slice(Math.max(a, c), Math.min(b, d)).some(wordy)) return null;
+      if (a === c && b === d && sharedRevision(pair, a, b)) {
+        added.push({ at: b, pair });
+        continue;
+      }
     } else if (replacing.some(Boolean)) {
-      const s = replacing.indexOf(true), [from, end] = spans[s];
+      const s = replacing.indexOf(true), [from, end] = spans[s], [a, b] = spans[1 - s];
       const low = from ? tos[s][from - 1] + 1 : 0, high = tos[s][end] ?? texts[s].length;
-      for (let n = low; n < high; n++) if (!blank(texts[s][n]) && !shared[s].has(n)) return null;
+      const width = end - from, start = a === end ? low : high - width;
+      const beside = a === b && (a === end ? start + width <= pair[s] : a === from && pair[s] < start)
+        && lists[0].slice(from, end).every((line, i) => texts[1 - s][tos[1 - s][from + i]] === line
+          && !shared[s].has(start + i) && carries(line, texts[s][start + i]));
+      if (!beside) for (let n = low; n < high; n++) if (!blank(texts[s][n]) && !shared[s].has(n)) return null;
     }
     for (const counts of [() => true, i => !blank(lists[0][i])]) {
       const [[a, b], [c, d]] = pair.map((n, s) => between(tos[s], n, counts)), at = Math.max(a, c, last?.at ?? 0);

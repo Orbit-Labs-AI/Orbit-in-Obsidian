@@ -222,6 +222,38 @@ test("equal lines under different new headings or list items are separate additi
   }
 });
 
+test("replaying a pull that replaced adjacent lines keeps the member's new sentence without a deletion conflict", () => {
+  const base = ["Plan version 1", "The budget is 1200 yuan."], pulled = ["Plan version 2", "The budget is 1800 yuan."];
+  for (const at of [0, base.length]) {
+    const insert = lines => lines.toSpliced(at, 0, "Please confirm by Friday.");
+    clean(base, insert(base), pulled, insert(pulled));
+    clean(base, insert(pulled), pulled, insert(pulled));
+    clean(base, pulled, insert(pulled), insert(pulled));
+  }
+});
+
+test("replaying queued saves beside a rewritten line keeps the team's rewrite and the newest paragraph once", () => {
+  const base = ["a"], pulled = ["a, by the team"], first = ["", "typed by bob"], last = ["", "the next paragraph"];
+  const latest = [...first, ...last], expected = [...pulled, ...latest];
+  for (const [local, incoming] of [[first, latest], [latest, first], [latest, latest]]) {
+    const saved = [...base, ...local], merged = [...pulled, ...incoming];
+    clean(base, saved, merged, expected);
+    clean(base, merged, saved, expected);
+    clean(base, saved.toReversed(), merged.toReversed(), expected.toReversed());
+  }
+  clean(base, expected, pulled, expected);
+});
+
+test("a shared addition does not hide a deletion against a rewrite or a competing replacement", () => {
+  for (const [base, shared, extra] of [
+    [["- 待定"], ["- 新增预算"], "- 客户取消了订单"],
+    [["Plan version 1", "The budget is 1200 yuan."], ["Plan version 2", "The budget is 1800 yuan."], "The budget is 1400 yuan."],
+  ]) {
+    asks(base, shared, [...shared, extra]);
+    asks(base, [...shared, extra], shared);
+  }
+});
+
 test("a shared paragraph takes its blank lines with it on a retry after a deletion", () => {
   const base = ["正文", ""], theirs = ["报价", "合同", "", ...base], once = ["报价", "合同", "", ""];
   clean(base, [""], theirs, once);
