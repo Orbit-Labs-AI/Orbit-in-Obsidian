@@ -46,8 +46,9 @@ function provenEnd(lines, tail, close, id) {
   const marks = commentMarks(projected, id, projected);
   return marks && !marks.typed && marks.start === 0 && marks.end === projected.length;
 }
-function maskCodeFences(raw) {
-  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+function scanTaskFences(raw) {
+  const recovered = new Set();
+  if (!raw.includes("```") && !raw.includes("~~~")) return { masked: raw, recovered };
   const { fenceTracker } = require("../markdown/fences");
   const lines = raw.split("\n"), masked = [];
   let track = fenceTracker(), ends, id = "", content = false, start = 0, ambiguous = 0;
@@ -58,6 +59,7 @@ function maskCodeFences(raw) {
     if (code?.fenceOpen) start = i + 1;
     if (code && content && /^<!-- orbit-(?:tasks|task|content|comments):/.test(line)) {
       if (ambiguous !== start && line === "<!-- orbit-content:end -->" && provenEnd(lines, i, (ends ||= taskEnds(lines)).get(id), id)) {
+        recovered.add(id);
         track = fenceTracker();
         code = null;
       } else ambiguous = start;
@@ -71,8 +73,9 @@ function maskCodeFences(raw) {
     }
   }
   if (ambiguous) throw Object.assign(new Error("Close the code fence on this line before editing the task; no text was changed."), { line: ambiguous });
-  return masked.join("\n");
+  return { masked: masked.join("\n"), recovered };
 }
+const maskCodeFences = raw => scanTaskFences(raw).masked;
 
 const linkLabel = t => String(t).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
 function relativeNotePath(path, from) {
@@ -238,7 +241,7 @@ function parsePersonalTasks(raw) {
     parsedPersonalCache.set(raw, cached);
     return cloneParsedPersonal(cached);
   }
-  const masked = maskCodeFences(raw);
+  const { masked, recovered } = scanTaskFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked);
   const end = uniqueLine(raw, END, false, masked);
   if (!begin && !end) {
@@ -314,7 +317,7 @@ function parsePersonalTasks(raw) {
     const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({
-      data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
+      data, ...(recovered.has(data.id) ? { unfinishedFence: true } : {}), start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
       primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], shown: primary[2], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "",
     });
