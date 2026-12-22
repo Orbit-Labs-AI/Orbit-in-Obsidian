@@ -5,6 +5,7 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
+const { composingKey } = require("../../orbit-core/ui/composition");
 const { statusLine, runBusy } = require("../../orbit-core/ui/loading");
 const { frameScheduler, windowTiming } = require("../../orbit-core/runtime/frame");
 const { leafVisible, whenVisible, pollWhileVisible, rebuildWhenMoved } = require("../../orbit-core/runtime/visibility");
@@ -577,7 +578,7 @@ class ProjectsView extends ItemView {
   }
 
   onKeydown(e) {
-    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey) return;
+    if (e.defaultPrevented || composingKey(e) || e.metaKey || e.ctrlKey) return;
     const typing = e.target?.closest?.("input, textarea, select, [contenteditable='true'], .orbit-ui-composer");
     if (this.detail) {
       if (!typing && (e.key === "Escape" || (e.key === "ArrowLeft" && e.altKey))) { e.preventDefault(); this.closeDetail(); }

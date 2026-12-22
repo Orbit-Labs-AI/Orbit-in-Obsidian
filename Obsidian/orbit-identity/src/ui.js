@@ -2,7 +2,7 @@
 
 const { Modal, Notice } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { typingModal } = require("../../orbit-core/ui/composition");
+const { composingKey, typingModal } = require("../../orbit-core/ui/composition");
 
 const kitMod = () => require("../../orbit-core/ui/ui-kit");
 const controlsMod = () => require("../../orbit-core/ui/controls");
@@ -148,7 +148,7 @@ class OrbitModal extends typingModal(Modal || class {}) {
     this.titleEl.setText(title);
     if (typeof this.submit === "function") {
       this.contentEl.addEventListener("keydown", e => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); if (!this.problem && !this.authorOnly?.away) void this.submit(); }
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composingKey(e)) { e.preventDefault(); if (!this.problem && !this.authorOnly?.away) void this.submit(); }
       });
     }
   }
@@ -172,7 +172,7 @@ class OrbitModal extends typingModal(Modal || class {}) {
     const inp = box.createEl("input", { type: "text", attr: { id, autocomplete: "off", placeholder, "data-field": field, ...attr } });
     inp.value = value;
     inp.addEventListener("input", () => { onInput(inp.value); this.render(); });
-    if (enterSubmit) inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); } });
+    if (enterSubmit) inp.addEventListener("keydown", e => { if (e.key === "Enter" && !composingKey(e)) { e.preventDefault(); if (!this.problem) void this.submit(); } });
     if (help) this.help(box, help);
     return { box, inp };
   }
