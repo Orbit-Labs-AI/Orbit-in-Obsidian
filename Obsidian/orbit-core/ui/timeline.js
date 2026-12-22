@@ -83,7 +83,7 @@ function buildEntry(doc, spec, owner) {
         mdComp = child;
       }
       return Promise.resolve()
-        .then(() => renderSafeMarkdown(app, String(text), scratch, sourcePath, mdComp))
+        .then(() => renderSafeMarkdown(app, String(text), scratch, sourcePath, mdComp, { ensureStyles: require("./kit-styles-runtime").ensureKitStyles }))
         .then(() => { if (id === serial && !removed) body.replaceChildren(...scratch.childNodes); })
         .catch(err => {
           if (id !== serial || removed) return;

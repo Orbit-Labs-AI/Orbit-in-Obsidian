@@ -1,7 +1,6 @@
 "use strict";
 
 const { unquoteFenceLine, parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
-const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const BLOCKED_TAGS = new Set([
   "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET", "FORM", "STYLE",
@@ -254,7 +253,7 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default", 
   return root;
 }
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
-  ensureKitStyles(container, "base");
+  options?.ensureStyles?.(container);
   const source = String(markdown ?? ""), doc = container?.ownerDocument;
   if (!options?.extraBlockedTags?.length && typeof doc?.createElement === "function") {
     const plain = splitPlainTextParagraphs(source);
@@ -274,7 +273,7 @@ async function renderSafeMarkdown(app, markdown, container, sourcePath = "", com
   sanitizeRenderedDom(container, options);
   return container;
 }
-function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {} } = {}) {
+function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {}, ensureStyles } = {}) {
   let latest = 0, currentJob = null, disposed = false;
   const release = comp => { if (comp && owner?.removeChild) try { owner.removeChild(comp); } catch {} };
   const dispose = () => { disposed = true; latest++; release(currentJob?.component); currentJob = null; };
@@ -288,7 +287,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
     currentJob = { gen, target: scratch, component: comp };
     const source = String(text || "");
     let failed = false;
-    try { await renderSafeMarkdown(app, source, scratch, typeof sourcePath === "function" ? sourcePath() : sourcePath, comp || owner, sanitize); }
+    try { await renderSafeMarkdown(app, source, scratch, typeof sourcePath === "function" ? sourcePath() : sourcePath, comp || owner, { ...sanitize, ensureStyles }); }
     catch { failed = true; }
     if (disposed || gen !== latest) { release(comp); return; }
     if (className) {

@@ -11,9 +11,6 @@
   "core-layer-order": {
     "orbit-core/collab/comment-anchor.js": [
       "requires ../comments/edition"
-    ],
-    "orbit-core/markdown/safe-markdown.js": [
-      "requires ../ui/kit-styles-runtime"
     ]
   },
   "core-names-plugin": {
