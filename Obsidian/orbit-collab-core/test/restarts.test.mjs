@@ -72,6 +72,24 @@ test("a to-do that started again carries the time of its start from the record's
   });
 });
 
+test("a slow device reopens a vote and reassigns a task strictly after their effective ancestors", () => {
+  const later = "2026-12-02T10:10:00.000Z", slow = "2026-12-02T10:07:00.000Z";
+  const vote = decision("vote", {}, [
+    ev("c", slow, { status: "open" }, ["b"]),
+    ev("b", later, { status: "closed" }, ["a"]),
+    ev("a", "2026-12-02T10:00:00.000Z", { status: "open" }),
+  ]);
+  const item = task("task", { assignee: "alice" }, [
+    ev("a", later, { status: "done", assignee: "bob" }),
+    ev("b", slow, { status: "todo" }, ["a"]),
+    ev("c", slow, { assignee: "alice" }, ["b"]),
+  ]);
+  const rows = computeReminders({ actor: "alice", tasks: [item], decisions: [vote], members: MEMBERS, now: new Date(NOW) }).rows;
+  assert.equal(rows.find(row => row.category === "vote")?.since, "2026-12-02T10:10:00.001Z");
+  assert.equal(rows.find(row => row.targetId === "task")?.since, "2026-12-02T10:10:00.002Z");
+  assert.equal(vote.history[0].at, slow);
+});
+
 test("a task's start: only a move of its deadline starts its deadline to-do again, an intent counts once it completed, and a first record starts nothing", () => {
   const due = task("t-due", { assignee: "alice", due: "2026-12-30" }, [ev("k1", "2026-11-20T10:00:00.000Z", { status: "todo", assignee: "alice", due: "2026-12-02" }), ev("k2", "2026-12-01T08:00:00.000Z", { due: "2026-12-30" }, ["k1"])]);
   const own = task("t-own", { assignee: "alice", due: "2026-12-30" }, null, { assignees: ["alice"], source: { path: "Tasks/Own.md", line: 1 } });

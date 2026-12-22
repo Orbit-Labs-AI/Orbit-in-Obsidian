@@ -144,7 +144,7 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
     const served = (owner, names) => Object.fromEntries(names.map(name => [name, (...values) => owner[name](...values)]));
     plugin.api = {
       version: 1, moves: { version: 1, ...served(moves, ["resolve", "history", "list", "trail", "current"]), ready: () => moves.ready },
-      documentLifecycle: { version: 1, ...served(lifecycle, ["status", "history", "deletions", "deletedPaths"]) }, isAdmin, getMembers: plugin.getMembers, getActor: plugin.getActor,
+      documentLifecycle: { version: 1, ...served(lifecycle, ["status", "history", "deletionsAt", "deletedPaths"]) }, isAdmin, getMembers: plugin.getMembers, getActor: plugin.getActor,
       get: (kind, id) => journal.get(kind, id), list: kind => journal.list(kind), held: () => journal.held(), hidden: (kind, id) => journal.hidden(kind, id),
       isCold: (kind, id) => journal.isCold(kind, id), thaw: spec => journal.thaw(spec), coldTopics: spec => journal.coldTopics(spec), journalRevision: () => journal.revision(),
       mutate: (kind, id, patch, options = {}) => journal.mutate(kind, id, patch, { ...options, expectedHeads: options.expectedHeads ?? journal.get(kind, id)?.heads ?? [] }),

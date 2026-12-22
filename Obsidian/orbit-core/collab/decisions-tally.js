@@ -448,6 +448,18 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
   return store(state);
 }
 
+function voteInputs(api) {
+  let team = {};
+  try { team = api?.team?.() || team; } catch {}
+  return { team, heldBallots: heldBallotsFor(api) };
+}
+
+function voteOf(api, record, { now = Date.now(), patch = null, ballot = null } = {}) {
+  let ballots = require("./journal-listing").decisionRecords(api, "ballot", record.id);
+  if (ballot) ballots = [...ballots.filter(b => b.id !== ballot.id), ballot];
+  return decisionState(patch ? afterWrite(record, patch, ballots) : record, ballots, { ...voteInputs(api), now });
+}
+
 function voteWakeAt(state) {
   if (state?.phase !== "voting" && state?.phase !== "ended") return Infinity;
   const deadline = Date.parse(state.deadline);
@@ -497,6 +509,6 @@ function decisionBlocks(text) {
 
 module.exports = {
   HELD_VOTE_TEXT, heldVoteError, heldBallotsOf, heldBallotsFor, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
-  extensionOf, latestWith, timesBeforeEnd, afterWrite, sameBallotAnswer, voteTally, decisionState, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  extensionOf, latestWith, timesBeforeEnd, afterWrite, sameBallotAnswer, voteTally, decisionState, voteInputs, voteOf, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
   isDecisionFence, decisionBlocks,
 };

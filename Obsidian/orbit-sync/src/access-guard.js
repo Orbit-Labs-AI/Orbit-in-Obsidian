@@ -5,7 +5,7 @@ const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
 const reviewMod = require("../../orbit-collab-core/review-state");
-const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
+const { reviewState, bannerLine, planReview, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = require("../../orbit-core/collab/resend");
 const REVIEW_OPTION_IDS = reviewMod.OPTIONS.map(o => o.id).join(",");
 const { layout } = require("../../orbit-core/collab/placement");
@@ -109,7 +109,12 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!info) return "";
   const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id, path) || null : null; } catch { return null; } };
   const target = frontOf(after);
-  const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
+  const same = change => {
+    const planned = planReview(before, path, change);
+    if (planned.refused) return false;
+    const match = frontOf(planned.text);
+    return !match.refused && sameValues(match.values, target.values) && match.body === target.body;
+  };
   const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
   const copied = liveReview(oldDec) && oldDec.isOwn === false;
   const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
@@ -125,25 +130,21 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
     const to = oldDec.review.state;
     const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
-    const planned = props.plan(before);
-    if (mayWrite && !planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, nextDec)))) return to;
+    if (mayWrite && same({ banner: bannerLine(to, info.reviewers, actor, nextDec) })) return to;
   }
   for (const to of MOVES[info.state] || []) {
     if (!reviewMod.canStepReview(info, to, actor, { requester: asked })) continue;
     let id = info.decisionId || undefined;
     if (VERDICTS.includes(to) && nextDec !== id) { if (!newDec(nextDec)) continue; id = nextDec; }
-    const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
-    if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
+    const patch = legacy ? legacyPatch(to, info.round, id) : null;
+    if (same({ patch, banner: bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy }) })) return to;
   }
   const attached = ask(nextDec), isRestored = !legacy && !info.decisionId && attached?.isOwn === true;
   const allowed = reviewMod.canRequestReview(info, actor, { requester: isRestored ? askedBy({ ...info, decisionId: nextDec }) : asked }) || (legacy && !info.authors.length);
   const canAttach = allowed && (info.authors.includes(actor) || attached?.owner === actor || isRestored);
   const states = isRestored && attached.review ? [info.state, attached.review.state] : [info.state];
-  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach && states.some(state => {
-    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, state, nextDec, copied);
-    const planned = props.plan(before, { patch });
-    return same(planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text);
-  })) return "request";
+  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach
+    && states.some(state => same(reviewMod.reviewAttachment(old.frontmatter, state, nextDec, copied)))) return "request";
   return "";
 }
 

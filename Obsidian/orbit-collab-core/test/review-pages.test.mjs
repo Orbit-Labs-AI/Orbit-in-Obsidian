@@ -18,7 +18,7 @@ function vault(live, events = [], { isRead = true, reviews = {} } = {}) {
   const follow = (path, since) => { const next = moves.find(move => move.from === path && move.at >= since); return next ? follow(next.to, next.at + 1) : path; };
   return {
     moves: { ready: () => isRead, trail: (path, { since }) => [follow(path, since)], history: stepsTo, list: () => moves },
-    lifecycle: { history: at, deletions: (path, since = 0) => at(path).filter(event => event.event === "deleted" && event.at >= since) },
+    lifecycle: { history: at, deletionsAt: (path, since = 0) => at(path).filter(event => event.event === "deleted" && event.at >= since) },
     locate: path => (live.includes(path) ? path : ""), reviewAt: path => reviews[path] || null,
   };
 }

@@ -359,7 +359,7 @@ class OrbitIdentityPlugin extends Plugin {
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
         history: p => this.lifecycleCall(() => this.lifecycle.history(p), []),
-        deletions: (p, since) => this.lifecycleCall(() => this.lifecycle.deletions(p, since), []),
+        deletionsAt: (p, since) => this.lifecycleCall(() => this.lifecycle.deletionsAt(p, since), []),
         deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []),
       }),
       properties: Object.freeze({

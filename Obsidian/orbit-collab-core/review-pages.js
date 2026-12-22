@@ -10,7 +10,7 @@ function historyOf({ moves, lifecycle }) {
   const ask = (owner, name, unknown) => (...values) => { try { return owner[name](...values) ?? unknown(...values); } catch { return unknown(...values); } };
   return {
     isRead: ask(moves, "ready", () => false), trail: ask(moves, "trail", path => [path]), stepsTo: ask(moves, "history", () => []), moves: ask(moves, "list", () => []),
-    eventsOf: ask(lifecycle, "history", () => []), deletions: ask(lifecycle, "deletions", () => []),
+    eventsOf: ask(lifecycle, "history", () => []), deletionsAt: ask(lifecycle, "deletionsAt", () => []),
   };
 }
 
@@ -46,7 +46,7 @@ function pageOfReview(decision, holders, { locate = path => path, reviewAt = () 
   const history = historyOf(sources), found = (page, isSure = history.isRead()) => ({ page, isSure }), named = linkedPath(decision?.values?.rationale);
   if (!named) return found(holders.length === 1 ? holders[0] : "");
   const began = beganAt(decision), since = began - began % SECOND, own = placeSince(named, began, { history, locate }), page = locate(own);
-  const left = history.stepsTo(own).find(step => samePath(step.from, named) && step.at >= since), ends = history.deletions(own, since), isAtName = Boolean(page) && samePath(own, named);
+  const left = history.stepsTo(own).find(step => samePath(step.from, named) && step.at >= since), ends = history.deletionsAt(own, since), isAtName = Boolean(page) && samePath(own, named);
   if (page && (left || (isAtName && !ends.length))) return found(successorOf({ named, own, began, left }, holders, { history, reviewAt }) || page);
   const heirs = heirsOf({ named, own, began, ends }, holders, history);
   if (heirs.length) return found(heirs.length === 1 ? heirs[0] : "");
@@ -57,7 +57,7 @@ function pageOfReview(decision, holders, { locate = path => path, reviewAt = () 
 
 function vacatedAt(path, sources) {
   const history = historyOf(sources), left = history.moves().filter(move => samePath(move.from, path));
-  return Math.max(0, ...[...left, ...history.deletions(path)].map(({ at }) => at + SECOND));
+  return Math.max(0, ...[...left, ...history.deletionsAt(path)].map(({ at }) => at + SECOND));
 }
 
 module.exports = { linkedPath, startedAt, pageOfReview, vacatedAt };

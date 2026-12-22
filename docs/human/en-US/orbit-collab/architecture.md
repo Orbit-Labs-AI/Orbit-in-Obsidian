@@ -115,7 +115,9 @@ If read marks disappear after you start a laptop, check its date and time. Orbit
 
 When you read notifications on a desktop workstation and open your laptop later, your inbox stays in sync through `Collaboration/state/accounts/<login>/`. Each device writes its own small content-free receipt file (`notify--<device>.json`, `identity--<device>.json`, `workspace--<device>.json`), and **Orbit Identity** plus **Orbit Notify** merge read marks, archived to-dos, and snoozes newest-first across your devices so state never regresses or conflicts.
 
-If a file is temporarily locked when you open the vault, Orbit keeps your earlier marks and retries. You do not need to mark the same notifications as read again.
+If a file from this or another device is busy, Orbit keeps your earlier marks and retries automatically. The inbox keeps the rows you can already see. You do not need to mark the same notifications as read again.
+
+When you quit Obsidian, Orbit saves pending read marks, archived to-dos, snoozes, tab changes, whiteboard moves and diagnostics on this device. These saves share a 3-second limit. Quitting does not force a push to the team.
 
 ### Strict Separation of Shared vs. Device-Local Storage
 

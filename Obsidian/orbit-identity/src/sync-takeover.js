@@ -1,6 +1,7 @@
 "use strict";
 
 const { Notice } = require("obsidian");
+const { syncDevice } = require("../../orbit-collab-core/sync-device");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { button, runBusy, messageOf } = require("./ui");
 
@@ -37,12 +38,9 @@ async function restoreObsidianGit(app) {
   const adapter = app?.vault?.adapter;
   if (typeof adapter?.read !== "function" || typeof adapter?.write !== "function") return false;
   const configDir = app.vault.configDir || ".obsidian";
-  const devicePath = `${configDir}/plugins/orbit-sync/device.json`;
+  const device = syncDevice(app);
   const gitDataPath = `${configDir}/plugins/${OBSIDIAN_GIT_ID}/data.json`;
-  const deviceData = await readJson(adapter, devicePath);
-  const saved = deviceData?.obsidianGit && typeof deviceData.obsidianGit === "object" && !Array.isArray(deviceData.obsidianGit)
-    ? deviceData.obsidianGit
-    : null;
+  const deviceData = await device.read(), saved = deviceData?.obsidianGit;
   let applied = false;
   if (saved) {
     const existingGit = await readJson(adapter, gitDataPath);
@@ -67,12 +65,7 @@ async function restoreObsidianGit(app) {
       }
     }
   }
-  if (deviceData && typeof deviceData === "object" && !Array.isArray(deviceData)) {
-    deviceData.obsidianGit = null;
-    deviceData.letObsidianGit = true;
-    await ensureFolder(adapter, `${configDir}/plugins/orbit-sync`);
-    await adapter.write(devicePath, `${JSON.stringify(deviceData, null, 2)}\n`);
-  }
+  if (deviceData) await device.write({ letObsidianGit: true, ...(applied ? { obsidianGit: null } : {}) });
   return applied;
 }
 

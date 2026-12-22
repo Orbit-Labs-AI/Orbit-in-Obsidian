@@ -342,6 +342,25 @@ test("background revalidation stops below the rate-limit reserve, a member's own
   await data.dispose();
 });
 
+for (const phase of ["login", "list"]) test("setting the clock back during a failed " + phase + " does not extend the background wait", async t => {
+  const clock = createClock();
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(1) } }, now: clock.now });
+  t.after(() => data.dispose());
+  if (phase === "list") await data.loadList(PULLS);
+  fake.state.offline = true;
+  for (let i = 0; i < 2; i++) await assert.rejects(data.loadList(PULLS), { code: "offline" });
+  fake.state.offline = false;
+  fake.reset();
+  const check = () => data.loadList(PULLS, { background: true });
+  await assert.rejects(check(), { code: "offline" });
+  assert.equal(fake.log.length, 0);
+  clock.shiftWallClock(-60 * 60_000);
+  clock.advanceSync(60_000);
+  assert.equal((await check()).items.length, 1);
+  assert.equal(apiCalls(fake).length, 1);
+  assert.equal(data.status().offline, false);
+});
+
 test("while GitHub cannot be reached, background revalidation sends nothing at first; the window's online event ends the wait at once", async () => {
   const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } } });
   await data.loadList(PULLS);
@@ -504,6 +523,26 @@ test("creating the data layer reads no file, sends no request and starts no time
   await turn();
   assert.ok(reads.every(path => path.startsWith(`${PLUGIN_DIR}/snapshots/`)), reads.join(", "));
   await data.dispose();
+});
+
+test("a clock correction invalidates both saved and missing cards and prefers a current answer over a future row", async t => {
+  const clock = createClock(), pulls = [pullRequest("o/r", 1)];
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { pulls } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1", missing = "https://github.com/o/r/pull/2";
+  await data.loadList(PULLS);
+  assert.equal((await data.fetchCard(url)).title, "Pull 1");
+  assert.equal((await data.fetchCard(missing, { status: true })).state, "gone");
+  pulls[0].title = "New title";
+  pulls.push(pullRequest("o/r", 2));
+  fake.reset();
+  clock.shiftWallClock(-3600_000);
+  assert.equal(data.lookup(url).stale, true);
+  assert.equal((await data.fetchCard(url)).title, "New title");
+  assert.equal(data.lookup(url).stale, false);
+  assert.equal((await data.fetchCard(missing))?.title, "Pull 2");
+  await data.fetchCard(url);
+  assert.equal(apiCalls(fake).length, 2);
 });
 
 test("GitHub cards expose the age of rows and refresh after an hour even when GitHub keeps the edit timestamp", async t => {
