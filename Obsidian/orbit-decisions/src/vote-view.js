@@ -6,7 +6,7 @@ const {
   VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
-const { decisionState, heldBallotsFor, HELD_VOTE_TEXT, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
+const { decisionState, heldBallotsFor, HELD_VOTE_TEXT, latestWith, afterWrite } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { boundDecision, documentArchived, reviewPagePath } = require("../../orbit-core/collab/notification-links");
 const { documentStates } = require("../../orbit-core/collab/document-state");
@@ -120,7 +120,8 @@ function dateLabel(value, withTime = true) {
   catch { return d.toLocaleString(); }
 }
 
-const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
+const voteInputs = (api, now = Date.now()) => ({ team: teamOf(api), now, heldBallots: heldBallotsFor(api) });
+const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), voteInputs(api, now)), null));
 const voteAfter = (api, d, patch) => voteState(api, afterWrite(d, patch, decisionRecords(api, "ballot", d.id)));
 
 function stateLabel(s, { stale = false } = {}) {
@@ -376,11 +377,12 @@ function definitionChanges(v, draft) {
   return patch;
 }
 
-function editEffects(d, ballots, patch, now = Date.now(), { format = 1, held = 0 } = {}) {
+function editEffects(api, d, patch) {
   const recheck = RECHECK.some(f => has(patch || {}, f));
   try {
-    const before = tallyDecision(d, ballots, now, { format, held });
-    const after = tallyDecision({ ...d, values: { ...d.values, ...patch } }, ballots, now, { format, held });
+    const ballots = decisionRecords(api, "ballot", d.id), inputs = voteInputs(api);
+    const before = decisionState(d, ballots, inputs).tally;
+    const after = decisionState(afterWrite(d, patch, ballots), ballots, inputs).tally;
     const was = new Set((before.void || []).map(e => e.actor)), is = new Set((after.void || []).map(e => e.actor));
     return {
       recheck, counted: after.ballots || [],
@@ -511,7 +513,7 @@ module.exports = {
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
+  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, voteInputs, voteState, voteAfter, stateLabel,
   stateNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,

@@ -318,7 +318,7 @@ class DecisionRequests {
     if (has(patch, "quorum") || has(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [], recheck: false, voided: [] };
     const eff = def.length
-      ? V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) })
+      ? V.editEffects(api, d, patch)
       : { recheck: false, voided: [] };
     const rec = await write(P.withMovedLinks(api, d.values, patch));
     return {

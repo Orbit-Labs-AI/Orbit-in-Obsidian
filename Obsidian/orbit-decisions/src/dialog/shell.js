@@ -620,7 +620,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   shownVote(api, d) {
     const p = this.pendingBallot;
     if (!p || p.decisionId !== d?.id) return voteState(api, d);
-    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], { team: V.teamOf(api), now: Date.now(), heldBallots: V.heldBallotsFor(api) }); }
+    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], V.voteInputs(api)); }
     catch { return voteState(api, d); }
   }
 
@@ -1074,7 +1074,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const changed = !!patch && Object.keys(patch).length > 0, stale = ed.revision !== this.decisionRevision, lines = [];
     this.editSaveButton.disabled = stale || (!!patch && !changed);
     if (changed) {
-      const eff = V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: V.teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) });
+      const eff = V.editEffects(api, d, patch);
       for (const reason of Object.keys(V.VOID_EFFECTS)) {
         const actors = eff.voided.filter(e => e.reason === reason).map(e => e.actor);
         if (actors.length) lines.push([t(V.VOID_EFFECTS[reason], { names: U.namesOf(api, actors) }), "warning"]);
