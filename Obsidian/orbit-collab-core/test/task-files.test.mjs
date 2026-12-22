@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { TASK_PAGE, periodPage, taskId, taskPages } from "./helpers/task-pages.mjs";
 
 const HOUR = 3600000, DAY = 24 * HOUR;
-const filesOf = f => new (f.source("orbit-collab-core/task-files.js").TaskFiles)(f.workspace);
+const filesOf = f => new (f.source("orbit-collab-core/task-files.js").TaskFiles)(f.service);
 
 test("finished tasks go once a day into the page of the quarter in which they last changed in UTC+08:00, also around midnight of the last night of a year", async t => {
   const f = await taskPages(t, { now: "2026-12-31T15:59:00Z", pages: { [TASK_PAGE]: [
@@ -25,12 +25,21 @@ test("finished tasks go once a day into the page of the quarter in which they la
   assert.deepEqual([f.told.audits, f.told.explained.sort()], [["tasks-rolled", "tasks-rolled", "tasks-rolled"], [1, 2, 3].map(taskId)]);
 });
 
+test("a finished task stays where it is while a note or an exported canvas links to its block", async t => {
+  const at = "2026-06-01T00:00:00Z", block = n => `orbit-${taskId(n)}`, nodes = [{ id: "a", type: "file", file: TASK_PAGE, subpath: `#^${block(2)}`, x: 0, y: 0, width: 9, height: 9 }];
+  const f = await taskPages(t, { now: "2026-12-23T00:00:00Z", pages: { [TASK_PAGE]: [1, 2, 3].map(id => ({ id, status: "done", at })) }, files: {
+    "Notes/plan.md": `See [[任务与待办#^${block(1)}|the first one]].\n`, "Collaboration/records/canvases/plan.canvas": JSON.stringify({ nodes, edges: [] }),
+  } });
+  assert.equal((await filesOf(f).tidyTaskFiles()).rolled, 1);
+  assert.deepEqual([f.titles(TASK_PAGE), f.titles(periodPage("2026 Q2"))], [["Task 1", "Task 2"], ["Task 3"]]);
+});
+
 test("the day of the last look survives a restart", async t => {
   const f = await taskPages(t, { now: "2026-12-31T15:59:00Z", pages: { [TASK_PAGE]: [{ id: 1, status: "done", at: "2026-06-01T00:00:00Z" }] } });
   assert.equal((await filesOf(f).tidyTaskFiles()).rolled, 1);
   f.disk.outside.write(TASK_PAGE, f.disk.text(periodPage("2026 Q2")).replaceAll(taskId(1), taskId(2)));
   await f.clock.advance(23 * HOUR);
-  await f.workspace.scan();
+  await f.service.scan();
   assert.equal((await filesOf(f).tidyTaskFiles()).skipped, "nothing-due");
   await f.clock.advance(HOUR);
   assert.equal((await filesOf(f).tidyTaskFiles()).rolled, 1);
@@ -55,15 +64,15 @@ test("a task that is opened again comes back with the whole tree it stands in", 
     [TASK_PAGE]: [{ id: 9, title: "open", at }],
     [periodPage("2026 Q2")]: [{ id: 1, title: "parent", status: "done", at }, { id: 2, title: "child", parentId: taskId(1), at }, { id: 3, title: "sibling", status: "done", parentId: taskId(1), at }, { id: 4, title: "other", status: "done", at }],
   } });
-  f.disk.outside.write(f.workspace.localFile("rollover.json"), JSON.stringify({ schema: 1, last: { alice: Date.parse(now) } }));
+  f.disk.outside.write(f.service.localFile("rollover.json"), JSON.stringify({ schema: 1, last: { alice: Date.parse(now) } }));
   assert.equal((await filesOf(f).tidyTaskFiles()).returned, 3);
   assert.deepEqual([f.titles(TASK_PAGE), f.titles(periodPage("2026 Q2"))], [["child", "open", "parent", "sibling"], ["other"]]);
 });
 
 test("a stale line in a member's own page is repaired 2.5 seconds after the last reason to look, and never after the end", async t => {
   const at = "2026-12-01T00:00:00Z", f = await taskPages(t, { now: "2026-12-23T00:00:00Z", pages: { [TASK_PAGE]: [{ id: 1, title: "linked", links: ["Notes/old.md"], at }] } });
-  f.workspace.staleRelations = data => (data.links?.includes("Notes/old.md") ? { links: ["Notes/new.md"] } : null);
-  const files = filesOf(f), links = () => f.workspace.records.get(taskId(1)).values.links, look = () => files.maybeScheduleRepair(f.workspace.records, f.workspace.documents, new Map(), f.workspace.files.get(TASK_PAGE));
+  f.service.staleRelations = data => (data.links?.includes("Notes/old.md") ? { links: ["Notes/new.md"] } : null);
+  const files = filesOf(f), links = () => f.service.records.get(taskId(1)).values.links, look = () => files.maybeScheduleRepair(f.service.records, f.service.documents, new Map(), f.service.files.get(TASK_PAGE));
   look();
   await f.clock.advance(2000);
   files.scheduleRepair();
@@ -73,6 +82,6 @@ test("a stale line in a member's own page is repaired 2.5 seconds after the last
   assert.deepEqual(links(), ["Notes/new.md"]);
   files.scheduleRepair();
   files.dispose();
-  f.workspace.scan = async () => assert.fail("nothing runs after the end");
+  f.service.scan = async () => assert.fail("nothing runs after the end");
   await f.clock.advance(5000);
 });

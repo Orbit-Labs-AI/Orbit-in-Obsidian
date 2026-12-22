@@ -4,7 +4,7 @@ const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { atomicWriteFile, safeNotePath, statMtimeMs } = require("../orbit-core/storage/vault-paths");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
-const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
+const { place, storeRoot, currentLayout, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
 const {
   DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath,
@@ -26,14 +26,11 @@ const openEditorMod = () => require("../orbit-core/storage/open-editor");
 const storePagesMod = () => require("./store-pages");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
-const historyMod = () => require("./history-store");
 const relevanceMod = () => require("./relevance");
-const compactMod = () => require("./history-compact");
-const holdMod = () => require("./sync-hold");
 const taskGraphMod = () => require("./task-graph");
 const taskTreeMod = () => require("../orbit-core/tasks/task-tree");
 const unsettledMod = () => require("./unsettled-tasks");
-const stable = v => historyMod().stable(v);
+const stable = v => require("./history-record").stable(v);
 
 const fail = msg => { throw new Error(msg); };
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -41,7 +38,6 @@ const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isCand = r => r?.nativeKind === "mention" || r?.nativeKind === "request";
 const editorHashOf = (raw, h) => (raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(openEditorMod().plain(raw)) : h);
-const dirOf = p => p.slice(0, p.lastIndexOf("/") + 1);
 const errMsg = e => (e instanceof Error ? e.message : String(e));
 const errName = e => e?.name || "Error";
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
@@ -52,7 +48,6 @@ const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
 const VOLATILE_KEYS = ["documentHash", "editorHash", "line", "endLine", "primaryLine"];
 const EMPTY_RECORDS = Object.freeze({ changed: Object.freeze([]), removed: Object.freeze([]), headsOnly: Object.freeze([]) });
 const EMPTY_DOCS = Object.freeze({ changed: Object.freeze([]), removed: Object.freeze([]) });
-const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const MAP = {
   note: "orbit_related_note", title: "orbit_title", description: "orbit_description",
   status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels",
@@ -195,21 +190,16 @@ class WorkspaceService {
     Object.assign(this, {
       version: 1, scope: clone(DEFAULT_SCOPE), records: new Map(), files: new Map(), documents: new Map(), roster: [],
       scopeError: "", scopeLoaded: false, diagnostics: [], running: null, pending: false, disposed: false,
-      persisted: null, queue: Promise.resolve(), editQueue: new Map(), personalPaths: new Set(),
+      queue: Promise.resolve(), editQueue: new Map(), personalPaths: new Set(),
       queryCache: null, lastCleanScan: null, rosterMemo: null,
-      archivedIds: new Set(), archivedMoves: new Set(), movedPaths: null, deletedIds: new Set(),
-      _historyStore: null,
-      flushPlan: null, flushing: null, flushes: 0, explained: new Map(),
-      baselineTimer: null, pendingBaseline: null, baselineFlush: null,
+      archivedMoves: new Set(), movedPaths: null,
       revision: 0, recordsRevision: 0, documentsRevision: 0, stateKey: "",
-      shown: "", shownQuarantine: "[]", journalSeen: undefined, settled: false,
+      shown: "", shownQuarantine: "[]", journalSeen: undefined,
       recordsLog: [], snapshotCache: null, frozenViews: new WeakMap(), relationRowsShown: new Map(),
       publishedLayout: null, publishedGeneration: null, scanWaitStarted: 0, forcedPaths: new Set(), goneOnDisk: new Set(),
       restored: false, scopeLoading: null, starting: null, listening: false,
-      persisting: null, persistQueued: false, persistRetryTimer: null, persistFailures: 0, persistenceIssue: "",
       storeReadyFor: "", writtenParses: new Map(), sourceCacheTimer: null, sourceCacheDirty: false, sourceCacheWrite: null,
-      quarantine: new Map(), vaultGeneration: 0, relationMemo: new WeakMap(), projections: new WeakMap(),
-      recorded: { archived: new Set(), deleted: new Set() }, packTimer: null, packStarted: false, packResult: null,
+      quarantine: new Map(), vaultGeneration: 0, relationMemo: new WeakMap(),
       movesSeen: 0, outdated: new Set(),
     });
     this.firstPublication = new Promise(resolve => { this.firstPublished = resolve; });
@@ -219,12 +209,6 @@ class WorkspaceService {
   get vault() { return this.app.vault; }
   get adapter() { return this.app.vault.adapter; }
   get journal() { return this.plugin.journal; }
-  get historyStore() {
-    return (this._historyStore ||= new (historyMod().HistoryStore)(this.adapter, {
-      cache: this.localFile("history-entries.json"), logger: this.plugin.logger,
-    }));
-  }
-  set historyStore(v) { this._historyStore = v; }
   get boards() { return (this._boards ||= new (require("./board-positions").BoardPositions)(this)); }
   boardLayout() { return this.boards.boardLayout(); }
   setBoardLayout(change) { return this.boards.setBoardLayout(change); }
@@ -233,6 +217,18 @@ class WorkspaceService {
   syncTaskComments(taskId) { return this.discussions.syncTaskComments(taskId); }
   projectDiscussionsAgain() { this.discussions.again(); }
   get taskFiles() { return (this._taskFiles ||= new (require("./task-files").TaskFiles)(this)); }
+  get observation() { return (this._observation ||= new (require("./task-observation").TaskObservation)(this)); }
+  get historyStore() { return this.observation.historyStore; }
+  get archivedIds() { return this.observation.archivedIds; }
+  get deletedIds() { return this.observation.deletedIds; }
+  get persistenceIssue() { return this.observation.persistenceIssue; }
+  get packResult() { return this.observation.packResult; }
+  audit(data) { return this.observation.audit(data); }
+  explain(ids) { this.observation.explain(ids); }
+  history(id, limit) { return this.observation.history(id, limit); }
+  schedulePacking() { this.observation.schedulePacking(); }
+  compactHistory(options) { return this.observation.compactHistory(options); }
+  forgetBaseline() { this.observation.forgetBaseline(); }
   get unsettled() { return (this._unsettled ||= new (unsettledMod().UnsettledTasks)()); }
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
@@ -243,7 +239,6 @@ class WorkspaceService {
     if (first && first.startsWith(".") && !roots.includes(first)) roots.push(first);
     return roots;
   }
-  localIndexPath(actor) { return this.localFile(`index/${actor}.json`); }
   singleFlight(field, fn) {
     if (!this[field]) {
       const run = fn();
@@ -465,24 +460,6 @@ class WorkspaceService {
     this.relationRowsShown = rows;
     return changed;
   }
-  projection(rec) {
-    const note = rec?.values?.note, moving = typeof note === "string" && note !== "" && note !== rec.source?.path;
-    const key = moving ? this.placesKey() : "", cached = this.projections.get(rec);
-    if (cached?.key === key) return cached;
-    const item = clone(historyMod().observedItem(rec));
-    if (moving && item.values) item.values.note = this.follow(note);
-    const found = { key, item, text: stable(item) };
-    this.projections.set(rec, found);
-    return found;
-  }
-  quarantinedPersistedIds() {
-    const ids = new Set();
-    if (!this.quarantine.size || !Array.isArray(this.persisted?.items)) return ids;
-    for (const item of this.persisted.items) {
-      if (typeof item?.id === "string" && item?.source?.path && this.quarantine.has(item.source.path)) ids.add(item.id);
-    }
-    return ids;
-  }
   hasQuarantinedTaskSource() {
     const { isPersonalTaskPath } = personalMod();
     for (const p of this.quarantine.keys()) if (isPersonalTaskPath(p) || within(p, place("tasks"))) return true;
@@ -493,8 +470,8 @@ class WorkspaceService {
     catch { return true; }
   }
   existenceCheck() {
-    const preserved = this.quarantinedPersistedIds(), complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource() && !this.journalHolds();
-    return id => !complete || this.records.has(id) || preserved.has(id) || this.archivedIds?.has(id) || Boolean(this.journal.get("task", id)) || Boolean(this.journal.heldRecord?.("task", id));
+    const preserved = this.observation.knownIn(this.quarantine), complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource() && !this.journalHolds();
+    return id => !complete || this.records.has(id) || preserved.has(id) || this.archivedIds.has(id) || Boolean(this.journal.get("task", id)) || Boolean(this.journal.heldRecord?.("task", id));
   }
   isStaleRelated(refId, ownerId = "") {
     if (typeof refId !== "string" || !refId || refId === ownerId) return true;
@@ -574,7 +551,7 @@ class WorkspaceService {
       try { await this.ensureStore(); await this.mirrorLegacy(); }
       catch (e) { this.warn("workspace.store-check-failed", { error: e?.message || "Error" }); }
     }
-    void this.loadArchived();
+    void this.observation.loadArchived();
     this.documentsChanged();
     await this.scan();
     this.schedulePacking();
@@ -668,7 +645,7 @@ class WorkspaceService {
     if (!paths.length && !ids.length) return false;
     if (newPath && archivedPath(newPath, this.app)) {
       for (const p of paths) this.archivedMoves.add(p);
-      for (const id of ids) this.archivedIds.add(id);
+      this.observation.noteArchived(ids);
     }
     const dropped = new Map(ids.map(id => [id, this.records.get(id)])), derivedBefore = new Map();
     for (const r of this.records.values()) if (!dropped.has(r.id)) derivedBefore.set(r, derivedKey(r));
@@ -694,26 +671,6 @@ class WorkspaceService {
       if (this.fileAt(`${root.path}/${path}`) || root.children.some(b => Array.isArray(b.children) && this.fileAt(`${b.path}/${path}`))) return true;
     }
     return false;
-  }
-  sourceDeleted(path) {
-    if (typeof path !== "string" || !path || this.fileAt(path)) return false;
-    try { return (this.plugin.lifecycle || this.plugin.api?.documentLifecycle)?.status?.(path)?.state === "deleted"; } catch { return false; }
-  }
-  async loadArchived() {
-    try {
-      const { archived, deleted } = await this.historyStore.removedItems();
-      if (this.disposed) return;
-      let added = false;
-      for (const [ids, known, live] of [[archived, this.recorded.archived, null], [deleted, this.recorded.deleted, this.deletedIds]]) {
-        for (const id of ids) {
-          if (this.records.has(id)) continue;
-          known.add(id);
-          live?.add(id);
-          if (!this.archivedIds.has(id)) { this.archivedIds.add(id); added = true; }
-        }
-      }
-      if (added && this.stateKey) this.publish({ archived: true });
-    } catch (e) { this.warn("history.removed-items-failed", { error: errName(e) }); }
   }
   fail(err) { this.diagnostics = [err.message]; this.publish(); }
   schedule() {
@@ -987,7 +944,7 @@ class WorkspaceService {
     for (const p of forced) this.forcedPaths.delete(p);
     this.unsettled.indexed(landed.filter(([p]) => !this.quarantine.has(p)));
     if (parseChanged) this.sourceCacheChanged();
-    if (this.actor && (!(same || change.records === EMPTY_RECORDS) || !this.settled || this.flushPlan)) this.schedulePersist();
+    if (this.actor && (!(same || change.records === EMPTY_RECORDS) || this.observation.isBehind)) this.observation.schedulePersist();
     if (rescan) this.schedule();
   }
 
@@ -1058,13 +1015,12 @@ class WorkspaceService {
     for (const r of next.values()) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
     linkChildren([...next.values()]);
     const hasQTask = [...failed.keys()].some(p => personalMod().isPersonalTaskPath(p) || within(p, place("tasks")));
-    const preserved = !failed.size || !Array.isArray(this.persisted?.items) ? null
-      : new Set(this.persisted.items.filter(i => typeof i?.id === "string" && i?.source?.path && failed.has(i.source.path)).map(i => i.id));
+    const preserved = this.observation.knownIn(failed);
     for (const r of next.values()) {
       if (!Array.isArray(r.relatedIds) || !r.relatedIds.length) continue;
       r.relatedIds = r.relatedIds.filter(ref => (
         !this.archivedIds.has(ref) && !this.deletedIds.has(ref) && !next.get(ref)?.values?.archived
-        && (next.has(ref) || hasQTask || preserved?.has(ref) || Boolean(this.journal.get("task", ref)) || Boolean(this.journal.isCold?.("task", ref)))
+        && (next.has(ref) || hasQTask || preserved.has(ref) || Boolean(this.journal.get("task", ref)) || Boolean(this.journal.isCold?.("task", ref)))
       ));
     }
     for (const [p, prob] of failed) if (!this.quarantine.has(p)) this.warn("workspace.quarantined", { path: p, stage: prob.stage });
@@ -1079,12 +1035,7 @@ class WorkspaceService {
       publishedLayout: layout, publishedGeneration: generation, restored: false,
       quarantine: new Map([...failed].map(([p, prob]) => [p, { stage: prob.stage, message: prob.message, line: prob.line ?? null, since: this.quarantine.get(p)?.since || since }])),
     });
-    for (const id of [...this.archivedIds]) if (next.has(id)) {
-      this.archivedIds.delete(id);
-      this.deletedIds.delete(id);
-      this.recorded.archived.delete(id);
-      this.recorded.deleted.delete(id);
-    }
+    this.observation.noteReturned(next);
     this.relationRowsShown = this.relationRows();
     this.taskFiles.maybeScheduleRepair(next, documents, failed, key);
     return change;
@@ -1173,211 +1124,8 @@ class WorkspaceService {
     return { records: EMPTY_RECORDS, documents: { changed: documents, removed: [] }, paths: [] };
   }
 
-  async persistIndex() {
-    const actor = this.actor, generation = this.scopeLoad || 0;
-    if (this.flushing) await this.flushing.catch(() => {});
-    this.assertActor(actor);
-    if (generation !== (this.scopeLoad || 0)) fail("Scope changed before index persistence.");
-    const baseline = this.persisted?.observer === actor ? this.persisted : (this.persisted = await this.storedIndex(actor));
-    if (!baseline) { this.cancelFlush(); return this.commitHistory({ actor, generation }); }
-    const p = this.observation(baseline, this.records);
-    if (p.archived.length || p.deleted.length) { this.cancelFlush(); return this.commitHistory({ actor, generation }); }
-    if (!p.changed.length) {
-      this.cancelFlush();
-      if (baseline.items.some(i => Array.isArray(i?.heads))) await this.writeBaseline(actor, new Map(this.records));
-      return;
-    }
-    this.scheduleFlush(actor, generation, p.signature);
-  }
-  async storedIndex(actor) {
-    const p = this.localIndexPath(actor);
-    try {
-      if (!await this.adapter.exists(p)) return null;
-      const stored = JSON.parse(await this.adapter.read(p));
-      return stored?.schema === 1 && Array.isArray(stored.items) && stored.observer === actor ? stored : null;
-    } catch { return null; }
-  }
-  baselineItem(rec) {
-    const item = historyMod().observedItem(rec);
-    if (Array.isArray(rec.values?.authors) && item.values) item.values.authors = rec.values.authors;
-    if (rec.source?.stable !== undefined && item.source) item.source.stable = rec.source.stable;
-    return item;
-  }
-  buildBaseline(actor, records) {
-    const prevMs = this.persisted?.observer === actor ? Date.parse(this.persisted.observedAt || "") : NaN;
-    const nowMs = Number.isFinite(prevMs) ? Math.max(Date.now(), prevMs + 1) : Date.now();
-    return { schema: 1, observer: actor, observedAt: new Date(nowMs).toISOString(), items: [...records.values()].map(r => this.baselineItem(r)) };
-  }
-  writeBaselineDisk(snapshot) {
-    const p = this.localIndexPath(snapshot.observer);
-    return atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
-      queueKey: `baseline:${p}`, allowHiddenRoots: this.localHiddenRoots(),
-    });
-  }
-  queueBaselineWrite(snapshot) {
-    const prev = this.baselineFlush;
-    const run = prev ? prev.catch(() => {}).then(() => this.writeBaselineDisk(snapshot)) : this.writeBaselineDisk(snapshot);
-    const tail = run.catch(() => {});
-    this.baselineFlush = tail;
-    tail.finally(() => { if (this.baselineFlush === tail) this.baselineFlush = null; });
-    return run;
-  }
-  async writeBaseline(actor, records, { immediate = false } = {}) {
-    const snapshot = this.buildBaseline(actor, records);
-    this.persisted = clone(snapshot);
-    this.carryProjections(this.persisted.items, records);
-    if (immediate || this.disposed || !await this.adapter.exists(this.localIndexPath(actor))) {
-      clearTimeout(this.baselineTimer);
-      this.baselineTimer = null;
-      this.pendingBaseline = null;
-      return this.queueBaselineWrite(snapshot);
-    }
-    this.pendingBaseline = snapshot;
-    armTimer(this, "baselineTimer", 1000, () => { void this.flushBaseline().catch(() => {}); });
-  }
-  carryProjections(items, records) {
-    let i = 0;
-    for (const r of records.values()) {
-      const known = this.projections.get(r), item = items[i++];
-      if (known && item?.id === r.id) this.projections.set(item, known);
-    }
-  }
-  async flushBaseline() {
-    clearTimeout(this.baselineTimer);
-    this.baselineTimer = null;
-    const snapshot = this.pendingBaseline;
-    if (!snapshot) return this.baselineFlush || null;
-    this.pendingBaseline = null;
-    return this.queueBaselineWrite(snapshot);
-  }
-  observation(baseline, records) {
-    if (this.baselineView?.snapshot !== baseline) {
-      this.baselineView = { snapshot: baseline, items: new Map(baseline.items.filter(i => typeof i?.id === "string").map(i => [i.id, i])) };
-    }
-    const oldItems = this.baselineView.items, newItems = records;
-    const before = id => (oldItems.has(id) ? this.projection(oldItems.get(id)) : null);
-    const after = id => (newItems.has(id) ? this.projection(newItems.get(id)) : null);
-    const changed = [];
-    for (const id of oldItems.keys()) if (!newItems.has(id) || before(id).text !== after(id).text) changed.push(id);
-    for (const id of newItems.keys()) if (!oldItems.has(id)) changed.push(id);
-    const archived = changed.filter(id => !newItems.has(id) && ((this.archivedIds.has(id) && !this.deletedIds.has(id)) || this.movedToArchive(oldItems.get(id)?.source?.path)));
-    const archivedSet = new Set(archived);
-    const deleted = changed.filter(id => !newItems.has(id) && !archivedSet.has(id) && (this.deletedIds.has(id) || this.sourceDeleted(oldItems.get(id)?.source?.path)));
-    const removed = new Set([...archived, ...deleted]);
-    for (const id of removed) if (!this.archivedIds.has(id)) { this.archivedIds.add(id); this.removalsLearned = true; }
-    for (const id of deleted) if (!this.deletedIds.has(id)) { this.deletedIds.add(id); this.removalsLearned = true; }
-    const rest = changed.filter(id => !removed.has(id));
-    return { oldItems, newItems, archived, deleted, changed: rest, before, after, signature: stable(rest.map(id => [id, after(id)?.text ?? null])) };
-  }
-  async commitHistory({ actor, generation, final = false }) {
-    const unloading = () => final || this.disposed || this.plugin.disposed;
-    const check = () => {
-      if (!unloading()) this.assertActor(actor);
-      else if (this.plugin.settingsTrusted === false || this.scopeError || !validLogin(actor) || this.journal.errors().length) {
-        fail("Collaboration data is not writable; the history flush stopped.");
-      }
-      if (generation !== (this.scopeLoad || 0)) fail("Scope changed before index persistence.");
-    };
-    check();
-    const stored = await this.storedIndex(actor);
-    check();
-    const memory = this.persisted?.observer === actor ? this.persisted : null;
-    const baseline = !memory || (stored && Date.parse(stored.observedAt || "") > Date.parse(memory.observedAt || "")) ? stored : memory;
-    const records = new Map(this.records);
-    if (!baseline) { await this.writeBaseline(actor, records, { immediate: true }); return; }
-    const p = this.observation(baseline, records);
-    if (!p.changed.length && !p.archived.length && !p.deleted.length) { this.persisted = baseline; return; }
-    if (!unloading()) { await this.ensureStore(); check(); }
-    const sameId = id => p.oldItems.has(id) && p.newItems.has(id);
-    const stableItem = id => (p.oldItems.get(id) || p.newItems.get(id))?.source?.stable !== false;
-    const { involved, changedPair, stable } = historyMod();
-    let kept = p.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(p.oldItems.get(id), p.newItems.get(id), actor));
-    const writes = [], pairs = new Map(kept.filter(sameId).map(id => [id, changedPair(p.before(id).item, p.after(id).item)]));
-    for (const [id, pair] of pairs) if (this.movedBetweenTaskFiles(pair)) pairs.delete(id);
-    kept = kept.filter(id => !sameId(id) || pairs.has(id));
-    if (pairs.size) {
-      const repeated = await this.historyStore.repeated(new Map([...pairs].map(([id, pair]) => [id, stable(pair)])), actor);
-      kept = kept.filter(id => !repeated.has(id));
-      check();
-    }
-    if (kept.length) {
-      writes.push({
-        action: "source-observation", actor: null,
-        before: kept.filter(id => p.oldItems.has(id)).map(id => pairs.get(id)?.[0] || p.before(id).item),
-        after: kept.filter(id => p.newItems.has(id)).map(id => pairs.get(id)?.[1] || p.after(id).item),
-        ...(pairs.size ? { changes: "fields" } : {}), note: OBSERVED,
-      });
-    }
-    const archived = p.archived.filter(id => !this.recorded.archived.has(id));
-    const deleted = p.deleted.filter(id => !this.recorded.deleted.has(id));
-    if (archived.length) writes.push({ action: "moved-to-archive", actor: null, ids: archived, note: "Observed sources moving into an archive; their records left the live index." });
-    if (deleted.length) writes.push({ action: "source-deleted", actor: null, ids: deleted, note: "Observed sources deleted on the shared branch; their records left the live index and count as archived." });
-    for (const rec of writes) { check(); await this.appendHistory(actor, rec, check); }
-    for (const id of archived) this.recorded.archived.add(id);
-    for (const id of deleted) this.recorded.deleted.add(id);
-    check();
-    await this.writeBaseline(actor, records, { immediate: unloading() });
-    const changed = new Set(p.changed);
-    for (const [id, flush] of this.explained) if (changed.has(id) || flush < this.flushes) this.explained.delete(id);
-    this.flushes++;
-  }
-  scheduleFlush(actor, generation, signature) {
-    const pending = this.flushPlan, same = pending?.actor === actor && pending.generation === generation;
-    if (same && pending.signature === signature) return;
-    const now = Date.now(), first = same ? pending.first : now;
-    clearTimeout(pending?.timer);
-    const p = { actor, generation, signature, first, timer: null };
-    p.timer = setTimeout(() => { void this.flushHistory({ plan: p }).catch(e => this.historyFailed(e)); }, Math.max(0, Math.min(60000, first + 600000 - now)));
-    p.timer?.unref?.();
-    this.flushPlan = p;
-  }
-  cancelFlush() { clearTimeout(this.flushPlan?.timer); this.flushPlan = null; }
-  async flushHistory({ final = false, plan: expected = null } = {}) {
-    if (expected && this.flushPlan !== expected) return;
-    await this.quiet();
-    const p = this.flushPlan;
-    if (!p || (expected && p !== expected)) return;
-    this.cancelFlush();
-    if (p.generation !== (this.scopeLoad || 0) || (!final && !this.disposed && this.actor !== p.actor)) return;
-    this.flushing = this.commitHistory({ actor: p.actor, generation: p.generation, final }).then(() => this.announceRemovals()).finally(() => { this.flushing = null; });
-    return this.flushing;
-  }
-  historyFailed(e) { this.settled = false; this.persistenceFailed(e); }
-  schedulePersist() {
-    if (this.persistQueued || this.disposed) return this.persisting;
-    this.persistQueued = true;
-    const run = (this.persisting || Promise.resolve()).then(async () => {
-      this.persistQueued = false;
-      if (this.disposed || !this.actor) return;
-      try { await this.persistIndex(); this.settled = true; this.persistenceRecovered(); }
-      catch (e) { this.settled = false; this.persistenceFailed(e); }
-      this.announceRemovals();
-    });
-    const settle = () => { if (this.persisting === run) this.persisting = null; };
-    this.persisting = run;
-    run.then(settle, settle);
-    return run;
-  }
-  persistenceFailed(e) {
-    if (this.disposed) return;
-    const issue = errMsg(e), changed = issue !== this.persistenceIssue;
-    if (!changed && this.persistRetryTimer !== null) return;
-    this.warn("workspace.persist-failed", { error: issue });
-    if (this.persistRetryTimer === null) {
-      this.persistFailures++;
-      armTimer(this, "persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
-    }
-    if (changed) { this.persistenceIssue = issue; this.publish(); }
-  }
-  persistenceRecovered() {
-    this.persistFailures = 0;
-    clearTimeout(this.persistRetryTimer);
-    this.persistRetryTimer = null;
-    if (this.persistenceIssue) { this.persistenceIssue = ""; this.publish(); }
-  }
-  announceRemovals() { if (this.removalsLearned && !this.disposed) { this.removalsLearned = false; this.publish({ archived: true }); } }
   findRecord(test) { for (const r of this.records.values()) if (test(r)) return this.view(r); return null; }
-  async quiet() { while (this.running || this.persisting || this.flushing) await (this.running || this.persisting || this.flushing).catch(() => {}); }
+  async quiet() { while (this.running || this.observation.underWay) await (this.running || this.observation.underWay).catch(() => {}); }
   async indexReady() {
     if (!this.restored || this.disposed) return;
     if (!this.startRequested) fail("Orbit Identity has not finished reading the workspace. Retry, or check Orbit Identity's status in the status bar.");
@@ -1460,78 +1208,6 @@ class WorkspaceService {
     this.sourceCacheWrite = run;
     run.then(settle, settle);
     return run;
-  }
-
-  async audit(data) {
-    this.assertWrite();
-    const observer = this.actor, id = await this.appendHistory(observer, data, () => this.assertActor(observer));
-    if (typeof data.taskId === "string" && /-completed$/.test(data.action || "")) this.explain([data.taskId]);
-    return id;
-  }
-  explain(ids) { for (const id of ids) this.explained.set(id, this.flushes); }
-  async appendHistory(observer, data, check) {
-    const adapter = this.adapter, id = newId(), rec = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
-    const p = recordAt("history", id, rec.at), tmp = `${p}.tmp`, text = `${JSON.stringify(rec)}\n`;
-    if (await adapter.exists(p) || await adapter.exists(tmp)) fail("History UUID collision; nothing was overwritten.");
-    await this.ensureFolder(p.slice(0, p.lastIndexOf("/")));
-    check();
-    await adapter.write(tmp, text);
-    await adapter.rename(tmp, p);
-    this.historyStore.added?.(p, rec);
-    return id;
-  }
-  async history(id, limit = 50) {
-    if (!Number.isInteger(limit) || limit < 1 || limit > 500) fail("History limit must be 1–500.");
-    return this.historyStore.query(id, limit);
-  }
-  schedulePacking() {
-    if (this.packTimer || this.packStarted || this.disposed) return;
-    armTimer(this, "packTimer", 180000, () => {
-      const layout = currentLayout();
-      void this.packHistory().catch(e => {
-        if (this.plugin.storeMoving || currentLayout() !== layout) {
-          this.packStarted = false;
-          this.packResult = null;
-          if (!this.plugin.storeMoving) this.schedulePacking();
-          return;
-        }
-        this.packResult = { error: e.message };
-      });
-    });
-  }
-  async packHistory({ now = Date.now() } = {}) {
-    if (this.packStarted || this.disposed) return null;
-    this.packStarted = true;
-    const actor = this.actor;
-    await this.idle(actor);
-    return (this.packResult = await this.historyStore.pack(actor, {
-      now, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")),
-    }));
-  }
-  async idle(actor) { await this.quiet(); this.assertActor(actor); }
-  async compactHistory({ dryRun = false } = {}) {
-    this.assertWrite();
-    const actor = this.actor;
-    await this.idle(actor);
-    const installed = this.app.plugins?.plugins?.["orbit-sync"], id = "history-compaction";
-    let isWhole = !installed?.api?.status?.()?.holds?.some(h => h.operationId === id);
-    const run = () => compactMod().compactHistory(this.historyStore, {
-      dryRun, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")), beforeRemoval: () => { isWhole = false; },
-    });
-    if (dryRun) return run();
-    return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operation: { id, isOver: () => isWhole } }, async () => {
-      let res;
-      try { res = await run(); isWhole = true; }
-      catch (e) {
-        this.warn("history.compact-failed", { error: errName(e) });
-        fail(isWhole ? errMsg(e) : t("History compaction stopped before it finished: {error}. Run the compaction again to finish it.", { error: errMsg(e).replace(/[.。]$/, "") }));
-      }
-      if (res.removed || res.packs.length) {
-        try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }
-        catch (e) { this.warn("history.compact-record-failed", { error: errName(e) }); }
-      }
-      return { ...res, sync: installed ? "paused" : "none" };
-    });
   }
 
   validateRelations(id, values, previous = null) {
@@ -2051,14 +1727,6 @@ class WorkspaceService {
     );
   }
 
-  movedBetweenTaskFiles([before, after]) {
-    const only = s => Object.keys(s).every(k => k === "id" || k === "source") && s.source && Object.keys(s.source).length === 1 && typeof s.source.path === "string";
-    if (!only(before) || !only(after)) return false;
-    const a = before.source.path, b = after.source.path;
-    const { isPersonalTaskPath } = personalMod();
-    return isPersonalTaskPath(a) && isPersonalTaskPath(b) && dirOf(a) === dirOf(b);
-  }
-
   async openSource(id) {
     const rec = this.get(id) || fail("Source is unavailable.");
     const file = this.requireFile(rec.source.path, "Source is outside the watched scope.");
@@ -2207,12 +1875,11 @@ class WorkspaceService {
   }
   dispose() {
     this.disposed = true;
-    clearTimers(this, "timer", "settleTimer", "packTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer");
+    clearTimers(this, "timer", "settleTimer", "sourceCacheTimer");
     this._boards?.dispose();
     this._taskFiles?.dispose();
     void this.writeSourceCache();
-    void this.flushHistory({ final: true }).catch(() => {}).finally(() => this.flushBaseline());
-    void this._historyStore?.dispose?.()?.catch?.(() => {});
+    this._observation?.dispose();
   }
 }
 

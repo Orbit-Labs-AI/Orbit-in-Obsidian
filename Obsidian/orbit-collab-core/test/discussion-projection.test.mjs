@@ -7,9 +7,9 @@ const comment = (n, task, text) => ({ id: taskId(n), heads: [`h${n}`], conflicts
 
 async function discussions(t, comments) {
   const f = await taskPages(t, { now: "2026-12-23T00:00:00Z", pages: { [TASK_PAGE]: tasks } }), journal = { rev: 1, listed: 0 };
-  f.workspace.journal = { revision: () => journal.rev, get: () => null, list: () => { journal.listed++; return comments; } };
+  f.service.journal = { revision: () => journal.rev, get: () => null, list: () => { journal.listed++; return comments; } };
   const { DiscussionProjection } = f.source("orbit-collab-core/discussion-projection.js");
-  return { ...f, journal, comments, talk: new DiscussionProjection(f.workspace), page: () => f.disk.text(TASK_PAGE) };
+  return { ...f, journal, comments, talk: new DiscussionProjection(f.service), page: () => f.disk.text(TASK_PAGE) };
 }
 
 test("the comments of a task are copied into its page once, and nothing is read again while neither comments nor tasks change", async t => {
@@ -29,19 +29,19 @@ test("the comments of a task are copied into its page once, and nothing is read 
 });
 
 test("a task whose copy cannot be written keeps no other task back, and the next pass tries it again", async t => {
-  const f = await discussions(t, [comment(11, 1, "First remark"), comment(12, 2, "Second remark")]), { assertEditDoc } = f.workspace;
+  const f = await discussions(t, [comment(11, 1, "First remark"), comment(12, 2, "Second remark")]), { assertEditDoc } = f.service;
   let refused = 0;
-  f.workspace.assertEditDoc = () => { if (!refused++) throw new Error("The rules of this page are still loading."); };
+  f.service.assertEditDoc = () => { if (!refused++) throw new Error("The rules of this page are still loading."); };
   await f.talk.syncDiscussionProjections();
   assert.deepEqual(["First remark", "Second remark"].map(text => f.page().includes(text)), [false, true]);
-  f.workspace.assertEditDoc = assertEditDoc;
+  f.service.assertEditDoc = assertEditDoc;
   await f.talk.syncDiscussionProjections();
   assert.ok(f.page().includes("First remark"));
 });
 
 test("a page that changed since it was indexed is read again first, so that what somebody typed stays", async t => {
   const f = await discussions(t, [comment(11, 1, "First remark")]);
-  await f.vault.process(f.workspace.fileAt(TASK_PAGE), text => text + "\nTyped a moment ago.\n");
+  await f.vault.process(f.service.fileAt(TASK_PAGE), text => text + "\nTyped a moment ago.\n");
   await f.talk.syncTaskComments(taskId(1));
   assert.ok(f.page().includes("First remark") && f.page().endsWith("\nTyped a moment ago.\n"));
 });

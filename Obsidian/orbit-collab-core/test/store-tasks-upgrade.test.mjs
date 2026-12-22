@@ -339,7 +339,7 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
 
 test("PERF-14: baseline writes are immediate when missing, debounced on edits, and flushed explicitly or on dispose", async () => {
   const f = createServiceFixture({ "Notes/a.md": "- [ ] Initial task @alice" });
-  const baselinePath = f.service.localIndexPath("alice");
+  const baselinePath = f.service.observation.localIndexPath("alice");
   await f.service.scan();
   await f.service.quiet();
   assert.equal(f.files.has(baselinePath), true);
@@ -349,11 +349,11 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   f.writes.length = 0;
   f.put("Notes/b.md", "- [ ] Second task @alice", true);
   await f.service.scan();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   assert.equal(f.writes.filter((p) => p === baselinePath).length, 0);
-  assert.equal(f.service.persisted.items.length, 2);
+  assert.equal(f.service.observation.persisted.items.length, 2);
 
-  await f.service.flushBaseline();
+  await f.service.observation.flushBaseline();
   assert.equal(f.writes.filter((p) => p === baselinePath).length, 1);
   const flushedSnapshot = JSON.parse(f.files.get(baselinePath));
   assert.equal(flushedSnapshot.items.length, 2);
@@ -362,7 +362,7 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   f.writes.length = 0;
   f.put("Notes/c.md", "- [ ] Third task @alice", true);
   await f.service.scan();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   assert.equal(f.writes.filter((p) => p === baselinePath).length, 0);
   f.service.dispose();
   await new Promise((resolve) => setTimeout(resolve, 25));
@@ -665,7 +665,7 @@ test("a relation is stored on the task that was edited, goes from both tasks whe
 
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id, archivedId, goneId] }, { expectedHeads: f.service.get(a.id).heads });
   await f.service.quiet();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   f.plugin.lifecycle = { status: (p) => ({ state: p === gonePath ? "deleted" : "unknown" }) };
   f.drop(gonePath);
   await f.service.scan();
@@ -915,7 +915,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   personalQuarantineFx.put(memberPath("alice"), frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, "<!-- orbit-tasks:begin -->\nCorrupt delimiters"), true);
   await personalQuarantineFx.service.scan();
   assert.equal(personalQuarantineFx.service.hasQuarantinedTaskSource(), true);
-  assert.equal(personalQuarantineFx.service.quarantinedPersistedIds().has(keptPersistedId), true);
+  assert.equal(personalQuarantineFx.service.observation.knownIn(personalQuarantineFx.service.quarantine).has(keptPersistedId), true);
 
   const pBoardFile = `${personalQuarantineFx.service.boards.boardFolder()}/${boardLayout.fileName("alice", DEVICE_ID)}`;
   personalQuarantineFx.put(pBoardFile, boardLayout.serialize([

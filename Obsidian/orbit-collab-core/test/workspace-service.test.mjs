@@ -190,9 +190,9 @@ async function pendingObservation(f, id) {
   const member = memberPath("alice");
   const edit = async title => { f.put(member, personal.updatePersonalTask(f.files.get(member), id, { title })); await f.service.scan(); await f.service.quiet(); };
   await edit("Typed in the editor once");
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   await edit("Typed in the editor twice");
-  assert.ok(f.service.flushPlan, "an observation waits for its flush");
+  assert.ok(f.service.observation.flushPlan, "an observation waits for its flush");
 }
 
 test("the first scan announces the whole index: the event's records and documents are null", async () => {
@@ -414,7 +414,7 @@ test("a pull's named notes are read again at once, even when Obsidian's stat has
 async function listedTaskHistory() {
   const f = workspaceFixture(), taskId = "task-pulled";
   f.service.listen();
-  for (const action of ["task-update-intent", "task-update-completed"]) await f.service.appendHistory("alice", { action, actor: "alice", taskId }, () => {});
+  for (const action of ["task-update-intent", "task-update-completed"]) await f.service.observation.appendHistory("alice", { action, actor: "alice", taskId }, () => {});
   const listed = (await f.service.history(taskId, 500)).map(record => record.id).sort();
   return { f, taskId, listed };
 }
@@ -428,7 +428,7 @@ function recordFromAnotherDevice(f, taskId) {
 for (const where of ["on the Board", "in the note"]) test(`a task ticked in its note, reopened ${where} and ticked in the note again keeps every step in its history, and its next reopening counts`, async t => {
   const NOTE = "Notes/Test.md", f = workspaceFixture({ [NOTE]: "- [ ] Test @alice ^orbit-472ba644-c1ef-4c67-a284-eb1e0718818d\n" }), { service } = f;
   t.after(() => service.dispose());
-  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
+  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.observation.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
   await settled();
   const { id } = service.list()[0];
   const inNote = async (from, to) => { f.put(NOTE, f.files.get(NOTE).replace(from, to)); await settled(); };
@@ -496,10 +496,10 @@ test("a failed history lookup postpones the observation instead of duplicating o
   t.after(() => f.service.dispose());
   await f.service.scan();
   await f.service.quiet();
-  const baseline = f.service.localIndexPath("alice"), before = f.files.get(baseline);
+  const baseline = f.service.observation.localIndexPath("alice"), before = f.files.get(baseline);
   f.put(path, "- [x] Alpha @alice\n");
   await f.service.scan();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   const files = new Map(f.files);
   files.set(baseline, before);
   const other = workspaceFixture({}, { files });
@@ -508,16 +508,16 @@ test("a failed history lookup postpones the observation instead of duplicating o
   assert.equal(records().length, 1);
   await other.service.scan();
   await other.service.quiet();
-  assert.ok(other.service.flushPlan);
+  assert.ok(other.service.observation.flushPlan);
   other.failures.read.set(records()[0], Object.assign(new Error("busy"), { code: "EBUSY" }));
-  await other.service.flushHistory().catch(e => other.service.historyFailed(e));
+  await other.service.observation.flushHistory().catch(e => other.service.observation.historyFailed(e));
   assert.equal(records().length, 1);
-  assert.ok(other.service.persistRetryTimer);
-  assert.equal(other.service.persisted.items[0].values.status, "todo");
+  assert.ok(other.service.observation.persistRetryTimer);
+  assert.equal(other.service.observation.persisted.items[0].values.status, "todo");
   other.failures.read.clear();
-  await other.service.schedulePersist();
-  await other.service.flushHistory();
-  assert.equal(other.service.persisted.items[0].values.status, "done");
+  await other.service.observation.schedulePersist();
+  await other.service.observation.flushHistory();
+  assert.equal(other.service.observation.persisted.items[0].values.status, "done");
   assert.equal(records().length, 1);
 });
 
@@ -532,7 +532,7 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   f.service.historyStore.repeated = (...args) => { asked++; return repeated(...args); };
   const held = deferred();
   void f.service.historyStore.locked(() => held.promise);
-  const flush = f.service.flushHistory();
+  const flush = f.service.observation.flushHistory();
   const events = f.changes().length;
   const outcome = await Promise.race([
     f.service.updateTask(two.id, { title: "Task two edited on the Board" }, { expectedHeads: f.service.get(two.id).heads }).then(() => "updated"),
@@ -568,8 +568,8 @@ test("a persistent journal error warns on its retry schedule, not on every note 
   assert.equal(warnings().length, 2);
   await clock.advance(10000);
   f.plugin.settingsTrusted = false;
-  await f.service.schedulePersist();
-  await f.service.schedulePersist();
+  await f.service.observation.schedulePersist();
+  await f.service.observation.schedulePersist();
   assert.equal(warnings().length, 3);
   assert.match(warnings()[2], /Local exclusions/);
   assert.equal(f.changes().at(-1).payload.persistence, warnings()[2]);
@@ -579,11 +579,11 @@ test("a persistent journal error warns on its retry schedule, not on every note 
   assert.equal(warnings().length, 4);
   f.plugin.settingsTrusted = true;
   f.plugin.journal.errors = () => [];
-  await f.service.schedulePersist();
+  await f.service.observation.schedulePersist();
   assert.equal(f.changes().at(-1).payload.persistence, "");
-  assert.equal(f.service.persistRetryTimer, null);
+  assert.equal(f.service.observation.persistRetryTimer, null);
   f.plugin.journal.errors = blocked;
-  await f.service.schedulePersist();
+  await f.service.observation.schedulePersist();
   assert.equal(warnings().length, 5);
   await clock.advance(30000);
   assert.equal(warnings().length, 6);
@@ -595,11 +595,11 @@ test("a failed history write never blocks task edits; it is reported apart and r
   await f.service.quiet();
   await pendingObservation(f, one.id);
   f.failures.rename = 1;
-  await f.service.flushHistory().catch(error => f.service.historyFailed(error));
+  await f.service.observation.flushHistory().catch(error => f.service.observation.historyFailed(error));
   assert.deepEqual(f.service.diagnostics, []);
   assert.match(f.service.persistenceIssue, /EBUSY/);
   assert.match(f.changes().at(-1).payload.persistence, /EBUSY/);
-  assert.ok(f.service.persistRetryTimer, "the history write is retried");
+  assert.ok(f.service.observation.persistRetryTimer, "the history write is retried");
   const edited = await f.service.updateTask(one.id, { priority: "high" }, { expectedHeads: f.service.get(one.id).heads });
   assert.equal(edited.values.priority, "high");
   f.service.dispose();
@@ -1263,14 +1263,14 @@ test("after a history flush the next change compares projections without rebuild
   f.put("Notes/n00.md", "- [x] Task 0 @alice\n");
   await f.service.scan();
   await f.service.quiet();
-  await f.service.flushHistory();
+  await f.service.observation.flushHistory();
   let rebuilt = 0;
-  const projection = f.service.projection.bind(f.service);
-  f.service.projection = record => { if (!f.service.projections.has(record)) rebuilt++; return projection(record); };
+  const projection = f.service.observation.projection.bind(f.service.observation);
+  f.service.observation.projection = record => { if (!f.service.observation.projections.has(record)) rebuilt++; return projection(record); };
   f.put("Notes/n01.md", "- [x] Task 1 @alice\n");
   await f.service.scan();
   await f.service.quiet();
-  assert.ok(f.service.flushPlan, "the change waits for a flush");
+  assert.ok(f.service.observation.flushPlan, "the change waits for a flush");
   assert.ok(rebuilt <= 2, `only the changed item is projected again (${rebuilt})`);
 });
 
@@ -1288,7 +1288,7 @@ test("a pending history flush never keeps a Node process alive", async () => {
   const one = await f.service.createTask({ title: "Task one" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  assert.equal(f.service.flushPlan.timer.hasRef(), false);
+  assert.equal(f.service.observation.flushPlan.timer.hasRef(), false);
   f.service.dispose();
 });
 
@@ -1417,16 +1417,16 @@ test("a flush whose plan a later scan replaced does nothing", async () => {
   const one = await f.service.createTask({ title: "Task one" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  const superseded = f.service.flushPlan;
+  const superseded = f.service.observation.flushPlan;
   const member = memberPath("alice");
   f.put(member, personal.updatePersonalTask(f.files.get(member), one.id, { title: "Typed a third time" }));
   await f.service.scan();
   await f.service.quiet();
-  const current = f.service.flushPlan;
+  const current = f.service.observation.flushPlan;
   assert.notEqual(current, superseded);
   const writes = f.writes.length;
-  await f.service.flushHistory({ plan: superseded });
-  assert.equal(f.service.flushPlan, current);
+  await f.service.observation.flushHistory({ plan: superseded });
+  assert.equal(f.service.observation.flushPlan, current);
   assert.equal(f.writes.length, writes);
   f.service.dispose();
 });
