@@ -10,7 +10,7 @@ function page(fields, body = "Text") {
 }
 
 async function createPageHost(t, {
-  actor = "alice", admins = ["carol"], members = ["alice", "bob", "carol"], files = {}, access, protection, split, ...options
+  actor = "alice", admins = ["carol"], members = ["alice", "bob", "carol"], files = {}, access, protection, split, storage = {}, ...options
 } = {}) {
   const host = await compose({
     ...options,
@@ -20,7 +20,8 @@ async function createPageHost(t, {
       ...(protection && { "Tools/obsidian/protection.json": JSON.stringify({ schema: 1, ...protection }) }),
     },
   });
-  const { app, vault, disk } = host;
+  const { app, vault, disk, dom: { window: { localStorage } } } = host;
+  for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
   const load = host.sandbox().source;
   const Identity = load("orbit-identity/src/plugin.js");
   class PageIdentity extends Identity {
@@ -64,7 +65,7 @@ async function createPageHost(t, {
   const services = { commentsProvider() { throw new Error("Enable Orbit Comments to use comments."); }, liveComments: () => null, topicSpec: args => args };
   return {
     ...host, plugin, extension: plugin.extension, audits, issues, state, load,
-    fileAt: path => vault.getFileByPath(path),
+    fileAt: path => vault.getFileByPath(path), storage: () => ({ ...localStorage }),
     writes: () => disk.log.slice(start).filter(entry => entry.op === "writeFile").map(entry => entry.path),
     properties: path => properties.parse(disk.text(path)).frontmatter,
     async request(operation, args = {}) {
