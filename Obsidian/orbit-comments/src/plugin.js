@@ -76,9 +76,9 @@ const COMMENT_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/collab/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
-  () => require("../../orbit-core/locales/shared/drafts"),
   COMMENT_LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 registerCatalogs(COMMENT_CATALOGS);
 useEdition(TEAM_ADAPTER);

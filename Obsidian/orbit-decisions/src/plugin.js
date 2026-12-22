@@ -16,7 +16,6 @@ const { provider, manages, requireIdentity, errorMessage, need, must } = P;
 
 registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
-  () => require("../../orbit-core/locales/shared/drafts"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
   () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/decisions"),
@@ -26,6 +25,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/identity"),
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 let modalsMod = null, requestsMixed = false;

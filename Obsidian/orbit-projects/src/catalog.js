@@ -31,13 +31,13 @@ const PROJECTS_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/shared/ui-dialogs"),
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/controls"),
-  () => require("../../orbit-core/locales/shared/drafts"),
   () => require("../../orbit-core/locales/shared/structures"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
   () => require("../../orbit-core/locales/shared/timeline"),
   () => require("../../orbit-core/locales/shared/diff-view"),
   () => EXTRA_ZH,
+  () => require("../../orbit-core/locales/shared/drafts"),
 ]);
 
 const ensureCatalogs = () => registerCatalogs(PROJECTS_CATALOGS);
