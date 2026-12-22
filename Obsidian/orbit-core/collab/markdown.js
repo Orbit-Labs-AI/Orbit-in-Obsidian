@@ -11,7 +11,7 @@ const {
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
 const { splitFrontmatter } = require("../markdown/frontmatter");
 const {
-  digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, pinBlockAnchor,
+  digest, stableId, calloutHeaderOf, structuralBlocks, blockAnchor, sourceBlock, pinBlockAnchor,
   checkState, emojiPriority, linkChildren, hasConflictMarkers, validIsoDate,
 } = require("../markdown/markdown");
 let _docAst = null;
@@ -346,35 +346,32 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 }
 
 function patchBlock(raw, record, patch, promote = false, members = []) {
-  const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "", bodyRaw = bom ? raw.slice(1) : raw;
-  const eol = bodyRaw.includes("\r\n") ? "\r\n" : "\n", lines = bodyRaw.split(/\r?\n/), source = record.source;
+  const source = record.source, bodyRaw = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
   const rawMatch = digest(raw) === source.documentHash;
   const editorMatch = Boolean(source.editorHash) && digest(bodyRaw.replace(/\r\n/g, "\n")) === source.editorHash;
   if (!rawMatch && !editorMatch) throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
-  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  const edit = sourceBlock(raw, source), blockLines = edit.lines;
   if (promote) throw new Error("Acceptance creates a separate personal task; original prose is not converted.");
   if (source.structure === "document") throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
   if (source.structure === "blockquote") {
     if (Object.keys(patch).length) throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
     if (!source.stable) {
-      if (calloutHeaderOf(lines[source.line])) {
-        let bodyLine = -1;
-        for (let idx = source.line + 1; idx <= source.endLine; idx++) if (/^\s{0,3}>/.test(lines[idx] || "")) { bodyLine = idx; break; }
-        if (bodyLine >= 0) lines[bodyLine] = `${lines[bodyLine].trimEnd()} <!-- orbit-container-id:${record.id} -->`;
-        else lines.splice(source.line + 1, 0, `> <!-- orbit-container-id:${record.id} -->`);
-      } else lines[source.line] += ` <!-- orbit-container-id:${record.id} -->`;
+      const marker = `<!-- orbit-container-id:${record.id} -->`;
+      if (calloutHeaderOf(blockLines[0])) {
+        const bodyLine = blockLines.findIndex((line, i) => i > 0 && /^\s{0,3}>/.test(line));
+        if (bodyLine >= 0) blockLines[bodyLine] = `${blockLines[bodyLine].trimEnd()} ${marker}`;
+        else edit.replaceLine(0, [blockLines[0], "> " + marker]);
+      } else blockLines[0] += " " + marker;
     }
-    return bom + lines.join(eol);
+    return edit.render();
   }
 
-  const blockLines = actual.split("\n"), primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
   let block = blockLines[primaryIndex];
   if (source.structure === "table") {
     if (Object.keys(patch).length) throw new Error("Edit table content in its note; pin the table without rewriting rows.");
-    pinBlockAnchor(blockLines, record, lines[source.endLine + 1]);
-    lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-    return bom + lines.join(eol);
+    pinBlockAnchor(edit, record);
+    return edit.render();
   }
 
   if (patch.title !== undefined) {
@@ -399,9 +396,8 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   }
 
   blockLines[primaryIndex] = block;
-  pinBlockAnchor(blockLines, record, lines[source.endLine + 1]);
-  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-  return bom + lines.join(eol);
+  pinBlockAnchor(edit, record);
+  return edit.render();
 }
 
 module.exports = {

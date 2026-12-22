@@ -164,7 +164,7 @@ function placementPrefix(lines, index, insert = {}) {
 }
 
 function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
-  const source = String(raw ?? ""), eol = source.includes("\r\n") ? "\r\n" : "\n", trailing = /\r?\n$/.test(source);
+  const source = String(raw ?? ""), trailing = /\r?\n$/.test(source);
   const lines = source ? source.split(/\r?\n/) : [];
   if (trailing) lines.pop();
   if (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) throw refuse("invalid", "Close the front matter before placing the vote; the note is unchanged.");
@@ -174,8 +174,10 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const hasContent = l => Boolean(`${splitQuoteIndent(l).indent}${splitQuoteIndent(l).body}`.trim());
   const before = index >= 0 && hasContent(lines[index]) ? [quoteBlank] : [];
   const after = index + 1 < lines.length && hasContent(lines[index + 1]) ? [quoteBlank] : [];
-  const next = [...lines.slice(0, index + 1), ...before, ...insertion, ...after, ...lines.slice(index + 1)];
-  return { text: next.join(eol) + (trailing || !source ? eol : ""), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
+  const edit = require("../markdown/markdown").editableLines(source, Math.max(index, 0));
+  const added = [...before, ...insertion, ...after];
+  edit.replaceLine(0, index < 0 ? [...added, edit.lines[0]] : [edit.lines[0], ...added]);
+  return { text: edit.render(), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
 }
 
 module.exports = { placeBlock, layout, blockedAt, blockedAtLine, headingOf };

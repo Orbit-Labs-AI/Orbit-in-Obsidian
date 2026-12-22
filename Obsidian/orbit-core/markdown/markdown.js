@@ -150,7 +150,30 @@ function blockAnchor(lines, node) {
   return { anchor, markerId, effectiveEnd, anchorLine };
 }
 
-function pinBlockAnchor(lines, record, following) {
+function editableLines(raw, line, endLine = line) {
+  const starts = (_docAst ||= require("./doc-ast")).lineStartsOf(raw);
+  if (!Number.isInteger(line) || !Number.isInteger(endLine) || line < 0 || endLine < line || endLine >= starts.length) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  if (raw.startsWith("\uFEFF")) starts[0] = 1;
+  const ending = i => i < 0 || i + 1 >= starts.length ? "" : raw[starts[i + 1] - 2] === "\r" ? "\r\n" : "\n";
+  const read = i => raw.slice(starts[i], (starts[i + 1] ?? raw.length) - ending(i).length);
+  const lines = Array.from({ length: endLine - line + 1 }, (_, i) => read(line + i));
+  return {
+    lines, following: endLine + 1 < starts.length ? read(endLine + 1) : undefined,
+    replaceLine(i, replacement) { lines[i] = replacement.join(ending(line + i) || ending(line + i - 1) || "\n"); },
+    render() {
+      const text = lines.map((value, i) => value + ending(line + i)).join("");
+      return raw.slice(0, starts[line]) + text + raw.slice(starts[endLine + 1] ?? raw.length);
+    },
+  };
+}
+
+function sourceBlock(raw, source) {
+  const edit = editableLines(raw, source.line, source.endLine), actual = edit.lines.join("\n");
+  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  return edit;
+}
+
+function pinBlockAnchor({ lines, following, replaceLine }, record) {
   const { id, source } = record;
   if (source.stable) return;
   const index = (source.anchorLine ?? source.primaryLine ?? source.endLine) - source.line;
@@ -158,7 +181,7 @@ function pinBlockAnchor(lines, record, following) {
   const marker = `<!-- orbit-id:${id} -->`;
   if (standalone(line) || (source.structure === "heading" && source.blockId)) {
     const indent = line.slice(0, line.indexOf("^"));
-    lines.splice(index + 1, 0, "", (standalone(line) ? indent : prefix) + marker);
+    replaceLine(index, [line, "", (standalone(line) ? indent : prefix) + marker]);
     return;
   }
   const anchor = "^orbit-" + id;
@@ -167,7 +190,7 @@ function pinBlockAnchor(lines, record, following) {
     const next = lines[at] ?? following;
     const insert = source.structure === "table" ? ["", prefix + anchor] : [prefix + anchor];
     if (next?.trim()) insert.push(prefix.trimEnd());
-    lines.splice(at, 0, ...insert);
+    replaceLine(at - 1, [lines[at - 1], ...insert]);
     return;
   }
   const safe = safeBlockAnchorIndex(lines, index, source.structure === "list" ? new Set([index]) : null);
@@ -177,7 +200,7 @@ function pinBlockAnchor(lines, record, following) {
     else if (existing[1] !== anchor.slice(1)) lines[safe] = lines[safe].slice(0, existing.index).trimEnd() + " " + marker + existing[0];
   } else {
     const lead = source.structure === "list" && /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(lines[0]);
-    lines.push((lead ? lead[1] + " ".repeat(lead[2].replace(/\t/g, "    ").length) : "") + anchor);
+    replaceLine(lines.length - 1, [lines.at(-1), (lead ? lead[1] + " ".repeat(lead[2].replace(/\t/g, "    ").length) : "") + anchor]);
   }
 }
 
@@ -437,11 +460,10 @@ function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskR
 }
 
 function patchBlock(raw, record, patch = {}) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n", lines = raw.split(/\r?\n/), source = record.source;
+  const source = record.source;
   if (digest(raw) !== source.documentHash) throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
-  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  const blockLines = actual.split("\n"), primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  const edit = sourceBlock(raw, source), blockLines = edit.lines;
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
   const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
   if ((patch.title !== undefined || patch.status !== undefined) && !isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
 
@@ -467,13 +489,12 @@ function patchBlock(raw, record, patch = {}) {
     blockLines[primaryIndex] = block;
   }
 
-  pinBlockAnchor(blockLines, record, lines[source.endLine + 1]);
-  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-  return lines.join(eol);
+  pinBlockAnchor(edit, record);
+  return edit.render();
 }
 
 module.exports = {
   DEFAULT_SCOPE, STATES, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths,
   within, inScope, validateScope, splitFrontmatter, bodyEquivalent, splitTableCells, calloutHeaderOf, structuralBlocks,
-  scanContainerProtection, hasConflictMarkers, blockAnchor, pinBlockAnchor, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
+  scanContainerProtection, hasConflictMarkers, blockAnchor, editableLines, sourceBlock, pinBlockAnchor, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
 };

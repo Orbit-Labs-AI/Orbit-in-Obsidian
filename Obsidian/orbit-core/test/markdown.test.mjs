@@ -63,6 +63,16 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(items[0].source.blockId, "ship");
   });
 
+  it("editing a wrapped checkbox keeps the original line endings, byte order mark and missing final newline", () => {
+    for (const prefix of ["Start\r\n\n", "\uFEFF"]) {
+      const raw = prefix + "- [ ] Send\n  by Friday\r\n  - [ ] Child\nTail";
+      const [task] = scanMarkdown("Notes/mixed.md", raw);
+      const changed = patchBlock(raw, task, { status: "done" });
+      assert.equal(changed, raw.replace("[ ]", "[x]").replace("Friday", "Friday ^orbit-" + task.id));
+      assert.equal(patchBlock(changed, scanMarkdown("Notes/mixed.md", changed)[0]), changed);
+    }
+  });
+
   it("checking a wrapped task preserves a standalone block ID or anchors the last line before subtasks", () => {
     for (const anchor of ["", "\n^numbers", "\n\n^numbers", "\n  ^numbers"]) {
       const body = "- [ ] Review\n  by Friday", tail = anchor ? "\n- [ ] Next" : "\n  - [ ] Child";

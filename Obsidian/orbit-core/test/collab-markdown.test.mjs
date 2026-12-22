@@ -49,6 +49,31 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(rows[5].parentId, "");
   });
 
+  it("editing an item preserves every existing line ending, including when the editor changed just the endings", () => {
+    const raw = "\uFEFFIntro\r\n\n- [ ] Send\n  by Friday\r\n  - [ ] Child\nTail\r\n";
+    const scan = text => md.scanMarkdown("Notes/mixed.md", text, null, members);
+    for (const version of [raw, raw.replace(/\r\n/g, "\n").slice(1)]) {
+      const [task] = scan(version);
+      const changed = md.patchBlock(raw, task, { status: "done", title: "Check" });
+      assert.equal(changed, raw.replace("[ ] Send", "[x] Check").replace("Friday", "Friday ^orbit-" + task.id));
+      assert.equal(md.patchBlock(changed, scan(changed)[0], {}), changed);
+    }
+  });
+
+  it("new anchor lines follow the local line ending without changing a heading body, table or callout", () => {
+    const prefix = "\uFEFFStart\r\nOther\n\n";
+    for (const [body, tail, inserted] of [
+      ["## Plan @alice", "\nContent\r\nMore\n", "\n^orbit-ID\n"],
+      ["| Owner |\n| --- |\r\n| @alice |", "\nTail\r\n", "\n\n^orbit-ID\n"],
+      ["> [!tip] Plan @alice", "", "\n> <!-- orbit-container-id:ID -->"],
+      ["Review @alice\n^existing", "\r\n\nTail\n", "\r\n\r\n<!-- orbit-id:ID -->"],
+    ]) {
+      const raw = prefix + body + tail;
+      const [task] = md.scanMarkdown("Notes/mixed.md", raw, null, members);
+      assert.equal(md.patchBlock(raw, task, {}), prefix + body + inserted.replace("ID", task.id) + tail);
+    }
+  });
+
   it("pinning preserves standalone block links across repeat pins and edits", () => {
     for (const body of ["Please check @alice", "- [ ] Review @alice", "| Item | Who |\n| --- | --- |\n| Ship | @alice |", "## Plan @alice"]) {
       for (const gap of ["\n", "\n\n"]) {
@@ -210,6 +235,14 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(secondRescan.length, 1);
     assert.equal(secondRescan[0].id, second[0].id);
     assert.equal(secondRescan[0].source.stable, true);
+  });
+
+  it("placing a vote keeps mixed line endings on both sides and at the start or end of a note", () => {
+    const raw = "\uFEFFIntro\r\nPlan\nTail", vote = { block: "~~~orbit-decision\nid\n~~~" };
+    assert.deepEqual(placement.placeBlock(raw, { line: 2 }, vote), { text: "\uFEFFIntro\r\nPlan\n\n" + vote.block + "\n\nTail", line: 4 });
+    assert.equal(placement.placeBlock(raw, { line: 0 }, vote).text, "\uFEFF" + vote.block.replace(/\n/g, "\r\n") + "\r\n\r\n" + raw.slice(1));
+    assert.equal(placement.placeBlock(raw, {}, vote).text, raw + "\n\n" + vote.block);
+    assert.equal(placement.placeBlock("", {}, vote).text, vote.block + "\n");
   });
 
   it("exposes shared placement layout, blocked line detection, headings, and callout/quote prefix placement (V2-ARCH-02)", () => {
