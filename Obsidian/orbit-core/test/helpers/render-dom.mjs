@@ -1,5 +1,4 @@
 import { createClock } from "../../../orbit-testkit/clock.mjs";
-import loader from "../../../orbit-testkit/loader.cjs";
 import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const NATIVE_FOCUS_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
@@ -1196,8 +1195,4 @@ export function renderEnv(options = {}) {
     },
   });
   return env;
-}
-
-export function loadIsolated(file) {
-  return loader.createSandbox({}, { globals: {} }).require(file);
 }
