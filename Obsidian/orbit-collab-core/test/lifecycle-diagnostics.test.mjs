@@ -68,12 +68,13 @@ test("a repeated resume failure becomes a status issue and a successful retry cl
   } });
   const { operation } = await device.service.apply({ ...remove, dryRun: true });
   await device.service.writeOp(operation);
-  for (let i = 0; i < 3; i++) await device.service.reconcile();
+  const nextMinute = () => { device.service.triedAt.clear(); return device.service.reconcile(); };
+  for (let i = 0; i < 3; i++) await nextMinute();
   assert.equal(logged("resume-failed").length, 3);
   assert.ok(device.issues.has("lifecycle-recovery"));
   assert.ok(device.has(page));
   blocked = false;
-  await device.service.reconcile();
+  await nextMinute();
   assert.ok(!device.issues.has("lifecycle-recovery"));
   assert.ok(!device.has(page));
 });

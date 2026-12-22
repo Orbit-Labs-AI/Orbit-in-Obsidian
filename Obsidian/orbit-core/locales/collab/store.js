@@ -131,8 +131,6 @@ module.exports = Object.assign({}, require("./decision-refusals"), require("../s
     "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
   "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
   "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
-  "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了日志的历史记录包文件夹，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了历史记录包文件夹 {path}，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
   "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
   "This alias already belongs to another member.": "此别名已属于其他成员。",
   "A task cannot block itself.": "任务不能把自己设为前置任务。",

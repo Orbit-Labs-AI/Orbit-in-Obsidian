@@ -18,6 +18,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/notif
   "{count} more item(s) would go with it now than you were shown, so nothing was done. Look at it again, then repeat.": "现在会一起处理的内容比刚才显示的多 {count} 项，因此没有执行。请重新查看后再操作一次。",
   "{count} decision(s) or thread(s) that would be deleted changed in the meantime, so nothing was done. Look at it again, then repeat.": "要删除的决策或评论中有 {count} 项在此期间有改动，因此没有执行。请重新查看后再操作一次。",
   "Orbit was stopped or reloaded before this was finished. It goes on at its next start.": "Orbit 在完成之前被停用或重新加载，下次启动时会继续。",
+  "Orbit could not finish this yet and tries again by itself: {error}": "Orbit 还没能完成这一步，会自动重试：{error}",
   "@{actor} is no longer signed in on this device, so Orbit stopped here.": "此设备已不再使用 @{actor} 的账号，Orbit 已停在这里。",
   "{path} is still there.": "{path} 仍在原处。",
   "This is not what you confirmed, so Orbit left it as it is.": "这里的内容与确认时不同，Orbit 没有动它。",

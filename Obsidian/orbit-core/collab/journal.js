@@ -2081,8 +2081,14 @@ class Journal {
     if (written) await this.load();
     return written;
   }
+  async _sharesPacks(ids) {
+    const shared = await this._checkIgnore([...ids].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])) === false;
+    this.passNotes = shared ? [] : [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }];
+    return shared;
+  }
   async _dropTorn() {
     const torn = new Map(this._held.files.filter(f => f.kind === "invalid" && !f.key).map(f => [recordName("events", f.path).slice(0, -5), f.path]).filter(([id]) => isUuid(id)));
+    const holders = new Map();
     let dropped = 0;
     for (const [pack, { index, derived }] of torn.size ? this._packs : []) {
       let events = C.NONE;
@@ -2090,14 +2096,14 @@ class Journal {
         const text = await this._readFile(`${C.PACKS_OF()}/${pack}.json`, C.MAX_PACK_BYTES + 1, C.PACK_MISSING);
         if ([...torn.keys()].some(id => text.includes(id))) ({ events } = P.packBody(JSON.parse(text), text, `${pack}.json`, derived ? null : index || null));
       } catch {}
-      for (const ev of events) {
-        const p = torn.get(ev.id);
-        if (p !== C.eventPath(ev) || !await this._isTorn(p).catch(() => false)) continue;
-        this._assertOpen();
-        await this.adapter.remove(p);
-        torn.delete(ev.id);
-        dropped++;
-      }
+      for (const ev of events) if (torn.get(ev.id) === C.eventPath(ev)) holders.set(torn.get(ev.id), pack);
+    }
+    if (!holders.size || !await this._sharesPacks(new Set(holders.values()))) return 0;
+    for (const p of holders.keys()) {
+      if (!await this._isTorn(p).catch(() => false)) continue;
+      this._assertOpen();
+      await this.adapter.remove(p);
+      dropped++;
     }
     return dropped;
   }
@@ -2137,11 +2143,7 @@ class Journal {
           summary.events += pack.events.length;
           touched.push(...pack.files);
         }
-        const files = [...written.flatMap(p => p.files), ...[...plan.holders].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])];
-        let ignored = false;
-        try { ignored = (await this._checkIgnore(files)) === true; } catch {}
-        this.passNotes = ignored ? [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }] : [];
-        if (ignored) return { ...summary, reason: "ignored" };
+        if (!await this._sharesPacks([...summary.packs, ...plan.holders])) return { ...summary, reason: "ignored" };
         const ordered = C.retireOrder([...written.flatMap(p => p.events), ...plan.packed]);
         const byEntity = new Map();
         for (const ev of ordered) {

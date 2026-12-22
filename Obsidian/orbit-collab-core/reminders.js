@@ -22,7 +22,7 @@ const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90, PENDING = Sy
 const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const STORE_FIRST_LOAD_WAIT_MS = 300, HISTORY_LIMIT = 200, HISTORY_DELAY_MS = 1000, RECEIPT_WRITE_WAIT_MS = 10000;
 const REFRESH_DELAY_MS = 500, BOUNDARY_RECHECK_MAX_MS = 15 * 60000, DIALOG_MAX_ROWS = 200;
-const REMINDERS_CHANGED = "orbit-reminders:changed", ONBOARDING_KEY = "onboarding.v1";
+const REMINDERS_CHANGED = "orbit-reminders:changed";
 const SERVICE_EVENTS = Object.freeze(["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]);
 const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed"]);
 const VAULT_EVENTS = Object.freeze(["create", "delete", "rename"]);
@@ -456,7 +456,7 @@ class ReminderService {
     let store;
     try {
       store = new AccountState(this.app, {
-        login: actor, namespace: "identity", device, forever: [ONBOARDING_KEY],
+        login: actor, namespace: "identity", device,
         onChange: ks => { if (receiptKeys(ks)) this.remoteChanged(); },
         onReadRecovery: () => { if (this.store === store && !this.storeReady && !this.disposed) void this.loadStore(store); },
       });

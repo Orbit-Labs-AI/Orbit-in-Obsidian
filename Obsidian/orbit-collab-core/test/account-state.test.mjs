@@ -5,7 +5,7 @@ import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const { FUTURE, utf8Bytes, validateStateFile } = require("../../orbit-core/storage/account-state.js");
-const { AccountState, accountPath } = require("../account-state.js");
+const { AccountState, accountFileExpired, accountPath } = require("../account-state.js");
 
 function makeMemoryApp() {
   const files = new Map();
@@ -222,6 +222,30 @@ describe("orbit-collab-core AccountState", () => {
     assert.deepEqual(store.entries("z:").get("z:other"), { value: nowMs + 60_000, at: nowMs, device: localDev });
     assert.equal(store.get("z:task"), nowMs - 1000);
     await store.dispose();
+  });
+
+  const DAY = 864e5, peerFile = (namespace, entries) => JSON.stringify({ schema: 1, login: "al", namespace, device: "ffffffff-ffff-4fff-8fff-ffffffffffff", entries });
+  for (const [namespace, key, permanent] of [["identity", "onboarding.v1", true], ["notify", "visit:at", true], ["notify", "feed:readBefore", true], ["notify", "r:item", false], ["identity", "reminder.ack:x", false], ["workspace", "main", false]]) {
+    it(`${namespace}'s ${key} is ${permanent ? "still read after two years, so its file is never used up" : "read by nobody after two years, so its file is used up"}`, async t => {
+      const { app, now, clock, peer } = clockAccount(t), path = accountPath("al", namespace, peer), text = peerFile(namespace, { [key]: ["kept", now - 730 * DAY] });
+      app.files.set(path, text);
+      const state = new AccountState(app, { login: "al", namespace, device: "11111111-1111-4111-8111-111111111111", clock: clock.now });
+      t.after(() => state.dispose());
+      await state.load();
+      assert.deepEqual([state.get(key), accountFileExpired(text, path, now)], permanent ? ["kept", false] : [undefined, true]);
+    });
+  }
+
+  it("an account file counts as in use while any of it may still matter, or cannot be judged", () => {
+    const now = 1_800_000_000_000, old = now - 200 * DAY, path = accountPath("al", "notify", "ffffffff-ffff-4fff-8fff-ffffffffffff"), whole = peerFile("notify", { "r:a": [1, old] });
+    const judge = (text, at = path) => accountFileExpired(text, at, now);
+    assert.equal(judge(whole), true);
+    assert.equal(judge(peerFile("notify", { "r:a": [1, old], "r:b": [0, now - 179 * DAY] })), false, "one entry is younger");
+    assert.equal(judge(peerFile("notify", { "r:a": [1, old], "feed:readBefore": [null, old] })), false, "a deleted permanent key still hides an older value");
+    assert.equal(judge(peerFile("board", { "r:a": [1, old] }), accountPath("al", "board", "ffffffff-ffff-4fff-8fff-ffffffffffff")), false, "another build's namespace");
+    for (const [what, text] of [["cut", whole.slice(0, 40)], ["empty", ""], ["with a newer schema", whole.replace("\"schema\":1", "\"schema\":2")]]) assert.equal(judge(text), false, what);
+    assert.equal(judge(whole, path.replace("/al/", "/bo/")), false, "in another member's folder");
+    assert.equal(judge(whole, path.replace(".json", " 2.json")), false, "a copy under another name");
   });
 
   it("folds a write of many keys once, not once per key", async () => {

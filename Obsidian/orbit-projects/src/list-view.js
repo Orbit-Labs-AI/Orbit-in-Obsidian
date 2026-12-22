@@ -216,7 +216,7 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const reason = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const reason = prob?.message && (error?.code === "not-connected" || error?.message === prob.message) ? prob.message : parts.errorText(error, view.plugin.app);
     const text = !kept ? reason
       : this.stored()?.partial ? t("Only part of this list was loaded. {reason}", { reason })
       : ["failed", "incomplete"].includes(error?.code) ? t("Could not refresh; what you see is from the last successful load.") : reason;

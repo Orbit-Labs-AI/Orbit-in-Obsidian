@@ -17,7 +17,8 @@ const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-
 const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
 const { CanvasLinks } = require("./canvas-links");
 const { info, warn, RecoveryFailures } = require("./lifecycle-diagnostics");
-const { withSyncHold } = require("./sync-hold");
+const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
+const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
@@ -35,6 +36,7 @@ const { T, O, A, nfc, low, norm, base, dir, stem, err, isDir, iso, byIso, safe, 
 const FIRST_RETRY_MS = 15e3, LAST_RETRY_MS = 3e5, MAX_PATH = 400;
 const RESUME_RETRY_MS = 6e4, HOLD_REASON = "archiving, deleting or restoring documents";
 const MEMBER_MARKER = "orbit-member-folder.json";
+const leftBehind = holds => A(holds).filter(h => h.dead && h.operationId && h.reason === HOLD_REASON);
 const iGraphs = new WeakMap(), restoreOffers = new WeakMap();
 
 const topicOf = ps => stem(ps[0]).replace(/[\\/:*?"<>|#^[\]\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim() || "archive";
@@ -69,7 +71,7 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), waits: new Map(), refs: [], monitorValue: null,
+      rev: 0, tick: 0, failures: new RecoveryFailures(plugin), canvases: new CanvasLinks(), lC: new Map(), judged: new Map(), waits: new Map(), triedAt: new Map(), unsaved: new Map(), hasSynced: false, refs: [], monitorValue: null,
     });
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
@@ -121,7 +123,7 @@ class LifecycleService {
         this.tick++;
         this.fC = this.tIdx = null;
         this.lC.clear();
-        if (n !== "delete") this.lookSoon(ps);
+        if (n !== "delete") this.recognizeSoon(ps);
         this.monitorValue?.touched(ps);
         this.sched();
         this.announce();
@@ -129,13 +131,12 @@ class LifecycleService {
     }
     if (typeof this.app?.workspace?.on === "function") {
       this.lRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.lC.clear(); this.tIdx = null; this.announce(); this.sched(); });
+      this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (leftBehind(info?.holds).length) this.lookSoon(); });
     }
-    await this.ensureLoaded();
-    await this.reconcile();
-    await this.settleHolds();
+    await this.goOn(() => this.ensureLoaded());
     this.monitor()?.start();
   }
-  lookSoon(ps) {
+  recognizeSoon(ps) {
     const { tracked } = this.facts();
     if (!ps.some(p => tracked.has(nfc(p)))) return;
     clearTimeout(this.lookTm);
@@ -144,8 +145,17 @@ class LifecycleService {
   sched(d = 2000) {
     if (this.disposed) return;
     clearTimeout(this.tm);
-    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).catch(error => warn(this.plugin, "reconcile-failed", error)); }, d);
+    this.lookAt = Date.now() + d;
+    this.tm = setTimeout(() => { this.tm = null; void this.goOn(() => this.load()).catch(error => warn(this.plugin, "reconcile-failed", error)); }, d);
   }
+  async goOn(read) {
+    try { await read(); await this.reconcile(); await this.settleHolds(); } finally { this.lookLater(); }
+  }
+  lookLater() {
+    this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
+    if (!this.tm && (!this.hasSynced || this.leftHolds().length || pendingOn(this.operations(), this.device()).length)) this.sched(RESUME_RETRY_MS);
+  }
+  lookSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
     if (this.disposed || this.aTm) return;
     this.aTm = setTimeout(() => { this.aTm = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.rev }); }, 200);
@@ -355,37 +365,30 @@ class LifecycleService {
       throw error;
     } finally { if (this.applying === p) this.applying = null; }
   }
-  async withSync(work, { operationId = "" } = {}) {
-    let started = false, finished = false, result;
+  async isOver(id) { return await stateOnDisk(this.app.vault.adapter, id) !== "planned"; }
+  async withSync(work, { operationId, isOver = () => this.isOver(operationId) }) {
+    let isDone = false, result;
     try {
-      await withSyncHold(this.app, { reason: HOLD_REASON, operationId }, async () => {
-        started = true;
-        result = await work();
-        finished = true;
-      });
+      await withSyncHold(this.app, { reason: HOLD_REASON, operation: { id: operationId, isOver } }, async () => { result = await work(); isDone = true; });
       this.plugin.setIssue?.("lifecycle-sync", null);
-      return result;
     } catch (error) {
-      if (!started) {
-        if (!error?.beforeWork) warn(this.plugin, "sync-hold-failed", error, { operation: operationId });
-        if (!this.tm) this.sched(RESUME_RETRY_MS);
+      if (!isDone) {
+        if (error?.syncWaits && !(error instanceof Halted)) error.message = t("Orbit could not finish this yet and tries again by itself: {error}", { error: error.message });
+        throw error;
       }
-      if (!finished) throw error;
       this.releaseFailure(operationId, error);
-      return result;
-    }
+    } finally { if (!this.tm) this.sched(RESUME_RETRY_MS); }
+    return result;
   }
   releaseFailure(operation, error) {
     warn(this.plugin, "sync-release-failed", error, { operation });
     this.plugin.setIssue?.("lifecycle-sync", new Error(t("Orbit could not release Orbit Sync after a document operation. Your changes are saved; check the sync status.")));
   }
+  syncStatus() { return safe(() => this.app.plugins.plugins["orbit-sync"].api.status(), null) || {}; }
+  leftHolds() { return leftBehind(this.syncStatus().holds); }
   async settleHolds() {
-    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api, pending = new Set(pendingOn(this.operations(), this.device()).map(o => o.id));
-    for (const h of A(safe(() => sync?.status?.()?.holds, []))) {
-      if (h.dead && h.operationId && h.reason === HOLD_REASON && !pending.has(h.operationId)) {
-        try { await sync.releaseHold(h.operationId); } catch (error) { this.releaseFailure(h.operationId, error); }
-      }
-    }
+    if (this.disposed || this.applying || !this.actor()) return;
+    for (const { operationId: id } of this.leftHolds()) await settleHold(this.app, { id, isOver: () => this.isOver(id) }).catch(error => this.releaseFailure(id, error));
   }
 
   async retry(id) {
@@ -698,7 +701,9 @@ class LifecycleService {
       finish: async op => { if (live(op)) await this.monitor()?.finalize(op); },
       save: async op => {
         if (this.disposed && last !== await this.app.vault.adapter.read(recordAt("lifecycle", op.id, op.at))) throw new Halted(stopped());
+        this.unsaved.set(op.id, op);
         await this.writeOp(op);
+        this.unsaved.delete(op.id);
         last = operationText(op);
       },
     };
@@ -746,8 +751,8 @@ class LifecycleService {
     } catch {}
   }
 
-  async resume(op) {
-    const { operation, problems } = await this.withSync(async () => {
+  async resume(planned) {
+    const op = this.unsaved.get(planned.id) || planned, { operation, problems } = await this.withSync(async () => {
       await this.current();
       const host = this.stepHost(op.actor), start = await byFacts(op, host), isMine = op.actor === this.actor(), { rows } = shapeOf(op);
       if (isMine && rows.size) return perform(start, host);
@@ -793,6 +798,8 @@ class LifecycleService {
     if (!a) return;
     for (const op of pendingOn(this.operations(), dev)) {
       if (this.disposed || this.applying) return;
+      if (Math.abs(Date.now() - (this.triedAt.get(op.id) || 0)) < RESUME_RETRY_MS) continue;
+      this.triedAt.set(op.id, Date.now());
       try {
         const d = await this.withLock(() => this.resume(op));
         await this.monitor()?.record({
@@ -1048,17 +1055,22 @@ class LifecycleService {
     chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const offered = restoreOffers.get(shown), isAllowed = ({ from, path: here, why, now }) => !why || (why !== "other" && (accept.includes(from || here) || offered?.get(from || here) === now.bytes));
     if (dryRun) return this.described(await this.restorePlan({ path, operation }), isAllowed);
-    const actor = this.actor(), result = await this.withLock(() => this.withSync(async () => {
+    const actor = this.actor(), run = { isAllowed, actor, places: new Map(), left: [], isBegun: false, isOpen: false }, result = await this.withLock(() => this.withSync(async () => {
       this.assertGoing(actor);
       await this.current();
-      const parts = await this.restorePlan({ path, operation }), run = { isAllowed, actor, places: new Map(), left: [], isBegun: false };
+      const parts = await this.restorePlan({ path, operation });
       this.plugin.workspaceService.assertWrite();
       const operations = [];
-      for (const part of parts) { const undone = await this.bringBack(part, run); if (undone) operations.push(undone); }
+      for (const part of parts) {
+        run.isOpen = true;
+        const undone = await this.bringBack(part, run);
+        run.isOpen = false;
+        if (undone) operations.push(undone);
+      }
       const left = run.left.filter(row => !run.places.has(row.path));
       if (!run.isBegun) throw refused(left[0]?.reason || t("No archive or deletion of {path} can be restored.", { path: operation || path }), "CONFLICT");
       return { operations, left };
-    }, { operationId: newId() }));
+    }, { operationId: newId(), isOver: () => !run.isOpen }));
     await this.reconcile().catch(error => warn(this.plugin, "reconcile-failed", error));
     return { dryRun: false, ...result };
   }
@@ -1348,9 +1360,9 @@ class LifecycleService {
     for (const timer of [this.tm, this.aTm, this.undoTimer, this.lookTm]) clearTimeout(timer);
     this.monitorValue?.dispose();
     this.refs.splice(0).forEach(r => this.app?.vault?.offref?.(r));
-    if (this.lRef) this.app?.workspace?.offref?.(this.lRef);
+    for (const r of [this.lRef, this.sRef]) if (r) this.app?.workspace?.offref?.(r);
     this.failures.attempts.clear();
-    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.waits]) m.clear();
+    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.waits, this.unsaved]) m.clear();
   }
 }
 

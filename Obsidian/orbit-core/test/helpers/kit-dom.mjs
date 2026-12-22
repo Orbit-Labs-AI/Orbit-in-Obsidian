@@ -1,6 +1,8 @@
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createClock } from "../../../orbit-testkit/clock.mjs";
+import loader from "../../../orbit-testkit/loader.cjs";
+import { Scope } from "../../../orbit-testkit/obsidian/dialogs.mjs";
 import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 export const ORBIT_CORE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -87,14 +89,18 @@ function matchesSelector(node, selector) {
 const FOCUSABLE_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
 
 export function createEnvironment({ width = 1024, height = 768, reducedMotion = false, app = null } = {}) {
-  const counters = { listeners: 0, timers: 0, frames: 0, observers: 0, mutationObservers: 0, intervals: 0 };
+  const clock = createClock();
+  clock.hide({ everyMs: 1 });
+  const pending = kind => clock.pending().filter(entry => entry.kind === kind).length;
+  const counters = {
+    listeners: 0, observers: 0, mutationObservers: 0,
+    get timers() { return pending("timeout"); },
+    get frames() { return pending("frame"); },
+    get intervals() { return pending("interval"); },
+  };
   const counts = { inserts: 0, removals: 0, textWrites: 0, attributeWrites: 0, focusMoves: 0, layoutReads: 0 };
   const hooks = { onInsert: null };
-  const timers = new Map();
-  const frames = new Map();
   const observers = new Set();
-  let now = 0;
-  let serial = 0;
   let doc;
 
   class FakeNode {
@@ -302,17 +308,13 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     addEventListener: FakeNode.prototype.addEventListener,
     removeEventListener: FakeNode.prototype.removeEventListener,
     invoke: FakeNode.prototype.invoke,
-    setTimeout(callback, delay = 0) {
-      const id = ++serial;
-      timers.set(id, { callback, at: now + Math.max(0, Number(delay) || 0) });
-      counters.timers++;
-      return id;
-    },
-    clearTimeout(id) { if (timers.delete(id)) counters.timers--; },
-    setInterval() { counters.intervals++; return ++serial; },
-    clearInterval() { counters.intervals--; },
-    requestAnimationFrame(callback) { const id = ++serial; frames.set(id, callback); counters.frames++; return id; },
-    cancelAnimationFrame(id) { if (frames.delete(id)) counters.frames--; },
+    Date: clock.globals().Date,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
     matchMedia(query) { return { matches: reducedMotion && /prefers-reduced-motion:\s*reduce/.test(query), media: query }; },
     getComputedStyle(node) {
       counts.layoutReads++;
@@ -363,24 +365,8 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     },
     press(target) { return environment.event(target, "pointerdown"); },
     key(target, key, init = {}) { return environment.event(target, "keydown", { key, ...init }); },
-    tick(ms) {
-      const until = now + ms;
-      for (;;) {
-        const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        timers.delete(due[0]);
-        counters.timers--;
-        now = due[1].at;
-        due[1].callback();
-      }
-      now = until;
-    },
-    flushFrames() {
-      const pending = [...frames.entries()];
-      frames.clear();
-      counters.frames -= pending.length;
-      for (const [, callback] of pending) callback(now);
-    },
+    tick: clock.advanceSync,
+    flushFrames: clock.frameSync,
     fireResize() {
       for (const observer of [...observers]) {
         if (!observer.live) continue;
@@ -398,39 +384,28 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
   return environment;
 }
 
-export function loadOrbitModule(relPath, { obsidian = {}, build, css = true, cssOverrides = {}, modules = {} } = {}) {
-  const cache = new Map();
-  const obsidianHost = {
-    Scope: class {
-      constructor(parent) { this.parent = parent; this.handlers = []; }
-      register(modifiers, key, handler) { const entry = { modifiers, key, handler }; this.handlers.push(entry); return entry; }
+const realms = new WeakMap();
+
+export function loadOrbitModule(relPath, { orbitCoreRoot = ORBIT_CORE_ROOT, obsidian = {}, build, css = true, cssOverrides = {}, modules = {}, globals = {} } = {}) {
+  const host = {
+    Scope: class extends Scope {
+      get handlers() { return this.keys; }
+      register(modifiers, key, handler) { return Object.assign(super.register(modifiers, key, handler), { handler }); }
     },
     setIcon(element, icon) { element.setAttribute?.("data-icon", icon); },
     ...obsidian,
   };
-  const load = absolute => {
-    if (cache.has(absolute)) return cache.get(absolute).exports;
-    if (absolute.endsWith(".css")) {
-      const name = path.basename(absolute);
-      if (Object.hasOwn(cssOverrides, name)) return cssOverrides[name];
-      if (!css) throw new SyntaxError(`Unexpected token in ${name}`);
-      return fs.readFileSync(absolute, "utf8");
-    }
-    const module = { exports: {} };
-    cache.set(absolute, module);
-    const localRequire = specifier => {
-      if (specifier === "obsidian") return obsidianHost;
-      if (Object.hasOwn(modules, specifier)) return modules[specifier];
-      if (!specifier.startsWith(".")) throw new Error(`Unexpected module in test: ${specifier}`);
-      let target = path.resolve(path.dirname(absolute), specifier);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    const source = fs.readFileSync(absolute, "utf8");
-    new Function("require", "module", "exports", "__filename", "__dirname", "__ORBIT_SUITE_BUILD__", source)(
-      localRequire, module, module.exports, absolute, path.dirname(absolute), build,
-    );
-    return module.exports;
-  };
-  return load(path.join(ORBIT_CORE_ROOT, relPath));
+  const overrides = Object.create(null, Object.getOwnPropertyDescriptors(modules));
+  for (const name of Object.keys(cssOverrides)) {
+    Object.defineProperty(overrides, "../styles/" + name, { get: () => cssOverrides[name] });
+  }
+  const sandbox = loader.createSandbox(host, {
+    overrides,
+    globals: loader.mergeGlobals({ globalThis: realms.get(obsidian) }, globals, { __ORBIT_SUITE_BUILD__: build }),
+    onModule(file) {
+      if (!css && file.endsWith(".css")) throw new SyntaxError(`Unexpected token in ${path.basename(file)}`);
+    },
+  });
+  realms.set(obsidian, sandbox.globalThis);
+  return sandbox.require(path.join(orbitCoreRoot, relPath));
 }
