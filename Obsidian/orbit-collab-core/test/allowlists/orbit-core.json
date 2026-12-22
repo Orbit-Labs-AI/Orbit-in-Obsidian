@@ -14,9 +14,6 @@
     ],
     "orbit-core/markdown/safe-markdown.js": [
       "requires ../ui/kit-styles-runtime"
-    ],
-    "orbit-core/ui/ui-charts.js": [
-      "requires ../stats/levels"
     ]
   },
   "core-names-plugin": {
