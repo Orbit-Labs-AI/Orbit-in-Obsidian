@@ -18,6 +18,7 @@ const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
 const BLOCK_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*[ \t]*$/, QUOTE_BLANK = /^(?:[ \t]{0,3}>[ \t]?)+$/;
 const RESERVED_MENTIONS = new Set(["all", "everyone"]);
+const OWNER_KEYS = ["Owner", "orbit_owner", "Author", "orbit_author"], POLICY_KEYS = [...OWNER_KEYS, "orbit_permission", "orbit_editors", "orbit_assignees"], UNCLEAR = Symbol("unclear");
 const LINK = /(!?)\[\[([^[\]\n]+)\]\]|(!?)\[([^[\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)|"file"\s*:\s*"((?:[^"\\\n]|\\.)*)"/g;
 
 const managedPath = p => (typeof p !== "string" || !p ? "" : inStore(p) ? "store" : /^attachments\/清单\.json$/i.test(p) ? "index" : "");
@@ -35,17 +36,20 @@ function parsed(text) {
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
 }
 
-function policyFields(read) {
-  if (read.refused === "comment") {
-    const lines = read.span.lines.filter(line => !line.startsWith("#"));
-    read = parsed(["---", ...lines, "---"].join("\n"));
+function policyFields(lines) {
+  const said = lines.filter(line => !/^[ \t]*(?:#|$)/.test(line)), raw = said.join("\n").trim(), entries = [], fm = {};
+  if (raw.startsWith("{")) { try { return JSON.parse(raw); } catch { return null; } }
+  for (const line of said) {
+    if (/^(?:[ \t]|-(?:[ \t]|$))/.test(line)) { if (!entries.length) return null; entries.at(-1).more.push(line); continue; }
+    const colon = line.search(/:(?:[ \t]|$)/);
+    if (colon < 1 || /^[?&*!|>,[\]{}]/.test(line)) return null;
+    entries.push({ key: line.slice(0, colon).trim().replace(/^(["'])(.*)\1$/, "$2"), inline: line.slice(colon + 1).trim().replace(/^#.*/, ""), more: [] });
   }
-  if (read.refused === "syntax") {
-    const raw = read.span.lines.join("\n").trim();
-    if (raw.startsWith("{")) { try { return JSON.parse(raw); } catch {} }
+  for (const key of POLICY_KEYS) {
+    const read = entries.filter(entry => entry.key === key).map(({ inline, more }) => ([inline, ...more].some(l => l.length > MAX_LINE) ? {} : props.readValue(inline, more))), [first] = read;
+    if (first) fm[key] = Object.hasOwn(first, "value") && read.every(({ value }) => JSON.stringify(value) === JSON.stringify(first.value)) ? first.value : UNCLEAR;
   }
-  if (read.refused || read.entries.some(e => !e.known && ["Owner", "Author", "orbit_owner", "orbit_author"].includes(e.key))) return null;
-  return read.frontmatter;
+  return fm;
 }
 
 function frontOf(text) {
@@ -62,15 +66,13 @@ function frontOf(text) {
 }
 
 function notePolicy(text, plain = null) {
-  const v = textOf(text);
-  if (v === null) return null;
-  const read = parsed(v);
-  if (!read.span) return read.refused || /^---[ \t]*\n/.test(v) ? null : plain;
-  const fm = policyFields(read);
+  const v = textOf(text), block = v && props.span(v), fm = block && policyFields(block.lines);
+  if (!block && v !== null && !/^---[ \t]*\n/.test(v)) return plain;
   if (!fm) return null;
+  const named = OWNER_KEYS.find(key => Object.hasOwn(fm, key)), permission = fm.orbit_permission;
   return {
-    owner: documentOwner(fm) || "",
-    permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
+    owner: named !== "Author" && fm[named] === UNCLEAR ? null : documentOwner(fm) || "",
+    permission: permission === UNCLEAR ? "owner" : typeof permission === "string" && permission ? permission : "team",
     editors: documentLogins(fm.orbit_editors),
     assignees: documentLogins(fm.orbit_assignees),
   };
