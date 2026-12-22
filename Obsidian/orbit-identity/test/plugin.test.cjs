@@ -85,6 +85,7 @@ function fixture(options = {}) {
   const window = new Element();
   window.setInterval = (callback, delay) => { const id = state.intervals.size + 1; state.intervals.set(id, { callback, delay }); return id; };
   window.clearInterval = (id) => state.intervals.delete(id);
+  Object.assign(window, { setTimeout, clearTimeout });
   class TFolder { constructor(folderPath) { this.path = folderPath; } }
   state.files.set("Notes", new TFolder("Notes"));
   class HostPlugin {
