@@ -281,6 +281,7 @@ class LifecycleMonitor {
   }
   async _settleRegistries({ cause = "", write = false, gate = () => ({ ready: true, reason: "", conflicts: new Set() }), extra = [], parse = [], trackSkipped = false } = {}) {
     const dec = await this.declarations(), report = [], unp = new Set(), sv = this.service, ad = this.app.vault.adapter;
+    const isRead = !dec.registries.length || await this.plugin.moves?.current?.() !== false;
     const cntO = { exists: p => sv.exists(p), configDir: this.app.vault.configDir || ".obsidian" };
     const resL = this.app.metadataCache?.resolvedLinks || {};
     for (const sp of dec.registries) {
@@ -293,6 +294,7 @@ class LifecycleMonitor {
       }
       const f = sv.fileAt(sp.path);
       if (!f) { e.state = "absent"; continue; }
+      if (!isRead) { Object.assign(e, { state: "pending", reason: "commits-unread" }); continue; }
       try {
         const ids = new Set(extra.map(o => o.id)), list = [...this.ops().filter(o => !ids.has(o.id)), ...extra];
         const fromOps = forwarder(movesOfOperations(list)), rems = removalsOfOperations(list);
