@@ -60,9 +60,9 @@ function slimItem(r, repo) {
   if (Number.isInteger(r.additions)) e.additions = r.additions;
   if (Number.isInteger(r.deletions)) e.deletions = r.deletions;
   if (Number.isInteger(r.changed_files)) e.changedFiles = r.changed_files;
-  if (r.locked === true) {
-    e.locked = true;
-    if (str(r.active_lock_reason)) e.lockReason = str(r.active_lock_reason);
+  if (typeof r.locked === "boolean") {
+    e.locked = r.locked;
+    e.lockReason = r.locked && str(r.active_lock_reason) || null;
   }
   if (typeof r.mergeable_state === "string" || typeof r.mergeable === "boolean") {
     e.merge = {
