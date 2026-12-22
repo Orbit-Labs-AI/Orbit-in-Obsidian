@@ -163,6 +163,7 @@ describe("the files of a pull", () => {
     for (const id of ["2", "3", "4"]) {
       if (id === "4") at.restart();
       assert.deepEqual(await putBack(at), [], id);
+      for (const part of ["fresh", "taken", "spent"]) assert.deepEqual(at.disk.fs.readdirSync(at.disk.at(`.git/orbit-sync/landing/${part}`)).filter(name => name !== "1"), [], `${part}: nothing is left of the pulls that came after it`);
       assert.deepEqual((await at.land({ id })).waits, [], id);
       isAfter(at, id);
     }
@@ -170,6 +171,17 @@ describe("the files of a pull", () => {
     assert.deepEqual(await putBack(at), []);
     isAfter(at);
     assert.deepEqual(at.left(), []);
+  });
+
+  it("are done with an old one also when Windows removes it only once its last reader closes it, and until then lets nobody look at it", async () => {
+    const at = vaultOf(BEFORE, [change("team/gone.md", text("gone\n"), null), change("a.md", text("one\n"), text("one by the team\n"))], { platform: "win32" }), leaving = new Set();
+    at.disk.faults.before("*", { times: Infinity }, ({ op, path, to }) => { if (leaving.has(path) || leaving.has(to)) throw Object.assign(new Error(`EPERM: operation not permitted, ${op}`), { code: "EPERM" }); });
+    at.disk.faults.after("unlink", { path: /landing\/taken\//, times: Infinity }, ({ path }) => { at.disk.outside.write(path, "old\n"); leaving.add(path); });
+    assert.deepEqual((await at.land()).waits, []);
+    for (const when of ["at the end of the pull", "in the next cycle"]) assert.deepEqual([await putBack(at), at.seen()["team/gone.md"], at.seen()["a.md"]], [[], undefined, "one by the team\n"], when);
+    for (const path of leaving) at.disk.outside.remove(path);
+    leaving.clear();
+    assert.deepEqual([await putBack(at), at.left()], [[], []]);
   });
 
   it("leave no old text that would take the place of a page which its writer moves or deletes afterwards", async () => {

@@ -38,7 +38,8 @@ class VaultFiles {
   }
 
   async discard(claim, spent) {
-    try { await this.fs.unlink(claim); } catch (err) { if (!isGone(err)) await ensureWrite(this.fs, spent, ""); }
+    await this.fs.unlink(claim).catch(() => {});
+    if (await isThere(this.fs, claim).catch(() => true)) await ensureWrite(this.fs, spent, "");
   }
 
   replace(p, was, next, options) {
@@ -78,10 +79,11 @@ class VaultFiles {
   }
 
   async returnTaken(keptIn) {
-    const folder = await this.scratch(), taken = nodePath.join(folder, TAKEN), back = [], kept = [];
+    const folder = await this.scratch(), at = (...parts) => nodePath.join(folder, ...parts), back = [], kept = [], left = new Set();
     if (!(await this.entriesIn(folder)).length) return { back, kept };
-    for (const { name: id } of await this.entriesIn(taken)) {
-      for (const p of await this.namesUnder(nodePath.join(taken, id))) {
+    const clear = (...parts) => this.fs.rm(at(...parts), { recursive: true, force: true }).then(() => true, () => false);
+    for (const { name: id } of await this.entriesIn(at(TAKEN))) {
+      for (const p of await this.namesUnder(at(TAKEN, id))) {
         const { file, fresh, claim, spent, discard } = await this.placesOf(id, p), target = nodePath.join(keptIn, ...p.split("/"));
         if (await isThere(this.fs, spent) || await sameFile(this.fs, fresh, file) || await sameFile(this.fs, claim, file)) { await discard().catch(() => {}); continue; }
         if (await place(this.fs, claim, file, discard).then(() => true, () => false)) { back.push(p); continue; }
@@ -89,8 +91,10 @@ class VaultFiles {
         await move(this.fs, claim, target);
         kept.push(p);
       }
+      if (!await clear(TAKEN, id)) left.add(id);
     }
-    for (const part of [taken, folder]) if (!await this.fs.rm(part, { recursive: true, force: true }).then(() => true, () => false)) break;
+    for (const part of [FRESH, SPENT]) for (const { name: id } of await this.entriesIn(at(part))) if (!left.has(id)) await clear(part, id);
+    if (!left.size) await clear();
     return { back, kept };
   }
 
