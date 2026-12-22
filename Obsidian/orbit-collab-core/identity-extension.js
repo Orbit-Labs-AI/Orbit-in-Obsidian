@@ -1077,14 +1077,14 @@ class IdentityExtension {
     if (has(fm0, "Author") && JSON.stringify(authors) === JSON.stringify(before)) return { path: p, authors };
     const check = fm => {
       this.assertNoteEdit(edit, fm);
-      if (excludedFolderOf(this.ws.scope?.excludedFolders, p)) throw new Error(t("This document is excluded by the shared scope."));
-      if (this.unsaved(file, raw)) throw new Error(t("Save the document's unsaved text before changing its author."));
+      if (excludedFolderOf(this.ws.scope?.excludedFolders, p)) throw refused(t("This document is excluded by the shared scope."), "HIDDEN_PATH");
+      if (this.unsaved(file, raw)) throw refused(t("Save the document's unsaved text before changing its author."), "CONFLICT");
     };
     check(fm0);
     const intent = await this.ws.audit({ action: "author-change-intent", actor, path: p, before: { Author: before, Owner: owner }, after: { Author: authors, Owner: owner } });
     await this.rewrite(file, fm => {
       check(fm);
-      if (authorRevision(fm) !== rev) throw new Error(t("Author changed while choosing; review the property again."));
+      if (authorRevision(fm) !== rev) throw refused(t("Author changed while choosing; review the property again."), "CONFLICT");
       return { Author: [...authors], ...(!hasOwner(fm) && owner ? { Owner: owner } : {}), updated: localDate() };
     });
     await this.ws.audit({ action: "author-change-completed", actor, path: p, intent });
@@ -1139,7 +1139,7 @@ class IdentityExtension {
     const skipped = { path: p, kind: null, changed: false, changes: [], details: [], kept: [], missing: [], skipped: "drawing" };
     if (drawing(p)) return skipped;
     const section = this.sectionOf(p);
-    if (!section) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
+    if (!section) throw refused(t("Orbit Split View is still loading. Try again in a moment."), "NOT_READY");
     await this.settleEditors(file);
     const props = L.props(), opts = { section, location: this.locationOf(p), path: p, fill: true, final: final === true };
     const text = await this.vault.read(file);
@@ -1169,14 +1169,14 @@ class IdentityExtension {
   }
   async normalizeAll({ dryRun = true, folder = "", limit, expected = null, final = false } = {}) {
     if (typeof dryRun !== "boolean" || typeof final !== "boolean" || typeof folder !== "string" || (limit !== undefined && (!Number.isInteger(limit) || limit <= 0))) {
-      throw new Error(t("document.normalizeAll takes dryRun (true or false), final (true or false), folder (a vault folder) and limit (a positive whole number)."));
+      throw refused(t("document.normalizeAll takes dryRun (true or false), final (true or false), folder (a vault folder) and limit (a positive whole number)."), "INVALID_ARGUMENT");
     }
     await this.plugin.access?.ready?.();
     const actor = this.actor();
-    if (!actor) throw new Error(t("Refresh your own Git identity first."));
-    if (!dryRun && !this.plugin.isAdmin?.(actor)) throw new Error(t("Only a maintainer can normalize the properties of all documents."));
-    if (this.normalizing) throw new Error(t("Document properties are already being normalized. Please wait."));
-    if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
+    if (!actor) throw refused(t("Refresh your own Git identity first."), "NOT_READY");
+    if (!dryRun && !this.plugin.isAdmin?.(actor)) throw refused(t("Only a maintainer can normalize the properties of all documents."), "FORBIDDEN");
+    if (this.normalizing) throw refused(t("Document properties are already being normalized. Please wait."), "CONFLICT");
+    if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw refused(t("Orbit Split View is still loading. Try again in a moment."), "NOT_READY");
     const base = folder.replace(/^\/+|\/+$/g, ""), span = this.plugin.logger?.span?.("properties.normalize-all", { dryRun });
     let files = this.vault.getMarkdownFiles().filter(f => (!base || f.path.startsWith(`${base}/`)) && this.normalizable(f.path)).sort((a, b) => a.path.localeCompare(b.path));
     if (limit) files = files.slice(0, limit);

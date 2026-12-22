@@ -166,13 +166,13 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "document.reviewers": return ext.setReviewers(args.path, { set: args.set ?? null });
     case "document.authors": return ext.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
     case "document.normalize": return ext.normalizeDocument(args.path, { final: args.final === true });
-    case "document.normalizeAll": return ext.normalizeAll({ dryRun: dry(), final: args.final === true, folder: args.folder ?? "", limit: args.limit });
+    case "document.normalizeAll": return ext.normalizeAll(args);
     case "document.update":
       if (typeof ws.updateDocument !== "function") throw refuse(t("Document updates are unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       await assertWriteAccess(plugin, "edit", args.path, await docForPath(plugin.app, args.path));
       return ws.updateDocument(args.path, args.patch, args.expectedHash);
     case "maintenance.status": return require("./maintenance").status(plugin);
-    case "maintenance.clean": return require("./maintenance").clean(plugin, { dryRun: dry(), shared: args.shared ?? false });
+    case "maintenance.clean": return require("./maintenance").clean(plugin, args);
     case "access.get": case "access.check": case "access.set": case "access.remove": return plugin.access.request(operation, args);
     case "board.layout.get":
       if (typeof ws.boardLayout !== "function") throw coded(t("Update Orbit Identity to save the whiteboard layout."), "ORBIT_BOARD_LAYOUT_UNSUPPORTED");

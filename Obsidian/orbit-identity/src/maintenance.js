@@ -7,7 +7,7 @@ const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { REFUSALS } = require("../../orbit-collab-core/properties");
-const { OrbitModal, fail, div, span, pluginApi, openNote, button, banner, listRow, windowed, messageOf } = require("./ui");
+const { OrbitModal, fail, refuse, div, span, pluginApi, openNote, button, banner, listRow, windowed, messageOf } = require("./ui");
 const { waitForSyncPause } = require("./store-ops");
 
 const DAY = 86400000;
@@ -157,15 +157,15 @@ async function rebuild(plugin) {
 }
 
 async function clean(plugin, { dryRun = true, shared = false } = {}) {
-  if (typeof dryRun !== "boolean" || typeof shared !== "boolean") fail("maintenance.clean takes dryRun and shared (true or false).");
+  if (typeof dryRun !== "boolean" || typeof shared !== "boolean") throw refuse(t("maintenance.clean takes dryRun and shared (true or false)."), "INVALID_ARGUMENT");
   const actor = plugin.getActor();
-  if (!actor) fail("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
-  if (shared && !plugin.isAdmin(actor)) fail("Only a maintainer can clean up shared files.");
+  if (!actor) throw refuse(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
+  if (shared && !plugin.isAdmin(actor)) throw refuse(t("Only a maintainer can clean up shared files."), "FORBIDDEN");
   const items = shared ? await sharedItems(plugin) : await deviceItems(plugin);
   if (dryRun) return { dryRun, shared, blocked: blocked(plugin), items };
   const reason = blocked(plugin);
-  if (reason) throw new Error(reason);
-  if (plugin.cleaning) fail("Orbit is already cleaning up. Please wait.");
+  if (reason) throw refuse(reason, "NOT_READY");
+  if (plugin.cleaning) throw refuse(t("Orbit is already cleaning up. Please wait."), "CONFLICT");
   plugin.cleaning = true;
   const spanLog = plugin.logger?.span?.("maintenance.clean", { shared });
   const done = [], failed = [];
