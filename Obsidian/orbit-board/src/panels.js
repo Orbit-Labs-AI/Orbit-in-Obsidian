@@ -92,7 +92,11 @@ const shortTime = v => {
 };
 
 function openDetailOf(view, kind, id, opts) {
-  if (typeof view.openDetail === "function") return view.openDetail(kind, id, opts);
+  if (typeof view.openDetail === "function") {
+    if (!view.openDetail(kind, id, opts)) return false;
+    const snap = view.plugin.snapshot();
+    return (kind === "decision" ? snap.decisions : snap.tasks).some(record => record.id === id);
+  }
   return kind === "decision" ? view.plugin.openDecision(id, opts) : view.plugin.openTask(id, opts);
 }
 
@@ -423,7 +427,7 @@ const mentionsPanel = {
     const link = rowAction(actions, `${rec.id}-link`, {
       icon: "link", label: t("Link to task"), action: "link-to-task",
       disabled: blocked || Boolean(acc.link), title: acc.link?.text || "",
-      onClick: () => this.attemptMention(rec.id, "Link to task", () => this.plugin.linkMention(rec), link),
+      onClick: () => this.attemptMention(rec.id, "Link to task", mark => this.plugin.linkMention(rec, mark), link),
     });
     wireMenu(this, row, actions, rec.id, () => [
       { title: "Open details", icon: "panel-right-open", action: () => openDetailOf(this, "task", rec.id) },
@@ -451,6 +455,7 @@ const mentionsPanel = {
       const api = this.plugin.provider();
       if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
       await api.workspace.openSource(rec.id);
+      return true;
     });
   },
   showDocumentTasks(path) { this.setSearch(path); this.selectTab("tasks", ""); },
@@ -458,9 +463,9 @@ const mentionsPanel = {
   async attemptMention(id, label, action, ctrl = null) {
     const { runBusy } = kitLoading(), { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
     try {
-      if (ctrl?.isConnected) await runBusy(ctrl, () => action(), { deadlineMs: MENTION_ACTION_DEADLINE_MS });
-      else await action();
-      if (["Convert to task", "Link to task", "Propose decision", "Open source"].includes(label)) this.markMentionRead?.(id);
+      const mark = this.mentionReadAction(id);
+      const done = ctrl?.isConnected ? await runBusy(ctrl, () => action(mark), { deadlineMs: MENTION_ACTION_DEADLINE_MS }) : await action(mark);
+      if (done) this.markMentionRead(id, mark);
       if (this.mentionErrors?.delete(id)) this.refreshSafely(true);
     } catch (err) {
       if (err?.code === LOAD_TIMEOUT_CODE) return;
@@ -957,7 +962,10 @@ const postsPanel = {
       : plainLine(topic.title) || t("Untitled topic");
     const { row, marks, actions } = panelRow(this, parent, {
       focusKey: `${key}-open`, className: "orbit-board-post orbit-board-thread",
-      onOpen: nav ? () => { if (this.postsUnread?.has(topicKeyOf(topic))) this.markTopicRead?.(topic); runView(this, "Open discussion", nav); } : null,
+      onOpen: nav ? () => runView(this, "Open discussion", async () => {
+        const mark = this.postsUnread?.has(topicKeyOf(topic)) && this.topicReadAction(topic);
+        if (await nav() !== false && mark) mark();
+      }) : null,
       kind: { icon, label: t(label) }, trail: kind === "decision" ? "" : postTrail(topic, path),
       title: about, titleTip: about, unread: this.postsUnread?.has(topicKeyOf(topic)),
       people: authorsOf(topic), snapshot: snap, time: topic.last,
@@ -1432,7 +1440,7 @@ class DecisionSummaryModal extends BoardModal {
   onClose() { this.stopSummary?.(); super.onClose(); }
 }
 
-async function linkMention(plugin, record) {
+async function linkMention(plugin, record, onLinked = null) {
   const api = plugin.writableProvider(), cur = api.get("task", record.id);
   if (!cur || conflicted(cur) || !same(cur.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
   const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
@@ -1450,6 +1458,7 @@ async function linkMention(plugin, record) {
       if (!task) throw new Error("Native task not found; refresh the watched folders.");
       if (task.source?.path) await assertNoteAccess(plugin.app, live, task.source.path, { action: "edit", doc: docPolicyOf(task) });
       await live.workspace.linkMention(record.id, id, task.heads);
+      onLinked?.();
     },
   });
 }
@@ -1823,8 +1832,10 @@ const noticesPanel = {
     this.renderData();
   },
   async jumpNotice(item, target) {
-    if (item.record) await markNoticeRead(this, item);
-    return target.run();
+    const actor = this.plugin.provider()?.getActor(), api = nApi(this), row = item.row;
+    if (await target.run() === false || !item.record || !actor || !api) return;
+    if (this.plugin.provider()?.getActor() !== actor || nApi(this) !== api || api.notices()?.actor !== actor || item.row !== row) return;
+    await markNoticeRead(this, item);
   },
   async archiveNotice(item) {
     const st = this.noticeVisit(), api = nApi(this);

@@ -11,9 +11,9 @@ const REVIEW_OPTION_IDS = reviewMod.OPTIONS.map(o => o.id).join(",");
 const { layout } = require("../../orbit-core/collab/placement");
 const { lf } = require("./git");
 
-const DEFAULT_MEMBER_ROOT = "团队/成员与分工", MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const { boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT } = require("../../orbit-core/collab/board-page");
 const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096, decoder = new TextDecoder("utf-8", { fatal: true });
-const LOGIN_TAIL = / \(@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\)$/i, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
 const BLOCK_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*[ \t]*$/, QUOTE_BLANK = /^(?:[ \t]{0,3}>[ \t]?)+$/;
@@ -21,31 +21,7 @@ const RESERVED_MENTIONS = new Set(["all", "everyone"]);
 const LINK = /(!?)\[\[([^[\]\n]+)\]\]|(!?)\[([^[\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)|"file"\s*:\s*"((?:[^"\\\n]|\\.)*)"/g;
 
 const managedPath = p => (typeof p !== "string" || !p ? "" : inStore(p) ? "store" : /^attachments\/清单\.json$/i.test(p) ? "index" : "");
-const boardKind = page => (page === "个人看板.md" ? "personal-board" : "personal-tasks");
-const folderKey = v => String(v).normalize("NFKC").toLowerCase();
 const stemOf = p => String(p).split("/").pop().replace(/\.md$/i, "");
-
-function boardPage(path, memberRoot) {
-  if (typeof path !== "string" || typeof memberRoot !== "string" || !memberRoot) return null;
-  const root = memberRoot.replace(/\/+$/, "");
-  if (path.length <= root.length + 1 || path.slice(0, root.length).toLowerCase() !== root.toLowerCase() || path[root.length] !== "/") return null;
-  const rest = path.slice(root.length + 1).split("/");
-  if (rest.length !== 2) return null;
-  const login = LOGIN_TAIL.exec(rest[0])?.[1], page = rest[1];
-  if (!login || !(page === "任务与待办.md" || page === "个人看板.md" || /^已完成任务 \d{4} Q[1-4]\.md$/.test(page))) return null;
-  return { login: login.toLowerCase(), folder: rest[0], page };
-}
-
-function memberFolderOk(board, members) {
-  const m = board && Array.isArray(members) && members.find(x => x?.id === board.login);
-  return Boolean(m && typeof m.label === "string" && m.label) && folderKey(board.folder) === folderKey(`${m.label} (@${m.id})`);
-}
-
-function memberRootOf(settings) {
-  const v = settings && typeof settings === "object" ? settings.memberRoot : undefined;
-  return typeof v === "string" && v.length > 0 && v.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(v)
-    && v.split("/").every(p => p && p === p.trim() && p !== "." && p !== ".." && !p.startsWith(".")) ? v : DEFAULT_MEMBER_ROOT;
-}
 
 function textOf(v) {
   if (v === null || v === undefined) return null;
@@ -89,12 +65,7 @@ function notePolicy(text) {
   };
 }
 
-function noteKind(text, page = "") {
-  const hit = readFm(text);
-  if (!hit) return "";
-  if (Object.hasOwn(hit.fm, "orbit_kind")) return typeof hit.fm.orbit_kind === "string" ? hit.fm.orbit_kind : "";
-  return page && hit.v.includes(MANAGED_NOTICE) ? boardKind(page) : "";
-}
+function noteKind(text, page = "") { return boardNoteKind(textOf(text), page); }
 
 const rawBytes = v => (Buffer.isBuffer(v) ? v : Buffer.from(String(v), "utf8"));
 const sameRaw = (a, b) => a != null && b != null && rawBytes(a).equals(rawBytes(b));
