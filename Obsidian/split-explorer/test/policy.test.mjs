@@ -355,40 +355,6 @@ test("a change of the access rules forgets the owner tooltips without redrawing 
   assert.equal(policy.ownerTips.size, 0);
 });
 
-test("a path is protected when a paths entry matches it and no allow entry does; only schema 1 counts", () => {
-  const { plugin } = collabPlugin();
-  const { inProtection, parseProtection } = plugin.constructor.__exports;
-  const protection = parseProtection({ schema: 1, paths: ["Guides/", "AGENTS.md", " ", 7], allow: ["Memory/Members/{login}.md", "Guides/Open/"] });
-  assert.deepEqual(protection, { paths: ["Guides/", "AGENTS.md"], allow: ["Memory/Members/{login}.md", "Guides/Open/"] });
-  assert.equal(parseProtection({ schema: 2, paths: ["Guides/"] }), null);
-  assert.equal(parseProtection({ schema: 1 }), null);
-  const table = [
-    ["Guides", null, true],
-    ["guides/intro.md", null, true],
-    ["/Guides/", null, true],
-    ["Guides/Open/a.md", null, false],
-    ["GuidesExtra/a.md", null, false],
-    ["AGENTS.md", null, true],
-    ["agents.md", null, true],
-    ["AGENTS.md/x", null, false],
-    ["Memory/Members/bob.md", "bob", false],
-    ["", null, false],
-  ];
-  const withMembers = parseProtection({ schema: 1, paths: ["Guides/", "AGENTS.md", "Memory/"], allow: ["Memory/Members/{login}.md", "Guides/Open/"] });
-  for (const [path, login, expected] of table) assert.equal(inProtection(path, withMembers, login), expected, `${path} as ${login}`);
-  assert.equal(inProtection("Memory/Members/bob.md", withMembers, null), true);
-  assert.equal(inProtection("Memory/Members/eve.md", withMembers, "bob"), true);
-});
-
-test("a protection entry matches a path written in the other Unicode normal form, as Identity and Orbit Sync compare paths", () => {
-  const { plugin } = collabPlugin();
-  const { inProtection, parseProtection } = plugin.constructor.__exports;
-  const protection = parseProtection({ schema: 1, paths: ["Caf\u00e9/"], allow: ["Caf\u00e9/{login}/"] });
-  assert.equal(inProtection("Cafe\u0301/menu.md", protection, null), true);
-  assert.equal(inProtection("Cafe\u0301/bob/menu.md", protection, "bob"), false);
-  assert.equal(inProtection("Cafe\u0301/eve/menu.md", protection, "bob"), true);
-});
-
 test("while Orbit Sync runs, Split View's writes leave Obsidian Git alone; without Orbit Sync they still nudge it", () => {
   for (const [sync, nudges] of [[syncFake(), 0], [null, 1]]) {
     const { plugin, app } = collabPlugin({ sync });

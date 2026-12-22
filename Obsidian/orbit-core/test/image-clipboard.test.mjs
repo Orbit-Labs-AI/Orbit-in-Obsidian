@@ -90,6 +90,24 @@ test("normalizeSvgMarkup ensures xmlns and numeric width/height derived from vie
   assert.doesNotMatch(pct.markup, /100%/);
 });
 
+test("copying an SVG reads only root dimensions, not stroke, metadata or quoted label text", () => {
+  const cases = [
+    ['<svg stroke-width="1.5" viewBox="0 0 24 24"/>', 24, 24],
+    ['<svg stroke-width="2" width="300" height="200"/>', 300, 200],
+    ['<svg data-width="7" data-height="9" width="300" height="200"/>', 300, 200],
+    ['<svg data-viewBox="0 0 1 2" data-xmlns="other" viewBox="0 0 300 200"/>', 300, 200],
+    [`<svg aria-label="a > b width='3'" width="100%" viewBox="0 0 300 200"/>`, 300, 200],
+  ];
+  for (const [svg, w, h] of cases) {
+    const { width, height, markup } = clip.normalizeSvgMarkup(svg);
+    assert.deepEqual([width, height], [w, h], svg);
+    assert.ok(markup.includes(' xmlns="http://www.w3.org/2000/svg"'));
+    assert.ok(markup.includes(` width="${w}"`) && markup.includes(` height="${h}"`));
+    if (svg.includes("aria-label")) assert.ok(markup.includes(`aria-label="a > b width='3'"`));
+    assert.doesNotMatch(markup, /100%/);
+  }
+});
+
 test("fitScale caps canvas dimensions at 4096px and 16MP", () => {
   assert.equal(clip.fitScale(960, 700, 2), 2);
   const big = clip.fitScale(5000, 3000, 2);

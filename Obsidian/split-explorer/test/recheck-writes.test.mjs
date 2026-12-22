@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDevice, identityWith, TEAM_FILES } from "./vault-device.mjs";
+import { createDevice, identityWith, TEAM_FILES, watchConfirm } from "./vault-device.mjs";
 
 const original = "Work/初稿.md";
 const destination = "Other/初稿.md";
@@ -21,20 +21,12 @@ async function open(t) {
 }
 
 async function askRestore(d) {
-  let confirm;
-  d.obsidian.Setting.prototype.addButton = function (build) {
-    let primary = false;
-    build({
-      setButtonText() { return this; },
-      setCta() { primary = true; return this; },
-      onClick(fn) { if (primary) confirm = fn; return this; },
-    });
-    return this;
-  };
+  const confirmed = watchConfirm(d);
   await d.on(d.plugin.moveToFolder(d.items(original), d.item("Other")));
   const [entry] = await d.history();
   assert.equal(d.text(destination), body);
   await d.on(d.plugin.restore(entry));
+  const confirm = confirmed();
   assert.equal(typeof confirm, "function");
   return confirm;
 }

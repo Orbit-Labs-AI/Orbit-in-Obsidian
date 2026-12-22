@@ -326,11 +326,12 @@ export function createVaultClasses(clock) {
   return { ...kit, TAbstractFile, TFile, TFolder, FileSystemAdapter, Vault };
 }
 
-export function createVault(disk, { clock = createClock(), configDir = CONFIG_FOLDER, classes = createVaultClasses(clock), trash } = {}) {
+export function createVault(disk, { clock = disk.clock ?? createClock(), configDir = CONFIG_FOLDER, classes = createVaultClasses(clock), trash } = {}) {
+  disk.gate?.attachClock(clock);
   const adapter = createAdapter(disk, { clock, trash });
   Object.setPrototypeOf(adapter, classes.FileSystemAdapter.prototype);
   const vault = new classes.Vault(adapter, { disk, configDir });
-  Object.defineProperty(vault, "classes", { value: classes });
+  Object.defineProperties(vault, { classes: { value: classes }, clock: { value: clock } });
   return vault;
 }
 

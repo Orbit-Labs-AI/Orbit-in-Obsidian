@@ -75,6 +75,103 @@ test("a kept Mermaid drawing is keyed by its source, and by its width only for w
   }
 });
 
+test("Mermaid remembers only the last 400 successful drawings under the current theme", async (t) => {
+  const dom = createDomHarness();
+  const mermaid = fakeMermaid([]);
+  const slow = Promise.withResolvers();
+  const original = mermaid.render;
+  mermaid.render = async function (id, text, el) {
+    if (text === "pending") await slow.promise;
+    if (text === "broken") throw new Error("broken");
+    return original.call(this, id, text, el);
+  };
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { dom, mermaid });
+  const plugin = new DiagramsPlugin(createFakeApp());
+  t.after(() => { slow.resolve(); if (!plugin.unloaded) plugin.onunload(); restoreGlobals(); });
+  await plugin.onload();
+  await plugin.loadRenderer();
+  const pending = mermaid.render("stale-id", "pending");
+  dom.doc.body.classList.add("theme-dark");
+  plugin.themeEpoch++;
+  plugin.refreshTheme();
+  slow.resolve();
+  await pending;
+  assert.equal(plugin.sources.has("stale-id"), false);
+  await assert.rejects(mermaid.render("failed-id", "broken"), /broken/);
+  assert.equal(plugin.sources.has("failed-id"), false);
+  for (let i = 0; i <= 400; i++) await mermaid.render(`diagram-${i}`, "flowchart LR\nA-->B");
+  assert.equal(plugin.sources.size, 400);
+  assert.equal(plugin.sources.has("diagram-0"), false);
+  assert.equal(plugin.sources.has("diagram-400"), true);
+  const late = mermaid.render("late-answer", "flowchart LR\nB-->D");
+  plugin.onunload();
+  await late;
+  assert.equal(plugin.sources.size, 0);
+  assert.equal(plugin.renderCache.size, 0);
+});
+
+test("heatmaps use the palette of the window that contains the SVG, including cached draws", async (t) => {
+  const dom = createDomHarness(), popout = createDomHarness();
+  popout.doc.body.classList.add("theme-dark");
+  const calls = [];
+  const mermaid = fakeMermaid(calls);
+  const { DiagramsPlugin, parseHeatmap, restoreGlobals } = loadDiagrams(["DiagramsPlugin", "parseHeatmap"], { dom, mermaid });
+  const app = createFakeApp();
+  app.workspace._leaves.push({ view: { containerEl: popout.doc.body } });
+  const plugin = new DiagramsPlugin(app);
+  t.after(() => { plugin.onunload(); restoreGlobals(); });
+  await plugin.onload();
+  await plugin.loadRenderer();
+  const src = "heatmap\ncolumns [A]\nrow R [2]";
+  const svg = popout.doc.createElement("svg");
+  svg.setAttribute("id", "popout-id");
+  popout.doc.body.appendChild(svg);
+  const palette = plugin.paletteFor.bind(plugin);
+  let dark;
+  plugin.paletteFor = doc => {
+    const entry = palette(doc);
+    dark = entry.palette.dark;
+    return entry;
+  };
+  plugin.drawHeatmap(parseHeatmap(src), "popout-id");
+  assert.equal(dark, true);
+  await mermaid.render("main-render", src, dom.doc.createElement("div"));
+  await mermaid.render("popout-render", src, popout.doc.createElement("div"));
+  assert.equal(calls.length, 2);
+});
+
+test("identical heatmap bodies keep their own front matter when the second drawing finishes first", async (t) => {
+  const mermaid = fakeMermaid([]);
+  const first = Promise.withResolvers(), parsed = Promise.withResolvers();
+  let definition;
+  mermaid.detectType = () => "heatmap";
+  mermaid.registerExternalDiagrams = ([type]) => { definition = type; };
+  mermaid.render = async (id, text) => {
+    const { diagram } = await definition.loader();
+    const body = text.split("---\n").at(-1);
+    diagram.db.clear();
+    diagram.db.setDiagramTitle(/title: (.*)/.exec(text)[1]);
+    await diagram.parser.parse(body);
+    if (id === "first-id") { parsed.resolve(); await first.promise; }
+    diagram.renderer.draw(body, id, "1", diagram);
+    return { svg: `<svg id="${id}"></svg>` };
+  };
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"], { mermaid });
+  const plugin = new DiagramsPlugin(createFakeApp());
+  t.after(() => { first.resolve(); plugin.onunload(); restoreGlobals(); });
+  await plugin.onload();
+  await plugin.loadRenderer();
+  const titles = {};
+  plugin.drawHeatmap = (model, id) => { titles[id] = model.title; };
+  const draw = (id, title) => mermaid.render(id, `---\ntitle: ${title}\n---\nheatmap\ncolumns [A]\nrow R [2]`);
+  const pending = draw("first-id", "Sales");
+  await parsed.promise;
+  await draw("second-id", "Costs");
+  first.resolve();
+  await pending;
+  assert.deepEqual(titles, { "first-id": "Sales", "second-id": "Costs" });
+});
+
 test("Mermaid layout runs in the next frame of the diagram's own window", async () => {
   const dom = createDomHarness();
   const popout = createDomHarness();
