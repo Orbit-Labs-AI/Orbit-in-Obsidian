@@ -108,6 +108,11 @@ for (const [reviewers, verdict] of [[["carol"], "changes-requested"], [["bob", "
       const bob = await team.device("bob");
       assert.equal(bob.row().canReview, false);
     }
+    if (verdict === "approved") {
+      assert.equal((await ask(alice)).state, "pending");
+      await team.sync();
+      assert.equal((await carol.step("approved", { expected: "pending" })).state, "approved");
+    }
   });
 }
 

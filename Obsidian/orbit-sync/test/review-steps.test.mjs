@@ -88,3 +88,13 @@ test("a replacement review syncs only for a current reviewer missing from the pr
   };
   assert.equal(testChange("alice", alice.text()), false, "a live decision that already accepts Alice stays");
 });
+
+test("Sync recognizes a stale approval corrected to the recorded changes request, but not another actor's edits", async t => {
+  const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+  await bob.run(reviews => reviews.request(PAGE));
+  await bob.step("changes-requested");
+  const before = bob.text().replace("!warning", "!success").replace("bob 要求修改", "bob 已审阅通过");
+  const testChange = await judge(bob, before);
+  assert.equal(testChange("alice", bob.text()), false);
+  assert.equal(testChange("bob", bob.text().replace("bob 要求修改", "bob 改过了")), false);
+});

@@ -140,6 +140,13 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const newDec = id => replaceable && pageDecision(ask(id), path);
   let asked = "";
   try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch {}
+  if (!legacy && liveReview(oldDec) && oldDec.home === path && nextDec === info.decisionId && oldDec.review
+    && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
+    const to = oldDec.review.state;
+    const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
+    const planned = props.plan(before);
+    if (mayWrite && !planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, nextDec)))) return to;
+  }
   for (const to of MOVES[info.state] || []) {
     if (!reviewMod.canStepReview(info, to, actor, { requester: asked })) continue;
     let id = info.decisionId || undefined;

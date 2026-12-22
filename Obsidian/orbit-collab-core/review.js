@@ -1,6 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
-const { TFile, parseYaml } = require("obsidian");
+const { TFile, parseYaml, Notice } = require("obsidian");
+const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../orbit-core/storage/open-editor");
 const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
@@ -12,7 +13,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
-  PENDING_CALLOUT, reviewAttachment, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+  PENDING_CALLOUT, reviewAttachment, staleBanner, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
@@ -28,6 +29,7 @@ const propsRefusal = (path, refused) => new Error(
 );
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
+const RETRY_MS = 60000;
 const CHOICES = Object.freeze({ approved: "approve", "changes-requested": "revise" });
 const newestValue = list => list.reduce((a, b) => ((cmpTime(b.at, a.at) || (b.event > a.event ? 1 : -1)) > 0 ? b : a)).value;
 
@@ -35,11 +37,14 @@ class ReviewService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
+      repairs: new Map(), tried: new WeakMap(),
       watching: false, indexComplete: false, callouts: new Map(), hooks: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
   dispose() {
     this.disposed = true;
+    for (const timer of this.repairs.values()) clearTimeout(timer);
+    this.repairs.clear();
     this.queues.clear();
     this.callouts.clear();
     this.hooks.clear();
@@ -69,6 +74,7 @@ class ReviewService {
       else this.dropCallout(file.path);
     }
     if (this.pages && file) { if (cand) this.pages.add(file); else this.pages.delete(file); }
+    if (cand && this.callouts.get(file.path)?.decisionId) this.mendLater(file, this.describe(file), true);
   }
   dropCallout(p) {
     const id = this.callouts.get(p)?.decisionId, pages = this.hooks.get(id);
@@ -235,7 +241,7 @@ class ReviewService {
       const fm = this.frontmatterOf(f);
       if (!isReviewCandidate(fm) || !this.allowed(f.path)) continue;
       const row = this.describe(f, fm, byPage);
-      if (row) rows.push(row);
+      if (row) { rows.push(row); this.mendLater(f, row); }
     }
     return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
   }
@@ -321,32 +327,76 @@ class ReviewService {
       if (cur && !MOVES[cur.state].includes(to) && cur.state !== to) throw new Error(t("This review changed. Review the page again before choosing."));
       return { banner: bannerLine(to, reviewersOf(fm), actor, decisionId, { legacy: leg }), patch: leg ? legacyPatch(to, (cur || info).round, decisionId) : null };
     };
-    let nextText;
-    try { nextText = await this.rewrite(file, buildChange, raw); }
-    catch (err) {
-      if (err?.message === t("This review changed. Review the page again before choosing.")) {
-        const latest = await this.app.vault.read(file);
-        const latestFm = props.parse(latest).frontmatter;
-        const latestInfo = this.describe(file, latestFm);
-        if (latestInfo && (latestInfo.state === to || MOVES[latestInfo.state].includes(to))) {
-          nextText = await this.rewrite(file, buildChange, latest);
-        } else throw err;
-      } else throw err;
+    let row;
+    try {
+      const nextText = await this.rewrite(file, buildChange, raw);
+      row = this.describe(file, props.parse(nextText).frontmatter);
+    } catch (error) {
+      const decision = this.plugin.api.get("decision", decisionId);
+      const proof = decision && replay(decision, this.ballotsOf(decision));
+      if (!decision?.history?.length || proof.state !== to || proof.by !== actor) throw error;
+      const current = this.describe(file, parsed.frontmatter);
+      row = current?.decisionId === decisionId && current.state === to ? { ...current, bannerPending: true }
+        : { ...info, ...proof, decisionId, bannerPending: true, next: [], waiting: waitsFor({ ...info, ...proof }, actor, info.requester) };
+      if (!this.disposed) {
+        this.mendLater(file, row, true, writeLegacy ? { stamp: digest(raw), actor, to } : null);
+        new Notice(t("Your review was recorded. Orbit will retry updating the banner without replacing your edits."));
+      }
     }
     if (!this.disposed) {
       this.app.workspace.trigger("orbit-reviews:changed", file.path);
       this.app.workspace.trigger("orbit-collab:changed");
     }
-    return this.describe(file, props.parse(nextText).frontmatter) || { ...info, state: to, decisionId, next: MOVES[to] };
+    return row || { ...info, state: to, decisionId, next: MOVES[to] };
+  }
+  mendLater(file, row, saved = false, legacy = null) {
+    const p = file.path;
+    if (this.disposed || this.repairs.has(p) || !row?.canRequest || (!legacy && !staleBanner(row, this.callouts.get(p), this.plugin.getActor()))) return;
+    if (!saved && Date.now() < this.tried.get(file)) return;
+    const timer = setTimeout(() => {
+      this.tried.set(file, Date.now() + RETRY_MS);
+      this.enqueue(p, () => this.mend(p, file, row.decisionId, legacy))
+        .catch(error => this.plugin.logger?.warn?.("review.banner-deferred", { error: error.message }))
+        .finally(() => this.repairs.delete(p));
+    }, 0);
+    this.repairs.set(p, timer);
+  }
+  async mend(p, file, id, legacy) {
+    if (this.disposed || this.file(p) !== file) return;
+    await this.plugin.access?.ready?.();
+    await (this.plugin.refresh?.() ?? this.plugin.currentRefresh?.());
+    if (this.disposed || this.plugin.journalError || this.file(p) !== file) return;
+    const { raw, parsed } = await this.readFresh(file);
+    const change = fm => {
+      const row = this.describe(file, fm), actor = this.plugin.getActor();
+      if (this.disposed || file.path !== p || row?.decisionId !== id || !row.canRequest || row.incomplete) return null;
+      if (legacy) {
+        if (!legacyReview(fm) || digest(raw) !== legacy.stamp || actor !== legacy.actor || !row.next.includes(legacy.to)) return null;
+        const decision = this.plugin.api.get("decision", id), proof = decision && replay(decision, this.ballotsOf(decision));
+        if (proof?.state !== legacy.to || proof.by !== actor) return null;
+        return { banner: bannerLine(proof.state, row.reviewers, actor, id, { legacy: true }), patch: legacyPatch(proof.state, row.round, id) };
+      }
+      if (!staleBanner(row, readCallout(raw), actor) || (CHOICES[row.state] ? !row.canReview : row.state === "revised" && !row.canRevise)) return null;
+      return { banner: bannerLine(row.state, row.reviewers, actor, id) };
+    };
+    if (!change(parsed.frontmatter)) return;
+    await this.rewrite(file, fm => {
+      const update = change(fm);
+      if (!update) throw new Error(t("This review changed. Review the page again before choosing."));
+      return update;
+    }, raw);
+    if (!this.disposed) this.app.workspace.trigger("orbit-reviews:changed", p);
   }
 
   async rewrite(file, change, expectedRaw = null) {
+    const p = file.path;
+    if (this.app.workspace?.getLeavesOfType && await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED));
     await this.settleEditors(file, expectedRaw);
     const expectedDigest = expectedRaw === null ? null : digest(expectedRaw), opts = this.planOptions(file.path);
     let written = "", replaced = "";
     await this.app.vault.process(file, raw => {
       replaced = raw;
-      if (expectedDigest && digest(raw) !== expectedDigest) throw new Error(t("This review changed. Review the page again before choosing."));
+      if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
       const read = props.parse(raw), { banner, patch = null } = read.refused ? {} : change(read.frontmatter);
       const res = read.refused ? read : props.plan(raw, { ...opts, patch });
       if (res.refused) throw propsRefusal(file.path, res.refused);

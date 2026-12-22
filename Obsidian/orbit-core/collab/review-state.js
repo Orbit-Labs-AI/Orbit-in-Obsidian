@@ -123,6 +123,12 @@ const legacyPatch = (state, round, decisionId) => ({
   status: state === "approved" ? undefined : "review",
 });
 
+function staleBanner(row, callout, actor) {
+  if (!actor || row?.by !== actor || row.incomplete || !row.decisionId || !callout?.line || callout.decisionId !== row.decisionId || callout.state === row.state) return false;
+  const line = callout.line.replace(/\][+-]/, "]");
+  return ["", ...row.reviewers].some(by => bannerLine(callout.state, row.reviewers, by, row.decisionId) === line);
+}
+
 function reviewAttachment(fm, state, id, restart = false) {
   const legacy = legacyReview(fm);
   if (legacy && !restart) return { patch: { orbit_review_decision: id } };
@@ -145,6 +151,6 @@ function recolor(raw, state, decisionId) {
 
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
-  reviewRequester, missingReviewer, waitsFor, canStepReview, reviewAttachment, bannerLine, withBanner, legacyPatch, recolor,
+  reviewRequester, missingReviewer, waitsFor, canStepReview, reviewAttachment, staleBanner, bannerLine, withBanner, legacyPatch, recolor,
   STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };

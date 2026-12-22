@@ -5,7 +5,6 @@ module.exports = Object.assign({}, require("./common"), require("../shared/loadi
   "Mark revised": "已修改",
   "Reopen review": "重新审阅",
   "Round {n}": "第 {n} 轮",
-  "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
   "Reviewers": "审阅人",
   "Page review": "审阅",
   "Review trajectory": "审阅轨迹",
