@@ -180,7 +180,7 @@ test("a pane whose last row is archived folds only after that row has left, so t
   } finally { env.done(); }
 });
 
-test("a vote that becomes incomplete after the inbox opened shows the hold, not a partial count or a quick vote", async () => {
+test("a vote that becomes incomplete hides the count but still lets other members vote", async () => {
   const env = await viewsEnv();
   try {
     const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
@@ -189,7 +189,7 @@ test("a vote that becomes incomplete after the inbox opened shows the hold, not 
     const api = identityApi({ records: { decision: [decision] } });
     let revision = 1;
     api.journalRevision = () => revision;
-    api.held = () => ({ records: revision === 1 ? [] : [{ kind: "ballot", id: "d1--bob" }] });
+    api.held = () => ({ records: revision === 1 ? [] : [{ kind: "ballot", id: revision === 2 ? "d1--bob" : "d1--alice" }] });
     const plugin = inboxPlugin(env, { api });
     plugin.decisionsApi = () => ({ vote: () => {} });
     const view = openView(env, env.ReminderView, plugin);
@@ -201,6 +201,11 @@ test("a vote that becomes incomplete after the inbox opened shows the hold, not 
     assert.match(held.textContent, /选票|cannot be read/);
     assert.doesNotMatch(held.textContent, /0\/1/);
     assert.ok(!held.querySelector('[data-action="vote:yes"]'));
+    revision++;
+    const other = card();
+    assert.match(other.textContent, /选票|cannot be read/);
+    assert.doesNotMatch(other.textContent, /0\/1/);
+    assert.ok(other.querySelector('[data-action="vote:yes"]'));
     await view.onClose();
   } finally { env.done(); }
 });
