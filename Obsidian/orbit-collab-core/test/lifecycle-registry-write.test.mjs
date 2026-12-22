@@ -14,6 +14,28 @@ async function maintainer(t, { files = {}, sync = null } = {}) {
   t.after(() => device.dispose());
   return device.start();
 }
+test("a pulled registry keeps its notes while the new files are still missing from the index", async t => {
+  const device = await maintainer(t), note = "Notes/new.md", picture = "Attachments/new.png";
+  const pulled = manifest([row(picture, [note]), row("Attachments/old.png", [note])]);
+  device.put(REGISTRY, pulled);
+  device.put(note, "![[Attachments/new.png]] ![[Attachments/old.png]]", { indexed: false });
+  device.put(picture, "png", { indexed: false });
+  const monitor = device.service.monitor(), { adapter } = device.vault, { exists } = adapter;
+  t.mock.method(adapter, "exists", async name => name === note || name === picture ? false : exists(name));
+  for (const path of [note, picture]) {
+    const { registries: [registry] } = await monitor.health({ refresh: true });
+    assert.deepEqual([registry.state, registry.reason], ["pending", "index"]);
+    assert.ok(monitor.retryTimer);
+    assert.equal(device.textOf(REGISTRY), pulled);
+    device.indexFile(path);
+  }
+  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "current");
+  assert.equal(device.textOf(REGISTRY), pulled);
+  device.drop(note);
+  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "updated");
+  assert.deepEqual(rowsOf(device).map(item => item.related_notes), [[], []]);
+});
+
 function registerBeforeEachWrite(device, times) {
   let count = 0;
   device.gate.faults.before("process", { path: REGISTRY, times }, () => {
