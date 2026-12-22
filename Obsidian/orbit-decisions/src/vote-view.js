@@ -450,8 +450,8 @@ function computeLinks(api, v, { add = [], remove = [] } = {}) {
   return { taskId, links };
 }
 
-async function linkPatch(api, v, change) {
-  const { values, remove } = await linksForWrite(api, v, change.remove);
+async function linkPatch(api, record, change) {
+  const v = record.values, { values, remove } = await linksForWrite(api, record, change.remove);
   const next = computeLinks(api, values, { add: change.add, remove });
   const patch = {};
   if ((v?.taskId || "") !== next.taskId) patch.taskId = next.taskId;

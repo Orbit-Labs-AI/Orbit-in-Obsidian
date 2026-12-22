@@ -27,7 +27,7 @@ async function openPublishDialog(plugin, file) {
 async function showPublishDialog(plugin, file, plan) {
   const { Notice, Setting } = require("obsidian");
   const { raw, page } = plan;
-  const { dialog } = require("../../orbit-core/ui/structures");
+  const { ownDialog } = require("./own-dialog");
   const kit = require("../../orbit-core/collab/ui-kit");
   const project = plugin.projectOf(page);
   const { removed } = prepare(raw);
@@ -73,7 +73,7 @@ async function showPublishDialog(plugin, file, plan) {
     })();
   };
 
-  const handle = dialog(plugin.app, {
+  const handle = ownDialog(plugin, {
     title: t("Publish to the repository"), size: "narrow", className: "orbit-projects-publish", cancel: true,
     primary: {
       label: t("Publish"), action: "publish", deadlineMs: PUBLISH_DEADLINE_MS,

@@ -358,6 +358,7 @@ function makeListeners() {
   const map = new Map();
   return {
     on(name, fn) { if (!map.has(name)) map.set(name, []); map.get(name).push(fn); return { name, fn }; },
+    off({ name, fn }) { map.set(name, map.get(name).filter(listener => listener !== fn)); },
     trigger(name, ...args) { for (const fn of [...(map.get(name) || [])]) fn(...args); },
   };
 }
@@ -556,6 +557,7 @@ export function createMockApp({
     },
     workspace: {
       on: (name, fn) => wsEvents.on(name, fn),
+      offref: ref => wsEvents.off(ref),
       trigger: (name, ...args) => wsEvents.trigger(name, ...args),
       onLayoutReady: fn => fn(),
       getLeavesOfType: () => [],

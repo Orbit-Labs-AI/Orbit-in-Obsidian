@@ -267,7 +267,7 @@ class DecisionRequests {
     const v = r?.values || {};
     return {
       id: r.id, title: v.title, mode: v.mode, eligible: v.eligible, quorum: v.quorum, closesAt: v.closesAt,
-      priority: V.priorityOf(v), owner: v.owner, status: v.status, taskId: v.taskId || "", links: followedLinks(api, v).links || [],
+      priority: V.priorityOf(v), owner: v.owner, status: v.status, taskId: v.taskId || "", links: followedLinks(api, r).links || [],
       heads: r.heads, archived: !!r.archived || V.pageDeleted(this.app, r), ...V.deletedPage(this.app, r),
       review: reviews.has(r.id) || V.reviewShape(v),
     };
@@ -322,7 +322,7 @@ class DecisionRequests {
     const eff = def.length
       ? V.editEffects(api, d, patch)
       : { recheck: false, voided: [] };
-    const rec = await write(await P.withMovedLinks(api, d.values, patch));
+    const rec = await write(await P.withMovedLinks(api, d, patch));
     return {
       decision: await this.describeWithRef(api, rec),
       changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)),
@@ -364,7 +364,7 @@ class DecisionRequests {
         if (m.length === 1) l.target = m[0].target;
       }
     }
-    const patch = await V.linkPatch(api, d.values, { add, remove });
+    const patch = await V.linkPatch(api, d, { add, remove });
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
     return { decision: await this.describeWithRef(api, await write(patch)), changed: Object.keys(patch) };
   }
@@ -413,13 +413,13 @@ class DecisionRequests {
     if (includeOlder === true && V.olderDecisions(api)) await api.thaw({ kind: "decision" });
     const me = api.getActor(), who = v => (v === "@me" ? me : V.cleanLogin(v)), needle = (text || "").trim().toLocaleLowerCase();
     const records = journalListing(api, "decision"), votes = new Map(records.map(r => [r.id, voteState(api, r)]));
-    const phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] };
+    const phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] }, page = linked && followPage(api, linked);
     const matches = records.filter(r => {
       const v = r.values || {};
       if (status && !phases[status].includes(votes.get(r.id)?.phase)) return false;
       if (owner && v.owner !== who(owner)) return false;
       if (eligible && v.eligible?.length && !v.eligible.includes(who(eligible))) return false;
-      if (linked && v.taskId !== linked && !(v.links || []).some(l => l?.target === linked || (l?.kind === "page" && followPage(api, l.target) === linked))) return false;
+      if (linked && v.taskId !== linked && !(followedLinks(api, r).links || []).some(l => l.target === (l.kind === "page" ? page : linked))) return false;
       return !needle || [v.title, v.rationale, ...(v.options || []).map(o => o.label)].some(s => String(s || "").toLocaleLowerCase().includes(needle));
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);

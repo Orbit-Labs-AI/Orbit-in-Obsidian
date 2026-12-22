@@ -197,6 +197,14 @@ test("editing a document task keeps its byte order mark and returns the hash the
   assert.equal(result.documentHash, md.digest(changed.slice(1)));
   assert.equal(f.service.list()[0].values.status, "in-review");
 });
+test("dragging the card of a document task changes only its own properties in a page with Windows line ends", async () => {
+  const f = await markedNote("---\r\norbit_kind: document-task\r\norbit_author: alice\r\nreviewed_with: Bob and Carol\r\n---\r\n# Manual\r\n"), [task] = f.service.list();
+  await f.service.updateTask(task.id, { status: "in-progress", rank: 5 }, { expectedHeads: task.heads });
+  const [{ values }] = f.service.list(), changed = f.files.get("Notes/a.md");
+  assert.deepEqual([values.status, values.rank], ["in-progress", 5]);
+  assert.match(changed, /^\uFEFF---\r\n[\s\S]*\r\nreviewed_with: Bob and Carol\r\n[\s\S]*\r\n---\r\n# Manual\r\n$/);
+  assert.doesNotMatch(changed, /[^\r]\n/);
+});
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
   f.put("Notes/a.md", "- [ ] Different @alice");
