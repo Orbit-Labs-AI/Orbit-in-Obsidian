@@ -254,6 +254,8 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
       });
       const moves = plugin.moves = new (load("orbit-collab-core/path-moves.js").PathMoves)({ app, actor: () => actor, index: null, git });
       vault.on("rename", (file, old) => moves.noteRename(old, file.path, Array.isArray(file.children)));
+      self.documents = load("orbit-core/collab/document-store.js");
+      self.closeDocuments = self.documents.openTaskStore(app, { owner: plugin, actor: () => actor, device: () => device, isAdmin, moves: () => moves });
       const lifecycle = plugin.lifecycle = new (load("orbit-collab-core/document-lifecycle.js").DocumentLifecycle)({ app, moves, documents: () => workspace.documents, canWrite: () => false, ensureFolder: folder => workspace.ensureFolder(folder) });
       const reviews = plugin.reviewService = new (load("orbit-collab-core/review.js").ReviewService)(plugin);
       plugin.api = {
@@ -268,8 +270,9 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
       Object.assign(self, { plugin, journal, workspace, moves, lifecycle, reviews, service: null });
       return self;
     },
-    async start({ service = true } = {}) {
+    async start({ service = true, documents = true } = {}) {
       if (!self.plugin) self.boot();
+      if (documents) await self.documents.taskStoreOf(app).whenReady();
       await self.plugin.access.load();
       await self.workspace.loadScope();
       await self.journal.refresh();
@@ -294,6 +297,7 @@ export function createDevice({ login = "alice", device = login + "-1", admins = 
       self.workspace?.dispose?.();
       self.journal?.dispose?.();
       self.plugin?.access.dispose?.();
+      void self.closeDocuments?.();
       if (self.plugin) self.plugin.disposed = true;
       self.plugin = null;
       place.forgetListeners();

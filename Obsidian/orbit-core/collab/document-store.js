@@ -7,13 +7,12 @@ const { startupScheduler } = require("../runtime/startup");
 const { assertPhysicalPath, ensureParentDirs, statMtimeMs } = require("../storage/vault-paths");
 const { documentPolicy } = require("./document-metadata");
 const { FIELD_CHECKS, POLICY_FIELDS, createDocumentRecords } = require("./document-records");
-const { canEdit } = require("./permissions");
+const { NOT_LOADED, canEdit } = require("./permissions");
 const { monthFolder, monthOf, place, within } = require("./store-layout");
 
 const SLOT = "taskStore", HOST_PLUGIN = "orbit-identity", DOCUMENTS_CHANGED = "orbit-documents:changed";
 const GATHER_MS = 50, READ_BATCH = 16;
 const RETRY_MS = Object.freeze([2000, 10000, 60000]);
-const NOT_LOADED = "Document permissions are still loading. Wait a moment and try again.";
 const NEVER_READ = "Document permissions could not be read yet, so notes that you are not in charge of stay read-only. Orbit tries again by itself.";
 const UNREADABLE = "Document permissions could not be read again. Orbit keeps the last known ones and tries again.";
 const NO_ACTOR = "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.";
@@ -341,6 +340,7 @@ class DocumentStore {
       documentRemoved: path => store.documentRemoved(path),
       documentReturned: (path, old) => store.documentReturned(path, old),
       removedDocument: path => store.records.removed(path),
+      documentIdTaken: (id, path) => store.records.idTaken(id, path),
       ownerChanged: (path, from, to, options) => store.ownerChanged(path, from, to, options),
       reload: () => store.reload(),
       taskLines: () => store.records.taskLines(),

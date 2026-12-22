@@ -192,8 +192,8 @@ function startOf(page) {
 
 function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin = () => false } = {}) {
   const files = new Map();
-  let docs = null, ends = null, pages = null, claims = null;
-  const replaced = () => { ends = pages = claims = null; }, changed = () => { docs = null; replaced(); };
+  let docs = null, pinned = null, ends = null, pages = null, claims = null;
+  const replaced = () => { ends = pages = claims = null; }, changed = () => { docs = pinned = null; replaced(); };
   const folded = () => (docs ||= fold([...files.values()].flatMap(file => file.entries)));
   const present = () => [...folded().values()].filter(doc => !doc.removed);
 
@@ -249,6 +249,10 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     return { ...rights, revision: found.length ? digest(JSON.stringify([found.map(doc => doc.id), rights])).slice(0, 16) : "" };
   }
 
+  function idTaken(id, path) {
+    pinned ||= [...folded().values()].reduce((found, doc) => { if (doc.raw.documentId) put(found, doc.raw.documentId, doc); return found; }, new Map());
+    return (pinned.get(id) || []).some(doc => !placed().get(keyOf(path))?.docs.includes(doc));
+  }
   function removedAt(path) {
     const gone = [...folded().values()].filter(doc => doc.removed && doc.paths.has(keyOf(path))), here = gone.filter(doc => keyOf(doc.path) === keyOf(path));
     return (here.length ? here : gone).sort((a, b) => b.removed - a.removed)[0] || null;
@@ -316,7 +320,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     writers: () => [...new Set([...folded().values()].flatMap(doc => doc.lines.map(line => line.actor)))].sort(),
     removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.raw.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
     taskLines: () => [...files.values()].flatMap(file => file.tasks),
-    read, linesFor, picture,
+    read, idTaken, linesFor, picture,
   };
 }
 
