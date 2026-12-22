@@ -144,6 +144,7 @@ ssh-keygen -lf ~/.ssh/orbit_signing.pub
 5. On another device, look under **Maintainer key** whether your fingerprint stands there.
 
 - If a device cannot tell which key is yours, it says so and takes no change of the team's files. Its member compares the fingerprints and chooses **Trust this key** at the right one. Notes sync all the time.
+- Read the whole file before you change it. A line that somebody else has added does not count, but with your change you would approve it.
 - For a second device or maintainer, add a line. For a new key, add its line, give Git the new key, then remove the old line.
 - Have at least two keys. If the only one is lost, every member has to trust a new one by hand, and you have to commit the team's files again.
 - A key with a passphrase must be in `ssh-agent`. If Git cannot sign, your changes of the team's files wait on your device.
