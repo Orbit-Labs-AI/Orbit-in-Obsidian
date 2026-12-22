@@ -196,7 +196,7 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     return headingTexts.get(n);
   };
 
-  const cleanText = node => node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
+  const cleanText = node => node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/(?:^|\s+)\^[\w-]+\s*$/, "");
   const normalized = text => text.replace(/\s+/g, " ").trim();
   const duplicateCounter = name => {
     let start = 0;

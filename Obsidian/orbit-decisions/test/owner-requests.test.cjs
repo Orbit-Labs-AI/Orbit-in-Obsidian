@@ -210,6 +210,70 @@ describe("what an agent may do with a decision in its owner's name", () => {
   });
 });
 
+describe("the pages stored with an owner's edit", () => {
+  const page = target => ({ kind: "page", target, relation: "link" });
+  const old = "Notes/Budget.md", shown = "Notes/Last year.md", other = "Notes/Costs.md";
+
+  for (const state of ["behind", "offline", "two places", "current"]) {
+    it(`the agent and the dialog store a move only if current and unambiguous: ${state}`, async t => {
+      const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+      let ready = false;
+      alice.api.moves = {
+        current: async () => {
+          if (state === "offline") throw new Error("No history");
+          await Promise.resolve();
+          ready = state !== "behind";
+          return ready;
+        },
+        resolve: (path, opts) => path !== old ? path : opts?.sure && (!ready || state === "two places") ? null : shown,
+      };
+      const { host, request } = await alice.screen();
+      for (const ui of [false, true]) for (const links of [false, true]) {
+        ready = false;
+        const id = await alice.decide({ links: [page(old), page(other)] });
+        const change = { remove: [page(other)] };
+        if (ui) {
+          const modal = host.openDialog(id);
+          await host.settle();
+          if (links) await modal.child.changeLinks(change);
+          else await modal.child.saveOwnerField("priority", "high");
+          modal.close();
+        } else {
+          const action = links ? { operation: "decision.link", ...change } : { operation: "decision.edit", patch: { priority: "high" } };
+          const result = await request({ id, expectedHeads: alice.heads(id), ...action });
+          assert.equal(result.decision.links[0].target, shown, "the display follows even an uncertain move");
+        }
+        const stored = alice.get(id).values;
+        if (!links) assert.equal(stored.priority, "high");
+        assert.deepEqual(stored.links.map(l => l.target), [state === "current" ? shown : old, ...(links ? [] : [other])], ui ? "dialog" : "agent");
+      }
+    });
+  }
+
+  it("the agent can remove a confirmed move by either the old or the new path", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    alice.api.moves = { current: async () => true, resolve: path => path === old ? shown : path };
+    const { request } = await alice.screen();
+    for (const target of [old, shown]) {
+      const id = await alice.decide({ links: [page(old)] });
+      await request({ operation: "decision.link", id, expectedHeads: alice.heads(id), remove: [page(target)] });
+      assert.deepEqual(alice.get(id).values.links, []);
+    }
+  });
+
+  it("Remove in the dialog still addresses the stored link when the displayed path is uncertain", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    alice.api.moves = { current: async () => false, resolve: () => shown };
+    const id = await alice.decide({ links: [page(old)] }), { host } = await alice.screen();
+    const modal = host.openDialog(id);
+    await host.settle();
+    host.click(modal.child.linksBody.querySelector('[data-action="remove-link"]'));
+    await host.settle(20);
+    assert.deepEqual(alice.get(id).values.links, []);
+    modal.close();
+  });
+});
+
 describe("an owner's change that waits for its turn", () => {
   const REVIEW_LINK = { rationale: "Follows the page" };
   const changes = {

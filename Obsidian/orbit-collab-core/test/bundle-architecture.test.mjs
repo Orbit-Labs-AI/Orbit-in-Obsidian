@@ -72,6 +72,8 @@ const COLLAB_DYNAMIC_KEYS = {
   ],
   "orbit-identity": [
     "Retired deleted-document log record",
+    "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.",
+    "Git could not say whether it ignores the history packs, so nothing was removed.",
   ],
   "orbit-sync": [
     "untrusted configuration rolled back locally",
@@ -115,7 +117,7 @@ function extractModuleIds(bundleText) {
   return mods;
 }
 
-describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
+describe("Team bundles, installers and shared modules", () => {
   it("enforces leaf decoupling, i18n coverage, one-byte bundles that carry the kit text, plugin stylesheets with their own rules, and the byte budgets across all 10 Collab bundles", async () => {
     const kitRules = await readKitStyleRules(path.join(obsidianRoot, KIT_STYLES_PATH));
     let totalJsBytes = 0;
@@ -215,7 +217,7 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
     assert.equal(Object.getPrototypeOf(load("split-explorer/src/plugin.js")), SplitExplorerCorePlugin, "split-explorer/src/plugin.js must extend SplitExplorerCorePlugin from orbit-core/split-explorer/explorer-core");
   });
 
-  it("keeps the root installer and every Collab plugin installer executable (#92.5a)", async () => {
+  it("keeps the root installer and every Team plugin installer executable", async () => {
     const installers = [
       "install.sh",
       "diagrams/install.sh",

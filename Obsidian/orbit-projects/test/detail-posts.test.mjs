@@ -31,6 +31,17 @@ async function session(t) {
   return h;
 }
 
+test("a reply keeps the system error out of the notice and records why sending failed", async t => {
+  const h = await session(t), p = panel(h), records = [];
+  const message = "EIO: cannot write /test/vault/drafts";
+  h.app.orbitDiagnostics = { push: record => records.push(record) };
+  h.plugin.postToGitHub = async () => { throw Object.assign(new Error(message), { code: "EIO", syscall: "write" }); };
+  assert.equal(await p.post("comment", "still here"), false);
+  assert.equal(obsidianState.notices.at(-1), h.load("orbit-core/runtime/i18n").t("This did not work ({code}). Orbit's diagnostics hold the details.", { code: "EIO" }));
+  assert.deepEqual(records.map(row => row.data.error.message), [message]);
+  assert.equal(p.posting.size, 0);
+});
+
 test("a saved refusal names the missing token permissions even after reconnecting", async t => {
   const h = await session(t);
   h.request = q => q.method === "GET" ? answer([]) : answer({}, 403, { "x-accepted-github-permissions": "issues=write" });

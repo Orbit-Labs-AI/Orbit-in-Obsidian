@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
 
 import {
   asciiJson,
@@ -12,7 +13,7 @@ import {
   STAGING_SAFETY_WARNING,
 } from "../node/agent.mjs";
 
-describe("orbit-core agent bridge (V3-18)", () => {
+describe("agent bridge routing and failure handling", () => {
   it("recognizes POSIX, Windows drive, and Windows UNC absolute paths", () => {
     assert.equal(isAbsolutePathLine("/Users/alice/Vault"), true);
     assert.equal(isAbsolutePathLine("C:\\Users\\Alice\\Vault"), true);
@@ -121,23 +122,20 @@ describe("orbit-core agent bridge (V3-18)", () => {
 });
 
 describe("orbit-core agent bridge entry point", () => {
-  it("runs as the main module when Node reaches it through a symlinked folder", async () => {
-    const { mkdtemp, symlink, rm, realpath } = await import("node:fs/promises");
+  it("runs as the main module when Node reaches it through a symlinked folder", async t => {
+    const { symlink } = await import("node:fs/promises");
     const { spawnSync } = await import("node:child_process");
-    const os = await import("node:os");
     const { fileURLToPath } = await import("node:url");
     const nodeFolder = path.dirname(fileURLToPath(import.meta.url)).replace(/test$/, "node");
-    const holder = await mkdtemp(path.join(await realpath(os.tmpdir()), "orbit-agent-link-"));
-    try {
-      const linked = path.join(holder, "linked");
-      await symlink(nodeFolder, linked, "dir");
-      const run = spawnSync(process.execPath, [path.join(linked, "agent.mjs"), "--help"], { encoding: "utf8" });
-      assert.equal(run.status, 0);
-      assert.match(run.stdout, /^Usage: node agent\.mjs/);
-      const { isMainModule } = await import("../node/agent.mjs");
-      assert.equal(isMainModule(import.meta.url, path.join(linked, "agent.mjs")), false);
-      assert.equal(isMainModule(new URL("../node/agent.mjs", import.meta.url).href, path.join(linked, "agent.mjs")), true);
-      assert.equal(isMainModule(import.meta.url, ""), false);
-    } finally { await rm(holder, { recursive: true, force: true }); }
+    const { base: holder } = createFolderDisk(t);
+    const linked = path.join(holder, "linked");
+    await symlink(nodeFolder, linked, "dir");
+    const run = spawnSync(process.execPath, [path.join(linked, "agent.mjs"), "--help"], { encoding: "utf8" });
+    assert.equal(run.status, 0);
+    assert.match(run.stdout, /^Usage: node agent\.mjs/);
+    const { isMainModule } = await import("../node/agent.mjs");
+    assert.equal(isMainModule(import.meta.url, path.join(linked, "agent.mjs")), false);
+    assert.equal(isMainModule(new URL("../node/agent.mjs", import.meta.url).href, path.join(linked, "agent.mjs")), true);
+    assert.equal(isMainModule(import.meta.url, ""), false);
   });
 });

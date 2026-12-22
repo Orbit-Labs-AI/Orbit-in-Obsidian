@@ -34,8 +34,12 @@ class CardWidget extends WidgetType {
     return this.width ? `${this.ref.id}|${this.width}` : this.ref.id;
   }
 
+  sameTarget(ref, epoch) {
+    return ref?.id === this.ref.id && ref.url === this.ref.url && epoch === this.epoch;
+  }
+
   eq(other) {
-    return other.ref.id === this.ref.id && other.epoch === this.epoch && other.width === this.width;
+    return this.sameTarget(other.ref, other.epoch) && other.width === this.width;
   }
 
   get estimatedHeight() {
@@ -64,7 +68,7 @@ class CardWidget extends WidgetType {
 
   updateDOM(dom, view) {
     const card = dom.orbitCard;
-    if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;
+    if (!this.sameTarget(card?.ref, dom.orbitEpoch)) return false;
     card.width = this.width;
     card.onChange = () => this.measure(view, dom);
     setCardWidth(dom, this.width, this.ref.provider.minWidth);

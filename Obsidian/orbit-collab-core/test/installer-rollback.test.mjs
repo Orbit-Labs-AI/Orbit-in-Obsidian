@@ -1,74 +1,69 @@
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { EDITIONS } from "../../installer/editions.mjs";
 import { packageRelease } from "../../installer/package-release.mjs";
+import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
+import { run, supported, tree } from "./helpers/one-step-installer.mjs";
 
-const run = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const NODE_INSTALLER = path.resolve(testDir, "../install.mjs");
 const FEW = Object.freeze(["orbit-identity", "orbit-board", "orbit-decisions"]);
 const LIST = "community-plugins.json";
 const TIMEOUT_MS = 40_000;
-const supported = process.platform !== "win32";
-const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "orbit-installer-rollback-")));
-after(() => rmSync(root, { recursive: true, force: true }));
 
-const builds = path.join(root, "builds");
-for (const id of EDITIONS.team.plugins) {
-  mkdirSync(path.join(builds, id), { recursive: true });
-  writeFileSync(path.join(builds, id, "manifest.json"), JSON.stringify({ id, version: "0.2.0" }));
-  writeFileSync(path.join(builds, id, "main.js"), "new " + id);
-  writeFileSync(path.join(builds, id, "styles.css"), "new");
-}
-const release = packageRelease({ out: path.join(root, "release"), label: "0.2.0", from: builds, edition: "team" }).out;
-const shortened = path.join(root, "install.sh");
-const plugins = /^edition_plugins_team=".*"$/m, script = readFileSync(path.join(release, "install.sh"), "utf8");
-assert.match(script, plugins);
-writeFileSync(shortened, script.replace(plugins, 'edition_plugins_team="' + FEW.join(" ") + '"'));
+function installation(t) {
+  const { base: root, outside } = createFolderDisk(t, {}, { prefix: "orbit-installer-rollback-" });
+  for (const id of EDITIONS.team.plugins) {
+    outside.write(`builds/${id}/manifest.json`, JSON.stringify({ id, version: "0.2.0" }));
+    outside.write(`builds/${id}/main.js`, "new " + id);
+    outside.write(`builds/${id}/styles.css`, "new");
+  }
 
-function tree(folder) {
-  return Object.fromEntries(readdirSync(folder).sort().map(name => {
-    const full = path.join(folder, name);
-    return [name, lstatSync(full).isDirectory() ? tree(full) : readFileSync(full, "utf8")];
-  }));
+  function vault(name, installed = []) {
+    outside.write(`${name}/.obsidian/${LIST}`, '["other"]\n');
+    for (const id of installed) {
+      for (const file of ["main.js", "styles.css", "data.json"]) outside.write(`${name}/.obsidian/plugins/${id}/${file}`, file + " of " + id);
+    }
+    return path.join(root, name);
+  }
+
+  return { root, builds: path.join(root, "builds"), vault };
 }
 
-function vault(name, installed = []) {
-  const folder = path.join(root, name), config = path.join(folder, ".obsidian");
-  mkdirSync(config, { recursive: true });
-  writeFileSync(path.join(config, LIST), '["other"]\n');
-  for (const id of installed) {
-    mkdirSync(path.join(config, "plugins", id), { recursive: true });
-    for (const file of ["main.js", "styles.css", "data.json"]) writeFileSync(path.join(config, "plugins", id, file), file + " of " + id);
-  }
-  return folder;
-}
+function shellInstallation(t) {
+  const { root, builds, vault } = installation(t);
+  const release = packageRelease({ out: path.join(root, "release"), label: "0.2.0", from: builds, edition: "team" }).out;
+  const shortened = path.join(root, "install.sh");
+  const plugins = /^edition_plugins_team=".*"$/m, script = readFileSync(path.join(release, "install.sh"), "utf8");
+  assert.match(script, plugins);
+  writeFileSync(shortened, script.replace(plugins, 'edition_plugins_team="' + FEW.join(" ") + '"'));
 
-async function shellInstaller(name, args, { commands = {}, vaults = null, env = {} } = {}) {
-  const home = path.join(root, name + " home"), bin = path.join(home, "bin"), registry = path.join(home, "Library", "Application Support", "obsidian");
-  mkdirSync(bin, { recursive: true });
-  for (const [command, lines] of Object.entries(commands)) {
-    writeFileSync(path.join(bin, command), ["#!/bin/sh", 'for last in "$@"; do :; done', ...lines, ""].join("\n"), { mode: 0o755 });
+  async function shellInstaller(name, args, { commands = {}, vaults = null, env = {} } = {}) {
+    const home = path.join(root, name + " home"), bin = path.join(home, "bin"), registry = path.join(home, "Library", "Application Support", "obsidian");
+    mkdirSync(bin, { recursive: true });
+    for (const [command, lines] of Object.entries(commands)) {
+      writeFileSync(path.join(bin, command), ["#!/bin/sh", 'for last in "$@"; do :; done', ...lines, ""].join("\n"), { mode: 0o755 });
+    }
+    if (vaults) {
+      mkdirSync(registry, { recursive: true });
+      writeFileSync(path.join(registry, "obsidian.json"), JSON.stringify({ vaults }));
+    }
+    const options = { cwd: root, env: { PATH: bin + path.delimiter + process.env.PATH, HOME: home, TMPDIR: root, ...env }, encoding: "utf8", timeout: TIMEOUT_MS };
+    const launch = ["-c", 'printf "%s" "$$" > "$HOME/main"; exec bash "$@"', "bash"];
+    const result = await run("bash", [...launch, shortened, ...args, "--yes"], options).then(done => ({ code: 0, ...done }), error => error);
+    return { code: result.code, out: result.stdout + result.stderr };
   }
-  if (vaults) {
-    mkdirSync(registry, { recursive: true });
-    writeFileSync(path.join(registry, "obsidian.json"), JSON.stringify({ vaults }));
-  }
-  const options = { env: { PATH: bin + path.delimiter + process.env.PATH, HOME: home, TMPDIR: root, ...env }, encoding: "utf8", timeout: TIMEOUT_MS };
-  const launch = ["-c", 'printf "%s" "$$" > "$HOME/main"; exec bash "$@"', "bash"];
-  const result = await run("bash", [...launch, shortened, ...args, "--yes"], options).then(done => ({ code: 0, ...done }), error => error);
-  return { code: result.code, out: result.stdout + result.stderr };
+
+  return { root, release, vault, shellInstaller };
 }
 
 describe("the one-step installer for macOS and Linux, disturbed halfway", { skip: !supported && "bash installer" }, () => {
-  it("puts every plugin back when the disk is full, because the half-written copy goes first", async () => {
+  it("puts every plugin back when the disk is full, because the half-written copy goes first", async t => {
+    const { release, shellInstaller, vault } = shellInstallation(t);
     const target = vault("full", FEW);
     const before = tree(target);
     const full = 'echo "cp: No space left on device" >&2; exit 1';
@@ -86,7 +81,8 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
   });
 
   for (const command of ["mkdir", "mktemp"]) {
-    it("leaves nothing behind and raises no false alarm when Ctrl+C comes right after " + command + " has created something in the vault", async () => {
+    it("leaves nothing behind and raises no false alarm when Ctrl+C comes right after " + command + " has created something in the vault", async t => {
+      const { release, shellInstaller, vault } = shellInstallation(t);
       const target = vault("ctrl-c-" + command);
       const before = tree(target);
       const { code, out } = await shellInstaller("ctrl-c-" + command, ["--offline", release, "--vault", target], { commands: { [command]: [
@@ -99,7 +95,8 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     });
   }
 
-  it("raises no false alarm when the folder of a new plugin cannot be created", async () => {
+  it("raises no false alarm when the folder of a new plugin cannot be created", async t => {
+    const { release, shellInstaller, vault } = shellInstallation(t);
     const target = vault("no folder", ["orbit-identity"]), before = tree(target);
     const { code, out } = await shellInstaller("no folder", ["--offline", release, "--vault", target], { commands: { mkdir: [
       'case "$last" in */plugins/orbit-decisions) exit 1;; esac', 'exec /bin/mkdir "$@"',
@@ -109,7 +106,8 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     assert.deepEqual(tree(target), before, out);
   });
 
-  it("leaves no unfinished copy beside a file that cannot be put back", async () => {
+  it("leaves no unfinished copy beside a file that cannot be put back", async t => {
+    const { release, shellInstaller, vault } = shellInstallation(t);
     const target = vault("not put back", ["orbit-identity"]);
     const { code, out } = await shellInstaller("not put back", ["--offline", release, "--vault", target], { commands: { mv: [
       'case "$last" in',
@@ -125,7 +123,8 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     assert.equal(plugins["orbit-identity"]["styles.css"], "styles.css of orbit-identity");
   });
 
-  it("never overwrites an enabled list that someone else changes meanwhile, and puts the plugins back", async () => {
+  it("never overwrites an enabled list that someone else changes meanwhile, and puts the plugins back", async t => {
+    const { release, shellInstaller, vault } = shellInstallation(t);
     const target = vault("changed meanwhile", ["orbit-identity"]), before = tree(target);
     const { code, out } = await shellInstaller("changed meanwhile", ["--offline", release, "--vault", target], {
       commands: { mv: ['/bin/mv "$@" || exit 1', 'case "$last" in */plugins/orbit-identity/styles.css) printf "someone else" > "$ENABLED_LIST";; esac'] },
@@ -136,7 +135,8 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     assert.deepEqual(tree(target), { ".obsidian": { ...before[".obsidian"], [LIST]: "someone else" } }, out);
   });
 
-  it("goes on putting the vault back when Ctrl+C is pressed again meanwhile", async () => {
+  it("goes on putting the vault back when Ctrl+C is pressed again meanwhile", async t => {
+    const { release, shellInstaller, vault } = shellInstallation(t);
     const target = vault("impatient", ["orbit-identity", "orbit-board"]), before = tree(target);
     const { code, out } = await shellInstaller("impatient", ["--offline", release, "--vault", target], { commands: { mv: [
       'case "$last" in */plugins/orbit-decisions/main.js) : > "$HOME/failed"; exit 1;; esac',
@@ -147,7 +147,8 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     assert.deepEqual(tree(target), before, out);
   });
 
-  it("recognises an open vault without Python as well, through any of the paths Obsidian lists", { skip: process.platform !== "darwin" && "osascript" }, async () => {
+  it("recognises an open vault without Python as well, through any of the paths Obsidian lists", { skip: process.platform !== "darwin" && "osascript" }, async t => {
+    const { root, shellInstaller, vault } = shellInstallation(t);
     const target = vault("打开的库", ["orbit-board"]), alias = path.join(root, "打开的库 alias"), before = tree(target);
     symlinkSync(target, alias);
     const { code, out } = await shellInstaller("no python", ["--uninstall", "--vault", target], {
@@ -162,14 +163,15 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
 
 describe("install.mjs, interrupted halfway", { skip: !supported && "POSIX signals" }, () => {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    it("puts back every plugin and the enabled list after " + signal, async () => {
+    it("puts back every plugin and the enabled list after " + signal, async t => {
+      const { builds, root, vault } = installation(t);
       const target = vault(signal, ["orbit-identity", "orbit-board"]), before = tree(target);
       const hook = [
         'import files from "node:fs/promises"', 'import { syncBuiltinESMExports } from "node:module"', "const { rename } = files", "let moves = 0",
         "files.rename = async (...args) => { await rename(...args); if (++moves === 3) process.kill(process.pid, '" + signal + "'); }", "syncBuiltinESMExports()",
       ].join(";");
       const args = ["--import", "data:text/javascript," + encodeURIComponent(hook), NODE_INSTALLER, target, "--from", builds, "--replace", "--enable"];
-      const result = await run(process.execPath, args, { encoding: "utf8", timeout: TIMEOUT_MS }).then(done => ({ code: 0, ...done }), error => error);
+      const result = await run(process.execPath, args, { cwd: root, env: { ...process.env, HOME: root, TMPDIR: root }, encoding: "utf8", timeout: TIMEOUT_MS }).then(done => ({ code: 0, ...done }), error => error);
       assert.equal(result.code, 1, result.stderr);
       assert.match(result.stderr, /interrupted\. The previous installation was restored\./);
       assert.deepEqual(tree(target), before);

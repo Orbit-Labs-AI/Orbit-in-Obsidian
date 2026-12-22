@@ -70,7 +70,7 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
   const app = {
     vault: { ...emitter(), adapter: vault.adapter, getAbstractFileByPath: path => (vault.notes.has(path) || vault.texts.has(path) ? { path } : null) },
     workspace: { ...emitter(), trigger: (name, detail) => { if (name === "orbit-documents:changed") told.push(detail.paths); emit(name, detail); } },
-    metadataCache: { getFileCache: file => (file && vault.notes.has(file.path) ? { frontmatter: vault.notes.get(file.path) } : null) },
+    metadataCache: { ...emitter(), getFileCache: file => (file && vault.notes.has(file.path) ? { frontmatter: vault.notes.get(file.path) } : null) },
     ...(plugins ? { plugins } : {}),
   };
   printsAs(app, describeApp);

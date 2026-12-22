@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin } from "./load-plugin.mjs";
+import { cards } from "./cards.mjs";
 
-const { sanitizeSettings, DEFAULTS, matchLinkLine, STRINGS } = loadPlugin(["sanitizeSettings", "DEFAULTS", "matchLinkLine", "STRINGS"]);
-
-test("missing or unknown settings fall back to the defaults", () => {
+test("missing or unknown settings fall back to the defaults", (t) => {
+  const { source } = cards(t);
+  const { sanitizeSettings, DEFAULTS } = source("settings");
   assert.deepEqual({ ...sanitizeSettings(undefined) }, { ...DEFAULTS });
   assert.equal(DEFAULTS.language, "zh");
   assert.equal(sanitizeSettings({ language: "en" }).language, "en");
@@ -15,7 +15,9 @@ test("missing or unknown settings fall back to the defaults", () => {
   assert.equal(settings.align, "left");
 });
 
-test("numbers are clamped to their ranges and rounded", () => {
+test("numbers are clamped to their ranges and rounded", (t) => {
+  const { source } = cards(t);
+  const { sanitizeSettings } = source("settings");
   const settings = sanitizeSettings({ width: 5000, mediaHeight: 10, refreshHours: 2.6, cacheSize: -4 });
   assert.equal(settings.width, 800);
   assert.equal(settings.mediaHeight, 160);
@@ -23,13 +25,17 @@ test("numbers are clamped to their ranges and rounded", () => {
   assert.equal(settings.cacheSize, 0);
 });
 
-test("valid choices and switches are kept", () => {
+test("valid choices and switches are kept", (t) => {
+  const { source } = cards(t);
+  const { sanitizeSettings } = source("settings");
   const settings = sanitizeSettings({ scheme: "dark", density: "compact", language: "zh", showMedia: false, namedLinks: true });
   assert.deepEqual([settings.scheme, settings.density, settings.language, settings.showMedia, settings.namedLinks],
     ["dark", "compact", "zh", false, true]);
 });
 
-test("named links become cards only when the setting is on", () => {
+test("named links become cards only when the setting is on", (t) => {
+  const { source } = cards(t);
+  const { matchLinkLine } = source("links");
   const line = "- [A post](https://x.com/a/status/42)";
   assert.equal(matchLinkLine(line, false), null);
   const match = matchLinkLine(line, true);
@@ -38,7 +44,9 @@ test("named links become cards only when the setting is on", () => {
   assert.equal(matchLinkLine("[A post](https://example.com/status/42)", true), null);
 });
 
-test("every interface text of Orbit Cards has its Chinese and its English version", () => {
+test("every interface text of Orbit Cards has its Chinese and its English version", (t) => {
+  const { source } = cards(t);
+  const { STRINGS } = source("strings");
   assert.deepEqual(Object.keys(STRINGS.zh).sort(), Object.keys(STRINGS.en).sort());
   for (const key of Object.keys(STRINGS.en)) assert.equal(typeof STRINGS.zh[key], typeof STRINGS.en[key], key);
 });

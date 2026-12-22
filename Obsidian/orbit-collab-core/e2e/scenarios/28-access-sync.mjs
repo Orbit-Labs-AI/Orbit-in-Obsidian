@@ -205,13 +205,18 @@ export default {
 
     await writeFile(diskPath(md, RULES), '{ "schema": 1, "enforce": tr');
     await sleep(1500); await syncNow(maint);
-    const open = await until(async () => { await syncNow(bob1); return !(await heldPaths(bob1)).includes(LOCAL); });
-    ctx.check('with a broken rules file the held change goes out', Boolean(open));
+    await syncNow(bob1); await syncNow(bob1);
+    ctx.check('with a broken rules file the held change stays held by the rules before', (await heldPaths(bob1)).includes(LOCAL), await heldPaths(bob1));
     await syncNow(maint);
-    ctx.check('maint received it', (await readDisk(md, LOCAL) || '').includes('放宽规则后的修改'));
+    ctx.check('maint did not receive it', !(await readDisk(md, LOCAL) || '').includes('放宽规则后的修改'));
     const problem = (await access(bob1)).value?.problem || '';
     ctx.check('bob1\'s status names the broken file', problem.includes('access.json'), problem);
     const sync = await ask(bob1, 'orbit-sync', { operation: 'sync.status' });
     ctx.check('sync.status carries the problem', (sync.value?.access?.problem || '').includes('access.json'), sync.value?.access);
+    await writeFile(diskPath(md, RULES), `${JSON.stringify({ schema: 1, enforce: false, rules: {} }, null, 2)}\n`);
+    await sleep(1500); await syncNow(maint);
+    const open = await until(async () => { await syncNow(bob1); return !(await heldPaths(bob1)).includes(LOCAL); });
+    await syncNow(maint);
+    ctx.check('once maint repaired the file and turned the rules off, the change goes out', Boolean(open) && (await readDisk(md, LOCAL) || '').includes('放宽规则后的修改'));
   },
 };

@@ -155,32 +155,6 @@ test("Pop out hands the unsaved vote to its dialog and leaves the details open w
   assert.deepEqual([opened, closed], [[["d1", true, 0], ["d1", true, 0], ["d1", true, 0]], 1]);
 });
 
-test("a vote with unsaved words that leaves the Board's details offers them again, and the same vote opened once more keeps them", async t => {
-  const f = await createBoardFixture({ language: "en" });
-  t.after(() => f.cleanup());
-  const mounts = [], draft = Object.freeze([]);
-  f.app.workspace.getLeavesOfType = () => [{ view: f.view }];
-  f.plugin.openBoard = async () => f.view;
-  f.app.plugins.plugins["orbit-decisions"] = { api: {
-    version: 1,
-    mountDecisionDetail: (_box, id, options) => { mounts.push([id, options.editDraft === draft]); return { editDraft: () => draft, leave: async () => (id === "d1" ? draft : null), destroy() {} }; },
-  } };
-  const undo = () => { f.flushRaf(); return f.doc.body.querySelector('[data-action="toast-action"]'); };
-  const settle = () => new Promise(resolve => setImmediate(resolve));
-  f.view.openDetail("decision", "d1");
-  f.view.openDetail("decision", "d1");
-  assert.deepEqual(mounts, [["d1", false], ["d1", true]]);
-  for (const leave of [() => f.view.openDetail("decision", "d2"), () => [...f.view.detailEl.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Close").emit("click")]) {
-    leave();
-    await settle();
-    assert.ok(undo());
-    undo().emit("click");
-    await settle();
-    await settle();
-    assert.deepEqual([f.view.activeDetail?.id, mounts.at(-1)], ["d1", ["d1", true]]);
-  }
-});
-
 const UNSAVED = {
   question: { write(h, child, text) { h.click(child.editButton); h.type(child.titleInput, text); }, read: child => (child.titleInput.hidden ? null : child.titleInput.value) },
   context: { write(h, child, text) { h.click(child.contextButton); h.type(child.rationaleInput.editor.input, text); }, read: child => (child.contextEditor.hidden ? null : child.rationaleInput.value) },
@@ -191,17 +165,32 @@ const MOVES = {
   "a change of language": view => view.languageChanged(),
   "Pop out": view => popOut(view).emit("click"),
 };
+async function boardWithVote(t) {
+  const h = await dialogHost(), id = await h.decision({ rationale: "Saved background" }), f = await createBoardFixture({ language: "en" });
+  t.after(async () => { await f.cleanup(); for (const modal of [...h.plugin.modals]) modal.close(); });
+  let board = f.view;
+  f.app.workspace.getLeavesOfType = () => [{ view: board }];
+  f.plugin.openBoard = async () => board;
+  f.app.plugins.plugins["orbit-decisions"] = { api: {
+    version: 1,
+    mountDecisionDetail: (_box, key, options) => h.plugin.mountDecisionDetail(h.doc.body.appendChild(h.doc.createElement("div")), key, options),
+    openDecision: (key, options) => h.plugin.openDecision(key, options),
+  } };
+  const settle = async () => { await h.settle(); f.flushRaf(); };
+  const undo = () => f.doc.body.querySelectorAll('[data-action="toast-action"]').filter(button => !button.closest(".orbit-ui-toast").classList.contains("is-leaving"));
+  return {
+    h, id, f, settle, undo,
+    shown: () => [...h.plugin.renderers],
+    open() { f.view.openDetail("decision", id); return [...h.plugin.renderers][0]; },
+    close: () => [...f.view.detailEl.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Close").emit("click"),
+    press: async () => { undo()[0].emit("click"); await settle(); await settle(); },
+    showBoard: view => { board = view; },
+  };
+}
+
 for (const [move, run] of Object.entries(MOVES)) for (const [what, field] of Object.entries(UNSAVED)) {
   test(`${move} keeps the unsaved ${what} of a vote open in the Board, and saves nothing`, async t => {
-    const h = await dialogHost(), id = await h.decision({ rationale: "Saved background" }), f = await createBoardFixture({ language: "en" });
-    t.after(async () => { await f.cleanup(); for (const modal of [...h.plugin.modals]) modal.close(); });
-    f.app.plugins.plugins["orbit-decisions"] = { api: {
-      version: 1,
-      mountDecisionDetail: (_box, key, options) => h.plugin.mountDecisionDetail(h.doc.body.appendChild(h.doc.createElement("div")), key, options),
-      openDecision: (key, options) => h.plugin.openDecision(key, options),
-    } };
-    f.view.openDetail("decision", id);
-    const shown = () => [...h.plugin.renderers], [before] = shown();
+    const { h, f, shown, open } = await boardWithVote(t), before = open();
     field.write(h, before, "未保存的内容");
     run(f.view);
     await h.settle();
@@ -211,6 +200,50 @@ for (const [move, run] of Object.entries(MOVES)) for (const [what, field] of Obj
     assert.equal(h.device.counts.mutate, 0);
   });
 }
+
+const LEAVES = {
+  "closing its details": ({ close }) => close(),
+  "opening another vote": ({ f }) => f.view.openDetail("decision", "22222222-2222-4222-8222-222222222222"),
+  "closing the Board's tab": ({ f }) => f.view.onClose(),
+};
+for (const [what, leave] of Object.entries(LEAVES)) test(`${what} offers the unsaved words of a vote again, in the Board`, async t => {
+  const board = await boardWithVote(t), { h, f, settle, undo, shown, open, press } = board;
+  UNSAVED.context.write(h, open(), "第一次输入的背景");
+  leave(board);
+  await settle();
+  assert.equal(undo().length, 1);
+  if (what === "closing the Board's tab") await f.view.onOpen();
+  await press();
+  assert.equal(f.view.activeDetail?.id, board.id);
+  assert.deepEqual([shown().map(UNSAVED.context.read), h.plugin.modals.size, h.device.counts.mutate], [["第一次输入的背景"], 0, 0]);
+});
+
+test("the vote opened once more keeps its unsaved words, and an older draft of it opens beside them", async t => {
+  const { h, f, settle, undo, shown, open, close, press } = await boardWithVote(t), { read, write } = UNSAVED.context;
+  write(h, open(), "第一次输入的背景");
+  close();
+  await settle();
+  write(h, open(), "第二次输入的背景");
+  assert.deepEqual([open(), shown().length].map(value => (typeof value === "number" ? value : read(value))), ["第二次输入的背景", 1]);
+  await press();
+  assert.deepEqual(shown().map(read), ["第二次输入的背景", "第一次输入的背景"]);
+  assert.deepEqual([f.view.activeDetail?.id, h.plugin.modals.size, undo().length, h.device.counts.mutate], [shown()[0].id, 1, 0, 0]);
+});
+
+test("a Board that moves to another window takes the unsaved words along and leaves no Undo behind", async t => {
+  const { h, f, settle, undo, shown, open, showBoard } = await boardWithVote(t);
+  UNSAVED.context.write(h, open(), "未保存的内容");
+  const saved = f.view.getEphemeralState();
+  await f.view.onClose();
+  await settle();
+  const next = new f.view.constructor(f.view.leaf, f.plugin);
+  t.after(() => next.onClose());
+  showBoard(next);
+  await next.onOpen();
+  next.setEphemeralState(saved);
+  await settle();
+  assert.deepEqual([shown().map(UNSAVED.context.read), undo().length], [["未保存的内容"], 0]);
+});
 
 test("Identity's workspace milestone ends the Board's placeholder rows even when no change event follows it", async t => {
   const f = await createBoardFixture({ snapshot: { revision: 0, tasks: [] } });

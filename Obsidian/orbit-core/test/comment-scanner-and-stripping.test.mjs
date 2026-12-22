@@ -1,11 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
 import {
   COMMENT_LANGUAGES,
   EXCERPT_MAX_CHARS,
@@ -41,16 +41,6 @@ const js = source => stripComments(source, { language: "javascript" });
 const css = source => stripComments(source, { language: "css" });
 const sh = source => stripComments(source, { language: "shell" });
 const commentTexts = (source, scan = scanJavaScript) => scan(source).comments.map(comment => source.slice(comment.start, comment.end));
-
-function temporaryTree(files) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "orbit-comments-test-"));
-  for (const [relative, content] of Object.entries(files)) {
-    const file = path.join(root, relative);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, content);
-  }
-  return root;
-}
 
 function runTool(args, cwd) {
   return spawnSync(process.execPath, [TOOL, ...args], { cwd, encoding: "utf8" });
@@ -174,8 +164,7 @@ describe("scanCss", () => {
   it("a fix preserves comment markers in CSS strings continued over CRLF on disk", t => {
     const literal = ".box::after { content: \"hello \\\r\nworld /* keep */ end\"; }\r\n";
     const source = "/* remove */\r\n" + literal;
-    const cwd = temporaryTree({ "example.css": source });
-    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const { base: cwd } = createFolderDisk(t, { "example.css": source });
     const result = runCommentTool(["--fix", "example.css"], { cwd });
     assert.equal(result.status, 0, result.lines.join("\n"));
     assert.equal(readFileSync(path.join(cwd, "example.css"), "utf8"), literal);
@@ -352,8 +341,8 @@ describe("comment policy", () => {
     assert.equal(fixedText("orbit-sync/styles.css", formerlyMixed), ".kit { color: red; }\n.own { margin: 0; }\n");
   });
 
-  it("lists as generated the bundle of every plugin with src/plugin.js, every stylesheet built from styles/ and the declared mirrors that exist", () => {
-    const root = temporaryTree({
+  it("lists as generated the bundle of every plugin with src/plugin.js, every stylesheet built from styles/ and the declared mirrors that exist", t => {
+    const { base: root } = createFolderDisk(t, {
       "plugin-a/src/plugin.js": "",
       "plugin-b/src/plugin.js": "",
       "plugin-b/styles/a.css": "",
@@ -361,25 +350,21 @@ describe("comment policy", () => {
       "orbit-collab-core/native-notification.js": "",
       "orbit-core/ui/x.js": "",
     });
-    try {
-      assert.deepEqual(generatedFiles(root), [
-        "orbit-collab-core/native-notification.js",
-        "plugin-a/main.js",
-        "plugin-b/main.js",
-        "plugin-b/styles.css",
-      ]);
-      assert.deepEqual(GENERATED_MIRRORS.map(mirror => [mirror.suite, mirror.path, mirror.source]), [
-        ["collab", "orbit-collab-core/native-notification.js", "Pi/pi-notify/shared/notification.js"],
-        ["collab", "orbit-comments/styles.css", "Obsidian/orbit-core/comments/styles.css"],
-        ["personal", "orbit-personal/plugins/orbit-notify/src/native-notification.js", "Pi/pi-notify/shared/notification.js"],
-      ]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.deepEqual(generatedFiles(root), [
+      "orbit-collab-core/native-notification.js",
+      "plugin-a/main.js",
+      "plugin-b/main.js",
+      "plugin-b/styles.css",
+    ]);
+    assert.deepEqual(GENERATED_MIRRORS.map(mirror => [mirror.suite, mirror.path, mirror.source]), [
+      ["collab", "orbit-collab-core/native-notification.js", "Pi/pi-notify/shared/notification.js"],
+      ["collab", "orbit-comments/styles.css", "Obsidian/orbit-core/comments/styles.css"],
+      ["personal", "orbit-personal/plugins/orbit-notify/src/native-notification.js", "Pi/pi-notify/shared/notification.js"],
+    ]);
   });
 
-  it("walks the roots in order, skips node_modules, coverage, dist and hidden folders, and marks generated files", () => {
-    const root = temporaryTree({
+  it("walks the roots in order, skips node_modules, coverage, dist and hidden folders, and marks generated files", t => {
+    const { base: root } = createFolderDisk(t, {
       "orbit-board/src/plugin.js": "",
       "orbit-board/main.js": "",
       "orbit-board/README.md": "",
@@ -391,32 +376,23 @@ describe("comment policy", () => {
       "orbit-sync/styles/a.css": "",
       "orbit-collab-core/native-notification.js": "",
     });
-    try {
-      const files = policyFiles(root, ["orbit-board", "orbit-sync", "orbit-collab-core", "orbit-board/src/plugin.js"]);
-      assert.deepEqual(files.map(file => [file.root, file.relPath, file.language, file.generated]), [
-        ["orbit-board", "orbit-board/main.js", "javascript", true],
-        ["orbit-board", "orbit-board/src/plugin.js", "javascript", false],
-        ["orbit-sync", "orbit-sync/src/plugin.js", "javascript", false],
-        ["orbit-sync", "orbit-sync/styles/a.css", "css", false],
-        ["orbit-collab-core", "orbit-collab-core/native-notification.js", "javascript", true],
-      ]);
-      assert.deepEqual(checkFiles(files.filter(file => file.generated)).map(result => result.skipped), ["generated by the build", "generated by the build"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const files = policyFiles(root, ["orbit-board", "orbit-sync", "orbit-collab-core", "orbit-board/src/plugin.js"]);
+    assert.deepEqual(files.map(file => [file.root, file.relPath, file.language, file.generated]), [
+      ["orbit-board", "orbit-board/main.js", "javascript", true],
+      ["orbit-board", "orbit-board/src/plugin.js", "javascript", false],
+      ["orbit-sync", "orbit-sync/src/plugin.js", "javascript", false],
+      ["orbit-sync", "orbit-sync/styles/a.css", "css", false],
+      ["orbit-collab-core", "orbit-collab-core/native-notification.js", "javascript", true],
+    ]);
+    assert.deepEqual(checkFiles(files.filter(file => file.generated)).map(result => result.skipped), ["generated by the build", "generated by the build"]);
   });
 
-  it("takes the Collab roots for an Obsidian folder with orbit-collab-core and the Personal roots otherwise", () => {
-    const collab = temporaryTree({ "orbit-core/a.js": "", "orbit-collab-core/b.js": "", "orbit-personal/c.js": "", "install.sh": "" });
-    const personal = temporaryTree({ "orbit-core/a.js": "", "orbit-personal/c.js": "" });
-    try {
-      assert.deepEqual(suiteRootsOf(collab), ["orbit-core", "orbit-collab-core", "install.sh"]);
-      assert.deepEqual(suiteRootsOf(personal), ["orbit-personal", "orbit-core"]);
-      assert.ok(!SUITE_ROOTS.collab.includes("orbit-personal"));
-    } finally {
-      rmSync(collab, { recursive: true, force: true });
-      rmSync(personal, { recursive: true, force: true });
-    }
+  it("takes the Collab roots for an Obsidian folder with orbit-collab-core and the Personal roots otherwise", t => {
+    const { base: collab } = createFolderDisk(t, { "orbit-core/a.js": "", "orbit-collab-core/b.js": "", "orbit-personal/c.js": "", "install.sh": "" });
+    const { base: personal } = createFolderDisk(t, { "orbit-core/a.js": "", "orbit-personal/c.js": "" });
+    assert.deepEqual(suiteRootsOf(collab), ["orbit-core", "orbit-collab-core", "install.sh"]);
+    assert.deepEqual(suiteRootsOf(personal), ["orbit-personal", "orbit-core"]);
+    assert.ok(!SUITE_ROOTS.collab.includes("orbit-personal"));
   });
 
   it("writes a generated mirror as its header followed by the source with its comments stripped", () => {
@@ -512,42 +488,34 @@ describe("proofs", () => {
 });
 
 describe("fixFiles and the command line", () => {
-  it("writes a file only after its proof passes and leaves a refused file untouched", () => {
+  it("writes a file only after its proof passes and leaves a refused file untouched", t => {
     const original = "const a = 1; // why\nmodule.exports = a;\n";
-    const root = temporaryTree({ "orbit-core/a.js": original });
-    try {
-      const files = policyFiles(root, ["orbit-core"]);
-      const [refused] = fixFiles(files, { transform: (relPath, text) => fixedText(relPath, text).replace("1", "2") });
-      assert.equal(refused.status, "refused");
-      assert.match(refused.problems.join("\n"), /significant tokens differ/);
-      assert.equal(readFileSync(path.join(root, "orbit-core/a.js"), "utf8"), original);
-      const [fixed] = fixFiles(files);
-      assert.deepEqual([fixed.status, fixed.removed], ["fixed", 1]);
-      assert.equal(readFileSync(path.join(root, "orbit-core/a.js"), "utf8"), "const a = 1;\nmodule.exports = a;\n");
-      assert.equal(fixFiles(files)[0].status, "clean");
-      writeFileSync(path.join(root, "orbit-core/b.js"), original);
-      const [dryRun] = fixFiles(policyFiles(root, ["orbit-core/b.js"]), { write: false });
-      assert.equal(dryRun.status, "fixed");
-      assert.equal(readFileSync(path.join(root, "orbit-core/b.js"), "utf8"), original);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const { base: root } = createFolderDisk(t, { "orbit-core/a.js": original });
+    const files = policyFiles(root, ["orbit-core"]);
+    const [refused] = fixFiles(files, { transform: (relPath, text) => fixedText(relPath, text).replace("1", "2") });
+    assert.equal(refused.status, "refused");
+    assert.match(refused.problems.join("\n"), /significant tokens differ/);
+    assert.equal(readFileSync(path.join(root, "orbit-core/a.js"), "utf8"), original);
+    const [fixed] = fixFiles(files);
+    assert.deepEqual([fixed.status, fixed.removed], ["fixed", 1]);
+    assert.equal(readFileSync(path.join(root, "orbit-core/a.js"), "utf8"), "const a = 1;\nmodule.exports = a;\n");
+    assert.equal(fixFiles(files)[0].status, "clean");
+    writeFileSync(path.join(root, "orbit-core/b.js"), original);
+    const [dryRun] = fixFiles(policyFiles(root, ["orbit-core/b.js"]), { write: false });
+    assert.equal(dryRun.status, "fixed");
+    assert.equal(readFileSync(path.join(root, "orbit-core/b.js"), "utf8"), original);
   });
 
-  it("refuses to write through a symbolic link", () => {
-    const root = temporaryTree({ "orbit-core/target.js": "a(); // x\n" });
-    try {
-      symlinkSync(path.join(root, "orbit-core/target.js"), path.join(root, "orbit-core/link.js"));
-      const [result] = fixFiles(policyFiles(root, ["orbit-core/link.js"]));
-      assert.deepEqual([result.status, result.problems], ["refused", ["refusing to write through a symbolic link"]]);
-      assert.equal(readFileSync(path.join(root, "orbit-core/target.js"), "utf8"), "a(); // x\n");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it("refuses to write through a symbolic link", t => {
+    const { base: root } = createFolderDisk(t, { "orbit-core/target.js": "a(); // x\n" });
+    symlinkSync(path.join(root, "orbit-core/target.js"), path.join(root, "orbit-core/link.js"));
+    const [result] = fixFiles(policyFiles(root, ["orbit-core/link.js"]));
+    assert.deepEqual([result.status, result.problems], ["refused", ["refusing to write through a symbolic link"]]);
+    assert.equal(readFileSync(path.join(root, "orbit-core/target.js"), "utf8"), "a(); // x\n");
   });
 
-  it("checks with exit 1 and file:line:column lines, fixes every file it can prove, reports each refusal and keeps file modes", () => {
-    const root = temporaryTree({
+  it("checks with exit 1 and file:line:column lines, fixes every file it can prove, reports each refusal and keeps file modes", t => {
+    const { base: root } = createFolderDisk(t, {
       "Obsidian/orbit-core/ui/a.js": "const a = 1; // why\nmodule.exports = a;\n",
       "Obsidian/orbit-core/styles/b.css": "/* note */\n.b { color: red; }\n",
       "Obsidian/orbit-core/node/c.mjs": "#!/usr/bin/env node\n// note\nexport const c = 1;\n",
@@ -559,50 +527,48 @@ describe("fixFiles and the command line", () => {
       "Obsidian/orbit-board/broken.js": "const s = \"open;\n",
       "Obsidian/orbit-personal/stale.js": "// stale copy\n",
     });
-    try {
-      chmodSync(path.join(root, "Obsidian/orbit-board/install.sh"), 0o755);
-      const check = runTool(["--check", "Obsidian"], root);
-      assert.equal(check.status, 1, check.stderr);
-      const lines = check.stdout.trim().split("\n");
-      for (const expected of [
-        "Obsidian/orbit-core/ui/a.js:1:14 // why",
-        "Obsidian/orbit-core/styles/b.css:1:1 /* note */",
-        "Obsidian/orbit-core/node/c.mjs:2:1 // note",
-        "Obsidian/orbit-board/src/plugin.js:1:22 /* why */",
-        "Obsidian/orbit-board/styles.css:2:1 /* own note */",
-        "Obsidian/orbit-board/install.sh:2:1 # note",
-        "Obsidian/orbit-board/install.sh:3:9 # why",
-        "Obsidian/orbit-board/broken.js: cannot scan: Unterminated string at line 1, column 11",
-      ]) assert.ok(lines.includes(expected), `missing ${expected} in\n${check.stdout}`);
-      assert.ok(!check.stdout.includes("main.js"), "generated bundles are skipped");
-      assert.ok(!check.stdout.includes("orbit-personal"), "the stale Personal copy is not a Collab root");
-      assert.ok(lines.includes("Obsidian/orbit-core: 3 comments in 3 files of 3 files scanned"), check.stdout);
+    chmodSync(path.join(root, "Obsidian/orbit-board/install.sh"), 0o755);
+    const check = runTool(["--check", "Obsidian"], root);
+    assert.equal(check.status, 1, check.stderr);
+    const lines = check.stdout.trim().split("\n");
+    for (const expected of [
+      "Obsidian/orbit-core/ui/a.js:1:14 // why",
+      "Obsidian/orbit-core/styles/b.css:1:1 /* note */",
+      "Obsidian/orbit-core/node/c.mjs:2:1 // note",
+      "Obsidian/orbit-board/src/plugin.js:1:22 /* why */",
+      "Obsidian/orbit-board/styles.css:2:1 /* own note */",
+      "Obsidian/orbit-board/install.sh:2:1 # note",
+      "Obsidian/orbit-board/install.sh:3:9 # why",
+      "Obsidian/orbit-board/broken.js: cannot scan: Unterminated string at line 1, column 11",
+    ]) assert.ok(lines.includes(expected), `missing ${expected} in\n${check.stdout}`);
+    assert.ok(!check.stdout.includes("main.js"), "generated bundles are skipped");
+    assert.ok(!check.stdout.includes("orbit-personal"), "the stale Personal copy is not a Collab root");
+    assert.ok(lines.includes("Obsidian/orbit-core: 3 comments in 3 files of 3 files scanned"), check.stdout);
 
-      const fix = runTool(["--fix", "Obsidian"], root);
-      assert.equal(fix.status, 1, fix.stderr);
-      assert.match(fix.stdout, /^refused Obsidian\/orbit-board\/broken\.js: Unterminated string at line 1, column 11$/m);
-      assert.match(fix.stdout, /^fixed Obsidian\/orbit-board\/install\.sh: 2 comments removed$/m);
-      assert.match(fix.stdout, /^6 files fixed \(7 comments removed\), 1 file refused, 1 file already clean; proofs: tokens, V8, acorn [\d.]+, bash for shell$/m);
-      assert.equal(readFileSync(path.join(root, "Obsidian/orbit-core/node/c.mjs"), "utf8"), "#!/usr/bin/env node\nexport const c = 1;\n");
-      assert.equal(readFileSync(path.join(root, "Obsidian/orbit-board/styles.css"), "utf8"), ".kit {}\n.own {}\n");
-      assert.equal(readFileSync(path.join(root, "Obsidian/orbit-board/main.js"), "utf8"), "// Generated by test. Do not edit.\n/* generated */\n");
-      assert.equal(readFileSync(path.join(root, "Obsidian/orbit-personal/stale.js"), "utf8"), "// stale copy\n");
-      assert.equal(statSync(path.join(root, "Obsidian/orbit-board/install.sh")).mode & 0o777, 0o755);
+    const fix = runTool(["--fix", "Obsidian"], root);
+    assert.equal(fix.status, 1, fix.stderr);
+    assert.match(fix.stdout, /^refused Obsidian\/orbit-board\/broken\.js: Unterminated string at line 1, column 11$/m);
+    assert.match(fix.stdout, /^fixed Obsidian\/orbit-board\/install\.sh: 2 comments removed$/m);
+    assert.match(fix.stdout, /^6 files fixed \(7 comments removed\), 1 file refused, 1 file already clean; proofs: tokens, V8, acorn [\d.]+, bash for shell$/m);
+    assert.equal(readFileSync(path.join(root, "Obsidian/orbit-core/node/c.mjs"), "utf8"), "#!/usr/bin/env node\nexport const c = 1;\n");
+    assert.equal(readFileSync(path.join(root, "Obsidian/orbit-board/styles.css"), "utf8"), ".kit {}\n.own {}\n");
+    assert.equal(readFileSync(path.join(root, "Obsidian/orbit-board/main.js"), "utf8"), "// Generated by test. Do not edit.\n/* generated */\n");
+    assert.equal(readFileSync(path.join(root, "Obsidian/orbit-personal/stale.js"), "utf8"), "// stale copy\n");
+    assert.equal(statSync(path.join(root, "Obsidian/orbit-board/install.sh")).mode & 0o777, 0o755);
 
-      rmSync(path.join(root, "Obsidian/orbit-board/broken.js"));
-      const recheck = runTool(["--check", "Obsidian"], root);
-      assert.equal(recheck.status, 0, recheck.stdout);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    rmSync(path.join(root, "Obsidian/orbit-board/broken.js"));
+    const recheck = runTool(["--check", "Obsidian"], root);
+    assert.equal(recheck.status, 0, recheck.stdout);
   });
 
-  it("prints its usage and exits 2 without a mode, without roots or with a missing root", () => {
-    assert.equal(runTool([], os.tmpdir()).status, 2);
-    assert.match(runTool([], os.tmpdir()).stderr, /^Usage: node Obsidian\/orbit-core\/build\/comments\.mjs --check <roots\.\.\.> \| --fix <roots\.\.\.>$/m);
+  it("prints its usage and exits 2 without a mode, without roots or with a missing root", t => {
+    const { base: cwd } = createFolderDisk(t);
+    const usage = runTool([], cwd);
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /^Usage: node Obsidian\/orbit-core\/build\/comments\.mjs --check <roots\.\.\.> \| --fix <roots\.\.\.>$/m);
     assert.equal(runCommentTool(["--check"]).status, 2);
     assert.equal(runCommentTool(["--strip", "x"]).status, 2);
-    const missing = runCommentTool(["--check", "no-such-folder-for-the-comment-tool"], { cwd: os.tmpdir() });
+    const missing = runCommentTool(["--check", "no-such-folder-for-the-comment-tool"], { cwd });
     assert.equal(missing.status, 2);
     assert.equal(missing.lines[0], "No such file or folder: no-such-folder-for-the-comment-tool");
   });

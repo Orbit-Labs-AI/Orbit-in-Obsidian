@@ -425,6 +425,29 @@ function recordFromAnotherDevice(f, taskId) {
   return { id, path };
 }
 
+for (const where of ["on the Board", "in the note"]) test(`a task ticked in its note, reopened ${where} and ticked in the note again keeps every step in its history, and its next reopening counts`, async t => {
+  const NOTE = "Notes/Test.md", f = workspaceFixture({ [NOTE]: "- [ ] Test @alice ^orbit-472ba644-c1ef-4c67-a284-eb1e0718818d\n" }), { service } = f;
+  t.after(() => service.dispose());
+  const { taskStartsOf } = f.load("../restarts.js"), settled = async () => { await service.scan(); await service.quiet(); await service.flushHistory(); await new Promise(resolve => setTimeout(resolve, 5)); };
+  await settled();
+  const { id } = service.list()[0];
+  const inNote = async (from, to) => { f.put(NOTE, f.files.get(NOTE).replace(from, to)); await settled(); };
+  const reopen = async () => {
+    if (where === "in the note") return inNote("- [x]", "- [ ]");
+    const task = service.get(id);
+    await service.updateTask(id, { status: "todo" }, { expectedHash: task.source.hash, expectedHeads: task.heads });
+    return settled();
+  };
+  await inNote("- [ ]", "- [x]");
+  await reopen();
+  await inNote("- [ ]", "- [x]");
+  const steps = (await service.history(id)).reverse().map(record => record.after?.[0]?.values?.status || record.patch?.status).filter(Boolean);
+  assert.deepEqual(steps, ["done", "todo", "done"]);
+  const again = Date.now();
+  await reopen();
+  assert.ok(taskStartsOf(service.get(id), "alice", await service.history(id)).reopened >= again);
+});
+
 test("a history query right after a pull lists the records that the pull brought, before Obsidian reports the files", async () => {
   const { f, taskId, listed } = await listedTaskHistory();
   assert.equal(listed.length, 2);
@@ -504,9 +527,9 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   const two = await f.service.createTask({ title: "Task two" });
   await f.service.quiet();
   await pendingObservation(f, one.id);
-  let latestAsked = 0;
-  const latest = f.service.historyStore.latest.bind(f.service.historyStore);
-  f.service.historyStore.latest = (...args) => { latestAsked++; return latest(...args); };
+  let asked = 0;
+  const repeated = f.service.historyStore.repeated.bind(f.service.historyStore);
+  f.service.historyStore.repeated = (...args) => { asked++; return repeated(...args); };
   const held = deferred();
   void f.service.historyStore.locked(() => held.promise);
   const flush = f.service.flushHistory();
@@ -517,7 +540,7 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   ]);
   assert.equal(outcome, "updated");
   assert.ok(f.changes().length > events, "the edit was announced while the history lock was held");
-  assert.equal(latestAsked, 1, "the flush was waiting for the history lock");
+  assert.equal(asked, 1, "the flush was waiting for the history lock");
   held.resolve();
   await flush;
 });
@@ -1375,7 +1398,7 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
 
 test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
   const alice = await taskDevice("alice"), bob = await taskDevice("bob");
-  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room，周五前");
   alice.put(BOBS, ticked);
   await bob.pull(ticked);
   await alice.service.scan();
@@ -1383,6 +1406,9 @@ test("two boxes ticked in a colleague's note are finished by the member who tick
   assert.equal(bob.note(), ticked);
   await bob.pull(alice.note());
   assert.equal(bob.note(), alice.note());
+  await bob.service.updateTask(ROOM, { title: "Book room 2" });
+  await alice.pull(bob.note());
+  assert.match(alice.note(), /^- \[x\] Book room 2，周五前 \^orbit-/m);
   alice.service.dispose();
   bob.service.dispose();
 });
@@ -1519,6 +1545,34 @@ test("a new title or another status changes only its own part of a task's line",
   assert.equal(change(ticked, { title: "Call the new printer" }), "- [x] Call the new printer", "a box ticked by hand stays");
   assert.equal(change(ticked, { status: "in-progress" }), "- [ ] Call the printer");
   assert.equal(change(bobsNote({ title: "Checked ✅ 2026-11-30" }), { status: "done" }), "- [x] Checked ✅ 2026-11-30", "a date in the title is the title's");
+});
+
+test("checking an empty checkbox checks that item and leaves the item inside it as it was", async t => {
+  const NOTE = "Notes/parent.md", f = workspaceFixture({ [NOTE]: "- [ ] \n  - [ ] Deliver\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [parent, child] = f.service.list().sort((a, b) => a.source.line - b.source.line), updated = await f.service.updateTask(parent.id, { status: "done" }, { expectedHeads: parent.heads });
+  assert.deepEqual([updated.id, updated.source.line, updated.values.status], [parent.id, 0, "done"]);
+  assert.deepEqual([f.service.get(child.id)?.source.line, f.service.get(child.id)?.values.status], [1, "todo"]);
+  assert.equal(f.files.get(NOTE), `- [x] ^orbit-${parent.id}\n  - [ ] Deliver\n`);
+});
+
+test("an item that cannot get an ID of its own is neither linked nor changed: the note stays as it is and Orbit still reads it", async t => {
+  const NOTE = "Notes/example.md";
+  for (const [text, reason] of [["- [ ] ~~~\n  work in progress\n", /still open/], ["- [ ] Ship\n  - [ ] Count\n  ^numbers\n", null]]) {
+    const f = workspaceFixture({ [NOTE]: text });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const [item] = f.service.list().sort((a, b) => a.source.line - b.source.line);
+    for (const change of [() => f.service.pinTask(item.id, { expectedHeads: item.heads }), () => f.service.updateTask(item.id, { status: "done" })]) {
+      const failure = await change().then(result => (result.source.stable ? null : new Error("reported as done without an ID")), error => error);
+      if (reason) assert.match(String(failure?.message), reason);
+      if (failure) assert.equal(f.files.get(NOTE), text);
+      await f.service.scan();
+      assert.deepEqual([f.service.quarantined(), f.service.list().length], [[], text.split("- [ ]").length - 1]);
+      if (!failure) break;
+    }
+  }
 });
 
 test("a note open in Reading view takes a task edit after a pull changed it, and refuses one while newer text waits to be saved", async () => {
