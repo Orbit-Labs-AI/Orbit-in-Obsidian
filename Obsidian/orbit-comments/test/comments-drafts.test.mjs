@@ -183,6 +183,32 @@ test("words that the device cannot keep are reported once, until it keeps them a
   assert.equal(scene.reply(later).getValue(), "The next thought");
 });
 
+test("a full storage that already holds every word raises no alarm", async () => {
+  const scene = threadScene();
+  scene.app.saveLocalStorage(STORED_DRAFTS, { version: 1, compose: { "a.md::range::3::9": "A comment from the older build" }, replies: { [THREAD_KEY]: { text: "A reply from the older build", open: true, parentId: "" } } });
+  scene.app.storageLimit = [...scene.app.stored.values()].reduce((sum, text) => sum + text.length, 0);
+  const device = scene.device(), thread = scene.open(device.replies);
+  device.replies.touch(THREAD_KEY);
+  assert.equal(device.keeper.flush(), true);
+  thread.compose();
+  scene.reply(thread).type("A reply from the older build, and more");
+  assert.equal(device.keeper.flush(), false);
+  assert.deepEqual(device.reports, [false]);
+});
+
+test("words that are not on the device yet are not given up for another account", async () => {
+  const scene = threadScene(), device = scene.device(), thread = scene.open(device.replies);
+  scene.app.storageLimit = 0;
+  thread.compose();
+  scene.reply(thread).type("Only in memory");
+  device.keeper.useAccount("bob");
+  assert.equal(device.replies.get(THREAD_KEY).text, "Only in memory");
+  scene.app.storageLimit = Infinity;
+  device.keeper.useAccount("bob");
+  assert.equal(device.replies.has(THREAD_KEY), false);
+  assert.ok(JSON.stringify(scene.app.loadLocalStorage(STORED_DRAFTS)).includes("Only in memory"));
+});
+
 test("a reply that moves between the reply box and the unsent replies is on the device after every single write", async () => {
   const scene = threadScene({ add: offline }), device = scene.device(), thread = scene.open(device.replies), save = scene.app.saveLocalStorage, kept = [];
   const holds = () => JSON.stringify(scene.stored()).includes("Ten minutes of thought"), used = () => [...scene.app.stored.values()].reduce((sum, text) => sum + text.length, 0);

@@ -3,7 +3,6 @@
 const { Plugin, MarkdownView, MarkdownRenderChild, Notice, Component } = require("obsidian");
 const { t, language, configureI18n, languageResolver } = require("../runtime/i18n");
 const { useEdition, wordingOf, eventsOf, hostOf, archivedIn, hiddenIn } = require("./edition");
-const { KeptDrafts, ComposeDrafts, draftKeeper, samePassage } = require("./drafts");
 
 const digest = text => require("../markdown/markdown").digest(text);
 const normalized = text => require("../collab/comment-anchor").normalized(text);
@@ -12,6 +11,7 @@ const panelMod = () => require("./comment-panel");
 const nextFrame = (...a) => require("../runtime/frame").nextFrame(...a);
 const changeBus = app => require("../runtime/change-bus").changeBus(app);
 const discussion = () => require("./discussion");
+const draftsMod = () => require("./drafts");
 const readingSelection = () => require("./reading-selection");
 const sidebarMod = () => require("./sidebar");
 const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
@@ -88,7 +88,7 @@ class CommentsCorePlugin extends Plugin {
   async onload() {
     this.releaseEdition = useEdition(this.adapter);
     this.startEdition();
-    const changed = now => this.draftKeeper?.changed(now);
+    const { KeptDrafts, ComposeDrafts, draftKeeper } = draftsMod(), changed = now => this.draftKeeper?.changed(now);
     Object.assign(this, {
       active: true, reattaching: null, bubbles: new Map(), sourceSnapshots: new Map(), toolbars: new Map(), toolbarLifetimes: new Map(),
       drafts: new KeptDrafts(changed), composeDrafts: new ComposeDrafts(changed),
@@ -548,7 +548,7 @@ class CommentsCorePlugin extends Plugin {
   async followPassage(cap, comments) {
     const { file, passage } = cap, path = file?.path || cap.anchor.path, raw = await this.savedNote(file), hash = digest(raw);
     if (hash === cap.anchor.documentHash && path === cap.anchor.path) return;
-    const text = normalized(raw), mode = passage?.mode || "text", at = cap.anchor.kind === "document" ? { from: 0, to: 0 } : samePassage(passage, text);
+    const text = normalized(raw), mode = passage?.mode || "text", at = cap.anchor.kind === "document" ? { from: 0, to: 0 } : draftsMod().samePassage(passage, text);
     if (!at) throw new Error(PASSAGE_CHANGED);
     if (rangesMod().documentOf(comments, path)?.documentHash !== hash) await comments.refresh({ scan: true });
     cap.anchor = await comments.capture({ path, expectedHash: hash, ...at, mode }).catch(err => { throw mode === "structure" ? new Error(PASSAGE_CHANGED) : err; });
@@ -1035,5 +1035,4 @@ class CommentsCorePlugin extends Plugin {
 
 module.exports = {
   CommentsCorePlugin, DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, storedValues, deviceSettings, saveDeviceSettings,
-  KeptDrafts, ComposeDrafts, draftKeeper,
 };

@@ -243,6 +243,14 @@ test("a comment written while its note is renamed is saved on the renamed note a
   scene.stop();
 });
 
+test("an unsent comment follows its note when the note or a folder above it is renamed", async () => {
+  const kept = new ComposeDrafts(), place = path => ({ anchor: { kind: "document", path } }), textAt = path => kept.open(place(path)).draft.text;
+  for (const path of ["Plans/a.md", "Plans/2027/b.md", "Plans 2/c.md"]) { const { draft } = kept.open(place(path)); draft.text = `About ${path}`; kept.keep(draft); }
+  kept.renamed("Plans", "Archive/Plans");
+  kept.renamed("Archive/Plans/a.md", "a.md");
+  assert.deepEqual(["a.md", "Archive/Plans/2027/b.md", "Plans 2/c.md", "Plans/a.md"].map(textAt), ["About Plans/a.md", "About Plans/2027/b.md", "About Plans 2/c.md", ""]);
+});
+
 test("a comment is not saved in the name of an account that changed while its passage was looked up", async () => {
   const scene = await noteScene();
   (await scene.select(PASSAGE)).type("From alice");
@@ -407,18 +415,19 @@ test("a draft has one composer: opening it in a second place closes the first", 
   scene.stop();
 });
 
-test("with the real comments service a comment is saved at its passage after the note changed on disk, once and in its whole length", async () => {
-  const long = Array.from({ length: 300 }, (_, line) => `Line ${line} of the long passage.`).join("\n");
-  for (const words of [PASSAGE, long]) {
-    const text = `# Plan\n\n${words}\n\nEnd.\n`, from = text.indexOf(words), to = from + words.length, vault = sharedVault({ "Notes/a.md": text }), alice = device(vault), { api } = alice.plugin;
+test("with the real comments service a comment is saved at its passage after the note changed on disk, once, in its whole length and in its mode", async () => {
+  const long = Array.from({ length: 300 }, (_, line) => `Line ${line} of the long passage.`).join("\n"), windows = raw => `\uFEFF${raw.replace(/\n/g, "\r\n")}`, plain = raw => raw;
+  for (const [words, mode, encode] of [[PASSAGE, "text", plain], [long, "text", plain], [PASSAGE, "structure", plain], [PASSAGE, "text", windows]]) {
+    const text = `# Plan\n\n${words}\n\nEnd.\n`, from = text.indexOf(words), to = from + words.length, vault = sharedVault({ "Notes/a.md": encode(text) }), alice = device(vault), { api } = alice.plugin;
     const plugin = Object.assign(Object.create(CommentsCorePlugin.prototype), { active: true, app: alice.app, provider: () => api, composeDrafts: new ComposeDrafts(), rails: new Set() });
     await alice.workspace.scan();
-    const anchor = await api.comments.capture({ path: "Notes/a.md", expectedHash: digest(text), from, to });
-    const capture = plugin.openDraft({ anchor, api, actor: "alice", file: vault.objects.get("Notes/a.md"), passage: { text, from, to, mode: "text" } });
-    vault.put("Notes/a.md", `A colleague's new line\n\n${text}`);
+    const anchor = await api.comments.capture({ path: "Notes/a.md", expectedHash: digest(encode(text)), from, to, mode });
+    const capture = plugin.openDraft({ anchor, api, actor: "alice", file: vault.objects.get("Notes/a.md"), passage: { text, from, to, mode } });
+    const changed = `A colleague's new line\n\n${text}`;
+    vault.put("Notes/a.md", encode(changed));
     const saved = await plugin.postCapture(capture, "Is this still right?");
     assert.equal(saved.id, capture.draft.id);
-    assert.deepEqual([saved.values.range.length, vault.files.get("Notes/a.md").startsWith(saved.values.anchor.quote, saved.values.anchor.from)], [words.length, true]);
+    assert.deepEqual([saved.values.range.length, saved.values.range.mode, changed.startsWith(saved.values.anchor.quote, saved.values.anchor.from)], [words.length, mode, true]);
     assert.equal((await plugin.postCapture(capture, "Is this still right?")).id, saved.id);
     assert.equal(alice.journal.list("comment").length, 1);
   }

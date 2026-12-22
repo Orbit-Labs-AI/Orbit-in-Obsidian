@@ -1,6 +1,6 @@
 "use strict";
 
-const { newId } = require("../runtime/ids");
+const newId = () => require("../runtime/ids").newId();
 const anchors = () => require("../collab/comment-anchor");
 
 const TEXTS_PREFIX = "orbit-comments-drafts:", UNSENT_PREFIX = "orbit-comments-unsent:";
@@ -82,7 +82,7 @@ class ComposeDrafts {
   drop(draft) { if (this.all.delete(draft)) this.onChange?.(); }
   renamed(from, to) {
     let moved = false;
-    for (const d of this.all) if (d.path === from) { d.path = to; moved = true; }
+    for (const d of this.all) if (d.path === from || d.path.startsWith(`${from}/`)) { d.path = `${to}${d.path.slice(from.length)}`; moved = true; }
     if (moved) this.onChange?.();
   }
   restore(key, text, { id = newId(), at = 0, place = null } = {}) {
@@ -139,6 +139,7 @@ function unsentByTopic({ posts, edits }) {
 }
 
 const hasEntries = value => Object.values(value).some(v => Object.keys(plain(v)).length > 0);
+const wordsIn = value => JSON.stringify(["compose", "replies", "posts", "edits"].map(part => Object.entries(plain(plain(value)[part])).map(([k, v]) => [k, v?.text ?? v]).sort()));
 
 function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
   const since = Date.now(), written = new Map();
@@ -151,7 +152,8 @@ function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn,
     const key = `${prefix}${login}`, next = hasEntries(value) ? value : null, json = JSON.stringify(next);
     if (written.get(key) === json) return true;
     safe(() => app.saveLocalStorage(key, next));
-    if (JSON.stringify(safe(() => app.loadLocalStorage(key))) !== json) return false;
+    const held = safe(() => app.loadLocalStorage(key));
+    if (JSON.stringify(held) !== json) return wordsIn(held) === wordsIn(next);
     written.set(key, json);
     return true;
   };
@@ -176,7 +178,11 @@ function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn,
     get account() { return login; },
     useAccount(next) {
       if (disposed || !filled(next) || next === login) return false;
-      if (login) { write(); compose.forget(); replies.forget(); }
+      if (login) {
+        if (!write()) return false;
+        compose.forget();
+        replies.forget();
+      }
       const early = !snapshotOf(compose, replies, since).empty;
       written.clear();
       login = next;

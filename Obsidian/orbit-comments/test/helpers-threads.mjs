@@ -112,10 +112,10 @@ export function threadScene(options = {}) {
   const { api, state, create, save } = threadService(records, options), app = storageApp(doc);
   app.plugins.plugins["orbit-identity"] = { api, settings: { language: "en" } };
   box.core("edition.js").useEdition(box.source("team-adapter.js").TEAM_ADAPTER);
-  const { ComposeDrafts, KeptDrafts, draftKeeper } = box.core("plugin-core.js"), { renderDiscussion } = box.core("discussion.js");
+  const { ComposeDrafts, KeptDrafts, draftKeeper } = box.core("drafts.js"), { renderDiscussion } = box.core("discussion.js");
   const device = ({ account = "alice" } = {}) => {
     let keeper = null, due = null;
-    const reports = [], changed = now => keeper?.changed(now), compose = new (ComposeDrafts || KeptDrafts)(changed), replies = new KeptDrafts(changed);
+    const reports = [], changed = now => keeper?.changed(now), compose = new ComposeDrafts(changed), replies = new KeptDrafts(changed);
     keeper = draftKeeper(app, { compose, replies, report: kept => reports.push(kept), setTimer: save => (due = save), clearTimer() { due = null; } });
     if (account) keeper.useAccount(account);
     return { compose, replies, keeper, reports, saveWhenDue() { const save = due; due = null; save?.(); } };
