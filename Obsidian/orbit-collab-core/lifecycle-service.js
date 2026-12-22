@@ -577,8 +577,9 @@ class LifecycleMonitor {
     let reg = [], exp = [], dec = null;
     try {
       await this.service.load();
-      const s = await this.settleRegistries({ cause: "pass:" + reason, write: el.acting, gate: this.syncState(), parse: dirty, trackSkipped: true });
+      const s = await this.settleRegistries({ cause: "pass:" + reason, write: el.acting, gate: () => this.syncState(), parse: dirty, trackSkipped: true });
       reg = s.report;
+      if (reg.some(e => e.state === "unreadable" || (e.state === "pending" && e.reason !== "not-acting"))) dirty.forEach(p => this.dirtyNotes.add(p));
       s.unparsed.forEach(p => this.dirtyNotes.add(p));
       if (s.unparsed.length) this.request("more", 15000);
     } catch (e) { dirty.forEach(p => this.dirtyNotes.add(p)); errs.push("registries: " + err(e)); }
@@ -603,7 +604,7 @@ class LifecycleMonitor {
     });
     this.healthValue = h;
     try { this.plugin.setIssue?.("lifecycle-monitor", errs.length ? new Error(errs.join("; ")) : null); } catch {}
-    const wait = el.acting && reg.some(e => e.state === "pending" && String(e.reason || "").startsWith("sync-"));
+    const wait = el.acting && reg.some(e => e.state === "pending" && e.reason !== "not-acting");
     this.waitS = wait;
     if (!wait) { clearTimeout(this.retryTimer); this.retryTimer = null; this.rSt = 0; }
     else if (!this.disposed && !this.retryTimer) {
@@ -681,7 +682,21 @@ class LifecycleMonitor {
   }
   ops() { return safe(() => this.service.operations(), []); }
   settleRegistries(opts = {}) { return this.ser("rq", () => this._settleRegistries(opts)); }
-  async _settleRegistries({ cause = "", write = false, gate = { ready: true, reason: "", conflicts: new Set() }, extra = [], parse = [], trackSkipped = false } = {}) {
+  async writeRegistry(f, planned, text) {
+    const v = this.app.vault, ad = v.adapter, moved = new Error("The registry changed while it was planned.");
+    this.selfW.set(f.path, Date.now() + 5000);
+    try {
+      if (typeof v.process === "function") await v.process(f, now => { if (now !== planned) throw moved; return text; });
+      else if (await ad.read(f.path) !== planned) throw moved;
+      else await ad.write(f.path, text);
+      return true;
+    } catch (e) {
+      this.selfW.delete(f.path);
+      if (e === moved) return false;
+      throw e;
+    }
+  }
+  async _settleRegistries({ cause = "", write = false, gate = () => ({ ready: true, reason: "", conflicts: new Set() }), extra = [], parse = [], trackSkipped = false } = {}) {
     const dec = await this.declarations(), report = [], unp = new Set(), sv = this.service, ad = this.app.vault.adapter;
     const cntO = { exists: p => sv.exists(p), configDir: this.app.vault.configDir || ".obsidian" };
     const resL = this.app.metadataCache?.resolvedLinks || {};
@@ -743,16 +758,15 @@ class LifecycleMonitor {
           if (!pl.changed) { e.state = "current"; break; }
           e.changes = pl.changes.length;
           e.removed = pl.dropped.length;
-          const blk = !write ? "not-acting" : !gate.ready ? gate.reason : gate.conflicts?.has(norm(f.path)) ? "sync-conflict" : "";
+          const now = gate();
+          let blk = !write ? "not-acting" : !now.ready ? now.reason : now.conflicts?.has(norm(f.path)) ? "sync-conflict" : "";
+          if (!blk && !await this.writeRegistry(f, bef, serialize(pl.manifest))) { if (!pass) continue; blk = "changed"; }
           if (blk) {
             e.state = "pending";
             e.reason = blk;
             e.findings = [...e.findings, { type: "registry-pending", registry: sp.id, count: e.changes + e.removed, written: "derived" }];
             break;
           }
-          if (!pass && await ad.read(f.path) !== bef) continue;
-          this.selfW.set(f.path, Date.now() + 5000);
-          await ad.write(f.path, serialize(pl.manifest));
           e.state = "updated";
           await this.record({
             action: "registry.update", target: f.path, cause, summary: `${f.path}: ${pl.changes.length} updated, ${pl.dropped.length} removed`,
@@ -772,7 +786,7 @@ class LifecycleMonitor {
     const a = this.service.actor();
     try {
       return await this.settleRegistries({
-        cause: "operation:" + op.id, write: Boolean(a && this.plugin.isAdmin?.(a)), gate: this.syncState(),
+        cause: "operation:" + op.id, write: Boolean(a && this.plugin.isAdmin?.(a)), gate: () => this.syncState(),
         extra: [{ ...op, state: op.state === "planned" ? "applied" : op.state }], parse,
       });
     } catch { return []; }
