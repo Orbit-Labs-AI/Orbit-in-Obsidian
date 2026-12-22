@@ -2,12 +2,12 @@
 
 const { diffKeys } = require("../ui/diff");
 const { parseStructure, isProse } = require("./structure");
-const { unitList } = require("./comment-anchor");
+const { resembles, otherPieces } = require("./piece-index");
 const { LINE_EVIDENCE, letters, rowsOf, placesOf } = require("./text-rows");
 const { heaviest, bestSlide, matchRows } = require("./row-match");
 
 const LEAVES = new Set(["frontmatter", "paragraph", "heading", "item", "code", "math", "table", "callout", "quote", "embed", "footnote", "html", "rule", "comment"]);
-const TEXT_EVIDENCE = 18, OWN_SHARE = 0.6, NEAR_SHARE = 0.4, LEAD = 0.1, SHINGLES = 0.3, BREAK = 3;
+const TEXT_EVIDENCE = 18, OWN_SHARE = 0.6, NEAR_SHARE = 0.4, LEAD = 0.1, BREAK = 3;
 const MAX_EDITS = 2000, TEXT_MAX = 20000, PAIRS_MAX = 14400, CACHE_CHARS = 16 * 1024 * 1024, CACHE_MAX = 256;
 const HERE = "here", STOPS = /[。！？；.!?;]/, PAUSES = /[\s，、：,:]/;
 
@@ -101,24 +101,8 @@ function piecesOf(map) {
     gone.set(gap, cut(map.before, gap.a0, gap.a1, gap, row => to.has(row), row => paired.has(row)));
     fresh.set(gap, cut(map.after, gap.b0, gap.b1, gap, row => from.has(row), row => partners.has(row)));
   }
-  return (map.pieces = { gone, fresh, allGone: [...gone.values()].flat(), allFresh: [...fresh.values()].flat() });
-}
-
-function shingles(piece) {
-  if (piece.shingles) return piece.shingles;
-  const units = unitList(piece.text), counts = new Map();
-  const add = key => counts.set(key, (counts.get(key) || 0) + 1);
-  if (units.length === 1) add(units[0]);
-  for (let n = 0; n + 1 < units.length; n++) add(units[n] + "\0" + units[n + 1]);
-  return (piece.shingles = { counts, total: Math.max(1, units.length - 1) });
-}
-
-function resembles(x, y) {
-  if (x.text.length + y.text.length <= 64) return true;
-  const mine = shingles(x), theirs = shingles(y), [few, many] = mine.counts.size <= theirs.counts.size ? [mine, theirs] : [theirs, mine];
-  let shared = 0;
-  for (const [key, count] of few.counts) shared += Math.min(count, many.counts.get(key) || 0);
-  return shared / Math.min(mine.total, theirs.total) >= SHINGLES;
+  const allGone = [...gone.values()].flat(), allFresh = [...fresh.values()].flat();
+  return (map.pieces = { gone, fresh, allGone, allFresh, others: otherPieces(allGone, allFresh) });
 }
 
 function edgeAt(text, at) {
@@ -195,7 +179,7 @@ function compared(x, y) {
 
 function linked(map, x, y) {
   const near = x.gap === y.gap;
-  if (!x.weight || !y.weight || !resembles(x, y) || (!near && y.text.length > 3 * x.text.length + 20) || y.text.indexOf(x.text) !== y.text.lastIndexOf(x.text)) return null;
+  if (!x.weight || !y.weight || (!near && (x.weight < TEXT_EVIDENCE || y.weight < TEXT_EVIDENCE || y.text.length > 3 * x.text.length + 20)) || !resembles(x, y) || y.text.indexOf(x.text) !== y.text.lastIndexOf(x.text)) return null;
   const proven = kept => {
     const own = kept / x.weight, theirs = kept / y.weight, much = kept >= TEXT_EVIDENCE;
     if (!near) return much && own >= OWN_SHARE;
@@ -231,8 +215,15 @@ function holds(x, y) {
 }
 
 function placed(map, gap, old, now) {
-  const { allGone, allFresh } = piecesOf(map);
-  const xs = old.filter(x => !allFresh.some(z => z.gap !== gap && holds(x, z))), ys = now.filter(y => !allGone.some(z => z.gap !== gap && z.weight >= LINE_EVIDENCE / 2 && holds(z, y)));
+  const { allGone, allFresh, gone, fresh, others } = piecesOf(map);
+  const xs = allFresh.length === fresh.get(gap).length ? old : old.filter(x => {
+    for (const y of others.targets(x)) if (y.gap !== gap && holds(x, y)) return false;
+    return true;
+  });
+  const ys = allGone.length === gone.get(gap).length ? now : now.filter(y => {
+    for (const x of others.sources(y)) if (x.gap !== gap && x.weight >= LINE_EVIDENCE / 2 && holds(x, y)) return false;
+    return true;
+  });
   const sort = x => (isProse(x.kind) ? "prose" : x.kind), pairs = [];
   if (xs.length === ys.length && xs.every((x, n) => sort(x) === sort(ys[n]))) return xs.map((x, n) => [x, ys[n]]);
   for (const fits of [...new Set(xs.map(x => x.kind))].map(kind => x => x.kind === kind).concat(x => isProse(x.kind))) {
@@ -242,23 +233,46 @@ function placed(map, gap, old, now) {
   return pairs;
 }
 
-function pairsOf(map, gap) {
+const nearEnough = link => link.weight * 2 >= link.x.weight;
+
+function pairInOrder({ gone, fresh }, n) {
+  const x = gone[n], y = fresh[n], { gap } = x;
+  if (x.part) return x.part;
+  const link = compared(x, y), chain = nearEnough(link) ? [link] : [];
+  return (x.part = {
+    aFrom: gone[n - 1]?.to ?? gap.aFrom, bFrom: fresh[n - 1]?.to ?? gap.bFrom,
+    aTo: gone[n + 1]?.from ?? gap.aTo, bTo: fresh[n + 1]?.from ?? gap.bTo,
+    pairs: { gone, fresh, links: chain, chain, places: chain.length ? new Map() : new Map([[x, y]]) },
+  });
+}
+
+function pairsOf(map, piece) {
+  const pairs = gapPairs(map, piece.gap);
+  return pairs.ordered ? pairInOrder(pairs, piece.index).pairs : pairs;
+}
+
+function gapPairs(map, gap) {
   if (gap.pairs) return gap.pairs;
   const { gone: allGone, fresh: allFresh } = piecesOf(map), gone = allGone.get(gap), fresh = allFresh.get(gap), links = [], picked = [], places = new Map(), taken = new Set();
   const pick = (x, y) => {
-    const link = compared(x, y), near = link.weight * 2 >= x.weight;
+    const link = compared(x, y), near = nearEnough(link);
     if (near) picked.push({ ...link, i: x.index, j: y.index }); else places.set(x, y);
     return near;
   };
-  for (const x of gone) { const row = map.paired.get(x.r0)?.row, y = row === undefined ? null : fresh.find(z => z.r0 === row); if (y) { taken.add(x).add(y); pick(x, y); } }
+  if (gone.length > 1 && gone.length === fresh.length && gone.every((x, n) => x.weight && map.paired.get(x.r0)?.row === fresh[n].r0)) return (gap.pairs = { gone, fresh, ordered: true });
+  const byRow = new Map(fresh.map(y => [y.r0, y]));
+  for (const x of gone) { const y = byRow.get(map.paired.get(x.r0)?.row); if (y) { taken.add(x).add(y); pick(x, y); } }
   const [left, right] = [gone, fresh].map(list => list.filter(z => !taken.has(z)));
   if (left.length * right.length <= PAIRS_MAX) for (const x of left) for (const y of right) { const link = linked(map, x, y); if (link) links.push(link); }
   for (const link of chosen(links)) picked.push({ ...link, i: link.x.index, j: link.y.index });
   const chain = heaviest([...picked], true);
   let [i, j] = [-1, -1];
-  const meant = (list, low, high, side) => list.filter(x => x.index > low && x.index < high && x.weight && !taken.has(x) && !picked.some(p => p[side] === x));
+  for (const { x, y } of picked) taken.add(x).add(y);
+  const meant = (list, low, high) => list.slice(low + 1, high).filter(x => x.weight && !taken.has(x));
   for (const next of [...chain, { i: gone.length, j: fresh.length }]) {
-    for (const [x, y] of placed(map, gap, meant(gone, i, next.i, "x"), meant(fresh, j, next.j, "y"))) if (pick(x, y)) chain.push(picked[picked.length - 1]);
+    const pairs = placed(map, gap, meant(gone, i, next.i), meant(fresh, j, next.j));
+    if (pairs.length > 1 && pairs.length === gone.length && pairs.length === fresh.length && pairs.every(([x, y]) => x.index === y.index)) return (gap.pairs = { gone, fresh, ordered: true });
+    for (const [x, y] of pairs) if (pick(x, y)) chain.push(picked[picked.length - 1]);
     i = next.i; j = next.j;
   }
   chain.sort((p, q) => p.i - q.i || p.j - q.j);
@@ -269,22 +283,22 @@ function farLink(map, x) {
   if (x.far !== undefined) return x.far;
   const { allGone, allFresh } = piecesOf(map), row = map.paired.get(x.r0)?.row, told = row === undefined ? null : allFresh.find(y => y.r0 === row && y.gap !== x.gap);
   if (told) return (x.far = { ...compared(x, told), told: true });
-  const free = (list, own) => list.filter(p => p.gap !== own && !pairsOf(map, p.gap).links.some(l => l.x === p || l.y === p));
-  const found = free(allFresh, x.gap).map(y => linked(map, x, y)).filter(Boolean).sort((p, q) => q.like - p.like), best = found[0];
+  const free = p => !pairsOf(map, p).links.some(l => l.x === p || l.y === p);
+  const found = allFresh.filter(y => y.gap !== x.gap).map(y => linked(map, x, y)).filter(l => l && free(l.y)).sort((p, q) => q.like - p.like), best = found[0];
   if (!best) return (x.far = null);
-  const rivals = [...found.slice(1), ...free(allGone, best.y.gap).filter(z => z !== x).map(z => linked(map, z, best.y)).filter(Boolean)];
+  const rivals = [...found.slice(1), ...allGone.filter(z => z !== x && z.gap !== best.y.gap).map(z => linked(map, z, best.y)).filter(l => l && free(l.x))];
   return (x.far = rivals.some(q => best.like - q.like < LEAD && claimsSame(best, q)) ? null : best);
 }
 
 function linksOf(map, x) {
-  const { links, chain } = pairsOf(map, x.gap), near = links.filter(l => l.x === x), like = Math.max(0, ...near.map(l => l.like)), far = like < 1 - LEAD ? farLink(map, x) : null;
+  const { links, chain } = pairsOf(map, x), near = links.filter(l => l.x === x), like = Math.max(0, ...near.map(l => l.like)), far = like < 1 - LEAD ? farLink(map, x) : null;
   if (far && (far.told || far.like >= like + LEAD)) return [{ ...far, spot: "far" }];
   return near.map(l => ({ ...l, spot: chain.includes(l) ? HERE : "crossed " + l.y.index }));
 }
 
 function pieceOf(map, row) {
   const gap = gapOf(map, "a", row);
-  return gap ? pairsOf(map, gap).gone.find(x => x.r0 <= row && row < x.r1) || null : null;
+  return gap ? piecesOf(map).gone.get(gap).find(x => x.r0 <= row && row < x.r1) || null : null;
 }
 
 function regionsOf(map, gap) {
@@ -303,7 +317,7 @@ function regionsOf(map, gap) {
     if (aFrom < aTo || bFrom < bTo) out.push({ aFrom, aTo, bFrom, bTo, own: !old && !now });
     a = toA + size; b = toB + size;
   };
-  const { chain, places } = gap.a0 === gap.a1 && gap.b0 === gap.b1 ? { chain: [], places: new Map() } : pairsOf(map, gap);
+  const { chain, places } = gap.pairs ?? { chain: [], places: new Map() };
   const pairs = [...chain, ...[...places].map(([x, y]) => ({ x, y, runs: [], i: x.index, j: y.index }))].sort((p, q) => p.i - q.i || p.j - q.j);
   const sound = new Set(heaviest(chain.flatMap(l => l.runs.map(run => ({ run, i: run.a, j: run.b, weight: run.size }))), false).map(x => x.run));
   pairs.forEach(({ x, y, runs }, n) => {
@@ -319,8 +333,16 @@ function regionsOf(map, gap) {
 function placeOf(map, position, side) {
   let low = 0, high = map.gaps.length;
   while (low < high) { const mid = (low + high) >> 1; if (map.gaps[mid].aTo < position) low = mid + 1; else high = mid; }
-  const gap = map.gaps[low], last = map.gaps[low - 1];
+  const last = map.gaps[low - 1];
+  let gap = map.gaps[low];
   if (!gap || position < gap.aFrom) return position + (last ? last.bTo - last.aTo : 0);
+  if (gap.a0 !== gap.a1 || gap.b0 !== gap.b1) {
+    const pairs = gapPairs(map, gap);
+    if (pairs.ordered) {
+      const n = pairs.gone.findIndex(x => x.to >= position);
+      gap = pairInOrder(pairs, n < 0 ? pairs.gone.length - 1 : n);
+    }
+  }
   let delta = gap.bFrom - gap.aFrom;
   for (const r of regionsOf(map, gap)) {
     if (position < r.aFrom || (position === r.aFrom && (side === "end" || (r.own && r.aFrom < r.aTo)))) return position + delta;
@@ -333,7 +355,7 @@ function placeOf(map, position, side) {
 function inWhole(map, span) {
   const [i, end] = rowsWithin(map.before, span.from, span.to), x = end === i + 1 && pieceOf(map, i);
   if (!x) return null;
-  const { gone, fresh } = pairsOf(map, x.gap), whole = (pieces, text) => text.slice(pieces[0].from, pieces.at(-1).to);
+  const { gone, fresh } = pairsOf(map, x), whole = (pieces, text) => text.slice(pieces[0].from, pieces.at(-1).to);
   if (!fresh.length || (gone.length > 1) === (fresh.length > 1)) return null;
   const was = whole(gone, map.before.text), text = whole(fresh, map.after.text), own = map.before.text.slice(span.from, span.to);
   if (!letters(own) || !text.includes(own) || was.indexOf(own) !== was.lastIndexOf(own)) return null;

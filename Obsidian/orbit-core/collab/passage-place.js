@@ -101,7 +101,7 @@ function instead(own, text, at, exactly) {
 function rewritten(map, span) {
   const [first, end] = rowsWithin(map.before, span.from, span.to), x = end - first === 1 ? pieceOf(map, first) : null, own = map.before.text.slice(span.from, span.to);
   if (!x) return null;
-  const links = linksOf(map, x), place = links[0]?.y || pairsOf(map, x.gap).places.get(x), was = map.before.text;
+  const links = linksOf(map, x), place = links[0]?.y || pairsOf(map, x).places.get(x), was = map.before.text;
   for (const link of links) {
     let a = x.from, b = link.y.from;
     for (const run of [...link.runs, { a: x.to, b: link.y.to, size: 0 }]) {
@@ -112,7 +112,7 @@ function rewritten(map, span) {
   }
   if (place && own.trim() === x.text) return { from: place.from, to: place.to, rule: "C2" };
   const before = map.before.text.slice(x.from, span.from), after = map.before.text.slice(span.to, x.to);
-  const fits = letters(before + after) ? pairsOf(map, x.gap).fresh.filter(y => y.text.length > before.length + after.length && y.text.startsWith(before) && y.text.endsWith(after)) : [];
+  const fits = letters(before + after) ? pairsOf(map, x).fresh.filter(y => y.text.length > before.length + after.length && y.text.startsWith(before) && y.text.endsWith(after)) : [];
   return fits.length === 1 ? instead(own, fits[0].text.slice(before.length, fits[0].text.length - after.length), fits[0].from + before.length, true) : null;
 }
 
@@ -121,9 +121,9 @@ function replacement(map, span, kind) {
   for (let i = first; i < end; i++) mine.add(pieceOf(map, i));
   const [x] = mine;
   if (!x || mine.has(null)) return null;
-  const anew = [...mine].map(piece => pairsOf(map, piece.gap).places.get(piece)).filter(Boolean);
+  const anew = [...mine].map(piece => pairsOf(map, piece).places.get(piece)).filter(Boolean);
   if (anew.length) return { from: Math.min(...anew.map(y => y.from)), to: Math.max(...anew.map(y => y.to)), rule: "C2" };
-  const { gone, fresh } = pairsOf(map, x.gap), now = fresh.filter(y => y.weight);
+  const { gone, fresh } = pairsOf(map, x), now = fresh.filter(y => y.weight);
   if (!now.length || gone.some(z => z.weight && !mine.has(z))) return null;
   const [from, to] = [now[0].from, now[now.length - 1].to], block = parsedOf(map.after).blocks.findLast(b => b.kind === kind && b.from <= from && to <= b.to);
   return block && !isProse(kind) ? { from, to, rule: "C2" } : null;
@@ -131,7 +131,7 @@ function replacement(map, span, kind) {
 
 function lossOf(map, span) {
   const x = pieceOf(map, rowsWithin(map.before, span.from, span.to)[0]);
-  return { reason: x && pairsOf(map, x.gap).fresh.some(y => y.weight) ? "replaced" : "removed" };
+  return { reason: x && pairsOf(map, x).fresh.some(y => y.weight) ? "replaced" : "removed" };
 }
 
 function coreOf(layout, span, kind) {
