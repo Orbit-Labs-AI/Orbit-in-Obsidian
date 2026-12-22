@@ -91,14 +91,6 @@
       "role=\"button\""
     ]
   },
-  "import-cycle": {
-    "orbit-core/collab/changes-view.js": [
-      "requires ./changes"
-    ],
-    "orbit-core/collab/changes.js": [
-      "requires ./changes-view"
-    ]
-  },
   "kit-control-class": {
     "orbit-core/collab/people.js": [
       "orbit-ui-banner",

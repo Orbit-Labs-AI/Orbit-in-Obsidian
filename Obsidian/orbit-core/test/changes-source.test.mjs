@@ -48,7 +48,8 @@ function setup({ source = null, lanes = undefined } = {}) {
   if (source) Object.assign(capability, source);
   if (lanes !== undefined) capability.lanes = lanes;
   if (Object.keys(capability).length) capabilities.registerCapabilities(app, { mode: "personal", providerId: "orbit-personal", capabilities: { changes: capability } });
-  const { ChangesView } = loadOrbitModule("collab/changes-view.js", { obsidian, modules });
+  const { changesViewClass } = loadOrbitModule("collab/changes-view.js", { obsidian, modules });
+  const ChangesView = changesViewClass(loadOrbitModule("collab/changes.js", { obsidian, modules }));
   async function open(path = NOTE) {
     const leaf = { app, view: null, getViewState: () => ({ type: "orbit-changes", state: { path } }), async setViewState() {}, updateHeader() {} };
     const view = new ChangesView(leaf);

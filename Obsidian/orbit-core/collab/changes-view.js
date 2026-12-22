@@ -2,12 +2,6 @@
 
 const { ItemView, Notice, parseYaml, setIcon } = require("obsidian");
 const {
-  VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, afterLook, markSeen,
-  revealChange, startupTurn, followPath, report, actorOf, identityApi, validChange, keyOf,
-  timeOf, titleOf, frontmatterEnd, laneLayout, rangeKeys, netChange, changeSummary,
-  propertyChanges, diffModel, lineOwners, hunkOwners, sizes,
-} = require("./changes");
-const {
   el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
   button, avatarStack, relativeTime,
 } = require("./ui-kit");
@@ -66,8 +60,7 @@ function renamedPath(cur, to, from) {
   if (typeof cur !== "string" || !cur || typeof to !== "string" || !to || typeof from !== "string" || !from) return "";
   return cur === from ? to : cur.startsWith(`${from}/`) ? `${to}${cur.slice(from.length)}` : "";
 }
-function exactTime(at) {
-  const ms = timeOf(at);
+function exactTime(ms) {
   if (!ms) return "";
   try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
   catch { return new Date(ms).toLocaleString(); }
@@ -126,13 +119,18 @@ function svg(parent, tag, attrs = {}, cls = "") {
   parent.appendChild(n);
   return n;
 }
-function uniqueChanges(list) {
+function uniqueChanges(list, keyOf) {
   const seen = new Map();
   for (const c of list) if (c && !seen.has(keyOf(c))) seen.set(keyOf(c), c);
   return [...seen.values()];
 }
 
-class ChangesView extends ItemView {
+const changesViewClass = ({
+  VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, afterLook, markSeen,
+  revealChange, startupTurn, followPath, report, actorOf, identityApi, validChange, keyOf,
+  timeOf, titleOf, frontmatterEnd, laneLayout, rangeKeys, netChange, changeSummary,
+  propertyChanges, diffModel, lineOwners, hunkOwners, sizes,
+}) => class ChangesView extends ItemView {
   constructor(leaf) {
     super(leaf);
     Object.assign(this, {
@@ -716,7 +714,7 @@ class ChangesView extends ItemView {
     for (const { thread, comment } of list) {
       const item = el(box, "article", "orbit-changes-comment"), head = el(item, "div", "orbit-changes-comment-head");
       this.lanes.author(head, comment);
-      el(head, "span", "orbit-changes-comment-time", relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
+      el(head, "span", "orbit-changes-comment-time", relativeTime(Date.parse(comment.createdAt))).title = exactTime(timeOf(comment.createdAt));
       el(item, "p", "orbit-changes-comment-body", clip(String(comment.body || ""), 240));
       const quote = String(comment.origin?.quote || "");
       if (quote) el(item, "blockquote", "orbit-changes-comment-quote", clip(quote, 300));
@@ -757,7 +755,7 @@ class ChangesView extends ItemView {
     }
     this.lanes.render(lead, ed, {});
     cell(row, "mod-title", this.lanes.name(ed));
-    cell(row, "mod-meta", relativeTime(timeOf(c.at))).title = exactTime(c.at);
+    cell(row, "mod-meta", relativeTime(timeOf(c.at))).title = exactTime(timeOf(c.at));
     stats(cell(row, "mod-num"), facts);
     const detail = cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
     detail.title = detail.textContent;
@@ -808,7 +806,7 @@ class ChangesView extends ItemView {
     }
   }
   async loadFacts(list) {
-    const wanted = uniqueChanges(list).filter(c => !this.facts.has(keyOf(c)) && !this.factsPending.has(keyOf(c)));
+    const wanted = uniqueChanges(list, keyOf).filter(c => !this.facts.has(keyOf(c)) && !this.factsPending.has(keyOf(c)));
     if (!wanted.length || this.closed) return;
     for (const c of wanted) this.factsPending.add(keyOf(c));
     let texts;
@@ -881,7 +879,7 @@ class ChangesView extends ItemView {
     try {
       const readMany = await this.textReader(), readOne = await this.changeReader();
       const eds = new Set(chosen.steps.map(s => s.editor || ""));
-      const needed = uniqueChanges([chosen.change, ...(eds.size > 1 ? chosen.steps : [])]), local = new Map();
+      const needed = uniqueChanges([chosen.change, ...(eds.size > 1 ? chosen.steps : [])], keyOf), local = new Map();
       for (const c of needed) { const kept = this.texts.get(keyOf(c)); if (kept) local.set(keyOf(c), kept); }
       const missing = needed.filter(c => !local.has(keyOf(c)));
       for (let i = 0; i < missing.length; i += TEXT_BATCH) {
@@ -995,7 +993,7 @@ class ChangesView extends ItemView {
     if (count > 1) el(line, "span", "", t("{count} changes", { count }));
     const span = count > 1 && first !== last, startAt = first?.firstAt || first?.at;
     const time = el(line, "time", "", span ? `${relativeTime(timeOf(startAt))} – ${relativeTime(timeOf(last.at))}` : relativeTime(timeOf(chosen.change.at)));
-    time.title = span ? `${exactTime(startAt)} – ${exactTime(last.at)}` : exactTime(chosen.change.at);
+    time.title = span ? `${exactTime(timeOf(startAt))} – ${exactTime(timeOf(last.at))}` : exactTime(timeOf(chosen.change.at));
     stats(line, size);
   }
   properties(host, list) {
@@ -1090,6 +1088,6 @@ class ChangesView extends ItemView {
     if (!ok && !this.closed) new Notice(t("Nothing to highlight: these changes are no longer in the note, or only properties changed."));
     return ok;
   }
-}
+};
 
-module.exports = { ChangesView, renamedPath, CHANGES_TEXT_CACHE_BYTES };
+module.exports = { changesViewClass, renamedPath, CHANGES_TEXT_CACHE_BYTES };

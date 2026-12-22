@@ -577,7 +577,7 @@ function compareStamps(a, b) {
 }
 const hubOf = app => (app[HUB] == null ? (app[HUB] = { version: 1, owners: [], active: null }) : app[HUB]?.version === 1 && Array.isArray(app[HUB].owners) ? app[HUB] : null);
 let ChangesView = null;
-const viewClass = () => (ChangesView ||= require("./changes-view").ChangesView);
+const viewClass = () => (ChangesView ||= require("./changes-view").changesViewClass(module.exports));
 
 function activate(app, hub, owner) {
   const saved = [];
