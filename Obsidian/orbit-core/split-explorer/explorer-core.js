@@ -2720,10 +2720,17 @@ class SplitExplorerCorePlugin extends Plugin {
     new Notice(translate('Split View could not save the move record. Check the files and restart before moving more items.'), 10e3);
   }
 
+  _clearDrop(journal) {
+    return journal?.clear().catch((err) => this.fail('drop.cleanup', 'could not remove the completed move record', err, {}, 'warn'));
+  }
+
   retryDropRecovery() {
     if (this.unloading || (this.recovery && !this.awaitingDrop)) return;
     this.awaitingDrop = false;
-    this.recovery = this.exclusive(() => this._recoverDrop()).catch((err) => this._journalError(err));
+    this.recovery = this.exclusive(() => this._recoverDrop()).catch((err) => {
+      this.awaitingDrop = true;
+      this._journalError(err);
+    });
   }
 
   _waitForDropPermission() {
@@ -2733,22 +2740,27 @@ class SplitExplorerCorePlugin extends Plugin {
     return true;
   }
 
-  async _recoverDrop() {
-    const journal = this._dropJournal();
+  async _recoverDrop(journal = this._dropJournal()) {
+    this.awaitingDrop = false;
     const pending = await journal.read((p) => this.kindAt(p));
     if (!pending || this.unloading) return;
+    if (pending.damaged) {
+      this.report('warn', 'drop.damaged', undefined, { path: pending.damaged });
+      new Notice(translate('Split View kept the damaged move record at {path} and moved no files during recovery.', { path: pending.damaged }), 10e3);
+      return;
+    }
     await this.historyWrite;
     const { paths, id, entry, final, prepared } = pending;
     const history = pending.history && this.settings.history;
     if (history) {
       const all = await this.loadHistory();
       if (this.historyReadFailed) throw new Error('Cannot check whether the interrupted drop was recorded.');
-      if (all.some((e) => e.id === id)) return journal.clear();
+      if (all.some((e) => e.id === id)) return this._clearDrop(journal);
     }
     if (this.unloading) return;
     if (!paths.length) {
       new Notice(translate('No move could be verified after the interruption. No files were moved on restart.'));
-      return journal.clear();
+      return this._clearDrop(journal);
     }
     const items = paths.filter((op) => op.kind === 'path').map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
     const record = { ...entry, id, items };
@@ -2785,7 +2797,7 @@ class SplitExplorerCorePlugin extends Plugin {
       }
       if (history && !await this._recordChange(ch, record, changes)) return;
     }
-    await journal.clear();
+    await this._clearDrop(journal);
     new Notice(denied
       ? translate('The completed moves are safe, but you do not have permission to update the section rules.')
       : translate('Split View recovered the completed moves. The remaining items were not moved.'), 10e3);
@@ -2846,9 +2858,9 @@ class SplitExplorerCorePlugin extends Plugin {
     const entry = { type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}) };
     if (plan.ops.length > 1) {
       change.journal = this._dropJournal();
-      try { entry.id = await change.journal.begin(plan.ops, entry, this.settings.history); }
+      try { entry.id = await change.journal.begin(plan.ops, entry, this.settings.history, () => this._recoverDrop(change.journal)); }
       catch (err) {
-        this._journalError(err);
+        if (!this.awaitingDrop) this._journalError(err);
         return null;
       }
     }
@@ -2858,7 +2870,7 @@ class SplitExplorerCorePlugin extends Plugin {
       const left = candidates.filter((i) => i.to !== i.path && this.vaultItem(i.to) !== i.file);
       if (left.length > 1) new Notice(t.notMoved(formatList(left.map((i) => i.path), 5)), 8e3);
       if (!change.paths.length) {
-        await change.journal?.clear().catch((err) => this._journalError(err));
+        await this._clearDrop(change.journal);
         return null;
       }
     }
@@ -2902,7 +2914,7 @@ class SplitExplorerCorePlugin extends Plugin {
       ...entry,
       items: placed.map(({ path: pa, to, file }) => ({ path: pa, to, kind: kindOf(file) })),
     });
-    if (rec || !this.settings.history) await change.journal?.clear().catch((err) => this._journalError(err));
+    if (rec || !this.settings.history) await this._clearDrop(change.journal);
     if (plan.skipped.length) new Notice(t.notMoved(formatList(plan.skipped.map((i) => i.path), 5)), 8e3);
     if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
     const moved = change.paths.filter((o) => o.kind === 'path' || (archive && o.kind === 'rmdir')).length;
