@@ -4,8 +4,8 @@ const nodePath = require("node:path");
 const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const {
-  classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
-  chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
+  classify, GitError, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
+  chunksOf, catBatch, lsTreeBlobs, lsTreeNames, parseMergeTree, parseStatus, nameStatus, ensureWrite, copyFileSafe,
   isAncestor, revParseHead, loginOf, lf, pathKey, blobOid, bytesForBlob,
 } = require("./git");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
@@ -72,6 +72,7 @@ const STOPS = [
 const FAIL_MAP = {
   auth: ["auth", "Sign in to GitHub again", AUTH_RETRY],
   unavailable: ["unavailable", "Git unavailable", AUTH_RETRY],
+  missing: ["error", "Orbit Sync could not find a local file and will retry.", ERROR_RETRY],
   locked: ["waiting", "Waiting for another Git process", 2000],
   reflock: ["waiting", "Waiting for another Git process", 2000],
   hostkey: ["auth", "The Git server's SSH host key could not be verified", AUTH_RETRY],
@@ -754,8 +755,8 @@ class SyncEngine {
       return err.state === "paused" ? this.pauseDelay() : ERROR_RETRY;
     }
     this.lastFailureAt = this.clock.now();
-    let kind = err?.code === "ENOENT" ? "unavailable" : classify(err?.stderr || err?.message);
-    if (err?.code === "TIMEOUT") kind = ["fetch", "push"].includes(err.args?.[0]) ? "offline" : "timeout";
+    let kind = err?.code === "ENOENT" ? (err instanceof GitError ? "unavailable" : "missing") : classify(err?.stderr || err?.message);
+    if (err?.code === "TIMEOUT") kind = ["fetch", "push", "ls-remote"].includes(err.args?.[0]) ? "offline" : "timeout";
     const detail = String(err?.message || err).slice(0, 2000);
     this.stats.errors++;
     this.record("sync.error", { kind: kind || "error", phase: err?.phase || this.phase || "cycle", exit: err?.code ?? null, args: Array.isArray(err?.args) ? err.args.slice(0, 3).join(" ") : "" }, err);
@@ -823,10 +824,11 @@ class SyncEngine {
   async currentBranch() {
     try {
       const t = await this.fs.readFile(this.gitFile("HEAD"), "utf8"), m = /^ref: refs\/heads\/(.+?)\s*$/.exec(t);
-      if (m) return m[1];
+      if (m && m[1] !== ".invalid") return m[1];
       if (HASH_RE.test(t.trim())) return "";
     } catch {}
-    return (await this.git.run(["symbolic-ref", "--short", "-q", "HEAD"], { ok: [0, 1] })).stdout.toString("utf8").trim();
+    const ref = await this.git.trimmed(["symbolic-ref", "-q", "HEAD"], { ok: [0, 1] });
+    return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "";
   }
   async configFile() {
     if (this.configPath) return this.configPath;
@@ -915,8 +917,11 @@ class SyncEngine {
     }
   }
   async checkOutgoing(repo) {
-    if (!this.lastTips.remote) return [];
-    const out = nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", this.lastTips.remote, this.lastTips.head])), bad = out.added.filter(invalidName);
+    const { head, remote } = this.lastTips;
+    const out = remote
+      ? nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", remote, head]))
+      : { paths: await this.git.fields(["ls-tree", "-r", "-z", "--name-only", head]) };
+    const bad = (out.added || out.paths).filter(invalidName);
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
     return out.paths;
   }
@@ -947,7 +952,11 @@ class SyncEngine {
   }
   async signingMode() {
     let cfg;
-    try { cfg = await this.readGitConfig(); } catch { return { required: false, ssh: false, wanted: false, usable: false, sign: false, failure: "" }; }
+    try { cfg = await this.readGitConfig(); }
+    catch (err) {
+      this.record("sync.signing-config-unavailable", {}, err);
+      return { required: null, ssh: false, wanted: false, usable: false, sign: false, failure: "" };
+    }
     let required = false;
     try { const a = await this.hooks.signingRequired?.(); required = a === true ? true : a === null ? null : false; } catch { required = null; }
     const ssh = String(cfg["gpg.format"] || "").toLowerCase() === "ssh" && Boolean(cfg["user.signingkey"] || cfg["gpg.ssh.defaultkeycommand"]);
@@ -1039,15 +1048,27 @@ class SyncEngine {
       return res;
     }
   }
+  async confirmEmptyRemote(repo) {
+    const stop = () => new SyncStop("blocked", "The upstream branch is missing, so your changes stay here until a maintainer checks the remote.", `${repo.remote}/${repo.remoteBranch}`);
+    if (this.lastTips.remote || this.remoteSeen) throw stop();
+    const saved = await this.fs.stat(this._gitRel(REMOTE_TIP)).catch(err => {
+      if (err?.code !== "ENOENT") throw err;
+      return null;
+    });
+    if (saved) throw stop();
+    const refs = await this.transfer(repo, ["ls-remote", "--refs", repo.remote]);
+    if (refs.stdout.length) throw stop();
+  }
   async fetch(repo) {
     this.stats.fetches++;
     try {
       await this.transfer(repo, ["fetch", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", repo.remote, `refs/heads/${repo.remoteBranch}:${repo.tracking}`]);
-      this.lastFetchAt = this.clock.now();
     } catch (err) {
       if (/^ ?! \[rejected\].*\(non-fast-forward\)/m.test(err?.stderr || "")) throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
-      throw err;
+      if (err?.code !== 128 || !err.stderr?.split(/\r?\n/).includes(`fatal: couldn't find remote ref refs/heads/${repo.remoteBranch}`)) throw err;
+      await this.confirmEmptyRemote(repo);
     }
+    this.lastFetchAt = this.clock.now();
   }
 
   async commitLocal(repo, { flush = false } = {}) {
@@ -1096,7 +1117,11 @@ class SyncEngine {
       for (const item of [{ path: entry.path, x: entry.x, y: entry.y }, ...(entry.from ? [{ path: entry.from, x: "D", y: " ", source: true }] : [])]) {
         if (item.source && skipped.some(o => o.path === entry.path)) { skipped.push({ path: item.path, reason: "renamed to a name that is not synced" }); continue; }
         let p = item.path;
-        if (p.endsWith("/") || candidates.has(p)) continue;
+        if (candidates.has(p)) continue;
+        if (p.endsWith("/")) {
+          skipped.push({ path: p, reason: this.privatePath(p) ? "inside the private folder" : "a Git repository of its own" });
+          continue;
+        }
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
         let reason = this.privatePath(p) ? "inside the private folder" : this.pendingHeld.get(p)?.kind === WAITS ? NOT_HERE_YET : added ? invalidName(p) || unsharedName(p, dotFolders) : "";
         if (!reason && added && p.includes("/")) {
@@ -1126,7 +1151,11 @@ class SyncEngine {
     const keptHere = kept.filter(i => candidates.delete(i.path));
     skipped.push(...keptHere.filter(i => i.reason));
     let guard = null;
-    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch {}
+    try { guard = await this.hooks.protection?.(); }
+    catch (err) {
+      this.record("sync.protection-unavailable", {}, err);
+      throw new SyncWait("Orbit Sync could not check the protection rules, so your changes stay here until it can.");
+    }
     if (guard?.rules && candidates.size) skipped.push(...await this.step("protect", () => this.protect(candidates, tracked, guard)));
     this.setSkipped(skipped);
     const list = [...candidates.values()], signing = await this.signingMode();
@@ -1637,17 +1666,16 @@ class SyncEngine {
     let mark = this.clock.now();
     const lap = n => { const now = this.clock.now(); timing[n] = now - mark; mark = now; };
     const theirs = this.lastTips.remote || await this.git.trimmed(["rev-parse", repo.tracking]);
-    const res = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
-    const fields = res.stdout.toString("utf8").split("\0"), tree = fields[0];
+    const res = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--messages", before, theirs], { ok: [0, 1] });
+    const { tree, stages, renames } = parseMergeTree(res.stdout.toString("utf8"));
     const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
     if (!mergeBase) throw new Error("The local and remote histories share no commit.");
     return this.withPrivateIndex(tree, async env => {
-      const stages = new Map(), touched = new Set();
-      for (const e of fields.slice(1)) { if (!e) break; this.addStage(stages, e); }
+      const touched = new Set();
       lap("tree");
       const pending = new Map(), diffs = {}, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
       await this.resolve({
-        stages, ours: before, theirs, mergeBase, touched, tree, diffs,
+        stages, renames, ours: before, theirs, mergeBase, touched, tree, diffs,
         read: p => this.blobAt(`${tree}:${p}`),
         put: async (p, c, m) => write(p, `${fileMode(m)} ${await this.hashBlob(p, c)}`),
         putEntry: async (p, m, s) => write(p, `${m} ${s}`),
@@ -1673,12 +1701,6 @@ class SyncEngine {
     const stray = [...await names(before, merged), ...await names(theirs, merged)].filter(p => !changed.has(p));
     if (stray.length) throw new Error(`The merge check failed; nothing was changed. Unexpected paths: ${[...new Set(stray)].slice(0, 5).join(", ")}`);
   }
-  addStage(stages, entry) {
-    const m = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(entry);
-    if (!m) return;
-    if (!stages.has(m[4])) stages.set(m[4], {});
-    stages.get(m[4])[m[3]] = { mode: m[1], sha: m[2] };
-  }
   async blobAt(spec) {
     if (!/[\r\n]/.test(spec)) return (await catBatch(this.git, [spec])).get(spec) ?? null;
     const r = await this.git.run(["cat-file", "blob", spec], { ok: [0, 128] });
@@ -1698,10 +1720,10 @@ class SyncEngine {
   }
   async hashBlob(p, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${p}`], { input: content })).trim(); }
 
-  async resolve({ stages, ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
+  async resolve({ stages, renames = [], ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
-    const allShas = [], paths = [...stages.keys()];
-    for (const e of stages.values()) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
+    const allShas = [], paths = [...stages.keys()], renamed = new Set(renames.flatMap(r => [r.base, r.ours, r.theirs]));
+    for (const [p, e] of stages) if (!renamed.has(p)) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
     const [blobCache, authOurs, authTheirs] = await Promise.all([
       allShas.length ? this.readBlobs(allShas) : new Map(), this.authorsFor(ours, paths, members), this.authorsFor(theirs, paths, members),
     ]);
@@ -1742,7 +1764,21 @@ class SyncEngine {
       return ids.has(dev) ? "ours" : [...ids].some(i => (i.length === 36) === (dev.length === 36)) ? "theirs" : newerSide(p);
     };
     const blob = async e => (!e ? null : blobCache.get(e.sha) ?? (await this.git.run(["cat-file", "blob", e.sha])).stdout);
+    if (renames.length) {
+      const [left, right] = await Promise.all([this.treeEntries(ours, renames.map(r => r.ours)), this.treeEntries(theirs, renames.map(r => r.theirs))]);
+      for (const r of renames) {
+        const a = left.get(r.ours), b = right.get(r.theirs);
+        if (!a || !b) throw new SyncStop("blocked", "Orbit Sync could not verify both renamed files, so neither version was replaced.");
+        await drop(r.base);
+        await putEntry(r.ours, a.mode, a.sha);
+        await putEntry(r.theirs, b.mode, b.sha);
+        if (![r.base, r.ours, r.theirs].some(p => derived(p) || diagnosticsPath(p) || deviceFile(p))) {
+          await record(r.ours, { kind: "special", ...r, theirsPath: r.theirs });
+        }
+      }
+    }
     for (const [p, e] of stages) {
+      if (renamed.has(p)) continue;
       const [base, mine, other] = [e[1], e[2], e[3]], dev = deviceFile(p);
       if (dev && ![base, mine, other].some(i => i && SPECIAL.has(i.mode))) {
         const keep = (await deviceSide(p, dev)) === "ours" ? mine : other;

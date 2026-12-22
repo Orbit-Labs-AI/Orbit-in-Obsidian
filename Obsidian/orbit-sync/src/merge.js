@@ -428,7 +428,8 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   }
   const crlf = /\r\n/.test(o), bom = o.startsWith("\uFEFF"), clean = s => (s === null ? null : lf(s));
   const co0 = clean(o), finalNl = co0.endsWith("\n") || co0 === "", withNl = s => (s === null || s === "" || s.endsWith("\n") ? s : `${s}\n`);
-  const cb = withNl(clean(b)), co = withNl(co0), ct = withNl(clean(th)), trim = s => (!finalNl && s.endsWith("\n") ? s.slice(0, -1) : s);
+  const texts = [withNl(clean(b)), withNl(co0), withNl(clean(th))], trim = s => (!finalNl && s.endsWith("\n") ? s.slice(0, -1) : s);
+  const [cb, co, ct] = ext === "md" && texts[0]?.includes("|orbit-review-") ? require("./review-merge").alignReviewBanners(texts) : texts;
   const finish = (text, conflicts) => ({ content: Buffer.from((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text), "utf8"), conflicts, copies: [] });
   if (JSON_EXT.has(ext)) {
     const m = mergeJson(cb, co, ct);

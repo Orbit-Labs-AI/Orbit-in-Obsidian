@@ -9,6 +9,51 @@ const merge = (path, base, ours, theirs, extra = {}) => mergeFile({ path, base: 
 const textOf = result => (result.content === null ? null : result.content.toString("utf8"));
 const MARKERS = /^(?:<{7}|={7}|>{7})/m;
 
+const { bannerLine } = require("../../orbit-core/collab/review-state");
+const decision = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b";
+const reviewLine = (state, actor, id = decision) => bannerLine(state, ["bob", "carol"], actor, id);
+const reviewPage = (line, next = "Body") => `---\nReviewer:\n  - bob\n  - carol\n---\n\n${line}\n${next}\n`;
+
+test("concurrent review verdicts for the same request keep a single generated line, with a request for changes taking precedence", () => {
+  for (const start of ["pending", "revised"]) {
+    for (const [a, b] of [["approved", "approved"], ["approved", "changes-requested"], ["changes-requested", "approved"]]) {
+      const folded = line => line.replace("]", "]-"), left = folded(reviewLine(a, "bob")), right = folded(reviewLine(b, "carol"));
+      const result = merge("note.md", reviewPage(folded(reviewLine(start))), reviewPage(left), reviewPage(right));
+      assert.equal(result.conflicts.length, 0);
+      assert.equal(textOf(result), reviewPage(b === "changes-requested" ? right : left));
+    }
+  }
+});
+
+test("a real conflict next to a generated review line stays attached to the edited passage", () => {
+  const mine = reviewLine("approved", "bob"), theirs = reviewLine("changes-requested", "carol");
+  const result = merge("note.md", reviewPage(reviewLine("pending")), reviewPage(mine, "Monday"), reviewPage(theirs, "Friday"));
+  assert.equal(textOf(result), reviewPage(theirs, "Monday"));
+  assert.equal(result.conflicts.length, 1);
+  const [conflict] = result.conflicts;
+  assert.equal(conflict.ours.trim(), "Monday");
+  assert.equal(conflict.theirs.trim(), "Friday");
+  assert.equal(textOf(result).slice(conflict.from, conflict.to).trim(), "Monday");
+});
+
+test("manual review wording, folds, ambiguous hooks, examples and unrelated decisions are not generated verdicts", () => {
+  const base = reviewLine("pending"), mine = reviewLine("approved", "bob"), theirs = reviewLine("changes-requested", "carol");
+  for (const [path, a, b, c] of [
+    ["note.md", base, mine + " edited", theirs],
+    ["note.md", base + " edited", mine, theirs],
+    ["note.md", base, mine.replace("]", "]+"), theirs],
+    ["note.md", base, mine, reviewLine("changes-requested", "carol", decision.replace(/^3/, "4"))],
+    ["note.md", base, mine, reviewLine("changes-requested", "someone-else")],
+    ["note.md", ...[base, mine, theirs].map(s => s.replace("|orbit-review-" + decision, ""))],
+    ["note.md", ...[base, mine, theirs].map(s => s + "\n\n" + base)],
+    ["note.md", ...[base, mine, theirs].map(s => "~~~md\n" + s + "\n~~~")],
+    ["note.txt", base, mine, theirs],
+  ]) {
+    const result = merge(path, reviewPage(a), reviewPage(b), reviewPage(c));
+    assert.ok(result.conflicts.length > 0, `${path}: ${b}`);
+  }
+});
+
 function seededRandom(seed) {
   let state = seed;
   return () => { state = (state * 1103515245 + 12345) & 0x7fffffff; return state / 0x7fffffff; };
