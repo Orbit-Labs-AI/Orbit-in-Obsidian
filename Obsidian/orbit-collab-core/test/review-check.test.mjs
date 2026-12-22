@@ -47,6 +47,14 @@ test("a success line cannot stand in for a readable approval, and an unavailable
   await assert.rejects(check(bob), { code: "NOT_READY" });
 });
 
+test("a refused review check explains which properties need attention without exposing storage errors", async t => {
+  const team = reviewTeam(t), bob = await team.device("bob");
+  bob.edit(raw => raw.replace("Reviewer:", "Reviewer: []\nReviewer:"));
+  await assert.rejects(check(bob), { code: "NOT_READY", message: /a property appears twice/ });
+  bob.hooks.set("read", () => { throw new Error("internal file details"); });
+  await assert.rejects(check(bob), { code: "NOT_READY", message: /review could not be verified/ });
+});
+
 test("a request made at startup reads the existing decision instead of replacing it while the journal is still empty", async t => {
   const team = reviewTeam(t);
   const alice = await team.device("alice");

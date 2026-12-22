@@ -22,8 +22,9 @@ const normText = s => String(s ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, 
 const digest = s => createHash("sha256").update(normText(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { startedAt, homePage, namedPage } = require("./review-pages");
-const notReady = () => Object.assign(new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
-const propsRefusal = (path, refused) => new Error(
+class ReviewRefusal extends Error {}
+const notReady = error => Object.assign(error instanceof ReviewRefusal ? error : new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
+const propsRefusal = (path, refused) => new ReviewRefusal(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
     path, reason: t(props.REFUSALS[refused] || props.REFUSALS.syntax),
   }),
@@ -172,7 +173,7 @@ class ReviewService {
   }
   file(p) {
     const f = typeof p === "string" ? this.app.vault.getAbstractFileByPath(p) : null;
-    if (!(f instanceof TFile) || f.extension !== "md" || !this.allowed(f.path)) throw new Error(t("This page is not available for review."));
+    if (!(f instanceof TFile) || f.extension !== "md" || !this.allowed(f.path)) throw new ReviewRefusal(t("This page is not available for review."));
     return f;
   }
   routes() {
@@ -283,8 +284,8 @@ class ReviewService {
       const file = this.file(p);
       const { parsed } = await this.readFresh(file);
       return this.checked(file, parsed.frontmatter);
-    } catch {
-      throw notReady();
+    } catch (error) {
+      throw notReady(error);
     }
   }
   checked(file, fm) {
