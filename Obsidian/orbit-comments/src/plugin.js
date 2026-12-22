@@ -319,13 +319,16 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   }
 
   changesSince(path) {
-    const visits = (this.visits ||= new Map());
-    if (!visits.has(path)) {
-      const actor = this.provider()?.getActor?.() || "", { lastSeen, markSeen } = changes();
-      visits.set(path, lastSeen(this.app, actor, path));
-      markSeen(this.app, actor, path);
-    }
-    return visits.get(path);
+    const visits = (this.visits ||= new Map()), actor = this.account();
+    if (visits.get(path)?.actor !== actor) visits.set(path, { actor, since: changes().lastSeen(this.app, actor, path), seen: false });
+    return visits.get(path).since;
+  }
+
+  markChangesSeen(path) {
+    const visit = this.visits?.get(path);
+    if (!visit || visit.seen || visit.actor !== this.account()) return;
+    changes().markSeen(this.app, visit.actor, path);
+    visit.seen = true;
   }
 
   endVisits() {
@@ -335,9 +338,9 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   }
 
   async openNoteChanges(path, { since: from } = {}) {
-    const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes();
+    const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes(), actor = this.account();
     view.registerChangesView(this);
-    await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
+    await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, { actor, since: Date.now(), seen: true }); this.changesShown(path); } });
   }
 
   stopHistory() {
