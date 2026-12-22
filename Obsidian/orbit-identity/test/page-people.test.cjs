@@ -124,14 +124,18 @@ test("choosing people never brings an old text back: a pane that still shows the
 
 test("words that the member has just typed are saved before the people of the page change, unless the page changed below them", async () => {
   const host = await open(), text = host.disk.get(PLAN), view = pane(host, { typed: `${text}Typed.\n` });
+  const saved = [];
+  host.app.vault.on("modify", file => { if (file.path === PLAN) saved.push(host.disk.get(PLAN)); });
   await host.request("document.reviewers", { path: PLAN, set: ["carol"] });
-  assert.equal(view.saves, 1);
+  assert.deepEqual(saved, [`${text}Typed.\n`, host.disk.get(PLAN)]);
+  assert.deepEqual([view.saves, view.dirty, view.lastSavedData], [0, false, saved[0]]);
   assert.match(host.disk.get(PLAN), /Typed\./);
   assert.deepEqual(host.properties(PLAN).Reviewer, ["carol"]);
   const other = await open(), late = pane(other, { typed: `${text}Typed.\n` }), pulled = `${text}Pulled.\n`;
   other.disk.set(PLAN, pulled);
   await assert.rejects(other.request("document.reviewers", { path: PLAN, set: ["carol"] }), { code: "CONFLICT" });
   assert.deepEqual([late.saves, late.text, other.disk.get(PLAN)], [0, `${text}Typed.\n`, pulled]);
+  assert.deepEqual([late.dirty, late.lastSavedData, other.writes], [true, text, []]);
 });
 
 test("a page that is moved, replaced or protected right before its people change is left alone, and the other page too", async () => {

@@ -55,6 +55,16 @@ describe("module boundaries between the core and the plugins", () => {
     assert.ok(result.ok, result.message);
   });
 
+  it("only Identity bundles task edits and comment projection; readers and Sync share the note format", () => {
+    const modules = new Set(COLLAB_PLUGINS.filter(plugin => plugin !== "orbit-identity").map(plugin => `${plugin}/src/plugin.js`));
+    for (const rel of modules) {
+      for (const { target } of targetsOf(javaScriptOf(rel))) {
+        assert.notEqual(target, "orbit-core/collab/personal-tasks.js", `${rel} must use task-note-format.js`);
+        if (target.endsWith(".js")) modules.add(target);
+      }
+    }
+  });
+
   it(PLUGIN_BOUNDARY_RULE, t => {
     const sites = COLLAB_PLUGINS.flatMap(modulesOf).flatMap(rel => pluginBoundarySites(javaScriptOf(rel)));
     const result = checkSites(t, { check: "plugin-requires-plugin", rule: PLUGIN_BOUNDARY_RULE, sites });

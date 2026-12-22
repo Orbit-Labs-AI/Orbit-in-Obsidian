@@ -5,6 +5,7 @@ const { createHash } = require("node:crypto");
 const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 registerCatalogs([require("../../orbit-core/locales/collab/sync-trust"), require("../../orbit-core/locales/shared/loading")]);
 const policy = require("./config-policy");
+const { pluginActive } = require("./plugin-active");
 const {
   TAKEOVER, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, pluginsSettled,
   unloadBuild, enableBuild, reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves, restoreObsidianGit,
@@ -13,11 +14,12 @@ const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orb
 const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = require("./protection");
 const access = require("../../orbit-collab-core/access");
 const trust = require("./trust");
+const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
 const { KEEP_DAYS, DAY, scrubText } = require("./engine");
 const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead, bytesForBlob, lfBytes } = require("./git");
 const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
-const { HeldFiles, UNVERIFIABLE_REASONS, OFF_LIST } = require("./held-files");
+const { HeldFiles } = require("./held-files");
 
 const PROTECTION_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("protection read failed");
 const ACCESS_LAST = "orbit-sync/access-last.json", SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
@@ -173,10 +175,7 @@ class ConfigSync {
     });
     if (this.role === "unknown" && this.identityActive()) this.waitForRole(Date.now());
   }
-  identityActive() {
-    const p = this.app?.plugins;
-    return Boolean(p && (p.plugins?.["orbit-identity"] || (p.enabledPlugins instanceof Set && p.enabledPlugins.has("orbit-identity"))));
-  }
+  identityActive() { return pluginActive(this.app, "orbit-identity"); }
   rosterKnown() {
     const api = this._idApi();
     if (typeof api?.membersReady === "function") { try { return api.membersReady() === true; } catch { return false; } }
