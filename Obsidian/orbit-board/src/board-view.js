@@ -26,7 +26,7 @@ const TAB_DATA = {
   mentions: ["provider", "taskRecords", "memberRecords", "commentRecords", "moves", "lifecycle", "identity", "layout", "access"],
   reviews: ["provider", "reviews", "comments", "identity", "layout"],
   decisions: ["provider", "decisionRecords", "ballotRecords", "memberRecords", "lifecycle", "reviews", "identity", "layout"],
-  posts: ["provider", "comments", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
+  posts: ["provider", "comments", "decisionRecords", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
   notices: ["provider", "identity", "notices"],
 };
 const PANEL_RENDERERS = { decisions: "renderDecisions", reviews: "renderReviews", mentions: "renderMentions", posts: "renderPosts", notices: "renderNotices" };
