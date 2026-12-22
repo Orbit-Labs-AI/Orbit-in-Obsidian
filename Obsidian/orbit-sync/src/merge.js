@@ -408,9 +408,13 @@ const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote
 
 function mergeNote(base, ours, theirs, { words = true } = {}) {
   const baseText = base ?? syntheticBase(ours, theirs), fo = words && splitFrontMatter(ours), ft = words && splitFrontMatter(theirs);
-  const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
-  const parts = fb && [fb, fo, ft].every(p => plainYaml(p.yaml)) ? [fb, fo, ft] : null, [b, o, th] = parts ? parts.map(p => p.body) : [baseText, ours, theirs];
-  const head = parts ? mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml) : { yaml: "", conflicts: [] }, body = mergeText(b, o, th, { words }), pre = parts ? `---\n${head.yaml}---\n` : "";
+  const fb = (fo || ft) && splitFrontMatter(baseText), added = !fb && Boolean(fo) !== Boolean(ft);
+  const parts = fo && ft ? [fb ?? { yaml: "", body: baseText }, fo, ft] : null;
+  const separate = added || parts?.every(p => plainYaml(p.yaml));
+  const head = added ? { yaml: (fo || ft).yaml, conflicts: [] }
+    : separate ? mergeFrontMatter(...parts.map(p => p.yaml)) : { yaml: "", conflicts: [] };
+  const body = separate ? mergeText(fb?.body ?? baseText, fo?.body ?? ours, ft?.body ?? theirs, { words }) : mergeText(baseText, ours, theirs, { words });
+  const pre = separate ? `---\n${head.yaml}---\n` : "";
   const placed = (kind, list, at) => list.map(x => ({ kind, from: at + x.from, to: at + x.to, base: x.base, ours: x.ours, theirs: x.theirs }));
   return { text: pre + body.text, conflicts: [...placed("frontmatter", head.conflicts, 4), ...placed("text", body.conflicts, pre.length)] };
 }
