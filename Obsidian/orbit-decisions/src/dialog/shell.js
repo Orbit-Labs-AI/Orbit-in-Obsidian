@@ -18,7 +18,7 @@ const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
-const { needLive, ownerGate } = require("../owner-gate");
+const { needLive, ownerGate, writeTiebreak } = require("../owner-gate");
 const { repairOf } = require("../conflict-repair");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
@@ -650,6 +650,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
   updateDraft(own, v = null, counted = undefined) {
     if (!this.actor) { this.draft = null; return; }
     let draft = this.drafts.get(this.actor);
+    if (draft?.dirty && draft.revision !== this.ownRevision && this.canVote && !this.pendingBallot) {
+      this.clearBallot(true);
+      if (!draft.choices.has("other") || !draft.otherText.trim()) draft.dirty = false;
+      if (draft.seenRevision !== this.ownRevision) this.say(BALLOT_STALE, null, this.ballotStatus, "error");
+    }
     if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
       draft = {
         choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []), otherText: own?.values.otherText || "",
@@ -745,6 +750,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       choices.clear();
       choices.add(id);
     } else if (!choices.delete(id)) choices.add(id);
+    if (!this.busy) this.draft.revision = this.ownRevision;
     Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
     if (choices.has("other") && !this.draft.otherText.trim()) {
       this.clearBallot(true);
@@ -773,7 +779,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (same && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
     if (hasConflicts(own) && !draft.resolve) { this.refresh(); this.say(P.CONFIRM_CONFLICTS, null, this.ballotStatus, "error"); return; }
     const version = draft.saving = draft.version || 0, retry = this.returnsToSaved(draft) ? "Your vote was not saved: {message} Choose the option again to retry." : "Your vote was not saved: {message}";
-    return this.act(null, () => this.saveBallot(!choices.length).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
+    const expected = draft.revision;
+    return this.act(null, () => this.saveBallot(!choices.length, { expected }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
       .finally(() => { if (draft.saving === version) { draft.saving = null; if (this.alive) this.refresh(); } });
   }
 
@@ -893,11 +900,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  async saveBallot(withdrawn, recast = false) {
+  async saveBallot(withdrawn, { recast = false, expected = this.ownRevision } = {}) {
     if (!(this.canEdit || this.canVote) || !this.actor || (!recast && !this.draft) || this.busy) return;
     clearTimeout(this.ballotTimer);
     this.ballotTimer = null;
-    const draft = this.draft, version = draft?.version || 0, expected = this.ownRevision, resolve = !recast && draft.resolve;
+    const draft = this.draft, version = draft?.version || 0, resolve = !recast && draft.resolve;
     const choices = recast || withdrawn ? [] : [...draft.choices];
     const patch = recast ? null : { decisionId: this.id, choices, otherText: !withdrawn && choices.includes("other") ? draft.otherText : "", withdrawn };
     if (!recast) {
@@ -933,11 +940,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.refresh();
       }
       const beforeWrite = () => needLive(this.app, api.get("decision", this.id), P.ARCHIVED_VOTE);
-      await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [], beforeWrite }));
+      let written;
+      const onPending = record => { written = record; };
+      const result = await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [], beforeWrite, onPending }));
       if (!recast) {
-        const latest = api.get("ballot", key), rev = V.revision(latest);
+        const latest = api.get("ballot", key);
+        P.must(V.sameHeads(latest?.heads, (written || result)?.heads), BALLOT_STALE);
         this.ownBallot = latest;
-        this.ownRevision = rev;
+        this.ownRevision = V.revision(latest);
       }
       if (recast || (draft.version || 0) === version) this.drafts.delete(actor);
       else Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
@@ -946,7 +956,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  recastBallot() { return this.saveBallot(false, true); }
+  recastBallot() { return this.saveBallot(false, { recast: true }); }
 
   renderVotes(v, d, tally, api) {
     const pre = (tally.ballots || []).filter(b => b.preEdit), voided = tally.void || [];
@@ -1380,8 +1390,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       guard: this.canDelete, checkConflicts: false,
       closedError: "The decision view closed before deleting. Nothing was deleted.",
       ownerError: "Only the owner can delete this decision.",
-    }, async (_api, d) => {
-      await this.plugin.deleteDecision(this.id, d.heads);
+    }, async (api, d, actor) => {
+      await this.plugin.deleteDecision(this.id, d.heads, { api, actor });
       this.closeDialog?.();
     });
   }
@@ -1414,9 +1424,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.busy) return;
     const v = this.lastDecision?.values || {};
     if (this.actor && this.actor === v.owner) return this.endVoting(choice);
-    await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async api => {
+    await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async (api, d, actor) => {
       P.must(typeof api.tiebreak === "function", "Update Orbit Identity to break ties.");
-      await api.tiebreak(this.id, choice);
+      await writeTiebreak(this.plugin, api, d, actor, choice);
       this.say("Recorded: {label}. It is the vote's result.", { label: plainLabel(optionLabel(v, choice)) });
     });
   }
@@ -1454,7 +1464,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.repairDraft?.revision !== recorded) this.repairDraft = { revision: recorded, picks: {}, chosen: {} };
     const draft = this.repairDraft, plan = draft.plan = repairOf(api, d, draft), { versions, picks, quorum, values: v, kept, proposal, after } = plan, multiple = v.mode === "multiple";
     const waits = kept.status === "open" && after?.phase === "ended" ? V.stateNote(after, api, d)?.text || (after.outcome ? optionLabel(v, after.outcome) : t("final counts")) : "";
-    memo(this, "repair", this.repairEl, true, [recorded, plan.patch, kept, proposal, quorum, plan.outcomes, plan.lost, plan.ready, waits, writable], box => {
+    memo(this, "repair", this.repairEl, true, [recorded, plan.patch, kept, proposal, quorum, plan.outcomes, plan.lost, plan.missingTasks, plan.ready, waits, writable], box => {
       heading(box, "Resolve conflicts");
       el(box, "p", "orbit-ui-field-help", t("Two devices saved different versions of: {fields}. Choose what stays.", {
         fields: Object.keys(d.conflicts).map(f => t(V.CONFLICT_LABELS[f])).join(t(", ")),
@@ -1473,15 +1483,29 @@ class DecisionRenderChild extends MarkdownRenderChild {
         const full = choices.find(c => c.pressed)?.full;
         if (full) el(el(box, "div", "od-cfl"), "pre", "", full);
       };
-      const label = (f, x) => (f === "status" ? t(x === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (x ? dateLabel(x) : t("No deadline")) : x ? plainLabel(optionLabel(v, x)) : t(multiple ? "final counts" : "No result"));
-      const choose = (f, list, disabled = false) => row(f, list.map(x => ({ text: label(f, x), pressed: kept[f] === x, disabled, pick: () => { draft.chosen[f] = x; if (f === "status") delete draft.chosen.outcome; } })));
+      const optionIds = V.optionIds(v), labels = optionIds.map(id => plainLabel(optionLabel(v, id)));
+      const label = (f, x) => {
+        if (f === "status") return { text: t(x === "closed" ? "Closed" : "Voting") };
+        if (f === "closesAt") return { text: x ? dateLabel(x) : t("No deadline") };
+        if (!x) return { text: t(multiple ? "final counts" : "No result") };
+        const full = optionLabel(v, x), text = plainLabel(full), number = optionIds.indexOf(x) + 1;
+        if (text && !text.endsWith("…") && labels.indexOf(text) === labels.lastIndexOf(text)) return { text };
+        return { text: `${text} · ${t("Option {number}", { number })}`, hint: full, full };
+      };
+      const choose = (f, list, disabled = false) => row(f, list.map(x => ({ ...label(f, x), pressed: kept[f] === x, disabled, pick: () => { draft.chosen[f] = x; if (f === "status") delete draft.chosen.outcome; } })));
       const quorums = () => row("quorum", quorum.choices.map(({ value, reached }) => ({
         text: this.versionText("quorum", value, api).short, pressed: quorum.value === value, disabled: !reached, pick: () => { draft.picks.quorum = value; },
         hint: (versions.quorum || []).filter(e => e.value === value).map(e => `${personName(api, e.by || e.actor)} · ${dateLabel(e.at)}`)[0] || "",
       })));
       for (const f of Object.keys(versions)) {
         if (f === "quorum") quorums();
-        else row(f, this.versionChoices(f, versions[f], api).map(({ value, ...c }) => ({ ...c, pressed: V.stable(picks[f]) === V.stable(value), pick: () => { draft.picks[f] = value; } })));
+        else {
+          const choices = this.versionChoices(f, versions[f], api);
+          if (f === "taskId" && plan.unlink) choices.push({ value: "", text: t("Remove task link") });
+          row(f, choices.map(({ value, ...c }) => ({
+            ...c, disabled: f === "taskId" && plan.missingTasks.includes(value), pressed: V.stable(picks[f]) === V.stable(value), pick: () => { draft.picks[f] = value; },
+          })));
+        }
       }
       if (!versions.quorum && quorum.choices.length) quorums();
       if (plan.asked) { choose("status", ["open", "closed"]); if (plan.outcomes.length > 1 || !multiple) choose("outcome", plan.outcomes, kept.status !== "closed"); }
@@ -1489,7 +1513,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (waits) warn("Its deadline has passed, so the votes decide: {result}", { result: waits });
       if (plan.fromVotes) {
         const state = proposal.status !== "closed" ? [t("Voting"), ...(proposal.closesAt ? [t("Closes {date}", { date: dateLabel(proposal.closesAt) })] : [])]
-          : multiple || proposal.outcome ? [t("Closed"), label("outcome", proposal.outcome)] : [t("No result")];
+          : multiple || proposal.outcome ? [t("Closed"), label("outcome", proposal.outcome).text] : [t("No result")];
         el(box, "p", "od-note", t("From the votes: {state}", { state: state.join(" · ") }));
       }
       const actions = el(box, "div", "od-flex");

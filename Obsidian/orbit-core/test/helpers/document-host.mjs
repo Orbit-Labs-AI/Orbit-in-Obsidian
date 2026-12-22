@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 const layout = require("../../collab/store-layout.js");
@@ -53,6 +54,7 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
     metadataCache: { getFileCache: file => (file && vault.notes.has(file.path) ? { frontmatter: vault.notes.get(file.path) } : null) },
     ...(plugins ? { plugins } : {}),
   };
+  printsAs(app, describeApp);
   const device = { app, told, warnings, emit, actor: login };
   device.open = () => {
     device.close = openTaskStore(app, {

@@ -131,12 +131,18 @@ function randomEdit(device, random, serial) {
 }
 
 export async function createTeam(t, { devices = ["maint", "bob", "carol"], files, clock = createClock(), seed = defaultSeed(), settings = {}, hooks = {}, land = null, names = createNames() } = {}) {
-  const lab = createGitLab(t, files ? { files } : {});
+  const lab = createGitLab(null, files ? { files } : {});
+  const members = [];
+  const dispose = () => {
+    for (const device of members) device.end();
+    lab.dispose();
+  };
+  t?.after?.(dispose);
   const random = createRandom(seed);
   const ledger = createLedger();
   let count = 0;
   const serial = () => { count += 1; return String(count).padStart(4, "0"); };
-  const members = devices.map(spec => createDevice({ spec, lab, clock, names, random, ledger, settings, hooks, land }));
+  for (const spec of devices) members.push(createDevice({ spec, lab, clock, names, random, ledger, settings, hooks, land }));
   const byName = new Map(members.map(device => [device.name, device]));
 
   const team = {
@@ -226,11 +232,7 @@ export async function createTeam(t, { devices = ["maint", "bob", "carol"], files
       assert.equal(lab.remoteText(path), text, `${path} changed in the team's repository`);
       for (const device of members) assert.equal(device.text(path), text, `${path} changed on ${device.name}`);
     },
-    dispose() {
-      for (const device of members) device.end();
-      lab.dispose();
-    },
+    dispose,
   };
-  t?.after?.(() => { for (const device of members) device.end(); });
   return printsAs(team, () => `team of ${members.map(device => device.name).join(", ")}`);
 }

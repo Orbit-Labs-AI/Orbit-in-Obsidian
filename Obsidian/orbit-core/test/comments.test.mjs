@@ -81,6 +81,29 @@ describe("scanJavaScript", () => {
     assert.deepEqual(commentTexts("const ratio = {} / 2 /* note */;"), ["/* note */"]);
   });
 
+  it("keeps a regexp after case and label blocks but divides after object properties and conditional branches", () => {
+    for (const source of [
+      "switch (kind) { case ok ? 1 : 2: { work(); } /^https?:[//]{2}/.test(url) && open(); }",
+      "switch (kind) { default: {} /[//]/.test(s); }",
+      "outer: { inner: {} /[//]/.test(s); } /[//]/.test(s);",
+      "const options = { ratio: {} / 2 };",
+      "function f() { return ok ? 1 : {} / 2; }",
+    ]) {
+      assert.equal(js(source + " // remove"), source);
+      assert.deepEqual(commentTexts(source), []);
+    }
+  });
+
+  it("divides after function and class expressions but permits a regexp after declarations", () => {
+    for (const value of ["function () { return 4; }", "async function* f(x = {}) {}", "class {}", "class C extends mixin(Base) {}"]) {
+      const source = `const half = ${value} / 2;`;
+      assert.equal(js(source + " // remove"), source);
+      assert.deepEqual(commentTexts(source), []);
+    }
+    const declarations = "function f() {} /[//]/.test(s); class C {} /[//]/.test(s);";
+    assert.equal(js(declarations + " // remove"), declarations);
+  });
+
   it("reads a keyword after a dot as a property name, so a slash after it divides", () => {
     assert.deepEqual(commentTexts("const r = item.return / 2 // real\n/ 1;"), ["// real"]);
     assert.deepEqual(commentTexts("const k = typeof /[//]/; // real"), ["// real"]);
@@ -146,6 +169,17 @@ describe("scanCss", () => {
   it("finds no comment inside an unquoted url() or inside strings", () => {
     const source = ".a { background: url(https://example.com/a//b/*x*/.png); content: \"/* no */\"; font-family: 'A // B'; } /* yes */";
     assert.deepEqual(commentTexts(source, scanCss), ["/* yes */"]);
+  });
+
+  it("a fix preserves comment markers in CSS strings continued over CRLF on disk", t => {
+    const literal = ".box::after { content: \"hello \\\r\nworld /* keep */ end\"; }\r\n";
+    const source = "/* remove */\r\n" + literal;
+    const cwd = temporaryTree({ "example.css": source });
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const result = runCommentTool(["--fix", "example.css"], { cwd });
+    assert.equal(result.status, 0, result.lines.join("\n"));
+    assert.equal(readFileSync(path.join(cwd, "example.css"), "utf8"), literal);
+    assert.equal(proveCss(source, literal.replace("/* keep */", "")).ok, false);
   });
 
   it("throws on an unterminated comment", () => {

@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 
 import { createTeam } from "../devices.mjs";
 import { GIT_FAILURES } from "../git.mjs";
@@ -48,5 +49,18 @@ describe("devices with the real Orbit Sync engine", () => {
     await team.converged();
     assert.equal(team.device("maint").text("notes/b.md"), "written offline\n");
     bob.faults.assertUsed();
+  });
+
+  it("ends its devices before it deletes their folders, so no running Git writes into a folder that is gone", async t => {
+    const endings = [];
+    const team = await createTeam({ after: work => endings.push(work) }, { devices: ["maint"], files: NOTE });
+    t.after(team.lab.dispose);
+    const [device] = team.devices;
+    const { end } = device;
+    let folderWasThere = null;
+    device.end = () => { folderWasThere = existsSync(device.folder); end(); };
+    assert.equal(endings.length, 1, "one hook, because Node runs the hooks in the order in which they were added");
+    endings[0]();
+    assert.deepEqual([folderWasThere, existsSync(team.lab.root)], [true, false]);
   });
 });

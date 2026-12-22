@@ -341,6 +341,21 @@ describe("shipped module text", () => {
   ].join("\n");
   const taggedTemplate = `String.raw\`${CJK_MIDDLE}\\n\``;
 
+  it("bundles LF and CRLF JavaScript, required CSS and license text to the same bytes", async t => {
+    const build = async eol => {
+      const root = await temporaryTree({
+        "entry.js": ['"use strict";', 'module.exports = require("./box.css");', ""].join(eol),
+        "box.css": [".box {", "  color: red;", "}", ""].join(eol),
+      });
+      t.after(() => rm(root, { recursive: true, force: true }));
+      return bundleCommonJs({ sourceRoot: root, entryFile: path.join(root, "entry.js"), license: SAMPLE_LICENSE.replaceAll("\n", eol) });
+    };
+    const [lf, crlf] = await Promise.all([build("\n"), build("\r\n")]);
+    assert.equal(crlf.hash, lf.hash);
+    assert.equal(crlf.bundle, lf.bundle);
+    assert.equal(evaluateBundle(crlf.bundle), ".box {\n  color: red;\n}\n");
+  });
+
   it("ships every module without its comments and as ASCII apart from tagged templates, and the shipped program computes what its source computes", async () => {
     const root = await temporaryTree({
       "Obsidian/sample-plugin/src/plugin.js": sampleModule,
@@ -363,6 +378,36 @@ describe("shipped module text", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("escapes templates following await, yield and for-of without changing their values", async t => {
+    const source = [
+      "async function run() {",
+      `  const text = await \`${CJK_MIDDLE}\${1}\`;`,
+      `  for (const ch of \`${CJK_HELLO}\`) if (ch) return text + ch;`,
+      "}",
+      `function* generate() { yield \`${CJK_TEAM}\`; }`,
+      "module.exports = { run, generate };",
+    ].join("\n");
+    const root = await temporaryTree({ "entry.js": source });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    assert.ok(isAscii(asciiJavaScript(source)));
+    const { bundle } = await bundleCommonJs({ entryFile: path.join(root, "entry.js"), sourceRoot: root });
+    assert.ok(isAscii(bundle));
+    const shipped = evaluateBundle(bundle);
+    assert.equal(await shipped.run(), CJK_MIDDLE + "1" + CJK_HELLO[0]);
+    assert.equal(shipped.generate().next().value, CJK_TEAM);
+  });
+
+  it("keeps raw text when a contextual keyword names a tag or a property", () => {
+    const source = [
+      "const of = String.raw, await = String.raw;",
+      "const tags = { await: of, yield: of, of, return: of };",
+      `for (const ch of of\`${CJK_MIDDLE}\`) void ch;`,
+      `module.exports = [await\`${CJK_MIDDLE}\`, of\`${CJK_MIDDLE}\`, tags.await\`${CJK_MIDDLE}\`, tags.yield\`${CJK_MIDDLE}\`, tags.of\`${CJK_MIDDLE}\`, tags.return\`${CJK_MIDDLE}\`];`,
+    ].join("\n");
+    assert.equal(asciiJavaScript(source), source);
+    assert.equal(proveShippedJavaScript(source, source.replaceAll(CJK_MIDDLE, "\\u4e2d")).ok, false);
   });
 
   it("escapes non-ASCII text in strings, untagged templates, regular expressions, identifiers and whitespace, and keeps comments and tagged templates as written", () => {
@@ -494,6 +539,16 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
     }
   });
 
+  it("refuses to ship a non-ASCII suite bundle instead of rewriting a tag's raw text", async t => {
+    const { root, obsidianRoot, build, outDir } = await kitFixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await writeFile(path.join(obsidianRoot, "alpha-plugin/src/plugin.js"), `module.exports = String.raw\`${CJK_MIDDLE}\`;`);
+    for (const args of [[], ["--check"], ["--out", outDir]]) {
+      await assert.rejects(build(args), /alpha-plugin.*non-ASCII/);
+    }
+    await assert.rejects(readFile(path.join(obsidianRoot, "alpha-plugin/main.js")), { code: "ENOENT" });
+  });
+
   it("fails the build, --check and --out when a plugin stylesheet carries a kit rule or the former core block marker, and accepts a plugin's own override", async () => {
     const { root, obsidianRoot, build, outDir } = await kitFixture();
     try {
@@ -541,6 +596,33 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
       assert.deepEqual([...await readKitStyleRules(path.join(root, "missing"))], []);
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("checks a Git autocrlf checkout and exports the same bundles, stylesheets and manifests as the LF tree", async t => {
+    const { root, obsidianRoot } = await kitFixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const mirror = GENERATED_MIRRORS[0];
+    await mkdir(path.dirname(path.join(root, mirror.source)), { recursive: true });
+    await mkdir(path.dirname(path.join(obsidianRoot, mirror.path)), { recursive: true });
+    await writeFile(path.join(root, mirror.source), "module.exports = 1;\n");
+    await writeFile(path.join(root, "LICENSE"), SAMPLE_LICENSE);
+    await writeFile(path.join(obsidianRoot, "alpha-plugin/manifest.json"), '{\n  "id": "alpha-plugin"\n}\n');
+    const sourcePlugins = ["alpha-plugin", "beta-plugin"];
+    const build = (dir, args) => runSuiteBuild({
+      obsidianRoot: path.join(dir, "Obsidian"), repoRoot: dir, sourcePlugins, mirrors: [mirror], args,
+    });
+    const baseline = await build(root, []);
+    const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+    git("init", "-q");
+    git("-c", "core.autocrlf=false", "add", ".");
+    git("-c", "core.autocrlf=true", "checkout-index", "--all", "--prefix=crlf/");
+    const checkout = path.join(root, "crlf"), out = path.join(root, "dist");
+    assert.ok((await readFile(path.join(checkout, mirror.source), "utf8")).includes("\r\n"));
+    assert.deepEqual(await build(checkout, ["--check"]), baseline);
+    assert.deepEqual(await build(checkout, ["--out", out]), baseline);
+    for (const plugin of sourcePlugins) for (const file of ["styles.css", "manifest.json"]) {
+      assert.equal(await readFile(path.join(out, plugin, file), "utf8"), await readFile(path.join(obsidianRoot, plugin, file), "utf8"));
     }
   });
 

@@ -49,6 +49,7 @@ export const RULE_CHECKS = Object.freeze([
   "appended-test-code",
   "logger-dispose",
   "diagnostics-version",
+  "stand-in-printing",
 ]);
 
 export const PLUGIN_SCOPE_PREFIXES = Object.freeze({

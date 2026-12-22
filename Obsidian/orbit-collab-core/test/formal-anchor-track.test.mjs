@@ -107,8 +107,9 @@ describe("formal verification (b): comment anchor-tracking FSM (C1-C7, E1-E4, R1
     assert.equal(c3.state, "followed");
     assert.ok(c3.to > tableBase.trimEnd().length);
 
-    const movedDoc = "# Title\n\nFooter line.\n\nAlpha beta gamma delta epsilon zeta.\n";
-    const c4 = trackAnchor({ base: { id: "v0", text: base1, from: s1, to: e1 }, versions: [{ id: "v1", text: movedDoc }], mode: "text" });
+    const longer = "A longer paragraph that stays where it is.\n\nAnother one that stays there too.\n";
+    const movedDoc = "# Title\n\n" + longer + "\nAlpha beta gamma delta epsilon zeta.\n";
+    const c4 = trackAnchor({ base: { id: "v0", text: "# Title\n\nAlpha beta gamma delta epsilon zeta.\n\n" + longer, from: s1, to: e1 }, versions: [{ id: "v1", text: movedDoc }], mode: "text" });
     assert.equal(c4.rule, "C4");
     assert.equal(movedDoc.slice(c4.from, c4.to), "Alpha beta gamma delta");
 
@@ -126,7 +127,7 @@ describe("formal verification (b): comment anchor-tracking FSM (C1-C7, E1-E4, R1
 
     const widenBase = "# H\n\nIntro words target phrase trailing stable words of paragraph.\n";
     const wFrom = widenBase.indexOf("target phrase");
-    const widenAfter = "# H\n\nIntro words completely rewritten segment trailing stable words of paragraph.\n";
+    const widenAfter = "# H\n\nIntro words, now rewritten well past the old end, stable words of paragraph.\n";
     const c7 = trackAnchor({ base: { id: "v0", text: widenBase, from: wFrom, to: wFrom + "target phrase".length }, versions: [{ id: "v1", text: widenAfter }], mode: "text" });
     assert.equal(c7.widened, true);
     assert.ok(c7.trail.some(step => step.rule === "C7"));
