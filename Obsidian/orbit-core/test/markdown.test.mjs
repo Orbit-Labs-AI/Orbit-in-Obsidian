@@ -14,6 +14,7 @@ const {
   scanMarkdown,
   splitTableCells,
   structuralBlocks,
+  blockAnchor,
 } = require("../markdown/markdown.js");
 
 describe("orbit-core markdown & frontmatter", () => {
@@ -52,7 +53,7 @@ describe("orbit-core markdown & frontmatter", () => {
 
     const paragraph = blocks.find(b => b.type === "paragraph" && b.start === 7);
     assert.equal(paragraph.end, 10);
-    assert.equal(paragraph.anchorLine, 7);
+    assert.equal(blockAnchor(md.split("\n"), paragraph).anchorLine, 7);
   });
 
   it("a deeply quoted checkbox and the task after it both stay readable", () => {

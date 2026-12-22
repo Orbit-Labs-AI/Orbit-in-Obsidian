@@ -74,8 +74,8 @@ function hasConflictMarkers(raw) {
   return false;
 }
 const EMPTY_BOX = /^(?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s*$/;
-function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null, precomputed = null) {
-  const flags = precomputed || scanContainerProtection(blockLines), clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+function safeBlockAnchorIndex(blockLines, preferredIndex, allowedIndices, flags) {
+  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
   const isSafe = idx => {
     if (idx < 0 || idx >= blockLines.length || (allowedIndices && !allowedIndices.has(idx)) || flags[idx]?.protected) return false;
     const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
@@ -137,7 +137,7 @@ function besideTable(lines, { start, end, home }) {
   return id.startsWith("orbit-") && (text[0] === "^" || (alongside && depth)) ? { anchor: id, line } : null;
 }
 function listAnchor(lines, node) {
-  const { start, end } = node, slice = lines.slice(start, Math.max(end, node.ownLines.at(-1)) + 1), flags = scanContainerProtection(slice);
+  const { start } = node, stop = Math.max(node.end, node.ownLines.at(-1)) + 1, slice = lines.slice(start, stop), flags = node.flags?.slice(start, stop) || scanContainerProtection(slice);
   const texts = new Set();
   let anchor = "", markerId = null, idLine = -1;
   for (const line of node.ownLines) {
@@ -148,6 +148,7 @@ function listAnchor(lines, node) {
     if (hit && !anchor) { anchor = hit[1]; idLine = line; }
     markerId ||= ORBIT_ID.exec(text)?.[1];
   }
+  if (texts.size > 1 && EMPTY_BOX.test(lines[start])) texts.delete(0);
   const place = texts.has(idLine - start) ? idLine - start : safeBlockAnchorIndex(slice, node.firstEnd - start, texts, flags);
   return { anchor, markerId, idLine, anchorLine: place >= 0 ? start + place : idLine >= 0 ? idLine : ownContentEnd(lines, node) };
 }
@@ -183,15 +184,19 @@ function blockAnchor(lines, node) {
 function sourceBlock(raw, source) {
   const edit = require("./source-lines").editableLines(raw, source.line, source.endLine), actual = edit.lines.join("\n");
   if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  return edit;
+  const flags = () => {
+    const { body, offset } = splitFrontmatter(raw, null), above = body.split(/\r?\n/).slice(0, source.line - offset);
+    return scanLineProtection([...above, ...edit.lines]).slice(above.length);
+  };
+  return { ...edit, flags };
 }
 
-function pinBlockAnchor({ lines, following, replaceLine }, record) {
+function pinBlockAnchor({ lines, following, replaceLine, flags: flagsOf }, record) {
   const { id, source } = record, { structure } = source;
   if (source.stable) return;
   const index = (source.anchorLine ?? source.primaryLine ?? source.endLine) - source.line;
   const line = lines[index], prefix = quoteMarks(line), between = prefix.trimEnd(), marker = `<!-- orbit-id:${id} -->`, list = structure === "list";
-  const marks = quoteMarks(lines[0]), content = lines[0].slice(marks.length), item = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(content)?.[0] || "", inside = marks + " ".repeat(item.replace(/\t/g, "    ").length);
+  const marks = quoteMarks(lines[0]), content = lines[0].slice(marks.length), item = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(content)?.[0] || "", inside = marks + item.replace(/[^\t]/g, " ");
   const apart = structure === "heading" && !prefix && !source.inItem;
   if (standalone(line) || (apart && BLOCK_ID.test(lines[0]))) {
     replaceLine(index, [line, between, (list ? inside : standalone(line) ? line.slice(0, line.indexOf("^")) : prefix) + marker]);
@@ -206,19 +211,19 @@ function pinBlockAnchor({ lines, following, replaceLine }, record) {
     replaceLine(at - 1, [lines[at - 1], ...insert]);
     return;
   }
-  const flags = scanContainerProtection(lines), safe = safeBlockAnchorIndex(lines, index, list ? new Set([index]) : null, flags);
+  const flags = flagsOf(), safe = safeBlockAnchorIndex(lines, index, list ? new Set([index]) : null, flags);
   if (safe >= 0) {
     if (BLOCK_ID.exec(lines[safe])?.[1] !== "orbit-" + id) lines[safe] = markLine(lines[safe], BLOCK_ID.test(lines[safe]) ? marker : mark);
   } else {
     const at = list ? index : lines.length - 1;
     if (flags[at]?.open) throw new Error(STILL_OPEN);
     if (named) throw new Error(NO_PLACE);
-    replaceLine(at, [lines[at], inside + mark]);
+    replaceLine(at, [lines[at], inside + mark, ...(inQuote(lines[at + 1]).includes("|") ? [between] : [])]);
   }
 }
 
-function pinQuote({ lines, replaceLine }, marker) {
-  const flags = scanContainerProtection(lines), last = lines.length - 1, plain = lines.map(line => (inQuote(line) ? line.slice(quoteMarks(line).length) : ""));
+function pinQuote({ lines, replaceLine, flags: flagsOf }, marker) {
+  const flags = flagsOf(), last = lines.length - 1, plain = lines.map(line => (inQuote(line) ? line.slice(quoteMarks(line).length) : ""));
   const marks = quoteMarks(lines[0]), callout = calloutHeaderOf("> " + inQuote(lines[0])), at = callout ? lines.findIndex((line, i) => i > 0 && quoteDepth(line)) : 0;
   const takesMark = line => (!flags[line].protected || (flags[line].inComment && !flags[line].open)) && quoteDepth(lines[line]) === quoteDepth(marks)
     && !standalone(lines[line]) && !EMPTY_BOX.test(lines[line].replace(BLOCK_ID, "")) && !isGfmTableStart(plain[line], plain[line + 1]);
@@ -277,30 +282,13 @@ function structuralBlocks(lines) {
     }
     return rows.length - 1;
   };
-  const anchorOf = (node, firstPass) => {
-    const slice = source.slice(node.start, node.end + 1);
-    let preferred = node.type === "list" ? node.firstEnd - node.start : slice.length - 1;
-    if (node.type !== "list" && firstPass) {
-      const passLines = firstPass.rows.slice(firstPass.start, firstPass.end + 1).map(r => r.text);
-      const local = safeBlockAnchorIndex(passLines, passLines.length - 1);
-      preferred = (local >= 0 ? firstPass.rows[firstPass.start + local].line : firstPass.rows[firstPass.end].line) - node.start;
-    }
-    const local = safeBlockAnchorIndex(slice, preferred);
-    return local >= 0 ? node.start + local : node.end;
-  };
 
   let ended = null;
   function* parse(rows, parent, insideList) {
     const headings = [], quoted = Boolean(parent?.quoted) || (parent?.type === "blockquote" && !parent.home), around = parent?.home || parent;
     let i = 0;
     const add = (type, start, end, ownText, extra = {}) => {
-      const node = { type, start: rows[start].line, end: rows[end].line, anchorLine: rows[end].line, ownText, parent: headings.at(-1) || parent, quoted, home: type === "list" && !quoted ? null : around, inItem: parent?.type === "list" && (type === "table" || type === "heading"), ...extra };
-      const firstPass = insideList && type !== "list" ? { rows, start, end } : null;
-      Object.defineProperty(node, "anchorLine", {
-        configurable: true, enumerable: true,
-        get() { const v = anchorOf(node, firstPass); Object.defineProperty(node, "anchorLine", { value: v, writable: true, enumerable: true, configurable: true }); return v; },
-        set(v) { Object.defineProperty(node, "anchorLine", { value: v, writable: true, enumerable: true, configurable: true }); },
-      });
+      const node = { type, start: rows[start].line, end: rows[end].line, flags, ownText, parent: headings.at(-1) || parent, quoted, home: type === "list" && !quoted ? null : around, inItem: parent?.type === "list" && (type === "table" || type === "heading"), ...extra };
       nodes.push(node);
       return node;
     };
@@ -365,7 +353,7 @@ function structuralBlocks(lines) {
           const child = nodes[idx];
           if (child.parent !== node || child.follows) continue;
           if (child.type !== "paragraph") {
-            if (child.type === "list") node.bodyEnd = Math.min(node.bodyEnd ?? node.end, child.start - 1);
+            node.bodyEnd = Math.min(node.bodyEnd ?? node.end, child.start - 1);
             continue;
           }
           node.ownText += `\n${child.ownText}`;

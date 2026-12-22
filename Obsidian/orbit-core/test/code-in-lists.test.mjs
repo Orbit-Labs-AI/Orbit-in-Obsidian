@@ -135,3 +135,42 @@ describe("code examples, formulas and comments in list items and quotes", () => 
     assert.equal(fencedBlocks("- a\n\t```js\n\tif (x) {\n\t\ty();\n\t}\n\t```\n")[0].body, "if (x) {\n\ty();\n}");
   });
 });
+
+describe("the ID of an item or callout that begins with a code example", () => {
+  const marked = (raw, line, { scan, patch }) => {
+    const record = scan(raw).find(item => item.source.line === line), next = patch(raw, record, {}), again = scan(next).find(item => item.id === record.id);
+    assert.ok(again?.source.stable, next);
+    return { next: next.replaceAll(record.id, "ID"), again };
+  };
+
+  it("stands below the example, however deep the item is indented", () => {
+    for (const [raw, line, id] of [
+      ["- [ ] ~~~js\n  code\n  ~~~\n", 0, "  ^orbit-ID"],
+      ["- a\n  - b\n    - [ ] ~~~js\n      code\n      ~~~\n", 2, "      ^orbit-ID"],
+      ["- a\n\t- [ ] ~~~js\n\t  code\n\t  ~~~\n", 1, "\t  ^orbit-ID"],
+      ["- a\n\t- b\n\t\t- [ ] ~~~js\n\t\t\tcode\n\t\t\t~~~\n", 2, "\t\t  ^orbit-ID"],
+      ["-\t[ ] ~~~js\n\tcode\n\t~~~\n", 0, " \t^orbit-ID"],
+    ]) for (const reader of Object.values(readers)) assert.equal(marked(raw, line, reader).next, raw + id + "\n");
+  });
+
+  it("stands above a heading, a table or a quote that follows the example in the item", () => {
+    for (const [gap, rest] of [["", "  ## Plan\n"], ["\n", "  | a | b |\n  | --- | --- |\n"], ["", "  > quote\n"]]) for (const reader of Object.values(readers)) {
+      assert.equal(marked("- [ ] ~~~\n  code\n  ~~~\n" + rest, 0, reader).next, "- [ ] ~~~\n  code\n  ~~~\n  ^orbit-ID\n" + gap + rest);
+    }
+  });
+
+  it("stands below the title of a callout, however deep the callout is indented", () => {
+    for (const [lead, line] of [["- a\n  - b\n    ", 2], ["- a\n\t", 1]]) {
+      const pad = lead.split("\n").at(-1), raw = lead + "> [!note] Look @bob\n" + pad + "> ~~~js\n" + pad + "> code\n" + pad + "> ~~~\n";
+      assert.equal(marked(raw, line, readers["the team's reader"]).next, raw.replace("@bob\n", "@bob\n" + pad + "> <!-- orbit-container-id:ID -->\n" + pad + ">\n"));
+    }
+  });
+
+  it("goes behind the first text of an item whose own line is empty, so it never becomes the title", () => {
+    for (const reader of Object.values(readers)) {
+      const { next, again } = marked("- [ ] \n\n  Draft\n\n  More\n", 0, reader);
+      assert.equal(next, "- [ ] \n\n  Draft ^orbit-ID\n\n  More\n");
+      assert.equal(again.values.title, "Draft");
+    }
+  });
+});
