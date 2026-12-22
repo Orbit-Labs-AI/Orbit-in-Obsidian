@@ -9,7 +9,7 @@ const TEXTS_MAX_BYTES = 16 * 1024 * 1024;
 const OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const COMMIT_HDR = /^C([0-9a-f]{40}|[0-9a-f]{64})$/;
 const RAW = /^:\d{6} \d{6} ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ACDMRT])\d*$/;
-const LOG = Object.freeze(["-z", "--topo-order", "--parents", "-m", "--raw", "--no-abbrev", "--no-renames", "--format=%x00C%H%x00%at %P"]), NAMES_MAX = 24, NEAR_HASHES = 24, NEAR_VERSIONS = 6, LOGS_MAX = 128, FIXED_MAX = 1024;
+const LOG = Object.freeze(["-z", "--topo-order", "--parents", "-m", "--raw", "--no-abbrev", "--no-renames", "--format=%x00C%H%x00%at %P"]), COPIED = "-C75%", NAMES_MAX = 24, NEAR_HASHES = 24, NEAR_VERSIONS = 6, LOGS_MAX = 128, FIXED_MAX = 1024;
 
 function readRootHeadSync(root) {
   if (typeof root !== "string" || !root) return "";
@@ -170,11 +170,19 @@ function createGitHistorySource({ git }) {
     return list;
   };
 
+  const copyAt = async (parent, sha, name) => {
+    const { stdout } = await git.run(["diff", "--raw", "--no-abbrev", "-z", COPIED, "--no-ext-diff", "--no-textconv", "--no-color", parent, sha, "--"], { maxBuffer: 64 * 1024 * 1024 }), tokens = String(stdout || "").split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      const [, , newBlob, status] = RAW.exec(tokens[i]) || [];
+      if (status === "C" && tokens[i + 2] === name) return { oldPath: tokens[i + 1], path: name, newBlob };
+    }
+    return null;
+  };
   const renamesAt = ({ sha, originalParents }, side, name) => once([sha, side, name].join("\0"), async () => {
     if (typeof git.diff !== "function") return [];
     const entries = [], parents = originalParents || (await log(["-1", "--format=%P"], sha)).trim().split(/\s+/).filter(Boolean);
     for (const parent of parents) {
-      const found = (await git.diff(parent, sha)).find(e => e[side] === name && e.oldPath && e.path && e.oldPath !== e.path && e.newBlob);
+      const found = (await git.diff(parent, sha)).find(e => e[side] === name && e.oldPath && e.path && e.oldPath !== e.path && e.newBlob) || (side === "path" && parents.length === 1 ? await copyAt(parent, sha, name) : null);
       if (found) entries.push({ oldPath: found.oldPath, newBlob: found.newBlob, parent });
     }
     return entries;
@@ -184,12 +192,18 @@ function createGitHistorySource({ git }) {
     const items = new Map(), work = [{ name: path, rev: head, heir: null }];
     for (let n = 0; n < work.length && n < NAMES_MAX; n++) {
       const { name, rev, heir } = work[n], list = await (heir ? once(rev + "\0" + name, () => readLog(name, rev)) : readLog(name, rev)), own = new Map();
-      for (const found of list) if (!items.has(found.sha)) { const item = { ...found }; own.set(item.sha, item); items.set(item.sha, item); }
       if (heir) { const inner = new Set(list.flatMap(x => x.parents)); heir.parents = [...heir.parents, ...list.map(x => x.sha).filter(sha => !inner.has(sha))]; }
       const stands = new Set();
+      for (const found of list) {
+        const stood = found.parents.filter(sha => stands.has(sha));
+        if (found.blob || (!found.deleted && stood.length)) stands.add(found.sha);
+        if (!found.deleted && !stands.has(found.sha)) continue;
+        const item = items.get(found.sha);
+        if (item) item.parents = [...new Set([...item.parents, ...found.parents])];
+        else { own.set(found.sha, { ...found }); items.set(found.sha, own.get(found.sha)); }
+      }
       for (const item of own.values()) {
         const parents = item.parents.filter(sha => own.has(sha)), stood = parents.filter(sha => stands.has(sha));
-        if (item.blob || (!item.deleted && stood.length)) stands.add(item.sha);
         if (item.deleted) {
           const [away] = stood.length === parents.length ? await renamesAt(item, "oldPath", name) : [];
           if (away) item.blob = away.newBlob;
