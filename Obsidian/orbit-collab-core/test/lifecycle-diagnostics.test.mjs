@@ -32,17 +32,34 @@ test("a refused sync hold leaves a page untouched and reports the failure", asyn
   assert.equal(logged("sync-hold-failed")[0]?.error, "EIO");
 });
 
-test("a hold covers the recorded operation even during a member's pause, and a release failure cannot turn success into another deletion", async t => {
+test("a hold covers the recorded operation even during a member's pause, and ends once with it", async t => {
   let held = "", releases = 0;
   const sync = { status: () => ({ paused: true }), async hold(reason, { operationId }) {
     held = operationId;
-    return { async release() { releases++; throw failure(); } };
+    return { async release() { releases++; }, leave: () => assert.fail("the operation is over") };
   } };
-  const { device, logged } = await observed(t, sync);
+  const { device } = await observed(t, sync);
   const { operation } = await device.service.apply(remove);
   assert.deepEqual([operation.state, held, releases], ["applied", operation.id, 1]);
+});
+
+test("a hold that cannot be released after a deletion is reported, and does not turn the success into another deletion", async t => {
+  const { device, logged } = await observed(t, { status: () => ({ state: "synced", holds: [] }), hold: async () => ({ async release() { throw failure(); }, leave() {} }) });
+  const { operation } = await device.service.apply(remove);
+  assert.equal(operation.state, "applied");
   assert.equal(logged("sync-release-failed")[0]?.operation, operation.id);
   assert.ok(device.issues.has("lifecycle-sync"));
+});
+
+test("a restore that is refused before anything has moved lets sync go on at once", async t => {
+  const ends = [], sync = { status: () => ({ state: "synced", holds: [] }), hold: async () => ({ async release() { ends.push("release"); }, leave() { ends.push("leave"); } }) };
+  const { device } = await observed(t, sync);
+  await device.journal.mutate("decision", uuid(1), decisionAbout(page));
+  const { operation } = await device.service.apply({ action: "archive", paths: [page] });
+  t.mock.method(device.service, "held", () => ({}));
+  ends.length = 0;
+  await assert.rejects(device.service.restore({ operation: operation.id }), error => /cannot be read on this device/.test(error.message) && !error.syncWaits);
+  assert.deepEqual([ends.length > 0, new Set(ends), device.has(page)], [true, new Set(["release"]), false]);
 });
 
 test("starting clears only a dead hold that has no unfinished local operation", async t => {
@@ -61,6 +78,7 @@ test("starting clears only a dead hold that has no unfinished local operation", 
 });
 
 test("a repeated resume failure becomes a status issue and a successful retry clears it", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   let blocked = true;
   const { device, logged } = await observed(t, { async hold() {
     if (blocked) throw failure();

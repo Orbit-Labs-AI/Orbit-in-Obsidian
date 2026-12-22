@@ -159,6 +159,23 @@ for (const changed of [false, true]) test("a store move " + (changed ? "holds a 
   assert.deepEqual([!!s.remoteText(LEGACY), !!s.remoteText(ALICES), !!s.remoteText(MARKER), isPublished(s, PLAN)], [changed, !changed, !changed, false]);
 });
 
+test("the marker of a store move waits while another member's record stays in the old store, so it opens no page", async t => {
+  const s = await team(t);
+  s.commitAs(s.maint, "old layout", { [LEGACY]: s.read(s.maint, ALICES), [ALICES]: null });
+  const bob = device(t, s), own = LEGACY.replace("alice", "bob");
+  s.write(s.bob, MARKER, moved);
+  s.write(s.bob, own, line("bob", OPEN, { priority: "high" }));
+  edit(s, PLAN);
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(MARKER), isPublished(s, PLAN), !!s.remoteText(own)], [false, false, true]);
+  assert.deepEqual(bob.held().filter(([path]) => path === MARKER), [[MARKER, "create", ["alice"]]]);
+  s.write(s.bob, ALICES, s.read(s.bob, LEGACY));
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(MARKER), !!s.remoteText(ALICES), isPublished(s, PLAN)], [true, true, false], "its exact copy in the new store takes its place");
+});
+
 test("a decision on a restricted page is published, but a later edit of the prose is not", async t => {
   const s = await team(t), block = ["```orbit-decision", JSON.stringify({ id: DECISION }), "```"].join("\n");
   const bob = device(t, s, { hooks: { accessContext: () => ({ memberRoot: "", members: [{ id: "bob", label: "Bob" }], key: "team", decisionOf: id => (id === DECISION ? { exists: true, deleted: false, owner: "bob" } : null) }) } });

@@ -134,7 +134,7 @@ class LifecycleService {
     }
     if (typeof this.app?.workspace?.on === "function") {
       this.lRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.lC.clear(); this.tIdx = null; this.announce(); this.sched(); });
-      this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (leftBehind(info?.holds).length) this.lookSoon(); });
+      this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (leftBehind(info?.holds).length) this.settleSoon(); });
     }
     await this.goOn(() => this.ensureLoaded());
     this.monitor()?.start();
@@ -158,7 +158,7 @@ class LifecycleService {
     this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
     if (!this.tm && (!this.hasSynced || this.leftHolds().length || pendingOn(this.operations(), this.device()).length)) this.sched(RESUME_RETRY_MS);
   }
-  lookSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
+  settleSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
     if (this.disposed || this.aTm) return;
     this.aTm = setTimeout(() => { this.aTm = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.rev }); }, 200);
@@ -397,8 +397,9 @@ class LifecycleService {
     } finally { if (this.applying === p) this.applying = null; }
   }
   async isOver(id) { return await stateOnDisk(this.app.vault.adapter, id) !== "planned"; }
+  isHeld(id) { return A(this.syncStatus().holds).some(h => h.operationId === id); }
   async withSync(work, { operationId = "" } = {}) {
-    const operation = operationId ? { id: operationId, isOver: () => this.isOver(operationId) } : null;
+    const isShared = this.records.get(operationId)?.state === "planned" && !this.isHeld(operationId), operation = operationId && !isShared ? { id: operationId, isOver: () => this.isOver(operationId) } : null;
     let isDone = false, result;
     try {
       await withSyncHold(this.app, { reason: HOLD_REASON, operation }, async () => { result = await work(); isDone = true; });
@@ -835,6 +836,7 @@ class LifecycleService {
     for (const op of pendingOn(this.operations(), dev)) {
       if (this.disposed || this.applying) return;
       if (Math.abs(Date.now() - (this.triedAt.get(op.id) || 0)) < RESUME_RETRY_MS) continue;
+      if (this.syncStatus().state === "syncing") { this.settleSoon(RESUME_RETRY_MS / 4); continue; }
       this.triedAt.set(op.id, Date.now());
       try {
         const isRestore = op.action === "restore", d = await this.withLock(() => (isRestore ? this.resumeRestore(op) : this.resume(op)));
@@ -1431,7 +1433,7 @@ class LifecycleService {
     this.refs.splice(0).forEach(r => this.app?.vault?.offref?.(r));
     for (const r of [this.lRef, this.sRef]) if (r) this.app?.workspace?.offref?.(r);
     this.failures.attempts.clear();
-    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.departed, this.waits, this.unsaved]) m.clear();
+    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.judged, this.departed, this.waits, this.triedAt, this.unsaved]) m.clear();
   }
 }
 

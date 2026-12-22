@@ -14,14 +14,18 @@ function foreignWriter(path, actor) {
 }
 
 const isMarker = path => canonicalPath(path) === canonicalPath(markerPath());
-const legacyDeletes = refused => [...refused].filter(([path, entry]) => entry.action === "delete" && within(path, storePath(1, "tasksDb"))).map(([path]) => path);
+const isLegacyRecord = path => isRecordFile(path) && within(path, storePath(1, "tasksDb"));
 
-function guardRecordMove(refused, stage, actionOf) {
-  const [blocked] = legacyDeletes(refused);
-  if (blocked) {
-    const path = stage.find(isMarker);
-    if (path && actionOf(path) === "create") refused.set(path, { ...refused.get(blocked), path, action: "create" });
-  }
+function recordsLeft(refused, stage, actionOf, { tracked, actor }) {
+  const goes = new Set(stage.filter(path => actionOf(path) === "delete" && !refused.has(path)));
+  return [...tracked].filter(path => isLegacyRecord(path) && foreignWriter(path, actor) && !goes.has(path));
+}
+
+function guardRecordMove(refused, stage, actionOf, { tracked, actor }) {
+  const path = stage.find(isMarker);
+  if (!path || actionOf(path) !== "create") return refused;
+  const [left] = recordsLeft(refused, stage, actionOf, { tracked, actor });
+  if (left) refused.set(path, { path, action: "create", owners: [writerOf(left)], reason: actor ? "rules" : "account" });
   return refused;
 }
 
@@ -35,8 +39,8 @@ function activeRecords(tracked) {
   return moved || !legacy.length ? current : legacy;
 }
 
-async function allowRecordMoves(refused, tracked, engine) {
-  const old = legacyDeletes(refused);
+async function allowRecordMoves(refused, stage, actionOf, { tracked, actor, engine }) {
+  const isMove = [...refused.keys()].some(isMarker), old = isMove ? recordsLeft(refused, stage, actionOf, { tracked, actor }) : [...refused.keys()].filter(path => isLegacyRecord(path) && refused.get(path).action === "delete");
   if (!old.length) return;
   const targets = new Map();
   for (const path of tracked) if (isRecordFile(path) && !refused.has(path)) targets.set(canonicalPath(path), path);

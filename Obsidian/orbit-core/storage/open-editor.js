@@ -9,16 +9,6 @@ const agree = (view, raw) => Object.assign(view, { lastSavedData: raw.replace(/^
 const panesOf = (app, file) => app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view)
   .filter(view => view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function");
 
-function unsavedTexts(app) {
-  const texts = [];
-  app.workspace?.iterateAllLeaves?.(({ view }) => {
-    if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
-    const text = shownText(view);
-    if (typeof text === "string") texts.push({ path: view.file.path, text });
-  });
-  return texts;
-}
-
 function hasUnsavedText(leaves, file, raw) {
   const expected = plain(raw);
   return leaves.some(leaf => {
@@ -27,6 +17,16 @@ function hasUnsavedText(leaves, file, raw) {
     const shown = shownText(view);
     return typeof shown === "string" ? plain(shown) !== expected : typeof view.getViewData === "function" || typeof view.editor?.getValue === "function";
   });
+}
+
+function unsavedTexts(app) {
+  const texts = [];
+  app.workspace?.iterateAllLeaves?.(({ view }) => {
+    if (!view?.file || !((view.dirty ?? true) || view.saving)) return;
+    const text = shownText(view);
+    if (typeof text === "string") texts.push({ path: view.file.path, text });
+  });
+  return texts;
 }
 
 async function saveOpenNote(app, file) {
