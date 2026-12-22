@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { describeApp, describeDocument, describeHost, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -161,8 +162,8 @@ export function createWindow(clock, { hidden = false, frames = true, idle = true
       for (const observer of [...observers]) if (observer.targets.has(target)) observer.callback([{ target }]);
     };
   }
-  win.document = createDocument(win, { hidden });
-  return win;
+  win.document = printsAs(createDocument(win, { hidden }), describeDocument);
+  return printsAs(win, describeWindow);
 }
 
 export function createElement(doc, { shown = true, connected = true } = {}) {
@@ -258,7 +259,8 @@ export function createHost({ clock = createClock(), hidden = false, frames = tru
       else storage.set(key, JSON.stringify(value));
     },
   };
-  return { clock, win, doc: win.document, workspace, app, storage, storageWrites, adapter };
+  printsAs(app, describeApp);
+  return printsAs({ clock, win, doc: win.document, workspace, app, storage, storageWrites, adapter }, describeHost);
 }
 
 export function createView(host, { shown = true, connected = true, collapsed = false } = {}) {

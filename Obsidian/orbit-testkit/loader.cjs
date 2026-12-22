@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+require("./comparisons.mjs");
+
 const OBSIDIAN_ROOT = path.resolve(__dirname, "..");
 const REACHED_KEY = Symbol.for("orbit.testkit.reached");
 const MODULE_PARAMETERS = Object.freeze(["require", "module", "exports", "__filename", "__dirname"]);

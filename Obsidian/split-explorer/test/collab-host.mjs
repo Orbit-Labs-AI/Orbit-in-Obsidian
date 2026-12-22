@@ -1,4 +1,5 @@
 import { loadPlugin, vault } from "./load-plugin.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 export function memoryAdapter(initial = {}) {
   const files = new Map(Object.entries(initial));
@@ -98,6 +99,7 @@ export function collabApp({ files = {}, tree = [], identity = null, sync = null,
     saveLocalStorage: (key, value) => { if (value === null || value === undefined) local.delete(key); else local.set(key, value); },
     local,
   };
+  printsAs(app, describeApp);
   return { app, adapter, workspace, items };
 }
 
