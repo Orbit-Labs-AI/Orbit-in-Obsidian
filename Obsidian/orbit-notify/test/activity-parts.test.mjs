@@ -1,5 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createTeam, page, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
 
 const file = "Notes/plan.md";
@@ -144,6 +146,52 @@ it("a rebuilt stretch of Git history still matches a remembered edit older than 
   assert.deepEqual(bob.rows().map(r => [r.id, r.read]), [[original, true]]);
   assert.equal(bob.cursor(), replacement);
   assert.equal(bob.banners.length, banners);
+});
+
+it("a merge inside an editing session keeps each author's lines, mentions and read marks separate across pulls", async t => {
+  const minutes = (contract = [], costs = []) => plan("## Contract", ...contract, "", "## Costs", ...costs);
+  const team = createTeam(t, { files: minutes() }), { lab, clock } = team;
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  const folder = lab.clone("carol"), git = (...args) => lab.git(folder, ...args);
+  const edit = files => {
+    writeFileSync(join(folder, file), files[file]);
+    const date = new Date(clock.now()).toISOString();
+    Object.assign(lab.env, { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+    git("commit", "-qam", `Edit costs\n\nOrbit-Editing: ${SESSION} ${file}`);
+  };
+  const contract = "@bob sign the contract.", costs = "@bob check the total.";
+  edit(minutes([], ["Budget."]));
+  await clock.advance(5000);
+  team.commit("alice", minutes([contract]), { session: OTHER_SESSION });
+  await finish(team, desk);
+  const first = desk.rows().find(r => r.kind === "mention");
+  assert.equal(first.sender, "alice");
+  readAll(desk);
+  git("pull", "-q", "--no-rebase", "--no-edit", "origin", lab.branch);
+  const final = minutes([contract], ["Budget.", costs]);
+  edit(final);
+  git("push", "-q", "origin", lab.branch);
+  await finish(team, laptop);
+  await finish(team, desk);
+  const line = text => final[file].split("\n").indexOf(text) + 1;
+  for (const bob of [laptop, desk]) {
+    const mentions = bob.rows().filter(r => r.kind === "mention").sort((a, b) => a.line - b.line);
+    assert.deepEqual(mentions.map(r => [r.sender, r.line, r.read]), [["alice", line(contract), bob === desk], ["carol", line(costs), false]]);
+    assert.equal(mentions[0].id, first.id);
+    assert.deepEqual(bob.rows().filter(r => r.kind === "edit").map(r => [r.sender, r.added]).sort(), [["alice", 1], ["carol", 2]]);
+  }
+});
+
+it("a resumed session whose base predates the feed window never takes credit for another writer's mention", async t => {
+  const team = createTeam(t, { files: mention() }), bob = await team.ready("bob");
+  const first = "@bob sign the contract.", second = "@bob check the total.";
+  team.commit("carol", mention("Budget."), { session: SESSION });
+  await finish(team, bob);
+  team.commit("alice", mention(first, "Budget."), { session: OTHER_SESSION });
+  await finish(team, bob);
+  team.commit("carol", mention(first, "Budget.", second), { session: SESSION });
+  await finish(team, bob);
+  assert.deepEqual(bob.unread().map(r => r.sender).sort(), ["alice", "carol"]);
 });
 
 it("a later mention in the same session has its own unread row after the first was read, above or below it", async t => {

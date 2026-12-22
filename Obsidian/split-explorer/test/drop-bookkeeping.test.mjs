@@ -122,18 +122,33 @@ test("a competing rules write before the adapter turn cannot disappear between c
   const path = ".split-explorer";
   const base = d.text(path);
   const adapter = d.app.vault.adapter;
-  for (const method of ["write", "process"]) {
-    const original = adapter[method];
-    adapter[method] = (name, ...args) => {
-      if (name === path) d.disk.outside.write(path, base + "/Lab\n");
-      return original(name, ...args);
-    };
-  }
+  const { queue } = adapter;
+  adapter.queue = work => queue(() => {
+    d.disk.outside.write(path, base + "/Lab\n");
+    return work();
+  });
   const change = {};
   assert.equal(await d.on(d.plugin.writeVaultRules(base + "/Other\n", base, { allowMerge: true, change })), true);
   assert.equal(change.before, base + "/Lab\n");
   assert.match(d.text(path), /\/Lab\n/);
   assert.match(d.text(path), /\/Other\n/);
+});
+
+test("new rules on disk or lost rights during a staged save prevent publication", async t => {
+  for (const event of ["edit", "rights"]) {
+    const path = ".split-explorer";
+    const base = "/Work\n";
+    const { d, identity } = await team(t, { platform: "win32", identity: identityWith({ actor: "maint" }), files: { [path]: base } });
+    const hold = d.faults.hold("writeFile", { path: /^\.split-explorer\..*\.tmp$/ });
+    const save = d.plugin.saveRulesEdit("vault", "/Other", base);
+    await d.on(hold.reached);
+    if (event === "edit") d.disk.outside.write(path, "/Lab\n");
+    else identity.state.actor = "bob";
+    hold.release();
+    assert.equal(await d.on(save), false, event);
+    assert.equal(d.text(path), event === "edit" ? "/Lab\n" : base);
+    assert.equal(d.disk.paths().filter(p => p.endsWith(".tmp")).length, 0);
+  }
 });
 
 test("a pull that never ends refuses a pending draft within a minute and releases the next save", async t => {

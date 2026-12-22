@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Module, { createRequire } from "node:module";
 import { loadPlugin, vault } from "./load-plugin.mjs";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -220,22 +221,26 @@ test("PERF-09: single-note metadata changes forget only the note and its parent,
   assert.equal(plugin.classifier.generation, genStable);
 });
 
-test("PERF-09: expandAllNonBlocking slices work across yield frames when time slice exceeds threshold", async () => {
+test("expanding folders yields to other work before the last folder when a time slice runs out", async t => {
+  const clock = createClock();
+  clock.install(t);
   const { expandAllNonBlocking } = loadPlugin(["expandAllNonBlocking"]);
   const fileItems = {};
   const setCalls = [];
   for (let i = 0; i < 40; i++) {
-    const start = performance.now();
     fileItems[`Folder${i}`] = {
       file: { children: [] },
       collapsed: true,
       setCollapsed: (val) => {
-        while (performance.now() - start < 1.5) {}
+        clock.spend(2);
         setCalls.push([i, val]);
       },
     };
   }
-  await expandAllNonBlocking({ fileItems, tree: { setCollapseAll: () => {} } }, false, () => false);
+  let atYield = 0;
+  clock.setTimeout(() => { atYield = setCalls.length; }, 0);
+  await clock.until(expandAllNonBlocking({ fileItems, tree: { setCollapseAll: () => {} } }, false, () => false));
+  assert.ok(atYield > 0 && atYield < setCalls.length, `yielded after ${atYield} folders`);
   assert.equal(setCalls.length, 40);
   assert.ok(setCalls.every(([, val]) => val === false));
 });

@@ -182,7 +182,7 @@ function openDevice(team, dir, login, options = {}) {
           return original(...args);
         };
       };
-      guard(device.engine, "writeJson");
+      guard(device.engine, "writeJson", ([rel]) => rel !== trust.TRUST_MEMO_FILE);
       guard(device.config, "putFile");
       guard(device.git, "run", ([args]) => mutating(args));
       guard(device.git, "chunked", ([args]) => mutating(args));

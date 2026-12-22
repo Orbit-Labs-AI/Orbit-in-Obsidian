@@ -2,7 +2,7 @@
 
 const { loginList } = require("./mentions");
 const { documentAuthors } = require("./document-metadata");
-const { span } = require("./properties");
+const { span, plan } = require("./properties");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -147,6 +147,13 @@ function withBanner(raw, line) {
   return `${raw.slice(0, start)}${front && afterClose === 0 ? eol + eol : (lead || eol)}${line}${eol}${eol}${rest}`;
 }
 
+function planReview(raw, path, { banner, patch }) {
+  const { text, refused } = plan(raw, { path, patch });
+  if (refused) return { refused };
+  const base = patch ? text : raw;
+  return { text: banner === undefined ? base : withBanner(base, banner) };
+}
+
 function recolor(raw, state, decisionId) {
   const callout = readCallout(raw);
   if (!callout || !CALLOUT_TYPES[state]) return raw;
@@ -155,6 +162,6 @@ function recolor(raw, state, decisionId) {
 
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
-  reviewRequester, missingReviewer, unboundReview, canRequestReview, waitsFor, canStepReview, reviewAttachment, staleBanner, bannerLine, withBanner, legacyPatch, recolor,
+  reviewRequester, missingReviewer, unboundReview, canRequestReview, waitsFor, canStepReview, reviewAttachment, staleBanner, bannerLine, withBanner, planReview, legacyPatch, recolor,
   STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };

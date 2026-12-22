@@ -592,6 +592,116 @@ describe("orbit-core ui/timeline: composer", () => {
     return composerSetup({ timeline: false, pendingEntry: null, app, draftKey, ...options }, base);
   }
 
+  it("two panels continue the same saved reply after either panel is rebuilt", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const open = () => replyBox(base, { app, draftKey: "item" }).composer;
+    const left = open(), right = open();
+    typeInto(left, "first line", base.Event);
+    await base.clock.advance(base.module.COMPOSER_DRAFT_SAVE_MS);
+    assert.equal(right.value, "first line");
+    typeInto(right, right.value + " and the rest", base.Event);
+    await base.clock.advance(base.module.COMPOSER_DRAFT_SAVE_MS);
+    assert.equal(left.value, "first line and the rest");
+    left.dispose();
+    const reopened = open();
+    assert.equal(reopened.value, right.value);
+    right.el.querySelector("button[data-action='cancel']").click();
+    assert.equal(reopened.value, "");
+    right.dispose();
+    await base.clock.frame();
+    base.doc.querySelector(".orbit-ui-toast [data-action='toast-action']").click();
+    assert.equal(reopened.value, "first line and the rest");
+    reopened.dispose();
+    assert.equal(draftOf("item"), "first line and the rest");
+    await base.clock.drain();
+    assert.deepEqual(base.leftovers(), { documentListeners: 0, windowListeners: 0, observers: 0, frames: 0, timers: 0 });
+  });
+
+  it("overlapping edits of a reply survive closing the panels in either order", async () => {
+    for (const order of [["left", "right"], ["right", "left"]]) {
+      const base = setup();
+      const { app, draftOf } = draftStorage(base);
+      const open = () => replyBox(base, { app, draftKey: "item" }).composer;
+      const panels = { left: open(), right: open() };
+      for (const name of order) typeInto(panels[name], name, base.Event);
+      panels[order[0]].dispose();
+      assert.equal(panels[order[1]].value, order[1], "do not replace unsaved edits");
+      panels[order[1]].dispose();
+      const reopened = open();
+      assert.equal(draftOf("item"), order.join("\n\n"));
+      assert.equal(reopened.value, order.join("\n\n"));
+      reopened.dispose();
+      await base.clock.drain();
+      assert.equal(base.leftovers().timers, 0);
+    }
+  });
+
+  it("a refused draft write cannot replace the other panel or duplicate its reply on retry", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const left = replyBox(base, { app, draftKey: "item" }).composer;
+    const right = replyBox(base, { app, draftKey: "item" }).composer;
+    left.set("one");
+    right.set("two");
+    assert.equal(left.saveDraft(), true);
+    const save = app.saveLocalStorage;
+    app.saveLocalStorage = () => {};
+    assert.equal(right.saveDraft(), false);
+    assert.equal(left.value, "one");
+    assert.equal(right.value, "one\n\ntwo");
+    app.saveLocalStorage = save;
+    assert.equal(right.saveDraft(), true);
+    assert.equal(draftOf("item"), "one\n\ntwo");
+    assert.equal(left.value, right.value);
+    left.dispose();
+    right.dispose();
+    await base.clock.drain();
+  });
+
+  it("the other panel's draft cannot interrupt text composition", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const left = replyBox(base, { app, draftKey: "item" }).composer;
+    const right = replyBox(base, { app, draftKey: "item" }).composer;
+    const input = right.editor.input;
+    input.dispatchEvent(new base.Event("compositionstart"));
+    typeInto(left, "first", base.Event);
+    left.dispose();
+    assert.equal(right.value, "");
+    typeInto(right, "shuru", base.Event);
+    await base.clock.advance(base.module.COMPOSER_DRAFT_SAVE_MS);
+    assert.equal(right.value, "shuru");
+    input.dispatchEvent(new base.Event("compositionend"));
+    typeInto(right, "输入", base.Event);
+    right.dispose();
+    assert.equal(draftOf("item"), "first\n\n输入");
+    await base.clock.drain();
+  });
+
+  it("a focused reply is not overwritten and a combined draft is never sent without review", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const left = replyBox(base, { app, draftKey: "item" });
+    const right = replyBox(base, { app, draftKey: "item" });
+    right.composer.focus();
+    typeInto(left.composer, "first", base.Event);
+    await base.clock.advance(base.module.COMPOSER_DRAFT_SAVE_MS);
+    assert.equal(right.composer.value, "");
+    typeInto(right.composer, "second", base.Event);
+    const attempt = right.composer.submit();
+    await base.clock.frame();
+    assert.equal(right.writes.length, 0);
+    assert.equal(await attempt, false);
+    assert.equal(right.composer.value, "first\n\nsecond");
+    assert.equal(left.composer.value, right.composer.value);
+    assert.equal(draftOf("item"), right.composer.value);
+    assert.equal(base.doc.querySelector(".orbit-ui-toast-text")?.textContent, "两个面板都改了草稿，已保留两份内容，请检查后再发送。");
+    left.composer.dispose();
+    right.composer.dispose();
+    await base.clock.drain();
+  });
+
   it("a post is on the device as a draft before it leaves, and stays there until it is answered", async () => {
     const base = setup();
     const { app, draftOf } = draftStorage(base);
@@ -660,6 +770,22 @@ describe("orbit-core ui/timeline: composer", () => {
     again.composer.dispose();
     other.composer.dispose();
     assert.deepEqual(base.leftovers(), { documentListeners: 0, windowListeners: 0, observers: 0, frames: 0, timers: 0 });
+  });
+
+  it("an overlapping reply does not absorb the other panel's outgoing post", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const first = replyBox(base, { app, draftKey: "item" });
+    const second = replyBox(base, { app, draftKey: "item" });
+    typeInto(first.composer, "outgoing", base.Event);
+    typeInto(second.composer, "next reply", base.Event);
+    press(first.composer);
+    await base.clock.frame();
+    second.composer.dispose();
+    first.writes[0].resolve({ id: 1 });
+    await base.clock.drain();
+    first.composer.dispose();
+    assert.equal(draftOf("item"), "next reply");
   });
 
   it("a sent reply clears its own editor without deleting a newer draft saved by another panel", async () => {
@@ -795,9 +921,12 @@ describe("orbit-core ui/timeline: composer", () => {
     typeInto(composer, "closed too soon", base.Event);
     composer.el.querySelector("button[data-action='cancel']").click();
     composer.dispose();
+    const live = composerSetup({ app, draftKey: "orbit-test:thread:3" }, base);
     await base.clock.frame();
     base.doc.querySelector(".orbit-ui-toast [data-action='toast-action']").click();
     assert.equal(draftOf("orbit-test:thread:3"), "closed too soon");
+    assert.equal(live.composer.value, "closed too soon");
+    live.composer.dispose();
     const reopened = composerSetup({ app, draftKey: "orbit-test:thread:3" }, base);
     assert.equal(reopened.composer.value, "closed too soon");
     reopened.composer.dispose();
