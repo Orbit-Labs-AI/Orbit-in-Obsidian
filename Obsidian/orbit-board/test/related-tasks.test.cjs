@@ -25,6 +25,19 @@ async function twoMembers(t, theirs = {}) {
   });
 }
 
+test("two tasks that are each other's parent both stand on the board, one below the other, and either can be made a top-level task", async t => {
+  const f = await twoMembers(t), { updatePersonalTask } = require("../../orbit-core/collab/personal-tasks");
+  for (const [login, id, parentId] of [["alice", f.mine, f.theirs], ["bob", f.theirs, f.mine]]) f.memory.put(f.memberNote(login), updatePersonalTask(f.noteOf(login), id, { parentId }));
+  await f.service.scan();
+  await f.settle();
+  const drawn = () => f.view.taskGroups(f.plugin.snapshot().tasks, f.plugin.snapshot()).flatMap(group => group.items).filter(item => [f.mine, f.theirs].includes(item.record.id)).map(item => [item.record.id, item.depth, item.children]);
+  const [top, below] = [f.mine, f.theirs].sort();
+  assert.deepEqual(drawn(), [[top, 0, 1], [below, 1, 0]]);
+  await f.view.unnestTask(f.mine, f.stored(f.mine).heads);
+  await f.settle();
+  assert.deepEqual([f.stored(f.mine).values.parentId, drawn()], ["", [[f.mine, 0, 1], [f.theirs, 1, 0]]]);
+});
+
 test("relating a task to a third one keeps the relation that a colleague wrote on their own task", async t => {
   const f = await twoMembers(t);
   await f.as("bob", () => f.relate(f.theirs, f.mine));

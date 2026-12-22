@@ -8,6 +8,7 @@ const relevance = require("../../orbit-collab-core/relevance");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
@@ -261,23 +262,15 @@ function canWriteTask(record, actor, resolve = false, api = null, app = null) {
   return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
 }
 
-function hierarchy(records) {
-  const byId = new Map(records.map(r => [r.id, r])), children = new Map(), seen = new Set(), out = [];
-  for (const r of records) {
-    const p = r.values.parentId !== r.id && byId.has(r.values.parentId) ? r.values.parentId : "";
-    (children.get(p) || children.set(p, []).get(p)).push(r);
+function hierarchy(records, parents = parentsOf(records)) {
+  const children = new Map(), out = [];
+  for (const r of records) { const p = parents.get(r.id); (children.get(p) || children.set(p, []).get(p)).push(r); }
+  const stack = (children.get("") || []).map(r => [r, 0]).reverse();
+  while (stack.length) {
+    const [r, d] = stack.pop();
+    out.push({ record: r, depth: d });
+    stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
   }
-  const walk = roots => {
-    const stack = roots.map(r => [r, 0]).reverse();
-    while (stack.length) {
-      const [r, d] = stack.pop();
-      if (seen.has(r.id)) continue;
-      seen.add(r.id); out.push({ record: r, depth: d });
-      stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
-    }
-  };
-  walk(children.get("") || []);
-  for (const r of records) if (!seen.has(r.id)) walk([r]);
   return out;
 }
 

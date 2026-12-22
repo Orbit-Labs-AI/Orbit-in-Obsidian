@@ -19,6 +19,7 @@ let _docAst = null;
 const safeSlice = (text, start, end) => (_docAst ||= require("../markdown/doc-ast")).safeSlice(text, start, end);
 const { lineStarts, lineAt } = require("./excerpt");
 const { UUID_RE: ID } = require("../runtime/ids");
+const { parentsOf, depthIn } = require("../tasks/task-tree");
 
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
@@ -379,16 +380,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     n.record.parentId = n.record.values.parentId = p?.record.id || "";
     n.record.depth = p ? p.record.depth + 1 : 0;
   }
-  const byId = new Map(records.map(r => [r.id, r]));
-  for (const r of records) {
-    if (!r.source.personal && !r.source.documentTask) continue;
-    const seen = new Set([r.id]);
-    for (let p = byId.get(r.parentId); p; p = byId.get(p.parentId)) {
-      if (seen.has(p.id)) throw new Error("Task parents form a cycle.");
-      seen.add(p.id);
-      r.depth++;
-    }
-  }
+  const parents = parentsOf(records);
+  for (const r of records) if (r.source.personal || r.source.documentTask) r.depth = depthIn(parents, r.id);
   return linkChildren(records);
 }
 

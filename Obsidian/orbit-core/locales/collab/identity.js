@@ -216,7 +216,6 @@ module.exports = Object.assign({}, require("./common"), {
   "A status heading of the task list was changed, removed or moved.": "任务列表的某个状态标题被改动、删除或移动了。",
   "Two tasks carry the same ID, often after a task was copied.": "有两个任务使用了同一个 ID，通常是复制任务造成的。",
   "The note is larger than 1 MiB.": "这篇笔记超过了 1 MiB。",
-  "Tasks name each other as parents in a loop.": "有几个任务互相把对方设为父任务，形成了循环。",
   "The note disagrees with the task records about a task.": "这篇笔记中的任务与任务记录不一致。",
   "Unknown error.": "未知错误。",
   "Open at the line": "打开到该行",
