@@ -15,6 +15,7 @@ const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS, reacti
 
 const agentIdentity = () => require("./agent-identity");
 const documentStates = () => require("../orbit-core/collab/document-state");
+const decisionLinks = () => require("../orbit-core/collab/notification-links");
 const origins = () => require("./comment-origin");
 const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
 const selectors = () => require("./comment-selector");
@@ -776,14 +777,15 @@ class CommentsService {
       this.workspace?.revision ?? "", this.locationsVersion, api.getActor() || "", this.memberSignature(api.getMembers()),
     ].join("\x1f"));
     const req = `${filters?.path ?? ""}\x1f${filters?.member ?? ""}\x1f${filters?.text ?? ""}`;
-    if (epoch !== null && this.queryCache?.epoch === epoch && this.queryCache.results.has(req)) return [...this.queryCache.results.get(req)];
+    const visible = topics => topics.filter(t => t.topicKind !== "decision" || !decisionLinks().decisionDiscussionHidden(this.app, t.record));
+    if (epoch !== null && this.queryCache?.epoch === epoch && this.queryCache.results.has(req)) return visible(this.queryCache.results.get(req));
     const result = this.listTopics(api, filters);
     if (epoch !== null) {
       if (this.queryCache?.epoch !== epoch) this.queryCache = { epoch, results: new Map() };
       if (this.queryCache.results.size >= 16) this.queryCache.results.delete(this.queryCache.results.keys().next().value);
       this.queryCache.results.set(req, result);
     }
-    return [...result];
+    return visible(result);
   }
 
   listTopics(api, filters) {
@@ -797,7 +799,7 @@ class CommentsService {
     const recs = k => [...topicIds[k]].map(id => safe(() => (api.isCold?.(k, id) === true ? null : api.get(k, id)))).filter(Boolean);
     return discussionTopics({
       tasks: recs("task"), decisions: recs("decision"), comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (k, id) => this.archived(k, id), hidden: (k, id) => this.topicHidden(k, id), admins: adminsOf(api),
+      location: id => this.location(id), archived: (k, id) => k !== "decision" && this.archived(k, id), hidden: (k, id) => this.topicHidden(k, id), admins: adminsOf(api),
     }, path === asked ? filters : { ...filters, path }).map(t => this.currentTopic(t));
   }
 
@@ -834,7 +836,10 @@ class CommentsService {
 
   archived(kind, id) {
     if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
-    if (kind === "decision") return !this.plugin.api?.get("decision", id) && Boolean(this.topicHidden("decision", id));
+    if (kind === "decision") {
+      const record = this.plugin.api?.get("decision", id);
+      return record ? decisionLinks().decisionFrozen(this.app, record) : Boolean(this.topicHidden(kind, id));
+    }
     if (kind !== "document") return false;
     const root = this.comment(id), a = root?.values.anchor;
     if (!root) return Boolean(this.topicHidden("document", id));
@@ -861,6 +866,7 @@ class CommentsService {
   canWrite(kind, id) {
     if (!this.healthy()) return false;
     const r = this.targetRec(kind, id), actor = this.actor();
+    if (kind === "decision" && decisionLinks().decisionFrozen(this.app, r)) return false;
     return kind === "document" ? Boolean(r && (!conflict(r) || this.ownerConflictOk(kind, r)) && canEdit(this.sourceFor(r.values, id), actor)) : canEdit(r, actor);
   }
 
@@ -907,6 +913,7 @@ class CommentsService {
   }
 
   async verifyTopic(cur, actor, expectedHash, checkHash, msg = "Source revision changed. Refresh before commenting.") {
+    if (cur.kind === "decision") decisionLinks().assertDecisionDiscussion(this.app, cur);
     assertCanEdit(cur, actor);
     if (!cur.source) return;
     if (checkHash && cur.source.documentHash !== expectedHash) throw new Error(msg);

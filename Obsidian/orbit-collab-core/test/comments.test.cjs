@@ -298,6 +298,41 @@ test("same-member concurrent reaction roots converge or conflict causally; resol
   assert.throws(() => project("reaction", reaction.id, [reaction.history[0], forged]), /owner|actor/); f.comments.dispose();
 });
 
+test("deleting a decision's page freezes replies, edits, resolution and reactions until the page returns, including cached topics", async t => {
+  const f = fixture(), decisionId = newId(), page = "Notes/review.md";
+  t.after(() => f.comments.dispose());
+  f.app.plugins.plugins["orbit-identity"] = f.plugin;
+  let gone = false;
+  f.plugin.api.documentLifecycle = { version: 1, status: path => ({ state: gone && path === page ? "deleted" : "live", path }) };
+  const decision = await f.journal.mutate("decision", decisionId, {
+    title: "审阅：Review", rationale: "审阅 [[Notes/review]]", options: [{ id: "approve", label: "Approve" }, { id: "revise", label: "Revise" }],
+    mode: "single", allowOther: false, eligible: ["alice"], quorum: 1, closesAt: "", status: "open", outcome: "", taskId: "",
+  });
+  const topic = { topicKind: "decision", topicId: decisionId, text: "Feedback", expectedTopicHeads: decision.heads };
+  const first = await f.comments.add(topic);
+  const opts = { expectedHeads: first.heads, expectedTopicHeads: decision.heads };
+  const listed = () => f.comments.query({}).some(item => item.id === decisionId);
+  assert.equal(listed(), true);
+  gone = true;
+  assert.equal(f.comments.archived("decision", decisionId), true);
+  assert.equal(f.comments.canWrite("decision", decisionId), false);
+  assert.equal(listed(), false);
+  const refusal = { code: "archived" };
+  await assert.rejects(f.comments.add(topic), refusal);
+  await assert.rejects(f.comments.add({ ...topic, parentId: first.id, expectedParentHeads: first.heads }), refusal);
+  await assert.rejects(f.comments.edit(first.id, { text: "Edit" }, opts), refusal);
+  await assert.rejects(f.comments.resolve(first.id, true, opts), refusal);
+  await assert.rejects(f.comments.react(first.id, "like", { ...opts, expectedHeads: [], expectedCommentHeads: first.heads }), refusal);
+  gone = false;
+  assert.equal(listed(), true);
+  assert.equal(f.comments.canWrite("decision", decisionId), true);
+  const mutate = f.plugin.mutate;
+  f.plugin.mutate = (...args) => { gone = true; return mutate(...args); };
+  await assert.rejects(f.comments.add(topic), refusal);
+  assert.equal(f.journal.list("comment").length, 1);
+  assert.equal(f.journal.list("reaction").length, 0);
+});
+
 test("task, decision and document reactions share one schema and never count duplicate projections", async () => {
   const f = fixture(), doc = await root(f), decisionId = newId();
   await f.journal.mutate("decision", decisionId, { title: "Choose", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "" });
