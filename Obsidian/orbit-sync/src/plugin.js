@@ -530,7 +530,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.followStore();
     this.register(this.guardNotes(MarkdownView));
     this.layoutSync = new LayoutSync(this);
-    this.layoutSync.preload({ storeReady: () => this.storeLayoutReady() });
+    this.layoutSync.preload();
     this.statusEl = this.addStatusBarItem();
     this.statusEl.classList.add("orbit-sync-status", "mod-clickable");
     this.statusEl.setAttribute("role", "button");
