@@ -176,6 +176,22 @@ test("GitHub cards that got no answer load by themselves with GitHub's first ans
   assert.equal(title(reopened), "Issue 12");
 });
 
+test("a GitHub card of every address form loads by itself after an outage", async (t) => {
+  const { projects, plugin, state } = await cardsOnProjects(t);
+  projects.offline = true;
+  const hosts = ["issues/7", "pull/8/files", "", "commit/" + "AB".repeat(20), "commit/ABCDEF1"].map((path) => {
+    const host = document.body.createDiv({ cls: "tweet-card-host" });
+    plugin.mount(host, resolve("https://github.com/O/R/" + path, true), null, { view: printsAs({}, describeView) });
+    return host;
+  });
+  await settle();
+  assert.deepEqual(hosts.map(state), hosts.map(() => "error"));
+  projects.offline = false;
+  await projects.data.loadList({ repo });
+  await settle();
+  assert.deepEqual(hosts.map(state), hosts.map(() => "ok"));
+});
+
 test("cards that GitHub answered with an error are not asked for again when a lost card is", async (t) => {
   const { projects, api, draw, state, title } = await cardsOnProjects(t);
   const respond = projects.request;
