@@ -23,6 +23,24 @@ test("A drop between tied tasks changes only the tied run and leaves the other r
   assert.equal(new Set(visible().map(r => r.values.rank)).size, 5);
 });
 
+test("A move among tied, neighbouring and extreme ranks always lands where it was dropped and reorders nobody else", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const { rankPlan } = f.moduleOf("orbit-board/src/task-order.js");
+  const pool = [0, 1, 1, 1024, 1024, 2048, -1024, 5e-324, 1e15, 1e15 + 0.125, 1.7e308, -1.7e308, 3, 3.0000000000000004, 3.000000000000001];
+  let seed = 7;
+  const below = n => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let round = 0; round < 1500; round++) {
+    const ranks = Array.from({ length: 1 + below(9) }, () => pool[below(pool.length)]).sort((a, b) => a - b);
+    const order = ranks.map((rank, i) => ({ id: `t${i}`, heads: [], values: { rank } })), at = below(ranks.length);
+    order.splice(at, 0, ...order.splice(below(ranks.length), 1));
+    const written = new Map(rankPlan(order, at).map(item => [item.id, item.value]));
+    const after = order.map(task => written.get(task.id) ?? task.values.rank);
+    const placed = after.every((rank, i) => Number.isFinite(rank) && (!i || (i === at || i - 1 === at ? after[i - 1] < rank : after[i - 1] <= rank)));
+    assert.ok(placed, JSON.stringify({ ranks, at, after }));
+  }
+});
+
 test("Two editors started on the same snapshot put new tasks first without giving them the same rank", async t => {
   const f = await realServiceFixture();
   t.after(() => f.cleanup());

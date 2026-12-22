@@ -62,6 +62,13 @@ class CardStore {
     return Boolean(prov && entry && cacheable(id, entry) && Number.isFinite(entry.fetched) && prov.valid(entry.data));
   }
 
+  get offline() { return this._offline; }
+
+  set offline(value) {
+    this._offline = Boolean(value);
+    if (this._offline) this.cancelRequests();
+  }
+
   recentFailure(id) {
     const f = this.failures.get(id);
     return f && Date.now() - f.at < retryAfter(f) ? f : null;
@@ -86,7 +93,7 @@ class CardStore {
     const previous = this.entries.get(ref.id) || null;
     const current = () => this.loading.get(ref.id) === job;
     const task = async (signal) => {
-      if (signal.aborted || !current()) return { state: 'error' };
+      if (this.offline || signal.aborted || !current()) return { state: 'error' };
       const t0 = Date.now();
       try {
         const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force, signal });
@@ -102,7 +109,7 @@ class CardStore {
       this.pump();
     })
       .catch(() => ({ state: 'error' }))
-      .then((res) => current() ? this.settle(ref, res) : { state: 'error' })
+      .then((res) => current() ? this.settle(ref, res) : { state: this.offline ? 'offline' : 'error' })
       .finally(() => { if (current()) this.loading.delete(ref.id); });
     this.loading.set(ref.id, job);
     return job;
@@ -153,7 +160,7 @@ class CardStore {
   }
 
   pump() {
-    while (!this.disposed && this.active.size < MAX_PARALLEL && this.queue.length) {
+    while (!this.disposed && !this.offline && this.active.size < MAX_PARALLEL && this.queue.length) {
       const job = this.queue.shift();
       const controller = new AbortController();
       const release = () => {
@@ -177,11 +184,15 @@ class CardStore {
     }
   }
 
+  cancelRequests() {
+    this.loading.clear();
+    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
+    for (const cancel of this.active) cancel();
+  }
+
   dispose() {
     this.disposed = true;
-    this.loading.clear();
-    for (const cancel of this.active) cancel();
-    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
+    this.cancelRequests();
   }
 
   trim() {
