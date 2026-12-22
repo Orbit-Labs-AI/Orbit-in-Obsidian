@@ -324,13 +324,13 @@ async function createIdentityHost(options = {}) {
     "../../orbit-collab-core/path-moves": { PathMoves: services.PathMoves },
     "../../orbit-collab-core/document-lifecycle": { DocumentLifecycle: services.DocumentLifecycle },
     "../../orbit-collab-core/review": { ReviewService: services.ReviewService },
-    "./git-identity": { identityStamp: async () => { state.stampReads = (state.stampReads || 0) + 1; if (state.stampFailure) throw new Error(state.stampFailure); return state.stamp; } },
+    "../../orbit-core/node/git-config-stamp": { identityStamp: async () => { state.stampReads = (state.stampReads || 0) + 1; if (state.stampFailure) throw new Error(state.stampFailure); return state.stamp; } },
     "../../orbit-collab-core/git-history": { watchHead: ({ onChange }) => { state.headChanged = onChange; return () => { state.headChanged = null; }; }, useGitLogger() {}, GitHistory: class {}, gitBinary: async () => "git" },
   };
   const source = fs.readFileSync(path.join(SOURCE_DIR, "plugin.js"), "utf8");
   const module = { exports: {} };
   const factory = new Function("require", "module", "exports", "window", "document", source);
-  const bundle = createSandbox(obsidian, { overrides });
+  const bundle = createSandbox(obsidian, { overrides, globals: { globalThis, setTimeout: win.setTimeout, clearTimeout: win.clearTimeout } });
   const resolve = name => {
     if (name === "obsidian") return obsidian;
     if (Object.hasOwn(overrides, name)) return overrides[name];

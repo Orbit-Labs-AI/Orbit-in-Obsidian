@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import assert from "node:assert/strict";
 
 import { commentRecord, errorsOf, nextFrame, press, rowOf, settle, threadScene, toastAction } from "./helpers-threads.mjs";
@@ -11,6 +12,24 @@ const pressIn = (view, id, label) => press({ root: rowOf(view, id) }, label);
 const thread = () => [commentRecord("t1", { owner: "bob" }), commentRecord("c1", { parentId: "t1", text: "Short", at: "2026-11-20T11:00:00.000Z" })];
 const savedEdits = scene => scene.state.calls.filter(([name]) => name === "edit").map(([, id, patch]) => [id, patch.text]);
 const changeElsewhere = (scene, patch, heads) => { const own = scene.records[1]; Object.assign(own.values, patch); own.heads = heads; scene.state.revision++; };
+
+for (const edition of ["team", "personal"]) test(`Undo expires in every ${edition} discussion without another edit`, async t => {
+  const now = "2026-12-01T12:00:00Z", clock = createClock({ now }), records = thread();
+  records[1].values.deleted = true;
+  records[1].history.push({ at: now, by: "alice", patch: { deleted: true } });
+  const scene = threadScene({ records, globals: clock.globals() });
+  if (edition === "personal") {
+    const events = ["orbit-personal:comments"];
+    t.after(scene.box.core("edition.js").useEdition({ edition, service: () => scene.api, events: { thread: events, posted: events } }));
+  }
+  const views = [scene.open(new Map()), scene.open(new Map())];
+  t.after(() => views.forEach(view => view()));
+  const counts = () => views.map(view => view.root.querySelectorAll(".orbit-discussion-undo").length);
+  await clock.advance(7900);
+  assert.deepEqual(counts(), [1, 1]);
+  await clock.advance(400);
+  assert.deepEqual(counts(), [0, 0]);
+});
 
 async function editing(options = {}) {
   const scene = threadScene({ records: thread(), ...options }), device = scene.device(), view = scene.open(device.replies);

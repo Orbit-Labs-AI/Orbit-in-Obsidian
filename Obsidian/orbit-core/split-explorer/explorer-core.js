@@ -116,6 +116,13 @@ class StalePreviewError extends Error {
   }
 }
 
+class ItemChanged extends Error {
+  constructor(path) {
+    super(`${path} is not the item that was picked.`);
+    this.path = path;
+  }
+}
+
 class StaleRulesPull extends Error {}
 
 class WriteRefused extends Error {
@@ -424,15 +431,11 @@ class SplitExplorerCorePlugin extends Plugin {
     phase('styles', () => ensureKitStyles(this.app.workspace?.containerEl ?? globalThis.document, 'explorer'));
     phase('events', () => {
       const v = this.app.vault;
-      if (this.suite?.mayChange) {
-        const p = this;
-        this.register(wrapMethod(v, 'rename', (rename) => function (file, to, ...args) {
-          if (p.ownMoves?.size) {
-            for (const move of p.ownMoves) if (file === move.file && to === move.to) move.check();
-          }
-          return rename.call(this, file, to, ...args);
-        }));
-      }
+      const own = this.ownMoves;
+      this.register(wrapMethod(v, 'rename', (rename) => function (file, to, ...args) {
+        for (const move of own) if (file === move.file && to === move.to) move.check();
+        return rename.call(this, file, to, ...args);
+      }));
       if (typeof v?.trigger === 'function' && !this.vaultEventsWatched) {
         this.vaultEventsWatched = true;
         const p = this;
@@ -446,7 +449,7 @@ class SplitExplorerCorePlugin extends Plugin {
       this.registerEvents();
     });
     phase('reveal', () => this.register(patchCoreRevealCommand(this)));
-    phase('creation', () => watchFileManagerCreation(this));
+    phase('creation', () => watchFileManagerCreation(this, require('./new-item-guard').guardNewItems(this)));
     phase('split', () => {
       this.sections.load();
       this.updateSplit(true);
@@ -2186,7 +2189,7 @@ class SplitExplorerCorePlugin extends Plugin {
   _handlesDrops(v) { return this.splitActive && Boolean(this.viewSection(v) || (this.isUnified() && this.paneOf(v) === 'upper')); }
   _isArchiveDrop(items, tgt) { const a = this.archivePath(); return Boolean(a) && inside(tgt, a) && items.some((i) => !inside(i.path, a)); }
   _stopHover() { cancelTimeout(this.hover?.timer); this.hover = null; }
-  endDrag() { this.dragSection = null; this._stopHover(); }
+  endDrag() { this.dragSection = this.dragAsked = null; this._stopHover(); }
   archivePath() { return this.settings.archive || null; }
 
   _hoverOpen(item) {
@@ -2241,13 +2244,13 @@ class SplitExplorerCorePlugin extends Plugin {
       new Notice(getT().dropOnFolder);
       return [];
     }
-    if (!Array.isArray(paths) || !paths.length || !paths.every(safeVaultPath)) throw new WriteRefused('paste');
-    const files = paths.map((path) => this.vaultItem(path));
-    if (!files.every(isItem)) throw new WriteRefused('paste');
-    if (operation === 'cut' && view.itemsBeingCut?.length) {
-      const selected = new Map(view.itemsBeingCut.map(({ file }) => [file.path, file]));
-      if (files.some((file) => selected.has(file.path) && selected.get(file.path) !== file)) throw new WriteRefused('paste');
-    }
+    if (!Array.isArray(paths) || !paths.length || !paths.every(safeVaultPath)) throw new Error('The clipboard names no items of this vault.');
+    const selected = new Map((operation === 'cut' ? view.itemsBeingCut ?? [] : []).map(({ file }) => [file.path, file]));
+    const files = paths.map((path) => {
+      const file = this.vaultItem(path);
+      this._checkItem(selected.get(path) ?? file, path);
+      return file;
+    });
     const items = outermostItems(files);
     if (items.some((file) => file instanceof TFolder && inside(folder.path, file.path))) {
       new Notice(getT().dropSelf);
@@ -2262,9 +2265,9 @@ class SplitExplorerCorePlugin extends Plugin {
         await this.moveToFolder(items, folder);
         return picked.filter(({ file, path }) => file.path !== path).map(({ file }) => file.path);
       }
-      const check = (file) => {
+      const check = (file, opts) => {
         const to = this.copyPath(file, folder);
-        requireChange(this.mayChange('copy', file, to));
+        requireChange(this.mayChange('copy', file, to, opts));
         return to;
       };
       for (const file of items) check(file);
@@ -2272,7 +2275,7 @@ class SplitExplorerCorePlugin extends Plugin {
       for (const { file, path } of picked) {
         if (!isRoot(folder)) this._checkItem(folder, target);
         this._checkItem(file, path);
-        const to = check(file);
+        const to = check(file, { quiet: true });
         await this.app.vault.copy(file, to);
         copied.push(to);
       }
@@ -2296,26 +2299,22 @@ class SplitExplorerCorePlugin extends Plugin {
         if (ref) break;
         if (file.name) ref = this.mayChange('create', null, this.copyPath(file, folder), opts);
       }
-      if (!ref && ev.type === 'drop' && this.app.importAttachments) {
-        this.importTarget = folder;
-        this.later(() => { if (this.importTarget === folder) this.importTarget = null; }, 0);
-      }
-      return ref ? { refuse: this.refusalText(ref), top: true, reason: ref } : null;
+      return ref ? { refuse: this.refusalText(ref), reason: ref } : null;
     }
-    const s = this.viewSection(v);
-    const cross = Boolean(s) && this._isCross(items, s);
-    if (cross && this._ruleDropRefusal(items, s, place.folder)) {
-      return { refuse: this.protectedText(), top: true, reason: 'protected' };
-    }
-    if (!place.folder) return cross ? { items, section: s, sectionOnly: true, action: t.moveTo[s], hoverEl: place.el } : { refuse: t.dropOnFolder };
     const folder = place.folder;
-    const target = isRoot(folder) ? '' : folder.path;
-    if (items.some((i) => i instanceof TFolder && inside(target, i.path) && !(cross && target.toLowerCase() === i.path.toLowerCase()))) return { refuse: t.dropSelf };
+    const target = !folder || isRoot(folder) ? '' : folder.path;
     const archive = this._isArchiveDrop(items, target);
+    const s = this.viewSection(v);
+    const cross = !archive && Boolean(s) && this._isCross(items, s);
+    if (cross && this._ruleDropRefusal(items, s, folder)) {
+      return { refuse: this.protectedText(), reason: 'protected' };
+    }
+    if (!folder) return cross ? { items, section: s, sectionOnly: true, action: t.moveTo[s], hoverEl: place.el } : { refuse: t.dropOnFolder };
+    if (items.some((i) => i instanceof TFolder && inside(target, i.path) && !(cross && target.toLowerCase() === i.path.toLowerCase()))) return { refuse: t.dropSelf };
     const moves = items.filter((i) => archive || parentOf(i.path).toLowerCase() !== target.toLowerCase());
-    if (!cross && !moves.length) return { refuse: t.dropHere };
-    const ref = this.moveRefusal(moves, target, archive, { quiet: ev?.type !== 'drop' });
-    if (ref) return { refuse: this.refusalText(ref), top: true, reason: ref };
+    if (!cross && !moves.length) return { refuse: t.dropHere, same: true };
+    const ref = this._dropRefusal(moves, target, archive, ev?.type !== 'drop');
+    if (ref) return { refuse: this.refusalText(ref), reason: ref };
     const item = target ? v.fileItems?.[target] : null;
     return {
       items, target, section: s ?? null, cross, archive,
@@ -2323,6 +2322,15 @@ class SplitExplorerCorePlugin extends Plugin {
       hoverEl: place.el,
       open: !place.area && item?.collapsed && typeof item.setCollapsed === 'function' ? item : null,
     };
+  }
+
+  _dropRefusal(moves, target, archive, over) {
+    const dragged = over ? this.app.dragManager?.draggable : null;
+    if (!dragged) return this.moveRefusal(moves, target, archive, { quiet: over });
+    if (this.dragAsked?.dragged !== dragged) this.dragAsked = { dragged, refusals: new Map() };
+    const { refusals } = this.dragAsked;
+    if (!refusals.has(target)) refusals.set(target, this.moveRefusal(moves, target, archive, { quiet: true }));
+    return refusals.get(target);
   }
 
   _usesSectionRule(item) {
@@ -2393,26 +2401,27 @@ class SplitExplorerCorePlugin extends Plugin {
 
   _blockedWrite(err) {
     if (err instanceof WriteRefused) return this._refused(err.reason);
-    if (!(err instanceof StalePreviewError)) return false;
-    new Notice(getT().stalePlan);
+    if (err instanceof StalePreviewError) new Notice(getT().stalePlan);
+    else if (err instanceof ItemChanged) new Notice(translate('{path} was moved, removed or replaced in the meantime, so nothing was done to it.', { path: err.path }));
+    else return false;
     return true;
   }
 
   _checkItem(file, path) {
-    if (this.unloading || !file || file.path !== path || this.vaultItem(path) !== file) throw new StalePreviewError(path);
+    if (this.unloading || !file || file.path !== path || this.vaultItem(path) !== file) throw new ItemChanged(path);
   }
 
   _checkEdit(file, path) {
     this._checkItem(file, path);
-    requireChange(this.mayChange('edit', file));
+    requireChange(this.mayChange('edit', file, null, { quiet: true }));
   }
 
-  _opRefusal(op, file) {
-    if (op.kind === 'mkdir') return this.mayChange('mkdir', null, op.path);
+  _opRefusal(op, file, opts = { quiet: true }) {
+    if (op.kind === 'mkdir') return this.mayChange('mkdir', null, op.path, opts);
     const from = op.from ?? op.path;
     const action = op.kind === 'path' ? 'move' : 'delete';
-    const ref = file && this.mayChange(action, file, op.to);
-    return ref || (file?.path !== from ? this.mayChange(action, { path: from, folder: op.folder ?? true }, op.to) : null);
+    const ref = file && this.mayChange(action, file, op.to, opts);
+    return ref || (file?.path !== from ? this.mayChange(action, { path: from, folder: op.folder ?? true }, op.to, opts) : null);
   }
 
   _planSources(plan) {
@@ -2443,7 +2452,7 @@ class SplitExplorerCorePlugin extends Plugin {
       if (this._refused(ref)) return false;
     }
     for (const op of plan.ops ?? []) {
-      if (this._refused(this._opRefusal(op, sources.get(op)?.file))) return false;
+      if (this._refused(this._opRefusal(op, sources.get(op)?.file, {}))) return false;
     }
     return true;
   }
@@ -2638,7 +2647,7 @@ class SplitExplorerCorePlugin extends Plugin {
         if (out.refuse) {
           e.stopImmediatePropagation?.();
           if (out.reason) this.noticeRefusal(out.reason);
-          else new Notice(out.refuse);
+          else if (!out.same) new Notice(out.refuse);
           return;
         }
         const t = getT();
@@ -2673,7 +2682,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const s = archive ? this.sectionOfPath(p) : HUMAN;
     const cross = !archive && this._isCross(items, s);
     if (!moves.length && !cross) return null;
-    const ref = (cross && this._ruleDropRefusal(items, s, f)) || this.moveRefusal(moves, p, archive, { quiet: over });
+    const ref = (cross && this._ruleDropRefusal(items, s, f)) || this._dropRefusal(moves, p, archive, over);
     if (ref) {
       if (!over) this.noticeRefusal(ref);
       return null;
@@ -2769,22 +2778,21 @@ class SplitExplorerCorePlugin extends Plugin {
     const files = picked.map(({ file }) => file);
     if (!files.length) return null;
     const stale = () => {
-      if (!picked.some(({ file, path }) => this.vaultItem(path) !== file)) return false;
-      new Notice(t.stalePlan);
+      const gone = picked.find(({ file, path }) => this.vaultItem(path) !== file);
+      if (!gone) return false;
+      this._blockedWrite(new ItemChanged(gone.path));
+      if (picked.length > 1) new Notice(t.notMoved(formatList(picked.map((i) => i.path), 5)), 8e3);
       return true;
     };
     if (archive) {
       if (stale() || this._refused(this.moveRefusal(files, target, true))) return null;
-      let mode = 'native';
       try {
-        const svc = this.app.plugins?.plugins?.['orbit-identity']?.referencesService?.();
-        if (typeof svc?.intercept === 'function') mode = (await svc.intercept('archive', files)) || 'native';
+        if (await this.takesArchive(files)) return null;
       } catch (err) {
         this.fail('archive.check', 'could not check the archive', err);
         new Notice(t.moveFailed(files[0].path));
         return null;
       }
-      if (mode !== 'native') return null;
     }
     await Promise.all(this.writes.values());
     if (stale()) return null;
@@ -3060,7 +3068,6 @@ class SplitExplorerCorePlugin extends Plugin {
           const f = this.vaultItem(op.path);
           const check = () => {
             this._checkItem(sources?.get(op)?.file ?? f, op.path);
-            if (f.children.length) throw new StalePreviewError(op.path);
             requireChange(this._opRefusal(op, f));
           };
           if (f instanceof TFolder && !f.children.length && await removeEmptyFolderOnDisk(this.app, f, op.path, check)) {
@@ -3240,6 +3247,7 @@ class SplitExplorerCorePlugin extends Plugin {
           if (expected) throw new Error('The vault rules were removed.');
           await adapter.append(VAULT_RULES_FILE, '');
         }
+        check();
         let disk;
         let out = text;
         await adapter.process(VAULT_RULES_FILE, (current) => {
@@ -3887,6 +3895,7 @@ class SplitExplorerCorePlugin extends Plugin {
 for (const [m, d] of [
   ['protects', false], ['moveRefusal', null], ['mayChange', null], ['refusalOf', null], ['mayWriteRules', true],
   ['protectedText', ''], ['refusalText', ''], ['noticeRefusal', undefined], ['allowRootTarget', true], ['topText', ''],
+  ['whenReady', undefined], ['takesArchive', false],
   ['isSpecialListOpen', false], ['closeSpecialList', undefined], ['historyActorField', null],
   ['historyPlace', 'log/explorer'], ['isHistoryPath', false], ['report', undefined],
 ]) SplitExplorerCorePlugin.prototype[m] = function (...a) { return this.suite?.[m]?.(...a) ?? d; };

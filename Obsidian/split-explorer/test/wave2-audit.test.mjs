@@ -978,7 +978,6 @@ test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritan
   plugin.redrawSettings = () => {};
   plugin.suite.configReady = true;
   plugin.suite.policy.maintainers = ["maint"];
-  plugin.suite.policy.protection = { paths: ["Guides/"], allow: [], topLevel: true };
   plugin.suite.attachEvents();
 
   assert.equal(plugin.createRefusal("folder", root, "human", { quiet: true }), "top");
