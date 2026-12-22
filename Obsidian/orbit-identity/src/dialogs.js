@@ -7,7 +7,7 @@ const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
 const {
-  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, fail, div, span, pluginApi, openNote, fmtTime,
+  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, refuse, fail, div, span, pluginApi, openNote, fmtTime,
   messageOf, hasConflicts, memberLabel, button, iconBtn, setLabel, chip, bannerBox, banner,
   personTag, checkRow, arrowKeys, diagnosticText,
 } = require("./ui");
@@ -510,6 +510,7 @@ class DocumentPolicyModal extends IdentityModal {
     this.saveButton = this.cancelSave(t("Save"));
     this.saveButton.disabled = true;
     this.refs.push(this.app.workspace.on(DOCUMENTS_CHANGED, () => { if (!this.base && !this.closed) void this.load(); }));
+    this.refs.push(this.app.workspace.on("orbit-access:changed", () => this.updateHint()));
     void this.load();
   }
   async read() {
@@ -585,6 +586,7 @@ class DocumentPolicyModal extends IdentityModal {
       div(copy, "orbit-identity-choice-help", t(PERMISSION_HELP[perm]));
     }
     if (owner && editable && !policy) this.help(choices, t("Only the owner can change who may edit."));
+    this.permissionHint = this.help(choices, "");
     this.editorsLabel = this.form.createEl("dt", { text: t("Editors") });
     this.editorsCell = this.form.createEl("dd");
     const people = div(this.editorsCell, "orbit-identity-people", undefined, { "data-field": "editors" });
@@ -599,7 +601,14 @@ class DocumentPolicyModal extends IdentityModal {
     this.renderEditors(policy, members);
     this.update();
   }
+  updateHint() {
+    if (this.closed || !this.permissionHint) return;
+    const show = this.draft.permission !== "team" && this.plugin.access?.enforce?.() === false;
+    this.permissionHint.hidden = !show;
+    this.permissionHint.setText(show ? t("Until the team enforces edit rules, other members see a notice but can still edit the text of this note.") : "");
+  }
   renderEditors(policy, members) {
+    this.updateHint();
     this.editorsLabel.hidden = this.editorsCell.hidden = this.draft.permission !== "participants";
     this.editorsList.empty();
     for (const l of this.draft.editors) {

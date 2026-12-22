@@ -56,6 +56,49 @@ test("only the owner or a maintainer changes who may edit a page, whatever the d
   assert.equal([...bob.vault.files.keys()].some(path => path.includes("tasks-db")), false);
 });
 
+test("the page dialog explains when a restriction is only a notice and follows changes to enforcement", async t => {
+  const host = await device(t, "alice", { ...VAULT, "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: false, rules: {} }) });
+  host.plugin.openDocumentPolicy(new TFile(PLAN));
+  const dialog = host.state.modals.at(-1);
+  await host.settle();
+  const nodes = el => [el, ...el.children.flatMap(nodes)];
+  const hint = () => nodes(dialog.form).some(el => !el.hidden && /can still edit the text/.test(el.text));
+  const choose = value => {
+    const radio = nodes(dialog.form).find(el => el.tag === "input" && el.value === value);
+    radio.checked = true;
+    radio.handlers.change();
+  };
+  assert.equal(hint(), false);
+  for (const permission of ["owner", "participants"]) {
+    choose(permission);
+    assert.ok(hint(), permission);
+    host.plugin.access.state.enforce = true;
+    host.app.workspace.trigger("orbit-access:changed");
+    assert.equal(hint(), false);
+    host.plugin.access.state.enforce = false;
+    host.app.workspace.trigger("orbit-access:changed");
+    assert.ok(hint());
+    assert.equal(dialog.draft.permission, permission);
+    choose("team");
+    assert.equal(hint(), false);
+  }
+  dialog.close();
+});
+
+test("the page dialog explains a pending permission check before enabling Save", async t => {
+  const host = await createIdentityHost({ login: "bob", files: VAULT });
+  t.after(() => host.plugin.unload());
+  host.vault.read = async file => host.vault.files.get(file.path);
+  await host.plugin.onload();
+  await host.plugin.access.ready();
+  host.plugin.openDocumentPolicy(new TFile(PLAN));
+  await host.settle();
+  const dialog = host.state.modals.at(-1);
+  assert.match(dialog.errorEl.text, /permissions are still loading/);
+  assert.ok(dialog.saveButton.disabled);
+  await assert.rejects(dialog.read(), { code: "NOT_READY" });
+});
+
 test("until the permissions have been read, a page is closed to everybody whom they could leave out, and says that it is loading", async t => {
   const host = await createIdentityHost({ login: "bob", files: VAULT });
   t.after(() => host.plugin.unload());
