@@ -1105,7 +1105,7 @@ class LifecycleService {
     let isNews = false;
     for (const op of this.operations()) {
       if (op.action === "restore" || !live(op) || f.reverted.has(op.id)) continue;
-      const recorded = f.recorded.get(op.id), unsure = [];
+      const recorded = f.recorded.get(op.id);
       for (const entry of op.documents) {
         const at0 = nfc(entry.path), file = this.fileAt(this.placeNow(entry)), key = op.id + "\0" + at0, known = this.judged.get(key), stamp = statK(file?.stat) + ":" + this.tick;
         if (!file || !this.docLive(file.path) || recorded?.has(at0) || !isTaken(op, at0)) continue;
@@ -1115,13 +1115,15 @@ class LifecycleService {
         const latest = this.judged.get(key);
         if (!found || (latest?.isBack && latest.file === file)) continue;
         const isBack = found.isBack && (found.isSure || shapeOf(op).below.has(at0));
-        this.judged.set(key, { file, stamp, isBack });
+        this.judged.set(key, { file, stamp, isBack, isUnsure: found.isBack && !isBack });
         isNews ||= isBack;
-        if (found.isBack && !isBack) unsure.push(entry);
       }
-      if (unsure.length) this.offer(op, unsure);
     }
     if (isNews) { this.bump(); this.announce(); }
+  }
+  offerUnsure() {
+    const { recorded } = this.facts(), isUnsure = (op, d) => { const known = this.judged.get(op.id + "\0" + nfc(d.path)); return known?.isUnsure && known.file === this.fileAt(known.file.path) && !recorded.get(op.id)?.has(nfc(d.path)); };
+    for (const op of this.operations()) { const unsure = op.action === "restore" ? [] : op.documents.filter(d => isUnsure(op, d)); if (unsure.length) this.offer(op, unsure); }
   }
   offer(op, entries) {
     const key = "orbit-lifecycle-offered:" + op.actor, told = A(lsG(this.app, key)), fresh = entries.filter(d => !told.includes(op.id + ":" + d.path));
@@ -1605,6 +1607,7 @@ class LifecycleService {
     }
     await this.recognize();
     if (this.disposed) return;
+    if (!this.applying) this.offerUnsure();
     this.fC = null;
     const adm = Boolean(this.plugin.isAdmin?.(a)), now = Date.now(), key = "orbit-lifecycle-reverted:" + a, rawS = lsG(this.app, key), seen = O(rawS) ? { ...rawS } : {};
     let dirty = false, next = Infinity;

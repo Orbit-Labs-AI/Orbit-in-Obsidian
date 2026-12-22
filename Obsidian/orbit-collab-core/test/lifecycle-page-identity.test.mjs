@@ -130,6 +130,30 @@ test("a page that is there again with other words brings back nothing by itself;
   assert.deepEqual([device.shows("comment", THREAD), device.textOf(path)], [true, "# Plan, changed again\n"]);
 });
 
+test("a page that a restore is bringing back is not offered for restoring, neither while the restore runs nor on the device that receives it", async t => {
+  const path = "Notes/plan.md", moment = () => new Promise(resolve => setTimeout(resolve, 20)), members = [{ id: "alice" }, { id: "bob" }];
+  const alice = await deviceWith(t, { [path]: "# Plan\n" }, { members }), bob = await deviceWith(t, { [path]: "# Plan\n" }, { login: "bob", members }), sync = connect(alice, bob);
+  await alice.journal.mutate("decision", DECISION, decisionAbout(path));
+  const older = async () => {
+    const { operation } = await alice.service.apply({ action: "archive", paths: [path] });
+    await alice.service.writeOp({ ...operation, documents: operation.documents.map(entry => ({ ...entry, documentId: "" })), items: operation.items.filter(item => item.kind === "decision") });
+    return operation.documents[0].to;
+  };
+  const first = await older();
+  alice.gate.faults.after("move", { path: first }, moment);
+  await alice.service.restore({ path: first, accept: [first] });
+  assert.deepEqual([alice.has(path), alice.shows("decision", DECISION), alice.notices], [true, true, []]);
+  const second = await older();
+  sync();
+  await bob.settle();
+  await bob.service.restore({ path: second, accept: [second] });
+  bob.put(path, "# Plan, edited by bob\n");
+  sync();
+  await moment();
+  await alice.settle();
+  assert.deepEqual([alice.textOf(path), alice.shows("decision", DECISION), alice.notices], ["# Plan, edited by bob\n", true, []]);
+});
+
 test("one new page in a deleted folder brings back nothing that was deleted with the folder", async t => {
   const members = [{ id: "alice" }, { id: "bob" }], files = { "Old/a.md": "a\n", "Old/b.md": "b\n" };
   const alice = await deviceWith(t, files, { members }), bob = await deviceWith(t, files, { login: "bob", members }), sync = connect(alice, bob);
