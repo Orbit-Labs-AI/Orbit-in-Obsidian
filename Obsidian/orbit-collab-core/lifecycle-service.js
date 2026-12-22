@@ -1143,6 +1143,14 @@ class LifecycleService {
     const a = this.actor();
     return live(op) && op.action !== "restore" && a && (op.actor === a || this.plugin.isAdmin?.(a));
   }
+  retryActors(restores) {
+    const { pending } = this.facts(), actors = new Set();
+    for (const restore of restores) for (const id of restore.restores) {
+      const actor = this.records.get(id)?.actor;
+      if (actor && actor !== this.actor() && pending.get(id)?.get(restore.id)?.keys.size) actors.add(actor);
+    }
+    return [...actors];
+  }
   retrySource(op, f) {
     if (!unfinished(op, f)) return null;
     if (op.action !== "restore") return this.mayFinish(op) ? op.id : null;
