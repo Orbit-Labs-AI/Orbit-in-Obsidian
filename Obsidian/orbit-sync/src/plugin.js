@@ -27,7 +27,7 @@ registerCatalogs([
 ]);
 
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")];
-const HOUR = 3600000, DAY = 24 * HOUR, ACTIVE_MS = 2 * 60000, ACTION_DEADLINE_MS = 5 * 60000;
+const HOUR = 3600000, DAY = 24 * HOUR, ACTIVE_MS = 2 * 60000, ACTION_DEADLINE_MS = 5 * 60000, ENGINE_WAIT_MS = 30000;
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "", upstream: "" };
 const TEAM_DEFAULTS = Object.freeze({ remoteHeadProbe: false });
 const STATE = {
@@ -57,6 +57,7 @@ const githubRepoOf = url => { const m = GITHUB_REMOTE.exec(String(url || "").tri
 const pathList = v => (Array.isArray(v) ? v.filter(i => typeof i === "string" && i) : null);
 const listsOf = d => ({ added: pathList(d?.added), modified: pathList(d?.modified), deleted: pathList(d?.deleted) });
 const freshProbe = () => ({ last: new Map(), ignored: 0, refused: false });
+const stoppedHold = info => (info.holds || []).find(h => h.dead && h.keep) || null;
 const composingIn = v => { try { return v?.editor?.cm?.composing === true; } catch { return false; } };
 const bytesText = b => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
 const clock = at => {
@@ -236,6 +237,13 @@ class SyncPanel extends Modal {
   partsOf(info) {
     const p = this.plugin, parts = [], add = (key, sig, draw) => parts.push({ key, sig, draw });
     add("head", [info.state, p.statusText(info), info.branch, info.upstream, Math.floor((info.at || 0) / 60000), info.ahead, info.paused], b => this.drawHead(b, info));
+    const stopped = stoppedHold(info);
+    if (stopped) {
+      add("hold-stopped", [stopped.reason], b => drawNotice(b, t(
+        "Orbit did not finish {work}. Sync stays paused, so that the team does not receive half of it. Do it again to finish it, or resume to share what is there now.",
+        { work: t(stopped.reason) },
+      ), "mod-warning"));
+    }
     if (info.paused && !info.paused.until && info.paused.at && Date.now() - info.paused.at > DAY) {
       add("paused-long", [info.paused.at], b => drawNotice(
         b, t("Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.", { time: shortTime(info.paused.at) }), "mod-warning",
@@ -311,7 +319,7 @@ class SyncPanel extends Modal {
       });
     }
     add("error", [], b => { (this.errorEl = kit.el(b, "p", "orbit-sync-error")).setAttribute("role", "alert"); });
-    add("footer", [Boolean(info.staleLock), Boolean(info.paused), ["syncing", "busy", "off", "unsupported"].includes(info.state)], b => this.drawFooter(b, info));
+    add("footer", [Boolean(info.staleLock), Boolean(info.paused || stopped), ["syncing", "busy", "off", "unsupported"].includes(info.state)], b => this.drawFooter(b, info));
     return parts;
   }
   drawHead(box, info) {
@@ -354,7 +362,7 @@ class SyncPanel extends Modal {
   drawFooter(box, info) {
     const p = this.plugin, f = kit.el(box, "div", "orbit-ui-modal-footer");
     if (info.staleLock) button(f, t("Remove stale lock"), this.act(() => p.engine?.removeStaleLock()), { variant: "danger", hook: "remove-lock" });
-    if (info.paused) button(f, t("Resume"), this.act(() => p.resume()), { hook: "resume" });
+    if (info.paused || stoppedHold(info)) button(f, t("Resume"), this.act(() => p.resume()), { hook: "resume" });
     else button(f, t("Pause 1 hour"), this.act(() => p.pause(HOUR)), { variant: "quiet", hook: "pause" });
     kit.el(f, "span", "orbit-ui-spacer");
     button(f, t("Sync now"), this.act(() => p.syncNow()), { variant: "primary", hook: "sync-now" }).disabled =
@@ -559,6 +567,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       scheduler: startupScheduler(this.app), log: createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" }),
       storeReady: null, _store: null, _tracker: null, _presence: null, configSync: null,
     });
+    this.engineMade = new Promise(resolve => { this.noteEngine = resolve; });
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     this.followStore();
     this.layoutSync = new LayoutSync(this);
@@ -594,6 +603,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       syncNow: () => this.syncNow(),
       pause: ms => this.pause(ms),
       resume: () => this.resume(),
+      hold: (reason, opts) => this.hold(reason, opts),
+      releaseHold: id => this.releaseHold(id),
       conflicts: () => (this._store ? this._store.list().map(r => this._store.summary(r)) : []),
       openConflict: id => this.openConflict(id),
       resolveConflict: (id, c) => this.resolveConflict(id, c),
@@ -716,6 +727,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!Platform.isDesktopApp || !root) {
       this.engine = null;
+      this.noteEngine?.();
       this.render();
       this.firstCycleSettled();
       void this.startConfig();
@@ -724,6 +736,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const git = await this.findGit(root);
     if (!this.active) return;
     const engine = (this.engine = this.createEngine(root, git.binary));
+    this.noteEngine?.();
     if (git.version) engine.gitVersion = git.version;
     await this.configSync?.ensureState?.();
     if (!this.active || this.engine !== engine) return;
@@ -1286,7 +1299,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       state: this.engine === undefined && this.active ? "idle" : "off",
       message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null,
       heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [],
-      paused: null, branch: "", upstream: "",
+      paused: null, holds: [], branch: "", upstream: "",
     };
     const state = this.visibleState(
       (!this.local.enabled || this.local.letObsidianGit) && e.state !== "unsupported" ? (e.paused ? "paused" : "off") : e.state,
@@ -1312,6 +1325,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       text = t("Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.", { names: clashNames(info.nameClashes) });
     }
     if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
+    if (info.state === "paused" && info.holds?.length && !info.paused) {
+      const stopped = stoppedHold(info), work = t((stopped || info.holds[0]).reason);
+      text = stopped ? t("Sync paused: Orbit did not finish {work}", { work }) : t("Sync waits while Orbit is busy: {work}", { work });
+    }
     const held = info.heldAccess || [], total = info.heldTotal || held.length;
     for (const [on, msg] of [
       [info.heldDeletes?.count, () => t("{count} deletions waiting", { count: info.heldDeletes.count })],
@@ -1351,7 +1368,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }
     const digest = JSON.stringify([
       info.state, info.message, info.detail, info.ahead, info.conflicts,
-      info.skipped?.length, info.setAside?.length, info.paused, info.staleLock, info.heldDeletes?.count,
+      info.skipped?.length, info.setAside?.length, info.paused, info.holds, info.staleLock, info.heldDeletes?.count,
       info.teamLayoutPending, info.teamLayoutBlocked, info.accountTabsPending, info.kept?.at,
       info.config?.state, info.config?.problems?.length, info.config?.pending?.length, info.config?.message,
       this.lastError, language(),
@@ -1398,6 +1415,33 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (on) this.engine.stopped = false;
     await this.engine.resume({ sync: on });
     return this.statusInfo();
+  }
+  async engineToHold() {
+    if (this.engine === undefined && this.active) {
+      let timer = null;
+      const late = new Promise(resolve => { timer = window.setTimeout(resolve, ENGINE_WAIT_MS); });
+      try { await Promise.race([this.engineMade, late]); } finally { window.clearTimeout(timer); }
+    }
+    const engine = this.engine;
+    if (engine === undefined) refuse(t("Orbit Sync is still starting. Try again in a moment."), "NOT_READY");
+    try { await engine?.locate(); }
+    catch (e) { if (e?.code === "ENOENT" || Number.isInteger(e?.code)) return null; throw e; }
+    return engine;
+  }
+  async hold(reason, { operationId = "", keep = false } = {}) {
+    if (typeof reason !== "string" || !reason.trim() || typeof operationId !== "string") refuse("hold takes a reason, and optionally an operationId and keep.");
+    try {
+      const engine = await this.engineToHold();
+      return engine ? await engine.hold(reason, { operationId, keep: keep === true }) : { release: async () => {}, leave() {} };
+    } catch (e) {
+      if (e?.code === "NOT_READY") throw e;
+      this.reportFailure("sync.hold-refused", e, { reason });
+      return refuse(t("Nothing was changed, because Orbit Sync could not stop first: {error} Try again in a moment.", { error: t(e?.message || "Error") }), "NOT_READY");
+    }
+  }
+  async releaseHold(operationId) {
+    if (typeof operationId !== "string" || !operationId) refuse("releaseHold takes an operationId.");
+    await (await this.engineToHold())?.releaseHold(operationId);
   }
   async deletions(action) {
     this.requireSyncing();

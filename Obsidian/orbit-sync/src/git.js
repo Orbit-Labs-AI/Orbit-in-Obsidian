@@ -282,7 +282,7 @@ function createGit({
       : !mutating(args) ? tRead
         : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
   );
-  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
+  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [], signal = null } = {}) {
     const full = [
       "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
       ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
@@ -290,10 +290,12 @@ function createGit({
     const opts = { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true };
     return new Promise((resolve, reject) => {
       let child, settled = false, expired = false, stop = () => {};
+      const abort = () => { try { child?.kill?.(); } catch {} };
       try {
         child = execFile(binary, full, opts, (err, stdout, stderr) => {
           settled = true;
           stop();
+          signal?.removeEventListener("abort", abort);
           const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
           const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
           if (err && code === null) {
@@ -312,7 +314,10 @@ function createGit({
         reject(new GitError(err.message, { code: err.code || null, args }));
         return;
       }
-      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; try { child?.kill?.(); } catch { expired = false; } }, clock);
+      if (!settled) {
+        stop = awakeDeadline(limitFor(args, limit), () => { expired = true; try { child?.kill?.(); } catch { expired = false; } }, clock);
+        signal?.addEventListener("abort", abort, { once: true });
+      }
       child?.stdin?.on?.("error", () => {});
       if (input !== null) child?.stdin?.end(input);
       else child?.stdin?.end();
