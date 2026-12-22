@@ -479,6 +479,11 @@ class DiagramsSettingTab extends PluginSettingTab {
 class DiagramsPlugin extends Plugin {
   async onload() {
     configureI18n(() => this.t() === STRINGS.zh ? 'zh' : 'en');
+    this.shownWords = this.t();
+    this.redrawCmd = this.addCommand({
+      id: 'redraw', name: this.shownWords.redraw,
+      callback: () => { if (this.settings && !this.unloaded) this.redrawAll(true); },
+    });
     const { state, data } = await readPluginData(this);
     if (this.unloaded) return;
     this.settings = sanitizeSettings(data);
@@ -490,7 +495,7 @@ class DiagramsPlugin extends Plugin {
       handles: new WeakMap(), palettes: new WeakMap(), fontsWatched: new WeakSet(),
       svgLru, renderCache: svgLru.map, styleVersion: 0, themeEpoch: 0, fontEpoch: 0,
       checkRunId: 0, checkQueue: Promise.resolve(), api: { check: (path) => this.check(path) },
-      lifetime: new AbortController(), folderRevision: 0, shownWords: this.t(), peleMode: isPele(),
+      lifetime: new AbortController(), folderRevision: 0, peleMode: isPele(),
     });
     globalThis[LIVE] = this;
 
@@ -534,7 +539,7 @@ class DiagramsPlugin extends Plugin {
       onTheme();
     });
 
-    this.redrawCmd = this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
+    this.followLanguage();
     this.settingTab = new DiagramsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     for (const event of SUITE_EVENTS) on(`orbit-${event}`, () => this.suiteChanged());
