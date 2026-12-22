@@ -372,8 +372,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   refreshState() {
     const api = this.api(), live = V.effective(this.app, api?.get("decision", this.id)), d = live || this.lastDecision, stale = !api || !live;
-    const diagnostics = api?.errors() || [], deleted = !!(api && !live && V.purgedDecision(this.app, this.id));
-    const cold = !!(api && !live && !deleted && V.coldDecision(api, this.id));
+    const diagnostics = api?.errors() || [], missing = !live ? V.missingDecision(this.plugin, api, this.id) : null;
+    const cold = missing?.state === "cold";
     const warmErr = cold ? this.plugin.warmErrors?.get?.(this.id) || this.coldDeadline() : "";
     if (cold) this.plugin.warmDecision?.(this.id); else this.endColdDeadline();
     this.actor = api ? api.getActor() || null : this.actor || null;
@@ -385,14 +385,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
       title: t(P.boardProvider(this.app) ? "Open in Orbit Board" : canTask ? "Open task source note" : "Requires Orbit Board with API v1"),
     });
     this.content.hidden = this.sideEl.hidden = !d;
-    renderMarkdown(this, this.titleEl, d?.values.title || t(deleted ? "This decision was deleted." : cold && !warmErr ? "Loading decision" : "Decision unavailable"), this.app, this.sourcePath);
+    const loading = (cold && !warmErr) || missing?.state === "loading";
+    const title = missing?.state === "deleted" ? missing.message : loading ? "Loading decision" : "Decision unavailable";
+    renderMarkdown(this, this.titleEl, d?.values.title || t(title), this.app, this.sourcePath);
     this.mountDiscussion();
     const liveArchived = !!live?.archived;
     if (this.threadArchived !== undefined && this.threadArchived !== liveArchived) this.discussionCleanup?.refresh?.();
     this.threadArchived = liveArchived;
     const team = V.teamOf(api), vote = !stale ? this.shownVote(api, d) : null;
     Object.assign(this, { format2: team.decisionFormat >= 2, teamKnown: team.known, vote });
-    this.setBanner(api, live, d, diagnostics, deleted, cold, warmErr, vote);
+    this.setBanner(api, live, d, diagnostics, missing, warmErr, vote);
     if (!d) {
       this.root.dataset.priority = "none";
       this.root.dataset.state = this.statusEl.dataset.state = "unavailable";
@@ -465,14 +467,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 
-  setBanner(api, live, d, diagnostics, deleted, cold, warmErr, vote) {
+  setBanner(api, live, d, diagnostics, missing, warmErr, vote) {
     let text = "", tone = "warning";
     if (!api) text = t("Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.");
     else if (!live) {
-      if (cold && !warmErr) tone = "info";
-      text = deleted ? t("This decision was deleted.")
-        : warmErr ? t("This decision's older history could not be loaded: {message}", { message: warmErr })
-        : cold ? t("Loading this decision from older history…")
+      if (!warmErr && (missing.state === "cold" || missing.state === "loading")) tone = "info";
+      text = warmErr ? t("This decision's older history could not be loaded: {message}", { message: warmErr })
+        : missing.state !== "missing" ? t(missing.message)
         : t("Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.", {
           path: `${place("events")}/`,
         });

@@ -211,6 +211,21 @@ class OrbitDecisionsPlugin extends Plugin {
     return modal;
   }
 
+  journalReady(api) {
+    const milestone = "identity:journal";
+    if (this.startup?.reached?.(milestone)) return true;
+    if (!this.startup?.when) return null;
+    const waits = this.journalWaits ||= new WeakMap();
+    if (!waits.has(api)) {
+      waits.set(api, false);
+      void this.startup.when(milestone, { signal: this.lifetime?.signal }).then(ready => {
+        waits.set(api, ready || null);
+        if (this.active) this.refreshViews();
+      });
+    }
+    return waits.get(api);
+  }
+
   warmDecision(id, { retry = false } = {}) {
     const api = provider(this.app);
     if (!api || (typeof api.thaw !== "function" && typeof api.warming !== "function")) return null;
@@ -266,7 +281,10 @@ class OrbitDecisionsPlugin extends Plugin {
     } catch (e) { throw new Error(errorMessage(e)); }
   }
 
-  async thawDecision(api, id) { if (views().coldDecision(api, id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] }); }
+  async thawDecision(api, id) {
+    if (views().coldDecision(api, id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] });
+    views().needReadable(api, id);
+  }
 
   async loadOwned(id, expectedHeads, actor, { ownerErr }) {
     const api = requireIdentity(this.app, actor);
@@ -482,7 +500,9 @@ class OrbitDecisionsPlugin extends Plugin {
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
 
   openDiscussion(id, { anchor = null } = {}) {
-    must(this.active && provider(this.app)?.get("decision", id), "Decision unavailable.");
+    const api = provider(this.app);
+    views().needReadable(api, id);
+    must(this.active && api?.get("decision", id), "Decision unavailable.");
     const comments = P.commentsApi(this.app);
     must(typeof comments?.openDiscussion === "function", t(P.COMMENTS_MISSING));
     const r = [...this.renderers].find(c => c.id === id && c.alive && c.root?.isConnected !== false && (typeof c.root?.isShown !== "function" || c.root.isShown()));

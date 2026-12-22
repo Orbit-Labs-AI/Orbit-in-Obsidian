@@ -17,6 +17,7 @@ function needActor(plugin, api, actor) {
 function currentDecision(plugin, api, id, actor) {
   needActor(plugin, api, actor);
   const d = api.get("decision", id);
+  if (!d) V.needReadable(api, id);
   need(d, "not-found", "Decision unavailable.");
   return d;
 }

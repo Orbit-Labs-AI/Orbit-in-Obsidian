@@ -115,6 +115,31 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
     }
   });
 
+  it("a held decision is counted, disambiguated and refused as not ready, including after a thaw", async () => {
+    const { plugin, api, records, calls } = createWorld();
+    plugin.onload();
+    const held = { id: ID, kind: "decision", hold: "newer" }, other = ID.replace("1111-4", "1112-4");
+    const entry = decisionRecord({ id: other });
+    records.set(`decision/${other}`, entry);
+    let heldNow = true;
+    api.held = (kind, id) => kind ? heldNow && kind === "decision" && id === ID ? held : null : { records: heldNow ? [held, { kind: "ballot", id: `${other}--bob` }] : [] };
+    const query = await plugin.request({ operation: "decision.query" });
+    assert.deepEqual([query.count, query.held], [1, 1]);
+    await assert.rejects(plugin.request({ operation: "decision.get", id: ID.slice(0, 8) }), { detail: "ambiguous" });
+    const reason = { code: "NOT_READY", detail: "held", message: /newer Orbit build/ };
+    for (const id of [ID, ID.slice(0, 16)]) {
+      await assert.rejects(plugin.request({ operation: "decision.get", id }), reason);
+      await assert.rejects(plugin.request({ operation: "decision.end", id, expectedHeads: [] }), reason);
+    }
+    await assert.rejects(plugin.vote(ID, ["a"]), /newer Orbit build/);
+    heldNow = false;
+    api.isCold = (_, id) => !heldNow && id === ID;
+    api.thaw = async () => { heldNow = true; };
+    await assert.rejects(plugin.request({ operation: "decision.get", id: ID }), reason);
+    assert.equal(calls.mutate.length, 0);
+    plugin.onunload();
+  });
+
   it("a one-click ballot on a decision shaped as a review is refused, also while Identity lists no review row for it", async () => {
     const world = createWorld();
     world.plugin.onload();

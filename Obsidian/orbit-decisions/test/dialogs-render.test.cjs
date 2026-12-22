@@ -276,6 +276,17 @@ describe("decision dialog rendering", () => {
     modal.close();
   });
 
+  it("a held decision in details explains whether this device needs an update or a repair", async () => {
+    const host = await dialogHost();
+    host.api.held = () => ({ hold: "newer" });
+    const modal = host.openDialog();
+    assert.match(modal.child.bannerEl.textContent, /newer Orbit build/);
+    host.api.held = () => ({ hold: "broken" });
+    modal.child.refresh();
+    assert.match(modal.child.bannerEl.textContent, /cannot be read on this device/);
+    modal.close();
+  });
+
   it("a decision that waits in older history stops showing that it loads once the load deadline passes, and shows itself when it arrives", async () => {
     const host = await dialogHost();
     let cold = true;

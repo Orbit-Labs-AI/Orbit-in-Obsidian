@@ -14,7 +14,7 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { PRIORITY_TONES } = require("../../orbit-core/collab/ui-kit");
 const { el } = require("./ui");
 const { checkVote } = require("./blocks");
-const { provider, personName, need, must, MAX_LINKS_MSG } = require("./providers");
+const { provider, coded, personName, need, must, MAX_LINKS_MSG } = require("./providers");
 
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
@@ -147,6 +147,35 @@ function stateNote(s, api, d) {
 
 const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
 const purgedDecision = (app, id) => safely(() => !!provider(app)?.hidden?.("decision", id), false);
+
+function heldDecisionIds(api) {
+  const records = safely(() => api.held?.()?.records, null);
+  return new Set((Array.isArray(records) ? records : []).filter(r => r.kind === "decision").map(r => r.id));
+}
+
+function heldDecisionMessage(api, id) {
+  const held = safely(() => api?.held?.("decision", id), null);
+  return !held ? "" : held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it."
+    : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.";
+}
+
+function needReadable(api, id) {
+  const message = heldDecisionMessage(api, id);
+  if (message) throw coded("NOT_READY", message, {}, { detail: "held" });
+}
+
+function missingDecision(plugin, api, id) {
+  if (!api) return { state: "disabled", message: "Enable Orbit Identity to show this decision." };
+  const message = heldDecisionMessage(api, id);
+  if (message) return { state: "held", message };
+  if (api.errors().length) return { state: "error", message: "Decision unavailable" };
+  if (purgedDecision(plugin.app, id)) return { state: "deleted", message: "This decision was deleted." };
+  if (coldDecision(api, id)) return { state: "cold", message: "Loading this decision from older history…" };
+  const ready = plugin.journalReady?.(api);
+  if (ready === false) return { state: "loading", message: "Loading decision" };
+  return { state: "missing", message: ready ? "This decision was deleted." : "Decision unavailable" };
+}
+
 const coldDecision = (api, id) => safely(() => api?.isCold?.("decision", id) === true, false);
 const olderDecisions = api => safely(() => (typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0), 0);
 const optionLabel = (v, id, miss = "Unavailable option") => (id === "other" ? t("Other") : v?.options?.find(o => o.id === id)?.label || t(miss));
@@ -466,7 +495,7 @@ module.exports = {
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
   availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
-  stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
+  stateNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
   tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, outcomeRationale,

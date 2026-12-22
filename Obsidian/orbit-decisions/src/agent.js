@@ -251,10 +251,12 @@ class DecisionRequests {
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
     ok(/^[0-9a-f-]{8,36}$/.test(text), "id must be a decision ID or a unique prefix of at least 8 characters.");
-    const ids = new Set(api.list("decision").map(r => r.id));
+    const ids = V.heldDecisionIds(api);
+    for (const r of api.list("decision")) ids.add(r.id);
     try { for (const x of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(x.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || V.coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
+      if (text.length === 36) V.needReadable(api, text);
       let hidden = null;
       try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch {}
       need(!hidden, "deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden?.receipt });
@@ -425,7 +427,7 @@ class DecisionRequests {
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);
     return {
-      count: matches.length, older: V.olderDecisions(api),
+      count: matches.length, older: V.olderDecisions(api), held: V.heldDecisionIds(api).size,
       decisions: matches.slice(0, limit).map(r => {
         const v = r.values || {}, vote = votes.get(r.id);
         return {
