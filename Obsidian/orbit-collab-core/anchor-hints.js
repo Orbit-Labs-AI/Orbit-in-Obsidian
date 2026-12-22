@@ -2,7 +2,7 @@
 
 const { digest } = require("../orbit-core/markdown/markdown");
 const { assertPhysicalPath, atomicWriteFile, queueFileChange } = require("../orbit-core/storage/vault-paths");
-const { commentPath, normalized, anchorHash, safeSlice } = require("./comment-anchor");
+const { commentPath, normalized, anchorHash, safeSlice, ANCHOR_CONTEXT: CONTEXT } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
 
 const HINTS_ROOT_OF = () => place("anchors");
@@ -16,7 +16,6 @@ const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quo
 const SOURCES = new Set(["selected", "mapped", "confirmed"]);
 const MAX_OFFSET = 1048576;
 const MAX_QUOTE = 4000;
-const CONTEXT = 64;
 const MAX_BYTES = 16384;
 const DAY = 864e5;
 

@@ -621,14 +621,14 @@ class GitHistory {
     return g;
   }
 
-  async folderHistory(folder) {
+  async folderHistory(folder, head = "HEAD") {
     const spec = repoPath(folder), prefix = `${spec}/`, out = new Map();
-    for (const [p, list] of await this.histories(spec)) if (p.startsWith(prefix)) out.set(p, list);
+    for (const [p, list] of await this.histories(spec, head)) if (p.startsWith(prefix)) out.set(p, list);
     return out;
   }
 
-  async histories(spec) {
-    return this._withHeadRing("histories", "HEAD", spec, async sha => {
+  async histories(spec, head = "HEAD") {
+    return this._withHeadRing("histories", revision(head), spec, async sha => {
       const found = new Map(), add = (p, e) => { let l = found.get(p); if (!l) found.set(p, (l = [])); l.push(e); };
       const tail = ["-z", "--no-renames", ...LOG_CLEAN, FMT_BASE, sha, "--", `:(literal)${spec}`];
       const [plain, merges] = await Promise.all([
