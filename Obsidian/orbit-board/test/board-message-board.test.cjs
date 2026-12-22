@@ -2,8 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture, createHost, loadBoard } = require("./helpers/board-test-env.cjs");
-const days = loadBoard(createHost()).decisionsModule;
+const { createBoardFixture, createHost } = require("./helpers/board-test-env.cjs");
+const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
+const days = createSandbox(createHost()).source("orbit-board/src/notices-panel.js");
 
 const HOUR = 3600000, DAY = 86400000;
 const tick = () => new Promise(resolve => setImmediate(resolve));

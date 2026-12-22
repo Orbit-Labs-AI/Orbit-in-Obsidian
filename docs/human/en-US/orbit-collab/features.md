@@ -123,7 +123,7 @@ To deliver full suite maturity for solo users without sacrificing offline privac
 
 When two members edit the same file concurrently, Orbit Sync applies format-aware merging instead of crude line conflicts:
 
-- **Word-level 3-way Markdown merging**: Runs line-level 3-way merge first and descends to word-level merging (supporting mixed Chinese and English tokenization) inside concurrently modified paragraphs. Only directly overlapping edits create a conflict record.
+- **Word-level 3-way Markdown merging**: Pairs the lines of both versions first, then merges word by word inside a line that both of you edited (mixed Chinese and English included). A new item stays exactly as it was written and stays under its heading or item. When both changed the same words, or the lines cannot be told apart for certain, your text stays and a conflict record keeps the other version.
 - **Canonical YAML property merging**: Reconciles frontmatter keys cleanly—for instance, simultaneous edits by two teammates merge both new `Author` entries and the latest `updated` date conflict-free.
 - **Structured JSON and JSONL merging**: Merges diagnostics logs, whiteboard coordinates, explorer histories, and structured store files by line union or timestamp semantics rather than brittle line diffs.
 - **Atomic writes with zero conflict markers**: Writes merged output atomically via temp-and-rename and never leaves raw Git `<<<<<<<` markers inside human Markdown files.

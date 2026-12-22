@@ -2,7 +2,7 @@
 const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText } = require("../../orbit-collab-core/notifications");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { HOUR, ERR, node, rowIds, attrs } = require("./common");
+const { HOUR, ERR, node, activityRows, attrs } = require("./common");
 const loading = () => require("../../orbit-core/ui/loading");
 const { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
 
@@ -135,7 +135,7 @@ class ReplyBoxes {
     drafts.sending(draft, true);
     return loading().runBusy(control, async () => {
       if (!plugin.sameIdentity(draft.actor, plugin.provider())) throw new Error(ERR.changed);
-      await plugin.replyToComment({ topicId: draft.topicId, commentId: draft.commentId, rows: rowIds(box.row).map(id => ({ id })) }, text);
+      await plugin.replyToComment({ topicId: draft.topicId, commentId: draft.commentId, rows: activityRows(box.row) }, text);
       if (draft.version === version) drafts.close(draft);
     }, { deadlineMs: SEND_DEADLINE_MS }).catch(e => {
       if (!drafts.current(draft) || draft.version !== version) return;

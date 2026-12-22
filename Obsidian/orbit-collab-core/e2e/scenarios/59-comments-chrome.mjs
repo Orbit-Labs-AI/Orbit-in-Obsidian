@@ -157,7 +157,7 @@ function setLanguage(language) {
 
 export default {
   name: 'comments-chrome', fixture: 'teamhub', devices: ['maint'], timeout: 900000,
-  title: 'With the Comments sidebar shown the page keeps its history and comments buttons as the pointer approaches them, and both work; a card quote renders formatting, lists, tables, callouts, code, math, images and embeds, opens in place to the whole passage and stays open across redraws; the sidebar head is a title row and one control row',
+  title: 'Use the page buttons beside the Comments sidebar, expand rich quotes and reach filters at narrow widths',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     await waitSynced(maint);

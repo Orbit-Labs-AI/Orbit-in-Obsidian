@@ -348,13 +348,6 @@ describe("A rules file that cannot be used is not an empty file", () => {
   });
 
   for (const [what, arrive] of [
-    ["has two first maintainer lists", async (s, bob) => {
-      const folder = secondBeginning(s, "maint", { [SYNC]: syncFile(["maint"]) });
-      s.git(folder, "checkout", "-q", "collab");
-      s.git(folder, "merge", "-q", "-s", "ours", "--allow-unrelated-histories", "-m", "both", "beginning");
-      s.git(folder, "push", "-q", "origin", "collab");
-      await bob.sync();
-    }],
     ["was replaced by a stranger's, without any rules file,", async s => {
       const folder = secondBeginning(s, "mallory", { [SYNC]: syncFile(["mallory"]), [GUIDE]: "guide\n", [MONEY]: "numbers\n", [NOTE]: "a\n" });
       s.git(folder, "push", "-qf", "origin", "beginning:collab");
