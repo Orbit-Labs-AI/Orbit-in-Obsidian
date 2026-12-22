@@ -324,12 +324,28 @@ class CreateDecisionModal extends Modal {
     const foot = el(form, "footer", "orbit-ui-modal-footer");
     this.createButton = kb(foot, "Save as draft", () => this.submit(false), "", "", "save-draft");
     spacer(foot);
-    kb(foot, "Cancel", () => this.close(), "q");
+    kb(foot, "Cancel", () => { this.discarded = true; this.close(); }, "q");
     this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
     this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
     this.summarize();
+    this.shown = d.typed ? "" : V.stable(this.typed());
     this.titleInput.focus();
+  }
+
+  typed() {
+    let closesAt = "";
+    try { closesAt = V.deadlineIso(this.deadlineInput.value, this.deadlineTime.value); } catch {}
+    return {
+      title: this.titleInput.value, options: this.rows.map(row => row.value), mode: this.modeInput.value, allowOther: this.otherInput.checked,
+      eligible: [...this.eligible], quorum: Number(this.quorumInput.value), closesAt, priority: this.priorityInput.value,
+      permission: this.permissionInput.value, taskId: this.taskInput.value, context: this.rationaleInput.value,
+    };
+  }
+
+  offerDraft() {
+    const { plugin, source, actor, unsent } = this;
+    if (unsent && !this.createdId) plugin.offerDraft?.(this.contentEl, actor, () => new CreateDecisionModal(plugin, source, actor, { ...this.defaults, ...unsent }).open());
   }
 
   get eligible() { return this.voterState ? this.voterState.eligible : (this._eligible ||= []); }
@@ -398,7 +414,7 @@ class CreateDecisionModal extends Modal {
       } catch (err) { this.showCreatedReference(id, err); }
     } finally {
       this.busy = false;
-      if (!this.opened) this.finish(null);
+      if (!this.opened) { this.finish(null); this.offerDraft(); }
     }
   }
 
@@ -425,9 +441,11 @@ class CreateDecisionModal extends Modal {
 
   onClose() {
     const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
+    const typed = this.typed();
+    this.unsent = !this.discarded && V.stable(typed) !== this.shown ? { ...typed, expand: this.advanced.open, typed: true } : null;
     this.opened = false;
-    if (!this.busy) this.finish(null);
     closeModal(this);
+    if (!this.busy) { this.finish(null); this.offerDraft(); }
     try { restore?.focus?.(); } catch {}
   }
 }

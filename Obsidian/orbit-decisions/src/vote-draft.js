@@ -77,7 +77,12 @@ class VoteDraft {
 
   get unsaved() {
     const { picks, chosen } = this.repair || {};
-    return !!(this.context?.dirty || this.definition?.dirty || this.ballot?.dirty || this.reopening || Object.keys({ ...picks, ...chosen }).length);
+    return !!(this.context?.dirty || this.definition?.dirty || this.ballot?.dirty || this.reopening?.chosen || Object.keys({ ...picks, ...chosen }).length);
+  }
+
+  static unsavedOf(drafts) {
+    const unsaved = [...drafts || []].filter(draft => draft.unsaved);
+    return unsaved.length ? unsaved : null;
   }
 
   copy() {

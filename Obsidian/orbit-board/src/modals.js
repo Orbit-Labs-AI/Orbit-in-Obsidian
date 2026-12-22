@@ -155,14 +155,7 @@ class BoardModal extends Modal {
   offerUndo() {
     const { plugin, draftActor, reopen } = this;
     this.reopen = null;
-    if (!reopen || this.saved || !plugin.active) return;
-    require("../../orbit-core/ui/overlay").toast(this.contentEl, {
-      owner: plugin, timeoutMs: 10000, text: t("Closed without saving your draft."),
-      action: { label: t("Undo"), onClick: () => plugin.run("Undo", () => {
-        if (!plugin.active || plugin.provider()?.getActor() !== draftActor) throw new Error("Reopen drafts with the account that wrote them.");
-        reopen();
-      }) },
-    });
+    if (reopen && !this.saved) plugin.offerDraft(this.contentEl, draftActor, reopen);
   }
   onClose() {
     if (this.disposed) return;
