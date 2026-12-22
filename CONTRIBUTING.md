@@ -50,7 +50,7 @@ Everything else that people read in this repository exists in English and in Sim
 - Say each thing in one place. A page says what holds today, and other pages link to it. What changed and when stands in the changelog.
 - `docs/archive/` keeps documents that no longer hold. Nobody translates or updates them, and no other page relies on them.
 - Update a page in the same commit as the behaviour, command, default, requirement, setting or limit it describes. [The table below](#which-page-changes-with-what) says which page that is.
-- Use backticks only for what stands in the code, and bold only for what the interface shows, word for word. Name a version only under a heading “Older builds”.
+- Use backticks only for what stands in the code, and bold only for what the interface shows, word for word. Name a version of Orbit only under a heading “Older builds”.
 - A guide that an agent wrote says so in a `> [!CAUTION]` line below the title, until a person has reviewed it.
 - No page links into the vault of a team, and examples use invented names.
 - On `orbit-collab`, the tests `rule-docs-*.test.mjs` check pages for missing translations, links, names, commands and settings.
