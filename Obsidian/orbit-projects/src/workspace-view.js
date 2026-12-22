@@ -623,7 +623,7 @@ class ProjectsView extends ItemView {
     this.focusAfterDraw = Number.isInteger(n) ? String(n) : null;
     this.invalidate();
     const p = this.panels.get(this.view.tab);
-    if (p && cacheAge(p.status().fetchedAt) >= REVALIDATE_AFTER_MS) void p.loadNow({ quiet: true });
+    if (p?.outdated()) void p.loadNow({ quiet: true });
   }
   pick(patch = {}) {
     const next = {

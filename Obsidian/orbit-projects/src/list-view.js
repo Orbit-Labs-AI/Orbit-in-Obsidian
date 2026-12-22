@@ -146,13 +146,15 @@ class ListPanel {
     };
   }
 
+  outdated() { return cacheAge(this.stored()?.fetchedAt) >= REVALIDATE_AFTER_MS; }
+
   update() {
     if (this.disposed) return;
     const key = this.key();
     if (key && this.requestedKey !== key && this.view.shownNow()) {
       const known = this.view.loadedKeys.has(key);
       this.requestedKey = key;
-      if (!known || cacheAge(this.stored()?.fetchedAt) >= REVALIDATE_AFTER_MS) void this.loadNow();
+      if (!known || this.outdated()) void this.loadNow();
     }
     this.surface.update(this.snapshot());
   }
@@ -193,7 +195,10 @@ class ListPanel {
     }, { quiet, coalesce: quiet });
   }
 
-  show(shown) { this.el.hidden = !shown; }
+  show(shown) {
+    if (shown && this.el.hidden && this.outdated()) this.requestedKey = "";
+    this.el.hidden = !shown;
+  }
 
   renderEmpty(host) {
     const view = this.view;

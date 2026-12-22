@@ -85,6 +85,25 @@ test("the rows of an unfinished first load say that they are only part, outlast 
   assert.equal(banner(), "");
 });
 
+test("going back to a tab reads its list again when it is older than 30 seconds, and not before", async t => {
+  const now = Date.now;
+  t.after(() => { Date.now = now; });
+  const pulls = [pullRequest("o/r", 9, { author: "alice" })];
+  const h = await createViewEnv({ repos: { "o/r": { pulls } } });
+  t.after(() => h.close());
+  const back = async () => {
+    h.view.pick({ tab: "issues" });
+    await h.settle();
+    pulls.unshift(pullRequest("o/r", 10 + pulls.length, { author: "alice" }));
+    h.view.pick({ tab: "pulls" });
+    await h.settle();
+    return shownRows(h.view, "pulls").length;
+  };
+  assert.equal(await back(), 1);
+  Date.now = () => now() + 31_000;
+  assert.equal(await back(), 3);
+});
+
 test("closing a pull request updates the item and the open rows even when the remaining requests are reserved for the member", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pull, pullRequest("o/r", 8, { author: "alice" })] } } });

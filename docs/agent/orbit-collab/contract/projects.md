@@ -68,7 +68,7 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 
 | What | Asked |
 | --- | --- |
-| A list | When it is first shown; every 60 seconds while it is visible |
+| A list | When it is first shown; when its tab or its state is chosen again, after 30 seconds; every 60 seconds while it is visible |
 | An issue or a pull request | When it is opened; every 60 seconds while it is visible, every 30 while its checks run |
 | The files of a pull request | When their section is opened, once for each revision |
 | The default branch and its checks | When the project is shown; when the window comes to the front, after 2 minutes |
