@@ -357,6 +357,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Admins": "管理员",
   "{members} may resolve, delete and restore others' comments (never change their words) and change others' tasks, documents and decisions.": "{members} 可以解决、删除和恢复他人的评论（但不能改动评论内容），并修改他人的任务、文档和决策。",
   "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
+  "Orbit can’t read the maintainer list in {path}; your notes are unchanged and Orbit will retry.": "无法读取 {path} 中的维护者名单，你的笔记没有改动，Orbit 会自动重试。",
+  "The maintainer list in {path} is invalid; your notes are unchanged and Orbit will retry.": "{path} 中的维护者名单格式有误，你的笔记没有改动，Orbit 会自动重试。",
   "Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).": "正文宽度：{px} px（{value}）。点击数值恢复为团队默认值（{team}）。",
   "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).":
     "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击可恢复为团队默认值（{team}）。",

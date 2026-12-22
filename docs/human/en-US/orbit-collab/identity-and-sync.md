@@ -55,15 +55,15 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
 
-Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If the settings file cannot be read, Identity keeps the last known list and tries again.
+Orbit Identity uses the maintainers verified by Orbit Sync even if each device keeps its own Identity settings. If Identity cannot read the maintainer list in `sync.json`, the status names the file. Identity keeps the last known list and tries again. Without a previous list, enforced rules keep notes with uncertain permissions read-only. A missing list alone never locks the text when rules are advisory.
 
-**Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. For example, if you changed only the priority, the new list of editors stays in place.
+**Changing a page’s priority or permissions.** Choose **Set priority and permission** from the note’s menu. If someone else changes the settings before you save, review the updated fields and save again. If you both edited the list of editors, the dialog shows both sets of additions and removals. If you switch Git accounts during the check, review the account and save again. A pending rename keeps the name of the member who made it.
 
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
-With edit rules enforced, **Orbit Sync** checks the team’s saved page settings even when the properties include YAML comments or use the older JSON format. If it cannot read the properties of a page that may be restricted, it keeps your edit on this device until it can confirm you may edit.
+With edit rules enforced, **Orbit Sync** checks the team’s saved page settings even when the properties include YAML comments or use the older JSON format. If it cannot read the properties of a page that may be restricted, it keeps your edit on this device until it can confirm you may edit. If recent renames cannot be checked, page edits wait for the next check while other files sync. After a store move, a leftover copy of a page record in the old folder no longer sets its permissions.
 
 **Orbit Sync** shows these changes as held:
 

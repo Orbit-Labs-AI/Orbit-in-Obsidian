@@ -219,8 +219,9 @@ class DocumentStore {
     }
   }
 
+  get canRead() { return this.state === "ready" || (this.complete && this.host.adminsUnavailable?.() === true); }
   announce() {
-    if (this.state !== "ready") return;
+    if (!this.canRead) return;
     const before = this.shown, now = this.records.picture();
     this.shown = now;
     this.rights = this.rightsNow();
@@ -243,7 +244,9 @@ class DocumentStore {
 
   read(path, facts = factsAt(this.app, path)) {
     if (this.renames.length && this.complete) this.noteRenames();
-    if (this.state !== "ready" || (facts.known === false && this.records.restricts(path))) return whileLoading(facts);
+    if (!this.canRead) return whileLoading(facts);
+    const pending = this.state !== "ready";
+    if ((pending || facts.known === false) && this.records.restricts(path)) return whileLoading(pending ? { ...facts, waitingForAdmins: true } : facts);
     return Object.freeze({ state: "ready", owner: facts.owner || "", ...this.records.read(path, facts) });
   }
   async runInformed(task) {
@@ -274,6 +277,7 @@ class DocumentStore {
     try { await this.readAll(); } catch (error) { this.unreadable(error); throw refusal(NOT_LOADED, "NOT_READY"); }
     this.readable();
     if (this.actor !== actor) throw refusal(OTHER_ACTOR, "CONFLICT");
+    if (this.state !== "ready") throw refusal(NOT_LOADED, "NOT_READY");
   }
 
   async owe(changes) {

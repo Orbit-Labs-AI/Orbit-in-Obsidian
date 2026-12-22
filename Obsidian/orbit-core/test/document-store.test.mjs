@@ -163,12 +163,25 @@ describe("a page's permission, editors and other facts in the shared records", (
     const bob = openDevice(vault, "bob", { admins: ["carol"], adminsKnown: () => known });
     await turns();
     assert.equal(readDocument(bob.app, PLAN).state, "loading");
+    assert.equal(readDocument(bob.app, "Notes/Other.md").state, "loading");
     known = true;
     bob.emit("orbit-identity:changed");
     assert.deepEqual([readDocument(bob.app, PLAN).state, permissionOn(bob), bob.told], ["ready", "owner", [null]]);
     vault.notes.delete(PLAN);
     assert.deepEqual([readDocument(bob.app, PLAN).state, readDocument(bob.app, "Notes/Other.md").state], ["loading", "ready"]);
     await bob.close();
+  });
+
+  it("after the maintainer file fails, pages without a policy are available but policy writes still wait", async t => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice", { adminsKnown: () => false, adminsUnavailable: () => true }));
+    t.after(() => alice.close());
+    assert.equal(readDocument(alice.app, PLAN).state, "ready");
+    await assert.rejects(save(alice, PLAN, { permission: "owner" }), refusedAs("NOT_READY"));
+    vault.put(fileOf("carol"), lineOf("carol", PLAN, { permission: "owner" }));
+    await taskStoreOf(alice.app).reload();
+    assert.equal(readDocument(alice.app, PLAN).waitingForAdmins, true);
+    assert.deepEqual(alice.told, [null, null]);
   });
 
   it("without Identity a page's own properties count, and while Identity is loading every page is restricted", () => {
