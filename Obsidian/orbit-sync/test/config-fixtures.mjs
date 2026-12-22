@@ -9,6 +9,7 @@ export const require = createRequire(import.meta.url);
 const Module = require("node:module");
 const originalLoad = Module._load;
 export const notices = [];
+class Setting {}
 
 Module._load = function loadWithObsidian(request, parent, isMain) {
   if (request === "obsidian") {
@@ -16,7 +17,7 @@ Module._load = function loadWithObsidian(request, parent, isMain) {
       Platform: { isDesktopApp: true, isMacOS: true },
       apiVersion: "1.15.1",
       Notice: class Notice { constructor(message) { notices.push(String(message)); } },
-      Setting: class Setting {},
+      Setting,
       setIcon() {},
     }, { get: (target, key) => (key in target ? target[key] : class {}) });
   }

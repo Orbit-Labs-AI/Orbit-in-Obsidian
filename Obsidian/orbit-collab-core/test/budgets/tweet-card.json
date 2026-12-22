@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 164693,
+      "main": 169688,
       "styles": 16659
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 12
+      "modulesEvaluated": 13
     },
     "bootModules": [
       "orbit-core/runtime/error-fields.js",
