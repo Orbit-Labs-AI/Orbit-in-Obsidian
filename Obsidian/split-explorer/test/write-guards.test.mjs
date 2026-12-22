@@ -85,7 +85,7 @@ test("rights lost while an Undo waits behind another change stop the whole Undo,
   await d.on(d.plugin.moveToFolder(d.items("Work/a.md", "Work/z.md"), d.item("Other")));
   const [drop] = await d.history();
   const ready = Promise.withResolvers();
-  d.plugin.moveQueue = ready.promise;
+  d.plugin.moves.moveQueue = ready.promise;
   const undo = d.plugin.undo(drop);
   await d.clock.advance(50);
   identity.state.rules = { "Work/a.md": { owners: ["ann"], editors: [] } };
@@ -131,7 +131,7 @@ test("a queued host link update rechecks the move when it finally calls the vaul
 test("a queued drop never moves a replacement or writes a section to it", async t => {
   const { d } = await team(t);
   const ready = Promise.withResolvers();
-  d.plugin.moveQueue = ready.promise;
+  d.plugin.moves.moveQueue = ready.promise;
   const queued = d.plugin.dropItems(d.items("Work/a.md"), "Other", { section: "agent" });
   await d.on(d.app.vault.delete(d.item("Work/a.md")));
   await d.on(d.app.vault.create("Work/a.md", "replacement"));

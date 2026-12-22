@@ -626,7 +626,7 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
     async settle() {
       for (let round = 0; round < 3; round += 1) {
         await clock.advance(400);
-        await clock.until(Promise.all([plugin.vaultWrite, plugin.settingsWrite, plugin.historyWrite, plugin.moveQueue].map(work => Promise.resolve(work).catch(() => {}))));
+        await clock.until(Promise.all([plugin.vaultWrite, plugin.settingsWrite, plugin.historyWrite, plugin.moves.moveQueue].map(work => Promise.resolve(work).catch(() => {}))));
       }
       if (host.errors.length) throw host.errors[0];
     },
