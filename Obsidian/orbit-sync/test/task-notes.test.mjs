@@ -54,8 +54,11 @@ describe("Orbit Sync merges a member task note task by task", () => {
     assert.ok(conflicts.every(entry => entry.kind !== "text" || !`${entry.ours}${entry.theirs}`.includes("<!-- orbit-")), "a record that offers to keep both never holds a marker");
   });
 
-  it("a note that is no task note merges as before, whatever its name", () => {
+  it("a task region selects the task merge even in a renamed note; a name alone does not", () => {
     assert.equal(String(merge("# A\n\nold\n", "# A\n\nold\nmine\n", "# B\n\nold\n").content), "# B\n\nold\nmine\n");
+    const moved = merge(base, change(1, { status: "done" }, "bob", 1)(base), change(2, { status: "done" }, "alice", 2)(base), "Notes/copy.md");
+    assert.deepEqual(states(String(moved.content)).map(([title, status]) => [title, status]), [["Task 1", "done"], ["Task 2", "done"], ["Task 3", "todo"]]);
+    assert.equal(moved.conflicts.length, 0);
     assert.equal(String(merge(base, change(1, { due: "2026-12-30" }, "bob", 1)(base), `${base}\nBelow.\n`, "Notes/copy.md").content), `${change(1, { due: "2026-12-30" }, "bob", 1)(base)}\nBelow.\n`);
   });
 });
@@ -84,8 +87,9 @@ describe("devices that change one task note at the same time", () => {
     assert.equal(records, 1);
   });
 
-  it("one creates a task while the other creates one and changes an old one: both new tasks are in the note", async t => {
-    const { text, records } = await race(t, add(11), raw => add(12)(change(1, { due: "2026-12-30" }, "bob", 2)(raw)));
+  it("two new tasks and a change to the old task immediately below both insertions all survive", async t => {
+    const { text, records } = await race(t, add(11), raw => add(12)(change(4, { due: "2026-12-30" }, "bob", 2)(raw)));
+    assert.equal(tasks.parsePersonalTasks(text).tasks.find(item => item.data.id === id(4)).data.due, "2026-12-30");
     assert.deepEqual(states(text).map(([title]) => title), ["Task 1", "Task 11", "Task 12", "Task 2", "Task 3", "Task 4"]);
     assert.equal(records, 0);
   });

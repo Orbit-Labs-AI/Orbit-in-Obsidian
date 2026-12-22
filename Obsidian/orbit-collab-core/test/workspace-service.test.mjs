@@ -1051,12 +1051,18 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
   bob.service.dispose();
 });
 
-test("boxes that a member ticks in a colleague's note are brought into the tasks at once, in that member's name", async () => {
-  const alice = await taskDevice("alice");
-  alice.put(BOBS, tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room"));
+test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
+  const alice = await taskDevice("alice"), bob = await taskDevice("bob");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  alice.put(BOBS, ticked);
+  await bob.pull(ticked);
   await alice.service.scan();
   assert.deepEqual([alice.task(), alice.task(ROOM)], [["done", "x", "done", "alice"], ["done", "x", "done", "alice"]]);
+  assert.equal(bob.note(), ticked);
+  await bob.pull(alice.note());
+  assert.equal(bob.note(), alice.note());
   alice.service.dispose();
+  bob.service.dispose();
 });
 
 test("a tick whose own device never finishes it is finished by the note owner's device after two minutes, and by no other", async t => {
