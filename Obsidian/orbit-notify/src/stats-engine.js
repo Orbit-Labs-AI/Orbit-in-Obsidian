@@ -206,7 +206,7 @@ class StatsEngine {
     ]);
     return { days, today, members, factsKey, rosterKey };
   }
-  memoKey(ctx, gen) { return JSON.stringify([ctx.days, ctx.today, gen.serial, gen.rules, gen.revision, ctx.factsKey]); }
+  memoKey(ctx, gen) { return JSON.stringify([ctx.days, ctx.today, gen.serial, gen.rules, gen.revision, gen.index.history, ctx.factsKey]); }
   async compute(opts) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try { return await this.computeOnce(opts); }
@@ -391,7 +391,7 @@ class StatsEngine {
     if (!partial) report?.({ phase: "build" });
     this.counters.builds++;
     return buildStats({
-      records: gen.days, facts, roster: this.roster(api, context.members), range: { days, to: today },
+      records: gen.days, history: gen.index.history, facts, roster: this.roster(api, context.members), range: { days, to: today },
       now, marks, project, head, tz: gen.tz, note: own.join(" "),
       measureStamp: `${context.rosterKey}:${this.host.statsVersion || 0}:${this.host.epoch || 0}:${api ? 1 : 0}`,
     });
