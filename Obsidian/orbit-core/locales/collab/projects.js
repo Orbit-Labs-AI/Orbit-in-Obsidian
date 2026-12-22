@@ -1,6 +1,8 @@
 "use strict";
 
 module.exports = Object.assign({}, require("./common"), {
+  "The pull request changed or could not be verified; nothing was submitted, so refresh and review it again.": "拉取请求有变或无法核实，未提交任何操作，请刷新后重新审阅。",
+  "GitHub did not merge the pull request.": "GitHub 没有合并这个拉取请求。",
   "The GitHub connection changed. Check the account and try again.": "GitHub 连接已变更，请核对账号后重试。",
   "Some GitHub cache files could not be cleared. Try again.": "部分 GitHub 缓存文件未能清除，请重试。",
   "The page, review or destination changed. Open Publish again.": "页面、审阅状态或发布目标有变，请重新打开发布窗口。",

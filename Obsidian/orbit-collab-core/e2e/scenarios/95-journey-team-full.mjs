@@ -367,7 +367,8 @@ export default {
 
       const approved = await bob1.eval(async () => {
         const plugin = window.app.plugins.plugins['orbit-projects'];
-        try { await plugin.postToGitHub(plugin.project('journey'), 3, { action: 'approve', body: '' }); return { ok: true }; }
+        const project = plugin.project('journey'), revision = plugin.data.item({ repo: project.repo, number: 3 });
+        try { await plugin.postToGitHub(project, 3, { action: 'approve', body: '', revision }); return { ok: true }; }
         catch (error) { return { ok: false, error: String(error?.message || error) }; }
       });
       ctx.check('bob1 approves PR #3 against mock GitHub', approved.ok === true, approved);

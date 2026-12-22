@@ -255,7 +255,7 @@ test("Approve shows on the row at once: the review chip turns from requested to 
   try {
     const chip = () => h.view.bodyEl.querySelector('.orbit-projects-row[data-number="3"] .orbit-projects-review .orbit-ui-chip');
     assert.equal(chip().dataset.tone, "orange");
-    const posting = h.plugin.postToGitHub(h.plugin.project("demo"), 3, { action: "approve", body: "" });
+    const posting = h.plugin.postToGitHub(h.plugin.project("demo"), 3, { action: "approve", body: "", revision: h.plugin.data.item({ repo: "o/r", number: 3 }) });
     await frames(h);
     assert.equal(chip()?.dataset.tone, "green", "the optimistic review shows before GitHub answers");
     await posting;

@@ -11,6 +11,7 @@ const { isBusyPhase } = require("../../orbit-core/ui/load-state");
 const { pollWhileVisible } = require("../../orbit-core/runtime/visibility");
 const { reactionsBar, reviewThreadEl } = require("../../orbit-core/projects/widgets");
 const { renderBody } = require("../../orbit-core/projects/safe-gfm");
+const { revisionKey } = require("../../orbit-core/projects/entities");
 const parts = require("./view-parts");
 
 const CHECKS_POLL_INTERVAL_MS = 30000;
@@ -97,12 +98,13 @@ class ItemPanel {
 
   openMergeDialog() {
     const { Setting } = require("obsidian");
+    const revision = this.reviewRevision;
     let method = "squash";
     dialog(this.view.app, {
       title: t("Merge pull request"), size: "narrow", cancel: true,
       primary: {
         label: t("Merge pull request"), action: "merge-confirm",
-        run: () => this.checkSession() && require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, confirmed: true }),
+        run: () => this.checkSession() && require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, revision, confirmed: true }),
       },
       onOpen: h => {
         new Setting(h.body).setName(t("Merge method")).addDropdown(d => d
@@ -158,13 +160,19 @@ class ItemPanel {
     const kind = this.entity()?.kind || null;
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
-      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
-      if (!quiet && (force || !this.extrasRequested) && data.connected()) {
-        this.extrasRequested = true;
-        void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
-      }
+      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
+      if (!quiet && force) this.inspectNext = revisionKey(res?.entity);
+      if (!this.disposed) this.requestExtras(res?.entity, force);
       return res;
     }, { quiet, coalesce: quiet });
+  }
+
+  requestExtras(entity, force = false) {
+    const key = revisionKey(entity) || entity?.kind;
+    const data = this.view.data();
+    if (!key || (!force && key === this.extrasRequested) || !data.connected()) return;
+    this.extrasRequested = key;
+    void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
   }
 
   failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
@@ -217,12 +225,18 @@ class ItemPanel {
   }
 
   drawHeader(e, detail) {
+    if (e?.head?.sha && (!this.reviewRevision || this.inspectNext === revisionKey(e))) {
+      this.reviewRevision = e;
+      this.inspectNext = "";
+    }
+    if (this.extrasRequested) this.requestExtras(e);
     if (e !== this.drawn.metaOf) {
       this.drawn.metaOf = e;
       this.metaLine.update([
         e?.author && { node: this.authorNode(e.author) },
         e?.createdAt && t("opened {time}", { time: kit.relativeTime(Date.parse(e.createdAt)) }),
         e?.kind === "pull" && (e.head?.ref || e.base?.ref) && { text: `${e.head?.ref || "?"} \u2192 ${e.base?.ref || "?"}`, className: "op-mono" },
+        e?.head?.sha && { text: e.head.sha.slice(0, 8), className: "op-mono" },
         Number.isInteger(e?.additions) && `+${e.additions} \u2212${e.deletions || 0}`,
       ].filter(Boolean));
     }
@@ -389,6 +403,11 @@ class ItemPanel {
       this.commitsSec ||= disclosure(this.sectionsEl, { title: t("Commits"), className: "orbit-projects-section", build: b => this.drawCommits(b) });
       this.commitsSec.setNote(String(detail.commits.length));
       if (this.commitsSec.built) this.drawCommits(this.commitsSec.body);
+    } else if (this.commitsSec) {
+      this.commitsSec.dispose();
+      this.commitsSec.el.remove();
+      this.commitsSec = null;
+      this.drawn.commitsList = null;
     }
   }
 
@@ -430,6 +449,13 @@ class ItemPanel {
 
   drawFiles(body) {
     const detail = this.detail();
+    const revision = revisionKey(detail?.entity);
+    if (this.drawn.filesRevision !== revision) {
+      this.diff?.dispose();
+      this.diff = null;
+      body.replaceChildren();
+      Object.assign(this.drawn, { filesRevision: revision, filesState: "", files: null });
+    }
     const files = detail?.files ?? null;
     const threads = detail?.threads || null;
     if (files) {
@@ -468,9 +494,9 @@ class ItemPanel {
     body.replaceChildren();
     skeleton(body, { shape: "rows", count: 3 });
     this.view.data().loadFiles({ repo: this.repo, number: this.number }).then(
-      () => { if (!this.disposed) { this.drawn.filesState = ""; this.view.invalidate(); } },
+      () => { if (!this.disposed && this.drawn.filesRevision === revision) { this.drawn.filesState = ""; this.view.invalidate(); } },
       () => {
-        if (!this.disposed) {
+        if (!this.disposed && this.drawn.filesRevision === revision) {
           this.drawn.filesState = "error";
           body.replaceChildren();
           this.sectionError(body, () => { this.drawn.filesState = ""; this.drawFiles(body); });
@@ -496,6 +522,7 @@ class ItemPanel {
       this.composer?.dispose();
       this.composer = null;
       if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
+      let revision;
       this.composer = composer(this.replyEl, {
         app: this.view.app, component: this.view, placeholder: t("Reply on GitHub…"), field: "body",
         submit: { label: t("Comment"), action: "comment" },
@@ -506,8 +533,11 @@ class ItemPanel {
         moreLabel: t("Review"),
         note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
-        confirm: (act, _, anchor) => (this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor)),
-        onSubmit: (act, text) => { void this.post(act, text); },
+        confirm: (act, _, anchor) => {
+          revision = this.reviewRevision || null;
+          return this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor);
+        },
+        onSubmit: (act, text) => { void this.post(act, text, revision); },
       });
       if (offline) {
         for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
@@ -521,19 +551,19 @@ class ItemPanel {
   confirmPost(act, anchor) {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
-  post(act, text) {
+  post(act, text, revision = this.reviewRevision) {
     if (this.disposed || this.session !== this.view.plugin.sessionKey?.() || this.posting.has(act)) return Promise.resolve(false);
     this.posting.add(act);
-    return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => {
+    return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
       return false;
     }).finally(() => { this.posting.delete(act); });
   }
   async retryPost(e, h) {
-    const act = actionOfFailed(e);
+    const act = actionOfFailed(e), revision = this.reviewRevision || null;
     if (!(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
     this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
-    await this.post(act, e.body || "");
+    await this.post(act, e.body || "", revision);
   }
   editFailed(e) {
     this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });

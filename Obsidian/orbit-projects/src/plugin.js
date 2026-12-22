@@ -590,11 +590,11 @@ class OrbitProjectsPlugin extends Plugin {
     const v = String(this.connection.state().login || "").toLowerCase();
     return Boolean(v && (this.reviewedThisSession.has(itemKeyOf(r, n)) || Object.hasOwn(this.dataLayer?.item({ repo: r, number: n })?.review?.latest || {}, v)));
   }
-  async postToGitHub(project, number, { action, body = "" } = {}) {
+  async postToGitHub(project, number, { action, body = "", revision } = {}) {
     const repo = project.repo;
     const text = String(body || "");
     if (action === "comment") await this.data.comment({ repo, number, body: text });
-    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
+    else if (action === "approve" || action === "changes") await this.data.review({ repo, number, revision, event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
     else throw new Error(t("Unknown action."));
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
