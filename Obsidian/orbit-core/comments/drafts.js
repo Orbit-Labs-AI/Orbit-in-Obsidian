@@ -14,7 +14,7 @@ const filled = s => typeof s === "string" && s.trim().length > 0;
 const plain = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const pick = (src, fields) => Object.fromEntries(fields.filter(f => src[f] !== undefined).map(f => [f, src[f]]));
 const timeOf = at => (Number.isFinite(at) ? at : Date.parse(at || "") || 0);
-const joined = (a, b) => (filled(a) && filled(b) && a !== b ? `${a}\n\n${b}` : filled(b) ? b : a);
+const joined = (a, b) => (filled(a) && filled(b) ? `${a}\n\n${b}` : filled(b) ? b : a);
 
 class KeptDrafts extends Map {
   constructor(onChange = null) { super(); this.onChange = onChange; }
@@ -24,7 +24,7 @@ class KeptDrafts extends Map {
   restore(k, { text = "", pendingPosts = [], editDrafts = {}, editId = "", ...rest }) {
     if (!super.has(k)) super.set(k, { text: "", open: false, parentId: "" });
     const d = super.get(k);
-    if (filled(text)) Object.assign(d, filled(d.text) ? {} : rest, { text: joined(text, d.text) });
+    if (filled(text) && text !== d.text) Object.assign(d, filled(d.text) ? {} : rest, { text: joined(text, d.text) });
     if (pendingPosts.length) d.pendingPosts = [...pendingPosts, ...(d.pendingPosts || [])];
     if (Object.keys(editDrafts).length) d.editDrafts = { ...editDrafts, ...d.editDrafts };
     d.editId ||= editId;
@@ -203,4 +203,4 @@ function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn,
   };
 }
 
-module.exports = { KeptDrafts, ComposeDrafts, draftKeeper, samePassage, hiddenOf, landed };
+module.exports = { KeptDrafts, ComposeDrafts, draftKeeper, samePassage, hiddenOf, landed, joined };
