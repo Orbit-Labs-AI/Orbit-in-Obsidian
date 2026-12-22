@@ -108,24 +108,27 @@ async function unloadBuild(app, id, signal) {
   if (plugins.plugins[id]) delete plugins.plugins[id];
 }
 
-async function enableBuild(app, id, { rollback = null, undo = null, signal } = {}) {
+async function enableBuild(app, id, { attempt, signal } = {}) {
   const plugins = app.plugins;
   const enable = async () => {
     await unloadBuild(app, id, signal);
     try { return Boolean(await pluginCall(app, id, () => plugins.enablePlugin(id), signal)); }
     catch (e) { if (e?.code === PLUGIN_TIMEOUT) throw e; return false; }
   };
-  if (await enable()) return { ok: true, rolledBack: false };
+  if (await enable()) {
+    await attempt?.started();
+    return { ok: true, rolledBack: false };
+  }
   let back = false;
-  try { back = Boolean(await rollback?.()); } catch {}
+  try { back = Boolean(await attempt?.rollback()); } catch {}
   if (!back) return { ok: false, rolledBack: false };
   try { await plugins.loadManifests?.(); } catch {}
   if (await enable()) return { ok: true, rolledBack: true };
-  try { await undo?.(); await plugins.loadManifests?.(); } catch {}
+  try { await attempt?.undo(); await plugins.loadManifests?.(); } catch {}
   return { ok: false, rolledBack: false };
 }
 
-async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null, settleMs = PLUGIN_SETTLE_WAIT_MS, rollback = null, undo = null, signal }) {
+async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null, settleMs = PLUGIN_SETTLE_WAIT_MS, capture, signal }) {
   const res = { enabled: [], disabled: [], skipped: [], failed: [], rolledBack: [] }, plugins = app.plugins;
   if (!Array.isArray(list) || !plugins?.enablePlugin || (plugins.isEnabled && !plugins.isEnabled())) return res;
   const settled = await pluginsSettled(plugins, settleMs), loading = settled ? "" : plugins.loadingPluginId;
@@ -148,10 +151,12 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
       res.skipped.push({ id, reason: "version", version: m.minAppVersion, name: m.name || id });
       continue;
     }
-    const key = await buildKey(app, m);
+    const attempt = await capture?.(id);
+    if (attempt === false) { res.skipped.push({ id, reason: "unverified" }); continue; }
+    const key = attempt?.key || await buildKey(app, m);
     if (failed.get(id) === key) { res.failed.push({ id, error: "load" }); continue; }
     let ok, rolledBack;
-    try { ({ ok, rolledBack } = await enableBuild(app, id, { rollback: () => rollback?.(id), undo: () => undo?.(id), signal })); }
+    try { ({ ok, rolledBack } = await enableBuild(app, id, { attempt, signal })); }
     catch (e) {
       if (e?.code !== PLUGIN_TIMEOUT) throw e;
       res.failed.push({ id, error: "timeout" });
@@ -224,7 +229,7 @@ const sideLeaf = (app, place) => (
 );
 const registered = (app, type) => Boolean(app.viewRegistry?.getViewCreatorByType?.(type) || app.viewRegistry?.viewByType?.[type]);
 
-async function reloadPlugin(app, id, between = null, { rollback = null, undo = null, busy = null, settleMs = PLUGIN_SETTLE_WAIT_MS, resume = null, signal } = {}) {
+async function reloadPlugin(app, id, between = null, { capture, busy = null, settleMs = PLUGIN_SETTLE_WAIT_MS, resume = null, signal } = {}) {
   const plugins = app.plugins;
   if (!plugins?.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
   if (!(await pluginsSettled(plugins, settleMs))) return { reloaded: false, error: "loading" };
@@ -243,7 +248,8 @@ async function reloadPlugin(app, id, between = null, { rollback = null, undo = n
     lost = resume || before.filter(x => x.state?.type && !registered(app, x.state.type) && (!attached.has(x.leaf) || x.leaf.getViewState().type !== x.state.type));
   } finally {
     try { await plugins.loadManifests?.(); } catch {}
-    ({ ok, rolledBack } = await enableBuild(app, id, { rollback, undo, signal }));
+    const attempt = await capture?.(id);
+    if (attempt !== false) ({ ok, rolledBack } = await enableBuild(app, id, { attempt, signal }));
   }
   const extra = betweenError ? { betweenError } : {};
   return ok ? { reloaded: true, restored: await restoreLeaves(app, lost), rolledBack, ...extra } : { reloaded: false, error: "load", rolledBack, lost, ...extra };

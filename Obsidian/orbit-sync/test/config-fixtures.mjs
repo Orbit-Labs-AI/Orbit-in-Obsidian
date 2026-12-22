@@ -144,7 +144,7 @@ export function configSyncFor(dir, { git, login = "", members = [], plugins = pl
   };
   printsAs(app, describeApp);
   if (identity) plugins.plugins["orbit-identity"] ||= { api };
-  const plugin = { app, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, engine: engine || { git }, local: { enabled: true }, render() {}, log: { info() {}, warn() {}, error() {} } };
+  const plugin = { app, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, engine: engine || deviceEngine(dir, git), local: { enabled: true }, render() {}, log: { info() {}, warn() {}, error() {} } };
   const config = new ConfigSync(plugin);
   config.running = true;
   return { config, app, adapter, plugin };
