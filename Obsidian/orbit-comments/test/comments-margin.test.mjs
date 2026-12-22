@@ -57,6 +57,48 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+test("opening the sidebar moves the margin draft with its capture and text to a single popover", async t => {
+  const { scene, rail, draft } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  rail.setHandedOff(true);
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 1);
+  assert.ok(opened[0] === draft.capture);
+  assert.equal(opened[0].draft.text, "A comment worth keeping");
+  assert.ok(!rail.draft);
+  rail.setHandedOff(false);
+  assert.ok(!rail.draft);
+});
+
+test("opening the sidebar never replaces a different draft already open in the popover", async t => {
+  const { scene, rail } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { current: { capture: {} }, compose: capture => opened.push(capture) };
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 0);
+  assert.deepEqual(scene.plugin.unsent, ["A comment worth keeping"]);
+});
+
+test("a margin comment already being sent is not offered to send a second time when the sidebar opens", async t => {
+  const write = deferred();
+  const { scene, rail, draft } = draftScene(() => write.promise);
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  const sending = draft.post();
+  rail.setHandedOff(true);
+  write.resolve({ id: "saved" });
+  await sending;
+  assert.equal(opened.length, 0);
+  assert.equal(scene.plugin.posts.length, 1);
+  assert.deepEqual(keptTexts(scene.plugin), []);
+});
+
 test("Sending a margin comment shows it in place at once and keeps its text until the journal holds the thread", async () => {
   const write = deferred();
   const { scene, rail, editor, draft } = draftScene(() => write.promise);

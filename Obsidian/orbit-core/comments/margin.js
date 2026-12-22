@@ -736,6 +736,7 @@ class MarginRail {
     }
     this.handedOff = on;
     this.cls("is-handed-off", on);
+    if (on) this.draftToPopover();
     if (this.mode === "reserve") this.reserve(true, this.plugin.settings?.marginWidth || 280);
     if (!on && this.reopenAfterHandOff && this.foldable && this.shown) {
       this.reopenAfterHandOff = false;
@@ -960,10 +961,15 @@ class MarginRail {
 
   draftToPopover() {
     const d = this.draft;
-    if (!d || this.shown || d.busy) return;
-    const cap = d.capture, anchor = this.adapter.scroller;
+    if (!d || (this.shown && !this.handedOff) || d.busy) return;
+    const cap = d.capture;
     this.finishDraft(d);
-    void this.plugin.run(async () => { this.plugin.popover.compose(cap, anchor); });
+    const opened = safe(() => {
+      if (this.plugin.popover.current?.capture) return false;
+      this.plugin.popover.compose(cap, this.adapter.scroller);
+      return true;
+    }, false);
+    if (!opened) this.plugin.commentUnsent(cap);
   }
 
   popover(id) {
