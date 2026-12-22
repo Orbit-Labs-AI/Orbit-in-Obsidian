@@ -56,6 +56,7 @@ const holder = doc => doc.createElement("span");
 const sepOf = () => language() === "en" ? ", " : "、";
 const boardDropEpochs = new WeakMap();
 const commentCountsBySnap = new WeakMap();
+const projectedHeads = new WeakMap();
 
 function dropState(board) {
   if (!board) return null;
@@ -105,7 +106,7 @@ function groupIcon(view, field, group, doc) {
 }
 
 const iconKey = spec => !spec ? "" : typeof spec === "string" ? spec : spec.nodeType === 1 ? "el" : JSON.stringify(spec);
-const shownValue = (rec, field) => field === "archived" ? Boolean(rec?.values?.archived) : rec?.values?.[field] ?? "";
+const shownValue = (rec, field) => field === "archived" ? Boolean(rec?.values?.archived) : field === "assignees" ? assigneesOf(rec) : rec?.values?.[field] ?? "";
 const sameField = (field, a, b) => same(a, b) || (field === "priority" && (a || "none") === (b || "none"));
 
 function commentCounts(snapshot) {
@@ -126,9 +127,15 @@ function showsEdit(rec, { values = {}, assignees = null } = {}) {
   return !assignees || same(assigneesOf(rec), assignees);
 }
 
-const overlaid = (rec, { values = {}, assignees = null } = {}) => rec?.values
-  ? { ...rec, values: { ...rec.values, ...values }, ...(assignees ? { assignees: [...assignees] } : {}) }
+const overlaid = (rec, { values = {}, assignees = null }, heads) => rec?.values
+  ? { ...rec, heads, values: { ...rec.values, ...values }, ...(assignees ? { assignees: [...assignees] } : {}) }
   : rec;
+
+function editResult(api, current, guard, overlay, saved) {
+  const result = guard?.noop ? current : saved;
+  if (guard && result?.id === current.id && Array.isArray(result.heads) && showsEdit(result, overlay)) guard.accepted = [...result.heads];
+  return api.get("task", current.id) || null;
+}
 
 function projectEdit(overlay, rec) {
   if (!rec?.values) return false;
@@ -302,6 +309,7 @@ const tasksPanel = {
     const members = new Set(memberEntries(snapshot).map(([id]) => id));
     const all = taskIndexOf(snapshot.tasks)?.byId || new Map(snapshot.tasks.map(r => [r.id, r]));
     const shown = this.editLayer ? tasks.map(r => this.editLayer.apply(r.id, r)) : tasks;
+    if (this.optimistic?.size && this.state.sortBy === "rank") shown.sort(this.taskOrder("tasks"));
     if (this.optimistic instanceof Map && this.optimistic.size) {
       const live = new Set(this.editLayer ? this.editLayer.patches().map(e => e.key) : []);
       for (const k of [...this.optimistic.keys()]) if (!live.has(k)) this.optimistic.delete(k);
@@ -950,10 +958,11 @@ const tasksPanel = {
   optimisticEdit(task, overlay, write) {
     const { optimistic } = require("../../orbit-core/ui/optimistic");
     const layer = editLayerOf(this);
-    const guard = { before: null, noop: false };
+    const guard = { before: null, noop: false, accepted: null }, heads = [...task.heads];
+    projectedHeads.set(heads, guard);
     const edit = optimistic(layer, {
       key: task.id,
-      patch: rec => overlaid(rec, overlay),
+      patch: rec => overlaid(rec, overlay, heads),
       write: () => Promise.resolve(write(guard, overlay)).then(after => {
         if (after?.id === task.id) layer.apply(task.id, after);
         return after;
@@ -981,16 +990,17 @@ const tasksPanel = {
   },
 
   optimisticMutate(id, expectedHeads, preview, commit) {
-    const write = guard => this.serializeEdit(async () => {
+    const write = (guard, overlay) => this.serializeEdit(async () => {
       const { api, current } = await this.editable(id, expectedHeads);
       if (guard) guard.before = current.heads;
       const patch = await commit(api, current, guard);
-      if (patch && Object.keys(patch).length) await api.mutate("task", id, patch, { expectedHeads });
+      let saved;
+      if (patch && Object.keys(patch).length) saved = await api.mutate("task", id, patch, { expectedHeads: current.heads });
       else if (guard) guard.noop = true;
       this.plugin.notify();
-      return api.get("task", id) || null;
+      return editResult(api, current, guard, overlay, saved);
     });
-    const shown = this.shownTask(id);
+    const shown = this.projectedTask(id);
     let values = null;
     try { values = shown && same(expectedHeads, shown.heads) ? preview(shown) : null; } catch {}
     return values && Object.keys(values).length
@@ -1003,8 +1013,8 @@ const tasksPanel = {
       const exec = async () => {
         const { api, current } = await this.editable(task.id);
         guard.before = current.heads;
-        await change(api, current, guard, rec => { if (projectEdit(shown, rec)) this.plugin.notify?.(); });
-        return api.get("task", current.id) || null;
+        const saved = await change(api, current, guard, rec => { if (projectEdit(shown, rec)) this.plugin.notify?.(); });
+        return editResult(api, current, guard, shown, saved);
       };
       if (!label) return exec();
       let after = null;
@@ -1026,11 +1036,11 @@ const tasksPanel = {
         if (!sameField(f, shownValue(current, f), v)) throw new Error("The task changed since it was displayed. Review it and try again.");
       }
       if (toggle) {
-        if ((current.values.status === "done") !== (values.status === "done")) await api.workspace.toggleTask(current.id, current.heads);
-        else guard.noop = true;
+        if ((current.values.status === "done") !== (values.status === "done")) return api.workspace.toggleTask(current.id, current.heads);
+        guard.noop = true;
         return;
       }
-      await api.mutate("task", current.id, values, { expectedHeads: current.heads, onPending });
+      return api.mutate("task", current.id, values, { expectedHeads: current.heads, onPending });
     });
   },
 
@@ -1042,7 +1052,7 @@ const tasksPanel = {
         guard.noop = true;
         return;
       }
-      await api.mutate("task", current.id, current.source ? { assignees: next } : { assignee: next[0] || "" }, { expectedHeads: current.heads, onPending });
+      return api.mutate("task", current.id, current.source ? { assignees: next } : { assignee: next[0] || "" }, { expectedHeads: current.heads, onPending });
     });
   },
 
@@ -1057,7 +1067,9 @@ const tasksPanel = {
       throw new Error(expectedHeads !== null ? "The task is missing or has unresolved conflicts. Refresh and resolve it before moving." : "This task is no longer available.");
     }
     if (current.source?.path) await assertNoteAccess(this.plugin.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
-    if (expectedHeads !== null && (!expectedHeads || !same(expectedHeads, current.heads))) {
+    const previous = projectedHeads.get(expectedHeads);
+    const heads = previous ? previous.accepted : expectedHeads;
+    if (expectedHeads !== null && (!heads || !same(heads, current.heads))) {
       throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
     }
     const lock = this.taskLock(current, this.plugin.snapshot());
@@ -1118,7 +1130,8 @@ const tasksPanel = {
       this.renderData();
       return;
     }
-    const sibs = item.siblings;
+    const sibs = item.siblings.includes(task) ? item.siblings
+      : item.siblings.map(r => r.id === task.id ? task : r).sort(this.taskOrder("tasks"));
     const idx = sibs.findIndex(r => r.id === task.id);
     if (idx + step < 0 || idx + step >= sibs.length) return;
     this.pendingFocusKey = row.dataset.focusKey;
@@ -1356,7 +1369,8 @@ const tasksPanel = {
         e.preventDefault();
         return;
       }
-      this.plugin.holdDrag(this, task.id, { heads: [...task.heads], lane: item.groupKey });
+      const heads = projectedHeads.has(task.heads) ? task.heads : [...task.heads];
+      this.plugin.holdDrag(this, task.id, { heads, lane: item.groupKey });
       e.dataTransfer.setData(DRAG_TYPE, task.id);
       e.dataTransfer.effectAllowed = "move";
       node.classList.add("is-dragging");
@@ -1487,11 +1501,15 @@ const tasksPanel = {
 
   dropField() { return this.layout === "table" ? "none" : this.state.groupBy; },
   shownTask(id) { return taskIndexOf(this.plugin.snapshot?.()?.tasks)?.byId.get(id) || null; },
+  projectedTask(id) {
+    const live = this.shownTask(id);
+    return live && this.editLayer ? this.editLayer.apply(id, live) : live;
+  },
   runTask(label, action, control) { return this.plugin.run(label, action, control, this); },
   openEditor(record, defaults = {}) { new (require("./task-modals").TaskEditorModal)(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open(); },
 
   dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
-    const task = this.shownTask(id);
+    const task = this.projectedTask(id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
     if (task && inGroup(task, field, groupKey)) {
       if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" }, null, field);

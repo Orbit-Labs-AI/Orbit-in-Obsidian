@@ -1335,8 +1335,16 @@ class TaskDetailPane {
       run: this.runAttempt,
       openDoc: target => this.openThenClose(() => this.plugin.openNote(target)),
       onMove: editable && personal ? order => this.saveField("links", order, null, rec, "Change order") : null,
-      onRemove: editable ? p => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(l => l !== p) : "", null, rec); } : null,
-      onAdd: (paths, add) => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? [...links, ...paths].slice(0, MAX_LINKS) : paths[0] || "", add, rec); },
+      onRemove: editable ? p => {
+        this.pendingFocus = "documents-add";
+        if (personal) this.changeItems("links", [p], []);
+        else this.saveField("note", "", null, rec);
+      } : null,
+      onAdd: (paths, add) => {
+        this.pendingFocus = "documents-add";
+        if (personal) this.changeItems("links", [], paths, add);
+        else this.saveField("note", paths[0] || "", add, rec);
+      },
     });
   }
 
@@ -1435,14 +1443,14 @@ class TaskDetailPane {
     if (editable) {
       qBtn(hdr, "Add prerequisites", () => pickRelatedTasks(this.app, this.plugin, {
         kind: "blocks", ends: tk => [tk.id, rec.id], exclude: [rec.id], selected: blockedBy, multiple: true, title: "Blocked by",
-        onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", mergeOrder(blockedBy, ids), null, rec); },
+        onApply: ids => { this.pendingFocus = "blocked-add"; this.changeItems("blockedBy", blockedBy, ids); },
       }), { focus: "blocked-add" });
     }
     this.list(this.prerequisites, {
       rows: blockedBy.map(id => taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? this.openTaskOf(id) : null)),
       focusKey: "blocked", empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite",
       onMove: editable ? order => this.saveField("blockedBy", order, null, rec, "Change order") : null,
-      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(i => i !== id), null, rec); } : null,
+      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.changeItems("blockedBy", [id], []); } : null,
     });
     if (!blocking.length) return;
     element(this.prerequisites, "h4", "orbit-board-subheading", "Blocking");
@@ -1472,7 +1480,7 @@ class TaskDetailPane {
   }
 
   unlinkMention(rec, id) {
-    return this.guardedSave(rec.id, c => same(c.values?.mentions || [], rec.values.mentions || []), async ({ api, current }) => {
+    return this.guardedSave(rec.id, c => c.values?.mentions?.includes(id), async ({ api, current }) => {
       await api.workspace.linkMention(id, rec.id, current.heads, false);
       this.plugin.notify();
     });
@@ -1528,7 +1536,12 @@ class TaskDetailPane {
       if (!editable && !(f === "labels" ? (v.labels || []).length : v[f])) continue;
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
-        const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec));
+        let shown = v[f];
+        const el = makeRichField(f, this.plugin, cell, shown, next => {
+          if (f === "labels") this.changeItems(f, shown || [], next);
+          else this.saveField(f, next, null, { ...rec, values: { ...v, [f]: shown } });
+          shown = next;
+        });
         if (el.restoreDraft) {
           this.pickers[f] = el;
           el.restoreDraft(this.drafts[f]);
@@ -1585,6 +1598,16 @@ class TaskDetailPane {
     if (editable && (v.owner === snap.actor || adminState(this.app).admin)) row("permission", "Permissions", picker("permission", permEntries(), v.permission || "team"));
     else if (v.permission && v.permission !== "team") row("permission", "Permissions", cell => text(cell, fieldValue("permission", v.permission)));
     if (v.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, v.owner, null); });
+  }
+
+  changeItems(field, before, after, ctrl = null) {
+    const removed = before.filter(item => !after.includes(item));
+    const added = after.filter(item => !before.includes(item));
+    void this.attempt(SAVE_LABELS[field], () => this.guardedSave(this.id, null, ({ api, current }) => {
+      const list = current.values[field] || [];
+      const next = [...list.filter(item => !removed.includes(item)), ...added.filter(item => !list.includes(item))];
+      if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, { expectedHeads: current.heads });
+    }), ctrl);
   }
 
   saveField(field, next, ctrl, rec, label = "") {
