@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-08
+updated: 2026-12-22
 origin: agent
 status: review
 ---
@@ -75,7 +75,7 @@ Raw Git merges line-by-line, turning two harmless typo fixes in the same paragra
 - **Structured YAML frontmatter merge**: Independent property updates (such as one teammate updating `status` while another adds a tag) reconcile key-by-key while preserving valid frontmatter formatting.
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
-When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note.
+When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note. An old conflict never takes away newer work: when the file changed after the conflict, the choice is refused and you decide by hand.
 
 ### Undo-Safe Live Editor Patching
 

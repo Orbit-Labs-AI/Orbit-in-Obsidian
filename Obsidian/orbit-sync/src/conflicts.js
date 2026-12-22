@@ -1,7 +1,9 @@
 "use strict";
 
-const { Modal } = require("obsidian");
+const { Modal, Notice } = require("obsidian");
+const { isDeepStrictEqual } = require("node:util");
 const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
 const { formatJson, matches, tokens } = require("./merge");
@@ -15,7 +17,9 @@ registerCatalogs([
 
 const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const LINES_COMPACT = 3, LONG_TEXT = 160;
+const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16, PROPERTIES = /^---\n[\s\S]*?\n---(?=\n|$)/;
+const CHANGED_SINCE = "This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.";
+const NOT_KNOWN_YET = "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.";
 const leadBom = s => (s.charCodeAt(0) === 0xfeff ? 1 : 0);
 const str = v => (typeof v === "string" ? v : "");
 const fileName = p => String(p || "").split("/").pop();
@@ -33,6 +37,12 @@ function validRecord(v) {
   };
 }
 
+function atItsPlace(text, at, { kind, quote, prefix, suffix }) {
+  if (kind === "frontmatter") return at < (PROPERTIES.exec(text)?.[0].length ?? 0);
+  const before = prefix.slice(-NEIGHBOUR), after = suffix.slice(0, NEIGHBOUR);
+  return !(before || after) || Boolean(before && text.slice(0, at).endsWith(before)) || Boolean(after && text.startsWith(after, at + quote.length));
+}
+
 function locatePassage(raw, rec) {
   const text = normalized(raw);
   if (rec.quote.trim() && rec.quote.length <= 4000) {
@@ -46,7 +56,7 @@ function locatePassage(raw, rec) {
     } catch {}
   }
   const unique = n => { const at = text.indexOf(n); return at >= 0 && text.indexOf(n, at + 1) < 0 ? at : -1; };
-  if (rec.quote) { const at = unique(rec.quote); return at >= 0 ? { from: at, to: at + rec.quote.length } : null; }
+  if (rec.quote) { const at = unique(rec.quote); return at >= 0 && atItsPlace(text, at, rec) ? { from: at, to: at + rec.quote.length } : null; }
   if (rec.prefix || rec.suffix) { const at = unique(rec.prefix + rec.suffix); return at >= 0 ? { from: at + rec.prefix.length, to: at + rec.prefix.length } : null; }
   return null;
 }
@@ -136,11 +146,31 @@ class ConflictStore {
       logins: [...new Set([r.oursLogin, r.theirsLogin].filter(Boolean))], at: r.at, kind: r.kind, copyPath: r.copyPath,
     };
   }
-  async deletePath(p) {
-    if (!p) return;
+  async deletePath(p, removeFile = f => this.app.vault.delete(f)) {
     const f = this.app.vault.getAbstractFileByPath(p);
-    if (f) await this.app.vault.delete(f);
+    if (f) await removeFile(f);
     else if (this.app.vault.adapter?.exists && await this.app.vault.adapter.exists(p)) await this.app.vault.adapter.remove(p);
+  }
+  trash(file) {
+    const { fileManager, vault } = this.app;
+    return typeof fileManager?.trashFile === "function" ? fileManager.trashFile(file) : vault.trash(file, true);
+  }
+  async changedSince(rec, p) {
+    const folders = [this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`);
+    try { return await this.plugin.engine.changedSince([...new Set([this.files.get(rec.id), ...folders])].filter(Boolean), p); } catch { return null; }
+  }
+  async saveTyping(file) { if (await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED)); }
+  async assertUntouched(rec, file) {
+    const stamp = async () => { const s = await this.app.vault.adapter.stat?.(file.path); return `${s?.mtime}:${s?.size}`; };
+    await this.saveTyping(file);
+    const seen = await stamp(), changed = await this.changedSince(rec, file.path);
+    if (changed === null) throw new Error(t(NOT_KNOWN_YET));
+    if (changed || await stamp() !== seen) throw new Error(t(CHANGED_SINCE));
+  }
+  async dropCopy(rec) {
+    if (!rec.copyPath) return;
+    if (await this.changedSince(rec, rec.copyPath)) new Notice(t("The other version was edited after the conflict, so it stays as a file of its own: {path}", { path: rec.copyPath }), 12000);
+    else await this.deletePath(rec.copyPath, copy => this.trash(copy));
   }
   async remove(rec) {
     await this.deletePath(this.files.get(rec.id) || `${this.folder}/${rec.id}.json`);
@@ -175,14 +205,18 @@ class ConflictStore {
     }
     if (!["keep", "theirs", "both"].includes(choice)) fail("Choose keep, theirs or both.");
     if (choice === "keep") {
-      if (rec.kind !== "moved" && rec.copyPath) await this.deletePath(rec.copyPath);
+      if (rec.kind !== "moved") await this.dropCopy(rec);
       return this.remove(rec);
     }
     const file = this.app.vault.getAbstractFileByPath(rec.path);
     if (rec.kind === "moved" || rec.kind === "special") fail("Only one version of this file can stay.");
     if (rec.kind === "deleted") {
       if (choice !== "theirs") fail("Only one version of this file can stay.");
-      if (file?.extension !== undefined) await this.app.vault.delete(file);
+      if (file?.extension !== undefined) {
+        await this.assertUntouched(rec, file);
+        await this.trash(file);
+      }
+      if (await adapter?.exists?.(rec.path)) fail("The file was not deleted, so this conflict stays open.");
       return this.remove(rec);
     }
     if (rec.kind === "binary") {
@@ -190,9 +224,11 @@ class ConflictStore {
       if (!copy) fail("The other version's copy is gone.");
       if (choice === "theirs") {
         const data = await this.app.vault.readBinary(copy);
-        if (file) await this.app.vault.modifyBinary(file, data);
-        else await this.app.vault.createBinary(rec.path, data);
-        await this.app.vault.delete(copy);
+        if (file) {
+          await this.assertUntouched(rec, file);
+          await this.app.vault.modifyBinary(file, data);
+        } else await this.app.vault.createBinary(rec.path, data);
+        await this.trash(copy);
       }
       return this.remove(rec);
     }
@@ -200,12 +236,18 @@ class ConflictStore {
     if (rec.kind === "json") {
       if (choice !== "theirs" || !rec.pointer) fail("Only one version of a setting can stay.");
       const target = await this.jsonTheirs(rec);
-      await this.app.vault.process(file, raw => formatJson(setAt(JSON.parse(raw), rec.pointer, target.value, target.remove, !rec.ours), raw));
-      if (rec.copyPath) await this.deletePath(rec.copyPath);
+      if (!rec.ours) await this.assertUntouched(rec, file);
+      await this.app.vault.process(file, raw => {
+        const root = JSON.parse(raw), now = getAt(root, rec.pointer);
+        if (rec.ours && now.found && ![JSON.parse(rec.ours), target.value].some(v => isDeepStrictEqual(now.value, v))) fail(CHANGED_SINCE);
+        return formatJson(setAt(root, rec.pointer, target.value, target.remove, !rec.ours), raw);
+      });
+      await this.dropCopy(rec);
     } else {
       if (!rec.theirs && !rec.copyPath && choice === "both") fail("The other version is empty.");
       if (!rec.theirs && rec.copyPath) fail("The other version is too long to insert here. Compare it with the copy {path}.", { path: rec.copyPath });
-      await this.edit(file, rec, (text, at) => {
+      await this.saveTyping(file);
+      await this.rewrite(file, rec, (text, at) => {
         if (choice === "theirs") return { from: at.from, to: at.to, insert: rec.theirs };
         const kept = text.slice(at.from, at.to), gap = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
         return { from: at.to, to: at.to, insert: gap + rec.theirs + (rec.theirs.endsWith("\n") || text.slice(at.to).startsWith("\n") ? "" : "\n") };
@@ -213,21 +255,11 @@ class ConflictStore {
     }
     await this.remove(rec);
   }
-  async edit(file, rec, change) {
-    const view = this.app.workspace.getLeavesOfType("markdown").map(l => l.view).find(v => v?.file?.path === file.path && v.editor);
-    const apply = raw => {
+  rewrite(file, rec, change) {
+    return this.app.vault.process(file, raw => {
       const text = normalized(raw), at = locatePassage(raw, rec);
       if (!at) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
-      return { text, ...change(text, at) };
-    };
-    if (view) {
-      const ed = view.editor, raw = ed.getValue(), res = apply(raw), shift = leadBom(raw);
-      ed.replaceRange(res.insert, ed.offsetToPos(res.from + shift), ed.offsetToPos(res.to + shift));
-      await view.save?.();
-      return;
-    }
-    await this.app.vault.process(file, raw => {
-      const res = apply(raw), next = res.text.slice(0, res.from) + res.insert + res.text.slice(res.to);
+      const { from, to, insert } = change(text, at), next = text.slice(0, from) + insert + text.slice(to);
       return (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next);
     });
   }

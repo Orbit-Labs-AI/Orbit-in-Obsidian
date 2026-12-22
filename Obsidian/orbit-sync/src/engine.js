@@ -1596,6 +1596,12 @@ class SyncEngine {
       ...(c.pointer !== undefined ? { pointer: c.pointer } : {}), ...(c.deletedBy ? { deletedBy: c.deletedBy } : {}), ...extra,
     };
   }
+  async changedSince(records, p) {
+    const env = { GIT_OPTIONAL_LOCKS: "0" };
+    const added = await this.git.text(["log", "--no-show-signature", "--full-history", "-m", "--topo-order", "--diff-filter=A", "--format=%H", "HEAD", "--", ...records], { env });
+    const first = added.trim().split("\n").at(-1);
+    return first ? (await this.git.run(["diff", "--quiet", "--no-ext-diff", first, "--", p], { env, ok: [0, 1] })).code === 1 : null;
+  }
   capConflictItem(item, theirs, at) {
     if (!CAP_FIELDS.some(k => capText(item[k]) === null)) return false;
     if (!item.copyPath) item.copyPath = copyPath(item.path, item.theirsLogin, new Date(at));
