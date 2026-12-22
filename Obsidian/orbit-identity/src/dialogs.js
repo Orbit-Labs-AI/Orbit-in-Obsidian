@@ -622,7 +622,13 @@ class DocumentPolicyModal extends IdentityModal {
     if (!this.draft.editors.length) span(this.editorsList, "orbit-identity-muted", t("No editors chosen"));
   }
   refreshDraft(doc) {
-    this.draft = { priority: doc.priority, permission: doc.permission, editors: [...doc.editors], ...this.patch() };
+    const patch = this.patch(), editors = new Set(doc.editors);
+    if (patch.editors) {
+      const before = new Set(this.base.editors), chosen = new Set(patch.editors);
+      for (const login of before) if (!chosen.has(login)) editors.delete(login);
+      for (const login of chosen) if (!before.has(login)) editors.add(login);
+    }
+    this.draft = { priority: doc.priority, permission: doc.permission, ...patch, editors: [...editors] };
     this.base = doc;
   }
   patch() {

@@ -111,6 +111,27 @@ test("until the permissions have been read, a page is closed to everybody whom t
   assert.equal(verdict(host, "bob"), "may edit");
 });
 
+test("retrying an editor list applies both members' additions and removals and shows them before saving", async t => {
+  const owner = await device(t, "alice", VAULT);
+  await save(owner, { permission: "participants", editors: ["eve", "frank"] });
+  const mine = await device(t, "carol", Object.fromEntries(owner.vault.files));
+  mine.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = mine.state.modals.at(-1);
+  await mine.settle();
+  form.draft.editors = ["frank", "dave", "grace"];
+  await save(owner, { editors: ["eve", "bob", "grace"] });
+  for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await mine.vault.adapter.write(file, text);
+  const { taskStoreOf, readDocument } = mine.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(mine.app).reload();
+  await form.submit();
+  assert.equal(form.closed, false);
+  const expected = ["bob", "dave", "grace"];
+  assert.deepEqual([...form.draft.editors].sort(), expected);
+  await form.submit();
+  assert.equal(form.closed, true);
+  assert.deepEqual([...readDocument(mine.app, PLAN, { Owner: "alice" }).editors].sort(), expected);
+});
+
 for (const [member, changes, incoming] of [
   ["carol", { priority: "high" }, { permission: "owner" }],
   ["bob", { priority: "high" }, { permission: "participants", editors: ["bob"] }],
