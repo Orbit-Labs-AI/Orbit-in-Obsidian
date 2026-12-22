@@ -199,9 +199,9 @@ class ConflictStore {
     return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), ...this.who });
   }
   assertTaskEdits(rec, text, edit, next) {
-    const { readableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, ...this.who });
+    const { readableTaskNote, writableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, ...this.who });
     if (refused) throw new Error(refusalText(refused));
-    if (readableTaskNote(text) && !readableTaskNote(next)) throw new Error(t("This version would break the task list of the note, so nothing was changed. Open the note and edit it by hand."));
+    if (readableTaskNote(text) && !writableTaskNote(text, next)) throw new Error(t("This version would break the task list of the note, so nothing was changed. Open the note and edit it by hand."));
     try { assertRelationsKept(text, next, { ...this.who, others: () => this.identity?.list?.("task") || [] }); }
     catch (err) { throw new Error(t("{reason} Nothing was changed, and the conflict stays open.", { reason: t(err.message, err.values) })); }
   }

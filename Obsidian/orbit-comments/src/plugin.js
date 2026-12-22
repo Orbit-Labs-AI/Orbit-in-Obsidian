@@ -74,7 +74,7 @@ const COMMENT_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/collab/board-panels"),
   () => require("../../orbit-core/locales/collab/board-posts"),
   () => require("../../orbit-core/locales/shared/loading"),
-  () => require("../../orbit-core/locales/shared/plugin-data"),
+  () => require("../../orbit-core/locales/collab/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   COMMENT_LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
@@ -163,6 +163,13 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   stopEdition() { void this.logger?.dispose().catch(() => {}); }
   useLanguage() { configureI18n(languageResolver(this.app, { preferredBy: TEAM_ADAPTER.host })); }
   addSettingsTab() { return addSettingsTab(this); }
+  settingsRecovery() {
+    const team = teamSettings(this.app, this.manifest.id);
+    if (!team) return this.app.plugins?.enabledPlugins?.has?.("orbit-sync") || this.app.plugins?.plugins?.["orbit-sync"]?.api ? "wait" : "local";
+    if (team.managed === false && team.policy === "local") return "local";
+    if (!team.managed || !this.account() || !team.maintainers?.length) return "wait";
+    return "sync";
+  }
   followStore() {
     return require("../../orbit-collab-core/store-layout").followLayout(this, () => {
       const h = this.service?.hints;

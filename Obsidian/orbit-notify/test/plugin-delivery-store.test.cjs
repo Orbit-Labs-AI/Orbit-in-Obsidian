@@ -152,6 +152,50 @@ test("actors that an older build wrote into data.json after the move are newer: 
   } finally { f.cleanup(); }
 });
 
+for (const name of [DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE]) {
+  test(`a locked ${name} is retried and can never replace this device's inbox through data.json`, async t => {
+    const { createClock } = await import("../../orbit-testkit/clock.mjs");
+    const { UNREADABLE_RETRY_MS } = require("../../orbit-core/runtime/plugin-data");
+    const f = fixture();
+    t.after(f.cleanup);
+    const old = f.make(), delivery = await persist(old, await old.load());
+    await delivery.ingest("bob", { rows: [{ id: "d".repeat(64), kind: "mention", reason: "mention" }] });
+    await delivery.ingest("bob", { cursor: { head: OTHER_SHA, at: 9 } });
+    const before = f.counting.writes().length, writes = f.disk.dataWrites;
+    const clock = createClock(), { readFile } = f.counting.files;
+    clock.install(t);
+    let blocked = 1, reads = 0;
+    f.counting.files.readFile = async (file, encoding) => {
+      if (path.basename(file) === name && ++reads <= blocked) throw Object.assign(new Error("locked"), { code: "EBUSY" });
+      return readFile(file, encoding);
+    };
+    const check = state => {
+      assert.equal(state.actors.bob?.cursor?.head, OTHER_SHA);
+      assert.equal(state.actors.bob.inbox[0].id, "d".repeat(64));
+      assert.equal(state.actors.bob.receipts[ROW].status, "submitted");
+    };
+    const start = f.make().load();
+    await clock.advance(UNREADABLE_RETRY_MS - 1);
+    assert.equal(reads, 1);
+    await clock.advance(1);
+    check(await start);
+    assert.equal(reads, 2);
+    blocked = Infinity;
+    const locked = f.make(), refused = locked.load().catch(error => error);
+    await clock.advance(UNREADABLE_RETRY_MS);
+    const error = await refused;
+    assert.equal(error.code, UNREADABLE_STATE);
+    assert.equal(error.file, path.join(f.folder, name));
+    assert.equal(error.cause.code, "EBUSY");
+    await assert.rejects(locked.save(installedData({ bob: bucket({ inbox: [] }) })), { code: UNREADABLE_STATE });
+    assert.equal(f.counting.writes().length, before);
+    assert.equal(f.disk.dataWrites, writes);
+    assert.deepEqual(f.disk.data.actors, {});
+    blocked = 0;
+    check(await f.make().load());
+  });
+}
+
 test("an unreadable state file fails closed: loading refuses, and nothing is written over it or over data.json", async () => {
   const f = fixture();
   try {
@@ -224,6 +268,11 @@ test("a cursors file older than the state file is ignored; a newer one gives the
     assert.ok(stateFile.seq > cursorsFile.seq);
     assert.deepEqual((await f.make().load()).actors.bob.cursor, { head: SHA, at: 12 }, "the older cursors file is ignored");
   } finally { f.cleanup(); }
+});
+
+test("a device that keeps receipts in data.json refuses to start over an unreadable file", async () => {
+  const store = new DeliveryStore({ readData: async () => undefined, initial: initialState });
+  await assert.rejects(store.load(), /Preserve data.json/);
 });
 
 test("a device without a vault folder keeps the whole state in data.json, as the installed build does", async () => {

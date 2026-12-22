@@ -1,0 +1,67 @@
+"use strict";
+
+const nodePath = require("node:path");
+
+const isGone = err => ["ENOENT", "ENOTDIR"].includes(err?.code);
+const isTaken = err => err?.code === "EEXIST";
+
+async function isThere(fs, file) {
+  try { await fs.lstat(file); return true; } catch (err) { if (isGone(err)) return false; throw err; }
+}
+
+async function move(fs, from, to) {
+  try { await fs.rename(from, to); }
+  catch (err) {
+    if (err?.code !== "EXDEV") throw err;
+    await fs.copyFile(from, to);
+    await fs.unlink(from);
+  }
+}
+
+async function secondName(fs, from, to) {
+  if (!(await fs.lstat(from)).isFile()) return false;
+  try { await fs.link(from, to); return true; } catch (err) { if (isTaken(err)) throw err; return false; }
+}
+
+async function sameFile(fs, a, b) {
+  try { const [x, y] = await Promise.all([fs.stat(a), fs.stat(b)]); return x.ino === y.ino && x.dev === y.dev; } catch { return false; }
+}
+
+async function occupy(fs, from, to) {
+  await fs.mkdir(nodePath.dirname(to), { recursive: true });
+  if (await secondName(fs, from, to)) return true;
+  if (await isThere(fs, to)) throw Object.assign(new Error("There is a file at this place already."), { code: "EEXIST" });
+  await move(fs, from, to);
+  return false;
+}
+
+async function place(fs, from, to) { if (await occupy(fs, from, to)) await fs.unlink(from).catch(() => {}); }
+
+async function replaceFile(fs, { file, fresh = null, claim, holds, retire = taken => fs.unlink(taken) }) {
+  await fs.mkdir(nodePath.dirname(claim), { recursive: true });
+  let claimed = true, known = false, doubled = false;
+  try { await move(fs, file, claim); } catch (err) { if (!isGone(err)) throw err; claimed = false; }
+  try {
+    known = await holds(claimed ? claim : null);
+    if (known && fresh) doubled = await occupy(fs, fresh, file);
+  } catch (err) {
+    if (!isTaken(err)) { if (claimed) await place(fs, claim, file); throw err; }
+    if (claimed) await fs.unlink(claim);
+    return false;
+  }
+  if (!known) {
+    if (claimed) await place(fs, claim, file).catch(err => { if (!isTaken(err)) throw err; });
+    return false;
+  }
+  if (claimed) await retire(claim);
+  if (doubled) await fs.unlink(fresh).catch(() => {});
+  return true;
+}
+
+async function removeEmptyFolders(fs, root, p) {
+  for (let parts = p.split("/").slice(0, -1); parts.length; parts.pop()) {
+    try { await fs.rmdir(nodePath.join(root, ...parts)); } catch { return; }
+  }
+}
+
+module.exports = { replaceFile, place, move, sameFile, isGone, isTaken, isThere, removeEmptyFolders };
