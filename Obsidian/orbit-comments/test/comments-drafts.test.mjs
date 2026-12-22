@@ -358,6 +358,42 @@ test("a second view of a discussion goes on from the text typed in the first", a
   assert.equal(scene.reply(left).getValue(), "Draft with a long paragraph written on the left!");
 });
 
+for (const next of ["The next thought", "The reply that failed"]) test(`editing a failed reply restores it before “${next}” in every open reply box`, async () => {
+  const scene = threadScene({ add: offline }), device = scene.device(), left = scene.open(device.replies), right = scene.open(device.replies);
+  send(scene, left, "The reply that failed");
+  left.compose();
+  scene.reply(left).type(next);
+  await settle();
+  right.refresh();
+  press({ root: failedRows(left)[0] }, "Edit");
+  scene.reply(right).focus();
+  scene.reply(right).type(`${scene.reply(right).getValue()}!`);
+  const words = `The reply that failed\n\n${next}!`;
+  assert.equal(scene.reply(left).getValue(), words);
+  device.keeper.flush();
+  assert.equal(scene.device().replies.get(THREAD_KEY).text, words);
+});
+
+test("sending clears every reply box before an earlier failure restores its words in the focused one", async () => {
+  let refuse;
+  const scene = threadScene({ add: (options, create) => options.text === "First" ? new Promise((_, reject) => { refuse = reject; }) : create(options) });
+  const device = scene.device(), left = scene.open(device.replies), right = scene.open(device.replies);
+  send(scene, left, "First");
+  await settle();
+  left.compose();
+  scene.reply(left).type("Second");
+  right.compose();
+  scene.reply(right).options.onSubmit();
+  assert.equal(scene.reply(left).getValue(), "");
+  scene.reply(left).focus();
+  await settle();
+  refuse(new Error("offline"));
+  await settle();
+  scene.reply(left).type(`${scene.reply(left).getValue()}!`);
+  assert.equal(scene.reply(right).getValue(), "First!");
+  assert.equal(device.replies.get(THREAD_KEY).text, "First!");
+});
+
 test("a reply that fails is shown in the empty reply box of the view that has the focus, before the next key replaces it", async () => {
   let refuse = null;
   const scene = threadScene({ add: () => new Promise((_, reject) => { refuse = () => reject(new Error("offline")); }) }), device = scene.device(), left = scene.open(device.replies), right = scene.open(device.replies);
@@ -369,6 +405,19 @@ test("a reply that fails is shown in the empty reply box of the view that has th
   await settle();
   scene.reply(right).type(`${scene.reply(right).getValue()}!`);
   assert.equal(device.replies.get(THREAD_KEY).text, "Ten minutes of thought!");
+});
+
+test("a reply restored when the account becomes known survives typing in the focused box", () => {
+  const scene = threadScene(), before = scene.device();
+  before.replies.set(THREAD_KEY, { text: "Earlier", compose: true });
+  before.keeper.dispose();
+  const device = scene.device({ account: "" }), view = scene.open(device.replies);
+  view.compose();
+  scene.reply(view).type("Latest");
+  device.keeper.useAccount("alice");
+  view.refresh();
+  scene.reply(view).type(`${scene.reply(view).getValue()}!`);
+  assert.equal(device.replies.get(THREAD_KEY).text, "Earlier\n\nLatest!");
 });
 
 test("what is typed after the account was unknown for a moment is kept like the words before it", async () => {

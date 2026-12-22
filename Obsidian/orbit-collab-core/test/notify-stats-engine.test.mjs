@@ -459,6 +459,69 @@ describe("statistics engine: the day index", () => {
     } finally { cleanup(dir); }
   });
 
+  async function restoredYear(run) {
+    const now = new Date(2026, 4, 16, 18).getTime(), today = dayKey(now), first = addDays(today, -370);
+    const { git, engine, dir, logs } = makeHost({ timers: fakeTimers(now) });
+    try {
+      seed(git, { days: 371, perDay: 1, now });
+      await engine.load({ days: 7 });
+      const gen = engine.cache.current;
+      await gen.index.cover(git, git.headSha(), first);
+      gen.index = createDayIndex({ restored: gen.index.snapshot(), now: () => now });
+      assert.ok(!gen.days.has(first));
+      await run({ now, today, first, engine, git, gen, logs });
+    } finally { engine.dispose(); cleanup(dir); }
+  }
+
+  it("a new commit during the history lookup still lets the backfill count every restored day", () => restoredYear(async ({ now, git, engine }) => {
+    const walk = git.dayIndex, files = [];
+    git.dayIndex = async options => {
+      git.dayIndex = walk;
+      const rows = await walk(options);
+      git.commit({ at: now, path: "Notes/New.md" });
+      await engine.load({ days: 7 });
+      return rows;
+    };
+    git.addedFiles = async ({ head }) => { files.push(head); return []; };
+    const result = await engine.backfill();
+    assert.equal(result.days, 371);
+    assert.equal(files.at(-1), git.headSha(), "the file history belongs to the same commit as the day lists");
+    assert.equal((await engine.load({ days: 7 })).heat.length, 371);
+  }));
+
+  it("an incomplete backfill fails with diagnostics and the next attempt can finish", () => restoredYear(async ({ now, first, git, engine, gen, logs }) => {
+    const walk = git.dayIndex;
+    let attempts = 0;
+    git.dayIndex = async options => {
+      const rows = await walk(options);
+      if (++attempts <= 5) await gen.index.cover(git, git.commit({ at: now }), first);
+      return rows;
+    };
+    await assert.rejects(engine.backfill(), error => error.message === READ_FAILED);
+    assert.ok(attempts > 1 && attempts <= 3, "bounded retries");
+    assert.ok(logs.some(e => e.event === "notify.stats-failed" && e.data.phase === "backfill-days"));
+    git.dayIndex = walk;
+    assert.equal((await engine.backfill()).days, 371);
+  }));
+
+  it("a commit already dated tomorrow is counted after midnight and after restoring the index", async () => {
+    const midnight = new Date(2026, 4, 17).getTime(), tomorrow = dayKey(midnight), first = addDays(tomorrow, -3);
+    const git = fakeGit();
+    let now = midnight - 120000;
+    git.commit({ at: now });
+    const early = git.commit({ at: midnight + 180000 });
+    const index = createDayIndex({ now: () => now });
+    await index.cover(git, early, first);
+    now = midnight + HOUR_MS;
+    const head = git.commit({ at: now });
+    await index.cover(git, head, first);
+    assert.deepEqual(index.entry(tomorrow).shas, [head, early]);
+    const restored = createDayIndex({ restored: index.snapshot(), now: () => now });
+    assert.equal(restored.entry(tomorrow).commits, 2);
+    await restored.shasFor(git, head, [tomorrow]);
+    assert.deepEqual(restored.entry(tomorrow).shas, [head, early]);
+  });
+
   it("restored keys need one narrow walk before a stale day is counted", async () => {
     const git = fakeGit();
     const now = Date.now(), today = dayKey(now);

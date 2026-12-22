@@ -10,7 +10,7 @@ const PLACE_INFO = Object.freeze({
   members: ["json", 1, "Identity (roster scan)", "rewritten when roster changes", "Login-only roster projection: {schema, source, sourceHash, members}."],
   memberFolders: ["json", 1, "Identity (member folders)", "kept", "Member folder maps and pending ops: <login>.json."],
   tasks: ["md", 0, "Board and agents (task.*)", "kept", "Earlier single-task notes <uuid>.md (orbit_kind: task)."],
-  tasksDb: ["jsonl", 1, "Identity / Board (OrbitStore)", "append-only per device and month; compacted into packs", "Structured task DB and document metadata records <YYYY-MM>/<login>--<device>.jsonl."],
+  tasksDb: ["jsonl", 1, "Identity (document store)", "append-only per device and month, never rewritten", "What the team set for a page: permission, editors, priority, assignees, linked decision and pinned ID, <YYYY-MM>/<login>--<device>.jsonl."],
   tasksBase: ["base", 0, "Builds before 0.1.0-dev.8", "retired", "Legacy task Bases file retired in 0.1.0-dev.8."],
   decisions: ["md", 0, "Decisions", "kept", "Reference notes of decisions <uuid>.md; definition lives in journal."],
   canvases: ["canvas", 0, "Board (Canvas export)", "kept", "Canvas snapshots <uuid>.canvas."],

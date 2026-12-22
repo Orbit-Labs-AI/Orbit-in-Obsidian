@@ -68,12 +68,18 @@ test("notification implementation is the generated pi-notify mirror with its com
 });
 test("inbox clears the previous identity's content before an asynchronous snapshot", async () => {
   const { ReminderView } = loadNotify({ Plugin: class {}, ItemView: class { constructor(content) { this.contentEl = content; } }, PluginSettingTab: class {}, Notice: class {} });
-  let cleared = 0, finish;
-  const content = { replaceChildren() { cleared++; } }, api = { getActor: () => "bob" };
-  const plugin = { provider: () => api, current: () => true, snapshot: () => new Promise(resolve => { finish = resolve; }) };
+  const events = [], api = { getActor: () => "bob" };
+  let finish;
+  const content = { replaceChildren() { events.push("clear"); } };
+  const plugin = { provider: () => api, current: () => true, snapshot: () => new Promise(resolve => { events.push("snapshot"); finish = resolve; }) };
   const view = new ReminderView(content, plugin); view.alive = true; view.actor = "alice";
-  const pending = view.render(); assert.equal(cleared, 1);
-  view.alive = false; finish({ rows: [], actor: "bob", api }); await pending; assert.equal(cleared, 1);
+  const pending = view.render();
+  assert.deepEqual(events, ["clear", "snapshot"]);
+  await view.onClose();
+  events.push("closed");
+  finish({ rows: [], actor: "bob", api });
+  await pending;
+  assert.deepEqual(events, ["clear", "snapshot", "clear", "closed"]);
 });
 test("Obsidian adapter rechecks live provider and opens right sidebar, not a modal", async () => {
   const Plugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });
