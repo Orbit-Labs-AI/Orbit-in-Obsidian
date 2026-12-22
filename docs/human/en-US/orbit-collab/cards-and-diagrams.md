@@ -33,7 +33,7 @@ Copy an address and paste it on an empty line. Orbit Cards writes a short link w
 | GitHub issue or pull request | Title, number, state, author, date | 1 hour |
 | GitHub repository | Name, description, language, stars | 24 hours |
 | GitHub commit | First line of the message, author, date | 365 days |
-| Any other web page | Site, title and description, no picture | 7 days |
+| Any other `https` page | Site, title and description, no picture | 7 days |
 
 A card shows what this device has kept until the new data arrives. **Refresh cards in this note** asks for it at once.
 
