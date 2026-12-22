@@ -373,6 +373,24 @@ describe("the changes view", () => {
     await view.onClose();
   });
 
+  it("the history rail explains the commit limit even when a long editing session fills just one row", async t => {
+    const history = linearHistory({ editors: Array(300).fill("alice"), gapMinutes: 1, slots: 1 });
+    const commits = history.commits();
+    history.commits = (path, limit) => commits.slice(-limit);
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    t.after(() => view.onClose());
+    assert.equal(view.historyLimit, 300);
+    assert.equal(view.all.length, 1);
+    const note = () => view.rail.querySelector(".orbit-changes-note");
+    assert.match(note()?.textContent || "", /300/);
+    view.setRange("all");
+    assert.equal(view.rail.querySelectorAll(".orbit-changes-note").length, 1);
+    commits.splice(0, 2);
+    await view.read({ keep: true });
+    assert.ok(!note());
+  });
+
   it("a HEAD move that does not touch the note costs one diff limited to the note's names and no new history read", async () => {
     const history = linearHistory({ editors: ["alice", "carol"] });
     const git = fakeGit(history);

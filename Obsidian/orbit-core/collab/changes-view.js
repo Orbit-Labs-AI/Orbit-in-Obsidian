@@ -437,6 +437,7 @@ class ChangesView extends ItemView {
         found = await readHistory(this.app, path, { limit, git, look: this.look });
         head = found.head || await git.head() || "";
         extra = { look: found.look, base: found.base };
+        if (found.full && limit >= VIEW_HISTORY_LIMIT) extra.notes = [t("Edit history covers the latest {count} commits. Older changes may be missing.", { count: limit })];
       }
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
       return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
