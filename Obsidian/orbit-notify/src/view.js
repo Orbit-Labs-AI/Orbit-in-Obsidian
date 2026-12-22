@@ -315,7 +315,7 @@ class ReminderView extends ItemView {
     const ready = safely(() => this.plugin.current(actor, api), false);
     if (!ready && this.canKeep(actor)) return this.stall();
     if (this.actor && actor !== this.actor) this.resetShell();
-    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data.rows, actor, api, "", true);
+    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data, true, { record: false });
     if (this.reading && this.reading.actor === actor && this.reading.api === api) {
       this.reading.again = true;
       return this.reading.done;
@@ -351,14 +351,14 @@ class ReminderView extends ItemView {
     this.stalled = 0;
     clearTimeout(this.retryTimer);
     if (!error) this.hasLive = true;
-    this.paint(rows, actor, api, error, immediate);
+    this.paint({ rows, actor, api, error }, immediate);
   }
-  paint(rows, actor, api, error, immediate) {
+  paint({ rows, actor, api, error }, immediate, listOptions) {
     const shell = this.ensureShell(), p = this.plugin, now = Date.now(), d = new Date(now);
     const dayStamp = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, rev = p.markRevision || 0;
-    const activity = error ? [] : p.activityEntries(actor, api, rows);
-    const lists = error ? { open: [], archived: [] } : p.todoList(rows, api, actor, now);
-    const seen = error ? new Map() : p.arrivals(actor, lists.open);
+    const activity = error ? [] : p.activityEntries(actor, api, rows, listOptions);
+    const lists = error ? { open: [], archived: [] } : p.todoList(rows, api, actor, now, listOptions);
+    const seen = error ? new Map() : p.arrivals(actor, lists.open, listOptions);
     const tmDeps = [lists, seen, actor, rev];
     let tm = !error && this.todoViewMemo && sameDeps(this.todoViewMemo.deps, tmDeps) ? this.todoViewMemo : null;
     if (!tm) {

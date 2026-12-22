@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { viewsEnv, activityRow, inboxPlugin, openView, hex } = require("./views-env.cjs");
+const { viewsEnv, activityRow, inboxPlugin, memoryStore, openView, hex } = require("./views-env.cjs");
 
 async function inbox(run) {
   const env = await viewsEnv();
@@ -32,6 +32,38 @@ test("Archive takes the row out of the list before the next snapshot or comment 
   await env.advance(500);
   assert.equal(view.data.unread, 0);
 }));
+
+test("a click before the first read of an inbox that was hidden for hours keeps what another device archived meanwhile", async () => {
+  const env = await viewsEnv();
+  const page = "Notes/Plan.md", file = { path: page, extension: "md", name: "Plan.md", stat: { mtime: 1, size: 1 } };
+  env.host.app.vault.getAbstractFileByPath = path => (path === page ? file : null);
+  const review = (n, round, category) => ({ id: hex(n), kind: "page", targetId: page, category, reason: "Review", title: "Plan", due: "", sender: "alice", round });
+  const first = review(501, 1, "page-review"), renewed = review(502, 2, "page-rereview");
+  const store = memoryStore({ "ui:tab": "activity" }), plugin = inboxPlugin(env, { reminders: [first], store });
+  const view = openView(env, env.ReminderView, plugin);
+  try {
+    await view.onOpen();
+    await env.advance(1000);
+    assert.ok(store.has("s:" + first.id), "the first read saved the first review");
+    let shown = false;
+    view.contentEl.isShown = () => shown;
+    await env.advance(6 * 60 * 60 * 1000);
+    const { id, title, ...snapshot } = renewed;
+    store.setMany({ ["s:" + id]: snapshot, ["a:" + id]: Date.now() });
+    const api = plugin.provider();
+    plugin.snapshot = () => new Promise(resolve => setTimeout(() => resolve({ actor: "bob", api, rows: [renewed], signature: "renewed" }), 800));
+    shown = true;
+    env.host.app.workspace.trigger("layout-change");
+    await env.advance(300);
+    view.contentEl.querySelector('[data-tab="todo"]').click();
+    await env.advance(100);
+    assert.ok(store.has("a:" + id) && store.has("s:" + id), "the preview leaves the other device's archive and snapshot intact");
+    await env.advance(3000);
+    assert.ok(store.has("a:" + id), "the archive mark of the other device stays");
+    assert.ok(!store.has("s:" + first.id), "the live list still retires the superseded snapshot");
+    assert.equal(view.data.todo.length, 0, "the archived review is not open again");
+  } finally { await view.onClose(); env.done(); }
+});
 
 test("changes arriving faster than snapshots do not starve the inbox or overlap reads", () => inbox(async ({ env, view, plugin, replace }) => {
   const snapshot = plugin.snapshot, replies = [];
