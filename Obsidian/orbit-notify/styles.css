@@ -95,6 +95,7 @@ body button.orbit-notify-topic:focus-visible { outline: none; box-shadow: var(--
 .orbit-notify-gone { font-style: italic; }
 .orbit-notify-warning { color: var(--text-warning); }
 .orbit-notify-row-error { margin: 2px 0 0; color: var(--text-error); font-size: 12px; }
+.orbit-notify-row-error[data-tone="info"] { color: var(--text-muted); }
 .orbit-notify-size { display: inline-flex; gap: 4px; }
 .orbit-notify-size > .is-removed { color: var(--color-red); }
 .orbit-notify-todo-actions { gap: 6px; padding-top: 4px; }

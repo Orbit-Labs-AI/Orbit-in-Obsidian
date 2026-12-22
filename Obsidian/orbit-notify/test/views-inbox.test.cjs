@@ -236,7 +236,7 @@ test("a vote card drawn in a later frame takes its question and buttons from one
   } finally { env.done(); }
 });
 
-test("a vote that becomes incomplete hides the count but still lets other members vote", async () => {
+test("a vote that becomes incomplete says so beside its count and still lets other members vote", async () => {
   const env = await viewsEnv();
   try {
     const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
@@ -254,13 +254,11 @@ test("a vote that becomes incomplete hides the count but still lets other member
     assert.ok(card().querySelector('[data-action="vote:yes"]'));
     revision++;
     const held = card();
-    assert.match(held.textContent, /选票|cannot be read/);
-    assert.doesNotMatch(held.textContent, /0\/1/);
+    assert.match(held.textContent, /0\/1.*(选票|cannot be read)/);
     assert.ok(!held.querySelector('[data-action="vote:yes"]'));
     revision++;
     const other = card();
-    assert.match(other.textContent, /选票|cannot be read/);
-    assert.doesNotMatch(other.textContent, /0\/1/);
+    assert.match(other.textContent, /0\/1.*(选票|cannot be read)/);
     assert.ok(other.querySelector('[data-action="vote:yes"]'));
     await view.onClose();
   } finally { env.done(); }

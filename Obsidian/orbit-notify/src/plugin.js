@@ -1246,16 +1246,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       facts.item = dec.values.title;
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote?.result?.incomplete) {
-      add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
-      facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
-    } else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
+    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
         add({ text: t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dueText(vote.deadline) }) });
       }
     } else if (row.category === "vote" && row.due) add({ text: t("Due {date}", { date: dueText(row.due) }) });
+    const unread = vote && require("../../orbit-core/collab/vote-status").heldNote(vote);
+    if (unread) add(unread);
     if (dec?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
     return facts;
   }

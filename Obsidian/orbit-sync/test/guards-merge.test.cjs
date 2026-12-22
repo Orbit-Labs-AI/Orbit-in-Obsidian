@@ -9,6 +9,15 @@ const merge = (path, base, ours, theirs, extra = {}) => mergeFile({ path, base: 
 const textOf = result => (result.content === null ? null : result.content.toString("utf8"));
 const MARKERS = /^(?:<{7}|={7}|>{7})/m;
 
+test("a newly added property block stays above a new first line in either merge order", () => {
+  const base = "Body\n", added = "First\n" + base, block = "---\ntags: [a]\n---\n", tagged = block + base;
+  for (const [ours, theirs] of [[added, tagged], [tagged, added]]) {
+    const result = merge("note.md", base, ours, theirs);
+    assert.equal(textOf(result), block + added);
+    assert.equal(result.conflicts.length, 0);
+  }
+});
+
 const { bannerLine } = require("../../orbit-core/collab/review-state");
 const decision = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b";
 const reviewLine = (state, actor, id = decision) => bannerLine(state, ["bob", "carol"], actor, id);

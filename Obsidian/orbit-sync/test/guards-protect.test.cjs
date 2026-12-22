@@ -105,18 +105,58 @@ function protectedEngine(s, { guard = {}, fsApi = fs.promises, failCheckout = ""
   let now = start;
   const spawn = (binary, args, ...rest) => {
     calls.push(args.filter(arg => !/^(?:-c|--literal-pathspecs)$/.test(arg) && !arg.includes("=")));
-    if (failCheckout && args.includes("checkout") && args.includes(failCheckout)) return execFile(process.execPath, ["-e", "process.exit(1)"], ...rest);
     return execFile(binary, args, ...rest);
   };
   const git = createGit({ execFile: spawn, cwd: s.bob, binary: "git", env: s.env });
   const rules = protection.rulesFor(parseProtection(RULES_JSON), "bob");
   const log = { info: (event, data) => events.push({ level: "info", event, data }), warn: (event, data) => events.push({ level: "warn", event, data }), perf() {}, error() {} };
   const engine = new SyncEngine({ git, fs: fsApi, root: s.bob, clock: { now: () => now }, hooks: { protection: () => ({ rules, ...guard }), onProtected: report => reports.push(report) }, settings: { fetchMs: 1000, auditDelayMs: 0, log } });
-  const checkouts = file => calls.filter(args => args[0] === "checkout" && args.includes(file)).length;
+  const replaced = [], replace = engine.replaceText.bind(engine);
+  engine.replaceText = (p, ...rest) => {
+    replaced.push(p);
+    if (p === failCheckout) throw new Error("locked");
+    return replace(p, ...rest);
+  };
+  const checkouts = file => replaced.filter(p => p === file).length;
   const skippedReason = file => engine.status().skipped.find(item => item.path === file)?.reason ?? null;
   const loops = () => events.filter(item => item.event === "protect.loop");
   return { engine, calls, reports, events, checkouts, skippedReason, loops, advance: ms => { now += ms; } };
 }
+
+for (const file of [INDEX, "公开/.gitattributes"]) {
+  test(`an outside save after the last backup check survives rollback of ${file}`, async t => {
+    const s = scratch();
+    t.after(s.cleanup);
+    if (file !== INDEX) { s.publish(file, "# team\n"); s.git(s.bob, "pull", "-q", "--ff-only"); }
+    const { engine } = protectedEngine(s), latest = "# saved at replacement\n";
+    engine.hooks.filterCommit = entries => require("../src/config-policy").filterPaths(entries, { maintainer: false });
+    s.write(s.bob, file, "# first draft\n");
+    let saved = false;
+    const write = () => { s.write(s.bob, file, latest); saved = true; };
+    const checkout = engine.checkoutHead.bind(engine), replace = engine.replaceText.bind(engine);
+    engine.checkoutHead = (paths, options) => { if (paths.includes(file)) write(); return checkout(paths, options); };
+    engine.replaceText = (p, ...rest) => { if (p === file) write(); return replace(p, ...rest); };
+    await engine.cycle("manual");
+    assert.ok(saved);
+    assert.equal(s.read(s.bob, file), latest);
+    assert.deepEqual(s.keptCopies(file).map(c => c.text), ["# first draft\n"]);
+    assert.ok(engine.status().skipped.some(item => item.path === file));
+  });
+}
+
+test("an attributes file stays in place if its backup fails, tracked or not", async t => {
+  const s = scratch(), tracked = "公开/.gitattributes", fresh = "公开/sub/.gitattributes";
+  t.after(s.cleanup);
+  s.publish(tracked, "# team\n"); s.git(s.bob, "pull", "-q", "--ff-only");
+  const { engine } = protectedEngine(s, { fsApi: { ...fs.promises, async copyFile() { throw new Error("disk full"); } } });
+  engine.hooks.filterCommit = entries => require("../src/config-policy").filterPaths(entries, { maintainer: false });
+  for (const p of [tracked, fresh]) s.write(s.bob, p, "# local\n");
+  await engine.cycle("manual");
+  for (const p of [tracked, fresh]) {
+    assert.equal(s.read(s.bob, p), "# local\n");
+    assert.ok(engine.status().skipped.some(item => item.path === p));
+  }
+});
 
 test("A protected file that comes back with exactly the text that was restored once is held, not restored again, until HEAD's version of it changes", async () => {
   const s = scratch();

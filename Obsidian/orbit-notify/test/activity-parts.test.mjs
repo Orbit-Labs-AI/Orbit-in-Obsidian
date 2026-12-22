@@ -123,30 +123,6 @@ it("a legacy read mark on the original row does not cover a continuation with it
   assert.deepEqual(bob.plugin.activity("bob").filter(r => !r.read).map(r => r.change?.base), [first]);
 });
 
-it("reading an older edit on a second device before syncing keeps both versions read without a new banner", async t => {
-  const team = createTeam(t, { files: plan() });
-  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
-  team.commit("carol", plan("One."), { session: SESSION });
-  await finish(team, desk);
-  team.commit("carol", plan("One.", "Two."), { session: SESSION });
-  await finish(team, laptop);
-  readAll(laptop);
-  team.clock.sleepComputer(9 * HOUR);
-  const [older] = desk.plugin.delivery.inbox("bob");
-  readAll(desk);
-  const banners = desk.banners.length;
-  await team.share(desk, laptop);
-  await finish(team, desk);
-  await laptop.cycle();
-  assert.deepEqual([laptop.unread().length, desk.unread().length, desk.banners.length - banners], [0, 0, 0]);
-  const [newer] = desk.plugin.delivery.inbox("bob");
-  assert.notEqual(newer.head, older.head);
-  desk.plugin.markActivity([newer.id], false, "bob");
-  await team.share(desk, laptop);
-  assert.equal(laptop.unread().length, 1);
-  assert.equal(laptop.plugin.activityRead(older), true);
-});
-
 it("a row read while its longer version is being saved stays unread, and the next part starts where the reader stopped", async t => {
   const team = createTeam(t, { files: plan() });
   const bob = await team.ready("bob");
@@ -185,6 +161,30 @@ it("after an update in the middle of a session, a row read in the older build co
   await bob.start();
   await finish(team, bob);
   assert.deepEqual(bob.plugin.activity("bob").map(r => [r.added, r.change?.base === first, r.read]), [[1, true, false], [1, false, true]]);
+});
+
+it("reading an older edit on a second device before syncing keeps both versions read without a new banner", async t => {
+  const team = createTeam(t, { files: plan() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, desk);
+  team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  await finish(team, laptop);
+  readAll(laptop);
+  team.clock.sleepComputer(9 * HOUR);
+  const [older] = desk.plugin.delivery.inbox("bob");
+  readAll(desk);
+  const banners = desk.banners.length;
+  await team.share(desk, laptop);
+  await finish(team, desk);
+  await laptop.cycle();
+  assert.deepEqual([laptop.unread().length, desk.unread().length, desk.banners.length - banners], [0, 0, 0]);
+  const [newer] = desk.plugin.delivery.inbox("bob");
+  assert.notEqual(newer.head, older.head);
+  desk.plugin.markActivity([newer.id], false, "bob");
+  await team.share(desk, laptop);
+  assert.equal(laptop.unread().length, 1);
+  assert.equal(laptop.plugin.activityRead(older), true);
 });
 
 it("a read mark arriving after a longer version of the session never hides the unseen tail", async t => {
