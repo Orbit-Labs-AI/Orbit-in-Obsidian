@@ -99,7 +99,7 @@ function keyedList(container, options = {}) {
   const entries = new Map(), detached = new Map(), leaving = new Map(), glides = new Map();
   const timing = windowTiming(win);
   const followersOf = typeof motion?.followers === "function" ? motion.followers : () => [];
-  let removals = null, cancelRemovals = null, order = [], target = windowed ? windowed.page : Infinity;
+  let removals = null, cancelRemovals = null, order = [], target = windowed ? windowed.page : Infinity, surrounding = null;
   let generation = 0, pass = null, lastContext, disposed = false;
   const end = windowed ? sentinel(container, { root: windowed.root, margin: windowed.margin, label: windowed.label, anchor, more: () => grow() }) : null;
 
@@ -159,6 +159,28 @@ function keyedList(container, options = {}) {
       anim.onfinish = anim.oncancel = () => { if (glides.get(n) === anim) glides.delete(n); };
     }
     return { moved, duration };
+  }
+
+  function glideAfterChange(before, arrivals) {
+    queueMicrotask(() => {
+      if (disposed) return;
+      const { moved, duration } = glideFrom(before);
+      const delay = moved > 0 ? duration : 0;
+      for (const e of arrivals) {
+        if (e.node && e.attached && typeof e.node.animate === "function") {
+          try { e.node.animate([{ opacity: 0, transform: "translateX(-24px)" }, { opacity: 1, transform: "translateX(0)" }], { duration: 100, delay, easing: KEYED_LIST_GLIDE_EASING, fill: "backwards" }); }
+          catch (err) { report(err); }
+        }
+      }
+    });
+  }
+
+  function around(change) {
+    if (typeof change !== "function") throw new TypeError("keyedList().around needs a function");
+    if (disposed || surrounding || !moving()) return change();
+    const scope = surrounding = { before: measureWatched(), arrivals: [] };
+    try { return change(); }
+    finally { surrounding = null; glideAfterChange(scope.before, scope.arrivals); }
   }
 
   function finishLeaving(rec) {
@@ -343,11 +365,11 @@ function keyedList(container, options = {}) {
     }
     const nextTarget = windowed ? (overlap ? Math.max(windowed.page, Math.min(target, Math.max(windowed.page, next.length))) : windowed.page) : Infinity;
     let before = null, arrivals = [];
-    if (shownBefore.length && moving()) {
+    if ((shownBefore.length || surrounding) && moving()) {
       const known = new Set(order.map(e => e.key)), drawn = new Set(shownBefore), staying = new Set(next.map(e => e.key));
       arrivals = next.slice(0, Math.min(next.length, nextTarget)).filter(e => !known.has(e.key));
       const kept = shownBefore.filter(k => staying.has(k)), now = next.filter(e => drawn.has(e.key)).map(e => e.key);
-      if (arrivals.length || !sameKeys(kept, now)) before = measureWatched();
+      if (!surrounding && (arrivals.length || !sameKeys(kept, now))) before = measureWatched();
     }
     for (const e of order) {
       if (e.generation === generation) continue;
@@ -385,20 +407,8 @@ function keyedList(container, options = {}) {
       if (e.deferred) queue.push(e.node ? { entry: e, create: false, context: callCtx } : { entry: e, create: true, ref: e.ref, context: callCtx });
     }
     refocus(container, held);
-    if (before) {
-      const shown = arrivals.filter(e => e.attached);
-      queueMicrotask(() => {
-        if (disposed) return;
-        const { moved, duration } = glideFrom(before);
-        const delay = moved > 0 ? duration : 0;
-        for (const e of shown) {
-          if (e.node && e.attached && typeof e.node.animate === "function") {
-            try { e.node.animate([{ opacity: 0, transform: "translateX(-24px)" }, { opacity: 1, transform: "translateX(0)" }], { duration: 100, delay, easing: KEYED_LIST_GLIDE_EASING, fill: "backwards" }); }
-            catch (err) { report(err); }
-          }
-        }
-      });
-    }
+    if (surrounding) surrounding.arrivals.push(...arrivals.filter(e => e.attached));
+    else if (before) glideAfterChange(before, arrivals.filter(e => e.attached));
     if (!queue.length) { end?.update(order.length - limit); return Promise.resolve(); }
     const drawing = startWork(queue, signal);
     end?.update(order.length - limit, { after: drawing });
@@ -481,7 +491,7 @@ function keyedList(container, options = {}) {
     detached.clear(); entries.clear(); order = [];
   }
 
-  return { set, append, nodeOf, reveal, dispose, get size() { return order.length; } };
+  return { set, append, around, nodeOf, reveal, dispose, get size() { return order.length; } };
 }
 
 module.exports = {

@@ -968,6 +968,62 @@ describe("keyedList motion", () => {
     assert.deepEqual(after.glided.keyframes[0], { transform: "translateY(40px)" });
   });
 
+  function sectionFixture(env, options = {}) {
+    const section = env.element("div", { className: "next", parent: env.doc.body, height: 30 });
+    const glides = [];
+    const made = motionFixture(env, { followers: () => [section] });
+    env.doc.body.appendChild(section);
+    section.animate = (keyframes, timing) => { glides.push({ keyframes, timing }); return { cancel() {} }; };
+    if (options.reduce) env.win.matchMedia = query => ({ matches: query.includes("reduce") });
+    const head = env.doc.createElement("div");
+    head.layoutHeight = 60;
+    return { ...made, glides, open: () => { made.container.parentNode.insertBefore(head, made.container); } };
+  }
+
+  it("around(change) lets a section open for its first row: what follows glides once from where it was, and the row slides in after it", async () => {
+    const env = renderEnv();
+    const { list, open, glides, of } = sectionFixture(env);
+    await finish(env, list.set([]));
+    const result = list.around(() => { open(); return list.set(items(1)); });
+    assert.deepEqual(glides, [], "the glide starts after the caller's change, in the same task");
+    await Promise.resolve();
+    assert.deepEqual(glides.map(glide => glide.keyframes[0]), [{ transform: "translateY(-100px)" }]);
+    assert.deepEqual(of("item-0", "enter").map(animation => [animation.options.delay, animation.options.fill]), [[glides[0].timing.duration, "backwards"]]);
+    await finish(env, result);
+  });
+
+  it("a set() inside around() measures nothing of its own: the positions are read once before and once after", async () => {
+    const env = renderEnv();
+    const { list, open, glides } = sectionFixture(env);
+    const data = items(4);
+    await finish(env, list.set(data));
+    env.resetCounts();
+    list.around(() => { list.set([{ id: "new", label: "new" }, ...data]); open(); });
+    await Promise.resolve();
+    assert.equal(glides.length, 1);
+    assert.equal(env.counts.layoutReads, 2 * (data.length + 1));
+  });
+
+  it("around() gives the change's result, passes its error on and leaves the list usable, and only runs the change where nothing may move", async () => {
+    const env = renderEnv();
+    const { list, open, glides, container } = sectionFixture(env);
+    await finish(env, list.set(items(1)));
+    assert.equal(list.around(() => 7), 7);
+    assert.throws(() => list.around(() => { throw new Error("the section did not open"); }), /did not open/);
+    await Promise.resolve();
+    assert.deepEqual(glides, []);
+    await finish(env, list.around(() => { open(); return list.set(items(2)); }));
+    assert.equal(rowsOf(container).length, 2);
+    assert.equal(glides.length, 1);
+    const still = renderEnv(), calm = sectionFixture(still, { reduce: true });
+    await finish(still, calm.list.set([]));
+    calm.list.around(() => { calm.open(); void calm.list.set(items(1)); });
+    await Promise.resolve();
+    assert.deepEqual([calm.glides, calm.animations], [[], []]);
+    calm.list.dispose();
+    assert.equal(calm.list.around(() => "still runs"), "still runs");
+  });
+
   it("with reduced motion nothing animates: a row goes at once and a new row appears at once", async () => {
     const env = renderEnv();
     env.win.matchMedia = query => ({ matches: query.includes("reduce") });
