@@ -209,7 +209,10 @@ class OrbitProjectsPlugin extends Plugin {
     const win = this.mainWindow();
     for (const [ev, fn] of [
       ["orbit-sync:team-settings", () => { void this.loadBindings(); this.redrawSettings(); }],
-      ["orbit-sync:changed", () => { void this.detectManagedVault(); }],
+      ["orbit-sync:changed", info => {
+        void this.detectManagedVault();
+        if (this.bindingsWaiting && !this.bindingRead && info?.state === "synced") void this.loadBindings();
+      }],
       ["orbit-identity:changed", () => this.onIdentityChanged()],
       ["orbit-notify:changed", () => { this.collab?.provide(); }],
       ["orbit-language:changed", () => {
@@ -353,19 +356,28 @@ class OrbitProjectsPlugin extends Plugin {
   canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
   get bindingsProblem() { return this.bindingsError?.message ?? null; }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
-  async readBindingsText() {
-    const sync = teamFileReader(this.app);
+  async readBindingsText(sync = teamFileReader(this.app)) {
     if (sync) return sync.readTeamFile(bindings.FILE);
     const p = this.bindingsPath();
     const a = this.app.vault.adapter;
     return (await a.exists(p)) ? await a.read(p) : null;
   }
-  applyBindings(text, { announce = true, unreadable = false, waiting = "" } = {}) {
+  bindingNotice() {
+    return this.bindingsWaiting
+      ? { tone: "info", text: t("Waiting for Orbit Sync to verify the project bindings.") }
+      : { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: this.bindingsProblem }) };
+  }
+  applyBindings(text, { announce = true, verified = false, error: failure } = {}) {
     this.bindingRead = null;
-    const { projects, error } = unreadable ? { projects: {}, error: new Error(waiting || bindingsUnreadable()) } : bindings.parse(text);
+    const waiting = failure?.code === "NOT_READY";
+    const { projects, error } = failure
+      ? { projects: waiting && this.bindingsVerified ? this.projectsMap : {}, error: waiting ? failure : new Error(bindingsUnreadable()) }
+      : bindings.parse(text);
     const problem = error?.message ?? null;
     if (problem && !waiting && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
-    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
+    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem && waiting === this.bindingsWaiting;
+    this.bindingsWaiting = waiting;
+    if (!waiting) this.bindingsVerified = verified && !problem;
     this.projectsMap = projects;
     this.bindingsError = error;
     this._projectsList = null;
@@ -379,15 +391,15 @@ class OrbitProjectsPlugin extends Plugin {
   async loadBindings({ announce = true } = {}) {
     if (!this.active) return;
     const token = this.bindingRead = Symbol();
-    let text, unreadable = false, waiting = "";
-    try { text = await this.readBindingsText(); }
-    catch (e) { unreadable = true; if (e?.code === "NOT_READY") waiting = e.message; }
-    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, unreadable, waiting });
+    let text, sync, error;
+    try { sync = teamFileReader(this.app); text = await this.readBindingsText(sync); }
+    catch (e) { error = e || new Error(bindingsUnreadable()); }
+    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, verified: Boolean(sync), error });
   }
   async checkBinding(page, plan) {
     let text;
     try { text = await this.readBindingsText(); }
-    catch { throw new Error(bindingsUnreadable()); }
+    catch (e) { if (e?.code === "NOT_READY") throw e; throw new Error(bindingsUnreadable()); }
     const parsed = bindings.parse(text);
     const current = bindings.projectOf(parsed.projects, page);
     if (parsed.error || !current || current.id !== plan.project || current.repo !== plan.repo

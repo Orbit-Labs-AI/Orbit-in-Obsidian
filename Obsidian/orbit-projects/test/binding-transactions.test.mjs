@@ -54,6 +54,16 @@ test("bindings wait for Orbit Sync and never use or save an unverified repositor
   assert.equal(plugin.project("first"), null);
 });
 
+test("with Orbit Sync on, a team's first binding and the one after it are both written", async t => {
+  const { app, plugin, disk } = await setup(t, { files: { "Docs/A.md": "example" } });
+  const read = async () => await app.vault.adapter.exists(path) ? app.vault.adapter.read(path) : null;
+  app.plugins.plugins["orbit-sync"] = { unload() {}, api: { readTeamFile: read } };
+  await plugin.loadBindings();
+  await plugin.editBinding(null, { id: "first", value: first });
+  await plugin.editBinding(null, { id: "added", value: added });
+  assert.deepEqual(Object.keys(disk()).sort(), ["added", "first"]);
+});
+
 test("a binding added on disk before the debounce survives Save, while same-id conflicts are refused", async t => {
   const { plugin, app, disk, load } = await setup(t);
   const open = () => load("settings").openBindDialog(plugin, { existing: plugin.project("first") });
