@@ -2513,18 +2513,20 @@ class SplitExplorerCorePlugin extends Plugin {
     return true;
   }
 
-  _followMoves(paths = []) {
+  _followMoves(paths = [], expected = null) {
     const rules = { vault: false, device: false };
+    const device = !expected || sameLines(expected.get('device'), this.settings.rules);
+    const vault = !expected || expected.get('vault') === this.vaultText;
     for (const op of paths) {
       const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null;
       const to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
       if (!from || !to) continue;
-      const ls = renameInRules(this.settings.rules, from, to);
+      const ls = device ? renameInRules(this.settings.rules, from, to) : null;
       if (ls) {
         this.settings.rules = ls;
         rules.device = true;
       }
-      const tx = this.vaultText === null ? null : renameInRuleText(this.vaultText, from, to);
+      const tx = !vault || this.vaultText === null ? null : renameInRuleText(this.vaultText, from, to);
       if (tx !== null) {
         this.vaultText = tx;
         rules.vault = true;
@@ -3807,19 +3809,38 @@ class SplitExplorerCorePlugin extends Plugin {
       for (const f of ch.created ?? []) original.add(f);
       const pinned = this._planSources(inverse);
       if ([...pinned.values()].every((s) => original.has(s.file))) {
-        const back = await this._runPlan(inverse, pinned, true);
-        if (back && !back.failed) {
+        const back = await this._runPlan(inverse, pinned);
+        if (back && !back.failed && !back.kept?.length) {
           new Notice(translate('The change stopped and its completed steps were reversed. You can try again.'));
           return;
         }
-        if (back) changes.push(...await this._completedChanges(back));
+        if (back) {
+          const reverted = await this._completedChanges(back);
+          changes.push(...reverted, ...await this._followPartial(pinned, reverted));
+        }
       }
     }
     await this.record({ ...entry, partial: true, changes });
     new Notice(translate('Only part of the change could be reversed. Check the history before trying again.'), 10e3);
   }
 
-  async _runPlan(plan, sources, rollback = false) {
+  async _followPartial(pinned, reverted) {
+    const expected = new Map(reverted.filter((c) => c.kind === 'vault' || c.kind === 'device').map((c) => [c.kind, c.after]));
+    if (!expected.size) return [];
+    const moved = [];
+    for (const [op, { file }] of pinned) {
+      if (op.kind === 'path' && this.vaultItem(op.from) === file && !this.vaultItem(op.to)) {
+        moved.push({ kind: 'path', from: op.to, to: op.from });
+      }
+    }
+    if (!moved.length) return [];
+    const ch = this.beginChange();
+    const rules = this._followMoves(moved.reverse(), expected);
+    this.saveRuleChanges(ch, { ...rules, allowMerge: false });
+    return this._completedChanges(ch);
+  }
+
+  async _runPlan(plan, sources) {
     const t = getT();
     await Promise.all([this.vaultWrite, ...this.writes.values()]);
     await this.loadVaultRules();
@@ -3853,7 +3874,8 @@ class SplitExplorerCorePlugin extends Plugin {
       const { kept, ok } = await this.applyOps(plan.ops, ch, { sources });
       if (this._followHidden(ch.paths)) await this.persistSettings();
       if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
-      if (!ok || (rollback && kept.length)) ch.failed = true;
+      ch.kept = kept;
+      if (!ok) ch.failed = true;
     }
     return ch;
   }
