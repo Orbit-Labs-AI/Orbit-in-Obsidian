@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 const { saveOpenEditor, saveOpenNote } = createRequire(import.meta.url)("../storage/open-editor.js");
 
@@ -73,7 +74,7 @@ test("a pane that is still loading, or that shows another note by now, writes no
 });
 
 test("saving a note covers every pane that shows it, and one pane in doubt stops it", async () => {
-  const one = note("old", { shown: "old, typed", dirty: true }), app = views => ({ vault: { adapter: { read: one.read } }, workspace: { getLeavesOfType: () => views.map(view => ({ view })) } });
+  const one = note("old", { shown: "old, typed", dirty: true }), app = views => printsAs({ vault: { adapter: { read: one.read } }, workspace: { getLeavesOfType: () => views.map(view => ({ view })) } }, describeApp);
   const twin = Object.assign(Object.create(one.view), { dirty: false });
   assert.equal(await saveOpenNote(app([one.view, twin, { file: { path: "other.md" } }]), one.file), "saved");
   assert.deepEqual(one.writes, ["old, typed"]);
