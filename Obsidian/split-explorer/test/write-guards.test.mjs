@@ -155,6 +155,34 @@ test("a rules write in the queue must still be allowed when it reaches disk", as
   }
 });
 
+test("a rules save checks rights after the disk probe and again inside the adapter queue", async t => {
+  const path = ".split-explorer";
+  const initial = "/Work\n";
+  for (const phase of ["probe", "queue"]) {
+    const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }), files: { [path]: initial } });
+    const { adapter } = d.app.vault;
+    const { exists, process } = adapter;
+    let queued = 0;
+    adapter.exists = async name => {
+      const found = await exists(name);
+      if (name === path && phase === "probe") identity.state.loading = true;
+      return found;
+    };
+    adapter.process = (name, change) => {
+      if (name !== path) return process(name, change);
+      queued++;
+      return process(name, current => {
+        identity.state.loading = true;
+        return change(current);
+      });
+    };
+    assert.equal(await d.on(d.plugin.saveRulesEdit("vault", "/Other", initial)), false, phase);
+    assert.equal(d.text(path), initial, phase);
+    assert.equal(queued, phase === "probe" ? 0 : 1, phase);
+    assert.match(d.notices().join(" "), /permissions are not ready/);
+  }
+});
+
 test("permission lost between two moves stops the next one, leaving the allowed move recorded", async t => {
   const { d, identity } = await team(t, { files: { "Work/z.md": "last" } });
   const fm = d.app.fileManager;

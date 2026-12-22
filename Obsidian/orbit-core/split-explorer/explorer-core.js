@@ -3243,6 +3243,7 @@ class SplitExplorerCorePlugin extends Plugin {
           if (expected) throw new Error('The vault rules were removed.');
           await adapter.append(VAULT_RULES_FILE, '');
         }
+        check();
         let disk;
         let out = text;
         await adapter.process(VAULT_RULES_FILE, (current) => {
