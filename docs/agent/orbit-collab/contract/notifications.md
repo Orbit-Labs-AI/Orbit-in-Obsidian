@@ -219,8 +219,7 @@ A card can stand for several rows:
 | Edit | The changes of the page in a tab of their own. **Open page** in the menu shows them in the page |
 | Many pages changed at once | One of these pages |
 | Comment on a page | The passage, and the thread in the sidebar of Orbit Comments |
-| Task, comment on a task | The task in Board. Without Board: the page on which it stands, if it is not a member's task page |
-| Task completed by somebody else | The page that holds the task |
+| Task that is assigned to the reader or that somebody else completed, comment on a task | The task in Board. Without Board: the page on which it stands, if it is not a member's task page |
 | Decision, comment on a decision | The decision in Board. Without Board: its block in a page, or the dialog of Orbit Decisions |
 | Page to review, assigned page | The page at its review line, otherwise at the top |
 | Conflict | The passage, and the dialog of Orbit Sync |

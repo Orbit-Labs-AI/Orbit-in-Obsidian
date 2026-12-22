@@ -75,7 +75,7 @@ class ItemFacts {
     }
     if (row.kind === "release") { const r = this.releaseOf(row.path); return { kind: "release", path: row.path, title: r?.title || "", unavailable: !r }; }
     if (row.kind === "agent") return row.paths?.length ? page(row.paths[0]) : row.decisions?.length ? item("decision", row.decisions[0]) : row.tasks?.length ? item("task", row.tasks[0]) : { kind: "none" };
-    if (row.kind === "assignment" && row.topicKind === "task") return item("task", row.topicId);
+    if (["assignment", "task"].includes(row.kind) && row.topicKind === "task") return item("task", row.topicId);
     if (row.kind === "decision") { const d = item("decision", row.decisionId || row.topicId); return { ...d, gone: this.gone(api, "decision", d.id, d.unavailable, row.eventId) }; }
     if (row.kind === "comment") {
       const c = record(api, "comment", row.commentId);
@@ -198,12 +198,13 @@ class ItemFacts {
   }
   async bannerFacts(row, activity, api) {
     const f = this.facts(row, activity, api);
-    if (activity && row.reason === "assigned-task" && !f.item) {
+    if (activity && f.target?.kind === "task" && !f.item) {
       const file = row.path && this.allowed(row.path, api) ? fileOf(this.app, row.path) : null;
       const data = file?.extension === "md"
-        ? await this.app.vault.cachedRead(file).then(s => ptMod().parsePersonalTasks(s)?.tasks.find(tk => tk.data.id === row.topicId)?.data || null).catch(() => null)
+        ? await this.app.vault.cachedRead(file).then(s => ptMod().parsePersonalTasks(s)?.tasks.find(tk => tk.data.id === f.target.id)?.data || null).catch(() => null)
         : null;
-      if (data) { f.item = data.title; this.taskContext(data, p => f.context.push(p)); }
+      if (data) f.item = data.title;
+      if (row.reason === "assigned-task") this.taskContext(data, p => f.context.push(p));
     }
     return {
       item: f.item, title: f.title, sender: f.sender, outcome: f.outcome,
