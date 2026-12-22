@@ -58,6 +58,34 @@ test("SLICE7-06: renderCache key isolates heatmap renders by container width whi
   }
 });
 
+test("Pele reuses only drawings with the same rendering options and passes opaque options through", async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "pele");
+  let calls = 0;
+  globalThis.pele = {
+    mount() {},
+    render() { return { svg: `<svg data-call="${++calls}"></svg>` }; },
+  };
+  const { DiagramsPlugin, restoreGlobals } = loadDiagrams(["DiagramsPlugin"]);
+  const plugin = new DiagramsPlugin(createFakeApp());
+  t.after(() => {
+    plugin.onunload();
+    restoreGlobals();
+    if (before) Object.defineProperty(globalThis, "pele", before);
+    else delete globalThis.pele;
+  });
+  await plugin.onload();
+  const render = options => globalThis.pele.render("flowchart TD\nA-->B", options).svg;
+  const light = render({ darkMode: false });
+  assert.notEqual(render({ darkMode: true }), light);
+  assert.notEqual(render({ theme: "forest" }), render({ theme: "default" }));
+  assert.notEqual(render({ width: 300 }), render({ width: 800 }));
+  assert.equal(render({ darkMode: false }), light);
+  assert.equal(calls, 6);
+  const opaque = {};
+  opaque.config = opaque;
+  assert.notEqual(render(opaque), render(opaque));
+});
+
 test("Pele SVG LRU cache hits isolate DOM id, url(#...), href, and <style> references across duplicate diagrams", async () => {
   const beforePele = Object.getOwnPropertyDescriptor(globalThis, "pele");
   const dom = createDomHarness();

@@ -54,11 +54,8 @@ function positiveNum(v) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function parseNumericAttr(tag, name) {
-  const m = new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(tag);
-  if (!m) return 0;
-  const raw = m[1].trim();
-  return raw.endsWith('%') ? 0 : positiveNum(raw);
+function numericSize(value = '') {
+  return value.trim().endsWith('%') ? 0 : positiveNum(value);
 }
 
 function parseViewBoxString(raw) {
@@ -71,26 +68,26 @@ function parseViewBoxString(raw) {
 
 function normalizeSvgMarkup(svgText) {
   const raw = String(svgText ?? '');
-  const open = /<svg\b[^>]*>/i.exec(raw);
+  const open = /<svg(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(raw);
   if (!open) return { markup: raw, width: 0, height: 0 };
   let tag = open[0];
-  let w = parseNumericAttr(tag, 'width');
-  let h = parseNumericAttr(tag, 'height');
-  const vbAttr = /\bviewBox\s*=\s*["']([^"']+)["']/i.exec(tag);
-  const vb = vbAttr ? parseViewBoxString(vbAttr[1]) : null;
-  if ((!w || !h) && vb) {
-    w = w || vb.w;
-    h = h || vb.h;
+  const attrs = new Map(), attribute = /\s([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g;
+  for (const match of tag.matchAll(attribute)) {
+    attrs.set(match[1].toLowerCase(), match[2].slice(1, -1));
   }
+  const vb = parseViewBoxString(attrs.get('viewbox'));
+  const width = numericSize(attrs.get('width')), height = numericSize(attrs.get('height'));
+  const w = width || vb?.w || 0, h = height || vb?.h || 0;
   const additions = [];
-  if (!/\bxmlns\s*=/i.test(tag)) additions.push(`xmlns="${SVG_NS}"`);
-  if (w && !parseNumericAttr(tag, 'width')) {
-    tag = tag.replace(/\s+width\s*=\s*["'][^"']*["']/i, '');
-    additions.push(`width="${w}"`);
-  }
-  if (h && !parseNumericAttr(tag, 'height')) {
-    tag = tag.replace(/\s+height\s*=\s*["'][^"']*["']/i, '');
-    additions.push(`height="${h}"`);
+  if (!attrs.has('xmlns')) additions.push(`xmlns="${SVG_NS}"`);
+  if (w && !width) additions.push(`width="${w}"`);
+  if (h && !height) additions.push(`height="${h}"`);
+  if ((w && !width) || (h && !height)) {
+    tag = tag.replace(attribute, (attr, name) => {
+      if (name.toLowerCase() === 'width' && w && !width) return '';
+      if (name.toLowerCase() === 'height' && h && !height) return '';
+      return attr;
+    });
   }
   if (additions.length) {
     const closeIdx = tag.endsWith('/>') ? tag.length - 2 : tag.length - 1;

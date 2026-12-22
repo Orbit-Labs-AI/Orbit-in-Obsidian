@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { scratch, countingGit, installWindow, configSyncFor, pluginManager, configApply, syncFile, deviceEngine, require } from "./config-fixtures.mjs";
 import { createStubDocument, createListenerRegistry } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 
@@ -299,4 +300,114 @@ test("an ordinary start, where Obsidian has loaded every plugin, applies the tea
     assert.deepEqual(result.enabled, []);
     assert.deepEqual(countsOf(plugins.loads), Object.fromEntries(ids.map(id => [id, 1])));
   } finally { restore(); }
+});
+
+function reloadDevice(t, ids = ["alpha"]) {
+  const restore = installWindow(), plugins = pluginManager(ids);
+  const { config } = configSyncFor("/nonexistent", { plugins });
+  config.idle = () => true;
+  config.sync = { plugins: {} };
+  config.sharedList = ids;
+  config.verifyPluginBuild = async () => ({ ok: true });
+  t.after(() => { config.stop(); restore(); });
+  return { config, plugins };
+}
+
+test("after unloading a plugin, two failed loads still leave a real third attempt with its views", async t => {
+  const { config, plugins } = reloadDevice(t);
+  let attempts = 0, restored = "";
+  const app = config.app, leaf = { getRoot: () => app.workspace.rootSplit, getViewState: () => ({ type: "alpha-view" }) };
+  app.workspace.rootSplit = { children: [leaf] };
+  app.workspace.getLeaf = () => ({ setViewState: async state => { restored = state.type; } });
+  const start = plugins.enablePlugin;
+  plugins.enablePlugin = async id => {
+    app.workspace.rootSplit.children = [];
+    if (++attempts < 3) return false;
+    app.viewRegistry = { viewByType: { "alpha-view": true } };
+    return start(id);
+  };
+  plugins.disablePlugin = async id => { plugins.disabled.push(id); delete plugins.plugins[id]; app.workspace.rootSplit.children = []; };
+  config.reloads.set("alpha", { settings: false });
+  for (let n = 0; n < 3; n++) await config.runReloads();
+  assert.deepEqual([attempts, plugins.disabled, Boolean(plugins.plugins.alpha), restored], [3, ["alpha"], true, "alpha-view"]);
+  assert.equal(config.problems.has("reload-alpha"), false);
+});
+
+test("a failed reload never brings back a plugin the team has since removed", async t => {
+  const { config, plugins } = reloadDevice(t);
+  let attempts = 0;
+  plugins.enablePlugin = async () => { attempts++; return false; };
+  config.reloads.set("alpha", { settings: false });
+  await config.runReloads();
+  config.sharedList = [];
+  plugins.enabledPlugins.delete("alpha");
+  await config.runReloads();
+  assert.deepEqual([attempts, config.reloads.size], [1, 0]);
+});
+
+test("Apply team settings now retries a failed enable even when the build did not change", async t => {
+  const { config, plugins } = reloadDevice(t);
+  const { Setting } = require("obsidian");
+  let apply;
+  const chain = function () { return this; };
+  const methods = { setName: chain, setDesc: chain, setHeading: chain, addButton(build) {
+    build({ setButtonText: chain, setDisabled: chain, onClick: fn => { apply = fn; } });
+    return this;
+  } };
+  Object.assign(Setting.prototype, methods);
+  t.after(() => { for (const key of Object.keys(methods)) delete Setting.prototype[key]; });
+  config.renderSigners = () => {};
+  config.settingsAction = (_button, _render, action) => action();
+  config._verifyConfig = async () => ({ ok: true, val: ["alpha"] });
+  config.applyAll = () => config.applyCommunity();
+  delete plugins.plugins.alpha;
+  const start = plugins.enablePlugin;
+  let attempts = 0;
+  plugins.enablePlugin = async id => (++attempts === 1 ? false : start(id));
+  await config.applyCommunity();
+  await config.applyCommunity();
+  assert.equal(attempts, 1);
+  config.renderSettings({ createDiv: () => ({ empty() {}, createEl() {} }) });
+  await apply();
+  assert.deepEqual([attempts, Boolean(plugins.plugins.alpha), config.problems.has("plugins-failed")], [2, true, false]);
+});
+
+test("a plugin that never finishes loading cannot block another reload or start twice", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t, ["alpha", "beta"]);
+  let calls = 0, passed = false;
+  const start = plugins.enablePlugin;
+  plugins.enablePlugin = async id => {
+    if (id !== "alpha") return start(id);
+    calls++;
+    return new Promise(() => {});
+  };
+  config.reloads.set("alpha", { settings: false });
+  config.reloads.set("beta", { settings: false });
+  const work = config.runReloads().then(() => { passed = true; });
+  await clock.advance(31000);
+  assert.equal(passed, true);
+  await work;
+  assert.ok(config.problems.get("reload-alpha")?.includes("alpha"));
+  await config.runReloads();
+  assert.deepEqual([calls, plugins.enabled], [1, ["beta"]]);
+});
+
+test("a reload waits for drafts, focus and overlays in any pop-out, including background windows", t => {
+  const before = globalThis.document;
+  t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
+  globalThis.document = documentWith([]);
+  const { config, app } = configSyncFor("/nonexistent", {});
+  const doc = documentWith([field({ text: "in progress" })]);
+  app.workspace.floatingSplit = { children: [{ doc }, { doc: documentWith([]) }] };
+  assert.equal(config.hasDrafts(), true);
+  doc.querySelectorAll = () => [];
+  doc.activeElement = { matches: () => true };
+  assert.equal(config.idle(null), false);
+  doc.activeElement = null;
+  doc.querySelector = () => ({});
+  assert.equal(config.idle(null), false);
+  app.workspace.floatingSplit.children.shift();
+  assert.equal(config.idle(null), true);
 });

@@ -110,3 +110,29 @@ test("until the permissions have been read, a page is closed to everybody whom t
   await host.clock.advance(1000);
   assert.equal(verdict(host, "bob"), "may edit");
 });
+
+for (const [member, changes, incoming] of [
+  ["carol", { priority: "high" }, { permission: "owner" }],
+  ["bob", { priority: "high" }, { permission: "participants", editors: ["bob"] }],
+  ["alice", { permission: "owner" }, { priority: "urgent" }],
+]) test("after another device changes a page, retrying saves only what " + member + " edited in the dialog", async t => {
+  const mine = await device(t, member, VAULT), owner = await device(t, "alice", VAULT);
+  mine.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = mine.state.modals.at(-1);
+  await mine.settle();
+  Object.assign(form.draft, changes);
+  assert.equal((await save(owner, incoming)).closed, true);
+  for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await mine.vault.adapter.write(file, text);
+  const { taskStoreOf, readDocument } = mine.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(mine.app).reload();
+  await form.submit();
+  assert.equal(form.closed, false);
+  assert.deepEqual(form.patch(), changes);
+  const expected = { editors: [], ...incoming, ...changes };
+  assert.deepEqual(form.draft, expected);
+  await form.submit();
+  assert.equal(form.closed, true);
+  const { priority, permission, editors } = readDocument(mine.app, PLAN, { Owner: "alice" });
+  assert.deepEqual({ priority, permission, editors }, expected);
+  assert.equal(verdict(mine, "dave"), "document");
+});
