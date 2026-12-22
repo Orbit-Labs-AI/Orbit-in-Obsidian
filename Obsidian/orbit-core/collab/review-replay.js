@@ -1,7 +1,8 @@
 "use strict";
 
 let _core = null;
-const inOrder = events => (_core ||= require("./core-constants")).causalOrder(events);
+const core = () => (_core ||= require("./core-constants"));
+const inOrder = events => core().causalOrder(events);
 
 const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
 const WEIGHT = Object.freeze({ pending: 0, revised: 1, approved: 2, "changes-requested": 3 });
@@ -11,6 +12,20 @@ const FIRST = Object.freeze({ state: "pending", start: "pending", round: 1, vers
 const timeOf = v => Date.parse(v) || 0;
 const personOf = e => e.by || e.actor || "";
 const waits = step => step.state === "pending" || step.state === "revised";
+
+function roundTag({ round, since = "", state }, decision, ballots) {
+  if (round <= 1) return "";
+  const start = state === "changes-requested" ? replay(decision, ballots).start : state;
+  return ` · round:${round}:${start}:${since}`;
+}
+
+function firstRound(event) {
+  const match = /\]\] · round:(\d+):(pending|revised):(\S*)(?: · @[a-z0-9-]+)?$/.exec(event.patch?.rationale || "");
+  if (!match) return FIRST;
+  const round = Number(match[1]), start = match[2], since = match[3];
+  if (!Number.isSafeInteger(round) || round < 2 || (since && !core().iso(since))) return FIRST;
+  return { ...FIRST, round, start, state: start, since };
+}
 
 function votesOf(ballots, until) {
   const votes = [];
@@ -67,7 +82,7 @@ function reader(history, ballots, until) {
 
   const stepOf = (e, base) => {
     const { status, outcome } = e.patch || {}, by = personOf(e);
-    if (!e.parents?.length) return { ...FIRST, by };
+    if (!e.parents?.length) return { ...firstRound(e), by };
     if (status === "closed" && outcome === "approve") {
       const vote = supporter(e, base, "approve");
       return vote && { ...base, state: "approved", by: vote.voter };
@@ -102,4 +117,4 @@ function roundAt(decision, ballots = [], at = Infinity) {
   return replay(decision, ballots, Number.isNaN(limit) ? Infinity : limit).round;
 }
 
-module.exports = { replay, roundAt, CLOSED_STATES, compareStates };
+module.exports = { replay, roundAt, roundTag, CLOSED_STATES, compareStates };
