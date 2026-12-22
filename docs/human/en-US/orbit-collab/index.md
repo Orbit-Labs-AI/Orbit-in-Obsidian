@@ -74,7 +74,7 @@ To share the vault with others, go on with [Set up a team vault](maintainers.md#
 
 ## The first day
 
-When you are new, **Getting started** opens by itself: in a vault of your own at once, in a team after the first sync. It lists the first steps and ticks each one that is done. **Show me around** leads you through the window. If you do not want to share your own vault yet, choose **Work alone for now**.
+When you are new, **Getting started** opens by itself shortly after the start; in a team it waits until the first sync is done. It lists the first steps and ticks each one that is done. **Show me around** leads you through the window. If you do not want to share your own vault yet, choose **Work alone for now**.
 
 Orbit speaks Chinese at first. For English, open the settings of Orbit Identity and change **Language**, which is called 语言 there.
 
