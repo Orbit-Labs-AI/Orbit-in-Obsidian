@@ -723,10 +723,11 @@ async function joinsTwoSides(git, p, { parents = [] }) {
 }
 
 async function withoutMixedMerges(git, p, own, foreign) {
-  const merges = foreign.size ? own.filter(c => (c.parents?.length || 0) > 1) : [], written = own.filter(c => !merges.includes(c)).map(c => `^${c.sha}`), mixed = new Set();
+  const merges = foreign.size ? own.filter(c => (c.parents?.length || 0) > 1).reverse() : [], approved = own.filter(c => !merges.includes(c)).map(c => `^${c.sha}`), mixed = new Set();
   for (const c of merges) {
-    const brought = await git.text(["log", "--full-history", "--format=%H", "--stdin", "--", p], { input: `${[c.sha, ...written].join("\n")}\n`, ok: [0] });
+    const brought = await git.text(["log", "--full-history", "--format=%H", "--stdin", "--", p], { input: `${[c.sha, ...approved].join("\n")}\n`, ok: [0] });
     if (brought.split("\n").some(x => foreign.has(x)) && await joinsTwoSides(git, p, c)) mixed.add(c.sha);
+    else approved.push(`^${c.sha}`);
   }
   return own.filter(c => !mixed.has(c.sha));
 }

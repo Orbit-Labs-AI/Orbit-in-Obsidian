@@ -145,6 +145,32 @@ test("a maintainer's merge approves a team file only as far as every side of it 
   assert.deepEqual([who.trusted, who.sha], [false, written]);
 });
 
+test("what a maintainer approved by writing the file in a merge stays approved when another of his devices is joined afterwards, and what comes later does not", async t => {
+  const s = scratch(), p = "Tools/obsidian/access.json", { git } = countingGit(s.maint, s.env);
+  t.after(() => s.cleanup());
+  const text = (product, design) => `${JSON.stringify({ schema: 1, enforce: true, rules: { "Product/": product, "Notes/": "open", "Design/": design } }, null, 2)}\n`;
+  const judge = async () => { trust.clearTrustCaches(); const who = await trust.authorship(git, p, await authority(s, s.maint), [], null, chainOptions); return [who.trusted, who.sha]; };
+  const joined = (branch, merged) => {
+    s.git(s.maint, "checkout", "-q", "collab");
+    try { s.git(s.maint, "merge", "-q", "--no-commit", "--no-ff", branch); } catch {}
+    return s.commit(s.maint, "merge", { [p]: merged });
+  };
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [p]: text("maint", "maint") });
+  s.git(s.maint, "branch", "other-device");
+  s.git(s.maint, "checkout", "-q", "-b", "feature");
+  s.commit(s.maint, "a member proposes", { [p]: text("carol", "maint") }, "carol");
+  const approved = joined("feature", text("carol, maint", "maint"));
+  assert.deepEqual(await judge(), [true, approved]);
+  s.git(s.maint, "checkout", "-q", "other-device");
+  s.commit(s.maint, "maint on his other device", { [p]: text("maint", "dave") });
+  const both = joined("other-device", text("carol, maint", "dave"));
+  assert.deepEqual(await judge(), [true, both]);
+  s.git(s.maint, "checkout", "-q", "feature");
+  s.commit(s.maint, "the member goes on", { [p]: text("carol", "carol") }, "carol");
+  joined("feature", text("carol, maint", "carol"));
+  assert.deepEqual(await judge(), [false, both], "a change that no maintainer has seen is not approved with it");
+});
+
 test("a merge keeps what the maintainers on both sides decided about the list", async t => {
   for (const [side, main, merged, expected] of [
     [["maint", "dave", "erin"], ["maint", "dave", "frank"], ["maint", "dave", "frank", "erin"], ["maint", "dave", "frank", "erin"]],
