@@ -271,8 +271,8 @@ function addSettingsTab(plugin) {
       const pending = Boolean(plugin.identityPending());
       const maintainer = !pending && plugin.isMaintainer();
       const projects = plugin.projects();
-      if (plugin.bindingsProblem) controls.banner(el, { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
-      if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
+      if (plugin.bindingsProblem) controls.banner(el, plugin.bindingNotice());
+      if (!projects.length && !plugin.bindingsWaiting) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const p of projects) {
         const desc = `${p.folder} \u2192 ${p.repo}${p.docs ? ` · ${p.docs}` : ""}${p.broken ? ` · ${t("The folder does not exist.")}` : ""}`;
         const row = new Setting(el).setName(p.name).setDesc(desc);
