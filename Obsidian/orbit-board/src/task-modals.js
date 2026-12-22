@@ -915,10 +915,11 @@ class TaskEditorModal extends BoardModal {
     if (!latest) throw new Error("This task is no longer available.");
     if (this.disposed) return;
     const shown = taskFields(this.record), saved = taskFields(latest);
-    const own = Object.entries(changedFields(shown, this.inputs())).filter(([f]) => same(shown[f], saved[f]));
+    const own = changedFields(shown, this.inputs());
+    if (this.record.source) delete own.assignee;
     this.record = copy(latest);
     this.render();
-    for (const [f, v] of own) this.setField(f, v);
+    for (const [f, v] of Object.entries(own)) if (same(shown[f], saved[f])) this.setField(f, v);
   }
 
   inputs() {

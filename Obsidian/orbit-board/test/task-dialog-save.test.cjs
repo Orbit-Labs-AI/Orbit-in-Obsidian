@@ -34,6 +34,26 @@ test("Edit task saves what was typed when a colleague changed another field mean
   assert.deepEqual([...assignees], ["alice", "bob"]);
 });
 
+test("Reload keeps the full saved assignment when my replacement conflicts with an added member", async t => {
+  const f = await dialogFixture(t);
+  const { id } = await f.createTask({ title: "Plan", assignees: ["alice"] });
+  const editor = f.openEditor(id);
+  editor.setField("description", "保留说明");
+  f.identityApi.pickMembers = (initial, choose) => choose(["carol"]);
+  editor.form.querySelector(".orbit-board-person").click();
+  assert.deepEqual(editor.rawField("assignees"), ["carol"]);
+  await f.change("bob", id, { assignees: ["alice", "bob"] });
+  await f.pressSave(editor);
+  assert.match(message(editor), /Changed elsewhere: Assigned to/);
+  await f.pressLatest(editor);
+  assert.deepEqual(editor.rawField("assignees"), ["alice", "bob"]);
+  await f.pressSave(editor);
+  assert.ok(editor.disposed, message(editor));
+  await f.service.scan();
+  assert.deepEqual([...f.stored(id).assignees], ["alice", "bob"]);
+  assert.equal(f.stored(id).values.description, "保留说明");
+});
+
 for (const { field, name, mine, theirs } of [
   { field: "priority", name: "Priority", mine: "low", theirs: () => ({ priority: "urgent" }) },
   { field: "assignees", name: "Assigned to", mine: ["alice", "carol"], theirs: () => ({ assignees: ["alice", "bob"] }) },
