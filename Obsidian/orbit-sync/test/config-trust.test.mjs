@@ -364,6 +364,20 @@ function signingScratch() {
   return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
 }
 
+test("a missing SSH verifier is not an unsigned commit, even when Git returns the same exit code", async t => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  t.after(s.cleanup);
+  const key = await keyOf("maint"), email = "maint@users.noreply.github.com";
+  const signers = { active: true, text: await line(email, key) };
+  const sha = await commitAs({ [SYNC]: syncFile(["maint"]) }, { key });
+  const { git } = countingGit(s.maint, s.env);
+  const verify = () => trust.verifyCommitSignature(git, sha, signers, null, null, { email });
+  s.git(s.maint, "config", "gpg.ssh.program", `${s.root}/missing-verifier`);
+  await assert.rejects(verify());
+  s.git(s.maint, "config", "--unset", "gpg.ssh.program");
+  assert.equal(await verify(), true);
+});
+
 for (const target of ["edit rules", "signer rotation"]) {
   test(`a temporary signature check failure for the ${target} is not a refusal, even after saving the trust cache`, async t => {
     const { s, keyOf, line, commitAs } = signingScratch(), restore = installWindow();
