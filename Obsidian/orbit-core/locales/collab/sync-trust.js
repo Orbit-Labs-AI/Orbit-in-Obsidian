@@ -1,8 +1,10 @@
 "use strict";
 
 module.exports = {
+  "Orbit Sync could not check the saved settings and plugins; your changes stay on this device until it can.": "Orbit Sync 暂时无法核对已保存的设置和插件；核对前，你的修改会保留在本机。",
   "Orbit Sync could not check {plugin} against the team manifest; the update stays on this device until it can.": "Orbit Sync 暂时无法按团队清单核对 {plugin}，核对前更新只保留在本机。",
   "{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.": "{plugin} 已在本机更新，但与团队清单不符；请先更新清单，再共享这个版本。",
+  "Orbit Sync restored {plugin} to the build in the team manifest; to use an older build, update the manifest along with the files.": "Orbit Sync 已将 {plugin} 恢复到团队清单所列的版本；如需回退到旧版，请同时更新插件文件和清单。",
   "This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history.": "本机无法确认这段历史的首份维护者名单，仍保留原名单。请联系维护者核对仓库历史。",
   "plugin update waiting for the team manifest": "插件更新暂留本机，等待核对团队清单",
   "{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.": "{path} 被 @{login} 修改，且没有维护者的版本；本设备保留它现在的内容，既不应用也不共享。",
@@ -15,5 +17,6 @@ module.exports = {
   "{path} has no version from the maintainers; Orbit Sync checks plugin files without it.": "{path} 没有维护者的版本；Orbit Sync 校验插件文件时不使用它。",
   "This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.": "浅克隆缺少核对 {path} 所需的历史，设置未变。请运行 git fetch --unshallow 后重启 Obsidian。",
   "{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.": "{path} 没有维护者的版本；在维护者提交它之前，团队设置不会应用。",
+  "this device cannot confirm yet who wrote it": "这台设备暂时无法确认它由谁写入",
   "{plugins} could not be verified and stay off on this device until they can.": "{plugins} 无法验证，在能验证之前在本设备上保持关闭。",
 };

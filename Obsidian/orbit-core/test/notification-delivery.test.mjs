@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
+import { assertLinearCost } from "./helpers/cpu-growth.mjs";
 
 const require = createRequire(import.meta.url);
 const delivery = require("../collab/notifications.js");
@@ -341,16 +342,30 @@ describe("notification text", () => {
   });
 
   it("a line of dashes, colons and pipes that is no table separator takes linear time, and a separator still becomes a blank row", () => {
-    for (const line of ["|" + "-".repeat(48) + "x", "|" + "---:".repeat(24) + "x", "|" + "--- ".repeat(24) + "x", "| " + "--- | :---: ".repeat(400) + "x", "`".repeat(4000) + "x"]) {
-      const started = performance.now();
-      plainText(line, 400);
-      assert.ok(performance.now() - started < 50, line.slice(0, 16));
+    for (const [prefix, part, count] of [["|", "-", 48], ["|", "---:", 24], ["|", "--- ", 24], ["| ", "--- | :---: ", 400]]) {
+      assertLinearCost(`notification text starting with ${prefix + part}`, count / 8, count, size => {
+        const line = prefix + part.repeat(size) + "x";
+        return () => plainText(line, 400);
+      });
     }
     assert.equal(plainText("| --- | :---: | ---: |"), "");
     assert.equal(plainText("before\n|---|:---:|\n---:---\nafter"), "before after");
     assert.equal(plainText("| -- | x |"), "-- x");
     assert.equal(plainText("run `npm test` or ``a ` b`` now"), "run npm test or a ` b now");
   });
+
+  for (const marker of ["`", "~"]) {
+    it(`a final line of ${marker} markers takes linear work even without a newline`, () => {
+      for (const count of [4000, 8000]) {
+        assertLinearCost(`unclosed ${marker} fence`, 500, count, size => {
+          const line = marker.repeat(size) + "x";
+          return () => plainText(line, 400);
+        });
+      }
+      const fence = marker.repeat(4);
+      assert.equal(plainText(`${fence}js\n**code**\n${marker.repeat(3)}\nmore\n${fence}\nafter`), `**code** ${marker.repeat(3)} more after`);
+    });
+  }
 
   it("dates in banner and inbox text build one formatter per language", () => {
     const Exact = Intl.DateTimeFormat;

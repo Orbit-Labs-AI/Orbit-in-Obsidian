@@ -1,6 +1,6 @@
 "use strict";
 
-const { PLUGIN_BUILD, classify } = require("./config-policy");
+const { PLUGIN_BUILD, classify, same } = require("./config-policy");
 const { assetMismatch, manifestFactsOf, sha256 } = require("./trust");
 const { versionInHistory } = require("./git");
 
@@ -45,6 +45,10 @@ async function checkBuild(group, manifests, source) {
   return { hold: true };
 }
 
+function sameListing(id, current, proposed) {
+  return PLUGIN_BUILD.every(asset => same(manifestFactsOf(current, { id, asset }), manifestFactsOf(proposed, { id, asset })));
+}
+
 async function checkBuilds(groups, manifests, source) {
   if (manifests.error) throw new Error(manifests.error);
   const approvals = [], held = [], outdated = [], shared = new Map(source.listings);
@@ -52,13 +56,15 @@ async function checkBuilds(groups, manifests, source) {
     if (!manifests.byPlugin.has(group.id) && !source.listings.size) continue;
     const result = await checkBuild(group, manifests, source);
     if (result.hold) held.push(group);
-    else if (result.revert) outdated.push({ head: source.head, blobs: result.revert });
+    else if (result.revert) outdated.push({ id: group.id, head: source.head, blobs: result.revert });
     else if (source.listings.size) for (const [p, oid] of result.blobs) shared.set(p, oid);
     else approvals.push({ head: source.head, blobs: result.blobs });
   }
   const blocked = new Set(held.flatMap(group => group.paths));
   if (shared.size) {
-    if (held.length) for (const p of shared.keys()) blocked.add(p);
+    const current = held.length ? await source.currentManifests() : null;
+    if (current?.error) throw new Error(current.error);
+    if (held.some(group => !sameListing(group.id, current, manifests))) for (const p of shared.keys()) blocked.add(p);
     else approvals.push({ head: source.head, blobs: shared });
   }
   return { approvals, held, outdated, blocked };

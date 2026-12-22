@@ -66,6 +66,32 @@ test("an uncommitted passage is searched once per note history, not once per vau
   assert.equal((await r.source.versions(file, look))?.base.id, saved);
 });
 
+test("concurrent readers share overlapping blobs without counting a text twice against the cache limit", async () => {
+  const { explore } = await import("../../orbit-testkit/schedule.mjs");
+  const ids = ["1", "2", "3", "4"].map(digit => digit.repeat(40));
+  const log = ids.map((id, i) => `\0C${id}\0${i + 1}\n:100644 100644 ${ids[i - 1] || "0".repeat(40)} ${id} M\tPlan.md`).reverse().join("\n");
+  await explore(async ({ step }) => {
+    const seen = [], body = "x".repeat(1500000);
+    const source = createGitHistorySource({ git: {
+      head: async () => ids.at(-1),
+      run: async () => ({ stdout: log }),
+      async blobs(wanted) {
+        seen.push(...wanted);
+        await step("read batch");
+        return new Map(wanted.map(id => [id, { text: body + id }]));
+      },
+    } });
+    const ask = i => source.versions("Plan.md", { blob: ids[i] }, { limit: 2 });
+    const [first, second] = await Promise.all([ask(0), ask(1)]);
+    assert.equal(first.versions[1].text.slice(-40), ids[2]);
+    assert.equal(second.versions[1].text.slice(-40), ids[3]);
+    const before = seen.length;
+    await ask(0); await ask(1);
+    assert.equal(seen.length - before, 0, "all four texts fit within the cache");
+    assert.deepEqual(seen.sort(), ids);
+  });
+});
+
 test("a temporary failure reading or inspecting a version is not a permanent miss for its anchor", async () => {
   const r = repo(), file = "Plan.md";
   r.put(file, "here"); r.commit("base");
@@ -81,6 +107,17 @@ test("a temporary failure reading or inspecting a version is not a permanent mis
   assert.ok(await r.source.versions(file, probe) === null);
   throws = false;
   assert.equal((await r.source.versions(file, probe))?.base.text, "here");
+});
+
+test("a passage that arrives with an offline edit under the note's old name is found, although an earlier search missed it", async () => {
+  const r = repo(), base = filler + "\n", added = "离线时补写的一段。", look = { binding: "one", hash: digest("missing"), locate: text => { const from = text.indexOf(added); return from < 0 ? null : { from, to: from + added.length }; } };
+  r.put("Old.md", base); r.commit("base");
+  r.g("checkout", "-q", "-b", "offline"); r.put("Old.md", base + "\n" + added + "\n"); r.commit("offline edit");
+  r.g("checkout", "-q", "main"); r.g("mv", "Old.md", "New.md"); r.commit("rename");
+  assert.ok(await r.source.versions("New.md", look) === null);
+  const merged = r.merge("offline");
+  assert.equal(r.blob("New.md"), r.g("rev-parse", "offline:Old.md"));
+  assert.equal((await r.source.versions("New.md", look))?.base.id, merged);
 });
 
 test("a page that another device moved, edited there and merged is never read as deleted, and a comment on a repeated short word keeps following", async () => {
@@ -185,4 +222,55 @@ test("versions of a branch that never held the commented version are left out, a
   const both = mine.replace("第12段原文", "第十二段原文");
   assert.deepEqual((await r.source.versions("Notes/a.md", probe(root))).versions.map(version => version.text), [both]);
   assert.equal((await followed(r.source, root, "Notes/a.md", both)).state, "unchanged");
+});
+
+const rest = Array.from({ length: 6 }, (_, index) => "第" + (index + 1) + "段原文保持不变。").join("\n\n"), page = (...own) => "# 计划\n\n" + own.join("\n\n") + "\n\n" + rest + "\n";
+const wording = [page("开头说明。", "我们下周一和客户讨论价格方案。"), page("开头说明。", "价格方案改到周三，由李雷和客户讨论。"), page("新的开头，换了写法。", "补充一段背景。", "改到周三，由李雷主持，先看数据。")];
+
+function reworded() {
+  const r = repo(), sync = text => { r.g("checkout", "-q", "bob"); r.put("Notes/other.md", text); r.commit("another page"); r.g("checkout", "-q", "main"); r.merge("bob"); };
+  r.put("Notes/a.md", wording[0]); r.put("Notes/other.md", "x\n"); r.commit("base"); r.g("branch", "bob");
+  const comment = thread("Notes/a.md", wording[0], "价格方案", { at: r.now(), blob: r.blob("Notes/a.md") });
+  r.put("Notes/third.md", "x\n"); r.commit("a third page"); sync("one\n");
+  r.put("Notes/a.md", wording[1]); r.commit("first rewording"); sync("two\n");
+  r.put("Notes/a.md", wording[2]); r.commit("second rewording");
+  return { r, comment };
+}
+
+test("a page renamed after sync merges keeps the versions of its earlier name, and its comment stays where it was", async () => {
+  const { r, comment } = reworded(), before = await followed(r.source, comment, "Notes/a.md", wording[2]);
+  r.g("mv", "Notes/a.md", "Notes/plan.md"); r.commit("renamed");
+  const { versions } = await r.source.versions("Notes/plan.md", probe(comment)), after = await followed(r.source, comment, "Notes/plan.md", wording[2]);
+  assert.deepEqual(wording.slice(1).map(text => versions.some(version => version.text === text)), [true, true]);
+  assert.equal(before.state, "followed");
+  assert.deepEqual([after.state, after.rule, after.from, after.to], [before.state, before.rule, before.from, before.to]);
+});
+
+test("a page renamed twice on one device while another edits it under its first name keeps every edit through merges in both directions", async () => {
+  const r = repo(), dated = text => text.replace("乙：待定", "乙：周五"), base = "# 计划\n\n甲：待定\n\n乙：待定\n\n" + filler + "\n", first = base.replace("第1段", "第一段"), second = first.replace("第9段", "第九段");
+  r.put("Notes/a.md", base); r.commit("base");
+  const comment = thread("Notes/a.md", base, "待定", { at: r.now(), blob: r.blob("Notes/a.md"), from: base.lastIndexOf("待定") });
+  r.g("branch", "bob");
+  r.put("Notes/a.md", first); r.commit("alice edits under the first name");
+  r.g("checkout", "-q", "bob"); r.g("mv", "Notes/a.md", "Notes/b.md"); r.commit("bob renames"); r.merge("main");
+  r.put("Notes/b.md", dated(first)); r.commit("bob sets the date");
+  r.g("checkout", "-q", "main"); r.put("Notes/a.md", second); r.commit("alice edits again"); r.merge("bob");
+  r.g("mv", "Notes/b.md", "Notes/c.md"); r.commit("renamed again");
+  const { versions } = await r.source.versions("Notes/c.md", probe(comment)), now = dated(second), answer = await followed(r.source, comment, "Notes/c.md", now);
+  assert.deepEqual([first, second].map(text => versions.some(version => version.text === text)), [true, true]);
+  assert.equal(now.slice(answer.from, answer.to), "周五");
+});
+
+test("a page that is moved away in the commit that starts a new page under its name keeps its history, and the new page has its own", async () => {
+  const r = repo(), day = date => "# 今日 " + date + "\n\n- 待办：待定\n- 进展：无\n\n" + filler + "\n", filled = day("12-20").replace("待定", "写报告");
+  r.put("Today.md", day("12-20")); r.commit("day one");
+  const comment = thread("Today.md", day("12-20"), "待定", { at: r.now(), blob: r.blob("Today.md") });
+  r.put("Today.md", filled); r.commit("filled in");
+  r.g("mv", "Today.md", "12-20.md"); r.put("Today.md", day("12-21")); r.commit("archived, and a new day");
+  const old = await followed(r.source, comment, "12-20.md", filled);
+  assert.deepEqual([old.state, filled.slice(old.from, old.to)], ["followed", "写报告"]);
+  const fresh = thread("Today.md", day("12-21"), "待定", { at: r.now(), blob: r.blob("Today.md") }), next = day("12-21").replace("待定", "开会");
+  r.put("Today.md", next); r.commit("filled in too");
+  const anew = await followed(r.source, fresh, "Today.md", next);
+  assert.equal(next.slice(anew.from, anew.to), "开会");
 });

@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const path = require("node:path");
 const { createBoardFixture, createHost } = require("./helpers/board-test-env.cjs");
 const { ACTION_DEADLINE_MS, DATA_WAIT_MS } = require("../src/read-model.js");
@@ -355,36 +355,32 @@ test("The ribbon item's id does not depend on the interface language; its toolti
   assert.equal(f.view.contentEl.querySelectorAll(".orbit-board-bar").length, 1);
 });
 
+const boardModules = sandbox => sandbox.loaded()
+  .filter(file => path.dirname(file) === path.resolve(__dirname, "../src"))
+  .map(file => path.basename(file));
+
+test("Board tabs, dialogs and the view load without the plugin or another tab", () => {
+  const modules = [
+    "tasks-panel", "mentions-panel", "reviews-panel", "posts-panel", "decisions-panel", "notices-panel",
+    "notice-dialog", "decision-summary", "task-parts", "task-editor", "task-detail", "board-view",
+  ];
+  for (const name of modules) {
+    const sandbox = createSandbox(createHost());
+    sandbox.source(`orbit-board/src/${name}.js`);
+    const hosts = boardModules(sandbox).filter(file => file !== `${name}.js` && /^(?:plugin|board-view|.*-panel)\.js$/.test(file));
+    assert.deepEqual(hosts, [], name);
+    if (name.startsWith("task-")) assert.ok(!boardModules(sandbox).includes("view-options.js"), name);
+  }
+});
+
 test("Loading the plugin evaluates no view panel, dialog or view option until a view or dialog needs it", async () => {
-  const srcDir = path.resolve(__dirname, "../src"), evaluated = new Set();
-  const host = createHost();
-  const core = require("../../orbit-collab-core/core.js");
-  const cache = new Map();
-  const load = filename => {
-    filename = path.resolve(filename);
-    if (cache.has(filename)) return cache.get(filename).exports;
-    const module = { exports: {} };
-    cache.set(filename, module);
-    evaluated.add(filename);
-    const localRequire = name => {
-      if (name === "obsidian") return host;
-      if (name === "./core") return core;
-      if (!name.startsWith(".")) return require(name);
-      let target = path.resolve(path.dirname(filename), name);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", fs.readFileSync(filename, "utf8"))(localRequire, module, module.exports, filename, path.dirname(filename));
-    return module.exports;
-  };
-  const Plugin = load(path.join(srcDir, "plugin.js"));
-  const lazy = ["task-modals", "tasks-panel", "rows", "view-options", "whiteboard-panel", "decisions-panel", "posts-panel", "reviews-panel", "mentions-panel", "task-activity", "modals"]
-    .map(name => path.join(srcDir, `${name}.js`));
+  const sandbox = createSandbox(createHost());
+  const Plugin = sandbox.source("orbit-board/src/plugin.js");
   const app = { workspace: { on: () => ({}), getLeavesOfType: () => [], getActiveFile: () => null }, vault: { adapter: { exists: async () => false }, on: () => ({}), getName: () => "Vault" },
     metadataCache: { on: () => ({}) }, plugins: { plugins: {} } };
   const plugin = new Plugin(app, { id: "orbit-board", version: "test" });
   await plugin.onload();
-  assert.deepEqual(lazy.filter(file => evaluated.has(file)).map(file => path.basename(file)), []);
+  assert.deepEqual(boardModules(sandbox).filter(file => !["plugin.js", "catalog.js"].includes(file)), []);
   plugin.onunload();
 });
 
@@ -679,6 +675,23 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   f.workspace.history = async () => [];
   await renderActivity(f.plugin, f.app, "missing", empty, () => true);
   assert.ok(empty.textContent.includes("No recorded activity yet."));
+});
+
+test("Task History lists a completion seen again after the task was reopened on the Board, and joins what several devices saw of one", async t => {
+  const f = await createBoardFixture({ snapshot: { tasks: [] } });
+  t.after(() => f.cleanup());
+  f.state.tasks = tasksOf(f.makeRecord);
+  f.bumpRevision();
+  const at = hour => new Date(Date.UTC(2026, 10, 1, hour)).toISOString();
+  const seen = (hour, observedBy) => ({ id: `o${hour}`, at: at(hour), action: "source-observation", observedBy, changes: "fields", before: [{ id: "t1", values: { status: "todo" } }], after: [{ id: "t1", values: { status: "done" } }] });
+  const onBoard = { actor: "alice", observedBy: "alice", taskId: "t1" };
+  f.workspace.history = async () => [
+    seen(1, "alice"), seen(2, "bob"), { ...onBoard, id: "i3", at: at(3), action: "source-edit-intent", patch: { status: "todo" } },
+    { ...onBoard, id: "c4", at: at(4), action: "source-edit-completed", intent: "i3" }, seen(5, "alice"), seen(6, "bob"),
+  ].reverse();
+  const list = f.doc.createElement("div");
+  await f.activityModule.renderActivity(f.plugin, f.app, "t1", list, () => true);
+  assert.deepEqual([...list.querySelectorAll(".orbit-board-activity-row")].map(row => row.classList.contains("is-observed")), [true, false, true]);
 });
 
 test("Due today, overdue badges and counts follow local midnight and a sleeping window without a task change", async t => {

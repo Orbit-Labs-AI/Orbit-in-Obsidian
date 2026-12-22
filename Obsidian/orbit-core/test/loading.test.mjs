@@ -1,296 +1,40 @@
-import { afterEach, describe, it, mock } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createDom } from "../../orbit-testkit/dom.mjs";
+import { listenersOf } from "../../orbit-testkit/dom/events.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+import { setIcon } from "../../orbit-testkit/obsidian/controls.mjs";
+import { Scope } from "../../orbit-testkit/obsidian/dialogs.mjs";
+import { drainMicrotasks as settle } from "./helpers/runtime-host.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const HTML_NS = "http://www.w3.org/1999/xhtml";
-const SVG_NS = "http://www.w3.org/2000/svg";
-const KIT_STYLES_KEY = Symbol.for("orbit.kitStyles.v1");
-
-const settle = () => new Promise(resolve => setImmediate(resolve));
-
-function fakeClock() {
-  let time = 0;
-  let serial = 0;
-  const timers = new Map();
-  const due = () => [...timers.values()].sort((a, b) => a.at - b.at || a.id - b.id)[0];
-  return {
-    now: () => time,
-    setTimer(callback, ms) {
-      const id = ++serial;
-      timers.set(id, { id, at: time + Math.max(0, Number(ms) || 0), callback });
-      return id;
-    },
-    clearTimer(id) { timers.delete(id); },
-    get pending() { return timers.size; },
-    async advance(ms) {
-      const end = time + ms;
-      await settle();
-      for (let next = due(); next && next.at <= end; next = due()) {
-        time = next.at;
-        timers.delete(next.id);
-        next.callback();
-        await settle();
-      }
-      time = end;
-      await settle();
-    },
-  };
-}
-
-class FakeEvent {
-  constructor(type, { bubbles = false, cancelable = false } = {}) {
-    Object.assign(this, { type, bubbles, cancelable, defaultPrevented: false, target: null, currentTarget: null, stopped: false, stoppedNow: false });
-  }
-  preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
-  stopPropagation() { this.stopped = true; }
-  stopImmediatePropagation() { this.stopped = true; this.stoppedNow = true; }
-}
-
-const dataName = key => `data-${String(key).replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
-const dataKey = name => name.slice(5).replace(/-([a-z])/g, (match, letter) => letter.toUpperCase());
-
-function matchesCompound(node, compound) {
-  const parts = compound.match(/^[a-zA-Z][\w-]*|\.[\w-]+|#[\w-]+|\[[^\]]+\]/g) || [];
-  if (!parts.length || parts.join("") !== compound) return false;
-  return parts.every(part => {
-    if (part.startsWith(".")) return node.classList.contains(part.slice(1));
-    if (part.startsWith("#")) return node.id === part.slice(1);
-    if (part.startsWith("[")) {
-      const match = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(part);
-      if (!match) return false;
-      return match[2] === undefined ? node.hasAttribute(match[1]) : node.getAttribute(match[1]) === match[2];
-    }
-    return node.tagName.toLowerCase() === part.toLowerCase();
-  });
-}
-
-class FakeElement {
-  constructor(doc, tag, namespace) {
-    this.ownerDocument = doc;
-    this.namespaceURI = namespace;
-    this.tagName = namespace === SVG_NS ? tag : tag.toUpperCase();
-    this.nodeType = 1;
-    this.parentNode = null;
-    this.children = [];
-    this.attributeMap = new Map();
-    this.listeners = [];
-    this.ownText = "";
-    this.disabled = false;
-    this.attributeWrites = [];
-    const element = this;
-    this.style = {
-      values: new Map(),
-      setProperty(name, value) { this.values.set(name, String(value)); },
-      getPropertyValue(name) { return this.values.get(name) ?? ""; },
-      removeProperty(name) { const old = this.values.get(name) ?? ""; this.values.delete(name); return old; },
-    };
-    this.classList = {
-      add: (...names) => element.setClasses(names, true),
-      remove: (...names) => element.setClasses(names, false),
-      toggle: (name, force) => {
-        const next = force === undefined ? !element.classList.contains(name) : Boolean(force);
-        element.setClasses([name], next);
-        return next;
-      },
-      contains: name => element.classNames().includes(name),
-    };
-    this.dataset = new Proxy({}, {
-      get: (target, key) => (typeof key === "string" && element.hasAttribute(dataName(key)) ? element.getAttribute(dataName(key)) : undefined),
-      set: (target, key, value) => { element.setAttribute(dataName(key), String(value)); return true; },
-      deleteProperty: (target, key) => { element.removeAttribute(dataName(key)); return true; },
-      has: (target, key) => element.hasAttribute(dataName(key)),
-      ownKeys: () => [...element.attributeMap.keys()].filter(name => name.startsWith("data-")).map(dataKey),
-      getOwnPropertyDescriptor: (target, key) => (element.hasAttribute(dataName(key)) ? { value: element.getAttribute(dataName(key)), enumerable: true, configurable: true } : undefined),
-    });
-  }
-  classNames() { return (this.attributeMap.get("class") || "").split(/\s+/).filter(Boolean); }
-  setClasses(names, on) {
-    const set = new Set(this.classNames());
-    for (const name of names) { if (on) set.add(name); else set.delete(name); }
-    this.attributeMap.set("class", [...set].join(" "));
-  }
-  get className() { return this.attributeMap.get("class") || ""; }
-  set className(value) { this.attributeMap.set("class", String(value)); }
-  get id() { return this.attributeMap.get("id") || ""; }
-  set id(value) { this.attributeMap.set("id", String(value)); }
-  get hidden() { return this.attributeMap.has("hidden"); }
-  set hidden(value) { if (value) this.attributeMap.set("hidden", ""); else this.attributeMap.delete("hidden"); }
-  get childNodes() { return this.children; }
-  get firstChild() { return this.children[0] || null; }
-  get firstElementChild() { return this.children[0] || null; }
-  get lastElementChild() { return this.children.at(-1) || null; }
-  get nextSibling() {
-    if (!this.parentNode) return null;
-    return this.parentNode.children[this.parentNode.children.indexOf(this) + 1] || null;
-  }
-  get isConnected() {
-    for (let node = this; node; node = node.parentNode) if (node === this.ownerDocument.documentElement) return true;
-    return false;
-  }
-  get textContent() { return this.ownText + this.children.map(child => child.textContent).join(""); }
-  set textContent(value) {
-    for (const child of this.children) child.parentNode = null;
-    this.children = [];
-    this.ownText = value === null || value === undefined ? "" : String(value);
-  }
-  appendChild(child) { return this.insertBefore(child, null); }
-  insertBefore(child, reference) {
-    if (reference && reference.parentNode !== this) throw new Error("The reference node is not a child of this node.");
-    if (child === reference) return child;
-    if (child.parentNode) child.parentNode.removeChild(child);
-    child.parentNode = this;
-    const index = reference ? this.children.indexOf(reference) : -1;
-    if (index < 0) this.children.push(child);
-    else this.children.splice(index, 0, child);
-    return child;
-  }
-  removeChild(child) {
-    const index = this.children.indexOf(child);
-    if (index < 0) throw new Error("The node is not a child of this node.");
-    this.children.splice(index, 1);
-    child.parentNode = null;
-    return child;
-  }
-  remove() { this.parentNode?.removeChild(this); }
-  replaceChildren(...nodes) {
-    for (const child of this.children) child.parentNode = null;
-    this.children = [];
-    this.ownText = "";
-    for (const node of nodes) this.appendChild(node);
-  }
-  contains(node) {
-    for (let current = node; current; current = current.parentNode) if (current === this) return true;
-    return false;
-  }
-  setAttribute(name, value) { this.attributeWrites.push([String(name), String(value)]); this.attributeMap.set(String(name), String(value)); }
-  getAttribute(name) { return this.attributeMap.has(name) ? this.attributeMap.get(name) : null; }
-  hasAttribute(name) { return this.attributeMap.has(name); }
-  removeAttribute(name) { this.attributeMap.delete(name); }
-  addEventListener(type, listener, options) {
-    const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
-    if (this.listeners.some(entry => entry.type === type && entry.listener === listener && entry.capture === capture)) return;
-    this.listeners.push({ type, listener, capture });
-  }
-  removeEventListener(type, listener, options) {
-    const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
-    this.listeners = this.listeners.filter(entry => !(entry.type === type && entry.listener === listener && entry.capture === capture));
-  }
-  invoke(event, capture) {
-    event.currentTarget = this;
-    for (const entry of this.listeners.filter(item => item.type === event.type && item.capture === capture)) {
-      entry.listener.call(this, event);
-      if (event.stoppedNow) return;
-    }
-  }
-  dispatchEvent(event) {
-    event.target = this;
-    const route = [];
-    for (let node = this.parentNode; node; node = node.parentNode) route.push(node);
-    for (const node of [...route].reverse()) { node.invoke(event, true); if (event.stopped) return !event.defaultPrevented; }
-    this.invoke(event, true);
-    if (!event.stoppedNow) this.invoke(event, false);
-    if (event.stopped || !event.bubbles) return !event.defaultPrevented;
-    for (const node of route) { node.invoke(event, false); if (event.stopped) break; }
-    return !event.defaultPrevented;
-  }
-  click() { return this.dispatchEvent(new FakeEvent("click", { bubbles: true, cancelable: true })); }
-  focus() { this.ownerDocument.activeElement = this; }
-  matches(selector) { return selector.split(",").some(part => matchesCompound(this, part.trim())); }
-  querySelectorAll(selector) {
-    const found = [];
-    const walk = node => { for (const child of node.children) { if (child.matches(selector)) found.push(child); walk(child); } };
-    walk(this);
-    return found;
-  }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-  closest(selector) {
-    for (let node = this; node && node.nodeType === 1; node = node.parentNode) if (node.matches(selector)) return node;
-    return null;
-  }
-}
-
-function createDocument(clock) {
-  const view = {
-    setTimeout: (callback, ms) => clock.setTimer(callback, ms),
-    clearTimeout: id => clock.clearTimer(id),
-    listeners: [],
-    addEventListener(type, listener) { this.listeners.push({ type, listener }); },
-    removeEventListener(type, listener) { this.listeners = this.listeners.filter(entry => entry.type !== type || entry.listener !== listener); },
-  };
-  const doc = {
-    nodeType: 9,
-    defaultView: view,
-    activeElement: null,
-    listeners: [],
-    createElement: tag => new FakeElement(doc, tag, HTML_NS),
-    createElementNS: (namespace, tag) => new FakeElement(doc, tag, namespace),
-    getElementById(id) {
-      const walk = node => { for (const child of node.children) { if (child.id === id) return child; const found = walk(child); if (found) return found; } return null; };
-      return walk(doc.documentElement);
-    },
-    addEventListener(type, listener) { this.listeners.push({ type, listener }); },
-    removeEventListener(type, listener) { this.listeners = this.listeners.filter(entry => entry.type !== type || entry.listener !== listener); },
-  };
-  view.document = doc;
-  doc.documentElement = doc.createElement("html");
-  doc.head = doc.documentElement.appendChild(doc.createElement("head"));
-  doc.body = doc.documentElement.appendChild(doc.createElement("body"));
-  return doc;
-}
-
-function moduleLoader() {
-  const cache = new Map();
-  const obsidian = {
-    setIcon(element, icon) {
-      const svg = element.ownerDocument.createElementNS(SVG_NS, "svg");
-      svg.setAttribute("data-icon", icon);
-      element.replaceChildren(svg);
-    },
-    Scope: class { register() {} },
-    Platform: { isMobile: false },
-  };
-  const load = absolute => {
-    if (absolute.endsWith(".css")) return fs.readFileSync(absolute, "utf8");
-    if (cache.has(absolute)) return cache.get(absolute).exports;
-    const module = { exports: {} };
-    cache.set(absolute, module);
-    const localRequire = specifier => {
-      if (specifier === "obsidian") return obsidian;
-      if (!specifier.startsWith(".")) throw new Error(`Unexpected module in test: ${specifier}`);
-      let target = path.resolve(path.dirname(absolute), specifier);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", fs.readFileSync(absolute, "utf8"))(
-      localRequire, module, module.exports, absolute, path.dirname(absolute),
-    );
-    return module.exports;
-  };
-  return relPath => load(path.join(ROOT, relPath));
-}
 
 function environment() {
-  const clock = fakeClock();
-  const doc = createDocument(clock);
-  const orbit = moduleLoader();
+  const clock = createClock({ now: 0 });
+  const dom = createDom({ clock });
+  after(() => { dom.dispose(); dom.assertNoErrors(); });
+  const sandbox = loader.createSandbox({ setIcon, Scope, Platform: { isMobile: false } }, { globals: clock.globals() });
+  const orbit = relPath => sandbox.require(path.join(ROOT, relPath));
   orbit("runtime/i18n.js").registerCatalogs([{ "Git is busy.": "Git 正忙。", "Still offline.": "仍然离线。" }]);
-  return { clock, doc, orbit, loading: orbit("ui/loading.js"), kit: orbit("ui/ui-kit.js"), loadState: orbit("ui/load-state.js") };
+  return { clock, dom, doc: dom.document, orbit, loading: orbit("ui/loading.js"), kit: orbit("ui/ui-kit.js"), loadState: orbit("ui/load-state.js") };
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
+function recordAttributes(element) {
+  const writes = [];
+  const set = element.setAttribute.bind(element);
+  element.setAttribute = (name, value) => { writes.push([String(name), String(value)]); set(name, value); };
+  return writes;
 }
 
 function controlledRun() {
   const calls = [];
   const run = context => {
-    const step = deferred();
+    const step = Promise.withResolvers();
     calls.push({ ...step, context });
     return step.promise;
   };
@@ -305,7 +49,7 @@ const findAll = (root, test) => {
 };
 const byClass = (root, name) => findAll(root, node => node.classList.contains(name));
 const oneByClass = (root, name) => byClass(root, name)[0] || null;
-const countListeners = root => findAll(root, () => true).reduce((total, node) => total + node.listeners.length, root.listeners.length);
+const countListeners = root => findAll(root, () => true).reduce((total, node) => total + listenersOf(node).length, listenersOf(root).length);
 
 function surfaceHarness(env, options = {}) {
   const host = env.doc.body.appendChild(env.doc.createElement("section"));
@@ -323,8 +67,8 @@ function surfaceHarness(env, options = {}) {
   });
   const state = env.loadState.createLoadState({
     now: env.clock.now,
-    setTimer: env.clock.setTimer,
-    clearTimer: env.clock.clearTimer,
+    setTimer: env.clock.setTimeout,
+    clearTimer: env.clock.clearTimeout,
     onChange: view.update,
     isEmpty: options.isEmpty,
     deadlineMs: options.deadlineMs,
@@ -357,16 +101,12 @@ const statusOf = host => oneByClass(host, "orbit-ui-status-line");
 const errorOf = host => oneByClass(host, "orbit-ui-load-error");
 const retryOf = root => findAll(root, node => node.getAttribute("data-action") === "retry")[0] || null;
 
-afterEach(() => {
-  delete globalThis[KIT_STYLES_KEY];
-});
-
 describe("loading: the visual side of a load (contract section 5)", () => {
   it("a pressed control answers at once and shows its spinner and aria-busy only after the busy delay", async () => {
     const { clock, doc, loading, kit } = environment();
     const button = kit.button(doc.body, { label: "Save", icon: "save" });
     const icon = button.firstElementChild;
-    const step = deferred();
+    const step = Promise.withResolvers();
     let runs = 0;
     const running = loading.runBusy(button, () => { runs++; return step.promise; });
     assert.ok(button.classList.contains("is-pressed"));
@@ -380,7 +120,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await clock.advance(1);
     const spinners = byClass(button, "orbit-ui-spinner");
     assert.equal(spinners.length, 1);
-    assert.equal(button.children.indexOf(spinners[0]), button.children.indexOf(icon) - 1, "the spinner takes the icon's slot");
+    assert.equal([...button.children].indexOf(spinners[0]), [...button.children].indexOf(icon) - 1, "the spinner takes the icon's slot");
     assert.ok(button.classList.contains("is-busy"));
     assert.equal(button.getAttribute("aria-busy"), "true");
     step.resolve("saved");
@@ -390,14 +130,14 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(!button.classList.contains("is-pressed") && !button.classList.contains("is-busy"));
     assert.equal(button.getAttribute("aria-busy"), null);
     assert.equal(button.getAttribute("aria-disabled"), null);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("a busy control that cannot hold content, a select, an input or a text area, takes aria-busy without a spinner inside it", async () => {
     const { clock, doc, loading } = environment();
     const steps = ["select", "input", "textarea"].map(tag => {
       const control = doc.body.appendChild(doc.createElement(tag));
-      const step = deferred();
+      const step = Promise.withResolvers();
       return { control, step, running: loading.runBusy(control, () => step.promise) };
     });
     await clock.advance(loading.BUSY_DELAY_MS);
@@ -411,7 +151,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
       await running;
     }
     for (const { control } of steps) assert.ok(control.getAttribute("aria-busy") === null && !control.classList.contains("is-busy"), control.tagName);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("a busy button never changes its width: the spinner takes the icon slot, and a button with a label only shows it centred over its transparent label", async () => {
@@ -421,12 +161,12 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     const withTrail = kit.button(doc.body, { label: "More", trailingIcon: "chevron-down" });
     const iconOnly = kit.iconButton(doc.body, { icon: "refresh-cw", label: "Refresh" });
     const steps = [withIcon, labelOnly, withTrail, iconOnly].map(button => {
-      const step = deferred();
+      const step = Promise.withResolvers();
       return { button, step, running: loading.runBusy(button, () => step.promise) };
     });
     await clock.advance(loading.BUSY_DELAY_MS);
     for (const button of [withIcon, iconOnly]) {
-      const spinner = button.children.find(node => node.classList.contains("orbit-ui-spinner"));
+      const spinner = [...button.children].find(node => node.classList.contains("orbit-ui-spinner"));
       assert.equal(spinner.nextSibling.tagName.toLowerCase(), "svg", "the spinner stands where the icon stood");
       assert.equal(button.classList.contains("is-busy-centred"), false);
     }
@@ -470,25 +210,26 @@ describe("loading: the visual side of a load (contract section 5)", () => {
   it("no flash: a task that ends before the busy delay never shows a spinner or aria-busy", async () => {
     const { clock, doc, loading, kit } = environment();
     const button = kit.iconButton(doc.body, { icon: "refresh-cw", label: "Refresh" });
-    const step = deferred();
+    const writes = recordAttributes(button);
+    const step = Promise.withResolvers();
     const running = loading.runBusy(button, () => step.promise);
     await clock.advance(50);
     step.resolve();
     await running;
     await clock.advance(loading.BUSY_DELAY_MS * 2);
     assert.equal(byClass(button, "orbit-ui-spinner").length, 0);
-    assert.ok(!button.attributeWrites.some(([name]) => name === "aria-busy"));
-    assert.equal(clock.pending, 0);
+    assert.ok(!writes.some(([name]) => name === "aria-busy"));
+    assert.equal(clock.size, 0);
   });
 
   it("re-entry is refused: activation of a busy control reaches no other listener", async () => {
     const { clock, doc, loading, kit } = environment();
     let clicks = 0;
     const button = kit.button(doc.body, { label: "Post", onClick: () => { clicks++; } });
-    const before = button.listeners.length;
-    const step = deferred();
+    const before = listenersOf(button).length;
+    const step = Promise.withResolvers();
     const running = loading.runBusy(button, () => step.promise);
-    const event = new FakeEvent("click", { bubbles: true, cancelable: true });
+    const event = new doc.defaultView.Event("click", { bubbles: true, cancelable: true });
     button.dispatchEvent(event);
     assert.equal(clicks, 0);
     assert.equal(event.defaultPrevented, true);
@@ -496,8 +237,8 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await running;
     button.click();
     assert.equal(clicks, 1);
-    assert.equal(button.listeners.length, before);
-    assert.equal(clock.pending, 0);
+    assert.equal(listenersOf(button).length, before);
+    assert.equal(clock.size, 0);
   });
 
   it("a control is always restored in finally, also when its task fails, and earlier aria values come back", async () => {
@@ -513,15 +254,15 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     const thrown = loading.runBusy(button, () => { throw new Error("sync"); });
     await assert.rejects(thrown, /sync/);
     assert.ok(!button.classList.contains("is-pressed"));
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     assert.throws(() => loading.runBusy(button, "not a task"), TypeError);
   });
 
-  it("R4: a control detached during its task is restored when the task ends", async () => {
+  it("a control detached during its task is restored when the task ends", async () => {
     const { clock, doc, loading, kit } = environment();
     const parent = doc.body.appendChild(doc.createElement("div"));
     const button = kit.button(parent, { label: "View changes", icon: "git-compare" });
-    const step = deferred();
+    const step = Promise.withResolvers();
     const running = loading.runBusy(button, () => step.promise);
     await clock.advance(loading.BUSY_DELAY_MS);
     assert.equal(byClass(button, "orbit-ui-spinner").length, 1);
@@ -534,7 +275,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(button.getAttribute("aria-disabled"), null);
     assert.equal(button.disabled, false);
     assert.equal(byClass(button, "orbit-ui-spinner").length, 0);
-    assert.equal(button.listeners.filter(entry => entry.capture).length, 0);
+    assert.equal(listenersOf(button).filter(entry => entry.capture).length, 0);
   });
 
   it("a write that outlasts the deadline is not given up: onSlow runs once, the control stays busy, the signal stays open and the promise settles with the write", async () => {
@@ -552,7 +293,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
       await clock.advance(0);
       assert.deepEqual([outcome, button.getAttribute("aria-disabled")], [answer, null]);
     }
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("a task that never settles ends at the deadline: the control is restored, the promise rejects with ORBIT_LOAD_TIMEOUT and the task's signal aborts", async () => {
@@ -569,21 +310,16 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(signal.aborted, true);
     assert.ok(!button.classList.contains("is-pressed") && !button.classList.contains("is-busy"));
     assert.equal(byClass(button, "orbit-ui-spinner").length, 0);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("runBusy without a control still ends its task at the deadline", async () => {
-    const { loading, loadState } = environment();
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try {
-      const running = loading.runBusy(null, () => new Promise(() => {}), { deadlineMs: 500 });
-      const outcome = running.then(() => "resolved", error => error.code);
-      mock.timers.tick(500);
-      assert.equal(await outcome, loadState.LOAD_TIMEOUT_CODE);
-      assert.equal(await loading.runBusy(undefined, () => 7), 7);
-    } finally {
-      mock.timers.reset();
-    }
+    const { clock, loading, loadState } = environment();
+    const running = loading.runBusy(null, () => new Promise(() => {}), { deadlineMs: 500 });
+    const outcome = running.then(() => "resolved", error => error.code);
+    await clock.advance(500);
+    assert.equal(await outcome, loadState.LOAD_TIMEOUT_CODE);
+    assert.equal(await loading.runBusy(undefined, () => 7), 7);
   });
 
   it("a region with content keeps it, not dimmed, and shows the progress line only after the progress delay", async () => {
@@ -596,18 +332,18 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await settle();
     assert.equal(content.hidden, false);
     assert.equal(content.textContent, "a,b");
-    const writesBefore = content.attributeWrites.length;
+    const writes = recordAttributes(content);
     void state.request(run);
     assert.equal(state.snapshot.phase, "refreshing");
     assert.equal(content.hidden, false);
     assert.equal(content.textContent, "a,b");
-    assert.equal(content.attributeWrites.length, writesBefore);
+    assert.equal(writes.length, 0);
     assert.equal(content.className, "orbit-ui-load-content");
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(host.getAttribute("aria-busy"), null);
     const line = progressOf(host);
     assert.equal(line.hidden, true);
-    assert.equal(host.children[0], line);
+    assert.ok(host.children[0] === line, "the expected element is still in place");
     await clock.advance(loading.PROGRESS_DELAY_MS - 1);
     assert.equal(line.hidden, true);
     await clock.advance(1);
@@ -619,16 +355,16 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(statusOf(host).textContent, "正在更新…");
     calls[1].resolve(["a", "b", "c"]);
     await settle();
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(content.textContent, "a,b,c");
-    assert.equal(env.clock.pending, 0);
+    assert.equal(env.clock.size, 0);
   });
 
   it("no flash: a refresh that ends within the progress delay shows no indicator", async () => {
     const env = environment();
     const { host, state } = surfaceHarness(env, { value: ["stored"] });
-    const step = deferred();
+    const step = Promise.withResolvers();
     void state.request(() => step.promise);
     const line = progressOf(host);
     await env.clock.advance(100);
@@ -636,10 +372,10 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await settle();
     assert.equal(line.hidden, true);
     assert.equal(line.isConnected, false);
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     await env.clock.advance(5000);
     assert.equal(statusOf(host).textContent, "");
-    assert.equal(env.clock.pending, 0);
+    assert.equal(env.clock.size, 0);
   });
 
   it("an empty region shows its skeleton from the first frame, says Loading after a second, and the content replaces it", async () => {
@@ -653,21 +389,21 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(byClass(shape, "orbit-ui-skeleton-row").length, 4);
     assert.equal(host.getAttribute("aria-busy"), "true");
     assert.equal(content.hidden, true);
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     await env.clock.advance(env.loading.SLOW_NOTICE_MS - 1);
     assert.equal(statusOf(host).textContent, "");
     await env.clock.advance(1);
     assert.equal(statusOf(host).textContent, "正在加载…");
     calls[0].resolve(["row"]);
     await settle();
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(host.getAttribute("aria-busy"), null);
     assert.equal(content.hidden, false);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(host.getAttribute("data-load-phase"), "ready");
   });
 
-  it("R2: a load that never settles ends in an error state with Retry at the deadline, and Retry loads again", async () => {
+  it("a load that never settles ends in an error state with Retry at the deadline, and Retry loads again", async () => {
     const env = environment();
     const { host, state } = surfaceHarness(env);
     let runs = 0;
@@ -676,7 +412,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(skeletonOf(host));
     await env.clock.advance(1);
     assert.equal(state.busy, false);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     const box = errorOf(host);
     assert.ok(box);
     assert.ok(!box.classList.contains("mod-inline"));
@@ -686,7 +422,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(retry.textContent, "重试");
     retry.click();
     assert.equal(runs, 2);
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
     assert.ok(skeletonOf(host));
   });
 
@@ -701,11 +437,11 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(content.textContent, "kept");
     const box = errorOf(host);
     assert.ok(box.classList.contains("mod-inline"));
-    assert.ok(host.children.indexOf(box) < host.children.indexOf(content), "the error line sits above the content it keeps");
+    assert.ok([...host.children].indexOf(box) < [...host.children].indexOf(content), "the error line sits above the content it keeps");
     assert.ok(box.textContent.includes("Git 正忙。"));
     retryOf(box).click();
     assert.equal(calls.length, 2);
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
     assert.equal(content.textContent, "kept");
   });
 
@@ -717,28 +453,28 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     env.doc.defaultView.reportError = error => reported.push(error);
     const { host, state, content, drawn } = surfaceHarness(env, { value: ["kept"] });
     const { run, calls } = controlledRun();
-    const writesBefore = content.attributeWrites.length;
+    const writes = recordAttributes(content);
     void state.request(run, { quiet: true, coalesce: true });
     calls[0].context.progress({ done: 1, total: 4, partial: ["kept", "part"] });
     await env.clock.advance(env.loading.SLOW_NOTICE_MS * 2);
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(host.getAttribute("aria-busy"), null);
     calls[0].resolve(["kept", "new"]);
     await settle();
-    assert.equal(oneByClass(host, "orbit-ui-load-content"), content);
+    assert.ok(oneByClass(host, "orbit-ui-load-content") === content, "the expected element is still in place");
     assert.equal(content.textContent, "kept,new");
-    assert.equal(content.attributeWrites.length, writesBefore);
+    assert.equal(writes.length, 0);
     assert.equal(byClass(host, "orbit-ui-reveal").length, 0);
     assert.deepEqual(drawn.at(-1), ["kept", "new"]);
     void state.request(run, { quiet: true, coalesce: true });
     calls[1].reject(new Error("offline"));
     await settle();
     assert.equal(state.snapshot.phase, "error");
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     assert.equal(content.textContent, "kept,new");
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.deepEqual(pushed.map(record => [record.level, record.event, record.data.label, record.data.error.message]), [["error", env.loading.LOAD_QUIET_FAILED_EVENT, "Statistics", "offline"]]);
     assert.deepEqual(reported, []);
     state.retry();
@@ -750,7 +486,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     calls[3].reject(new Error("no sink"));
     await settle();
     assert.deepEqual(reported.map(error => error.message), ["no sink"]);
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
   });
 
   it("a system error is never shown: the surface says that it could not load, a failed retry of a save that it was not saved, and diagnostics get the messages", async () => {
@@ -795,14 +531,14 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     void state.request(run, { quiet: true });
     await env.clock.advance(env.loading.SLOW_NOTICE_MS);
     assert.ok(skeletonOf(host));
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(statusOf(host).textContent, "");
     calls[0].reject(new Error("offline"));
     await settle();
-    assert.equal(skeletonOf(host), null);
-    assert.equal(errorOf(host), null);
+    assert.ok(skeletonOf(host) === null);
+    assert.ok(errorOf(host) === null);
     assert.equal(pushed.length, 1);
-    assert.equal(env.clock.pending, 0);
+    assert.equal(env.clock.size, 0);
   });
 
   it("streaming: the first chunk replaces skeleton rows, the rest keeps its skeleton, and one progress line shows the share without restarting", async () => {
@@ -816,21 +552,21 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(content.textContent, "day 1");
     const shape = skeletonOf(host);
     assert.ok(shape);
-    assert.ok(host.children.indexOf(shape) > host.children.indexOf(content));
+    assert.ok([...host.children].indexOf(shape) > [...host.children].indexOf(content));
     const line = progressOf(host);
     assert.equal(line.style.getPropertyValue("--orbit-ui-progress"), "0.25");
     assert.equal(line.getAttribute("aria-valuenow"), "25");
     assert.ok(!line.classList.contains("is-indeterminate"));
     await env.clock.advance(env.loading.PROGRESS_DELAY_MS);
     progress({ partial: ["day 1", "day 2"], done: 2, total: 4 });
-    assert.equal(progressOf(host), line);
+    assert.ok(progressOf(host) === line, "the expected element is still in place");
     assert.equal(line.hidden, false);
     assert.equal(line.getAttribute("aria-valuenow"), "50");
     assert.equal(content.textContent, "day 1,day 2");
     calls[0].resolve(["day 1", "day 2", "day 3", "day 4"]);
     await settle();
-    assert.equal(skeletonOf(host), null);
-    assert.equal(progressOf(host), null);
+    assert.ok(skeletonOf(host) === null);
+    assert.ok(progressOf(host) === null);
   });
 
   it("coalesced refreshes keep one progress line on screen across the joined runs; it is never restarted", async () => {
@@ -845,11 +581,11 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     calls[0].resolve(["first"]);
     await settle();
     assert.equal(calls.length, 2);
-    assert.equal(progressOf(host), line);
+    assert.ok(progressOf(host) === line, "the expected element is still in place");
     assert.equal(line.hidden, false);
     calls[1].resolve(["second"]);
     await settle();
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
     assert.equal(oneByClass(host, "orbit-ui-load-content").textContent, "second");
   });
 
@@ -862,7 +598,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await env.clock.advance(3000);
     assert.equal(content.textContent, "first chunk");
     assert.equal(content.hidden, false);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.ok(errorOf(host).classList.contains("mod-inline"));
     assert.ok(errorOf(host).textContent.includes("加载用时过长。"));
   });
@@ -872,14 +608,14 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     const { host, state, content } = surfaceHarness(env, { value: ["on screen"] });
     void state.request(() => new Promise(() => {}));
     await env.clock.advance(env.loading.SLOW_NOTICE_MS + 10);
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(byClass(host, "orbit-ui-spinner").length, 0);
     assert.equal(content.hidden, false);
-    const kinds = host.children.map(node => node.className.split(" ")[0]);
+    const kinds = [...host.children].map(node => node.className.split(" ")[0]);
     assert.deepEqual(kinds, ["orbit-ui-progress-line", "orbit-ui-load-content", "orbit-ui-status-line"]);
   });
 
-  it("R3: a render that throws leaves no busy state; the state turns into an error and the surface shows it with Retry", async () => {
+  it("a render that throws leaves no busy state; the state turns into an error and the surface shows it with Retry", async () => {
     const env = environment();
     let calls = 0;
     const { host, state, content } = surfaceHarness(env, {
@@ -893,6 +629,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(state.busy, false);
     assert.equal(state.snapshot.phase, "error");
     assert.equal(state.snapshot.error.message, "Could not draw the chart.");
+    assert.deepEqual(env.dom.takeErrors().map(error => error.message), ["Could not draw the chart."]);
     assert.equal(content.hidden, true);
     const box = errorOf(host);
     assert.ok(!box.classList.contains("mod-inline"));
@@ -901,7 +638,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     await state.request(() => "good");
     assert.equal(content.hidden, false);
     assert.equal(content.textContent, "good");
-    assert.equal(errorOf(host), null);
+    assert.ok(errorOf(host) === null);
   });
 
   it("a loader that changes and returns the same object is drawn again once its request settles, and not on every progress step", async () => {
@@ -927,15 +664,15 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(empty);
     assert.ok(empty.textContent.includes("暂无内容。"));
     assert.equal(content.hidden, true);
-    const step = deferred();
+    const step = Promise.withResolvers();
     void state.request(() => step.promise);
-    assert.equal(skeletonOf(host), null);
-    assert.equal(oneByClass(host, "orbit-ui-load-empty"), empty);
+    assert.ok(skeletonOf(host) === null);
+    assert.ok(oneByClass(host, "orbit-ui-load-empty") === empty, "the expected element is still in place");
     await env.clock.advance(env.loading.PROGRESS_DELAY_MS);
     assert.equal(progressOf(host).hidden, false);
     step.resolve(["now there is one"]);
     await settle();
-    assert.equal(oneByClass(host, "orbit-ui-load-empty"), null);
+    assert.ok(oneByClass(host, "orbit-ui-load-empty") === null);
     assert.equal(content.hidden, false);
   });
 
@@ -945,7 +682,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     void state.request(() => new Promise(() => {}), { keepValue: false });
     assert.equal(content.hidden, true);
     assert.ok(skeletonOf(host));
-    assert.equal(progressOf(host), null);
+    assert.ok(progressOf(host) === null);
   });
 
   it("a custom skeleton, empty state and error renderer receive their hosts and the retry action", async () => {
@@ -957,7 +694,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
       renderEmpty: target => { seen.push("empty"); target.textContent = "custom empty"; },
       renderError: (target, error, context) => { seen.push(["error", error.message, context.kept, typeof context.retry]); target.textContent = "custom error"; },
     });
-    const step = deferred();
+    const step = Promise.withResolvers();
     void state.request(() => step.promise);
     assert.equal(oneByClass(host, "orbit-ui-load-skeleton").textContent, "custom skeleton");
     step.reject(new Error("broken"));
@@ -976,15 +713,15 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(progressOf(host));
     state.destroy();
     view.destroy();
-    assert.equal(env.clock.pending, 0);
-    assert.equal(progressOf(host), null);
-    assert.equal(statusOf(host), null);
-    assert.equal(skeletonOf(host), null);
+    assert.equal(env.clock.size, 0);
+    assert.ok(progressOf(host) === null);
+    assert.ok(statusOf(host) === null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(countListeners(host), 0);
     view.update({ phase: "loading", value: null, error: null, progress: null, requestId: 9, quiet: false, at: 0 });
-    assert.equal(skeletonOf(host), null);
+    assert.ok(skeletonOf(host) === null);
     assert.equal(content.textContent, "kept");
-    assert.equal(env.clock.pending, 0);
+    assert.equal(env.clock.size, 0);
   });
 
   it("skeleton draws each shape as one aria-hidden pulse root with a bounded count, and rows follow the list's grid", () => {
@@ -1023,8 +760,8 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     host.appendChild(doc.createElement("p"));
     const top = loading.progressLine(host);
     const bottom = loading.progressLine(host, { edge: "bottom", label: "Sync" });
-    assert.equal(host.firstChild, top.el);
-    assert.equal(host.lastElementChild, bottom.el);
+    assert.ok(host.firstChild === top.el, "the expected element is still in place");
+    assert.ok(host.lastElementChild === bottom.el, "the expected element is still in place");
     assert.equal(top.el.getAttribute("data-edge"), "top");
     assert.equal(bottom.el.getAttribute("data-edge"), "bottom");
     assert.equal(top.el.getAttribute("aria-label"), "正在加载…");
@@ -1046,7 +783,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     top.set(0.3);
     assert.equal(top.el.isConnected, false);
     assert.equal(bottom.el.isConnected, false);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("reveal staggers at most max nodes and removes its marks after the animation, or at once on cancel", async () => {
@@ -1066,7 +803,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(nodes[0].classList.contains("orbit-ui-reveal") && !nodes[1].classList.contains("orbit-ui-reveal"));
     handle.cancel();
     assert.ok(!nodes[0].classList.contains("orbit-ui-reveal"));
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
     loading.reveal([]).cancel();
     loading.reveal(nodes[4]).cancel();
   });
@@ -1091,7 +828,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     status.set("Gone soon", { clearAfterMs: 300 });
     status.clear();
     assert.equal(status.el.textContent, "");
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("markPending mutes an optimistic item and names its state for screen readers; clearMark restores it", () => {
@@ -1116,7 +853,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     const item = doc.body.appendChild(doc.createElement("li"));
     loading.markPending(item);
     const attempts = [];
-    const retry = () => { const step = deferred(); attempts.push(step); return step.promise; };
+    const retry = () => { const step = Promise.withResolvers(); attempts.push(step); return step.promise; };
     loading.markFailed(item, { retry, message: "Could not be sent." });
     assert.ok(item.classList.contains("is-failed") && !item.classList.contains("is-pending"));
     assert.equal(byClass(item, "orbit-ui-mark-pending").length, 0);
@@ -1135,19 +872,19 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("仍然离线。"));
     loading.markFailed(item);
     assert.ok(oneByClass(item, "orbit-ui-mark-failed").textContent.startsWith("未保存。"));
-    assert.equal(retryOf(item), null);
+    assert.ok(retryOf(item) === null);
     loading.clearMark(item);
     assert.equal(item.children.length, 0);
     await clock.advance(loading.BUSY_DELAY_MS * 2);
-    assert.equal(clock.pending, 0);
+    assert.equal(clock.size, 0);
   });
 
   it("every helper asks for the loading layer of its own document, so a pop-out window gets its own sheet", () => {
-    const { doc, loading, clock } = environment();
-    const popout = createDocument(clock);
+    const { doc, loading, dom } = environment();
+    const popout = dom.openWindow().document;
     assert.equal(globalThis.document, undefined);
     assert.equal(globalThis.window, undefined);
-    const layers = target => target.head.children.filter(node => node.tagName === "STYLE").map(node => node.getAttribute("data-orbit-kit")).filter(Boolean);
+    const layers = target => [...target.head.children].filter(node => node.tagName === "STYLE").map(node => node.getAttribute("data-orbit-kit")).filter(Boolean);
     const firstLayers = ["tokens", "base", "loading", "overlay", "controls"];
     loading.skeleton(popout.body);
     assert.deepEqual(layers(popout), firstLayers);
@@ -1156,7 +893,7 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     loading.progressLine(doc.body).done();
     loading.markPending(doc.body.appendChild(doc.createElement("div")));
     assert.deepEqual(layers(doc), firstLayers);
-    const sheet = doc.head.children.find(node => node.getAttribute("data-orbit-kit") === "loading");
+    const sheet = [...doc.head.children].find(node => node.getAttribute("data-orbit-kit") === "loading");
     assert.equal(sheet.textContent, fs.readFileSync(path.join(ROOT, "styles/loading.css"), "utf8"));
   });
 

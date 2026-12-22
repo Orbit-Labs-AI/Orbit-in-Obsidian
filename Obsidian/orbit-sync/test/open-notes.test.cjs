@@ -15,21 +15,22 @@ const OLD = `${front(["added: 2026-11-01", "updated: 2026-11-02", "status: revie
 const NEW = `${front(["added: 2026-11-01", "updated: 2026-11-03"])}\n第一段，已经批准。\n\n第二段。\n`;
 const ORDERS = [[false, "Obsidian notices the file after the merge"], [true, "Obsidian notices the file first"]];
 
-async function scene(t, { mode = "source", early = false, queued = false, notes = {}, beforeSession = null, beforeGit = null, afterFastForward = null, verify = null } = {}) {
+async function scene(t, { mode = "source", early = false, queued = false, notes = {}, beforePull = null, beforeGit = null, afterFastForward = null, verify = null } = {}) {
   const s = scratchRepos("orbit-open-notes-");
   t.after(() => s.cleanup());
   s.commitAs(s.maint, "start", { [PAGE]: OLD, [OTHER]: "另一篇。\n", [LIST]: "条款\n\n1. 甲\n2. 乙\n3. 丙\n4. 丁\n", [WINDOWS]: "一\r\n二\r\n", ".obsidian/app.json": "{}\n", ...notes });
   s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
   const host = new NoteHost(s.bob), plugin = host.plugin(SyncPlugin);
-  const editors = list => { const prepare = beforeSession; beforeSession = null; prepare?.(host); return plugin.editorSession(list); };
-  const engine = (plugin.engine = engineFor(s, s.bob, { hooks: { editors, saveEditors: () => plugin.saveEditors(), ...(verify ? { verifyObsidian: verify } : {}) } }));
-  const run = engine.git.run;
-  engine.git.run = async (args, options) => {
-    if (args[0] !== "merge") return run(args, options);
+  const engine = (plugin.engine = engineFor(s, s.bob, { hooks: { notes: plugin.notes, saveEditors: () => plugin.saveEditors(), ...(queued ? { turnsLost: () => 0 } : {}), ...(verify ? { verifyObsidian: verify } : {}) } }));
+  if (queued) engine.git.land = work => host.vault.adapter.queue(work);
+  const expect = plugin.notes.expect.bind(plugin.notes);
+  plugin.notes.expect = moves => { const prepare = beforePull; beforePull = null; prepare?.(host); expect(moves); };
+  const land = engine.landVersions;
+  engine.landVersions = async (...pull) => {
     const prepare = beforeGit;
     beforeGit = null;
     prepare?.(host);
-    const result = await (queued ? host.vault.adapter.queue(() => run(args, options)) : run(args, options));
+    const result = await land.apply(engine, pull);
     await afterFastForward?.(host);
     if (early) await host.noticed();
     return result;
@@ -44,6 +45,11 @@ async function scene(t, { mode = "source", early = false, queued = false, notes 
     pull: async () => { await engine.cycle("timer"); await settle(); },
     commit: async () => { for (const open of host.views) await open.autosave(); engine.dirty = true; await engine.cycle("change"); await settle(); },
   };
+}
+
+function conflictsOf(at) {
+  const names = at.s.git(at.s.remote, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => /conflicts\/[^/]+\.json$/.test(name));
+  return names.map(name => JSON.parse(at.s.git(at.s.remote, "show", `collab:${name}`)));
 }
 
 for (const [early, order] of ORDERS) {
@@ -182,7 +188,7 @@ for (const [when, options] of Object.entries(PULLS)) {
     let free = null, landed = false;
     const at = await scene(t, {
       ...options, mode: null, notes: Object.fromEntries(notes.map(note => [note.path, OLD])),
-      beforeSession: host => { if (!options.queued) free = host.hold(); for (const note of notes) note.begin?.(note); },
+      beforePull: host => { if (!options.queued) free = host.hold(); for (const note of notes) note.begin?.(note); },
       beforeGit: () => { for (const note of notes) note.start?.(note); },
       afterFastForward: async () => { if (landed) return; landed = true; await free?.(); for (const note of notes) await note.land?.(note); },
     });
@@ -211,33 +217,186 @@ test("the Properties panel shows what a pull merged with unsaved text, so its ne
   assert.equal(at.team(), change(NEW) + TYPED);
 });
 
-test("typing in the passage a pull changed stays in the note, and the team's version goes into one conflict record, whether Obsidian saves before or after the merge", async t => {
-  const saved = "notes/saved.md", mine = "第一段，成员改写。", retype = view => view.dispatch({ changes: { from: OLD.indexOf("第一段"), to: OLD.indexOf("第一段") + 4, insert: mine }, userEvent: "input" });
-  const at = await scene(t, { notes: { [saved]: OLD }, afterFastForward: async host => { for (const view of host.views) retype(view); await host.views[1].save(); } });
-  await at.host.show(saved, "source");
-  at.publish({ [PAGE]: NEW, [saved]: NEW });
+const replaced = (view, before, insert) => {
+  const from = view.getViewData().indexOf(before);
+  assert.ok(from >= 0, `${before} is shown`);
+  view.dispatch({ changes: { from, to: from + before.length, insert }, userEvent: "input" });
+};
+
+test("typing in a passage that a pull changed or removed stays in the note, and each version of the team becomes one conflict record, whether Obsidian saves before or after the merge", async t => {
+  const days = "# 周一\n\n待核对。\n\n# 周二\n\n待补充。\n", mine = "第一段，成员改写。";
+  const cases = {
+    "typed.md": { team: NEW, retype: [["第一段。", mine]], theirs: ["第一段，已经批准。"] },
+    "saved.md": { team: NEW, retype: [["第一段。", mine]], save: true, theirs: ["第一段，已经批准。"] },
+    "typed-on.md": { team: NEW, retype: [["第一段。", mine]], save: true, then: TYPED, theirs: ["第一段，已经批准。"] },
+    "removed.md": { team: OLD.replace("第一段。\n", ""), retype: [["第一段。", mine]], theirs: [""] },
+    "removed-saved.md": { team: OLD.replace("第一段。\n", ""), retype: [["第一段。", mine]], save: true, theirs: [""] },
+    "twice.md": { old: days, team: days.replace("待核对。", "批准。").replace("待补充。", "批准。"), retype: [["待核对。", "同意修改。"], ["待补充。", "重新考虑。"]], theirs: ["批准。", "批准。"] },
+  }, pathOf = name => `notes/${name}`, names = Object.keys(cases);
+  const at = await scene(t, { queued: true, mode: null, notes: Object.fromEntries(names.map(name => [pathOf(name), cases[name].old || OLD])), afterFastForward: async host => {
+    for (const view of host.views) {
+      const { retype, save, then } = cases[view.file.path.slice("notes/".length)];
+      for (const change of retype) replaced(view, ...change);
+      if (save) await view.save();
+      if (then) view.type(then);
+    }
+  } });
+  for (const name of names) await at.host.show(pathOf(name), "source");
+  at.publish(Object.fromEntries(names.map(name => [pathOf(name), cases[name].team])));
   await at.pull(); await at.engine.idle(); await at.commit(); await at.commit();
-  const names = at.s.git(at.s.remote, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => /conflicts\/[^/]+\.json$/.test(name));
-  const records = names.map(name => JSON.parse(at.s.git(at.s.remote, "show", `collab:${name}`)));
-  assert.deepEqual(records.map(({ path: p, theirs }) => [p, theirs.trim()]).sort(), [[PAGE, "第一段，已经批准。"], [saved, "第一段，已经批准。"]].sort());
-  for (const p of [PAGE, saved]) assert.equal(at.team(p), NEW.replace("第一段，已经批准。", mine), p);
+  const records = conflictsOf(at);
+  for (const name of names) {
+    const { retype, theirs } = cases[name], own = records.filter(record => record.path === pathOf(name));
+    for (const [, words] of retype) assert.equal(at.team(pathOf(name)).split(words).length, 2, `${name} keeps ${words}`);
+    assert.deepEqual(own.map(record => record.theirs.trim()).sort(), theirs, name);
+    assert.deepEqual(own.map(record => record.ours.trim()).sort(), retype.map(([, words]) => words).sort(), name);
+    assert.ok(own.every(record => record.oursLogin === "bob" && record.theirsLogin === "maint"), name);
+  }
+  assert.ok(at.team(pathOf("typed-on.md")).endsWith(TYPED));
+  assert.equal(at.team(pathOf("typed.md")), NEW.replace("第一段，已经批准。", mine), "properties and other places are the team's");
 });
 
-test("a note renamed by a pull takes along what is typed, also in its last moment; its tab follows, the old path stays gone, and a tab that shows another note by then is left alone", async t => {
+test("a change that the edit rules hold back stays on this device together with the record that quotes it, and both go to the team once the change is allowed", async t => {
+  const { parseAccess } = require("../../orbit-collab-core/access"), secret = "成员尚未发布的内容。", saved = "notes/saved.md";
+  const at = await scene(t, { queued: true, notes: { [saved]: OLD }, afterFastForward: async host => { for (const view of host.views) replaced(view, "第一段。", secret); await host.views[1].save(); } });
+  await at.host.show(saved, "source");
+  const rules = editors => parseAccess(JSON.stringify({ schema: 1, enforce: true, rules: { "notes/": { owners: ["maint"], editors } } })).rules;
+  let guard = { rules: rules([]), admins: ["maint"], actor: "bob", key: "closed" };
+  Object.assign(at.engine.hooks, { access: () => guard, accessContext: () => ({ members: [{ id: "maint" }, { id: "bob" }], key: "members" }) });
+  at.publish({ [PAGE]: NEW, [saved]: NEW });
+  await at.pull(); await at.engine.idle(); await at.commit(); await at.commit();
+  for (const p of [PAGE, saved]) {
+    assert.equal(at.team(p), NEW, p);
+    assert.ok(at.s.read(at.s.bob, p).includes(secret), p);
+  }
+  assert.deepEqual(at.engine.status().heldAccess.map(item => [item.path, item.conflicts]).sort(), [[PAGE, 1], [saved, 1]].sort());
+  assert.deepEqual(conflictsOf(at), []);
+  assert.equal(at.s.git(at.s.remote, "log", "--all", "-S", secret, "--format=%h").trim(), "", "no commit of the team ever held these words");
+  guard = { ...guard, rules: rules(["bob"]), key: "open" };
+  await at.commit(); await at.commit();
+  assert.deepEqual(conflictsOf(at).map(record => [record.path, record.ours.trim()]).sort(), [[PAGE, secret], [saved, secret]].sort());
+  assert.ok(at.team(PAGE).includes(secret));
+});
+
+test("a held note that is open in two panes takes the team's change in once, with what is typed meanwhile, and stays held", async t => {
+  const { parseAccess } = require("../../orbit-collab-core/access"), own = OLD.replace("第二段。", "第二段，成员的修改。");
+  const at = await scene(t, { queued: true, afterFastForward: host => host.views[1].type(TYPED) }), second = await at.host.show(PAGE, "source");
+  const { rules } = parseAccess(JSON.stringify({ schema: 1, enforce: true, rules: { "notes/": { owners: ["maint"], editors: [] } } }));
+  Object.assign(at.engine.hooks, { access: () => ({ rules, admins: ["maint"], actor: "bob", key: "closed" }), accessContext: () => ({ members: [{ id: "maint" }, { id: "bob" }], key: "members" }) });
+  replaced(at.view, "第二段。", "第二段，成员的修改。");
+  await at.commit();
+  at.publish({ [PAGE]: NEW });
+  await at.pull(); await at.commit();
+  const both = NEW.replace("第二段。", "第二段，成员的修改。") + TYPED;
+  assert.equal(at.s.read(at.s.bob, PAGE), both);
+  for (const view of [at.view, second]) assert.equal(view.getViewData(), both);
+  assert.equal(at.team(), NEW);
+  assert.deepEqual(at.view.undoSteps.concat(second.undoSteps).filter(text => text !== OLD && text !== own), [], "the team's change is no step of undo");
+  assert.deepEqual(at.engine.status().heldAccess.map(item => item.path), [PAGE]);
+});
+
+test("what a plugin or the member removes from the pulled text stays removed, an editor that refused it sends nothing back, and one failed read loses nothing", async t => {
+  const added = "待确认的条款。\n", pulled = OLD.replace("第二段。", `${added}第二段。`), P = name => `notes/${name}.md`, names = ["plugin-deletes", "plugin-edits", "refuses", "unreadable"];
+  const at = await scene(t, { queued: true, mode: null, notes: Object.fromEntries(names.map(name => [P(name), OLD])), afterFastForward: async host => {
+    await host.vault.process(host.file(P("plugin-deletes")), text => text.replace(added, ""));
+    await host.vault.process(host.file(P("plugin-edits")), text => text.replace(added, "已确认的条款。\n"));
+    await host.vault.process(host.file(P("unreadable")), text => `${text}程序编辑。\n`);
+    await host.loaded();
+    const { process } = host.vault;
+    host.vault.process = (file, change) => {
+      if (file.path !== P("unreadable")) return process(file, change);
+      host.vault.process = process;
+      return host.vault.adapter.queue(async () => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); });
+    };
+  } });
+  for (const name of names) await at.host.show(P(name), "source");
+  const sibling = await at.host.show(P("refuses"), "source");
+  sibling.refuses = true;
+  at.publish(Object.fromEntries(names.map(name => [P(name), name === "refuses" ? NEW : pulled])));
+  await at.pull();
+  sibling.refuses = false;
+  sibling.type(TYPED);
+  await sibling.save();
+  await at.commit(); await at.commit();
+  assert.deepEqual(Object.fromEntries(names.map(name => [name, at.team(P(name))])), {
+    "plugin-deletes": OLD, "plugin-edits": pulled.replace(added, "已确认的条款。\n"), refuses: NEW + TYPED, unreadable: `${pulled}程序编辑。\n`,
+  });
+  for (const view of at.host.views) assert.equal(view.getViewData(), at.team(view.file.path), view.file.path);
+});
+
+test("a program that writes the text from before a pull over it takes no change of the team back, in a numbered list as little as in one with bullets", async t => {
+  const items = ["甲方报价", "乙方合同", "丙方验收"];
+  for (const [kind, mark] of [["bullets", () => "- "], ["numbers", n => `${n + 1}. `]]) {
+    const list = (...lines) => lines.map((line, n) => `${mark(n)}${line}\n`).join("");
+    let landed = false;
+    const at = await scene(t, { notes: { [LIST]: list(...items) }, afterFastForward: host => { if (landed) return; landed = true; fs.writeFileSync(path.join(host.root, LIST), list("新的一项", ...items)); } });
+    const view = await at.host.show(LIST, "source");
+    at.publish({ [LIST]: list(...items.slice(1)) });
+    await at.pull(); await at.commit(); await at.commit();
+    assert.deepEqual([at.team(LIST), view.getViewData(), conflictsOf(at)], [list("新的一项", ...items.slice(1)), at.team(LIST), []], kind);
+  }
+});
+
+test("a pull that would change a note while an input method composes in it waits, for ten seconds at most; other notes go on", async t => {
+  const at = await scene(t, { queued: true }), other = await at.host.show(OTHER, "source");
+  let now = Date.now();
+  at.engine.clock = { ...at.engine.clock, now: () => now };
+  at.publish({ [PAGE]: NEW });
+  other.type("其他笔记照常同步。\n");
+  at.view.type("pin");
+  at.view.editor.cm.composing = true;
+  const later = async (ms, reason = "timer") => { now += ms; await at.engine.cycle(reason); return [at.engine.status().state, at.s.git(at.s.bob, "show", `HEAD:${PAGE}`).includes("已经批准")]; };
+  assert.deepEqual(await later(0, "manual"), ["waiting", false]);
+  assert.equal(at.engine.status().detail, PAGE);
+  assert.equal(at.view.getViewData(), `${OLD}pin`);
+  assert.deepEqual(await later(3000), ["waiting", false]);
+  assert.match(at.s.git(at.s.bob, "show", `HEAD:${OTHER}`), /照常同步/);
+  assert.deepEqual(await later(7000), ["synced", true], "the pull goes ahead after ten seconds");
+  at.view.editor.cm.composing = false;
+  await at.commit();
+  assert.equal(at.team(), `${NEW}pin`);
+});
+
+for (const queued of [true, false]) {
+  test(`a task that is ticked, reworded or removed right after a pull brought it stays so, and no other task appears twice (${queued ? "Git takes its turn in the file queue" : "Git works beside the file queue"})`, async t => {
+    const tasks = ["- [ ] 整理会议记录\n", "- [ ] 发送给团队\n"], pulled = OLD.replace("第二段。\n", `第二段。\n\n${tasks.join("")}`);
+    const changes = { ticked: ["- [ ] 整理", "- [x] 整理"], reworded: ["发送给团队", "明天发送给团队"], removed: [tasks[0], ""] }, notes = Object.keys(changes).map(name => `notes/${name}.md`);
+    const at = await scene(t, { queued, mode: null, notes: Object.fromEntries(notes.map(p => [p, OLD])), afterFastForward: async host => {
+      await host.noticed();
+      for (const view of host.views) {
+        const [before, insert] = changes[/([a-z]+)\.md$/.exec(view.file.path)[1]], from = view.getViewData().indexOf(before);
+        assert.ok(from > 0, "the pane shows the pulled tasks");
+        view.dispatch({ changes: { from, to: from + before.length, insert }, userEvent: "input" });
+      }
+      await host.views[0].save();
+    } });
+    for (const p of notes) await at.host.show(p, "source");
+    at.publish(Object.fromEntries(notes.map(p => [p, pulled])));
+    await at.pull(); await at.engine.idle(); await at.commit(); await at.commit();
+    for (const p of notes) assert.equal(at.team(p), pulled.replace(...changes[/([a-z]+)\.md$/.exec(p)[1]]), p);
+    for (const view of at.host.views) assert.equal(view.getViewData(), at.team(view.file.path));
+    assert.deepEqual(conflictsOf(at), [], "no dispute");
+  });
+}
+
+test("a note renamed by a pull takes along what is typed, also in its last moment, beside a plugin's edit of the new page; its tab follows, the old path stays gone, and a tab that shows another note by then is left alone", async t => {
   const moved = "notes/moved.md", second = "notes/second.md", secondMoved = "notes/second-moved.md", late = "第四段，改名时输入。\n";
-  const at = await scene(t, { notes: { [second]: OLD }, afterFastForward: host => { for (const view of host.views) view.type(TYPED); } });
-  const other = await at.host.show(second, "source"), blob = at.engine.blobAt.bind(at.engine);
-  at.engine.blobAt = async key => {
-    const value = await blob(key);
-    if (key === `HEAD:${moved}`) at.view.type(late);
-    if (key === `HEAD:${secondMoved}`) { other.file = null; await other.open(at.host.file(OTHER)); other.leaf.working = true; }
-    return value;
-  };
+  let typedLate = 0;
+  const at = await scene(t, { queued: true, notes: { [second]: OLD }, afterFastForward: async host => {
+    const [view, other] = host.views, { process } = host.vault;
+    for (const pane of host.views) pane.type(TYPED);
+    await process(host.file(moved), text => text.replace("第二段。", "第二段，编辑已确认。"));
+    other.leaf.working = true;
+    await other.open(host.file(OTHER));
+    host.vault.process = (file, change) => process(file, raw => { const next = change(raw); if (file.path === moved && !typedLate++) view.type(late); return next; });
+  } });
+  const other = await at.host.show(second, "source");
   at.publish({ [PAGE]: null, [moved]: OLD, [second]: null, [secondMoved]: OLD });
   await at.pull();
   other.leaf.working = false;
   await at.commit(); await at.commit();
-  assert.deepEqual([at.team(moved), at.team(PAGE), at.view.file.path], [OLD + TYPED + late, null, moved]);
+  assert.ok(typedLate > 0, "the last words came while the new page was written");
+  assert.deepEqual([at.team(moved), at.team(PAGE), at.view.file.path], [OLD.replace("第二段。", "第二段，编辑已确认。") + TYPED + late, null, moved]);
   assert.equal(at.view.getViewData(), at.team(moved));
   assert.deepEqual([at.team(secondMoved), at.team(second)], [OLD + TYPED, null]);
   assert.deepEqual([at.team(OTHER), other.getViewData()], ["另一篇。\n", "另一篇。\n"]);
@@ -249,5 +408,6 @@ test("a note that a pull deletes stays for the team with the text being typed in
     at.publish({ [PAGE]: null });
     await at.pull(); await at.commit(); await at.commit();
     assert.equal(at.team(), OLD + TYPED, closed ? "closed" : "open");
+    assert.deepEqual(conflictsOf(at).map(record => [record.path, record.kind, record.deletedBy]), [[PAGE, "deleted", "theirs"]]);
   }
 });

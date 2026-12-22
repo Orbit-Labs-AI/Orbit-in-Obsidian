@@ -63,6 +63,24 @@ public static class OrbitInstallFiles {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
 
+  [StructLayout(LayoutKind.Sequential)]
+  private struct FileAttributeTagInfo {
+    public uint FileAttributes;
+    public uint ReparseTag;
+  }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int type, out FileAttributeTagInfo info, uint size);
+
+  public static bool IsCloudPlaceholder(string name) {
+    using (SafeFileHandle file = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+      FileAttributeTagInfo info;
+      if (file.IsInvalid || !GetFileInformationByHandleEx(file, 9, out info, (uint)Marshal.SizeOf(typeof(FileAttributeTagInfo))))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      return (info.ReparseTag & ~0x0000F000u) == 0x9000001Au;
+    }
+  }
+
   public static string DirectoryPath(string name) {
     if (name.Length > Path.GetPathRoot(name).Length) name = name.TrimEnd('\\');
     using (SafeFileHandle dir = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
@@ -105,7 +123,14 @@ function Rm-Empty([string]$p) {
   try { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { [System.IO.Directory]::Delete($p) } }
   catch { Write-Warning "Could not remove the empty folder $p." }
 }
-function Real-Dir([string]$p) { [OrbitInstallFiles]::DirectoryPath((Get-Item -LiteralPath $p -Force).FullName) }
+function Real-Dir([string]$p) {
+  $full = (Get-Item -LiteralPath $p -Force).FullName
+  try { [OrbitInstallFiles]::DirectoryPath($full) }
+  catch {
+    if ($full.Length -gt [System.IO.Path]::GetPathRoot($full).Length) { return $full.TrimEnd('\') }
+    return $full
+  }
+}
 function Read-Json([string]$p) { ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($p, $Utf8)) }
 function Staged-Name([string]$d) { P $d ('.orbit-new.' + [guid]::NewGuid().ToString('N')) }
 function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $false } }
@@ -149,7 +174,11 @@ function Write-Plugins([string]$p, [string[]]$it) {
 function Assert-Path([string]$p, [bool]$dir) {
   if (-not (Has $p)) { return }
   $it = Get-Item -LiteralPath $p -Force
-  if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-U "$p is a link; refusing to write through it." }
+  if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    try { $cloud = [OrbitInstallFiles]::IsCloudPlaceholder($it.FullName) }
+    catch { Stop-FileError $p $_.Exception }
+    if (-not $cloud) { Stop-U "$p is a link; refusing to write through it." }
+  }
   if ($dir -and -not $it.PSIsContainer) { Stop-U "$p is not a folder." }
   if (-not $dir -and $it.PSIsContainer) { Stop-U "$p is not a regular file." }
 }
@@ -469,7 +498,7 @@ try {
           if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
             Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
           }
-          $list = @(Read-Json $pf)
+          $list = @((Read-Json $pf))
           foreach ($r in $list) {
             $name = [string]$r.tag_name
             if (-not $name.StartsWith($TagPrefix) -or $r.draft -or ($r.prerelease -and -not $Pre)) { continue }

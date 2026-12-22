@@ -2,7 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
-const { parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock, obsidianCommentMarks, startsObsidianComment } = require("./fences");
+const { parseFenceOpen, isMathFenceLine, scanLineProtection } = require("./fences");
 const { splitFrontmatter, bodyEquivalent, parseSimpleFrontmatterYaml } = require("./frontmatter");
 let _docAst = null;
 const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeSlice(text, start, end);
@@ -10,7 +10,7 @@ const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeS
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const DEFAULT_SCOPE = Object.freeze({ version: 1, watchedFolders: Object.freeze([""]), excludedFolders: Object.freeze([]), maxFiles: 5000, maxFileBytes: 1048576 });
-const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/, LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
 const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)*\s*:?-{2,}:?\s*\|?\s*$/;
 const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
 
@@ -55,7 +55,7 @@ function splitTableCells(line) {
   cells.push(cur.trim());
   return cells;
 }
-const isGfmTableStart = (headerLine, sepLine) => Boolean(headerLine && sepLine && String(headerLine).includes("|") && GFM_TABLE_SEP.test(String(sepLine)));
+const isGfmTableStart = (headerLine, sepLine) => Boolean(headerLine && sepLine && !isQuoteLine(sepLine) && String(headerLine).includes("|") && GFM_TABLE_SEP.test(String(sepLine)));
 function calloutHeaderOf(line) {
   const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
   return m ? { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() } : null;
@@ -71,49 +71,7 @@ function stripColumns(line, width) {
   return text.slice(pos);
 }
 
-function containerProtection(blockLines, wholeDocument) {
-  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
-  if (!rawLines.length) return [];
-  const dequoted = rawLines.map(l => String(l ?? "").replace(QUOTE_PREFIX, ""));
-  const listHead = wholeDocument ? null : LIST_ITEM_PREFIX.exec(dequoted[0] || "");
-  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
-  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
-  const unwrapped = dequoted.map((l, idx) => (idx === 0 ? (listHead ? listHead[3] : l) : (listWidth ? stripColumns(l, listWidth) : l)));
-  const flags = new Array(rawLines.length);
-  let fence = null, fenceExtra = 0, inComment = false, hidden = false;
-  for (let i = 0; i < unwrapped.length; i++) {
-    const line = unwrapped[i], flag = { protected: false, fenceOpen: false, fenceClose: false, comment: false, hidden: false, stripped: line };
-    if (fence) {
-      flag.protected = true;
-      const closed = fence.char === "$" ? closesMathBlock(line) : isFenceClose(line, fence) || (fenceExtra > 0 && isFenceClose(stripColumns(line, fenceExtra), fence));
-      if (closed) { fence = null; fenceExtra = 0; flag.fenceClose = true; }
-      flags[i] = flag;
-      continue;
-    }
-    if (inComment) { flag.protected = flag.comment = true; if (line.includes("-->")) inComment = false; flags[i] = flag; continue; }
-    if (hidden) { flag.protected = flag.comment = flag.hidden = true; if (obsidianCommentMarks(line) % 2) hidden = false; flags[i] = flag; continue; }
-    if (/^\s*<!--/.test(line)) { flag.protected = flag.comment = true; if (!line.includes("-->")) inComment = true; flags[i] = flag; continue; }
-    let cand = line, nextExtra = checkboxExtra;
-    if (!parseFenceOpen(cand) && !isMathFenceLine(cand)) {
-      const nested = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
-      if (nested) { cand = nested[3]; nextExtra = nested[1].replace(/\t/g, "    ").length + (nested[2] ? nested[2].replace(/\t/g, "    ").length : 0); }
-      else if (checkboxExtra > 0 && i > 0) { const extra = stripColumns(line, checkboxExtra); if (parseFenceOpen(extra) || isMathFenceLine(extra)) cand = extra; }
-    }
-    const open = parseFenceOpen(cand);
-    if (open) { flag.protected = flag.fenceOpen = true; fence = open; fenceExtra = nextExtra; flags[i] = flag; continue; }
-    if (isMathFenceLine(cand)) {
-      flag.protected = true;
-      if (opensMathBlock(cand)) { flag.fenceOpen = true; fence = { char: "$", length: 2, marker: "$$" }; fenceExtra = nextExtra; }
-      else flag.fenceClose = true;
-      flags[i] = flag;
-      continue;
-    }
-    if (obsidianCommentMarks(line) % 2) { hidden = true; if (startsObsidianComment(cand)) flag.protected = flag.comment = flag.hidden = true; }
-    flags[i] = flag;
-  }
-  return flags;
-}
-const scanContainerProtection = blockLines => containerProtection(blockLines, false);
+const scanContainerProtection = blockLines => scanLineProtection(Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/));
 
 function hasConflictMarkers(raw) {
   const text = String(raw ?? "");
@@ -126,12 +84,14 @@ function hasConflictMarkers(raw) {
   }
   return false;
 }
+const EMPTY_BOX = /^(?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s*$/;
 function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null, precomputed = null) {
   const flags = precomputed || scanContainerProtection(blockLines), clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
   const isSafe = idx => {
     if (idx < 0 || idx >= blockLines.length || (allowedIndices && !allowedIndices.has(idx)) || flags[idx]?.protected) return false;
     const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
-    return Boolean(stripped && !parseFenceOpen(stripped) && !isMathFenceLine(stripped) && !/^\s*<!--/.test(stripped));
+    if (!stripped) return EMPTY_BOX.test(blockLines[idx]);
+    return !parseFenceOpen(stripped) && !isMathFenceLine(stripped) && !/^\s*<!--/.test(stripped);
   };
   if (isSafe(clamped)) return clamped;
   for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
@@ -143,23 +103,196 @@ const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
 const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
 const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 const isQuoteLine = line => /^ {0,3}> ?/.test(line);
-const isRemarkStart = line => /^\s*<!--/.test(line);
+const CONTAINER_MARK = /^\s*(?:>|(?:[-*+]|\d+[.)])(?:\s|$))/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
+
+const ORBIT_ID = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/;
+const BLOCK_ID = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/;
+const STILL_OPEN = "The code example or formula in this item is still open. Close it in the note, then try again; no text was changed.";
+const NO_PLACE = "Orbit cannot give this item an ID of its own where it stands, so nothing was changed. Edit the item in its note, then try again.";
+const quoteMarks = line => /^(?:[ \t]*> ?)+/.exec(line || "")?.[0] || "";
+const quoteDepth = line => quoteMarks(line).replace(/[^>]/g, "").length;
+const inQuote = line => (line || "").slice(quoteMarks(line).length).trim();
+const standalone = line => /^\^([A-Za-z0-9-]+)$/.exec(inQuote(line))?.[1] || "";
+function loneMarker(line) {
+  const text = inQuote(line), hit = ORBIT_ID.exec(text);
+  return hit?.[0] === text ? hit[1] : null;
+}
+function markLine(line, mark) {
+  const at = BLOCK_ID.exec(line)?.index ?? line.length;
+  return line.slice(0, at).trimEnd() + " " + mark + line.slice(at);
+}
+function idsBelow(lines, end) {
+  const found = [];
+  for (let at = end + 1; ; at++) {
+    while (at < lines.length && !lines[at].trim()) at++;
+    const id = quoteDepth(lines[at]) ? "" : standalone(lines[at]);
+    if (!id || (lines[at + 1]?.trim() && !id.startsWith("orbit-"))) return found;
+    found.push(at);
+  }
+}
+function idBelow(lines, end) {
+  const found = idsBelow(lines, end);
+  return found.find(line => standalone(lines[line]).startsWith("orbit-")) ?? found.at(-1) ?? -1;
+}
+function ownContentEnd(lines, { start, end, bodyEnd = end }) {
+  let at = Math.min(bodyEnd, end);
+  while (at > start && !lines[at].replace(QUOTE_PREFIX, "").trim()) at--;
+  return at;
+}
+function besideTable(lines, { start, end, home }) {
+  const line = home ? end + 2 : idBelow(lines, end), text = lines[line] || "", id = standalone(text), depth = quoteDepth(lines[start]);
+  if (!home) return id ? { anchor: id, line } : null;
+  if (inQuote(lines[end + 1])) return null;
+  const alongside = quoteDepth(text) === depth, markerId = alongside && loneMarker(text);
+  if (markerId) return { markerId, line };
+  return id.startsWith("orbit-") && (text[0] === "^" || (alongside && depth)) ? { anchor: id, line } : null;
+}
+function listAnchor(lines, node) {
+  const { start, end } = node, slice = lines.slice(start, Math.max(end, node.ownLines.at(-1)) + 1), flags = scanContainerProtection(slice);
+  const texts = new Set();
+  let anchor = "", markerId = null, idLine = -1;
+  for (const line of node.ownLines) {
+    const text = lines[line];
+    if (!standalone(text)) texts.add(line - start);
+    if (flags[line - start]?.protected && !(line === start && EMPTY_BOX.test(text.replace(ORBIT_ID, "")))) continue;
+    const hit = BLOCK_ID.exec(text);
+    if (hit && !anchor) { anchor = hit[1]; idLine = line; }
+    markerId ||= ORBIT_ID.exec(text)?.[1];
+  }
+  const place = texts.has(idLine - start) ? idLine - start : safeBlockAnchorIndex(slice, node.firstEnd - start, texts, flags);
+  return { anchor, markerId, idLine, anchorLine: place >= 0 ? start + place : idLine >= 0 ? idLine : ownContentEnd(lines, node) };
+}
+function textAnchor(lines, node) {
+  const heading = node.type === "heading", text = heading ? lines[node.start] : node.ownText;
+  const anchor = BLOCK_ID.exec(text)?.[1] || "", markerId = ORBIT_ID.exec(text)?.[1];
+  let anchorLine = node.ownEnd ?? node.start, idLine = anchor ? anchorLine : -1;
+  if (!anchor && !node.home) {
+    idLine = idBelow(lines, node.ownEnd);
+    if (heading && idLine >= 0) anchorLine = idLine;
+  }
+  if (!heading) while (anchorLine > node.start && standalone(lines[anchorLine])) anchorLine--;
+  return { anchor: anchor || standalone(lines[idLine]), markerId, idLine, anchorLine };
+}
+function blockAnchor(lines, node) {
+  const { type, start, end, known = "" } = node;
+  if (type === "document" || type === "blockquote") return { anchor: "", markerId: null, effectiveEnd: end, anchorLine: node.ownEnd ?? start, linkId: known, inItem: false };
+  let anchor = "", markerId = null, idLine = -1, anchorLine = end;
+  if (type === "table") {
+    markerId = ORBIT_ID.exec(lines.slice(start, end + 1).join("\n"))?.[1];
+    const beside = markerId ? null : besideTable(lines, node);
+    if (beside) ({ anchor = "", markerId = null, line: idLine } = beside);
+    if (beside) anchorLine = idLine;
+  } else ({ anchor, markerId, idLine, anchorLine } = (type === "list" ? listAnchor : textAnchor)(lines, node));
+  let effectiveEnd = Math.max(end, idLine, anchorLine);
+  if (anchor && !markerId && (standalone(lines[idLine]) || type === "heading") && !inQuote(lines[idLine + 1]) && quoteDepth(lines[idLine + 2]) === quoteDepth(lines[idLine])) {
+    markerId = loneMarker(lines[idLine + 2]);
+    if (markerId) effectiveEnd = Math.max(effectiveEnd, idLine + 2);
+  }
+  return { anchor, markerId, effectiveEnd, anchorLine: type === "heading" && node.home ? start : anchorLine, linkId: known || anchor, inItem: node.inItem };
+}
+
+function sourceBlock(raw, source) {
+  const edit = require("./source-lines").editableLines(raw, source.line, source.endLine), actual = edit.lines.join("\n");
+  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  return edit;
+}
+
+function pinBlockAnchor({ lines, following, replaceLine }, record) {
+  const { id, source } = record, { structure } = source;
+  if (source.stable) return;
+  const index = (source.anchorLine ?? source.primaryLine ?? source.endLine) - source.line;
+  const line = lines[index], prefix = quoteMarks(line), between = prefix.trimEnd(), marker = `<!-- orbit-id:${id} -->`, list = structure === "list";
+  const marks = quoteMarks(lines[0]), content = lines[0].slice(marks.length), item = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(content)?.[0] || "", inside = marks + " ".repeat(item.replace(/\t/g, "    ").length);
+  const apart = structure === "heading" && !prefix && !source.inItem;
+  if (standalone(line) || (apart && BLOCK_ID.test(lines[0]))) {
+    replaceLine(index, [line, between, (list ? inside : standalone(line) ? line.slice(0, line.indexOf("^")) : prefix) + marker]);
+    return;
+  }
+  const named = Boolean(source.linkId || source.inItem), mark = named ? marker : "^orbit-" + id;
+  if (structure === "table" || apart) {
+    const table = structure === "table", at = table ? lines.length : index + 1;
+    const lead = table && named ? marks + /^\s*/.exec(content)[0] : prefix, insert = table ? [between, lead + mark] : [lead + mark];
+    const next = lines[at] ?? following;
+    if (inQuote(next) || quoteDepth(next) > quoteDepth(line)) insert.push(between);
+    replaceLine(at - 1, [lines[at - 1], ...insert]);
+    return;
+  }
+  const flags = scanContainerProtection(lines), safe = safeBlockAnchorIndex(lines, index, list ? new Set([index]) : null, flags);
+  if (safe >= 0) {
+    if (BLOCK_ID.exec(lines[safe])?.[1] !== "orbit-" + id) lines[safe] = markLine(lines[safe], BLOCK_ID.test(lines[safe]) ? marker : mark);
+  } else {
+    const at = list ? index : lines.length - 1;
+    if (flags[at]?.open) throw new Error(STILL_OPEN);
+    if (named) throw new Error(NO_PLACE);
+    replaceLine(at, [lines[at], inside + mark]);
+  }
+}
+
+function pinQuote({ lines, replaceLine }, marker) {
+  const flags = scanContainerProtection(lines), last = lines.length - 1, plain = lines.map(line => (inQuote(line) ? line.slice(quoteMarks(line).length) : ""));
+  const marks = quoteMarks(lines[0]), callout = calloutHeaderOf("> " + inQuote(lines[0])), at = callout ? lines.findIndex((line, i) => i > 0 && quoteDepth(line)) : 0;
+  const takesMark = line => (!flags[line].protected || (flags[line].inComment && !flags[line].open)) && quoteDepth(lines[line]) === quoteDepth(marks)
+    && !standalone(lines[line]) && !EMPTY_BOX.test(lines[line].replace(BLOCK_ID, "")) && !isGfmTableStart(plain[line], plain[line + 1]);
+  if (at < 0) replaceLine(0, [lines[0], marks + marker]);
+  else if (takesMark(at)) lines[at] = markLine(lines[at], marker);
+  else if (callout) replaceLine(0, [lines[0], marks + marker, marks.trimEnd()]);
+  else if (flags[last].open) throw new Error(STILL_OPEN);
+  else replaceLine(last, [lines[last], marks.trimEnd(), marks + marker]);
+}
+function quoteAt(nodes, line) {
+  let quote = null;
+  for (const node of nodes) {
+    if (node.start > line) break;
+    if (node.type === "blockquote" && node.end >= line && node.start !== quote?.start) quote = node;
+  }
+  return quote;
+}
+
+function nameHomes(lines, nodes) {
+  if (!lines.some(line => line.includes("^"))) return;
+  const ids = new Map(), runs = new Int32Array(lines.length);
+  for (let i = 0; i < lines.length; i++) runs[i] = i && lines[i].trim() && lines[i - 1].trim() ? runs[i - 1] : i;
+  const homeOf = node => node.home || node, keyOf = (home, line) => (home.type === "blockquote" ? runs[line] : home.type === "list" ? -1 - home.start : null);
+  for (const node of nodes) {
+    const { type, start } = node, home = homeOf(node), key = keyOf(home, start), single = type === "heading" || node.callout || (type === "list" && node.ownLines[1] !== start + 1);
+    const text = type === "paragraph" ? node.ownText : single ? lines[start] : "", title = type === "paragraph" && /^\[!/.test(text) ? lines[start] : "";
+    const id = key === null ? "" : (BLOCK_ID.exec(text) || BLOCK_ID.exec(title))?.[1];
+    if (id && (home.type === "blockquote" || !ids.has(key))) ids.set(key, id);
+  }
+  for (const node of nodes) {
+    if (node.type !== "blockquote" || node.home) continue;
+    const id = standalone(lines[idsBelow(lines, node.end).at(-1) ?? node.end + 1]);
+    if (id) ids.set(runs[node.end], id);
+  }
+  for (const node of nodes) node.known = ids.get(keyOf(homeOf(node), node.start));
+}
 
 function structuralBlocks(lines) {
   const source = Array.from(lines), nodes = [];
-  const hidden = source.some(l => String(l ?? "").includes("%%")) ? containerProtection(source, true).map(f => f.hidden) : null;
-  const blank = row => !row.text.trim() || (hidden !== null && hidden[row.line] === true);
+  const flags = source.some(l => /```|~~~|\$\$|<!--|%%/.test(l)) ? scanLineProtection(source) : null;
+  const blank = ({ text, line, level = 0 }) => {
+    const flag = flags?.[line];
+    if (!text.trim() || !flag?.inComment) return !text.trim();
+    if (flag.hidden && inQuote(flag.comments.reduceRight((rest, [from, to]) => rest.slice(0, from) + rest.slice(to), source[line]))) return false;
+    const { open } = flags[line - 1] || {};
+    return !CONTAINER_MARK.test(text) || Boolean(open && open.scope.length <= level);
+  };
   const trimEnd = (rows, start, end) => { while (end > start && blank(rows[end])) end--; return end; };
+  const rich = row => flags?.[row.line]?.isFenceEdge && (parseFenceOpen(row.text) || isMathFenceLine(row.text));
   const richEnd = (rows, start) => {
-    const open = parseFenceOpen(rows[start].text);
-    if (!open && !opensMathBlock(rows[start].text)) return start;
-    for (let end = start + 1; end < rows.length; end++) if (open ? isFenceClose(rows[end].text, open) : closesMathBlock(rows[end].text)) return end;
+    const first = flags[rows[start].line];
+    if (!first.fenceOpen) return start;
+    for (let end = start + 1; end < rows.length; end++) {
+      const current = flags[rows[end].line];
+      if (current.open === first.open) continue;
+      return current.fenceClose && current.inFence === first.inFence ? end : end - 1;
+    }
     return rows.length - 1;
   };
   const anchorOf = (node, firstPass) => {
     const slice = source.slice(node.start, node.end + 1);
-    let preferred = node.type === "list" ? 0 : slice.length - 1;
+    let preferred = node.type === "list" ? node.firstEnd - node.start : slice.length - 1;
     if (node.type !== "list" && firstPass) {
       const passLines = firstPass.rows.slice(firstPass.start, firstPass.end + 1).map(r => r.text);
       const local = safeBlockAnchorIndex(passLines, passLines.length - 1);
@@ -169,11 +302,12 @@ function structuralBlocks(lines) {
     return local >= 0 ? node.start + local : node.end;
   };
 
-  const parse = (rows, parent, insideList) => {
-    const headings = [];
+  let ended = null;
+  function* parse(rows, parent, insideList) {
+    const headings = [], quoted = Boolean(parent?.quoted) || (parent?.type === "blockquote" && !parent.home), around = parent?.home || parent;
     let i = 0;
     const add = (type, start, end, ownText, extra = {}) => {
-      const node = { type, start: rows[start].line, end: rows[end].line, anchorLine: rows[end].line, ownText, parent: headings.at(-1) || parent, ...extra };
+      const node = { type, start: rows[start].line, end: rows[end].line, anchorLine: rows[end].line, ownText, parent: headings.at(-1) || parent, quoted, home: type === "list" && !quoted ? null : around, inItem: parent?.type === "list" && (type === "table" || type === "heading"), ...extra };
       const firstPass = insideList && type !== "list" ? { rows, start, end } : null;
       Object.defineProperty(node, "anchorLine", {
         configurable: true, enumerable: true,
@@ -185,16 +319,15 @@ function structuralBlocks(lines) {
     };
     const isParaStop = (idx) => {
       const t = rows[idx].text;
-      return blank(rows[idx]) || headingOf(t) || listMarkerOf(t) || isQuoteLine(t) || parseFenceOpen(t) || isMathFenceLine(t)
-        || isRemarkStart(t) || SETEXT_UNDERLINE.test(t) || indentWidth(t) >= 4
+      return blank(rows[idx]) || headingOf(t) || listMarkerOf(t) || isQuoteLine(t) || rich(rows[idx])
+        || SETEXT_UNDERLINE.test(t) || indentWidth(t) >= 4
         || (idx + 1 < rows.length && !blank(rows[idx + 1]) && isGfmTableStart(t, rows[idx + 1].text));
     };
 
     while (i < rows.length) {
       const text = rows[i].text;
       if (blank(rows[i])) { i++; continue; }
-      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
-      if (isRemarkStart(text)) { while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++; i++; continue; }
+      if (rich(rows[i])) { i = richEnd(rows, i) + 1; continue; }
       if (indentWidth(text) >= 4) { i++; continue; }
 
       const h = headingOf(text);
@@ -202,7 +335,7 @@ function structuralBlocks(lines) {
       if (h || setext) {
         const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
         while (headings.length && headings.at(-1).level >= level) headings.pop().end = rows[Math.max(0, i - 1)].line;
-        headings.push(add("heading", i, rows.length - 1, h ? h[2] : text, { level }));
+        headings.push(add("heading", i, rows.length - 1, h ? h[2] : text, { level, ownEnd: rows[i + (setext ? 1 : 0)].line }));
         i += setext ? 2 : 1;
         continue;
       }
@@ -210,7 +343,7 @@ function structuralBlocks(lines) {
         let end = i + 1;
         while (end + 1 < rows.length) {
           const next = rows[end + 1].text;
-          if (blank(rows[end + 1]) || !next.includes("|") || parseFenceOpen(next) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
+          if (blank(rows[end + 1]) || !next.includes("|") || rich(rows[end + 1]) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
           end++;
         }
         const header = splitTableCells(text);
@@ -220,11 +353,11 @@ function structuralBlocks(lines) {
       }
       if (isQuoteLine(text)) {
         let end = i;
-        while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text) || (blank(rows[end + 1]) && isQuoteLine(rows[end + 2]?.text || "")))) end++;
+        while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text) || (!rows[end + 1].text.trim() && isQuoteLine(rows[end + 2]?.text || "")))) end++;
         const callout = calloutHeaderOf(text);
-        const children = rows.slice(i, end + 1).map((r, idx) => ({ ...r, text: idx === 0 && callout ? (callout.title || "") : r.text.replace(/^ {0,3}> ?/, "") }));
-        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, { callout: callout || null });
-        parse(callout ? children.slice(1) : children, node, insideList);
+        const children = rows.slice(i, end + 1).map((r, idx) => ({ ...r, text: idx === 0 && callout ? (callout.title || "") : r.text.replace(/^ {0,3}> ?/, ""), level: r.level + 1 }));
+        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, { callout: callout || null, ...(ended?.end === rows[i].line - 1 && { home: ended.home || ended }) });
+        yield parse(callout ? children.slice(1) : children, node, insideList);
         i = end + 1;
         continue;
       }
@@ -235,11 +368,24 @@ function structuralBlocks(lines) {
         while (end + 1 < rows.length) { const next = rows[end + 1]; if (!blank(next) && indentWidth(next.text) <= base) break; end++; }
         end = trimEnd(rows, i, end);
         const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const children = rows.slice(i + 1, end + 1).map(r => ({ ...r, text: stripColumns(r.text, width) }));
+        const children = rows.slice(i + 1, end + 1).map(r => ({ ...r, text: stripColumns(r.text, width), level: r.level + 1 }));
         const childStart = nodes.length, firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
         const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
-        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
-        for (let idx = childStart; idx < nodes.length; idx++) if (nodes[idx].parent === node && nodes[idx].type === "paragraph") node.ownText += `\n${nodes[idx].ownText}`;
+        yield parse(openRich ? [{ text: firstBody, line: rows[i].line, level: rows[i].level + 1 }, ...children] : children, node, true);
+        node.firstEnd = node.start;
+        node.ownLines = [node.start];
+        for (let idx = childStart; idx < nodes.length; idx++) {
+          const child = nodes[idx];
+          if (child.parent !== node || child.follows) continue;
+          if (child.type !== "paragraph") {
+            if (child.type === "list") node.bodyEnd = Math.min(node.bodyEnd ?? node.end, child.start - 1);
+            continue;
+          }
+          node.ownText += `\n${child.ownText}`;
+          if (child.start === node.start + 1) node.firstEnd = child.ownEnd;
+          for (let l = child.start; l <= child.ownEnd; l++) node.ownLines.push(l);
+        }
+        if (ended?.end !== node.end) ended = node;
         i = end + 1;
         continue;
       }
@@ -249,15 +395,23 @@ function structuralBlocks(lines) {
       while (end + 1 < rows.length) {
         let next = end + 1;
         if (blank(rows[next])) next++;
-        if (next >= rows.length || blank(rows[next]) || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
+        if (next >= rows.length || blank(rows[next]) || !rich(rows[next])) break;
         end = richEnd(rows, next);
       }
-      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(r => r.text).join("\n"), { ownEnd: rows[ownEnd].line });
+      const { line } = rows[i], id = ownEnd === i && ended?.end === line - 1 ? standalone(source[line]) : "", follows = id && !(insideList && id.startsWith("orbit-")) ? ended : null;
+      follows?.ownLines.push(line);
+      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(r => r.text).join("\n"), { ownEnd: rows[ownEnd].line, ...(follows && { follows, home: follows.home || follows }) });
       i = end + 1;
     }
-  };
-  parse(source.map((text, line) => ({ text, line })), null, false);
-  for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
+  }
+  const stack = [parse(source.map((text, line) => ({ text, line, level: 0 })), null, false)];
+  while (stack.length) {
+    const step = stack.at(-1).next();
+    if (step.done) stack.pop();
+    else stack.push(step.value);
+  }
+  for (const node of nodes) while (node.end > node.start && blank({ text: source[node.end], line: node.end })) node.end--;
+  nameHomes(source, nodes);
   return nodes;
 }
 
@@ -280,38 +434,16 @@ function validIsoDate(value) {
 }
 
 function todoRecords(path, body, offset, hashes) {
-  const lines = body.split(/\r?\n/), nodes = structuralBlocks(lines), records = [], provisional = [], duplicate = new Map(), nestedOf = new Map();
+  const lines = body.split(/\r?\n/), nodes = structuralBlocks(lines), records = [], provisional = [], duplicate = new Map();
   const headingText = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[A-Za-z0-9-]+\s*$/, "").replace(/\s+/g, " ").trim();
-  for (const other of nodes) {
-    if (!other.parent || (other.type !== "list" && other.type !== "blockquote")) continue;
-    let list = nestedOf.get(other.parent);
-    if (!list) nestedOf.set(other.parent, (list = []));
-    list.push(other);
-  }
   for (const node of nodes) {
     if (node.type !== "list" || node.checkbox === null) continue;
-    const checkbox = node.checkbox, primary = lines[node.start], covered = new Uint8Array(node.end - node.start + 1);
-    for (const other of nestedOf.get(node) || []) for (let idx = Math.max(other.start, node.start); idx <= Math.min(other.end, node.end); idx++) covered[idx - node.start] = 1;
-    const slice = lines.slice(node.start, node.end + 1), sliceFlags = scanContainerProtection(slice);
-    let effectiveEnd = node.end, foundAnchor = "", foundAnchorLine = -1, foundMarkerId = null;
-    for (let idx = node.start; idx <= node.end; idx++) {
-      if (covered[idx - node.start] || sliceFlags[idx - node.start]?.protected) continue;
-      const lineText = lines[idx] || "";
-      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
-      if (aHit && !foundAnchor) { foundAnchor = aHit[1]; foundAnchorLine = idx; }
-      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
-      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
-    }
-    if (!foundAnchor && !foundMarkerId) {
-      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
-      if (nextStandalone) { foundAnchor = nextStandalone[1]; foundAnchorLine = effectiveEnd = node.end + 1; }
-    }
+    const checkbox = node.checkbox, primary = lines[node.start];
+    const { effectiveEnd, anchor: foundAnchor, markerId: foundMarkerId, anchorLine: blockAnchorLine, linkId, inItem } = blockAnchor(lines, node);
     const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
     if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A checkbox block exceeds 64 KiB; split it before indexing.");
-    const safeLocal = safeBlockAnchorIndex(slice, 0, null, sliceFlags);
-    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (safeLocal >= 0 ? node.start + safeLocal : node.end);
     const explicit = foundAnchor.startsWith("orbit-") && ID.test(foundAnchor.slice(6)) ? foundAnchor.slice(6) : ID.test(foundMarkerId || "") ? foundMarkerId : null;
-    const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[A-Za-z0-9-]+\s*$/, "");
+    const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "").replace(BLOCK_ID, "");
     const key = `${path}\0${foundAnchor || clean.replace(/\s+/g, " ").trim()}`, nth = duplicate.get(key) || 0;
     duplicate.set(key, nth + 1);
     const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox);
@@ -329,7 +461,7 @@ function todoRecords(path, body, offset, hashes) {
       },
       source: {
         path, ...hashes, line: offset + node.start, primaryLine: offset + node.start,
-        anchorLine: offset + blockAnchorLine, endLine: offset + effectiveEnd, blockId: foundAnchor,
+        anchorLine: offset + blockAnchorLine, endLine: offset + effectiveEnd, blockId: foundAnchor, linkId, inItem,
         text: block, hash: digest(block), checkbox, checkStatus, managed: false,
         stable: Boolean(explicit), structure: "list", headings: trail.map(headingText).filter(Boolean),
       },
@@ -357,7 +489,7 @@ function todoRecords(path, body, offset, hashes) {
 }
 
 function linkChildren(records) {
-  const TASK_KINDS = new Set(["task", "todo"]), byId = new Map(records.map(r => [r.id, r]));
+  const { isTask, parentsOf } = require("../tasks/task-tree"), byId = new Map(records.map(r => [r.id, r]));
   for (const r of records) {
     r.childIds = [];
     r.progress = { done: 0, total: 0 };
@@ -371,15 +503,15 @@ function linkChildren(records) {
       if (typeof id !== "string" || !id) continue;
       relate(r, id);
       const other = byId.get(id);
-      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, r.id);
+      if (isTask(other)) relate(other, r.id);
     }
   }
-  const parents = require("../tasks/task-tree").parentsOf(records);
+  const parents = parentsOf(records);
   for (const r of records) {
     const p = byId.get(parents.get(r.id));
     if (!p) continue;
     p.childIds.push(r.id);
-    if (TASK_KINDS.has(r.nativeKind) && r.values.status !== "canceled" && !r.values.archived) {
+    if (isTask(r) && r.values.status !== "canceled" && !r.values.archived) {
       p.progress.total++;
       if (r.values.status === "done") p.progress.done++;
     }
@@ -402,11 +534,10 @@ function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskR
 }
 
 function patchBlock(raw, record, patch = {}) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n", lines = raw.split(/\r?\n/), source = record.source;
+  const source = record.source;
   if (digest(raw) !== source.documentHash) throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
-  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  const blockLines = actual.split("\n"), primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  const edit = sourceBlock(raw, source), blockLines = edit.lines;
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
   const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
   if ((patch.title !== undefined || patch.status !== undefined) && !isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
 
@@ -432,28 +563,12 @@ function patchBlock(raw, record, patch = {}) {
     blockLines[primaryIndex] = block;
   }
 
-  const preferred = source.anchorLine !== undefined ? source.anchorLine - source.line : (isCheckboxLine ? primaryIndex : blockLines.length - 1);
-  const safeIdx = safeBlockAnchorIndex(blockLines, preferred), idEsc = String(record.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const hasOwnId = new RegExp(`(?:^|\\s)\\^orbit-${idEsc}(?:\\s|$)|<!--\\s*orbit-id:${idEsc}\\s*-->`).test(actual);
-  if (safeIdx >= 0) {
-    let anchored = blockLines[safeIdx];
-    const existing = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(anchored);
-    if (!existing && !hasOwnId) anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-    else if (existing && existing[1] !== `orbit-${record.id}` && !hasOwnId) {
-      const head = anchored.slice(0, existing.index).trimEnd(), lead = /^(\s*)/.exec(anchored)?.[1] || "";
-      anchored = head ? `${head} <!-- orbit-id:${record.id} -->${existing[0]}` : `${lead}<!-- orbit-id:${record.id} --> ${existing[0].trimStart()}`;
-    }
-    blockLines[safeIdx] = anchored;
-  } else if (!/^\s*\^([A-Za-z0-9-]+)\s*$/.test(blockLines.at(-1) || "") && !hasOwnId) {
-    const listLead = (source.structure === "list" || isCheckboxLine) ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "") : null;
-    blockLines.push(`${listLead ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}` : ""}^orbit-${record.id}`);
-  }
-  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-  return lines.join(eol);
+  pinBlockAnchor(edit, record);
+  return edit.render();
 }
 
 module.exports = {
   DEFAULT_SCOPE, STATES, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths,
   within, inScope, validateScope, splitFrontmatter, bodyEquivalent, splitTableCells, calloutHeaderOf, structuralBlocks,
-  scanContainerProtection, hasConflictMarkers, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
+  scanContainerProtection, hasConflictMarkers, blockAnchor, quoteAt, sourceBlock, pinBlockAnchor, pinQuote, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
 };

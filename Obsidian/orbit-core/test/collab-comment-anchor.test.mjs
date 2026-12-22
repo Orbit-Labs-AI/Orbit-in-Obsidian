@@ -37,6 +37,29 @@ function rangeAnchor(text, line, path = "Notes/n.md") {
   return anchors.captureAnchor(path, text, { from, to: from + 20 });
 }
 
+describe("quote selectors on large notes", () => {
+  const { resolveSelector } = require("../collab/comment-selector.js");
+  const text = "start:X " + "X ".repeat(650) + "end:X!";
+  it("a late match still makes a contextual quote ambiguous", () => {
+    assert.throws(() => resolveSelector(text, { quote: "X", prefix: ":" }), { code: "ORBIT_COMMENT_SELECTOR_AMBIGUOUS", message: /occurs 2 times/ });
+    assert.throws(() => resolveSelector(text, { quote: "X", suffix: "?" }), error => {
+      assert.equal(error.code, "ORBIT_COMMENT_SELECTOR_NOT_FOUND");
+      assert.match(error.message, /occurs 652 times/);
+      assert.equal(JSON.parse(error.message.split("Candidates: ")[1]).length, 10);
+      return true;
+    });
+  });
+
+  it("a quote and either end of a range can match beyond the first five hundred hits", () => {
+    const last = text.lastIndexOf("X");
+    assert.equal(resolveSelector(text, { quote: "X", suffix: "!" }).from, last);
+    const range = resolveSelector(text, { start: { quote: "X", occurrence: 600 }, end: { quote: "X", prefix: ":", occurrence: 2 } });
+    assert.equal(range.from, text.indexOf("X") + 599 * 2);
+    assert.equal(range.to, last + 1);
+    assert.equal(resolveSelector("a".repeat(700), { quote: "aa", occurrence: 699 }).from, 698);
+  });
+});
+
 describe("comment anchors on large notes", () => {
   it("a document anchor attaches without hashing or reading the note", () => {
     const text = largeNote("doc");

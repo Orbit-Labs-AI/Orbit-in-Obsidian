@@ -3,6 +3,7 @@
 const { createHash } = require("node:crypto");
 const { isUuid, newId } = require("../runtime/ids");
 const { validLogin } = require("../runtime/login");
+const { NOBODY, PASTS_MAX, pastsOf } = require("./document-owners");
 const { PERMISSIONS, PRIORITIES } = require("./permissions");
 
 const KIND = "doc-meta", DAY = 864e5, LIST_MAX = 100, LOCAL = "";
@@ -87,7 +88,7 @@ function orderedByCause(entries) {
   return ordered;
 }
 
-const setsPolicy = line => POLICY_FIELDS.some(field => own(line.patch, field));
+const setsPolicy = line => POLICY_FIELDS.some(field => own(line.patch, field)), setsWhole = line => line.op === "update" && POLICY_FIELDS.every(field => own(line.patch, field));
 const saw = (line, earlier) => { for (let link = line.answers; link; link = link.answers) if (link.sign === earlier.sign) return true; return false; };
 
 function fold(entries) {
@@ -116,11 +117,15 @@ function fold(entries) {
     if (!entry.doc) put(loose, keyOf(entry.path), entry);
     Object.assign(doc, { time: entry.time, last: entry.id, sign: entry.sign });
     if (entry.op === "delete") {
+      entry.hasMissed = keyOf(entry.path) !== keyOf(doc.path) && !saw(entry, doc.line);
+      if (entry.hasMissed) continue;
       doc.removed ||= Math.max(1, entry.time);
       doc.removers.add(entry.actor);
       release(doc);
-    } else if (entry.op === "move" || entry.op === "restore") place(doc, entry);
-    else if (entry.op === "update") {
+    } else if (entry.op === "move" || entry.op === "restore") {
+      for (const line of doc.lines) if (line.op === "delete" && keyOf(line.path) === entry.left) line.hasMissed = true;
+      place(doc, entry);
+    } else if (entry.op === "update") {
       if (doc.removed ? setsPolicy(entry) : !doc.paths.has(keyOf(entry.path)) || keyOf(entry.path) === keyOf(doc.path) || saw(entry, doc.line)) place(doc, entry);
       Object.assign(doc.raw, entry.patch);
     }
@@ -140,7 +145,7 @@ function follow(place, line, { inCharge, entitled }) {
   const key = keyOf(line.path), fresh = !place.met.has(key), rules = line.op === "update" && inCharge && setsPolicy(line);
   const stand = () => { Object.assign(place, { path: line.path, line }); place.also.delete(key); }, settle = () => { stand(); place.removed = false; };
   place.met.add(key);
-  if (line.op === "delete") place.removed ||= entitled;
+  if (line.op === "delete") place.removed ||= entitled && !line.hasMissed;
   else if (line.op === "restore") { if (place.removed || entitled) settle(); }
   else if (line.op === "move") { if (entitled) { settle(); place.also.delete(line.left); } }
   else if (rules && place.removed) settle();
@@ -159,7 +164,7 @@ function replay(docs, start, trusted) {
   for (const line of timeline) {
     const doc = byLine.get(line) || docs.find(near => near.lines[0].order < line.order && !places.get(near).removed && isAt(places.get(near), line.path));
     if (!doc) continue;
-    const inCharge = trusted(doc, line), entitled = inCharge || mayEdit(rights, line.actor);
+    const inCharge = trusted(line), entitled = inCharge || mayEdit(rights, line.actor);
     follow(places.get(doc), line, { inCharge, entitled });
     if (line.op !== "update") continue;
     const here = entitled || isAt(places.get(doc), line.path);
@@ -170,18 +175,18 @@ function replay(docs, start, trusted) {
   return { rights, places };
 }
 
-function opensNoFurther(rights, limit) {
-  if (rights.permission !== limit.permission) return STRICTNESS[rights.permission] > STRICTNESS[limit.permission];
-  return rights.permission !== "participants" || participantsOf(rights).every(login => participantsOf(limit).includes(login));
+function narrower(one, other) {
+  const { permission, editors, assignees } = one.rights;
+  if (permission !== other.rights.permission) return STRICTNESS[permission] > STRICTNESS[other.rights.permission] ? one : other;
+  if (permission !== "participants") return one;
+  const both = logins => Object.freeze(logins.filter(login => participantsOf(other.rights).includes(login)));
+  return { ...one, rights: { ...one.rights, editors: both(editors), assignees: both(assignees) } };
 }
 
-function formerOwners(doc, owner, isAdmin) {
-  const until = new Map(owner ? [[owner, Infinity]] : []);
-  for (const hand of doc.lines.filter(line => line.op === "owner").reverse()) {
-    if (!hand.from || !((until.get(hand.to) ?? -Infinity) >= hand.time) || (hand.actor !== hand.from && !isAdmin(hand.actor))) continue;
-    until.set(hand.from, Math.max(until.get(hand.from) ?? -Infinity, hand.time));
-  }
-  return until;
+function unclear({ found, rights }, docs, isInCharge) {
+  const last = docs.flatMap(doc => doc.lines).reduce((order, line) => (line.op === "owner" ? Math.max(order, line.order) : order), -1);
+  const isSettled = found.some(doc => doc.lines.some(line => line.order > last && isInCharge(line) && setsWhole(line)));
+  return { found, rights: isSettled ? rights : { ...rights, permission: "owner", editors: Object.freeze([]) }, disputed: !isSettled };
 }
 
 function startOf(page) {
@@ -238,16 +243,27 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     return { found, rights: found.length === 1 ? alone.get(found[0]).rights : replay(found, start, trusted).rights };
   }
   function answerFor(path, page, isHere = standsAt(path)) {
-    const owner = loginOf(page.owner), claimed = claiming(path), inCharge = (doc, line) => (owner !== "" && line.actor === owner) || isAdmin(line.actor);
-    const answer = judge(path, page, inCharge, isHere);
-    if (!claimed.some(doc => doc.lines.some(line => line.op === "owner"))) return answer;
-    const terms = new Map(claimed.map(doc => [doc, formerOwners(doc, owner, isAdmin)]));
-    const kept = judge(path, page, (doc, line) => inCharge(doc, line) || (terms.get(doc).get(line.actor) ?? -Infinity) >= line.time, isHere);
-    return opensNoFurther(kept.rights, answer.rights) ? kept : answer;
+    const owner = loginOf(page.owner), claimed = claiming(path), isInCharge = line => (owner !== "" && line.actor === owner) || isAdmin(line.actor);
+    const hear = had => judge(path, page, line => isInCharge(line) || line.order <= (had.get(line.actor) ?? -1), isHere), tellers = new Map();
+    for (const doc of claimed) for (const had of pastsOf(doc.lines, owner, isAdmin) || [null]) put(tellers, had, doc);
+    if (tellers.has(null) || tellers.size > PASTS_MAX) return unclear(hear(NOBODY), claimed, isInCharge);
+    const told = [...tellers].map(([had, docs]) => ({ docs, ...hear(had) })).filter(({ docs, found }) => found.some(doc => docs.includes(doc))), [first] = told;
+    if (!first) return { found: [], rights: startOf(page), disputed: false };
+    return { ...told.reduce(narrower), disputed: told.some(({ rights }) => POLICY_FIELDS.some(field => JSON.stringify(rights[field]) !== JSON.stringify(first.rights[field]))) };
+  }
+  function inherited(path, page) {
+    const { rights, disputed } = answerFor(path, page);
+    return disputed ? { permission: rights.permission, editors: rights.editors } : {};
   }
   function read(path, page = {}) {
     const { found, rights } = answerFor(path, typeof page === "string" ? { owner: page } : page || {});
     return { ...rights, revision: found.length ? digest(JSON.stringify([found.map(doc => doc.id), rights])).slice(0, 16) : "" };
+  }
+
+  function restricts(path, page = {}) {
+    const docs = claiming(path), owners = new Set(["", ...docs.flatMap(doc => doc.lines.flatMap(line => (line.op === "owner" ? [line.actor, line.to] : [line.actor])))]);
+    if (!docs.some(doc => doc.lines.some(setsPolicy))) return (page.permission || "team") !== "team";
+    return [...owners].some(owner => read(path, { ...page, owner }).permission !== "team");
   }
 
   function idTaken(id, path) {
@@ -268,16 +284,19 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     const went = wentFrom(from, to), rightful = page ? answerFor(from, page, went).found : [];
     return rightful.length ? rightful : claiming(from).filter(doc => !doc.removed && went(doc, doc));
   }
-  function owesLine(doc, op, actor, eventId) {
+  function owesLine(doc, op, path, actor, eventId) {
     if (op === "restore") return doc.removed > 0;
     if (op === "move") return !doc.lines.some(line => line.id === eventId);
-    if (op !== "delete" || !doc.removed) return true;
+    if (op !== "delete") return true;
+    if (!doc.removed) { const end = endOf(doc); return keyOf(end) === keyOf(path) || !exists(end); }
     return doc.lines.some(setsPolicy) && !doc.removers.has(actor) && ![...doc.removers].some(isAdmin);
   }
   function linesFor(op, path, { patch = {}, from = "", to = "", doc = "", page = null } = {}, { actor = "", device = "", eventId = "", seq = 0, now = Date.now() } = {}) {
     let records = doc ? [folded().get(doc)].filter(Boolean) : op === "restore" ? [removedAt(from || path)].filter(Boolean) : op === "move" ? recordsMoved(from, path, page) : recordsAt(path, page);
-    if (op === "update") records = [latest(records)];
-    else records = records.filter(record => owesLine(record, op, actor, eventId));
+    if (op === "update") {
+      records = [latest(records)];
+      if (page && setsPolicy({ patch })) patch = { ...inherited(path, page), ...patch };
+    } else records = records.filter(record => owesLine(record, op, path, actor, eventId));
     const left = op === "delete" ? null : moves.leftFrom(path);
     return records.map((record, index) => {
       let id = record?.id || "";
@@ -317,11 +336,11 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     drop(file) { if (files.delete(file)) changed(); },
     replace: replaced,
     knows: path => claiming(path).length > 0,
-    restricts: path => claiming(path).some(doc => doc.lines.some(setsPolicy)),
     writers: () => [...new Set([...folded().values()].flatMap(doc => doc.lines.map(line => line.actor)))].sort(),
     removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.raw.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
+    recordsAt: path => (placed().get(keyOf(path))?.docs || []).map(doc => doc.id).sort(),
     taskLines: () => [...files.values()].flatMap(file => file.tasks),
-    read, idTaken, linesFor, picture,
+    read, restricts, idTaken, linesFor, picture,
   };
 }
 

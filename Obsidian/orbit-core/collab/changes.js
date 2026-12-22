@@ -156,7 +156,7 @@ async function readHistory(app, path, { limit = LIMIT, git: given = null, look =
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
   const { state, git, pooled } = await resolveGitState(app, given);
   return runPooled(app, state, git, pooled, async r => {
-    const head = look ? await r.head() : null;
+    const head = await r.head();
     const commits = await r.noteLog(path, count, { rev: head || "HEAD" });
     if (look && !look.path) {
       for (const c of [...commits].reverse()) {
@@ -167,7 +167,7 @@ async function readHistory(app, path, { limit = LIMIT, git: given = null, look =
       }
     }
     let arrived = null;
-    if (head && SHA.test(look.head || "")) {
+    if (head && SHA.test(look?.head || "")) {
       try { arrived = look.head === head ? new Set() : await r.reachable(look.head, head); }
       catch { report(app, "info", "changes.previous-head-unavailable"); }
     }
@@ -180,7 +180,8 @@ async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
   return withGit(app, async git => {
     let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
-    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
+    const headSpec = `${change.head}:${change.path}`;
+    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", headSpec].filter(Boolean);
     let blobs = await git.blobs(specs);
     if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
       let resolved = "";
@@ -200,8 +201,8 @@ async function readChange(app, change, { git: given = null } = {}) {
       if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
     }
     const baseSpec = change.base && oldPath ? `${change.base}:${oldPath}` : "";
-    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-    if (before === null && blobs.get(baseSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    if (blobs.get(baseSpec)?.tooLarge || blobs.get(headSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, headSpec);
     return { before: before ?? "", after, oldPath };
   }, given);
 }
@@ -636,7 +637,9 @@ async function openChanges(app, path, options = {}) {
   const leaf = existing || find() || ws.getLeaf("tab");
   await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(look && { look }), ...(validChange(options?.change) ? { change: options.change } : {}) } });
   try { await ws.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
-  if (!look || typeof getCapability(app, "changes")?.open === "function") markSeen(app, actor, where);
+  if (typeof getCapability(app, "changes")?.open === "function" && actor === actorOf(app)) {
+    markSeen(app, actor, where, Date.now(), lastLook(app, actor, where).head);
+  }
   try { options?.onSeen?.(); } catch (err) { report(app, "warn", "changes.on-seen-failed", { data: { error: err?.name || "Error" } }); }
   return leaf;
 }

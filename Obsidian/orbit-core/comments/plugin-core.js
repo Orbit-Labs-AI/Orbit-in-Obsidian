@@ -48,7 +48,7 @@ function deviceSettings(app, data, login = "", key = SHOW_RESOLVED) {
   const stored = typeof own === "boolean" ? own : storedChoice(app, key);
   return { showResolved: typeof stored === "boolean" ? stored : settingsFrom(data).showResolved };
 }
-const settingsNotSaved = () => new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") }));
+const settingsNotSaved = (message = "Comments settings were not saved.") => new Notice(t("{field}: {value}", { field: t("Document comments"), value: t(message) }));
 function saveDeviceSettings(app, settings, login = "", key = SHOW_RESOLVED) {
   const showResolved = Boolean(settings?.showResolved), target = showResolvedKey(login, key);
   safe(() => app?.saveLocalStorage?.(target, Object(showResolved)));
@@ -190,8 +190,10 @@ class CommentsCorePlugin extends Plugin {
   scrollerOf(v) { return readingScroller(v); }
 
   useAccount() {
-    const account = this.account();
-    if (this.draftKeeper.useAccount(account) && this.drafts.size) this.app.workspace.trigger("orbit-comments:changed");
+    const account = this.account(), before = this.draftKeeper.account;
+    if (account) for (const cap of this.closeComposers(cap => cap.actor !== account)) if (this.composeDrafts.holds(cap.draft)) this.commentUnsent(cap);
+    if (this.draftKeeper.useAccount(account) && (before || this.drafts.size)) this.app.workspace.trigger("orbit-comments:changed");
+    this.unsent?.show();
     if (account === this.settingsAccount) return;
     this.settingsAccount = account;
     const { showResolved } = deviceSettings(this.app, this.settings, account, this.deviceKey());
@@ -217,7 +219,7 @@ class CommentsCorePlugin extends Plugin {
     this.busActive = true;
     if (kind === "store.records" && typeof this.adapter?.touches === "function" && this.adapter.touches(detail) === false) return;
     if ((kind === "vault.content" || kind === "vault.metadata") && !this.showsAny(detail?.paths)) return;
-    if (kind === "identity.actor") this.ensureProvider();
+    if (kind === "identity.actor") { this.ensureProvider(); if (this.viewsStarted) this.useAccount(); }
     this.scheduleBubbles();
   }
 
@@ -234,10 +236,18 @@ class CommentsCorePlugin extends Plugin {
   activeView() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || null; }
   async loadRawSettings() {
     if (typeof this.adapter?.loadSettings === "function") return this.adapter.loadSettings();
-    const { data, state } = await require("../runtime/plugin-data").readPluginData(this);
-    return state === "unreadable" ? undefined : data;
+    const { readPluginData, hasUnreadableData } = require("../runtime/plugin-data");
+    const { data, state } = await readPluginData(this);
+    return state === "unreadable" || (state === "missing" && await hasUnreadableData(this)) ? undefined : data;
   }
-  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : require("../runtime/plugin-data").savePluginData(this, v); }
+  saveRawSettings(values) {
+    if (typeof this.adapter?.saveSettings === "function") {
+      if (!this.settingsReadable) throw new Error("Comments settings were not saved.");
+      return this.adapter.saveSettings(values);
+    }
+    const recover = this.settingsReadable ? undefined : () => this.active ? this.settingsRecovery?.() ?? "wait" : "wait";
+    return require("../runtime/plugin-data").savePluginData(this, values, { recover });
+  }
   showsAny(paths) { return !Array.isArray(paths) || this.mdLeaves().some(l => paths.includes(l.view?.file?.path)); }
 
   startViews() {
@@ -252,7 +262,10 @@ class CommentsCorePlugin extends Plugin {
 
   renamed(file, oldPath) {
     const path = file?.path;
-    if (this.active && typeof oldPath === "string" && typeof path === "string" && oldPath !== path) this.composeDrafts.renamed(oldPath, path);
+    if (!this.active || typeof oldPath !== "string" || typeof path !== "string" || oldPath === path) return;
+    const pages = this.draftPages();
+    this.composeDrafts.renamed(oldPath, path, pages);
+    for (const { capture } of this.composers()) pages.follow(capture.spot.bound, oldPath, path);
   }
 
   readingRailFor(p) { for (const [v, r] of this.readingRails || []) if (r.alive && v.file?.path === p) return r; return null; }
@@ -541,20 +554,27 @@ class CommentsCorePlugin extends Plugin {
     if (!String(text || "").trim()) throw new Error("Enter a comment first.");
     const { id } = cap.draft, saved = () => draftsMod().landed(api, id), prior = saved();
     if (prior) return prior;
-    await this.followPassage(cap, comments);
+    await this.followPassage(cap, api);
     live();
     try { return await comments.add({ id, topicKind: "document", anchor: cap.anchor, text, expectedSourceHash: cap.anchor.documentHash, expectedTopicHeads: [] }); }
     catch (err) { const record = saved(); if (record) return record; throw err; }
   }
 
-  async followPassage(cap, comments) {
-    const { file, passage } = cap, path = file?.path || cap.anchor.path, raw = await this.savedNote(file), hash = digest(raw);
-    if (hash === cap.anchor.documentHash && path === cap.anchor.path) return;
-    const text = normalized(raw), mode = passage?.mode || "text", at = cap.anchor.kind === "document" ? { from: 0, to: 0 } : draftsMod().samePassage(passage, text);
+  draftPages(api = this.provider()) {
+    return new (require("./draft-page").DraftPages)({ comments: api?.comments, moves: api?.moves, fileAt: p => this.fileAt(p) });
+  }
+
+  async followPassage(cap, api) {
+    const { comments } = api, { bound } = cap.spot, { passage, anchor } = cap;
+    const { path, file, raw, hash } = await this.draftPages(api).find(bound, anchor.documentHash, f => this.savedNote(f));
+    if (path !== (cap.file?.path || anchor.path)) new Notice(t("This page is now “{name}”. Your comment goes there.", { name: panelMod().noteName(path) }));
+    cap.file = file;
+    if (hash === anchor.documentHash && path === anchor.path && (rangesMod().documentOf(comments, path)?.documentKey || "") === anchor.documentKey) return;
+    const text = normalized(raw), mode = passage?.mode || "text", at = anchor.kind === "document" ? { from: 0, to: 0 } : draftsMod().samePassage(passage, text);
     if (!at) throw new Error(PASSAGE_CHANGED);
-    if (rangesMod().documentOf(comments, path)?.documentHash !== hash) await comments.refresh({ scan: true });
-    cap.anchor = await comments.capture({ path, expectedHash: hash, ...at, mode }).catch(err => { throw mode === "structure" ? new Error(PASSAGE_CHANGED) : err; });
-    cap.passage = { text, ...at, mode };
+    const next = await comments.capture({ path, expectedHash: hash, ...at, mode }).catch(err => { throw mode === "structure" ? new Error(PASSAGE_CHANGED) : err; });
+    if (bound.documentKey && next.documentKey !== bound.documentKey) throw new Error(require("./draft-page").PAGE_GONE);
+    Object.assign(cap, { anchor: next, passage: { text, ...at, mode } });
   }
 
   async savedNote(file) {
@@ -568,24 +588,30 @@ class CommentsCorePlugin extends Plugin {
   }
 
   openDraft(cap) {
-    const { api, anchor } = cap, { landed } = draftsMod();
-    const paths = this.pathsOf(anchor.path).filter(p => p === anchor.path || !this.fileAt(p));
-    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor }, { paths, landed: id => landed(api, id) }));
-    this.closeComposers(cap.draft);
+    const { api, anchor, actor } = cap, { landed } = draftsMod();
+    Object.assign(cap, this.composeDrafts.open({ ...cap.passage, anchor, actor }, { pages: this.draftPages(api), landed: id => landed(api, id) }));
+    this.closeComposers(open => open.draft === cap.draft);
     return cap;
   }
 
-  closeComposers(draft) {
-    for (const r of this.rails || []) if (r.draft?.capture.draft === draft) r.cancelDraft(false);
-    if (this.popoverInstance?.current?.capture?.draft === draft) this.popoverInstance.close();
+  composers() {
+    const popover = this.popoverInstance, margins = [...(this.rails || [])].map(r => ({ capture: r.draft?.capture, close: () => r.cancelDraft(false) }));
+    return [...margins, { capture: popover?.current?.capture, close: () => popover.close() }].filter(c => c.capture);
+  }
+
+  closeComposers(matches) {
+    const closing = this.composers().filter(c => matches(c.capture));
+    for (const c of closing) c.close();
+    return closing.map(c => c.capture);
   }
 
   commentUnsent(cap) {
     if (!this.active) return;
-    cap.draft.notice = require("../ui/overlay").toast(this.app.workspace.containerEl.ownerDocument.body, {
-      text: t("Your comment on “{name}” was not saved. The text is kept.", { name: panelMod().noteName(cap.file?.path || cap.anchor.path) }), timeoutMs: 0,
-      action: { label: t("Open"), onClick: () => { void this.run(async () => { this.closeComposers(cap.draft); this.popover.compose(cap, null); }); } },
+    this.unsent ||= new (require("./unsent-comments").UnsentComments)({
+      owner: this, body: () => this.app.workspace.containerEl.ownerDocument.body, account: () => this.account(), run: action => this.run(action),
+      reopen: kept => { this.useAccount(); this.closeComposers(open => open.draft === kept.draft); this.popover.compose(kept, null); },
     });
+    this.unsent.tell(cap, panelMod().noteName(cap.file?.path || cap.anchor.path));
   }
 
   composeEnded(cap) {
@@ -608,6 +634,9 @@ class CommentsCorePlugin extends Plugin {
       await api.comments.refresh();
       try { return await this.reveal({ topicId: reattach.id }); } finally { if (typeof onEnd === "function") safe(onEnd); }
     }
+    await this.draftPages(api).upToDate();
+    if (!this.sameFile(anchor.path, file, api, actor, view)) throw new Error(CHANGED);
+    this.useAccount();
     const cap = this.openDraft({ anchor, api, actor, file, passage, ...(typeof onEnd === "function" ? { onEnd } : {}) });
     for (const r of this.rails || []) {
       if (r.shown && !r.handedOff && r.adapter.kind === kind && (element ? r.contains(element) : r.adapter.source() === view) && r.compose(cap, ref)) return r;
@@ -695,8 +724,9 @@ class CommentsCorePlugin extends Plugin {
     if (!file || view.file !== file || file.path !== path || this.fileAt(path) !== file) throw new Error(CHANGED);
     let saved = await this.app.vault.read(file);
     if (normalized(saved) !== normalized(raw)) {
-      if (editor?.getValue?.() !== raw || typeof view.save !== "function") throw new Error(CHANGED);
-      await view.save();
+      if (editor?.getValue?.() !== raw) throw new Error(CHANGED);
+      const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../storage/open-editor");
+      if (await saveOpenNote(this.app, file) === "changed") throw new Error(OPEN_NOTE_CHANGED);
       if (!cur()) throw new Error(CHANGED);
       await api.comments.refresh({ scan: true });
       if (!cur()) throw new Error(CHANGED);
@@ -851,15 +881,16 @@ class CommentsCorePlugin extends Plugin {
       if (!this.active) return;
       if (!this.settingsReadable) await this.readSettings();
       if (!this.active) return;
-      if (!this.settingsReadable) throw new Error("Comments settings were not saved.");
       const values = storedValues(settingsFrom({ ...this.settings, ...shared }));
       if (await this.saveRawSettings(values) === "changed") return this.readSettings();
       if (!this.active) return;
+      this.settingsReadable = true;
       this.settings = { ...this.settings, ...values };
       this.applySettings();
-    }).catch(() => {
+    }).catch(error => {
       if (!this.active) return;
-      settingsNotSaved();
+      const recoveryError = !this.settingsReadable && error?.code === require("../runtime/plugin-data").SETTINGS_NOT_SAVED;
+      settingsNotSaved(recoveryError ? error.message : undefined);
       if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
     });
     return this.saving;
@@ -951,9 +982,9 @@ class CommentsCorePlugin extends Plugin {
     if (!this.active) return;
     if (typeof this.viewsFrame === "function") this.viewsFrame();
     this.viewsFrame = null;
+    if (this.viewsStarted) this.useAccount();
     const api = this.provider(), comments = api?.comments;
     if (comments && typeof comments.healthy === "function" && !comments.healthy()) return;
-    if (this.viewsStarted) this.useAccount();
     const leaves = this.mdLeaves(), docs = new Map();
     for (const { view } of leaves) {
       const p = view?.file?.path;
@@ -1014,7 +1045,7 @@ class CommentsCorePlugin extends Plugin {
     const open = this.popoverInstance?.current;
     if (open && (open.sender?.busy || hasText(open.editor))) return true;
     for (const d of this.composeDrafts?.values() || []) if (d.sending) return true;
-    return draftsMod().repliesBusy(this.drafts, this.draftKeeper);
+    return draftsMod().repliesBusy(this.drafts, this.draftKeeper) || require("../ui/floating").hasLastingToast(this);
   }
 
   onunload() {

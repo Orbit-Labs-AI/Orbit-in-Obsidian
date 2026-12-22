@@ -11,6 +11,7 @@ const {
   el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
   button, avatarStack, relativeTime,
 } = require("./ui-kit");
+const { renamedPath } = require("../storage/vault-paths");
 const { lineDiff, hunkWords } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
 const { sentinel, nextCount } = require("../ui/windowed-list");
@@ -61,10 +62,6 @@ function shownError(err, fb) {
     t("This note is over 1 MiB, so its changes are not shown."),
   ];
   return known.includes(msg) ? err : new Error(fb);
-}
-function renamedPath(cur, to, from) {
-  if (typeof cur !== "string" || !cur || typeof to !== "string" || !to || typeof from !== "string" || !from) return "";
-  return cur === from ? to : cur.startsWith(`${from}/`) ? `${to}${cur.slice(from.length)}` : "";
 }
 function exactTime(at) {
   const ms = timeOf(at);
@@ -307,6 +304,7 @@ class ChangesView extends ItemView {
     clearTimeout(this.headTimer);
     clearTimeout(this.commentsTimer);
     this.headTimer = this.commentsTimer = this.versionComments = this.blobVersions = null;
+    this.commentsSignature = undefined;
     for (const stop of [this.stopHead, this.stopBus]) {
       try { stop?.(); } catch (err) { this._report("info", "changes.stop-failed", err); }
     }
@@ -432,10 +430,11 @@ class ChangesView extends ItemView {
         head = String(found.revision || "");
         extra = { state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
       } else {
-        const git = await this.reader();
-        found = await readHistory(this.app, path, { limit, git, look: this.look });
-        head = found.head || await git.head() || "";
-        extra = { look: found.look, base: found.base };
+        const look = this.look, actor = look?.actor ?? actorOf(this.app), git = await this.reader();
+        found = await readHistory(this.app, path, { limit, git, look });
+        head = found.head || "";
+        extra = { actor, look: found.look, base: found.base };
+        if (found.full && limit >= VIEW_HISTORY_LIMIT) extra.notes = [t("Edit history covers the latest {count} commits. Older changes may be missing.", { count: limit })];
       }
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
       return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
@@ -490,13 +489,14 @@ class ChangesView extends ItemView {
       if (value.look) {
         this.look = value.look;
         this.since = value.look.at;
-        if (!value.keep && actor === value.look.actor) markSeen(this.app, actor, this.path, Date.now(), this.head);
       }
+      if (!value.keep && actor === value.actor && SHA.test(this.head)) markSeen(this.app, actor, this.path, Date.now(), this.head);
       this.unseen = all.filter(c => this.isUnseen(c, actor));
       const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
+      const atHead = SHA.test(this.head);
       this.sinceChange = oldest && newest ? {
-        path: newest.path, oldPath: value.base ? value.look.path : oldest.oldPath ?? oldest.path, base: value.base || oldest.base,
-        head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
+        path: atHead ? this.path : newest.path, oldPath: value.base ? value.look.path : oldest.oldPath ?? oldest.path, base: value.base || oldest.base,
+        head: atHead ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
       } : null;
       this.sinceSteps = oldest ? all.filter(c => !c.extra && afterLook(c, this.since)) : [];
       const keys = new Set(all.map(keyOf)), valid = k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k));
@@ -682,7 +682,7 @@ class ChangesView extends ItemView {
         byKey.get(k).push({ thread, comment: c });
       }
     }
-    const sig = JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])]));
+    const sig = byKey.size ? JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])])) : undefined;
     if (sig === this.commentsSignature) return;
     this.commentsSignature = sig;
     this.versionComments = byKey;

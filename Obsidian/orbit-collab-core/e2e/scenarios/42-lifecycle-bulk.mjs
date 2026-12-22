@@ -74,7 +74,10 @@ const edges = await maint.eval(() => {
       await maint.key('Escape', 'Escape', 27);
       await sleep(400);
       const applied = await timed(() => request(maint, { operation: 'document.archive', paths: [BULK], dryRun: false }));
-      ctx.check('archiving the folder through the bridge is one applied operation', applied.value.ok && applied.value.value.operation.state === 'applied' && applied.value.value.operation.documents.length === 1, applied.value.ok ? { state: applied.value.value.operation.state, documents: applied.value.value.operation.documents.length, items: applied.value.value.operation.items.length, ms: applied.ms } : applied.value.error);
+      const operation = applied.value.value?.operation;
+      ctx.check('archiving the folder through the bridge is one applied operation that names the folder first and then each of its 300 pages', applied.value.ok && operation.state === 'applied' && operation.documents.length === COUNT + 1 && operation.documents[0].path === BULK, applied.value.ok ? { state: operation.state, documents: operation.documents.length, first: operation.documents[0].path, items: operation.items.length, ms: applied.ms } : applied.value.error);
+      const log = await request(maint, { operation: 'lifecycle.log', limit: 20 }), logged = log.value?.operations?.find(op => op.id === operation?.id);
+      ctx.check('the log names the folder alone, as the one thing that moved', logged?.documents?.length === 1 && logged.documents[0].path === BULK, log.ok ? logged?.documents?.length : log.error);
       ctx.note('archiving 300 pages with their items took ' + applied.ms + ' ms');
       const moved = await maint.eval((folder, count) => window.app.vault.getFiles().filter(file => file.path.includes('/' + folder + '/')).length === count, BULK, COUNT);
       ctx.check('the folder moved into the archive with all 300 pages', moved && !(await exists(ctx.device('maint'), BULK)));

@@ -207,18 +207,40 @@ test("the panel shows Ask to edit and uses Identity's API or the previous access
   assert.deepEqual(asked, [["api", "Notes/", "owner"], ["old", "Notes/", "owner"]]);
 });
 
+test("a failed batch of edit requests names the completed and failed paths without asking twice", async t => {
+  const calls = [], app = makeApp({ plugins: { "orbit-identity": { api: { version: 1, access: {
+    async askToEdit(path) {
+      calls.push(path);
+      if (path === "b.md") throw Object.assign(new Error("workspace still loading"), { code: "NOT_READY" });
+    },
+  } } } } });
+  const plugin = await loadPlugin({ app });
+  t.after(() => plugin.unloadAll());
+  withEngine(plugin, makeEngine({ heldEntry: p => heldItem(p) }));
+  await assert.rejects(plugin.api.request({ operation: "sync.access", action: "ask", paths: ["a.md", "b.md", "c.md"] }), err => {
+    assert.equal(err.code, "NOT_READY");
+    assert.match(err.message, /workspace still loading/);
+    assert.match(err.message, /a\.md/);
+    assert.match(err.message, /b\.md/);
+    assert.deepEqual(err.asked, [{ path: "a.md", owner: "owner" }]);
+    assert.equal(err.failed, "b.md");
+    return true;
+  });
+  assert.deepEqual(calls, ["a.md", "b.md"]);
+});
+
 test("sync.access takes several paths for every action that names held changes", async () => {
   const plugin = await loadPlugin();
   const held = new Map([["a.md", heldItem("a.md", { action: "delete" })], ["b.md", heldItem("b.md", { action: "delete" })], ["c.md", heldItem("c.md")]]);
-  const discarded = [], merged = [], asked = [];
-  withEngine(plugin, makeEngine({ heldEntry: path => held.get(path) || null, discardHeld: async target => { discarded.push(target); return { ok: true }; }, mergeDeferred: async path => { merged.push(path); return { merged: path }; } }));
+  const discarded = [], asked = [];
+  withEngine(plugin, makeEngine({ heldEntry: path => held.get(path) || null, discardHeld: async target => { discarded.push(target); return { ok: true }; } }));
   plugin.askToEdit = async path => { asked.push(path); return { path, owner: "owner" }; };
   assert.deepEqual((await plugin.request({ operation: "sync.access", action: "restore", paths: ["a.md", "b.md"] })).result, { ok: true });
   assert.deepEqual(discarded, [["a.md", "b.md"]]);
   assert.deepEqual((await plugin.request({ operation: "sync.access", action: "keep", paths: ["a.md", "c.md"] })).kept, ["a.md", "c.md"]);
   assert.equal((await plugin.request({ operation: "sync.access", action: "ask", paths: ["c.md", "a.md"] })).asked.length, 2);
   assert.deepEqual(asked, ["c.md", "a.md"]);
-  assert.deepEqual((await plugin.request({ operation: "sync.access", action: "merge", paths: ["x.md", "y.md"] })).result, [{ merged: "x.md" }, { merged: "y.md" }]);
+  await assert.rejects(plugin.request({ operation: "sync.access", action: "merge", paths: ["a.md"] }), /action must be list, discard, restore, keep, ask, dismiss or clear/, "no merge of an open note ever waits for a click");
   assert.deepEqual((await plugin.request({ operation: "sync.access", action: "keep", path: "c.md" })).kept, "c.md");
   await assert.rejects(plugin.request({ operation: "sync.access", action: "restore", paths: ["a.md", "c.md"] }), /restore brings back a held deletion/);
   await assert.rejects(plugin.request({ operation: "sync.access", action: "keep", paths: ["a.md", "z.md"] }), /every path must name a held change/);
@@ -242,14 +264,13 @@ test("Files that vanished with some of Orbit's shared records say so, and the pa
   panel.remove();
 });
 
-test("Discarding, restoring, merging and the held deletions refuse while Orbit Sync is off or Obsidian Git syncs the device", async () => {
+test("Discarding, restoring and the held deletions refuse while Orbit Sync is off or Obsidian Git syncs the device", async () => {
   for (const local of [{ enabled: false }, { letObsidianGit: true }]) {
     const plugin = await loadPlugin();
     const calls = [];
-    withEngine(plugin, makeEngine({ heldEntry: path => heldItem(path), discardHeld: async () => calls.push("discard"), mergeDeferred: async () => calls.push("merge"), confirmDeletions: async () => calls.push("confirm"), restoreDeletions: async () => calls.push("restore") }));
+    withEngine(plugin, makeEngine({ heldEntry: path => heldItem(path), discardHeld: async () => calls.push("discard"), confirmDeletions: async () => calls.push("confirm"), restoreDeletions: async () => calls.push("restore") }));
     Object.assign(plugin.local, local);
     await assert.rejects(plugin.request({ operation: "sync.access", action: "discard", path: "a.md" }), /Git sync is off on this device/);
-    await assert.rejects(plugin.request({ operation: "sync.access", action: "merge", path: "a.md" }), /Git sync is off on this device/);
     await assert.rejects(plugin.request({ operation: "sync.deletions", action: "confirm" }), /Git sync is off on this device/);
     await assert.rejects(plugin.deletions("restore"), /Git sync is off on this device/);
     assert.deepEqual(calls, []);

@@ -88,6 +88,28 @@ test("promotion creates a separate task and preserves the original request", asy
   assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), `${raw} ^orbit-${record.id}`);
   assert.equal((await f.service.promote(record.id)).id, next.id);
 });
+test("a task made from a mention in a quoted table links to the quote around it, under the ID the quote already has", async t => {
+  const table = "> [!info] Budget\n> | Item | Who |\n> | --- | --- |\n> | Ship | @alice |\n";
+  for (const [raw, known] of [[table, ""], [table + ">\n> ^numbers\n", "numbers"], [table + "\n^numbers\n", "numbers"]]) {
+    const f = fixture({ "Notes/a.md": raw });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const mention = f.service.list().find(item => item.source.structure === "table"), task = await f.service.promote(mention.id);
+    assert.ok(f.files.get(task.source.path).includes(`(../../../Notes/a.md#^${known || `orbit-${mention.id}`})`), f.files.get(task.source.path));
+    assert.ok(f.files.get("Notes/a.md").split("\n").slice(0, 5).every(line => line.startsWith(">")), "the callout stays in one piece");
+    assert.deepEqual([f.service.get(mention.id).source.stable, (await f.service.promote(mention.id)).id], [true, task.id]);
+  }
+});
+test("giving one item in a quote an ID is no change of its neighbours for the history", async t => {
+  const { observedItem } = require("../history-store"), f = fixture({ "Notes/a.md": "> - [ ] Ship\n> - [ ] Pack\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [ship, pack] = f.service.list().sort((a, b) => a.source.line - b.source.line), before = observedItem(pack);
+  await f.service.pinTask(ship.id);
+  await f.service.scan();
+  assert.deepEqual(observedItem(f.service.get(pack.id)), before);
+  assert.equal(f.service.get(pack.id).source.linkId, `orbit-${ship.id}`);
+});
 test("pinning stabilizes durable references before a note rename or title edit", async () => {
   const f = fixture({ "Notes/a.md": "Please review @bob ^existing" }); await f.service.scan();
   const record = f.service.list()[0]; await f.service.pinTask(record.id);
@@ -124,12 +146,88 @@ test("incompatible concurrent legacy checkbox and status edits preserve the sour
   f.put(p, changed); await f.service.scan(); assert.equal(f.files.get(p), changed); assert.match(f.service.quarantined()[0].message, /incompatibly/);
   assert.deepEqual(f.service.diagnostics, []);
 });
+async function markedNote(text) {
+  const f = fixture({ "Notes/a.md": "\uFEFF" + text }), { read } = f.app.vault;
+  f.app.vault.read = async file => (await read(file)).replace(/^\uFEFF/, "");
+  await f.service.scan();
+  return f;
+}
+test("Board edits a task after a byte order mark and still refuses a change to the line endings", async () => {
+  const f = await markedNote("- [ ] Call the printer @alice\r\n"), [task] = f.service.list();
+  const done = await f.service.updateTask(task.id, { status: "done" }, { expectedHeads: task.heads });
+  const text = f.files.get("Notes/a.md");
+  assert.match(text, /^\uFEFF- \[x\] Call the printer .*\r\n$/);
+  assert.equal(done.source.documentHash, md.digest(text.slice(1)));
+  const changed = text.replace(/\r\n/g, "\n");
+  f.put("Notes/a.md", changed);
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }, { expectedHeads: done.heads }), /changed after display/);
+  assert.equal(f.files.get("Notes/a.md"), changed);
+});
+test("promoting a mention preserves the byte order marks on both the source and the member task page", async () => {
+  const f = await markedNote("Please review @alice\n"), [mention] = f.service.list();
+  const first = await f.service.createTask({ title: "Existing" }), p = first.source.path;
+  f.put(p, "\uFEFF" + f.files.get(p));
+  await f.service.scan();
+  const task = await f.service.promote(mention.id);
+  assert.equal(task.values.sourceId, mention.id);
+  assert.match(f.files.get("Notes/a.md"), /^\uFEFFPlease review @alice \^orbit-/);
+  assert.match(f.files.get(p), /^\uFEFF---/);
+  assert.equal(task.source.documentHash, md.digest(f.files.get(p).slice(1)));
+});
+test("editing a document task keeps its byte order mark and returns the hash the next read sees", async () => {
+  const text = '---\n{"orbit_kind":"document-task","orbit_author":"alice"}\n---\n# Manual\n';
+  const f = await markedNote(text);
+  const result = await f.service.updateDocument("Notes/a.md", { status: "in-review" }, md.digest(text));
+  const changed = f.files.get("Notes/a.md");
+  assert.match(changed, /^\uFEFF---/);
+  assert.equal(result.documentHash, md.digest(changed.slice(1)));
+  assert.equal(f.service.list()[0].values.status, "in-review");
+});
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
   f.put("Notes/a.md", "- [ ] Different @alice");
-  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /document changed/);
+  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /changed after display|not found/);
   assert.equal(f.files.get("Notes/a.md"), "- [ ] Different @alice");
 });
+test("a task change without heads is made on the note as it is now, not on the last scan, and never on a line that is gone", async () => {
+  const f = fixture({ "Notes/a.md": "Start\n\n- [ ] Send the report @alice" });
+  await f.service.scan();
+  const [task] = f.service.list();
+  f.put("Notes/a.md", "Start\nA pull adds this line.\n\n- [ ] Send the report @alice");
+  await f.service.updateTask(task.id, { status: "done" });
+  assert.match(f.files.get("Notes/a.md"), /^Start\nA pull adds this line\.\n\n- \[x\] Send the report/);
+  f.put("Notes/a.md", "Start\nA pull adds this line.\n");
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }), /not found/);
+  assert.equal(f.files.get("Notes/a.md"), "Start\nA pull adds this line.\n");
+});
+test("checking a task changes only that line, including when Tasks inserts a new occurrence", async t => {
+  for (const recur of [false, true]) {
+    const before = "Start\r\nSome text\n\n", after = "\nNext line\r\nLast line\n", path = "Notes/mixed.md";
+    const f = fixture({ [path]: before + "- [ ] Send" + after });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const [task] = f.service.list();
+    if (recur) {
+      f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => line.replace("[ ]", "[x]") + "\r\n" + line } };
+      await f.service.toggleTask(task.id, task.heads);
+    } else await f.service.updateTask(task.id, { status: "done" }, { expectedHeads: task.heads });
+    const following = recur ? "\n- [ ] Send ^orbit-" + f.service.list().find(item => item.id !== task.id).id : "";
+    assert.equal(f.files.get(path), before + "- [x] Send ^orbit-" + task.id + following + after);
+  }
+});
+
+test("a recurring task in a quote adds its next occurrence without taking away the quote's ID", async t => {
+  const path = "Notes/a.md", f = fixture({ [path]: "> [!todo] Weekly ^plan\n> - [ ] Send\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [task] = f.service.list();
+  f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => line.replace("[ ]", "[x]") + "\n" + line } };
+  await f.service.toggleTask(task.id, task.heads);
+  const next = f.service.list().find(item => item.id !== task.id);
+  assert.equal(f.files.get(path), `> [!todo] Weekly ^plan\n> - [x] Send <!-- orbit-id:${task.id} -->\n> - [ ] Send <!-- orbit-id:${next.id} -->\n`);
+  assert.deepEqual([next.source.stable, next.source.linkId], [true, "plan"]);
+});
+
 test("Tasks recurrence keeps the completed identity in either order and preserves existing block links", async () => {
   for (const doneFirst of [false, true]) for (const suffix of ["", " <!-- orbit-status:in-review --> ^existing"]) {
     const f = fixture({ "Notes/a.md": `- [ ] Repeat @alice 🔁 every day${suffix}` }); await f.service.scan(); const old = f.service.list()[0];

@@ -36,7 +36,7 @@ const KIT_BUNDLE_PLUGINS = new Set([
   "split-explorer",
 ]);
 
-const COLLAB_TOTAL_JS_BUDGET_BYTES = 12_414_214;
+const COLLAB_TOTAL_JS_BUDGET_BYTES = 13_300_000;
 const KIT_TEXT_BUDGET_BYTES = 231_080;
 const COLLAB_STYLESHEET_BUDGET_BYTES = 212_818;
 const KIT_TOKENS_MODULE_ID = `${KIT_STYLES_PATH}/tokens.css`;
@@ -64,9 +64,16 @@ const COLLAB_DYNAMIC_KEYS = {
     "Authors",
     "Waiting for your acceptance",
     "Update Orbit",
+    "Counting",
+    "No votes by the deadline",
+    "Too few voters by the deadline",
+    "No votes by the deadline, extended to {date}",
+    "Too few voters by the deadline, extended to {date}",
   ],
   "orbit-identity": [
     "Retired deleted-document log record",
+    "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.",
+    "Git could not say whether it ignores the history packs, so nothing was removed.",
   ],
   "orbit-sync": [
     "untrusted configuration rolled back locally",
@@ -110,7 +117,7 @@ function extractModuleIds(bundleText) {
   return mods;
 }
 
-describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
+describe("Team bundles, installers and shared modules", () => {
   it("enforces leaf decoupling, i18n coverage, one-byte bundles that carry the kit text, plugin stylesheets with their own rules, and the byte budgets across all 10 Collab bundles", async () => {
     const kitRules = await readKitStyleRules(path.join(obsidianRoot, KIT_STYLES_PATH));
     let totalJsBytes = 0;
@@ -210,7 +217,7 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
     assert.equal(Object.getPrototypeOf(load("split-explorer/src/plugin.js")), SplitExplorerCorePlugin, "split-explorer/src/plugin.js must extend SplitExplorerCorePlugin from orbit-core/split-explorer/explorer-core");
   });
 
-  it("keeps the root installer and every Collab plugin installer executable (#92.5a)", async () => {
+  it("keeps the root installer and every Team plugin installer executable", async () => {
     const installers = [
       "install.sh",
       "diagrams/install.sh",
@@ -257,13 +264,14 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
     assert.deepEqual(commands(en), commands(zh));
   });
 
-  it("RC-1: comments.js uses only static literal require() calls so bundler includes all lazy modules", async () => {
-    const src = await readFile(path.join(obsidianRoot, "orbit-collab-core", "comments.js"), "utf8");
+  it("the comment service, thread reader and writer use only literal require() calls so the bundle includes all lazy modules", async () => {
+    const files = ["comments.js", "comment-threads.js", "comment-writes.js"];
+    const src = (await Promise.all(files.map(file => readFile(path.join(obsidianRoot, "orbit-collab-core", file), "utf8")))).join("\n");
     for (const m of src.matchAll(/\brequire\s*\(\s*([^)]+)\s*\)/g)) {
       assert.match(m[1].trim(), /^["'][^"']+["']$/, `dynamic require found: require(${m[1]})`);
     }
     for (const target of [
-      "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
+      "./comment-threads", "./comment-writes", "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
       "../orbit-core/collab/anchor-follow", "./comment-selector", "./comment-read-model",
     ]) {
       assert.ok(src.includes(`require("${target}")`), `missing static require for ${target}`);

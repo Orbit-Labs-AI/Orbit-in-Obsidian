@@ -63,6 +63,12 @@ function bindSuggestionField(el, input, list, confirm, display = () => "", pendi
   };
   input.addEventListener("blur", blur);
   el.destroy = () => { disposed = true; input.removeEventListener("blur", blur); list.hide(); };
+  el.acceptDraft = () => {
+    const accepted = confirm();
+    list.hide();
+    input.setAttribute("aria-expanded", "false");
+    return accepted;
+  };
   el.focus = opts => input.focus(opts);
   Object.defineProperty(el, "draft", {
     get: () => input.value === display() ? "" : input.value,
@@ -227,7 +233,7 @@ class ListPicker extends Modal {
     this.counted();
     try { await this.options.onApply?.(value); this.close(); }
     catch (err) {
-      const msg = t(err?.message || String(err));
+      const msg = require("./loading").saveErrText(err, this.contentEl.ownerDocument.defaultView);
       if (this.dismissed) new Notice(msg);
       else { this.error.textContent = msg; this.error.hidden = false; }
     } finally { this.busy = false; this.list.removeAttribute("aria-busy"); if (this.count) this.counted(); }
@@ -396,7 +402,7 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   input.addEventListener("compositionend", () => { composing = false; if (/[,，]/.test(input.value)) add(input.value); else suggest(); });
   input.addEventListener("focus", suggest);
   input.addEventListener("input", e => { if (!e.isComposing && !composing) { if (/[,，]/.test(input.value)) add(input.value); else suggest(); } });
-  bindSuggestionField(el, input, list, () => { if (input.value.trim()) add(input.value); });
+  bindSuggestionField(el, input, list, () => { if (input.value.trim()) add(input.value); return true; });
   input.addEventListener("keydown", e => {
     if (e.isComposing || e.keyCode === 229 || composing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -453,7 +459,7 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
     list.show(rankSuggestions(items, typed, known, typed ? { label: t(createLabel, { name: typed }), value: typed, icon: "plus" } : null));
     input.setAttribute("aria-expanded", String(list.open));
   }
-  el.acceptKnown = () => {
+  const acceptKnown = () => {
     const typed = input.value.trim();
     if (!typed || typed === display()) { show(); return true; }
     const known = knownValues(), exact = known.includes(typed) ? typed : known.find(x => fold(x) === fold(typed));
@@ -463,11 +469,11 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   };
   input.addEventListener("focus", () => { input.select?.(); suggest(input.value === display()); });
   input.addEventListener("input", () => { pending(false); suggest(); });
-  bindSuggestionField(el, input, list, el.acceptKnown, display, pending);
+  bindSuggestionField(el, input, list, acceptKnown, display, pending);
   input.addEventListener("keydown", e => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!list.move(e.key === "ArrowDown" ? 1 : -1)) suggest(true); }
-    else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); const item = list.current(); if (item) choose(item.value); else if (!input.value.trim()) choose(""); else if (!el.acceptKnown()) choose(input.value); }
+    else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); const item = list.current(); if (item) choose(item.value); else if (!input.value.trim()) choose(""); else if (!acceptKnown()) choose(input.value); }
     else if (e.key === "Escape" && (list.open || input.value !== display())) { e.preventDefault(); e.stopPropagation(); list.hide(); show(); }
   });
   clear.addEventListener("click", () => { choose(""); input.focus(); });
@@ -538,6 +544,11 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   unit.addEventListener("change", custom);
   controlProps(el, () => current, next => { current = String(next ?? ""); options(); }, off => { kind.disabled = count.disabled = unit.disabled = off; });
   el.disabled = disabled;
+  el.acceptDraft = () => { custom(); return true; };
+  Object.defineProperty(el, "draft", {
+    get: () => kind.value === "every" && count.value !== String(parseFrequency(current)?.n) ? count.value : "",
+    set: text => { if (text && kind.value === "every") count.value = text; },
+  });
   el.focus = opts => kind.focus(opts);
   options();
   return el;

@@ -94,6 +94,16 @@ test("a page that the member may not edit keeps its owner, reviewers and authors
   }
 });
 
+test("a choice of people that is refused tells the member who is in charge, or what has to be repaired", async () => {
+  const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
+  for (const [options, reason] of [[{ access: rules, actor: "bob" }, /@carol/], [{ files: { [PLAN]: "---\nAuthor: [alice\n---\nText\n" } }, /Notes\/Plan\.md/]]) {
+    const host = await open(options), { readableError } = host.load("orbit-core/runtime/error-text.js");
+    host.extension.personFields(PLAN, {}, { actor: host.state.actor, editable: true, authors: ["alice"], members: host.plugin.getMembers() })[0].choose();
+    const error = await host.picks[0].choose(["alice", "bob"]).then(() => null, refused => refused);
+    assert.match(readableError(error), reason);
+  }
+});
+
 test("the owner of a page hands it over where the rules let the owner edit, and a maintainer always may", async () => {
   const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
   const owner = await open({ access: rules });
@@ -103,6 +113,18 @@ test("the owner of a page hands it over where the rules let the owner edit, and 
   const successor = await open({ access: rules, actor: "dave", protection, files: { [PLAN]: maintainer.disk.get(PLAN) } });
   await assert.rejects(successor.request("document.owner", { path: PLAN, to: "bob" }), { code: "FORBIDDEN" });
   assert.equal(successor.properties(PLAN).Owner, "dave");
+});
+
+test("an author can be added in Reading view after a pull updates only the visible text", async () => {
+  const host = await open(), view = pane(host), old = view.text;
+  view.getMode = () => "preview";
+  view.editor.getValue = () => old;
+  host.disk.set(PLAN, old + "New paragraph.\n");
+  view.reload();
+  await host.request("document.author", { path: PLAN, member: "bob" });
+  assert.deepEqual(host.properties(PLAN).Author, ["alice", "bob"]);
+  assert.match(host.disk.get(PLAN), /New paragraph/);
+  assert.equal(view.saves, 0);
 });
 
 test("choosing people never brings an old text back: a pane that still shows the text from before a pull is not saved, and the choice is refused", async () => {
@@ -142,7 +164,7 @@ test("a page that is moved, replaced or protected right before its people change
   const happenings = {
     moved: [host => host.app.vault.rename(host.fileAt(PLAN), GUIDE), "CONFLICT", GUIDE],
     replaced: [async host => { await host.app.vault.delete(host.fileAt(PLAN)); await host.app.vault.create(PLAN, UNSORTED); }, "CONFLICT", PLAN],
-    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
+    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ schema: 1, paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
     "another account": [async host => { host.state.actor = "carol"; }, "CONFLICT", PLAN],
   };
   for (const [name, [happen, code, where]] of Object.entries(happenings)) {

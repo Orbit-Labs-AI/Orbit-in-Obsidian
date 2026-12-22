@@ -70,6 +70,22 @@ test("a changed page, review, account, permission or binding invalidates the con
   }
 });
 
+test("publishing goes by the text that each pane shows: a pull seen in Reading view does not stop it, unsaved text in any pane does", async () => {
+  const pane = (mode, shown, hidden = shown) => ({ getMode: () => mode, getViewData: () => shown, editor: { getValue: () => hidden } });
+  for (const [views, uploads] of [
+    [[pane("preview", "v1\n", "text from before the pull\n")], 1],
+    [[pane("source", "v1\r\n"), pane("preview", "v1\n", "")], 1],
+    [[pane("source", "v1\ntyped\n")], 0],
+    [[pane("preview", "v1\n"), pane("source", "v1\ntyped\n")], 0],
+  ]) {
+    const h = publisher();
+    h.app.workspace.getLeavesOfType = type => (type === "markdown" ? views.map(view => ({ view: { file: h.file, ...view } })) : []);
+    if (uploads) await h.run();
+    else await assert.rejects(h.run(), /Save the latest page text before publishing\./);
+    assert.equal(h.uploads.length, uploads);
+  }
+});
+
 test("Publish names the page owner if permission is withdrawn while the dialog is open", async t => {
   const h = publisher();
   const modal = await h.publish.openPublishDialog(h.plugin, h.file);
@@ -280,6 +296,48 @@ test("a completed upload with a lost response is reconciled by reading the exact
   await h.run();
   assert.equal(h.uploads.length, 1);
   assert.equal(h.prs.length, 1);
+});
+
+test("an unclear upload is taken up only when the branch holds this member's one commit with exactly this page", async () => {
+  const cases = {
+    "another author": { author: { login: "bob" } },
+    "another starting point": { parents: [{ sha: "elsewhere" }] },
+    "a merge commit": { parents: [{ sha: "base" }, { sha: "other" }] },
+    "another file": { files: [{ filename: "docs/B.md" }] },
+    "a second file": { files: [{ filename: "docs/A.md" }, { filename: "docs/B.md" }] },
+    "another text": { text: "a colleague's text\n" },
+  };
+  for (const [name, { text, ...commit }] of Object.entries(cases)) {
+    const h = publisher(), put = h.client.putContent;
+    h.client.putContent = async (...args) => { await put(...args); throw Error("offline"); };
+    await assert.rejects(h.run());
+    h.client.putContent = put;
+    h.client.getContent = async () => ({ sha: "blob", text: text ?? h.uploads[0].text });
+    h.client.commit = async () => ({ author: { login: "alice" }, parents: [{ sha: "base" }], files: [{ filename: "docs/A.md" }], ...commit });
+    let asked = 0;
+    await assert.rejects(h.run({ confirmRestart: async () => { asked++; return false; } }));
+    assert.deepEqual([asked, h.uploads.length, h.prs.length], [1, 1, 0], name);
+  }
+});
+
+test("a branch that a colleague changed is never offered or recorded as this member's publication", async () => {
+  const moved = publisher(), put = moved.client.putContent;
+  moved.client.putContent = async (...args) => {
+    const result = await put(...args);
+    moved.branches.set(args[2].branch, "colleague");
+    return result;
+  };
+  await assert.rejects(moved.run());
+  assert.equal(moved.prs.length, 0);
+  const opened = publisher(), create = opened.client.createPull;
+  opened.client.createPull = async (...args) => { await create(...args); throw Error("offline"); };
+  await assert.rejects(opened.run());
+  const [branch] = opened.branches.keys();
+  opened.branches.set(branch, "colleague");
+  opened.prs[0].head.sha = "colleague";
+  let asked = 0;
+  await assert.rejects(opened.run({ confirmRestart: async () => { asked++; return false; } }));
+  assert.deepEqual([asked, opened.uploads.length, opened.prs.length], [1, 1, 1]);
 });
 
 test("an ambiguous branch creation never authorizes a write to a matching ref", async () => {

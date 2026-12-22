@@ -8,6 +8,18 @@ const require = createRequire(import.meta.url);
 const settle = async (turns = 16) => { for (let turn = 0; turn < turns; turn++) await new Promise(resolve => setImmediate(resolve)); };
 const NOTE = "Notes/Plan.md";
 
+it("a version over the size limit on either side is not shown as an addition or deletion", async () => {
+  const { readChange } = require("../collab/changes.js");
+  const change = { base: "a".repeat(40), head: "b".repeat(40), path: NOTE };
+  const read = (before, after) => readChange(null, change, { git: {
+    async blobs([a, b]) { return new Map([[a, before], [b, after]]); },
+  } });
+  const small = { text: "a line\n" }, large = { tooLarge: true };
+  await assert.rejects(read(small, large), /1 MiB/);
+  await assert.rejects(read(large, small), /1 MiB/);
+  assert.equal((await read(small, { missing: true })).after, null);
+});
+
 function hub() {
   const handlers = new Map();
   return {

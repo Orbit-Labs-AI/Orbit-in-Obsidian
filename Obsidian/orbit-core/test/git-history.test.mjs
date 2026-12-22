@@ -192,7 +192,7 @@ describe("git-history shared result ring", () => {
   it("runs the command on the commit it resolved, never on a later HEAD", async () => {
     const { calls, execFile } = scriptedGit(args => args[0] === "rev-parse" ? Buffer.from(`${SHA_A}\n`) : Buffer.alloc(0));
     const git = new GitHistory({ root: "/vault", execFile, resultCache: ring.createGitResultCache() });
-    await git.noteLog("notes/a.md", 10, { moves: [] });
+    await git.noteLog("notes/a.md", 10);
     await git.histories("notes");
     await git.markdownLog({});
     await git.dayIndex({});
@@ -408,24 +408,6 @@ describe("git-history Git binary", () => {
   });
 });
 
-describe("git-ignores", () => {
-  it("asks the resolved Git without the inherited GIT_DIR and maps exit codes to true, false and null", async () => {
-    const { gitIgnores } = require("../node/git-ignores.js");
-    const seen = [];
-    const run = code => (binary, args, options, callback) => { seen.push({ binary, args, options }); queueMicrotask(() => callback(code ? Object.assign(new Error("x"), { code }) : null)); };
-    const previous = process.env.GIT_DIR;
-    process.env.GIT_DIR = "/elsewhere/.git";
-    try {
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(0), binary: "git" }), true);
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(1), binary: "git" }), false);
-      assert.equal(await gitIgnores("/vault", ["a.pack"], { execFile: run(128), binary: "git" }), null);
-    } finally { if (previous === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = previous; }
-    assert.equal(seen[0].options.env.GIT_DIR, undefined);
-    assert.deepEqual(seen[0].args, ["-C", "/vault", "check-ignore", "--no-index", "-q", "--", "a.pack"]);
-    assert.equal(await gitIgnores("", ["a"], { execFile: run(0) }), null);
-  });
-});
-
 describe("git-history parsers", () => {
   it("a path named ORBIT-COMMIT is a path, never a commit header", async () => {
     const { execFileSync } = await import("node:child_process");
@@ -453,44 +435,60 @@ describe("git-history parsers", () => {
   });
 });
 
-describe("git-history moves index", () => {
-  const history = require("../node/git-history.js");
-  const blob = n => n.toString(16).padStart(40, "b");
-  const commit = (n, at, changes) => ({ sha: n.toString(16).padStart(40, "c"), email: "1+alice@users.noreply.github.com", login: "alice", at, changes });
-  const commits = [
-    commit(1, 1000, [{ status: "A", path: "a.md", oldPath: "", oldBlob: "", newBlob: blob(1) }]),
-    commit(2, 2000, [{ status: "R", path: "b.md", oldPath: "a.md", oldBlob: blob(1), newBlob: blob(1) }]),
-    commit(3, 3000, [{ status: "D", path: "", oldPath: "b.md", oldBlob: blob(1), newBlob: "" }]),
-    commit(4, 4000, [{ status: "A", path: "c/b.md", oldPath: "", oldBlob: "", newBlob: blob(1) }]),
-    commit(5, 5000, [{ status: "A", path: "d.md", oldPath: "", oldBlob: "", newBlob: blob(2) }]),
-  ];
-
-  it("trackMoves continued from its state finds the moves of one pass over the whole history", () => {
-    const whole = history.movesOf(commits);
-    assert.equal(whole.length, 2);
-    for (let split = 0; split <= commits.length; split++) {
-      const first = history.trackMoves(commits.slice(0, split));
-      const second = history.trackMoves(commits.slice(split), JSON.parse(JSON.stringify(first.state)));
-      assert.deepEqual([...first.moves, ...second.moves], whole, `split at ${split}`);
-    }
-  });
-
-  it("a page that appears at a path is a step from nowhere, a page that is put back with the same bytes a step from its own path", () => {
-    const named = (n, status, file, content) => commit(n, n * 1000, [status === "A" ? { status, path: file, oldPath: "", oldBlob: "", newBlob: blob(content) } : { status, path: "", oldPath: file, oldBlob: blob(content), newBlob: "" }]);
-    const pages = [named(11, "A", "x.md", 5), named(12, "D", "x.md", 5), named(13, "A", "x.md", 5), named(14, "D", "x.md", 5), named(15, "A", "x.md", 6), named(16, "A", "y.md", 5)];
-    const at = sha => pages.findIndex(page => page.sha === sha);
-    const told = history.trackMoves(pages).steps.map(({ sha, from, to, inferred, reused, left }) => [at(sha), from, to, ...(inferred ? ["cut", left.index, at(left.sha)] : []), ...(reused ? ["reused"] : [])]);
-    assert.deepEqual(told, [[0, "", "x.md"], [2, "x.md", "x.md", "cut", 1, 1], [4, "", "x.md", "reused"], [5, "x.md", "y.md", "cut", 3, 3]]);
-    assert.deepEqual(history.movesOf(pages).map(m => [m.from, m.to]), [["x.md", "y.md"]], "only the last one is a move");
-    for (let split = 0; split <= pages.length; split++) {
-      const first = history.trackMoves(pages.slice(0, split)), second = history.trackMoves(pages.slice(split), JSON.parse(JSON.stringify(first.state)));
-      assert.deepEqual([...first.steps, ...second.steps], history.trackMoves(pages).steps, `split at ${split}`);
-    }
-  });
-});
-
 describe("git-history note log", () => {
-  it("follows a rename named by the moves chain with path-limited logs, the same history --follow gives", async () => {
+  for (const [current, edited] of [["main", 60], ["offline", 60], ["main", 15]]) it(`an offline edit under the old name made ${edited > 30 ? "after" : "before"} a rename survives the merge into ${current}`, async t => {
+    const { execFileSync } = await import("node:child_process");
+    const root = await mkdtemp(path.join(os.tmpdir(), "orbit-note-merge-"));
+    const reader = new GitHistory({ root, shareCache: false });
+    t.after(async () => { reader.dispose(); await rm(root, { recursive: true, force: true }); });
+    let minute = 0, login = "alice";
+    const git = (...args) => {
+      const at = new Date(Date.UTC(2026, 10, 1, 8, minute)).toISOString();
+      return execFileSync("git", ["-C", root, "-c", "user.name=" + login, "-c", "user.email=1+" + login + "@users.noreply.github.com", "-c", "commit.gpgsign=false", ...args],
+        { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } }).trim();
+    };
+    const old = "Old.md", file = "New.md", text = "A line that will stay.\n".repeat(30);
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(root, old), text);
+    git("add", old); git("commit", "-qm", "create");
+    const base = git("rev-parse", "HEAD");
+    git("branch", "offline");
+    minute = 30;
+    git("mv", old, file); git("commit", "-qm", "rename");
+    const rename = git("rev-parse", "HEAD");
+    git("checkout", "-q", "offline");
+    minute = edited; login = "bob";
+    await writeFile(path.join(root, old), text + "Offline line.\n");
+    git("commit", "-qam", "offline edit");
+    const edit = git("rev-parse", "HEAD");
+    git("checkout", "-q", current);
+    minute = 120; login = "alice";
+    git("merge", "-q", "--no-ff", "-m", "sync", current === "main" ? "offline" : "main");
+    const merged = git("rev-parse", "HEAD");
+    assert.ok(git("show", "HEAD:" + file).endsWith("Offline line."));
+    await writeFile(path.join(root, old), "A different page.\n");
+    git("add", old); git("commit", "-qm", "reuse old name");
+    const list = await reader.noteLog(file, 10);
+    assert.deepEqual(list.map(c => c.sha), edited > 30 ? [base, rename, edit] : [base, edit, rename]);
+    const bob = list.find(c => c.sha === edit);
+    assert.deepEqual([bob.login, bob.paths[0].path, bob.parents[0], bob.message.trim()], ["bob", old, base, "offline edit"]);
+    assert.equal(list.find(c => c.sha === rename).paths[0].oldPath, old);
+    assert.deepEqual((await reader.noteLog(file, 2)).map(c => c.sha), list.slice(-2).map(c => c.sha));
+    const { readHistory, readChange } = require("../collab/changes.js");
+    const seen = { head: rename, actor: "alice", path: file, at: Date.UTC(2026, 10, 2) };
+    const found = await readHistory({}, file, { git: reader, look: seen });
+    assert.deepEqual(found.changes.filter(c => c.afterLook).map(c => c.editor), ["bob"]);
+    assert.ok((await readChange(null, found.changes.find(c => c.head === edit), { git: reader })).after.endsWith("Offline line.\n"));
+    assert.equal((await reader.noteLog(file, 10, { rev: merged })).length, 3);
+    const timeline = await reader.fileLog(file, 10);
+    assert.deepEqual(timeline.map(c => c.sha), list.map(c => c.sha).reverse());
+    const row = timeline.find(c => c.sha === edit);
+    assert.deepEqual(row && [row.path, row.login, row.subject, row.added, row.removed], [old, "bob", "offline edit", 1, 0]);
+    const moved = timeline.find(c => c.sha === rename);
+    assert.deepEqual(moved && [moved.oldPath, moved.path, moved.added, moved.removed], [old, file, 0, 0]);
+  });
+
+  it("the shared lineage follows renames with literal path logs, even without a separate moves index", async () => {
     const childProcess = await import("node:child_process");
     const history = require("../node/git-history.js");
     const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-notelog-"));
@@ -498,24 +496,39 @@ describe("git-history note log", () => {
     try {
       git("init", "-b", "main");
       await writeFile(path.join(tmp, "a.md"), "# Plan\n\nOne line of text that stays the same.\n");
+      await writeFile(path.join(tmp, "b[12].md"), "An unrelated page used this name.\n");
       git("add", ".");
       git("commit", "-m", "create");
-      git("mv", "a.md", "b.md");
+      const initial = git("rev-parse", "HEAD");
+      git("rm", "-q", "b[12].md");
+      git("commit", "-m", "delete the previous occupant");
+      const beforeRename = git("rev-parse", "HEAD");
+      git("mv", "a.md", "b[12].md");
       git("commit", "-m", "rename");
       const renameSha = git("rev-parse", "HEAD");
-      await writeFile(path.join(tmp, "b.md"), "# Plan\n\nOne line of text that stays the same.\nAnd one more.\n");
+      await writeFile(path.join(tmp, "b[12].md"), "# Plan\n\nOne line of text that stays the same.\nAnd one more.\n");
       git("commit", "-am", "edit");
+      await writeFile(path.join(tmp, "b1.md"), "A different note.\n");
+      git("add", "."); git("commit", "-m", "unrelated note");
       const argsSeen = [];
       const execFile = (binary, argv, options, callback) => { argsSeen.push(argv); return childProcess.execFile(binary, argv, options, callback); };
-      const shape = commits => commits.map(commit => [commit.sha, commit.paths.map(entry => [entry.status, entry.path, entry.oldPath])]);
-      const followed = await new GitHistory({ root: tmp, resultCache: history.createGitResultCache() }).noteLog("b.md", 10);
-      const chained = await new GitHistory({ root: tmp, execFile, resultCache: history.createGitResultCache() })
-        .noteLog("b.md", 10, { moves: [{ from: "a.md", to: "b.md", sha: renameSha, at: 0, login: "alice" }] });
-      assert.deepEqual(shape(chained), shape(followed));
-      assert.equal(chained.length, 3);
+      const reader = new GitHistory({ root: tmp, execFile, resultCache: history.createGitResultCache() });
+      const head = git("rev-parse", "HEAD~1");
+      const expected = [[initial, "A", "a.md", ""], [renameSha, "R", "b[12].md", "a.md"], [head, "M", "b[12].md", "b[12].md"]];
+      const shape = commits => commits.map(({ sha, paths: [entry] }) => [sha, entry.status, entry.path, entry.oldPath]);
+      const { createGitLineage } = require("../node/git-lineage.js");
+      const lineage = createGitLineage(reader);
+      const [direct] = await lineage.noteLog("b[12].md", head, 10);
+      assert.deepEqual(shape(direct), expected);
+      const versions = await lineage.lineage("b[12].md", head);
+      assert.deepEqual(versions.map(v => v.sha), expected.map(row => row[0]));
+      assert.equal(versions[0].blob, git("rev-parse", initial + ":a.md"));
+      assert.deepEqual(shape(await reader.noteLog("b[12].md", 10)), expected);
+      assert.deepEqual(shape(await reader.noteLog("b[12].md", 2)), expected.slice(1));
+      assert.deepEqual((await reader.fileLog("b[12].md")).map(c => c.sha), [head, renameSha, initial]);
       assert.ok(argsSeen.every(argv => !argv.includes("--follow")));
-      const unchained = await new GitHistory({ root: tmp, resultCache: history.createGitResultCache() }).noteLog("b.md", 10, { moves: [] });
-      assert.deepEqual(unchained.map(commit => commit.paths[0].status), ["A", "M"]);
+      assert.ok(argsSeen.some(argv => argv.at(-1) === ":(literal)a.md" && argv.includes(beforeRename)));
+      reader.dispose();
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

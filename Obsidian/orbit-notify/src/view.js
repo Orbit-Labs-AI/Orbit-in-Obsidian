@@ -32,6 +32,7 @@ const controls = () => require("../../orbit-core/ui/controls");
 const WAITS = Object.freeze({ onSlow: () => {} });
 const visit = open => (...args) => loading().runBusy(null, () => open(...args));
 
+const IDENTITY_ERROR = "Enable matching Orbit Identity and resolve its diagnostics to read notifications.";
 const HELD = {
   task: ["This task cannot be read on this device.", "A newer Orbit build changed this task. Update Orbit to show it."],
   decision: ["This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.", "A newer Orbit build changed this decision. Update Orbit to show it."],
@@ -237,6 +238,7 @@ class ReminderView extends ItemView {
       for (const { header } of panes.values()) header.relabel();
     }
   }
+  leaveFormer(actor = safely(() => this.plugin.actorNow()) || null) { if (this.actor && actor !== this.actor) this.resetShell(); }
   resetShell() {
     this.shell?.bar?.destroy?.();
     this.contentEl.replaceChildren();
@@ -321,7 +323,7 @@ class ReminderView extends ItemView {
     const api = safely(() => this.plugin.provider()), actor = safely(() => api?.getActor() || null);
     const ready = safely(() => this.plugin.current(actor, api), false);
     if (!ready && this.canKeep(actor)) return this.stall();
-    if (this.actor && actor !== this.actor) this.resetShell();
+    this.leaveFormer(actor);
     if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data, true, { record: false });
     if (this.reading && this.reading.actor === actor && this.reading.api === api) {
       this.reading.again = true;
@@ -343,9 +345,18 @@ class ReminderView extends ItemView {
     if (read !== this.reading) return;
     let rows = [], error = "", actor, api;
     if (loaded.phase === "error" || !loaded.value) {
-      if (this.canKeep(safely(() => this.plugin.provider()?.getActor()))) return this.stall();
-      if (this.starting(loaded.error)) { this.paintStart(this.ensureShell()); return this.waitForIdentity(); }
-      error = "Enable matching Orbit Identity and resolve its diagnostics to read notifications.";
+      const failure = loaded.error;
+      if (failure?.message && !failure.notReady && failure.code !== loadState().LOAD_TIMEOUT_CODE) {
+        error = failure.message;
+        if (read.actor && read.actor === this.actor && this.plugin.sameIdentity(read.actor, read.api) && this.shell?.list.isConnected && (this.data || this.startShown === "stored")) {
+          this.endStart();
+          return this.renderStatus(this.shell, { error });
+        }
+      } else {
+        if (this.canKeep(safely(() => this.plugin.provider()?.getActor()))) return this.stall();
+        if (this.starting(failure)) { this.paintStart(this.ensureShell()); return this.waitForIdentity(); }
+        error = IDENTITY_ERROR;
+      }
     } else {
       ({ rows, actor, api } = loaded.value);
       if (!this.plugin.sameIdentity(actor, api)) return this.queue();
@@ -353,7 +364,7 @@ class ReminderView extends ItemView {
       if (read !== this.reading) return;
       if (!this.plugin.sameIdentity(actor, api)) return this.queue();
     }
-    if (this.actor && actor !== this.actor) this.resetShell();
+    this.leaveFormer(actor);
     this.actor = actor;
     this.stalled = 0;
     clearTimeout(this.retryTimer);
@@ -419,7 +430,7 @@ class ReminderView extends ItemView {
       sa(el, "aria-controls", `${this.uid}-list`);
     }
     const act = (ic, label, fn, fold, cls = "") => iconBtn(bar.end, ic, label, e => this.act(e.currentTarget, fn), { fold, cls });
-    const readAll = act("check-check", "Mark all as read", () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead()), "4");
+    const readAll = act("check-check", "Mark all as read", () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead(this.actor) : this.plugin.markAllRead(this.actor)), "4");
     const refresh = act("refresh-cw", "Refresh", () => this.plugin.refresh({ force: true }), "3", "orbit-notify-refresh");
     act("megaphone", "Team activity", () => this.plugin.openBulletin({ focus: true }), "2", "orbit-notify-bulletin-button");
     act("settings", "Notification settings", () => this.plugin.openSettings(), "1");
@@ -503,7 +514,10 @@ class ReminderView extends ItemView {
     const st = p.bannerState(), [ic, txt, tone] = BANNER_STATUS[st] || BANNER_STATUS.unavailable;
     if (tone === "warning") add(ic, txt, tone);
     const feed = FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle, accErr = p.account?.store?.lastError;
-    if (accErr) add("cloud-off", "Your read marks could not be saved for your other devices", "warning", t(String(accErr?.message || accErr)));
+    if (accErr) {
+      const reading = accErr.readingState || (data.error && data.error === accErr.message);
+      add("cloud-off", reading ? "Orbit will try to read your marks again" : "Your read marks could not be saved for your other devices", "warning", t(String(accErr.message || accErr)));
+    }
     if (p.feed?.status?.catchingUp) add("history", "Loading the last 30 days of activity…", "", p.feedDetails());
     else if (feed[1] !== "ok") add("git-branch", feed[0], feed[1], p.feedDetails());
     const drawn = JSON.stringify(items);
@@ -543,7 +557,7 @@ class ReminderView extends ItemView {
     for (const [k, entry] of this.banners) if (!wanted.has(k)) { entry.el.remove(); this.banners.delete(k); }
   }
   notices(data, state) {
-    if (data.error) return [{ key: "identity", tone: "error", lines: [t(data.error)] }];
+    if (data.error) return [{ key: data.error === IDENTITY_ERROR ? "identity" : "load", tone: "error", lines: [t(data.error)] }];
     const p = this.plugin, os = platform(), list = [];
     const act = (l, fn, primary = false) => [l, e => this.act(e.currentTarget, fn), primary];
     const sys = (primary = false) => (SETTINGS_URL[os] ? [act("Open System Settings", () => p.openSystemSettings(), primary)] : []);
@@ -583,7 +597,7 @@ class ReminderView extends ItemView {
   act(ctrl, fn) {
     this.viewError = "";
     return loading().runBusy(ctrl?.nodeType === 1 ? ctrl : null, fn, WAITS)
-      .catch(e => { if (this.alive) this.viewError = e?.message || ERR.unavailable; })
+      .catch(e => { if (this.alive) { this.leaveFormer(); this.viewError = e?.message || ERR.unavailable; } })
       .finally(() => { if (this.alive) void this.render(true); });
   }
   rowAction(actor, api, error, fn, name = "") {
@@ -618,12 +632,14 @@ class ReminderView extends ItemView {
   }
   sayOn(error, text, tone = "error") {
     if (!this.alive) return;
+    if (text && tone === "error") this.leaveFormer();
     const key = error.dataset.row || "", said = { text, tone };
     if (text && key) this.rowErrors.set(key, said); else this.rowErrors.delete(key);
-    const line = error.isConnected ? error : key && qs(rowsOf(this.shell?.list).find(row => row.dataset.key === key), ".orbit-notify-row-error[data-row]");
+    const line = qs(this.cardOf(error), ".orbit-notify-row-error[data-row]");
     if (line) this.drawSaid(line, said);
     else if (text && tone === "error") { this.viewError = text; void this.render(true); }
   }
+  cardOf(error) { return error.isConnected ? error.closest(".orbit-notify-row") : rowsOf(this.shell?.list).find(row => row.dataset.key === error.dataset.row) || null; }
   drawSaid(line, said) {
     line.textContent = said?.text || "";
     line.dataset.tone = said?.tone || "error";
@@ -636,7 +652,7 @@ class ReminderView extends ItemView {
       this.resetPanes();
       this.menus = new Map();
       list.replaceChildren();
-      node(list, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
+      if (data.error === IDENTITY_ERROR) node(list, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
       list.dataset.tab = "";
       return;
     }
@@ -1431,17 +1447,20 @@ class ReminderView extends ItemView {
         if (shown.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId, shown), { button: true });
         if (!row.due) {
           menu.push(["Set due date", "calendar", () => {
-            try {
-              p.pickDue(qs(bar, '[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
+            const card = this.cardOf(error);
+            if (!card) throw new Error("This notification is no longer in the inbox.");
+            require("../../orbit-core/ui/date-picker").openDatePicker(card, {
+              reference: () => qs(card, '[data-action="complete"]'),
+              onPick: due => this.rowAction(actor, api, error, async () => {
                 await p.setDue(actor, api, row.targetId, due, shown);
                 p.settleTodo(actor, row.id);
-              }, `due:${due}`)({}));
-            } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); }
+              }, `due:${due}`)({}),
+            });
           }, "due"]);
         }
       } else openDoc(src);
     } else if (cat === "vote" || cat === "decision-edited") {
-      const decs = p.decisionsApi(), dec = record(api, "decision", row.targetId), v = dec?.values, opts = Array.isArray(v?.options) ? v.options : [];
+      const decs = p.decisionsApi(), dec = record(api, "decision", row.targetId), v = facts.voteShown || dec?.values, opts = Array.isArray(v?.options) ? v.options : [];
       const docPath = v?.document || row.sourcePath || "", own = record(api, "ballot", `${row.targetId}--${actor}`);
       const plain = !Object.keys(own?.conflicts || {}).length && facts.vote?.phase === "voting" && dec && !dec.archived && v.mode === "single"
         && !v.allowOther && opts.length >= 2 && opts.length <= 6
@@ -1450,7 +1469,7 @@ class ReminderView extends ItemView {
       if (plain) {
         const mine = own?.values && !own.values.withdrawn ? own.values.choices || [] : [];
         for (const o of opts) {
-          const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id]), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
+          const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id], v), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
           if (mine.includes(o.id)) { ctrl.classList.add("is-current"); sa(ctrl, "aria-pressed", "true"); }
         }
         openDec("vote", "Cast your vote", { ballot: true, icon: "vote", archive: true });

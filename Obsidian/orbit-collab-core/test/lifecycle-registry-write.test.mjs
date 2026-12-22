@@ -14,6 +14,60 @@ async function maintainer(t, { files = {}, sync = null } = {}) {
   t.after(() => device.dispose());
   return device.start();
 }
+test("a pulled registry keeps its notes while the new files are still missing from the index", async t => {
+  const device = await maintainer(t), note = "Notes/new.md", picture = "Attachments/new.png";
+  const pulled = manifest([row(picture, [note]), row("Attachments/old.png", [note])]);
+  device.put(REGISTRY, pulled);
+  device.put(note, "![[Attachments/new.png]] ![[Attachments/old.png]]", { indexed: false });
+  device.put(picture, "png", { indexed: false });
+  const monitor = device.service.monitor(), { adapter } = device.vault, { exists } = adapter;
+  t.mock.method(adapter, "exists", async name => name === note || name === picture ? false : exists(name));
+  for (const path of [note, picture]) {
+    const { registries: [registry] } = await monitor.health({ refresh: true });
+    assert.deepEqual([registry.state, registry.reason], ["pending", "index"]);
+    assert.ok(monitor.retryTimer);
+    assert.equal(device.textOf(REGISTRY), pulled);
+    device.indexFile(path);
+  }
+  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "current");
+  assert.equal(device.textOf(REGISTRY), pulled);
+  device.drop(note);
+  assert.equal((await monitor.health({ refresh: true })).registries[0].state, "updated");
+  assert.deepEqual(rowsOf(device).map(item => item.related_notes), [[], []]);
+});
+
+function onDiskThatIgnoresCase(device) {
+  const { adapter } = device.vault, { exists, stat } = adapter;
+  const spelled = async path => {
+    for (const known of device.paths()) for (let at = known; at; at = at.slice(0, Math.max(0, at.lastIndexOf("/")))) if (at.toLowerCase() === path.toLowerCase()) return at;
+    return path;
+  };
+  Object.assign(adapter, { exists: async path => exists(await spelled(path)), stat: async path => stat(await spelled(path)) });
+}
+const renamedOutside = (device, from, to) => {
+  const files = device.paths().filter(path => path === from || path.startsWith(from + "/")).map(path => [path, device.textOf(path)]);
+  for (const [path] of files) device.drop(path);
+  for (const [path, text] of files) device.put(to + path.slice(from.length), text);
+};
+const NOTE = "Notes/plan.md", PICTURE = "Attachments/shots/one.png";
+for (const [what, from, to] of [["page", NOTE, "Notes/Plan.md"], ["folder of pages", "Notes", "notes"], ["picture", PICTURE, "Attachments/shots/One.png"], ["folder of pictures", "Attachments/shots", "Attachments/Shots"]]) {
+  for (const [how, rename] of [["in Obsidian", device => device.vault.rename(device.file(from), to)], ["outside Obsidian", device => renamedOutside(device, from, to)]]) {
+    test("the registry follows a " + what + " that was renamed " + how + " only in letter case, where the disk still answers for the old name", async t => {
+      const now = path => (path === from || path.startsWith(from + "/") ? to + path.slice(from.length) : path);
+      const device = await maintainer(t, { files: { [REGISTRY]: manifest([row(PICTURE, [NOTE])]), [NOTE]: "![[Attachments/shots/one.png]]", [PICTURE]: "png" } }), monitor = device.service.monitor();
+      onDiskThatIgnoresCase(device);
+      await rename(device);
+      const { registries: [registry] } = await monitor.health({ refresh: true });
+      assert.deepEqual([registry.state, registry.reason], ["updated", undefined]);
+      assert.deepEqual(rowsOf(device).map(item => [item.path, item.related_notes]), [[now(PICTURE), [now(NOTE)]]]);
+      await device.vault.rename(device.file(now(PICTURE)), "Attachments/two.png");
+      device.put(now(NOTE), "![[Attachments/two.png]]");
+      await monitor.health({ refresh: true });
+      assert.deepEqual(rowsOf(device).map(item => [item.path, item.related_notes]), [["Attachments/two.png", [now(NOTE)]]], "and every later rename");
+    });
+  }
+}
+
 function registerBeforeEachWrite(device, times) {
   let count = 0;
   device.gate.faults.before("process", { path: REGISTRY, times }, () => {
