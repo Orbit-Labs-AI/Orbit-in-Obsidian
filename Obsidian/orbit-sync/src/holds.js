@@ -2,12 +2,12 @@
 
 const { randomUUID } = require("node:crypto");
 
-const MINE = Symbol.for("orbit-sync.holds");
+const WINDOW = Symbol.for("orbit-sync.locks");
 const HOLD_LIMIT_MS = 120000, BEAT_MS = 20000, WATCH_STEP_MS = 5000, POLL_MS = 50;
 const PAUSE_WAIT_MS = 5000, PAUSE_SILENT_MS = 2000, PASSING_TRIES = 20;
 const PASSING = new Set(["EPERM", "EACCES", "EBUSY"]);
 
-const mine = () => (globalThis[MINE] ||= new Map());
+const shared = () => (globalThis[WINDOW] ||= new Map());
 const rest = (clock, ms) => new Promise(resolve => clock.setTimeout(resolve, ms));
 const codeOf = err => String(err?.code || err?.name || "Error");
 
@@ -15,6 +15,29 @@ function runs(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
   catch (err) { return err?.code === "EPERM"; }
+}
+
+async function endsWithin(clock, promise, ms) {
+  if (ms === Infinity) { await promise; return true; }
+  let timer = null;
+  const late = new Promise(resolve => { timer = clock.setTimeout(() => resolve(false), ms); });
+  try { return await Promise.race([promise.then(() => true), late]); } finally { clock.clearTimeout(timer); }
+}
+
+const isTaken = key => shared().has(key);
+
+async function takeTurn(key, clock, waitMs = Infinity) {
+  const turns = shared(), before = turns.get(key) || Promise.resolve();
+  let end;
+  const own = new Promise(resolve => { end = resolve; }), turn = before.then(() => own);
+  turns.set(key, turn);
+  const done = () => {
+    end();
+    void before.then(() => { if (turns.get(key) === turn) turns.delete(key); });
+  };
+  if (await endsWithin(clock, before, waitMs)) return done;
+  done();
+  return null;
 }
 
 async function patiently(clock, work) {
@@ -53,20 +76,20 @@ class FileLock {
   constructor({ fs, clock, file, silentMs }) { Object.assign(this, { fs, clock, file, silentMs, watch: new Watch(clock) }); }
   async take(waitMs = Infinity) {
     const token = randomUUID(), text = JSON.stringify({ pid: process.pid, token });
-    mine().set(token, true);
+    shared().set(token, true);
     try {
       for (let waited = 0; !await patiently(this.clock, () => this.create(text));) {
         if (await this.clearDead()) continue;
-        if (waited >= waitMs) { mine().delete(token); return null; }
+        if (waited >= waitMs) { shared().delete(token); return null; }
         await rest(this.clock, POLL_MS);
         waited += POLL_MS;
       }
-    } catch (err) { mine().delete(token); throw err; }
+    } catch (err) { shared().delete(token); throw err; }
     const stop = keepFresh(this);
     return async () => {
       stop();
       try { if (await this.fs.readFile(this.file, "utf8") === text) await patiently(this.clock, () => this.fs.unlink(this.file)); } catch {}
-      mine().delete(token);
+      shared().delete(token);
     };
   }
   async create(text) {
@@ -83,7 +106,7 @@ class FileLock {
       let owner = {};
       try { owner = JSON.parse(text) || {}; } catch {}
       const { pid, token } = owner, own = pid === process.pid;
-      if (own && mine().has(token)) return false;
+      if (own && shared().has(token)) return false;
       const gone = own || (Number.isInteger(pid) && !runs(pid));
       if (!gone && this.watch.since(String(token || ""), mtimeMs) < this.silentMs) return false;
       if (await this.fs.readFile(this.file, "utf8") === text) await this.fs.unlink(this.file);
@@ -104,7 +127,7 @@ function parsed(text) {
 const shown = (hold, dead) => ({
   reason: String(hold.reason || ""), operationId: String(hold.operationId || ""), at: Number(hold.at) || 0, dead, keep: hold.keep === true,
 });
-const held = hold => mine().get(hold.token) === true;
+const held = hold => shared().get(hold.token) === true;
 
 class PauseFile {
   constructor({ fs, clock, file, log = () => {} }) {
@@ -121,12 +144,15 @@ class PauseFile {
   }
   changedAt() { return this.fs.stat(this.file).then(s => s.mtimeMs, () => 0); }
   async change(edit) {
-    const free = await this.lock.take(PAUSE_WAIT_MS);
-    if (!free) throw Object.assign(new Error("The pause file of Orbit Sync is in use."), { code: "EBUSY" });
+    const done = await takeTurn(this.file, this.clock);
     try {
-      const now = await patiently(this.clock, () => this.read()), next = edit(now);
-      if (JSON.stringify(next) !== JSON.stringify(now)) await this.write(next);
-    } finally { await free(); }
+      const free = await this.lock.take(PAUSE_WAIT_MS);
+      if (!free) throw Object.assign(new Error("The pause file of Orbit Sync is in use."), { code: "EBUSY" });
+      try {
+        const now = await patiently(this.clock, () => this.read()), next = edit(now);
+        if (JSON.stringify(next) !== JSON.stringify(now)) await this.write(next);
+      } finally { await free(); }
+    } finally { done(); }
   }
   async write({ manual, holds }) {
     if (!manual && !holds.length) {
@@ -144,7 +170,7 @@ class PauseFile {
     if (held(hold)) return { dead: false, ends: false };
     const gone = hold.pid === process.pid || !runs(hold.pid);
     const silent = this.watch.since(hold.token, gone ? "gone" : changedAt) >= HOLD_LIMIT_MS, dead = gone || silent;
-    return { dead, ends: mine().get(hold.token) === false || (dead && hold.keep !== true && (silent || !hold.operationId)) };
+    return { dead, ends: shared().get(hold.token) === false || (dead && hold.keep !== true && (silent || !hold.operationId)) };
   }
 
   async look() {
@@ -163,7 +189,7 @@ class PauseFile {
     const over = new Set(ended.map(h => h.token));
     try {
       await this.change(now => ({ manual: this.passed(now.manual) ? null : now.manual, holds: now.holds.filter(h => !over.has(h.token)) }));
-      for (const hold of ended) if (!mine().delete(hold.token)) this.log("info", "sync.hold-ended", { reason: hold.reason, operation: Boolean(hold.operationId) }, { keep: true });
+      for (const hold of ended) if (!shared().delete(hold.token)) this.log("info", "sync.hold-ended", { reason: hold.reason, operation: Boolean(hold.operationId) }, { keep: true });
       this.stuck = false;
     } catch (err) {
       if (!this.stuck) this.log("warn", "sync.pause-file-stuck", { error: codeOf(err) });
@@ -179,27 +205,27 @@ class PauseFile {
   async hold({ reason, operationId = "", keep = false }) {
     const token = randomUUID();
     const hold = { token, reason, ...(operationId ? { operationId } : {}), ...(keep ? { keep: true } : {}), pid: process.pid, at: this.clock.now() };
-    mine().set(token, true);
+    shared().set(token, true);
     try { await this.change(now => ({ ...now, holds: [...now.holds.filter(h => held(h) || !operationId || h.operationId !== operationId), hold] })); }
-    catch (err) { mine().delete(token); throw err; }
+    catch (err) { shared().delete(token); throw err; }
     this.kept.add(token);
     this.stopBeat ||= keepFresh(this);
     return token;
   }
   leave(token) {
-    mine().delete(token);
+    shared().delete(token);
     this.kept.delete(token);
     if (this.kept.size) return;
     this.stopBeat?.();
     this.stopBeat = null;
   }
   async release(token) {
-    if (mine().get(token) !== true) return;
+    if (shared().get(token) !== true) return;
     this.leave(token);
-    mine().set(token, false);
+    shared().set(token, false);
     try {
       await this.change(now => ({ ...now, holds: now.holds.filter(h => h.token !== token) }));
-      mine().delete(token);
+      shared().delete(token);
     } catch (err) { this.log("warn", "sync.hold-release-failed", { error: codeOf(err) }, { keep: true }); }
   }
   releaseOperation(operationId) {
@@ -207,4 +233,4 @@ class PauseFile {
   }
 }
 
-module.exports = { FileLock, PauseFile, HOLD_LIMIT_MS, BEAT_MS };
+module.exports = { FileLock, PauseFile, isTaken, takeTurn };

@@ -69,6 +69,22 @@ test("a hold that cannot begin within half a minute is refused, and sync goes on
   assert.equal(remote("notes/b.md"), "later\n");
 });
 
+test("after a hold was refused the engine still knows its own running step: the next refusal names it, and other actions wait for it", async t => {
+  const { team, bob, clock, engine } = await device(t);
+  team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
+  const merge = bob.faults.hold("git merge"), cycle = bob.sync(), refused = () => clock.until(assert.rejects(engine.hold("archiving"), /has not finished its current step/));
+  await clock.until(merge.reached);
+  await refused();
+  assert.equal(engine.busy(), true);
+  await refused();
+  const next = engine.exclusive(() => bob.text(NOTE));
+  await clock.advance(31_000);
+  merge.release();
+  assert.equal((await cycle).state, "synced");
+  assert.equal(await clock.until(next), "one\ntwo\nthree\n");
+  assert.equal(engine.busy(), false);
+});
+
 test("the pause of a member outlasts every hold, and a hold outlasts the member's resume", async t => {
   const { bob, clock, engine, remote } = await device(t);
   await clock.until(engine.pause(0, "bob"));

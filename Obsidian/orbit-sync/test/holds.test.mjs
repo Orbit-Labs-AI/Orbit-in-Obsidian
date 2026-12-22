@@ -101,6 +101,18 @@ test("holds and pauses that are written at the same moment are all kept", async 
   }, { runs: 120 });
 });
 
+test("a lock that a crash left on the pause file is taken over by one writer at a time, so no hold is lost", async () => {
+  await explore(async ({ program, run }) => {
+    const app = program({ files: { [`${FILE}.lock`]: JSON.stringify({ pid: 9_999_991, token: "left behind" }) } });
+    const { PauseFile } = app.source("orbit-sync/src/holds.js");
+    const open = () => new PauseFile({ fs: app.fs.promises, clock: app.time, file: app.disk.at(FILE) });
+    const files = [open(), open()], tokens = await Promise.all(files.map((file, n) => run(`writer ${n}`, () => file.hold({ reason: `hold ${n}` }))));
+    assert.deepEqual((await asked(files[0])).sort(), ["hold 0", "hold 1"]);
+    for (const [n, file] of files.entries()) await file.release(tokens[n]);
+    assert.equal(app.disk.text(`${FILE}.lock`), null);
+  }, { runs: 400 });
+});
+
 test("a pause that is cut off while it is written is the old one or the new one, never an endless one", async () => {
   const old = JSON.stringify({ until: 5000, by: "bob", at: 1 });
   const open = ({ source, fs, time, disk }) => new (source("orbit-sync/src/holds.js").PauseFile)({ fs: fs.promises, clock: time, file: disk.at(FILE) });

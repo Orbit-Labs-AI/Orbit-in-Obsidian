@@ -18,14 +18,13 @@ const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-colla
 const { AccessPart, SyncStop, SyncWait, WAITS, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
-const { FileLock, PauseFile } = require("./holds");
+const { FileLock, PauseFile, isTaken, takeTurn } = require("./holds");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
 const PAUSE = "orbit-sync.pause", VAULT_LOCK = "orbit-sync.lock", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
-const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
 const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, AFTER_PULL_CHECK_MS = 5000;
@@ -543,26 +542,17 @@ class SyncEngine {
 
   get vaultLock() { return (this._vaultLock ||= new FileLock({ fs: this.fs, clock: this.clock, file: this.gitFile(VAULT_LOCK), silentMs: VAULT_SILENT_MS })); }
   async exclusive(action, { waitMs = Infinity, lockMs = Math.min(waitMs, HOLD_WAIT_MS) } = {}) {
-    const locks = (globalThis[LOCKS] ||= new Map()), prev = locks.get(this.root) || Promise.resolve();
-    let release, unlock = null;
-    const mine = new Promise(r => { release = r; }), tail = prev.then(() => mine);
-    locks.set(this.root, tail);
+    const done = await takeTurn(this.root, this.clock, waitMs);
+    if (!done) throw new SyncWait("Orbit Sync has not finished its current step.");
+    let unlock = null;
     try {
-      if (!await this.within(prev, waitMs)) throw new SyncWait("Orbit Sync has not finished its current step.");
       try { await this.locate(); } catch {}
       if (this.gitDir) unlock = await this.takeVault(lockMs);
       return await action();
     } finally {
       await unlock?.();
-      release();
-      if (locks.get(this.root) === tail) locks.delete(this.root);
+      done();
     }
-  }
-  async within(promise, ms) {
-    if (ms === Infinity) { await promise; return true; }
-    let timer = null;
-    const late = new Promise(r => { timer = this.clock.setTimeout(() => r(false), ms); });
-    try { return await Promise.race([promise.then(() => true), late]); } finally { this.clock.clearTimeout(timer); }
   }
   async takeVault(waitMs) {
     let unlock = null;
@@ -571,7 +561,7 @@ class SyncEngine {
     if (!unlock) throw new SyncWait("Another Obsidian is syncing this vault; this one waits for it.");
     return unlock;
   }
-  busy() { return Boolean(globalThis[LOCKS]?.get(this.root)); }
+  busy() { return isTaken(this.root); }
   idle() { return this.exclusive(() => {}, { lockMs: Infinity }).catch(() => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
