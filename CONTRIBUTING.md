@@ -49,9 +49,32 @@ Everything else that people read in this repository exists in English and in Sim
 - Put the link to the other language directly below the title. A Chinese page links to the Chinese version of another page; where there is none, it marks the link with “（英文）”.
 - Say each thing in one place. A page says what holds today, and other pages link to it. What changed and when stands in the changelog.
 - `docs/archive/` keeps documents that no longer hold. Nobody translates or updates them, and no other page relies on them.
-- Update a page in the same change as the behaviour, command, default, requirement, setting or limit it describes ([documentation maintenance](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/documentation-maintenance.md)).
+- Update a page in the same commit as the behaviour, command, default, requirement, setting or limit it describes. [The table below](#which-page-changes-with-what) says which page that is.
+- Use backticks only for what stands in the code, and bold only for what the interface shows, word for word. Name a version only under a heading “Older builds”.
+- A guide that an agent wrote says so in a `> [!CAUTION]` line below the title, until a person has reviewed it.
+- No page links into the vault of a team, and examples use invented names.
+- On `orbit-collab`, the tests `rule-docs-*.test.mjs` check pages for missing translations, links, names, commands and settings.
 
 Chinese text that is a regression fixture or matching data is intentional; preserve its exact bytes.
+
+### Which page changes with what
+
+| You change | Update |
+| --- | --- |
+| What members see or do: a view, a menu, a command, a setting, a message | The [guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#for-members) on this subject. Its tables name every command and setting |
+| What only maintainers do: team settings, protected files, plugin releases, signatures | The [guide for maintainers](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/en-US/orbit-collab/maintainers.md) and the contract page on [team files](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/team-files.md) |
+| A shared record, a rule between devices, an error code, what a plugin offers the others | The [contract page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#the-contract) on this subject |
+| A request that agents send: its parameters, its answer, its refusals | The [bridge reference](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/agent-bridge-reference.md) |
+| How packages, plugins, start, changes and bundles fit together | [Architecture](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/architecture.md) |
+| A part of the UI kit | [UI kit](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/ui-kit.md) |
+| What the code expects of Obsidian, Electron, Git or GitHub | [Platform notes](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/platform-notes.md) |
+| The build, a test, a budget, a rule that a test enforces | [Development](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-collab-core/docs/development.md) or [testing](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-collab-core/docs/testing.md) |
+| The installers, the list of plugins, what Orbit needs to run | [README.md](README.md) and the guide [Start with Orbit in Obsidian](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/en-US/orbit-collab/index.md) |
+| What a package does, needs or contains | The README of the package |
+| Version numbers, changelogs, release checks | [Releases](docs/releases.md) |
+| Which pages there are | [All documents](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md). A page that no longer holds moves to `docs/archive/`, and the README there says what replaced it |
+
+The Personal edition describes itself in its [README](Obsidian/orbit-personal/README.md), its [design](Obsidian/orbit-personal/docs/design.md) and its [development guide](Obsidian/orbit-personal/docs/development.md).
 
 ## Design and iteration guidelines
 
