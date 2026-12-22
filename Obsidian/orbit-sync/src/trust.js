@@ -17,8 +17,10 @@ const SIG_LRU = new Map(), HEAD_LRU = new Map(), MISSING = "missing";
 const GOOD_SIG = /^Good "git" signature for (.+) with \S+ key \S+$/, FP_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const KEY_RE = /(?:^|\s)((?:sk-)?(?:ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9]+)(?:@openssh\.com)?)\s+(AAAA[A-Za-z0-9+/]+={0,3})(?=\s|$)/;
 const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TRUST_RULES_VERSION = 2;
-const SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
+const VERSIONS_MAX = 40, SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
 const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST_MEMO_TEXTS_MAX_BYTES = 1048576, TRUST_MEMO_ENTRIES_MAX = 4096;
+
+const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
 const gitBlobOid = b => crypto.createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex");
@@ -788,6 +790,13 @@ function manifestFactsOf(manifests, part) {
   return { listed: true, expected, unlisted };
 }
 
+async function versionsOf(git, p, opts = {}) {
+  const hs = await resolveHeadState(git, opts.context || null), out = new Set();
+  const raw = await git.text(["log", "--full-history", "-m", "--no-renames", "--raw", "--no-abbrev", "--format=", "-n", String(VERSIONS_MAX), headName(hs), "--", p], { ok: [0] });
+  for (const l of raw.split("\n")) { const oid = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [AM]\t/.exec(l)?.[1]; if (oid) out.add(oid.toLowerCase()); }
+  return [...out];
+}
+
 async function headFactsOf(git, hs, p, hint) {
   const tree = hs ? await loadHeadTree(git, hs) : null;
   const viaBlob = async () => {
@@ -877,5 +886,5 @@ module.exports = {
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,
-  changedPaths, evictPaths, evictAuthority, evictRoster,
+  changedPaths, evictPaths, evictAuthority, evictRoster, versionsOf, UNVERIFIABLE_REASONS, OFF_LIST,
 };

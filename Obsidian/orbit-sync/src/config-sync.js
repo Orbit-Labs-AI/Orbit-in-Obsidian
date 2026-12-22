@@ -13,11 +13,12 @@ const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orb
 const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = require("./protection");
 const access = require("../../orbit-collab-core/access");
 const trust = require("./trust");
+const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
 const { KEEP_DAYS, DAY, scrubText } = require("./engine");
 const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead } = require("./git");
 const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
-const { HeldFiles, UNVERIFIABLE_REASONS, OFF_LIST } = require("./held-files");
+const { HeldFiles } = require("./held-files");
 
 const PROTECTION_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("protection read failed");
 const ACCESS_LAST = "orbit-sync/access-last.json", SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
@@ -370,11 +371,12 @@ class ConfigSync {
     const m = /^tools\/obsidian\/([^/]+)$/i.exec(p.trim());
     return Boolean(m && names.has(m[1].toLowerCase()));
   }
+  isPluginList(p) { return this.isTrustAuthorityPath(p, MANIFEST_NAMES); }
   evictTrust(paths) {
     const named = paths.filter(p => typeof p === "string" && p);
     if (!named.length) return false;
     let evicted = trust.evictPaths(this.memo, named);
-    if (this.memo.manifests && named.some(p => this.isTrustAuthorityPath(p, MANIFEST_NAMES))) { this.memo.manifests = null; evicted = true; }
+    if (this.memo.manifests && named.some(p => this.isPluginList(p))) { this.memo.manifests = null; evicted = true; }
     if (named.some(p => this.isTrustAuthorityPath(p))) { trust.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch++; evicted = true; }
     return evicted;
   }
