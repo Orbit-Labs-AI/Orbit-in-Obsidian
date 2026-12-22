@@ -11,6 +11,7 @@ const L = {
   vp: () => mod("vp", () => require("./vault-paths")),
   md: () => mod("md", () => require("./markdown")),
   fences: () => mod("fences", () => require("../orbit-core/markdown/fences")),
+  matter: () => mod("matter", () => require("../orbit-core/markdown/frontmatter")),
   meta: () => mod("meta", () => require("./document-metadata")),
   people: () => mod("people", () => require("./people")),
   props: () => mod("props", () => require("./properties")),
@@ -148,21 +149,18 @@ function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
 }
 
 function frontmatterEnd(doc) {
-  if (doc.lines < 2 || doc.line(1).text.replace(/\r$/, "").replace(/^\uFEFF/, "") !== "---") return 0;
-  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) {
-    const line = doc.line(n).text.replace(/\r$/, "");
-    if (line === "---" || line === "...") return doc.line(n).to;
-  }
+  const { opensFrontmatter, closesFrontmatter } = L.matter();
+  if (doc.lines < 2 || !opensFrontmatter(doc.line(1).text)) return 0;
+  for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (closesFrontmatter(doc.line(n).text)) return doc.line(n).to;
   return 0;
 }
 
 function textFrontmatterEnd(text) {
-  const src = String(text ?? ""), nl0 = src.indexOf("\n");
-  if (nl0 < 0 || src.slice(0, nl0).replace(/\r$/, "").replace(/^\uFEFF/, "") !== "---") return 0;
+  const { opensFrontmatter, closesFrontmatter } = L.matter(), src = String(text ?? ""), nl0 = src.indexOf("\n");
+  if (nl0 < 0 || !opensFrontmatter(src.slice(0, nl0))) return 0;
   for (let n = 1, off = nl0 + 1; n < 2000 && off <= src.length; n++) {
     const nl = src.indexOf("\n", off), end = nl < 0 ? src.length : nl;
-    const line = src.slice(off, end).replace(/\r$/, "");
-    if (line === "---" || line === "...") return end;
+    if (closesFrontmatter(src.slice(off, end))) return end;
     if (nl < 0) break;
     off = nl + 1;
   }
@@ -183,9 +181,8 @@ function contributionExtension(extension) {
     tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
       if (end > 0) { if (fromA > end) hit = true; return; }
       if (fromA === 0 && toA === 0 && toB > fromB) {
-        const ins = tr.state.doc.sliceString(fromB, toB);
-        const m = /^(?:\uFEFF)?---\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)(?:\r?\n|$)/.exec(ins);
-        if (m && m[0].length === ins.length) return;
+        const ins = tr.state.doc.sliceString(fromB, toB), end = textFrontmatterEnd(ins);
+        if (end && ins.length - end <= 1) return;
       }
       hit = true;
     });

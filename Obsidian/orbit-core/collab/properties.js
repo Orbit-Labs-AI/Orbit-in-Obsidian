@@ -1,5 +1,6 @@
 "use strict";
 
+const { closesFrontmatter } = require("../markdown/frontmatter");
 const { ORDER } = require("./property-order");
 const AGENT_ID = "agent";
 const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
@@ -309,16 +310,10 @@ function frontMatterScan(text) {
     let end = text.indexOf("\n", at);
     const last = end < 0;
     if (last) end = text.length;
-    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
-    if (lineEnd - at === 3) {
-      const c0 = text.charCodeAt(at);
-      if ((c0 === 45 && text.charCodeAt(at + 1) === 45 && text.charCodeAt(at + 2) === 45)
-        || (c0 === 46 && text.charCodeAt(at + 1) === 46 && text.charCodeAt(at + 2) === 46)) {
-        return { block: { bom: Boolean(bom), eol, to: at + 3, lines }, overLimit: false };
-      }
-    }
+    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end, line = text.slice(at, lineEnd);
+    if (closesFrontmatter(line)) return { block: { bom: Boolean(bom), eol, to: lineEnd, lines }, overLimit: false };
     if (last) return { block: null, overLimit: false };
-    lines.push(text.slice(at, lineEnd));
+    lines.push(line);
     at = end + 1;
   }
   return { block: null, overLimit: true };

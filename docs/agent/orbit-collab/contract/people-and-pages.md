@@ -92,7 +92,7 @@ The page on the [store](store.md) gives the path of each place.
 
 ### How properties are written
 
-1. `plan` works out the new properties. It changes only what stands between the two `---` lines; the text below stays byte for byte.
+1. `plan` works out the new properties. It changes only what stands between the two `---` lines; the text below stays byte for byte. Blanks and tabs behind the closing `---` do not matter, as in Obsidian from 1.16.2 on, and are left out when Orbit writes the properties (`closesFrontmatter` in `orbit-core/markdown/frontmatter.js`).
 2. The properties that Orbit knows come first, in the order of `ORDER`. All others follow with their lines as they were, last those that Orbit cannot read.
 3. In those that Orbit knows a date becomes `YYYY-MM-DD`, a list has one entry in each line, and a login is in lower case without `@`. One that is empty goes unless the page must have it.
 4. A value that cannot be read with certainty, such as `11/10/2026` or a name that is no login, stays as it was written.

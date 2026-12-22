@@ -136,6 +136,16 @@ test("a property refresh keeps the episode but a pulled body in both panes ends 
   assert.equal(extension.episodes.get(file)?.ended, true);
 });
 
+test("typing in a page whose closing dashes have a blank behind them credits the member in the properties that are there, not in a second block above them", async t => {
+  const h = await openPane(t, { path, disk: original.replace("\n---\n\nPlan", "\n--- \n\nPlan") });
+  h.type("typed by bob");
+  await h.clock.advance(1600);
+  assert.deepEqual(h.issues, {});
+  const { Author, Owner, updated } = h.properties(path), text = h.disk.get(path);
+  assert.deepEqual([Author, Owner, updated, text.match(/^---/gm).length], [["alice", "bob"], "alice", "2026-12-10", 2]);
+  assert.ok(text.endsWith("---\n\nPlan\ntyped by bob"), JSON.stringify(text));
+});
+
 for (const [name, disk, eol] of [["a byte order mark", "\uFEFFPlan\n", "\n"], ["a byte order mark and CRLF line ends", "\uFEFFPlan\r\n计划\r\n", "\r\n"]]) {
   test(`a note without properties that another program wrote with ${name} gets its author, and the mark does not end up inside it`, async t => {
     const h = await openPane(t, { path, disk });
