@@ -295,7 +295,9 @@ class OrbitBoardView extends ItemView {
         onClick: () => {
           const isDec = kind === "decision";
           void this.plugin.run(isDec ? "Open decision" : "Open task", async () => {
-            const opened = await (isDec ? this.plugin.openDecision(id, { modal: true, editDraft: entry.editDraft?.() }) : this.plugin.openTask(id, { modal: true }));
+            const opened = await (isDec
+              ? this.plugin.openDecision(id, { modal: true, editDraft: entry.editDraft?.() })
+              : this.plugin.openTask(id, { modal: true, pickerDrafts: entry.pane?.pickerDrafts() }));
             if (opened !== false && this.activeDetail === entry) this.closeDetail();
           }, null, this);
         },
@@ -1674,7 +1676,7 @@ class OrbitBoardPlugin extends Plugin {
       const view = await this.openBoard();
       if (view && view.openDetail("task", id, { commentId: options?.commentId })) return view;
     }
-    new (taskModals().TaskDetailModal)(this, id, { commentId: options?.commentId }).open();
+    new (taskModals().TaskDetailModal)(this, id, { commentId: options?.commentId, pickerDrafts: options?.pickerDrafts }).open();
   }
 
   async openThread({ topicKind = "document", topicId = "", commentId = "" } = {}) {
