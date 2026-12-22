@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { createSandbox } from "../../orbit-testkit/loader.cjs";
 
-function readBundle() {
-  return readFileSync(new URL("../main.js", import.meta.url), "utf8");
+export function loadPluginSource(obsidian) {
+  return createSandbox(obsidian).source("split-explorer/src/plugin.js");
 }
 
 class TAbstractFile {}
@@ -39,14 +39,11 @@ function stubs(locale) {
 }
 
 export function loadPlugin(names, { locale = "en" } = {}) {
-  const module = { exports: {} };
-  const modules = stubs(locale);
-  const body = `${readBundle()}`;
-  new Function("module", "require", body)(module, (name) => modules[name]);
-  const bag = module.exports?.__exports ?? {};
+  const Plugin = loadPluginSource(stubs(locale).obsidian);
+  const bag = Plugin.__exports;
   const result = {};
   for (const name of names) {
-    result[name] = name === "SplitExplorerPlugin" ? module.exports : bag[name];
+    result[name] = name === "SplitExplorerPlugin" ? Plugin : bag[name];
   }
   return result;
 }
