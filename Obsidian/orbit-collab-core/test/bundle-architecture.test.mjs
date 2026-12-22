@@ -257,13 +257,14 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
     assert.deepEqual(commands(en), commands(zh));
   });
 
-  it("RC-1: comments.js uses only static literal require() calls so bundler includes all lazy modules", async () => {
-    const src = await readFile(path.join(obsidianRoot, "orbit-collab-core", "comments.js"), "utf8");
+  it("the comment service and thread reader use only literal require() calls so the bundle includes all lazy modules", async () => {
+    const files = ["comments.js", "comment-threads.js"];
+    const src = (await Promise.all(files.map(file => readFile(path.join(obsidianRoot, "orbit-collab-core", file), "utf8")))).join("\n");
     for (const m of src.matchAll(/\brequire\s*\(\s*([^)]+)\s*\)/g)) {
       assert.match(m[1].trim(), /^["'][^"']+["']$/, `dynamic require found: require(${m[1]})`);
     }
     for (const target of [
-      "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
+      "./comment-threads", "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
       "../orbit-core/collab/anchor-follow", "./comment-selector", "./comment-read-model",
     ]) {
       assert.ok(src.includes(`require("${target}")`), `missing static require for ${target}`);

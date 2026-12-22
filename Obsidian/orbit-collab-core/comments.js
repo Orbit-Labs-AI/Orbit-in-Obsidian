@@ -7,41 +7,35 @@ const { digest } = require("../orbit-core/markdown/markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
 const { captureAnchor, resolveAnchor, chosenHint, hintsCacheKey, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
-const { quoteMarkdown } = require("./excerpt");
+const { CommentThreads, TOPIC_LINK_FIELDS, err, safe, sameArr } = require("./comment-threads");
 const { place } = require("./store-layout");
 const { deviceIdOf } = require("./account-state");
 const { createLogger } = require("./diagnostics");
-const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS, reactionSummary } = require("../orbit-core/comments/comment-topics");
+const { discussionTopics, recentDeletion, adminAccess, UNDO_MS } = require("../orbit-core/comments/comment-topics");
 
 const agentIdentity = () => require("./agent-identity");
-const documentStates = () => require("../orbit-core/collab/document-state");
 const decisionLinks = () => require("../orbit-core/collab/notification-links");
 const origins = () => require("./comment-origin");
-const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
 const selectors = () => require("./comment-selector");
-const readModel = () => require("./comment-read-model");
+const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
 
 const DAY = 864e5;
 const HOUR = 3600000;
 const CONFIRM_MS = 5000;
 const OFFSET_MAX = 1048576;
-const QUERY_FILTERS = Object.freeze(["path", "member", "text"]);
 const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
 const CACHED_STATUSES = new Set(["attached", "detached", "ambiguous"]);
 const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 const LOC_FIELDS = ["status", "path", "documentHash", "from", "to", "line", "lastLine", "exact", "strong", "deleted", "quote", "at", "by", "via", "mode"];
-const TOPIC_LINK_FIELDS = ["documentId", "taskId", "decisionId", "parentId"];
 const SERVICE_MAPS = [
   "bindings", "locations", "removedHints", "hintQueue", "hintWritten",
   "confirmations", "lastLines", "chosen", "lifecycleWrites", "pathTopics", "shownTexts", "capturedRanges", "fileTextCache", "misplaced",
 ];
 
 const clone = v => JSON.parse(JSON.stringify(v));
-const safe = (fn, fb = null) => { try { return fn(); } catch { return fb; } };
 const conflict = r => Object.keys(r?.conflicts || {}).length > 0;
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const heads = (a, b) => Array.isArray(b) && equal([...(a || [])].sort(), [...b].sort());
-const err = (msg, code) => (code ? Object.assign(new Error(msg), { code }) : new Error(msg));
 const reviewed = opts => {
   const out = { ...opts };
   for (const k of ["expectedHeads", "expectedTopicHeads", "expectedParentHeads"]) {
@@ -49,7 +43,6 @@ const reviewed = opts => {
   }
   return out;
 };
-const sameArr = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]));
 const sameRecs = (a, b) => a.length === b.length && a.every((r, i) => r === b[i] || (r.id === b[i].id && sameArr(r.heads, b[i].heads)));
 const lastChangeOf = (root, field) => Date.parse([...(root?.history || [])].reverse().find(e => Object.hasOwn(e?.patch || {}, field))?.at || "");
 const cachedLocation = e => Boolean(
@@ -85,9 +78,10 @@ class CommentsService {
   constructor(plugin) {
     Object.assign(this, {
       version: 1, plugin, app: plugin.app, disposed: false, cleanKey: "", cleanRecheckAt: Infinity,
-      locationsVersion: 0, queryEpoch: 0, locationCacheRead: null, locationCacheHandle: null, queryCache: null, _memberSig: null,
+      locationsVersion: 0, queryEpoch: 0, locationCacheRead: null, locationCacheHandle: null,
     });
     for (const k of SERVICE_MAPS) this[k] = new Map();
+    this.threadReader = new CommentThreads({ service: this, plugin });
     this.hints = new AnchorHints(this.app, {
       onChange: () => this.schedule(),
       onRemoved: h => this.hintRemovedElsewhere(h),
@@ -263,6 +257,12 @@ class CommentsService {
   document(path) { const d = typeof path === "string" && this.healthy() ? this.workspace.documents.get(path) : null; return d && this.validDocument(d) ? this.docMeta(d) : null; }
   documents() { return this.healthy() ? [...this.workspace.documents.values()].filter(d => this.validDocument(d)).map(d => this.docMeta(d)) : []; }
   topicsOn(path) { return [...(this.pathTopics.get(path) || [])]; }
+  bindingOf(id) { return this.bindings.get(id); }
+  placementsFor(path) {
+    const placed = new Set(), here = new Set(this.pathTopics.get(path) || []);
+    for (const [p, ids] of this.pathTopics) if (p !== path) for (const id of ids) placed.add(id);
+    return { placed, here };
+  }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
   sourcesReady() { return this.plugin.extension?.ready !== false && (typeof this.workspace?.revision !== "number" || this.workspace.revision > 0); }
   sourceText(path) { return this.shownTexts.get(path) || null; }
@@ -807,111 +807,16 @@ class CommentsService {
     return true;
   }
 
-  async displayQuote(id) {
-    const a = this.comment(id)?.values.anchor;
-    if (!a || a.kind !== "range") return "";
-    const fb = quoteMarkdown(a.quote, 0, a.quote.length) || a.quote;
-    try {
-      const loc = this.location(id), doc = this.locate(id, a).doc;
-      if (loc.status !== "attached" || !doc || loc.to <= loc.from) return fb;
-      const hit = this.cachedFileText(doc);
-      const raw = hit && hit.hash === loc.documentHash ? hit.raw : await this.app.vault.read(doc.file);
-      return (hit?.hash || digest(raw)) === loc.documentHash ? quoteMarkdown(raw, loc.from, loc.to) || fb : fb;
-    } catch { return fb; }
-  }
-
-  topicHidden(kind, id) { return safe(() => this.journal.hidden?.(kind === "document" ? "comment" : kind, id) || null); }
-
-  memberSignature(members) {
-    if (!Array.isArray(members) || !members.length) return "";
-    if (this._memberSig?.ref === members && this._memberSig.len === members.length) return this._memberSig.sig;
-    const sig = members.map(m => `${m?.id || ""}\0${m?.label || ""}`).join("|");
-    this._memberSig = { ref: members, len: members.length, sig };
-    return sig;
-  }
-
-  query(filters = {}) {
-    const unknown = filters && typeof filters === "object" ? Object.keys(filters).filter(k => k !== "operation" && !QUERY_FILTERS.includes(k)) : [];
-    if (unknown.length) throw err(`comment.query does not take ${unknown.join(", ")}. It takes ${QUERY_FILTERS.join(", ")}.`, "INVALID_ARGUMENT");
-    const api = this.plugin.api;
-    if (!api || this.disposed) return [];
-    const epoch = safe(() => [
-      this.queryEpoch, this.index().commentsRevision, api.journalRevision?.() ?? "",
-      this.workspace?.revision ?? "", this.locationsVersion, api.getActor() || "", this.memberSignature(api.getMembers()),
-    ].join("\x1f"));
-    const req = `${filters?.path ?? ""}\x1f${filters?.member ?? ""}\x1f${filters?.text ?? ""}`;
-    const visible = topics => topics.filter(t => t.topicKind !== "decision" || !decisionLinks().decisionDiscussionHidden(this.app, t.record));
-    if (epoch !== null && this.queryCache?.epoch === epoch && this.queryCache.results.has(req)) return visible(this.queryCache.results.get(req));
-    const result = this.listTopics(api, filters);
-    if (epoch !== null) {
-      if (this.queryCache?.epoch !== epoch) this.queryCache = { epoch, results: new Map() };
-      if (this.queryCache.results.size >= 16) this.queryCache.results.delete(this.queryCache.results.keys().next().value);
-      this.queryCache.results.set(req, result);
-    }
-    return visible(result);
-  }
-
-  listTopics(api, filters) {
-    const listing = this.index(), asked = typeof filters?.path === "string" ? filters.path : "", path = asked ? this.currentPathOf(asked) : "";
-    const comments = path ? this.commentsOnPath(listing, path) : listing.comments;
-    const topicIds = { task: new Set(), decision: new Set() };
-    for (const r of comments) {
-      const tp = commentTopic(r.values);
-      if (topicIds[tp.kind] && tp.id) topicIds[tp.kind].add(tp.id);
-    }
-    const recs = k => [...topicIds[k]].map(id => safe(() => (api.isCold?.(k, id) === true ? null : api.get(k, id)))).filter(Boolean);
-    return discussionTopics({
-      tasks: recs("task"), decisions: recs("decision"), comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (k, id) => k !== "decision" && this.archived(k, id), hidden: (k, id) => this.topicHidden(k, id), admins: adminsOf(api),
-    }, path === asked ? filters : { ...filters, path }).map(t => this.currentTopic(t));
-  }
-
-  currentPathOf(p) {
-    if (typeof p !== "string" || !p) return p;
-    if (safe(() => Boolean(this.app.vault.getAbstractFileByPath?.(p)), true)) return p;
-    return this.movedPath(p) || p;
-  }
-
-  currentTopic(topic) {
-    const cur = topic?.topicKind === "document" ? topic.path : "";
-    if (!cur) return topic;
-    const moved = v => (v?.anchor && typeof v.anchor.path === "string" && v.anchor.path !== cur ? { ...v, anchor: { ...v.anchor, path: cur } } : v);
-    const placed = item => {
-      if (!item?.values || typeof item.values !== "object") return item;
-      const values = moved(item.values);
-      const history = Array.isArray(item.history) ? item.history.map(e => (e?.patch && typeof e.patch === "object" ? { ...e, patch: moved(e.patch) } : e)) : item.history;
-      return values === item.values && (!Array.isArray(item.history) || history.every((e, i) => e.patch === item.history[i].patch)) ? item : { ...item, values, history };
-    };
-    return Object.fromEntries(Object.entries(topic).map(([k, v]) => [k, Array.isArray(v) ? v.map(placed) : placed(v)]));
-  }
-
-  commentsOnPath(listing, path) {
-    const placed = new Set(), here = new Set(this.pathTopics.get(path) || []);
-    for (const [p, ids] of this.pathTopics) if (p !== path) for (const id of ids) placed.add(id);
-    return listing.comments.filter(r => {
-      const id = r.values?.documentId;
-      if (!id || here.has(id)) return true;
-      if (placed.has(id)) return false;
-      const root = listing.records.get(id);
-      return !root || !this.bindings.has(id) || root.values?.anchor?.path === path || this.bindings.get(id)?.path === path;
-    });
-  }
-
-  archived(kind, id) {
-    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
-    if (kind === "decision") {
-      const record = this.plugin.api?.get("decision", id);
-      return record ? decisionLinks().decisionFrozen(this.app, record) : Boolean(this.topicHidden(kind, id));
-    }
-    if (kind !== "document") return false;
-    const root = this.comment(id), a = root?.values.anchor;
-    if (!root) return Boolean(this.topicHidden("document", id));
-    if (!a?.path || this.locate(id, a).status !== "detached") return false;
-    const bound = this.bindings.get(id)?.file, moved = this.movedPath(a.path);
-    return archivedNote(a.path, this.app) || Boolean(moved && archivedNote(moved, this.app)) || Boolean(bound && archivedNote(bound.path, this.app))
-      || Boolean(this.workspace.movedToArchive?.(a.path)) || ["archived", "deleted"].includes(this.lifecycleStatus(a.path)?.state)
-      || Boolean(this.healthy() && this.documentDeleted(id, a));
-  }
+  displayQuote(id) { return this.threadReader.displayQuote(id); }
+  query(filters) { return this.threadReader.query(filters); }
+  archived(kind, id) { return this.threadReader.archived(kind, id); }
+  reactions(id) { return this.threadReader.reactions(id); }
+  threadsRevision() { return this.threadReader.threadsRevision(); }
+  heldIn(kind, id) { return this.threadReader.heldIn(kind, id); }
+  threads(filters) { return this.threadReader.threads(filters); }
+  pathThreads(path, options) { return this.threadReader.pathThreads(path, options); }
+  thread(id) { return this.threadReader.thread(id); }
+  select(input) { return this.threadReader.select(input); }
 
   ownerConflictOk(kind, r) {
     return kind === "document" && r.values.owner === this.actor() && Object.keys(r.conflicts).every(f => f === "text" || f === "deleted");
@@ -1219,8 +1124,6 @@ class CommentsService {
     return Boolean(r && !conflict(r) && r.values.documentId === id && !r.values.parentId && r.values.anchor?.kind === "range" && this.canHint(id));
   }
 
-  reactions(id) { return reactionSummary(this.index().reactionsOf.get(id) || [], id, this.actor()); }
-
   async react(id, value, options = {}) {
     validateFields("reaction", { commentId: id, value });
     options = reviewed(options);
@@ -1282,182 +1185,14 @@ class CommentsService {
   }
 
   attribution(r) { const v = r?.values; return Array.isArray(v?.authors) && v.authors.length && v.agent ? { authors: v.authors, agent: v.agent } : null; }
-  threadsRevision() { return `${this.index().commentsRevision}:${this.locationsVersion}`; }
-  threadPath(id) {
-    const loc = this.location(id), anchored = this.comment(id)?.values.anchor?.path || "";
-    return loc.path || this.bindings.get(id)?.path || (anchored && this.movedPath(anchored)) || anchored;
-  }
-
-  async threadModels(roots, listing) {
-    const replies = new Map(roots.map(r => [r.id, []])), texts = new Map();
-    for (const r of listing.comments) if (r.values.parentId && replies.has(r.values.documentId)) replies.get(r.values.documentId).push(r);
-    const textOf = async path => {
-      if (texts.has(path)) return texts.get(path);
-      let entry = { text: null, key: "" };
-      const shown = path ? this.shownTexts.get(path) : null, doc = path ? this.workspace.documents.get(path) : null;
-      if (shown && doc && shown.hash === doc.source.documentHash) entry = { text: shown.text, key: shown.hash };
-      else if (doc && this.validDocument(doc)) {
-        const hit = this.cachedFileText(doc);
-        if (hit) entry = { text: hit.norm, key: hit.hash };
-        else {
-          try {
-            const raw = await this.read(doc.file), norm = normalized(raw), key = digest(raw);
-            this.cacheFileText(doc, raw, norm, key);
-            entry = { text: norm, key };
-          } catch {}
-        }
-      }
-      texts.set(path, entry);
-      return entry;
-    };
-    const states = safe(() => documentStates().documentStates(this.app));
-    const models = [];
-    for (const root of roots) {
-      const path = this.threadPath(root.id), loc = this.location(root.id);
-      const src = await textOf(loc.status === "attached" || loc.fallback ? path : "");
-      const usable = src.text !== null && src.key === loc.documentHash ? src : { text: null, key: "" };
-      const document = this.documentOfThread(root, path, loc, states);
-      const shownPath = loc.status !== "attached" && document.path && document.path !== path ? document.path : path;
-      const describe = ({ text, key }) => readModel().threadModel(root, replies.get(root.id), {
-        path: shownPath, location: loc, text, textKey: key,
-        mode: this.extensionOf(root)?.range?.mode || "text", reactionsOf: id => this.reactions(id), document, held: this.heldIn("document", root.id),
-      });
-      try { models.push(describe(usable)); }
-      catch (e) {
-        this.log().error("comments.thread-failed", e, { path, topicId: root.id });
-        models.push(describe({ text: null, key: "" }));
-      }
-    }
-    return models;
-  }
-
-  heldComments() {
-    const recs = safe(() => ((typeof this.journal?.held === "function" ? this.journal.held() : this.plugin.api?.held?.())?.records || []).filter(e => e.kind === "comment"), []);
-    const sig = recs.map(e => `${e.key}:${e.hold}:${(e.paths || []).join(",")}`).join("|");
-    if (this.heldCache?.signature !== sig) {
-      const known = this.heldCache?.facts, facts = new Map();
-      for (const e of recs) {
-        const prev = known?.get(e.id), paths = e.paths || [];
-        const fact = sameArr(prev?.paths, paths) ? prev : { id: e.id, paths: [...paths] };
-        facts.set(e.id, Object.assign(fact, { hold: e.hold, reason: e.reason }));
-      }
-      this.heldCache = { signature: sig, facts, list: [...facts.values()] };
-    }
-    const { list } = this.heldCache, unread = list.filter(f => !f.read && !f.reading);
-    if (unread.length && !this.disposed) void this.readHeld(unread);
-    return list;
-  }
-
-  async readHeld(list) {
-    let changed = false;
-    for (const fact of list) fact.reading = true;
-    for (const fact of list) {
-      let complete = true;
-      for (const path of fact.paths) {
-        try {
-          const v = JSON.parse(await this.app.vault.adapter.read(path));
-          if (v?.entity !== "comment" || v.entityId !== fact.id) continue;
-          if (typeof v.at === "string" && (!fact.at || v.at < fact.at)) { fact.at = v.at; changed = true; }
-          if (typeof v.actor === "string" && !fact.actor) { fact.actor = v.actor; changed = true; }
-          const p = v.patch && typeof v.patch === "object" ? v.patch : {};
-          for (const f of TOPIC_LINK_FIELDS) if (typeof p[f] === "string" && p[f] && !fact[f]) { fact[f] = p[f]; changed = true; }
-        } catch { complete = false; }
-      }
-      fact.reading = false;
-      if (complete || (fact.tries = (fact.tries || 0) + 1) >= 3) fact.read = true;
-    }
-    if (changed && !this.disposed) {
-      this.schedule();
-      this.app.workspace.trigger("orbit-comments:changed");
-    }
-  }
-
-  heldIn(kind, id) {
-    const field = kind === "document" ? "documentId" : kind === "decision" ? "decisionId" : "taskId";
-    return this.heldComments().filter(f => f[field] === id && f.id !== id)
-      .map(f => ({ id: f.id, parentId: f.parentId || "", at: f.at || "", actor: f.actor || "", hold: f.hold, reason: f.reason }));
-  }
-
-  documentOfThread(root, path, loc, states) {
-    const gone = this.archived("document", root.id);
-    const info = safe(() => states?.stateOf(path || root.values.anchor?.path || ""), null) || { state: "unknown", path };
-    let state = info.state;
-    if (gone && ["live", "restored", "unknown"].includes(state)) state = "archived";
-    else if (!gone && state === "unknown" && (loc?.status === "attached" || loc?.status === "pending")) state = "live";
-    const kept = safe(() => this.plugin.api?.references?.recordState?.("comment", root.id)?.state === "kept", false);
-    return { state, path: info.path || path, at: info.at || null, by: info.by || null, kept };
-  }
-
-  async threads(filters = {}) {
-    const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters), asked = spec.path;
-    if (asked) spec.path = this.currentPathOf(asked);
-    if (asked && asked !== spec.path && spec.state !== "open") await this.thawThreads(asked);
-    if (!this.healthy()) throw err("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
-    if (spec.path && spec.state !== "open") await this.thawThreads(spec.path);
-    await this.refresh();
-    const listing = this.index();
-    const roots = listing.roots.filter(r => !spec.path || this.threadPath(r.id) === spec.path || this.movedPath(r.values.anchor?.path || "") === spec.path);
-    const models = (await this.threadModels(roots, listing)).filter(t => threadMatches(t, spec)).sort(byActivity);
-    const page = models.filter(t => afterCursor(t, spec.cursor)).slice(0, spec.limit), last = page.at(-1);
-    return { threads: page, next: last && models.indexOf(last) < models.length - 1 ? cursorOf(last) : null, total: models.length, revision: this.threadsRevision() };
-  }
-
-  async thawThreads(path) {
-    const spec = { kind: "thread", path };
-    try {
-      return this.journal.coldTopics?.(spec)?.count > 0
-        ? await (typeof this.plugin.thaw === "function" ? this.plugin.thaw(spec) : this.journal.thaw(spec))
-        : 0;
-    } catch (e) { this.log().error("comments.thaw-failed", e, { path }); return 0; }
-  }
-
-  async pathThreads(path, { thaw = false } = {}) {
-    if (typeof path !== "string" || !path || !this.healthy()) return [];
-    if (thaw) await this.thawThreads(path);
-    await this.refresh();
-    const listing = this.index();
-    return this.threadModels(listing.roots.filter(r => this.threadPath(r.id) === path && !this.archived("document", r.id)), listing);
-  }
-
-  async thread(id) {
-    const root = this.docRoot(id, "No document thread has this ID.", "NOT_FOUND");
-    await this.refresh();
-    return (await this.threadModels([this.comment(id) || root], this.index()))[0];
-  }
-
-  async sourceOf(path) {
-    if (typeof path !== "string" || !path) throw err("Give the document's path.", "INVALID_ARGUMENT");
-    if (archivedNote(path, this.app)) throw err("This document is archived; agents do not comment there.", "HIDDEN_PATH");
-    const readDoc = async () => {
-      const d = this.workspace.documents.get(path);
-      return d && this.validDocument(d) ? { doc: d, raw: await this.app.vault.read(d.file) } : null;
-    };
-    let found = await readDoc();
-    if (!found || digest(found.raw) !== found.doc.source.documentHash) { await this.workspace.scan(); found = await readDoc(); }
-    if (!found) throw err("This document does not exist or is outside the shared workspace.", "NOT_FOUND");
-    const hash = digest(found.raw);
-    if (hash !== found.doc.source.documentHash) throw err("The document changed while it was read. Try again.", "CONFLICT");
-    return { doc: found.doc, raw: found.raw, hash };
-  }
-
-  async select({ path, selector } = {}) {
-    const { doc, raw, hash } = await this.sourceOf(path), text = normalized(raw), target = selectors().resolveSelector(raw, selector);
-    const whole = target.mode === "document";
-    return {
-      path: doc.source.path, documentHash: hash, mode: target.mode, from: whole ? 0 : target.from, to: whole ? 0 : target.to,
-      startLine: whole ? null : lineAt(text, target.from) + 1,
-      endLine: whole ? null : lineAt(text, Math.max(target.from, target.to - 1)) + 1,
-      quote: whole ? "" : origins().excerpt(text, target.from, target.to), length: whole ? 0 : target.to - target.from,
-    };
-  }
 
   async post(input = {}) {
     this.refuseChosenAuthors(input);
     const { path, selector, text, agent } = input, known = agentIdentity().validateAgent(agent);
     if (typeof text !== "string" || !text.trim()) throw err("Write the comment's text.", "INVALID_ARGUMENT");
-    const { doc, raw, hash } = await this.sourceOf(path), target = selectors().resolveSelector(raw, selector), whole = target.mode === "document";
+    const { doc, raw, hash } = await this.threadReader.sourceOf(path), target = selectors().resolveSelector(raw, selector), whole = target.mode === "document";
     const anchor = await this.capture({ path: doc.source.path, expectedHash: hash, from: whole ? 0 : target.from, to: whole ? 0 : target.to, mode: target.mode === "structure" ? "structure" : "text" });
-    return this.thread((await this.add({ topicKind: "document", text, anchor, expectedSourceHash: hash, agent: known })).id);
+    return this.threadReader.thread((await this.add({ topicKind: "document", text, anchor, expectedSourceHash: hash, agent: known })).id);
   }
 
   async reply(input = {}) {
@@ -1470,13 +1205,13 @@ class CommentsService {
     if (!parent || parent.values.documentId !== threadId) throw err("The comment you answer is not in this thread.", "NOT_FOUND");
     const located = this.sourceFor(root.values, threadId);
     if (!located) throw err("The thread's document is gone or ambiguous; a reply needs the document.", "CONFLICT");
-    const { hash } = await this.sourceOf(located.source.path);
+    const { hash } = await this.threadReader.sourceOf(located.source.path);
     await this.add({
       topicKind: "document", topicId: threadId, parentId: parent.id, text,
       expectedTopicHeads: parent === root ? [...expectedHeads] : [...root.heads],
       expectedParentHeads: [...expectedHeads], expectedSourceHash: hash, agent: known,
     });
-    return this.thread(threadId);
+    return this.threadReader.thread(threadId);
   }
 
   async setState(input = {}) {
@@ -1489,11 +1224,11 @@ class CommentsService {
     if (!rec || !rec.values.documentId) throw err("No document comment has this ID.", "NOT_FOUND");
     const rootId = rec.values.documentId, root = this.comment(rootId);
     if (!root) throw err("No document thread has this ID.", "NOT_FOUND");
-    const located = this.sourceFor(root.values, rootId), src = located ? await this.sourceOf(located.source.path) : null;
+    const located = this.sourceFor(root.values, rootId), src = located ? await this.threadReader.sourceOf(located.source.path) : null;
     const rev = { expectedHeads: [...expectedHeads], expectedTopicHeads: [...root.heads], ...(src ? { expectedSourceHash: src.hash } : {}), agent: known };
     if (fields[0] === "resolved") await this.resolve(id, input.resolved, rev);
     else await this.edit(id, { deleted: input.deleted }, rev);
-    return this.thread(rootId);
+    return this.threadReader.thread(rootId);
   }
 
   dispose() {
