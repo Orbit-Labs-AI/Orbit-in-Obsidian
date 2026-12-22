@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { HistoryStore, entryOf, PACK_ROOT } = require("../history-store.js");
+const sandbox = require("./load.cjs").createSandbox({});
+const { HistoryStore, entryOf, PACK_ROOT } = sandbox.require(require.resolve("../history-store.js"));
+const { compactHistory } = sandbox.require(require.resolve("../history-compact.js"));
 const { recordAt } = require("../../orbit-core/collab/store-layout.js");
 
 const recordOf = (n, id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`) => ({
@@ -17,6 +19,8 @@ function memoryAdapter(records) {
   return {
     files,
     listings,
+    async write(path, text) { files.set(path, text); },
+    async remove(path) { files.delete(path); },
     async exists(path) { return files.has(path) || folders().some(folder => folder === path || folder.startsWith(`${path}/`)); },
     async list(folder) {
       listings.push(folder);
@@ -30,7 +34,33 @@ function memoryAdapter(records) {
   };
 }
 
+function observed(n, ids, from = "todo", to = "done", observedBy = "alice") {
+  const side = status => ids.map(id => ({ id, values: { status } }));
+  return { ...recordOf(n), at: new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString(), observedBy,
+    action: "source-observation", actor: null, taskId: "", before: side(from), after: side(to), changes: "fields" };
+}
+
 describe("HistoryStore", () => {
+  it("compaction keeps a task being checked, reopened and checked again but drops another observer's duplicate per item", async t => {
+    const records = [observed(1, ["task", "other"]), observed(2, ["task"], "done", "todo"), observed(3, ["task", "other"], "todo", "done", "bob")];
+    const store = new HistoryStore(memoryAdapter(records));
+    t.after(() => store.dispose());
+    const result = await compactHistory(store, { ignored: async () => false });
+    assert.deepEqual((await store.query("task")).map(r => r.after[0].values.status), ["done", "todo", "done"]);
+    assert.equal((await store.query("other")).length, 1);
+    assert.deepEqual([result.removed, result.records.duplicateItems, result.records.duplicate], [3, 1, 0]);
+  });
+
+  it("neither a packed change nor an explicit action can be skipped when deciding if an observation is a duplicate", async t => {
+    const ids = ["packed", "explicit", "twice"];
+    const action = { ...recordOf(2), at: observed(2, []).at, action: "task-update-completed", taskId: "explicit" };
+    const store = new HistoryStore(memoryAdapter([observed(1, ids), action, observed(4, ids)]));
+    t.after(() => store.dispose());
+    await store.writePack("alice", [observed(3, ["packed"], "done", "todo")], observed(5, []).at);
+    await compactHistory(store, { ignored: async () => false });
+    assert.deepEqual(await Promise.all(ids.map(async id => (await store.query(id)).length)), [3, 3, 1]);
+  });
+
   it("answers a query from a recent listing that no vault event outdated", async () => {
     const adapter = memoryAdapter([recordOf(1), recordOf(2)]), store = new HistoryStore(adapter);
     assert.equal((await store.query("task-1")).length, 2);
