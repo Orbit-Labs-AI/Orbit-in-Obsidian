@@ -33,7 +33,7 @@ function createLedger() {
   };
 }
 
-function createDevice({ spec, lab, clock, names, random, ledger, settings, hooks }) {
+function createDevice({ spec, lab, clock, names, random, ledger, settings, hooks, land }) {
   const { name, login = name, offsetMs = 0 } = typeof spec === "string" ? { name: spec } : spec;
   const folder = lab.clone(login, name);
   const disk = openFolderDisk(folder, { home: lab.root, clock, now: () => clock.now() + offsetMs, owner: name, names });
@@ -47,7 +47,7 @@ function createDevice({ spec, lab, clock, names, random, ledger, settings, hooks
     const sandbox = loader.createSandbox({}, { builtins: { fs: disk.fs }, globals: time.globals() });
     const { SyncEngine } = sandbox.source("orbit-sync/src/engine.js");
     const { createGit } = sandbox.source("orbit-sync/src/git.js");
-    const git = createGit({ execFile: runner.execFile, cwd: folder, binary: "git", env: lab.env, clock: time });
+    const git = createGit({ execFile: runner.execFile, cwd: folder, binary: "git", env: lab.env, clock: time, ...(land ? { land: work => land(device, work) } : {}) });
     engine = new SyncEngine({ git, fs: disk.fs.promises, root: folder, clock: time, settings: { ...ENGINE_SETTINGS, ...settings }, hooks: typeof hooks === "function" ? hooks(device) : { ...hooks } });
   };
 
@@ -130,13 +130,13 @@ function randomEdit(device, random, serial) {
   return `${device.name} ${kind}s a line in ${path}`;
 }
 
-export async function createTeam(t, { devices = ["maint", "bob", "carol"], files, clock = createClock(), seed = defaultSeed(), settings = {}, hooks = {}, names = createNames() } = {}) {
+export async function createTeam(t, { devices = ["maint", "bob", "carol"], files, clock = createClock(), seed = defaultSeed(), settings = {}, hooks = {}, land = null, names = createNames() } = {}) {
   const lab = createGitLab(t, files ? { files } : {});
   const random = createRandom(seed);
   const ledger = createLedger();
   let count = 0;
   const serial = () => { count += 1; return String(count).padStart(4, "0"); };
-  const members = devices.map(spec => createDevice({ spec, lab, clock, names, random, ledger, settings, hooks }));
+  const members = devices.map(spec => createDevice({ spec, lab, clock, names, random, ledger, settings, hooks, land }));
   const byName = new Map(members.map(device => [device.name, device]));
 
   const team = {
