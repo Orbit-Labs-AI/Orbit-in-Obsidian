@@ -224,7 +224,9 @@ class MemberFolders {
     if (!e?.path) return des[`${k}Folder`];
     if (actor !== l) return e.path;
     const pp = dirOf(e.path), n = e.path.slice(pp ? pp.length + 1 : 0);
-    return n.endsWith(` (@${l})`) ? `${pp ? `${pp}/` : ""}${lbl} (@${l})` : e.path;
+    const next = `${lbl} (@${l})`;
+    if (!n.endsWith(` (@${l})`) || kOf(next) === kOf(n)) return e.path;
+    return pp ? `${pp}/${next}` : next;
   }
   async settleEds(a) {
     const ws = this.app.workspace, v = this.app.vault;

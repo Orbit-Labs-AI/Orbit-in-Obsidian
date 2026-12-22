@@ -262,6 +262,22 @@ test("existing handwritten and equivalent-name folders are not adopted or overwr
   await assert.rejects(g.helper.ensure("alice"), /equivalent/); assert.equal(g.renames.length, 0);
 });
 
+test("an equivalent alias keeps the exact spelling of both owned folders without a rename", async () => {
+  const f = fixture(), old = await f.helper.ensure("alice");
+  f.state.alwaysUpdateLinks = false;
+  for (const label of ["alice chen", "Ａｌｉｃｅ Chen"]) {
+    await f.helper.preflightAlias("alice", label, { live: false });
+    await f.helper.preflightAlias("alice", label);
+    f.state.members[0].label = label;
+    const again = await f.helper.ensure("alice");
+    assert.equal(again.memberFolder, old.memberFolder);
+    assert.equal(again.weeklyFolder, old.weeklyFolder);
+    assert.equal(f.renames.length, 0);
+  }
+  f.files.get(`${old.memberFolder}/${MARKER}`).raw = "{}";
+  await assert.rejects(f.helper.preflightAlias("alice", "alice chen"), /ownership cannot be proved/);
+});
+
 test("safe alias changes use Obsidian renameFile and preserve personal notes and task data", async () => {
   const f = fixture(), old = await f.helper.ensure("alice");
   await f.app.vault.create(old.tasksPath, "Hand-edited task content");
