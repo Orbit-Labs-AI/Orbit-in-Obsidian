@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MINUTE, PAGE, pageText, reviewTeam } from "./helpers/review-team.mjs";
 import { recordedHistory } from "./helpers/review-history.mjs";
 
-const OLD = "Docs/report W50.md", UNREAD = "Nobody has read this";
+const OLD = "Docs/report W50.md", UNREAD = "Nobody has read this", REWRITTEN = "Rewritten from top to bottom";
 const check = (device, path) => device.run(reviews => reviews.check(path));
 
 async function approvedReport(t, options) {
@@ -193,16 +193,34 @@ test("an approved report that an agent writes anew with a line of its own waits 
   for (const device of team.devices) assert.equal(device.row().decisionId, decisionId);
 });
 
-test("a page whose rename Git missed keeps its review, and a copy made later does not get it", async t => {
+test("a page whose rename Git missed, since it was rewritten as well, keeps its review, and a copy made later does not get it", async t => {
   const session = await approvedReport(t), { alice, git } = session, COPY = "Docs/copy.md";
   alice.rename(PAGE, OLD);
+  alice.edit(text => text.replace("Body", REWRITTEN), OLD);
   await git.commit(["D", PAGE], ["A", OLD]);
   await shows(session, OLD, "approved, round 1");
-  alice.write(COPY, alice.text(OLD).replace("Body", UNREAD));
+  alice.write(COPY, alice.text(OLD).replace(REWRITTEN, UNREAD));
   await git.commit(["A", COPY]);
   alice.remove(OLD);
   await git.commit(["D", OLD]);
   await waits(session, COPY);
+});
+
+test("a verdict on a page that was just renamed again stays with it, although Git missed its first rename and another page has the old name", async t => {
+  const session = await approvedReport(t), { alice, bob, git } = session, NEXT = "Docs/report W51.md";
+  alice.rename(PAGE, OLD);
+  alice.edit(text => text.replace("Body", REWRITTEN), OLD);
+  await git.commit(["D", PAGE], ["A", OLD]);
+  alice.write(PAGE, pageText(["bob"], { body: UNREAD }));
+  await git.commit(["A", PAGE]);
+  await alice.run(reviews => reviews.request(OLD));
+  await git.commit(["M", OLD]);
+  bob.rename(OLD, NEXT);
+  await bob.step("changes-requested", { file: NEXT, expected: "pending" });
+  assert.deepEqual([bob.review(NEXT), bob.review()], ["changes-requested, round 2", "pending, round 1"], "before the commit as well");
+  await git.commit(["R", OLD, NEXT]);
+  await shows(session, NEXT, "changes-requested, round 2");
+  await waits(session, PAGE);
 });
 
 test("an approval is not confirmed before the history of the page has been read", async t => {

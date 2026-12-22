@@ -50,7 +50,7 @@ function pageOfReview(decision, holders, { locate = path => path, reviewAt = () 
   if (page && (left || (isAtName && !ends.length))) return found(successorOf({ named, own, began, left }, holders, { history, reviewAt }) || page);
   const heirs = heirsOf({ named, own, began, ends }, holders, history);
   if (heirs.length) return found(heirs.length === 1 ? heirs[0] : "");
-  if (isAtName && ends.every(({ at }) => at < lastStepAt(decision))) return found(page);
+  if (isAtName && holders.includes(page) && ends.every(({ at }) => at < lastStepAt(decision))) return found(page);
   const unread = isAtName || !ends.length ? holders.filter(path => !birthOf(history.eventsOf(path), path)) : [];
   return unread.length === 1 ? found(unread[0], false) : found("");
 }
