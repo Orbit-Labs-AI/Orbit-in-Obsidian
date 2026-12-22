@@ -658,7 +658,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
       draft = {
         choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []), otherText: own?.values.otherText || "",
-        dirty: false, resolve: false, revision: this.ownRevision, seenRevision: this.ownRevision,
+        actor: this.actor, dirty: false, resolve: false, revision: this.ownRevision, seenRevision: this.ownRevision,
       };
       this.drafts.set(this.actor, draft);
     }
@@ -718,13 +718,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
       onEscape: () => this.closeDialog?.(),
     }), "Shared with your ballot.");
     this.ballotActions = el(this.otherField, "div", "od-flex");
-    this.saveButton = kb(this.ballotActions, "Save answer", () => this.act(this.saveButton, () => this.saveBallot(false), this.ballotStatus), "ps", "", "save-answer");
+    this.saveButton = kb(this.ballotActions, "Save answer", () => this.submitBallot(this.saveButton), "ps", "", "save-answer");
     this.dirtyLabel = el(this.ballotActions, "span", "od-sub", "", { role: "status" });
     const yours = el(this.ballotEl, "div", "od-flex od-note od-mt");
     this.ballotSaved = el(yours, "span", "");
     this.saveAgainButton = kb(yours, "Save again", () => this.saveDraft(), "ps", "", "save-again", { hidden: true });
-    this.confirmButton = kb(yours, "Keep my choice", () => this.act(this.confirmButton, () => this.recastBallot(), this.ballotStatus), "ps", "check", "keep-choice", { hidden: true });
-    this.withdrawButton = kb(yours, "Withdraw", () => this.act(this.withdrawButton, () => this.saveBallot(true), this.ballotStatus), "qs", "", "withdraw");
+    this.confirmButton = kb(yours, "Keep my choice", () => this.submitBallot(this.confirmButton, { recast: true }), "ps", "check", "keep-choice", { hidden: true });
+    this.withdrawButton = kb(yours, "Withdraw", () => this.submitBallot(this.withdrawButton, { withdrawn: true }), "qs", "", "withdraw");
     this.ballotStatus = feedbackLine(this.ballotEl);
     this.ownConflictEl = el(this.ballotDetails, "div");
     this.ownConflictRevision = undefined;
@@ -739,6 +739,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
+  ballotAtPress() {
+    if (this.draft && !this.busy) this.draft.revision = this.ownRevision;
+    return this.draft;
+  }
+
+  submitBallot(button, { withdrawn = false, recast = false } = {}) {
+    const draft = this.ballotAtPress();
+    return this.act(button, () => this.saveBallot(withdrawn, { draft, recast }), this.ballotStatus);
+  }
+
   choose(id, v) {
     if (this.review) return this.act(null, () => this.reviewVerdict(id), this.ballotStatus);
     if (isReviewDecision(v)) return this.g(() => { throw new Error("Answer a review on its page: approve it or request changes."); }, this.ballotStatus);
@@ -750,8 +760,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       choices.clear();
       choices.add(id);
     } else if (!choices.delete(id)) choices.add(id);
-    if (!this.busy) this.draft.revision = this.ownRevision;
-    Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
+    Object.assign(this.ballotAtPress(), { choices, dirty: true, version: (this.draft.version || 0) + 1 });
     if (choices.has("other") && !this.draft.otherText.trim()) {
       this.clearBallot(true);
       this.refresh();
@@ -779,8 +788,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (same && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
     if (hasConflicts(own) && !draft.resolve) { this.refresh(); this.say(P.CONFIRM_CONFLICTS, null, this.ballotStatus, "error"); return; }
     const version = draft.saving = draft.version || 0, retry = this.returnsToSaved(draft) ? "Your vote was not saved: {message} Choose the option again to retry." : "Your vote was not saved: {message}";
-    const expected = draft.revision;
-    return this.act(null, () => this.saveBallot(!choices.length, { expected }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
+    return this.act(null, () => this.saveBallot(!choices.length, { draft }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
       .finally(() => { if (draft.saving === version) { draft.saving = null; if (this.alive) this.refresh(); } });
   }
 
@@ -900,11 +908,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  async saveBallot(withdrawn, { recast = false, expected = this.ownRevision } = {}) {
-    if (!(this.canEdit || this.canVote) || !this.actor || (!recast && !this.draft) || this.busy) return;
+  async saveBallot(withdrawn, { recast = false, draft = this.ballotAtPress() } = {}) {
+    if (!(this.canEdit || this.canVote) || !this.actor || !draft || this.busy) return;
+    P.must(!draft.actor || draft.actor === this.actor, BALLOT_STALE);
     clearTimeout(this.ballotTimer);
     this.ballotTimer = null;
-    const draft = this.draft, version = draft?.version || 0, resolve = !recast && draft.resolve;
+    const expected = draft.revision, version = draft.version || 0, resolve = !recast && draft.resolve;
     const choices = recast || withdrawn ? [] : [...draft.choices];
     const patch = recast ? null : { decisionId: this.id, choices, otherText: !withdrawn && choices.includes("other") ? draft.otherText : "", withdrawn };
     if (!recast) {
@@ -948,15 +957,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
         P.must(V.sameHeads(latest?.heads, (written || result)?.heads), BALLOT_STALE);
         this.ownBallot = latest;
         this.ownRevision = V.revision(latest);
+        Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
       }
       if (recast || (draft.version || 0) === version) this.drafts.delete(actor);
-      else Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
       saved = true;
       this.say(!recast && withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your vote was saved.", null, this.ballotStatus);
     });
   }
-
-  recastBallot() { return this.saveBallot(false, { recast: true }); }
 
   renderVotes(v, d, tally, api) {
     const pre = (tally.ballots || []).filter(b => b.preEdit), voided = tally.void || [];
