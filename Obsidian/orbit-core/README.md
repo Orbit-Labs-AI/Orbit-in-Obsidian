@@ -32,6 +32,8 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 | `node/` | Verified temp-file SHA-256 CLI bridge transport (`agent.mjs`, requests of at most 1 MiB, `0700` temp directory) avoiding `obsidian eval` inline chunk truncation, the Git reader (`git-history.js`), the Git binary rules (`git-binary.js`: trusted locations, the clean environment, the macOS shim resolved once) and `git-ignores.js`. |
 | `test/` | Node unit tests covering bundler resolution, capability boundaries, diagnostics redaction/sleep-guard, motion and kit-stylesheet rules, the named-import check (`core-named-imports.test.mjs`) and core utilities. |
 
+Account state keeps entries dated more than 24 hours ahead without applying them. The next read or edit after the clock catches up includes them again, except for versions a newer action superseded.
+
 ## Build and Verification
 
 From the repository root (Node.js 22.19+):

@@ -36,7 +36,6 @@ class HeldFiles {
   constructor(config) {
     this.config = config;
     this.publishes = new Map();
-    this.restores = new Map();
     this.headBlobMemo = null;
     this.heldSettled = false;
   }
@@ -252,7 +251,7 @@ class HeldFiles {
     return done;
   }
   async letGo(paths) {
-    for (const p of paths) { this.clearTold(p); this.problems.delete(`restore-${p}`); }
+    for (const p of paths) { this.config.undoAttempts.forget(p); this.clearTold(p); this.problems.delete(`restore-${p}`); }
     await this.held.drop(paths);
   }
 
@@ -292,7 +291,8 @@ class HeldFiles {
       plans.push(plan);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
-    const updated = new Set([...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)].map(p => this.buildOf(p)).filter(Boolean));
+    const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
+    const updated = new Set(applied.filter(p => earlier.has(p) && heads.has(p) && earlier.get(p) !== heads.get(p)).map(p => this.buildOf(p)).filter(Boolean));
     for (const [p, entry] of this.held.list()) {
       if (entry.reason !== "load-failed" || !updated.has(this.buildOf(p)) || paths.includes(p) || !(await this.judgeHead(p, context)).passes) continue;
       if (this.buildOf(p) === this.selfId) plans.push({ path: p, entry: { head: entry.head, disk: entry.disk, reason: "waiting" }, write: false });
@@ -366,10 +366,9 @@ class HeldFiles {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);
         } else if (step === "restore") {
-          const tries = (this.restores.get(p) || 0) + (back?.has(p) ? 0 : 1);
-          this.restores.set(p, tries);
-          if (tries > TRIES_PER_SESSION && entry.reason !== "untrusted") this.problems.set(`loop-${p}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path: p }));
-          else if (await this.putHeld(p, entry, state.disk)) {
+          const done = !back?.has(p) && entry.reason !== "untrusted" ? this.config.undoAttempts.plan(p, state.disk, entry.disk) : undefined;
+          if (done !== null && await this.putHeld(p, entry, state.disk)) {
+            done?.();
             if (!this.problems.has(this.toldKey(p, entry))) this.tellHeld(p, entry, { login: verdict?.login, quiet: true });
             if (first && id && this.app.plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
           }
@@ -409,6 +408,7 @@ class HeldFiles {
   shownHeld(p) { return { path: p, reason: SHOWN[this.held.get(p)?.reason] || "" }; }
   async settleConfig({ lent = null, back = null } = {}) {
     await this.config.ensureState();
+    if (!lent?.size && !back) await this.config.checkTeamFiles();
     for (const key of this.problems.keys()) {
       if (key.startsWith("held-") && !await this.adapter.exists(key.slice(5)).catch(() => true)) this.problems.delete(key);
     }
@@ -419,8 +419,13 @@ class HeldFiles {
   }
   async settleAtStart() {
     const engine = this.plugin.engine, local = this.plugin.local;
-    if (!this.git || !this.held.size || typeof engine?.exclusive !== "function" || engine.busy?.() || local?.letObsidianGit || local?.enabled === false) return;
-    try { await engine.exclusive(() => this.settleHeld()); } catch (e) { this.config.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
+    if (!this.git || typeof engine?.exclusive !== "function" || engine.busy?.() || local?.letObsidianGit || local?.enabled === false) return;
+    try {
+      await engine.exclusive(async () => {
+        await this.config.checkTeamFiles();
+        if (this.held.size) await this.settleHeld();
+      });
+    } catch (e) { this.config.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
   }
   async adoptFromEarlierBuild(stage, entries) {
     if (this.held.known) return [];
