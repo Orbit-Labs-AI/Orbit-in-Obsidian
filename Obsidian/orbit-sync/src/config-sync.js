@@ -929,6 +929,7 @@ class ConfigSync {
       const checked = await checkBuilds(groups, manifests, {
         git: this.git, head, listings, history, next: this.buildHistory,
         read: (p, blobs) => this.buildCandidate(p, blobs),
+        currentManifests: () => this.trustManifests(ctx),
         committed: p => this.headFactsFor(p, ctx),
         verify: p => this.verifyObsidian(p, { context: ctx, checkWorktree: false }),
       });
@@ -1019,7 +1020,10 @@ class ConfigSync {
       }
     }
     this.beforeRevert = new Map();
-    for (const p of res.revert) this.beforeRevert.set(p, p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null);
+    for (const { id, blobs } of res.checkedReverts || []) for (const p of blobs.keys()) this.beforeRevert.set(p, { plugin: id });
+    for (const p of res.revert) {
+      if (!this.beforeRevert.has(p)) this.beforeRevert.set(p, { text: p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null });
+    }
     return res;
   }
 
@@ -1029,7 +1033,10 @@ class ConfigSync {
     const before = this.beforeRevert || new Map();
     this.beforeRevert = null;
     for (const p of paths) {
-      if (!this.told.has(p) && await this.userChange(p, before.get(p))) {
+      const { plugin, text } = before.get(p) || {};
+      if (plugin) {
+        this._notice(`restored-build:${plugin}`, t("Orbit Sync restored {plugin} to the build in the team manifest; to use an older build, update the manifest along with the files.", { plugin }), 8000);
+      } else if (!this.told.has(p) && await this.userChange(p, text)) {
         this._notice(p, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: p.split("/").pop() }), 8000);
       }
     }

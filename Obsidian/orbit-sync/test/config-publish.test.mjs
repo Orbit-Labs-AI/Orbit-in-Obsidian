@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import nodePath from "node:path";
 import { require } from "./config-fixtures.mjs";
-import { createTeam, build, listOf, release, file, syncFile, SYNC, MANIFEST, LIST } from "./held-device.mjs";
+import { createTeam, build, listOf, release, file, syncFile, notices, SYNC, MANIFEST, LIST } from "./held-device.mjs";
 
 const { configureI18n } = require("../../orbit-core/runtime/i18n");
 configureI18n(() => "en");
@@ -44,6 +44,28 @@ test("an updater's whole build stays local until the team manifest approves it, 
   for (const p of paths) assert.equal(remote(p), files("v2")[p]);
   assert.equal(remote(MANIFEST), manifest("v2"));
   assert.ok(!config.status().problems.some(text => /example.*manifest/i.test(text)));
+});
+
+test("a plugin waiting for its listing does not hold back a complete release in the same manifest", async t => {
+  const { write, cycle, remote, read } = setup(t, release({ example: "v1", other: "v1" }));
+  write(build("other", "v2").files);
+  await cycle();
+  const released = listOf({ example: "v2", other: "v1" });
+  write({ ...files("v2"), ...released });
+  await cycle();
+  await cycle();
+  assert.equal(remote(file("other")), "other v1\n");
+  assert.equal(read(file("other")), "other v2\n");
+  for (const p of paths) assert.equal(remote(p), files("v2")[p]);
+  assert.equal(remote(MANIFEST), released[MANIFEST]);
+});
+
+test("a manifest changing a waiting plugin's listing cannot go out with just the other plugin's build", async t => {
+  const original = release({ example: "v1", other: "v1" });
+  const { write, cycle, remote } = setup(t, original);
+  write({ ...build("other", "v2").files, ...files("v2"), ...listOf({ example: "v2", other: "v3" }) });
+  await cycle();
+  for (const p of Object.keys(original)) assert.equal(remote(p), original[p]);
 });
 
 test("a maintainer's pending update survives plugin verification before the first commit", async t => {
@@ -87,6 +109,8 @@ test("an older build on a maintainer's device goes back to the approved commit i
     assert.equal(read(p), files("v2")[p]);
     assert.equal(remote(p), files("v2")[p]);
   }
+  assert.equal(notices.filter(text => /example.*manifest/i.test(text)).length, 1);
+  assert.ok(!notices.some(text => /managed by @maint/.test(text)));
 });
 
 test("only files from the same earlier revision count as an old local build", async t => {
