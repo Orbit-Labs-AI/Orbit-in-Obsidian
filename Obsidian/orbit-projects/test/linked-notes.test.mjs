@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import { issue } from "./helpers/fake-github.mjs";
 import { createMockApp } from "./helpers/mock-env.mjs";
@@ -43,6 +44,15 @@ test("a scan invalidated during a read cannot restore an old backlink or erase a
   assert.equal(current.length, 1);
   assert.equal((await index.notesFor("Docs", repo, 2)).length, 1);
   assert.equal((await index.notesFor("Docs", repo, 1)).length, 0);
+});
+
+test("a clock correction lets a new linked note appear on the next scan", async () => {
+  const clock = createClock(), app = createMockApp({ files: { [path]: cardUrl } });
+  const index = createLinkIndex({ app, now: clock.now });
+  assert.equal((await index.notesFor("Docs", repo, 1)).length, 1);
+  app._files.set("Docs/B.md", cardUrl);
+  clock.shiftWallClock(-3600_000);
+  assert.equal((await index.notesFor("Docs", repo, 1)).length, 2);
 });
 
 test("a change to another file during a scan does not hide the item's linked notes", async () => {

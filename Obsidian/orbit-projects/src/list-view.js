@@ -2,6 +2,7 @@
 
 const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
 const { keyedList } = require("../../orbit-core/ui/keyed-list");
@@ -151,8 +152,7 @@ class ListPanel {
     if (key && this.requestedKey !== key && this.view.shownNow()) {
       const known = this.view.loadedKeys.has(key);
       this.requestedKey = key;
-      const at = this.stored()?.fetchedAt || 0;
-      if (!known || !at || Date.now() - at >= REVALIDATE_AFTER_MS) void this.loadNow();
+      if (!known || cacheAge(this.stored()?.fetchedAt) >= REVALIDATE_AFTER_MS) void this.loadNow();
     }
     this.surface.update(this.snapshot());
   }
