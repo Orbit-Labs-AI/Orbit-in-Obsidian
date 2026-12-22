@@ -1708,7 +1708,7 @@ class DecisionModal extends Modal {
   onClose() {
     const { plugin, id } = this, author = this.child?.actor;
     plugin.modals.delete(this);
-    void this.pane?.leave().then(editDraft => { if (editDraft) plugin.offerDraft(this.contentEl, author, () => plugin.openDecision(id, { editDraft })); });
+    void this.pane?.leave().then(editDraft => { if (editDraft) plugin.offerDraft(this.contentEl, [author], () => plugin.openDecision(id, { editDraft })); });
   }
 }
 
