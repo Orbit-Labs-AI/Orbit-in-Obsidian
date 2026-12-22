@@ -7,7 +7,7 @@ status: review
 
 # 身份归属与自动同步指南
 
-[English](../../en-US/orbit-collab/identity-and-sync.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md) · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md)
+[English](../../en-US/orbit-collab/identity-and-sync.md) | 简体中文 · [架构](../../../agent/orbit-collab/architecture.zh-CN.md) · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
 > 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
