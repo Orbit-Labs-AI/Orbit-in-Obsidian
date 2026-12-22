@@ -282,3 +282,37 @@ test("a changed published target replaces its path and action even with the same
   click(h.env, row.querySelector('[data-action="github"]'));
   assert.equal(opened, "https://github.com/o/s/pull/4");
 });
+
+test("an unbound deep link never reveals the current project's same-numbered issue", async t => {
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  t.after(() => h.close());
+  let reveals = 0;
+  h.app.workspace.getLeavesOfType = () => [{ view: h.view }];
+  h.app.workspace.revealLeaf = async () => { reveals++; };
+  await h.plugin.openItem("gone/project", 1);
+  await h.settle();
+  assert.equal(reveals, 0);
+  assert.ok(!h.view.item);
+  await assert.rejects(h.plugin.open({ project: "gone", number: 1 }));
+  await assert.rejects(h.plugin.open({ project: "demo", repo: "o/s", number: 1 }));
+  await h.plugin.openItem("O/R", 1);
+  await h.settle();
+  assert.equal(h.view.item.repo, repo);
+  h.plugin.applyBindings(JSON.stringify({ schema: 1, projects: { demo: { ...nested.projects.demo, repo: "o/s" } } }));
+  await h.settle();
+  assert.ok(!h.view.item && !h.view.detail);
+  assert.ok(!h.fake.log.some(call => call.path.endsWith("/o/s/issues/1")));
+});
+
+test("a binding replaced during reveal cannot redirect an item request", async t => {
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: {}, "o/s": {} } });
+  t.after(() => h.close());
+  h.app.workspace.getLeavesOfType = () => [{ view: h.view }];
+  h.app.workspace.revealLeaf = async () => {
+    h.plugin.applyBindings(JSON.stringify({ schema: 1, projects: { demo: { ...nested.projects.demo, repo: "o/s" } } }));
+  };
+  await h.plugin.openItem(repo, 1);
+  await h.settle();
+  assert.ok(!h.view.detail && !h.view.item);
+  assert.ok(!h.fake.log.some(call => call.path.endsWith("/o/s/issues/1")));
+});

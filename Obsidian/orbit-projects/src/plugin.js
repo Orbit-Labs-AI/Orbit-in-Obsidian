@@ -653,7 +653,10 @@ class OrbitProjectsPlugin extends Plugin {
 
   async open({ project, repo, number } = {}) {
     if (!this.active) return null;
-    const target = (project && this.project(project)) || (repo && this.projectOfRepo(repo)) || null;
+    const target = project !== undefined ? this.project(project) : repo !== undefined ? this.projectOfRepo(repo) : null;
+    if ((project !== undefined && !target) || (repo !== undefined && (!target || target.repo.toLowerCase() !== String(repo).toLowerCase()))) {
+      throw new Error(t("This project or repository is no longer bound; nothing was opened."));
+    }
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = this.settings.openIn === "right" ? this.app.workspace.getRightLeaf(false) : this.app.workspace.getLeaf("tab");
@@ -662,13 +665,15 @@ class OrbitProjectsPlugin extends Plugin {
     }
     await this.app.workspace.revealLeaf(leaf);
     await leaf.loadIfDeferred?.();
+    if (!this.active) return null;
+    if (target && this.project(target.id)?.repo !== target.repo) throw new Error(t("The project changed; choose the item again."));
     const view = leaf.view?.getViewType?.() === VIEW_TYPE ? leaf.view : null;
     if (view && (target || number !== undefined)) {
       view.show({ ...(target ? { project: target.id } : {}), ...(number !== undefined ? { number: Number.isInteger(number) ? number : null } : {}) });
     }
     return view;
   }
-  openItem(repo, number) { const p = this.projectOfRepo(repo); return this.run(() => this.open(p ? { project: p.id, number } : { repo, number })); }
+  openItem(repo, number) { return this.run(() => this.open({ repo: repo || "", number })); }
   rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
   changed(reason, keys = []) { if (this.active) this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] }); }

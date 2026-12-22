@@ -22,6 +22,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Replace {path} on {branch}?": "要替换 {branch} 上的 {path} 吗？",
   "The file on GitHub differs from this page. Check it before replacing it.": "GitHub 上的文件与此页面不同，请核对后再替换。",
   "Replace file": "替换文件",
+  "This project or repository is no longer bound; nothing was opened.": "项目或仓库已解绑，没有打开任何条目。",
   "The project changed; choose the item again.": "项目已变更，请重新选择条目。",
   "The project bindings changed. Reopen the binding and try again.": "项目绑定已变更，请重新打开绑定窗口再试。",
   "The project bindings could not be read. Check the file and try again.": "无法读取项目绑定，请检查文件后重试。",

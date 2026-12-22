@@ -1,6 +1,6 @@
 "use strict";
 
-const { ItemView, TFile } = require("obsidian");
+const { ItemView, TFile, Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
@@ -99,6 +99,15 @@ class ProjectsView extends ItemView {
     const p = this.plugin;
     return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null;
   }
+  checkDetail() {
+    if (!this.detail) return;
+    const project = this.current();
+    if (project && project.id === this.detail.project && project.repo === this.detail.repo) return;
+    this.detail = null;
+    this.item?.dispose();
+    this.item = null;
+    new Notice(t("The project changed; choose the item again."));
+  }
   mode() {
     const p = this.plugin;
     return p.identityPending() ? "identity" : !p.hasProjects() ? "none" : !p.settings.source ? "connect" : this.detail ? "item" : "list";
@@ -182,6 +191,7 @@ class ProjectsView extends ItemView {
     if (!this.shownNow() && !this.cancelVisible) {
       this.cancelVisible = whenVisible(this, () => { this.cancelVisible = null; this.invalidate(); });
     }
+    this.checkDetail();
     const mode = this.mode();
     const project = this.current();
     this.drawHeader(mode, project);
@@ -451,6 +461,7 @@ class ProjectsView extends ItemView {
   onChanged(d) {
     const { reason = "", keys = [] } = d && typeof d === "object" ? d : {};
     if (this.closed || IGNORED_REASONS.has(reason)) return;
+    if (reason === "bindings") this.checkDetail();
     if (this.builtLanguage !== language()) { this.relabel(); return; }
     const p = this.current();
     if (["lists", "items", "links", "repos"].includes(reason)) {
@@ -552,16 +563,18 @@ class ProjectsView extends ItemView {
   refresh(force = false) { return this.revalidate({ force: Boolean(force) }); }
 
   show({ project, number } = {}) {
+    if (project !== undefined && !this.plugin.project(project)) throw new Error(t("This project or repository is no longer bound; nothing was opened."));
     const changed = typeof project === "string" && Boolean(project) && project !== this.current()?.id;
     if (typeof project === "string" && project) { this.view.project = project; this.rememberProject(project); }
-    if (Number.isInteger(number)) this.detail = { number };
-    else if (number === null || changed) this.detail = null;
+    if (Number.isInteger(number)) return this.openItem(number);
+    if (number === null || changed) this.detail = null;
     this.invalidate();
   }
   openItem(n) {
-    if (!Number.isInteger(n)) return;
+    const project = this.current();
+    if (!project || !Number.isInteger(n)) return;
     if (!this.detail) this.listScroll = this.bodyEl?.scrollTop || 0;
-    this.detail = { number: n };
+    this.detail = { number: n, repo: project.repo, project: project.id };
     this.invalidate();
   }
   closeDetail() {
