@@ -129,3 +129,47 @@ it("a single unread mention row covers every line that joined it when another de
   await finish(team, laptop);
   assert.deepEqual(laptop.unread(), []);
 });
+
+it("an edit that only one device has received stays unread when the other device's read marks arrive", async t => {
+  const team = createTeam(t, { files: plan() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  team.commit("alice", plan("One."), { session: SESSION });
+  await finish(team, desk);
+  readAll(desk);
+  team.commit("alice", plan("One.", "Two."), { session: OTHER_SESSION });
+  await finish(team, laptop);
+  await team.share(desk, laptop);
+  assert.equal(laptop.unread().length, 1);
+  readAll(laptop);
+  await team.share(desk, laptop);
+  await finish(team, desk);
+  assert.deepEqual(desk.unread(), []);
+});
+
+it("a restart in the middle of a long edit neither repeats nor loses the mention already shown, and the edit still arrives", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  let words = 0;
+  const type = async times => {
+    for (let i = 0; i < times; i++) {
+      words += 1;
+      team.commit("alice", plan("@小鲍 stop the release.", "Word ".repeat(words)));
+      await bob.pulled();
+      await team.clock.advance(2 * MINUTE);
+    }
+  };
+  await type(4);
+  assert.deepEqual(bob.rows().map(r => r.kind), ["mention"]);
+  await bob.restart();
+  await type(1);
+  assert.deepEqual(bob.rows().map(r => r.kind), ["mention"]);
+  readAll(bob);
+  await type(4);
+  assert.deepEqual(bob.unread(), []);
+  assert.equal(bob.banners.length, 1);
+  await team.clock.advance(6 * MINUTE);
+  await bob.cycle();
+  assert.deepEqual(bob.unread().map(r => r.kind), ["edit"]);
+  assert.equal(bob.rows().length, 2);
+  assert.equal(bob.cursor(), bob.head());
+});
