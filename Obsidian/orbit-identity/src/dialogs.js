@@ -43,7 +43,6 @@ const SET_ASIDE_REASONS = Object.freeze([
   [/status headings/i, "A status heading of the task list was changed, removed or moved."],
   [/duplicate|primary anchors/i, "Two tasks carry the same ID, often after a task was copied."],
   [/1 MiB/i, "The note is larger than 1 MiB."],
-  [/cycle/i, "Tasks name each other as parents in a loop."],
 ]);
 function setAsideReason(entry) {
   const known = SET_ASIDE_REASONS.find(([pattern]) => pattern.test(entry.message || ""));

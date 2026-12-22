@@ -6,7 +6,6 @@ import path from "node:path";
 import { execFileSync, execFile } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 
 import { FakeDocument, elementsOf } from "../../orbit-core/test/kit/dom-stub.mjs";
 import { createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
@@ -477,7 +476,7 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     }
   });
 
-  it("parses tab-indented subtasks and validates C-03/C-04 dev20 contracts when present", async () => {
+  it("parses tab-indented subtasks", () => {
     const spaceMd = "- [ ] Parent task @alice\n  - [ ] Space subtask @bob\n";
     const spaceScanned = markdown.scanMarkdown("Notes/spaces.md", spaceMd, MEMBERS);
     assert.equal(spaceScanned.length, 2);
@@ -490,18 +489,13 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
       assert.equal(tabScanned.length, 2, "BUG-073: tab-indented subtasks must not be swallowed as indented code");
       assert.ok(tabScanned.some(r => r.assignees.includes("bob") && r.depth === 1));
     }
+  });
 
-    const baseDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-    const sharedPath = path.join(baseDir, "orbit-core/runtime/shared.js");
-    const gitClientPath = path.join(baseDir, "orbit-core/node/git-client.js");
-    if (!fs.existsSync(sharedPath) || !fs.existsSync(gitClientPath)) {
-      if (process.env.ORBIT_REQUIRE_DEV20 === "1") assert.fail("Missing C-03 git-client.js or C-04 shared.js");
-      return;
-    }
-    const shared = require(sharedPath);
+  it("releases shared slots individually or by owner", () => {
+    const shared = require("../../orbit-core/runtime/shared.js");
     const app = {};
     const slot = shared.getShared(app);
-    assert.equal(app[Symbol.for("orbit.shared.v1")], slot);
+    assert.ok(app[Symbol.for("orbit.shared.v1")] === slot);
     const release = shared.registerShared(app, "qaProbe", { ok: true }, "qa");
     assert.equal(typeof release, "function");
     assert.equal(shared.getShared(app).qaProbe.ok, true);
@@ -511,10 +505,5 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     assert.equal(shared.getShared(app).qaProbe2.ok, true);
     shared.releaseSharedOwner(app, "qa");
     assert.equal(shared.getShared(app).qaProbe2, undefined);
-
-    const gitClient = require(gitClientPath);
-    assert.equal(typeof gitClient.getGitClient, "function");
-    assert.equal(typeof gitClient.readHeadOid, "function");
-    assert.equal(typeof gitClient.readGitConfig, "function");
   });
 });

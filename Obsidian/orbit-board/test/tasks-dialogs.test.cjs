@@ -52,6 +52,31 @@ test("New task's subtask row offers Add only once a title is typed, so Tab from 
   editor.close();
 });
 
+test("Create keeps a new project in the editor until the member confirms the name", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, { title: "Launch" });
+  editor.open();
+  const more = editor.contentEl.querySelector("details.orbit-board-more");
+  more.open = true;
+  more.emit("toggle");
+  const input = editor.fields.project.el.querySelector("input");
+  input.value = "Winter campaign";
+  input.emit("input");
+  input.emit("blur");
+  more.open = false;
+  const saved = [];
+  editor.attempt = () => saved.push(editor.draft().project);
+  editor.form.emit("submit");
+  assert.deepEqual(saved, []);
+  assert.ok(more.open && f.doc.activeElement === input);
+  assert.equal(input.value, "Winter campaign");
+  input.emit("keydown", { key: "Enter" });
+  editor.form.emit("submit");
+  assert.deepEqual(saved, ["Winter campaign"]);
+  editor.close();
+});
+
 test("Opening task details reads each task of the list a bounded number of times, and an update with the same data reads none", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());

@@ -637,3 +637,19 @@ test("Task History shows placeholder rows while it reads, an error with Retry wh
   await renderActivity(f.plugin, f.app, "missing", empty, () => true);
   assert.ok(empty.textContent.includes("No recorded activity yet."));
 });
+
+test("Task History offers Retry in the member's language and sends a failed read's local path only to diagnostics", async t => {
+  for (const [language, message] of [["en", "History could not be read."], ["zh-CN", "无法读取任务历史记录。"]]) {
+    const f = await createBoardFixture({ language });
+    t.after(() => f.cleanup());
+    const list = f.doc.createElement("div"), records = [];
+    f.win.app = { orbitDiagnostics: records };
+    const reason = "Read failed at /private/客户/history.json";
+    f.workspace.history = async () => { throw new Error(reason); };
+    await f.activityModule.renderActivity(f.plugin, f.app, "t1", list, () => true);
+    assert.ok(list.textContent.includes(message));
+    assert.ok(!list.textContent.includes("/private/"));
+    assert.equal(list.querySelector('[data-action="retry"]')?.textContent, language === "en" ? "Retry" : "重试");
+    assert.deepEqual(records.map(r => [r.event, r.data.error.message]), [["load.failed", reason]]);
+  }
+});

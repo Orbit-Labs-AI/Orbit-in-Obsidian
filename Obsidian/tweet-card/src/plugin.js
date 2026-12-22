@@ -4,7 +4,7 @@ const { MarkdownView, Notice, Plugin, debounce } = require('obsidian');
 const { configureI18n, t } = require('../../orbit-core/runtime/i18n');
 const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = require('../../orbit-core/runtime/plugin-data');
 const { lang, setLanguage } = require('./strings');
-const { applyStyle, setCardWidth, tryGet, pluginApi } = require('./render');
+const { applyStyle, setCardWidth, tryGet, pluginApi, link } = require('./render');
 const { protectedLines, matchLinkLine, fetchable } = require('./links');
 const { CardStore } = require('./store');
 const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = require('./settings');
@@ -50,7 +50,7 @@ class TweetCardPlugin extends Plugin {
     ];
     this.commandLabels = cmds.map(([id, lbl, spec]) => [this.addCommand({ id, name: lang.T[lbl], ...spec }), lbl]);
     this.registerEditorExtension(editorExtension(this));
-    this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
+    this.registerMarkdownPostProcessor(require('../../orbit-core/runtime/post-processor').guardedPostProcessor(this.app, this.manifest?.id || 'orbit-tweet-card', (el, ctx) => renderLinks(this, el, ctx)));
     this.addSettingTab((this.settingTab = new TweetCardSettingTab(this.app, this)));
     const events = [
       ['editor-paste', (e, ed, info) => this.paste(e, ed, info)],
@@ -288,8 +288,10 @@ class TweetCardPlugin extends Plugin {
     this.waiting.delete(host);
     this.hosts.delete(host);
     if (host.orbitCard?.ref.provider.id === 'github') {
-      host.textContent = host.orbitCard.ref.url;
+      const { url } = host.orbitCard.ref;
       delete host.orbitCard;
+      host.empty();
+      link(host, url, 'external-link', url);
     }
   }
 
