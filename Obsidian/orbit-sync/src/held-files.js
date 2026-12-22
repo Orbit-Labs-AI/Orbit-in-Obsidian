@@ -9,6 +9,7 @@ const trust = require("./trust");
 const { lsTreeBlobs, versionInHistory } = require("./git");
 const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
+const { pluginActive } = require("./plugin-active");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", "manifest-read-failed", "manifest-invalid"]);
@@ -44,7 +45,7 @@ class HeldFiles {
   }
   buildOf(p) { const kind = policy.classify(p, this.configDir); return kind?.kind === "build" ? kind.id : ""; }
   buildFiles(id) { return policy.PLUGIN_BUILD.map(name => `${this.pluginDir(id)}/${name}`); }
-  runs(id) { const plugins = this.app.plugins; return id === this.selfId || Boolean(plugins?.plugins?.[id] || plugins?.enabledPlugins?.has?.(id)); }
+  runs(id) { return id === this.selfId || pluginActive(this.app, id); }
 
   async blobsIn(tree, paths) {
     const found = await lsTreeBlobs(this.git, tree, paths, { ok: [0] });

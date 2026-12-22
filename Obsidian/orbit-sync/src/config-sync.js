@@ -5,6 +5,7 @@ const { createHash } = require("node:crypto");
 const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 registerCatalogs([require("../../orbit-core/locales/collab/sync-trust"), require("../../orbit-core/locales/shared/loading")]);
 const policy = require("./config-policy");
+const { pluginActive } = require("./plugin-active");
 const {
   TAKEOVER, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, pluginsSettled,
   unloadBuild, enableBuild, reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves, restoreObsidianGit,
@@ -173,10 +174,7 @@ class ConfigSync {
     });
     if (this.role === "unknown" && this.identityActive()) this.waitForRole(Date.now());
   }
-  identityActive() {
-    const p = this.app?.plugins;
-    return Boolean(p && (p.plugins?.["orbit-identity"] || (p.enabledPlugins instanceof Set && p.enabledPlugins.has("orbit-identity"))));
-  }
+  identityActive() { return pluginActive(this.app, "orbit-identity"); }
   rosterKnown() {
     const api = this._idApi();
     if (typeof api?.membersReady === "function") { try { return api.membersReady() === true; } catch { return false; } }
