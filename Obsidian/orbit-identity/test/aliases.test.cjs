@@ -341,10 +341,40 @@ test("a collision in the second destination blocks both renames before changing 
   assert.equal(f.renames.length, 0); assert.ok(f.files.has(old.memberFolder)); assert.ok(f.files.has(old.weeklyFolder));
 });
 
+test("filing for a teammate uses both proven bindings until their device applies an alias change", async () => {
+  const f = fixture(), original = await f.helper.ensure("bob");
+  f.state.members[1].label = "Next";
+  const map = f.files.get(`${MAP_ROOT}/bob.json`), before = map.raw;
+  const bound = await f.helper.ensure("bob");
+  assert.equal(bound.tasksPath, original.tasksPath);
+  assert.equal(bound.weeklyFolder, original.weeklyFolder);
+  assert.equal(map.raw, before);
+  assert.equal(f.renames.length, 0);
+  f.plugin.workspaceService.scope.excludedFolders = [original.tasksPath];
+  await assert.rejects(f.helper.ensure("bob"), /excluded/);
+  f.plugin.workspaceService.scope.excludedFolders = [];
+  f.files.get(`${original.weeklyFolder}/${MARKER}`).raw = "{}";
+  await assert.rejects(f.helper.ensure("bob"), /ownership cannot be proved/);
+});
+
+test("another member never completes a folder move left pending after the physical rename", async () => {
+  const f = fixture();
+  await f.helper.ensure("alice");
+  f.state.members[0].label = "Next";
+  f.state.afterRename = () => { throw new Error("Interrupted"); };
+  await assert.rejects(f.helper.ensure("alice"), /Interrupted/);
+  const map = f.files.get(`${MAP_ROOT}/alice.json`), before = map.raw;
+  f.state.actor = "bob";
+  await assert.rejects(f.helper.ensure("alice"), /Only the member/);
+  assert.equal(map.raw, before);
+  assert.equal(f.renames.length, 1);
+});
+
 test("identity switches block the final rename; newly opened non-Markdown views do not", async () => {
   const f = fixture(); await f.helper.ensure("alice");
-  f.state.actor = "bob"; f.state.members[0].label = "Next";
-  await assert.rejects(f.helper.ensure("alice"), /Only the member/); assert.equal(f.renames.length, 0);
+  f.state.members[0].label = "Next";
+  f.state.beforeProcess = () => { f.state.beforeProcess = null; f.state.actor = "bob"; };
+  await assert.rejects(f.helper.ensure("alice"), /Identity changed/); assert.equal(f.renames.length, 0);
   f.state.actor = "alice";
   const read = f.app.vault.read; let openAfterMapRead = false;
   f.app.vault.read = async file => {

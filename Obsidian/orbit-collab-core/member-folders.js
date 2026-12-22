@@ -220,8 +220,9 @@ class MemberFolders {
     await this.save(a, st);
     if (k === "member") this.syncT(bef, folder);
   }
-  tOf(k, e, des, lbl, l) {
+  tOf(k, e, des, lbl, l, actor) {
     if (!e?.path) return des[`${k}Folder`];
+    if (actor !== l) return e.path;
     const pp = dirOf(e.path), n = e.path.slice(pp ? pp.length + 1 : 0);
     return n.endsWith(` (@${l})`) ? `${pp ? `${pp}/` : ""}${lbl} (@${l})` : e.path;
   }
@@ -298,7 +299,7 @@ class MemberFolders {
     const al = validateAlias(lbl, l, this.plugin.getMembers()), des = this.paths(l, al), st = await this.readMap(a, l);
     for (const k of KINDS) {
       if (live) await this.locate(a, st, k);
-      const e = st.map?.folders[k], tgt = this.tOf(k, e, des, al, l);
+      const e = st.map?.folders[k], tgt = this.tOf(k, e, des, al, l, a);
       this.guard(a, tgt);
       if (e?.pending) die(t("A member-folder operation is unfinished. Retry folder setup before changing the alias again."));
       if (e?.path && e.path !== tgt) await (live ? this.renamePreflight : this.renameStatic).call(this, a, e.path, tgt, st.map, k);
@@ -342,8 +343,9 @@ class MemberFolders {
   async ensureNow(l) {
     this.renaming = false;
     const a = this.actor(), lbl = this.member(l), des = this.paths(l, lbl), st = await this.readMap(a, l), pre = new Map();
+    if (a !== l && KINDS.some(k => st.map?.folders[k].pending?.from)) die(t("Only the member can rename their managed folders after an alias change."));
     for (const k of KINDS) await this.locate(a, st, k);
-    const tgtOf = k => this.tOf(k, st.map?.folders[k], des, lbl, l);
+    const tgtOf = k => this.tOf(k, st.map?.folders[k], des, lbl, l, a);
     this.renaming = KINDS.some(k => { const e = st.map?.folders[k]; return Boolean(e?.pending?.from || (e?.path && e.path !== tgtOf(k))); });
     for (const k of KINDS) {
       const tgt = tgtOf(k), e = st.map?.folders[k];
@@ -364,6 +366,7 @@ class MemberFolders {
     await this.assertMap(a, st);
     const mf = st.map.folders.member.path, act = { memberFolder: mf, weeklyFolder: st.map.folders.weekly.path, tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` };
     const bp = act.boardPath, v = this.app.vault;
+    this.guard(a, act.tasksPath, true);
     this.guard(a, bp, true);
     const b = await this.lookup(bp);
     if (b) {
