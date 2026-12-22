@@ -193,6 +193,7 @@ async function findLayout(adapter, names = null) {
 const layoutAt = async (adapter, names = null) => (await findLayout(adapter, names)).layout;
 
 const inStore = path => within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT);
+const temporaryPath = path => typeof path === "string" && path.endsWith(".tmp") && inStore(path);
 const inLayout = (path, layout) => within(path, rootOf(layout));
 
 function placeOf(path) {
@@ -331,7 +332,7 @@ const layoutReady = () => STATE.ready || Promise.resolve(STATE.active);
 module.exports = {
   LEGACY_ROOT, ROOT, LAYOUTS, setStoreRoot, storeRootName, markerPath, canonicalPath,
   spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, monthOf, recordPath, monthFolder, layoutOf, layoutAt,
-  inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile,
+  inStore, temporaryPath, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile,
   watchLayout, initLayout, followLayout, layoutReady,
 };
 Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });

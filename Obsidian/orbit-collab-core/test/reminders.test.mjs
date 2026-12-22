@@ -296,6 +296,44 @@ test("an account store that fails to load is retried after a while, and an ackno
   }
 });
 
+test("a held ballot cannot trigger a tie-break, another vote, an extension reminder or a request to close voting", () => {
+  const now = new Date("2026-12-20T10:00:00Z"), closesAt = new Date(now.getTime() - 3600000).toISOString();
+  const vote = decision("11111111-1111-4111-8111-111111111111", { closesAt, eligible: ["alice", "bob", "carol"], owner: "alice" },
+    [{ id: "e1", at: new Date(now.getTime() - 2 * DAY_MS).toISOString(), actor: "alice", parents: [], patch: {} }]);
+  const ballot = (owner, choice) => {
+    const values = { decisionId: vote.id, choices: [choice], otherText: "", withdrawn: false, owner };
+    return { id: vote.id + "--" + owner, heads: [owner], values, conflicts: {},
+      history: [{ id: owner, at: new Date(now.getTime() - DAY_MS).toISOString(), actor: owner, parents: [], patch: values }] };
+  };
+  const ballots = [ballot("alice", "a"), ballot("carol", "b")];
+  const categories = (actor, patch, heldBallots, readable = ballots) => computeReminders({
+    actor, decisions: [{ ...vote, values: { ...vote.values, ...patch } }], ballots: readable, heldBallots, now,
+    team: { tieBreaker: "alice", decisionFormat: 2 },
+  }).rows.map(row => row.category);
+  const held = id => Number(id === vote.id);
+  assert.deepEqual(categories("alice", {}, null), ["decision-tie"]);
+  assert.deepEqual(categories("alice", {}, held), []);
+  assert.deepEqual(categories("bob", { closesAt: "" }, held), []);
+  assert.deepEqual(categories("alice", { quorum: 3 }, held), []);
+  assert.deepEqual(categories("alice", { closesAt: "", eligible: ["alice", "carol"] }, held), []);
+});
+
+test("the reminder listing reads Identity's holds once, only for the affected decision, and restores the request when the journal recovers", () => {
+  const f = fixture({ decisions: [decision("d1"), decision("d2")] });
+  const service = new ReminderService(f.plugin);
+  let records = [{ kind: "ballot", id: "d1--alice" }], reads = 0;
+  f.api.held = () => { reads++; return { records }; };
+  const targets = () => service.currentListing().rows.map(r => r.targetId);
+  try {
+    assert.deepEqual(targets(), ["d2"]);
+    assert.deepEqual(targets(), ["d2"]);
+    assert.equal(reads, 1);
+    records = [];
+    f.bumpJournal();
+    assert.deepEqual(targets().sort(), ["d1", "d2"]);
+  } finally { service.dispose(); }
+});
+
 test("each decision names the next time its reminders change: its deadline, then the end of the counting grace", () => {
   const now = new Date(2026, 10, 22, 10, 0);
   const closesAt = new Date(now.getTime() + 2 * 3600000).toISOString();

@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-22
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -67,6 +67,8 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 
 ## How Orbit Sync Merges Work Without Friction
 
+**Which repository syncs?** Orbit Sync uses the vault’s own Git repository even if you opened Obsidian from a terminal set up for another one. If you cloned an empty repository, the first push creates the upstream branch. If a fetch reports a missing upstream branch, Sync checks whether this device has seen it before or the remote already has other branches or tags. In either case your changes stay here until a maintainer checks the upstream. A repository inside the vault appears under **Not synced**; sync that folder separately.
+
 ### Three-Way Word, Frontmatter, and JSON Merging
 
 Raw Git merges line-by-line, turning two harmless typo fixes in the same paragraph or two YAML tag updates into conflict markers. **Orbit Sync** replaces raw line conflicts with domain-aware three-way merging between the common Git ancestor, your local file, and incoming remote commits:
@@ -76,6 +78,10 @@ Raw Git merges line-by-line, turning two harmless typo fixes in the same paragra
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
 When two people rewrite the exact same words in incompatible ways, **Orbit Sync** records pre-merge snapshots in the recovery journal first and presents a clear conflict resolution flow rather than corrupting the note. An old conflict never takes away newer work: when the file changed after the conflict, the choice is refused and you decide by hand.
+
+**Two names for one file.** If you and a teammate rename a file differently, each version keeps its own name and edits. The conflict card shows both names. Compare the files and decide which name to use. **Got it** closes the card without deleting either file.
+
+**Two reviewers at once.** Orbit Sync merges the generated review line for the same request without asking you to choose a version. A request for changes takes precedence over approval. Text you add to the line or the rest of the page still goes through the normal merge.
 
 ### Undo-Safe Live Editor Patching
 
@@ -115,6 +121,8 @@ Each device also remembers which signers file it trusts: the first one it sees, 
 
 **When signing does not work:** if Git on a maintainer device cannot sign (no key configured, key missing, agent locked), changes to the team settings and plugins stay on that device with "signing is unavailable", the sync status says what to fix, notes keep syncing, and the held change goes out signed a minute after signing works again. The same holds when Orbit Sync cannot tell whether the team requires signatures, and the status names the error. Without a team requirement, a device with `commit.gpgsign` alone holds only the signers file when signing fails.
 
+If Git’s signing settings cannot be read, protected changes stay on this device and ordinary notes still sync. If Orbit Sync cannot run the protection check itself, it waits and retries before committing.
+
 **Agents and plain Git:** the configuration in step 3 belongs to the vault, so commits that agents make with plain Git in it are signed too, as long as the key is usable from the agent's shell. An unsigned commit of team settings, plugin builds, manifests, `sync.json` or the signers file is ignored by every device; notes and records are not judged by signature. Agents read and set the device's pin with `sync.signers`.
 
 ### Mass-Deletion Holds and the Recovery Journal
@@ -130,6 +138,7 @@ Accidental folder drags or misfired external scripts can delete dozens of files 
 Every member can keep personal scratch notes, rough drafts, and private references inside the top-level `私有/` folder right inside the same vault:
 
 - **Orbit Sync** automatically excludes `私有/` from Git staging and commits so private files stay strictly on your local machine.
+- Orbit Sync leaves `*.tmp` files in the collaboration store on this device, even if you stage them in Git. If a save fails, the temporary copy stays out of the team’s history. This rule does not apply to your own files outside the store.
 - **Orbit Identity**, **Orbit Notify**, and the agent bridge refuse automated reads, searches, and link indexing inside `私有/`, ensuring personal notes never leak into shared summaries or team statistics.
 
 ## Everyday Controls and Pause Workflows

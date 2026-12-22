@@ -3,6 +3,23 @@ import assert from "node:assert/strict";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import { projectSession, repo, item, cardUrl, answer, turn } from "./helpers/project-session.mjs";
 
+test("conflict errors keep their status without showing credentials echoed by a GitHub host", async t => {
+  const h = await projectSession(t);
+  const token = "synthetic-marker";
+  for (const status of [405, 409]) {
+    const client = h.load("github").createClient({
+      token, apiBase: "https://enterprise.example.org/api/v3",
+      request: async () => answer({ message: "Authorization: Bearer proxy-value\n" + token }, status),
+    });
+    await assert.rejects(client.mergePull(repo, 1, { sha: "a".repeat(40) }), error => {
+      assert.equal(error.status, status);
+      assert.equal(error.code, "invalid");
+      assert.ok(error.message && !/synthetic-marker|proxy-value/.test(error.message));
+      return true;
+    });
+  }
+});
+
 test("a stale login cannot restore a disconnected credential or grant the next actor an override", async t => {
   const h = await projectSession(t);
   const gate = Promise.withResolvers();

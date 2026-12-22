@@ -363,6 +363,22 @@ test("unload removes API, timers, handlers and dialogs, and announces unavailabi
   await assert.rejects(oldApi.mutate("member", "octocat", { label: "Octocat" }), /unavailable/);
 });
 
+test("another plugin asks through the public interface whether Identity takes an archive over; the service starts first, and without Identity the archive is the caller's", async () => {
+  const { plugin } = await loaded();
+  const calls = [];
+  const files = [{ path: "Notes/a.md" }];
+  plugin.references = {
+    started: false, dispose() {},
+    async start() { this.started = true; calls.push("start"); },
+    async intercept(action, asked) { calls.push(action + " " + asked[0].path + (this.started ? "" : " too early")); return "cancelled"; },
+  };
+  const { references } = plugin.api;
+  assert.equal(await references.intercept("archive", files), "cancelled");
+  assert.deepEqual(calls, ["start", "archive Notes/a.md"]);
+  plugin.unload();
+  assert.equal(await references.intercept("archive", files), "native");
+});
+
 test("an in-flight refresh cannot resurrect identity after unload", async () => {
   const { plugin, state } = await loaded();
   const gate = deferred();

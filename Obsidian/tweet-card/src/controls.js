@@ -285,7 +285,7 @@ function addControls(plugin, host) {
   }
 }
 
-function startResize(plugin, event, host, handle) {
+function startResize(plugin, event, host, handle, drag) {
   if (event.button !== 0 || !event.isPrimary) return;
   stop(event);
   const denied = refusal(plugin, host);
@@ -293,6 +293,7 @@ function startResize(plugin, event, host, handle) {
     new Notice(denied);
     return;
   }
+  drag.cancel?.();
   const doc = host.ownerDocument;
   const win = doc.defaultView;
   const card = host.orbitCard;
@@ -314,19 +315,23 @@ function startResize(plugin, event, host, handle) {
     if (!frame) frame = win.requestAnimationFrame(draw);
   };
   const finish = (next) => {
-    if (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId) return;
-    if (next.type === 'keydown') stop(next);
+    if (next && (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId)) return;
+    if (next?.type === 'keydown') stop(next);
+    drag.cancel = null;
+    tryGet(() => handle.releasePointerCapture(event.pointerId));
     for (const [t, fn] of listeners) doc.removeEventListener(t, fn, true);
     if (frame) win.cancelAnimationFrame(frame);
     host.removeClass('is-resizing');
     doc.body.removeClass('tweet-card-resizing');
-    if (next.type === 'pointerup' && moved && width !== now) {
+    if (host.orbitCard !== card) return;
+    if (next?.type === 'pointerup' && moved && width !== now) {
       draw();
       resizeCard(plugin, host, width);
     } else {
       setCardWidth(host, card.width, card.ref.provider.minWidth);
     }
   };
+  drag.cancel = () => finish();
   const listeners = [
     ['pointermove', move],
     ['pointerup', finish],
@@ -343,10 +348,11 @@ function startResize(plugin, event, host, handle) {
 
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
+  const drag = {};
   const handlers = [
     ['pointerdown', (e, h) => {
       const rh = e.target.closest('.tweet-card-resize');
-      if (rh) startResize(plugin, e, h, rh);
+      if (rh) startResize(plugin, e, h, rh, drag);
     }],
     ['dblclick', (e, h) => {
       if (!e.target.closest('.tweet-card-resize')) return;
@@ -380,6 +386,7 @@ function listen(plugin, doc) {
     return [type, listener];
   });
   plugin.listening.set(doc, () => {
+    drag.cancel?.();
     for (const [t, fn] of added) doc.removeEventListener(t, fn, { capture: true });
   });
 }

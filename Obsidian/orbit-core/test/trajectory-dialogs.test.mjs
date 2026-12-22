@@ -94,6 +94,22 @@ describe("review trajectory and decision history dialogs", () => {
     modal.close();
   });
 
+  it("decision history uses Decisions, then Board's API or its older entry point", async () => {
+    const { trajectory } = setup(), app = appWith(null), opened = [];
+    const board = { openDecision: id => opened.push("legacy:" + id) };
+    app.plugins.plugins["orbit-board"] = board;
+    const open = async id => {
+      const modal = await trajectory.openDecisionHistory(app, id);
+      await modal.showDecision();
+    };
+    await open("a");
+    board.api = { openDecision: id => opened.push("board:" + id) };
+    await open("b");
+    app.plugins.plugins["orbit-decisions"] = { api: { version: 1, openDecision: id => opened.push("decisions:" + id) } };
+    await open("c");
+    assert.deepEqual(opened, ["legacy:a", "board:b", "decisions:c"]);
+  });
+
   it("closing a dialog while it loads leaves no timer of its load behind", async () => {
     const { env, trajectory } = setup();
     const modal = await trajectory.openTrajectory(appWith(reviewIdentity({ timeline: () => new Promise(() => {}) })), "Notes/a.md");
@@ -169,8 +185,8 @@ describe("review trajectory and decision history dialogs", () => {
     const id = "0b7d6c10-4c1e-4a8e-9f1f-3f4f0c2e5a11", at = minutes => new Date(Date.UTC(2026, 10, 20, 10, minutes)).toISOString();
     const step = (key, minutes, parents, patch) => ({ id: key, at: at(minutes), parents, actor: "alice", patch });
     const decision = { id, kind: "decision", heads: ["e4"], conflicts: {}, values: { title: "Q", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "multiple", allowOther: false, eligible: [], quorum: 0, closesAt: "", status: "closed", outcome: "", owner: "alice" },
-      history: [step("e1", 0, [], { title: "Q", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "multiple", status: "open", owner: "alice" }), step("e2", 30, ["e1"], { status: "closed" }), step("e3", 40, ["e2"], { status: "open" }), step("e4", 50, ["e3"], { status: "closed" })] };
-    const ballots = Array.from({ length: 30 }, (_, index) => ({ id: `${id}--voter${index}`, kind: "ballot", heads: [`b${index}`], conflicts: {}, values: { decisionId: id, owner: `voter${index}`, choices: ["a"], otherText: "", withdrawn: false },
+      history: [step("e1", 0, [], { title: "Q", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "multiple", eligible: [], allowOther: false, closesAt: "", quorum: 0, status: "open", owner: "alice" }), step("e2", 30, ["e1"], { status: "closed" }), step("e3", 40, ["e2"], { status: "open" }), step("e4", 50, ["e3"], { status: "closed" })] };
+    const ballots = Array.from({ length: 30 }, (_, index) => ({ id: `${id}--voter${index}`, kind: "ballot", heads: [`b${index}-2`], conflicts: {}, values: { decisionId: id, owner: `voter${index}`, choices: ["b"], otherText: "", withdrawn: false },
       history: [{ id: `b${index}-1`, at: at(5), parents: [], actor: `voter${index}`, patch: { decisionId: id, owner: `voter${index}`, choices: ["a"], otherText: "", withdrawn: false } }, { id: `b${index}-2`, at: at(45), parents: [`b${index}-1`], actor: `voter${index}`, patch: { choices: ["b"] } }] }));
     const api = { version: 1, get: (kind, key) => (kind === "decision" && key === id ? decision : null), list: kind => (kind === "ballot" ? ballots : []), getMembers: () => [], team: () => ({ decisionFormat: 2, tieBreaker: "" }) };
     const sort = Array.prototype.sort;
