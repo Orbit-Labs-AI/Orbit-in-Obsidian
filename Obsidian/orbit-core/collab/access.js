@@ -181,16 +181,24 @@ function compileProtection(protection) {
   PROTECTION_CACHE.set(protection, compiled);
   return compiled;
 }
-function protectedForCompiled(prot, actor, foldedVal) {
-  if (prot.empty || !matchesProtectionSet(prot.pathsSet, foldedVal) || matchesProtectionSet(prot.staticAllowSet, foldedVal)) return false;
-  if (!actor || !prot.loginTemplates.length) return true;
+function actorAllowSet(prot, actor) {
+  if (!actor || !prot.loginTemplates.length) return EMPTY_PROTECTION.staticAllowSet;
   let actorSet = prot.actorAllowSets.get(actor);
   if (!actorSet) {
     actorSet = compileProtectionSet(prot.loginTemplates.map(e => e.replace(/\{login\}/g, actor)));
     if (prot.actorAllowSets.size >= 128) prot.actorAllowSets.clear();
     prot.actorAllowSets.set(actor, actorSet);
   }
-  return !matchesProtectionSet(actorSet, foldedVal);
+  return actorSet;
+}
+function protectedForCompiled(prot, actor, foldedVal) {
+  return !prot.empty && matchesProtectionSet(prot.pathsSet, foldedVal) && !matchesProtectionSet(prot.staticAllowSet, foldedVal)
+    && !matchesProtectionSet(actorAllowSet(prot, actor), foldedVal);
+}
+function protectionPatterns(protection, actor) {
+  const prot = compileProtection(protection);
+  const names = set => [...set.exact, ...set.folders];
+  return { paths: names(prot.pathsSet), allow: [...names(prot.staticAllowSet), ...names(actorAllowSet(prot, actor))] };
 }
 const protectedFor = (protection, actor, path) => protectedForCompiled(compileProtection(protection), actor, fold(path));
 
@@ -254,4 +262,4 @@ function renamedKey(key, from, to) {
   return null;
 }
 
-module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, restricts, editRefusal, protectedFor, ruleKey, ruleOf, renamedKey, covers };
+module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, restricts, editRefusal, protectedFor, protectionPatterns, ruleKey, ruleOf, renamedKey, covers };
