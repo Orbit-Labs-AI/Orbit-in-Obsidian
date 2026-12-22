@@ -105,7 +105,14 @@ function Rm-Empty([string]$p) {
   try { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { [System.IO.Directory]::Delete($p) } }
   catch { Write-Warning "Could not remove the empty folder $p." }
 }
-function Real-Dir([string]$p) { [OrbitInstallFiles]::DirectoryPath((Get-Item -LiteralPath $p -Force).FullName) }
+function Real-Dir([string]$p) {
+  $full = (Get-Item -LiteralPath $p -Force).FullName
+  try { [OrbitInstallFiles]::DirectoryPath($full) }
+  catch {
+    if ($full.Length -gt [System.IO.Path]::GetPathRoot($full).Length) { return $full.TrimEnd('\') }
+    return $full
+  }
+}
 function Read-Json([string]$p) { ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($p, $Utf8)) }
 function Staged-Name([string]$d) { P $d ('.orbit-new.' + [guid]::NewGuid().ToString('N')) }
 function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $false } }
