@@ -288,15 +288,21 @@ class HistoryStore {
     this.indexDirty = false;
     return idx;
   }
-  async refresh({ reuse = false, keepBodies = null } = {}) {
+  skipUnreadable(file, error) {
+    if (!["EACCES", "EPERM", "EBUSY", "EIO"].includes(error?.code)) return false;
+    const repeated = this.problems.get(file)?.retry;
+    this.problems.set(file, { message: error.code, retry: true });
+    return repeated;
+  }
+  async refresh({ reuse = false, keepBodies = null, skipUnreadable } = {}) {
     if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) {
-      for (const [file, problem] of this.problems) if (problem.stamp !== await this.stamp(file)) { this.stale = true; break; }
+      for (const [file, problem] of this.problems) if (problem.retry || problem.stamp !== await this.stamp(file)) { this.stale = true; break; }
       if (!this.stale) return;
     }
     const revision = this.revision;
     this.stale = false;
     try {
-      await this.readListing(keepBodies);
+      await this.readListing(keepBodies, skipUnreadable);
       this.listedAt = Date.now();
       if (revision !== this.revision) this.stale = true;
     } catch (e) {
@@ -304,7 +310,7 @@ class HistoryStore {
       throw e;
     }
   }
-  async readListing(keepBodies) {
+  async readListing(keepBodies, skipUnreadable) {
     const adapter = this.adapter, listed = await historyFiles(adapter);
     const hRoot = HISTORY_ROOT_OF(), pRoot = PACK_ROOT_OF();
     const files = (listed || []).filter(p => within(p, hRoot) && LOOSE.test(baseName(p)));
@@ -329,7 +335,7 @@ class HistoryStore {
     for (let s = 0; s < fresh.length; s += 64) {
       const batch = fresh.slice(s, s + 64);
       const results = await Promise.allSettled(batch.map(f => this.readLooseSized(f)));
-      const failed = results.find(r => r.status === "rejected");
+      const failed = results.find((r, i) => r.status === "rejected" && !skipUnreadable?.(batch[i], r.reason));
       if (failed) throw failed.reason;
       results.forEach(({ value }, i) => {
         if (value === undefined) return;
@@ -350,7 +356,11 @@ class HistoryStore {
     for (const f of indexes) if (!this.packs.has(f)) {
       let raw, pack = null;
       try { raw = await this.read(f); }
-      catch (e) { if (missing(e)) { this.stale = true; continue; } throw e; }
+      catch (e) {
+        if (missing(e)) { this.stale = true; continue; }
+        if (skipUnreadable?.(f, e)) continue;
+        throw e;
+      }
       try { pack = parsePackIndex(raw, f); this.problems.delete(f); }
       catch (e) { await this.damaged(f, e.message); }
       this.packs.set(f, pack); changed = true;
@@ -377,10 +387,11 @@ class HistoryStore {
   async copy(loc) { return loc.file ? (await this.readLoose(loc.file) || null) : ((await this.packRecords(loc.pack))?.[loc.index] || null); }
   query(id = "", limit = 50) {
     return this.locked(async () => {
-      await this.refresh({ reuse: true });
+      const skipUnreadable = this.skipUnreadable.bind(this);
+      await this.refresh({ reuse: true, skipUnreadable });
       const records = await this.matching(id, limit);
       if (!this.stale) return records;
-      await this.refresh();
+      await this.refresh({ skipUnreadable });
       return this.matching(id, limit);
     });
   }
@@ -393,11 +404,19 @@ class HistoryStore {
       for (const e of this.loose.values()) if (e) add(e, { file: e.file });
       for (const p of this.packs.values()) if (p) p.entries.forEach((e, index) => add(e, { pack: p, index }));
     }
-    const ordered = [...groups.values()].sort((a, b) => cmpTime(b.entry.at, a.entry.at) || cmp(a.entry.id, b.entry.id)), out = [];
+    const ordered = [...groups.values()].sort((a, b) => cmpTime(b.entry.at, a.entry.at) || cmp(a.entry.id, b.entry.id)), out = [], skipped = new Set();
     for (const { entry, locations } of ordered) {
       if (out.length >= limit) break;
       const copies = [];
-      for (const loc of locations) { const c = await this.copy(loc); if (c) copies.push(c); }
+      for (const loc of locations) {
+        const file = loc.file || loc.pack.body;
+        if (skipped.has(file)) continue;
+        try { const c = await this.copy(loc); if (c) copies.push(c); }
+        catch (error) {
+          if (!this.skipUnreadable(file, error)) throw error;
+          skipped.add(file);
+        }
+      }
       if (!copies.length) continue;
       let copy = copies[0];
       if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {

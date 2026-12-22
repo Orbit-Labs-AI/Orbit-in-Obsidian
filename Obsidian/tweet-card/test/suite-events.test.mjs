@@ -130,7 +130,17 @@ test("a connection change lets GitHub cards that waited for a connection load ag
   }
 });
 
-test("a detection setting redraws connected GitHub cards outside Markdown leaves and releases detached ones", async (t) => {
+function assertReleasedLink(host, url) {
+  assert.ok(!host.orbitCard, "the card releases the Projects response");
+  const links = host.querySelectorAll("a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, url);
+  assert.equal(host.textContent, url);
+  assert.ok(links[0].classList.contains("external-link"));
+  assert.match(links[0].rel, /\bnoopener\b/);
+}
+
+test("a detection setting redraws connected GitHub cards outside Markdown leaves and keeps scrolled-out cards clickable", async (t) => {
   const restore = installGlobals();
   const { plugin, app, state, cards, hosts, restoreRender } = await twoGithubCards();
   t.after(() => { plugin.onunload(); restoreRender(); restore(); });
@@ -144,6 +154,8 @@ test("a detection setting redraws connected GitHub cards outside Markdown leaves
   assert.equal(visible.orbitCard.shown.data.title, "Updated title");
   assert.equal(plugin.hosts.has(removed), false);
   assert.doesNotMatch(removed.textContent, /Four/);
+  document.body.appendChild(removed);
+  assertReleasedLink(removed, ISSUE_4);
   state.connected = false;
   app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
   assert.doesNotMatch(visible.textContent, /Updated title/);
@@ -405,7 +417,7 @@ test("a late deletion notice for the last account never hides the card from the 
   assert.equal(plugin.store.peek(ref), null);
 });
 
-test("a public response stays available offline but unloading Cards leaves no Projects title on a mounted host", async (t) => {
+test("a public response stays available offline and unloading Cards replaces a private Projects title with the original link", async (t) => {
   const restore = installGlobals();
   const { app, state } = projectsApp({}, { connected: false });
   const plugin = await startPlugin(OrbitCardsPlugin, app);
@@ -423,5 +435,6 @@ test("a public response stays available offline but unloading Cards leaves no Pr
   plugin.onunload();
   assert.notEqual(host.orbitCard?.shown?.data?.title, "Private");
   assert.doesNotMatch(host.textContent, /Private/);
+  assertReleasedLink(host, ISSUE_3);
   assert.equal(plugin.store.peek(ref).data.title, "Public");
 });

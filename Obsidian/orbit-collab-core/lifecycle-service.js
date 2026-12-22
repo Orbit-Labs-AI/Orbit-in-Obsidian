@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const nodePath = require("node:path");
 const { archivedPath, hiddenPath, stableId } = require("./markdown");
-const { PLACES, place, recordAt, monthFolder, inStore, temporaryPath, within: sWithin } = require("./store-layout");
+const { place, recordAt, monthFolder, inStore, temporaryPath, within: sWithin } = require("./store-layout");
 const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
 const { teamFileReader } = require("./team-file");
@@ -1144,16 +1144,15 @@ class LifecycleService {
     } catch {}
     for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
     try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
-    const dbPl = PLACES?.tasksDb ? place("tasksDb") : "";
     return graphOf({
-      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []), tasksDb: safe(() => ws?.listTasksDb?.(), []),
+      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
       exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
       canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
-      taskNotePath: p => sWithin(p, place("tasks")) || (Boolean(dbPl) && sWithin(p, dbPl)), decisionHomes: id => homes.get(id) || [],
+      taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
     }, this.registry);
   }
 
