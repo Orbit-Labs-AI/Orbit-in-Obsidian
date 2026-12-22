@@ -1404,11 +1404,14 @@ class LifecycleService {
       const { tgt } = iGraphs.get(impact);
       if (action !== "delete" || !tgt.files.some(path => this.recordAtPath(path))) return "native";
       if (!quiet) {
+        const gone = [], isGone = at0 => gone.some(p => sWithin(at0, nfc(p)));
         onTrash?.(async path => {
-          const shown = { ...impact }, seen = new Map([[path, tgt.seen.get(path)]]);
+          if (isGone(nfc(path))) return true;
+          const holder = [...tgt.seen].find(([p]) => sWithin(path, p))?.[1], files = [...holder?.files || []].filter(([at0]) => sWithin(at0, nfc(path)) && !isGone(at0));
+          const shown = { ...impact }, seen = new Map([[path, { files: new Map(files) }]]);
           for (const a of impact.attachments.collected) if (a.users.some(p => sWithin(p, path))) seen.set(a.path, tgt.seen.get(a.path));
           iGraphs.set(shown, { tgt: { ...tgt, seen } });
-          try { return await this.applyQuiet({ action, paths: [path] }, shown); }
+          try { const isDone = await this.applyQuiet({ action, paths: [path] }, shown); gone.push(path); return isDone; }
           catch (error) { this.tell(err(error)); throw error; }
         });
         return "native";
