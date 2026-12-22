@@ -207,6 +207,21 @@ async function pageWithChoices(t) {
   return { vault, comments, id, policy, later, scan, first: hintPath(id, "bob", "aaaaaaaa") };
 }
 
+test("a provider without a policy revision check cannot erase or overwrite a shared choice during an upgrade", async t => {
+  const { comments, id, vault, first, later } = await pageWithChoices(t);
+  await later();
+  comments.workspace.documentPolicyCurrent = undefined;
+  await comments.cleanHints();
+  await comments.refresh();
+  assert.ok(vault.files.has(first));
+  assert.equal(comments.canChangeRange(id), false);
+  assert.equal(comments.location(id).quote, "Original");
+  delete comments.workspace.documentPolicyCurrent;
+  await comments.refresh();
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "Second choice");
+});
+
 test("a queued comment position cannot be saved after the page policy changes ahead of the index", async t => {
   const { vault, bob, id, map } = await rangeChange();
   const policy = { state: "ready", revision: "", permission: "team" };

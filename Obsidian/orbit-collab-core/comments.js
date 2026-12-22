@@ -149,7 +149,7 @@ class CommentsService {
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    const events = [require("../orbit-core/collab/document-store").DOCUMENTS_CHANGED, "orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle", "orbit-history-source:changed"];
+    const events = ["orbit-documents:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle", "orbit-history-source:changed"];
     this.refs = events.map(ev => this.app.workspace.on(ev, () => this.schedule()));
     const v = this.app.vault;
     if (typeof v?.on === "function") {
@@ -376,10 +376,15 @@ class CommentsService {
     return list.length ? new Set(list.map(m => m?.id)) : null;
   }
 
+  hintPolicyCurrent(doc) {
+    const path = doc.source.path;
+    return this.workspace.documents.get(path) === doc && this.workspace.documentPolicyCurrent?.(path) === true;
+  }
+
   hintsFor(root, doc, memberSet = null) {
     const raw = this.hints.get(root.id);
     if (!raw.length) return raw;
-    if (!this.workspace.documentPolicyCurrent(doc.source.path)) return [];
+    if (!this.hintPolicyCurrent(doc)) return [];
     const key = root.values.anchor?.documentKey || "";
     const allowed = memberSet || this.memberIds();
     return raw.filter(h => (!key || !h.documentKey || h.documentKey === key) && (!allowed || allowed.has(h.writer)) && canEdit(doc, h.writer));
@@ -398,7 +403,7 @@ class CommentsService {
 
   canHint(id) {
     const r = this.comment(id), d = r ? this.locate(id, r.values.anchor).doc : null;
-    return Boolean(d && this.healthy() && canEdit(d, this.actor()));
+    return Boolean(d && this.healthy() && this.hintPolicyCurrent(d) && canEdit(d, this.actor()));
   }
 
   async refresh({ scan = false } = {}) {
@@ -620,7 +625,7 @@ class CommentsService {
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
         const doc = rev && members && !conflict(root) ? this.locate(id, root.values.anchor).doc : null;
-        if (doc && !this.workspace.documentPolicyCurrent(doc.source.path)) { recheckAt = 0; continue; }
+        if (doc && !this.hintPolicyCurrent(doc)) { recheckAt = 0; continue; }
         const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
         if (undoable && Number.isFinite(hiddenAt)) recheckAt = Math.min(recheckAt, hiddenAt + UNDO_MS + 1);
@@ -734,7 +739,7 @@ class CommentsService {
     const root = this.comment(id);
     if (!root || conflict(root) || anchorIdentity(root.values.anchor) !== intent.anchor) return false;
     const live = this.locate(id, root.values.anchor).doc;
-    return live?.file === doc.file && live.source.path === doc.source.path && this.workspace.documentPolicyCurrent(live.source.path) && canEdit(live, intent.actor);
+    return live?.file === doc.file && live.source.path === doc.source.path && this.hintPolicyCurrent(live) && canEdit(live, intent.actor);
   }
 
   queueHint(id, target, delay) {
