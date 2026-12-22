@@ -71,7 +71,7 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 
 Raw Git merges line-by-line, turning two harmless typo fixes in the same paragraph or two YAML tag updates into conflict markers. **Orbit Sync** replaces raw line conflicts with domain-aware three-way merging between the common Git ancestor, your local file, and incoming remote commits:
 
-- **Word-level prose merge**: Concurrent edits to different phrases on the same Markdown line merge cleanly without inserting `<<<<<<<` conflict markers.
+- **Word-level prose merge**: Concurrent edits to different phrases on the same Markdown line merge cleanly, and neighbouring lines never mix. No `<<<<<<<` conflict markers are inserted.
 - **Structured YAML frontmatter merge**: Independent property updates (such as one teammate updating `status` while another adds a tag) reconcile key-by-key while preserving valid frontmatter formatting.
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
