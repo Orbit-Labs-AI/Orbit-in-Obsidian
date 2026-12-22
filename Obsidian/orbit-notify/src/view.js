@@ -179,6 +179,7 @@ class ReminderView extends ItemView {
   getIcon() { return "bell"; }
   defer(fn, ms) { const id = setTimeout(() => { this.timers.delete(id); if (this.alive) fn(); }, ms); this.timers.add(id); return id; }
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
     this.alive = true;
     this.openedAt = Date.now();
     this.contentEl.classList.add("orbit-notify-inbox");

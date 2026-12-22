@@ -192,6 +192,30 @@ describe("the changes view", () => {
     assert.deepEqual(restored.setCalls.at(-1).state, { path: "Docs/Plan.md", since: 7 });
   });
 
+  it("a moved Changes tab reapplies selection and member filters when the note's history arrives", async () => {
+    const history = linearHistory({ editors: ["alice", "carol"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const first = await h.open({ path: "Plan.md", since: 0 });
+    first.setRange("all");
+    const key = `${sha(1)}:${sha(2)}:Plan.md`;
+    first.pick(key, false);
+    first.filter.add("alice");
+    const state = first.getState(), transient = first.getEphemeralState?.();
+    await first.onClose();
+    const leaf = h.makeLeaf({ type: "orbit-changes", state });
+    const next = leaf.view = new h.viewModule.ChangesView(leaf);
+    let move;
+    next.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+    await next.onOpen();
+    assert.equal(typeof move, "function");
+    next.git = fakeGit(history);
+    await next.setState(state, {});
+    next.setEphemeralState(transient);
+    await settle();
+    assert.deepEqual([next.range, next.selected, [...next.filter]], ["all", [key], ["alice"]]);
+    await next.onClose();
+  });
+
   it("follows its note when the folder that holds it is renamed, and saves the layout", async () => {
     const history = linearHistory({ path: "Projects/Alpha/Plan.md", editors: ["alice"] });
     const h = harness({ files: ["Projects/Alpha/Plan.md"], git: fakeGit(history) });

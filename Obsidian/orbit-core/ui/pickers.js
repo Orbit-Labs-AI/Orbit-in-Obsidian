@@ -422,6 +422,10 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
     list.show(rankSuggestions(items, typed, known, typed ? { label: t(createLabel, { name: typed }), value: typed, icon: "plus" } : null));
     input.setAttribute("aria-expanded", String(list.open));
   }
+  Object.defineProperty(el, "draft", {
+    get: () => input.value === display() ? "" : input.value,
+    set: text => { if (typeof text === "string" && text.trim() && text !== display()) { input.value = text; pending(true); } },
+  });
   el.acceptKnown = () => {
     const typed = input.value.trim();
     if (!typed || typed === display()) { show(); return true; }

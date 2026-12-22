@@ -13,6 +13,23 @@ const countBuilds = view => {
   return counts;
 };
 
+test("the inbox replaces its window-bound lists only once when its tab moves", async () => {
+  const env = await viewsEnv();
+  try {
+    const view = openView(env, env.ReminderView, inboxPlugin(env, { inbox: [activityRow(1)] }));
+    let watches = 0, rebuilds = 0, move;
+    view.leaf.view = view;
+    view.leaf.rebuildView = () => { rebuilds++; };
+    view.containerEl.onWindowMigrated = fn => { move = fn; watches++; return () => { watches--; }; };
+    await view.onOpen();
+    await env.settle();
+    move?.();
+    move?.();
+    await view.onClose();
+    assert.deepEqual([rebuilds, watches], [1, 0]);
+  } finally { env.done(); }
+});
+
 test("the inbox's onOpen returns while Identity's reminders are still pending, with its header and a skeleton on screen", async () => {
   const env = await viewsEnv();
   try {

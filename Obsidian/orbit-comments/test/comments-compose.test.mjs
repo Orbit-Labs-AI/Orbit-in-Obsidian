@@ -24,6 +24,34 @@ const NOT_SAVED = "Your comment on “a” was not saved. The text is kept.";
 const STALE_SOURCE = "Source revision changed. Refresh and review before commenting.";
 const UNSAVED_EDITOR = "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.";
 
+test("moving the Comments sidebar keeps its filters and live search without saving them in the workspace", async () => {
+  const app = storageApp(documentFixture()), box = threadSandbox();
+  box.core("edition.js").useEdition(box.source("team-adapter.js").TEAM_ADAPTER);
+  const { CommentsSidebarView } = box.core("sidebar.js");
+  const plugin = { app, provider: () => null }, leaf = { app };
+  let move, saved;
+  const first = new CommentsSidebarView(leaf, plugin);
+  first.leaf = leaf;
+  leaf.view = first;
+  leaf.rebuildView = () => { saved = first.getEphemeralState(); };
+  first.contentEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+  await first.onOpen();
+  first.state = "resolved";
+  first.flags.add("mine");
+  first.searchBox.input.value = "Budget";
+  move?.();
+  await first.onClose();
+  first.unload();
+  assert.ok(saved && !move);
+  const next = new CommentsSidebarView(leaf, plugin);
+  await next.onOpen();
+  next.setEphemeralState(saved);
+  assert.deepEqual([next.state, [...next.flags], next.searchBox.input.value, next.text], ["resolved", ["mine"], "Budget", "budget"]);
+  assert.equal(next.flagButtons.get("mine").getAttribute("aria-pressed"), "true");
+  await next.onClose();
+  next.unload();
+});
+
 async function noteScene({ text = NOTE, app: known = null, post = null, records = [] } = {}) {
   const doc = known?.document || documentFixture(), box = threadSandbox(), file = { path: "a.md" }, note = { file, text, typed: null }, handlers = { rename: [] };
   const { api, state } = threadService(records), app = known || storageApp(doc), index = { hash: digest(text) }, captures = [];

@@ -1031,7 +1031,7 @@ class TaskDetailPane {
     Object.assign(this, {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
-      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
+      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null, projectDraft: opts.projectDraft,
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -1499,6 +1499,11 @@ class TaskDetailPane {
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec));
+        if (f === "project") {
+          el.draft = this.projectField?.draft ?? this.projectDraft;
+          this.projectDraft = null;
+          this.projectField = el;
+        }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
         if (target) target.dataset.focusKey = `prop-${f}`;
