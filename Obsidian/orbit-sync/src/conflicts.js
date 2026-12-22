@@ -9,6 +9,7 @@ const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-a
 const kit = require("../../orbit-core/ui/ui-kit");
 const { formatJson, isCopyOf, matches, passageAt, tokens } = require("./merge");
 const { UNSAFE } = require("./git");
+const { pluginActive } = require("./plugin-active");
 
 registerCatalogs([
   require("../../orbit-core/locales/shared/controls"),
@@ -162,10 +163,9 @@ class ConflictStore {
     };
   }
   async refusal(rec, action = "edit") {
-    const { plugins, enabledPlugins } = this.app.plugins || {}, identity = plugins?.["orbit-identity"];
-    const managed = Boolean(identity || enabledPlugins?.has("orbit-identity"));
+    const managed = pluginActive(this.app, "orbit-identity");
     let verdict = null;
-    try { verdict = identity?.api?.access?.can(action, rec.path); } catch {}
+    try { verdict = this.app.plugins?.plugins?.["orbit-identity"]?.api?.access?.can(action, rec.path); } catch {}
     return editRefusal(verdict, { managed }) || await this.plugin.engine?.refusalAt?.(rec.path, action) || null;
   }
   async whyNot(rec) {

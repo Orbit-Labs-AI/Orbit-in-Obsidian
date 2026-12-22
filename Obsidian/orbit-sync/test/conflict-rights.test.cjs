@@ -30,6 +30,21 @@ test("a member who may not change a file can settle none of its conflicts, not e
   }
 });
 
+test("configuration, update checks and conflict cards all wait for Identity when another window reports it enabled", async () => {
+  const sandbox = require("../../orbit-collab-core/test/load.cjs").createSandbox({ Modal: class {} });
+  const { ConfigSync } = sandbox.source("orbit-sync/src/config-sync.js");
+  const { ConflictStore } = sandbox.source("orbit-sync/src/conflicts.js");
+  const enabledPlugins = require("node:vm").runInNewContext('new Set(["orbit-identity"])');
+  const plugin = { app: { plugins: { plugins: {}, enabledPlugins } } };
+  const config = new ConfigSync(plugin), store = new ConflictStore(plugin);
+  const active = async () => [config.identityActive(), config.runs("orbit-identity"), (await store.refusal({ path: "notes/a.md" }))?.reason];
+  assert.deepEqual(await active(), [true, true, "loading"]);
+  enabledPlugins.clear();
+  assert.deepEqual(await active(), [false, false, undefined]);
+  plugin.app.plugins.plugins["orbit-identity"] = {};
+  assert.deepEqual(await active(), [true, true, "loading"]);
+});
+
 test("no conflict is settled while the rules or the member's account are not known yet", async t => {
   await assertNothingSettled(await createConflicts(t, { identity: verdict({ ok: false, reason: "loading", owners: [], enforced: true }) }), LOADING, "loading");
   await assertNothingSettled(await createConflicts(t, { identity: verdict({ ok: false, reason: "unknown", owners: ["maint"], enforced: true }) }), refused("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "unknown");
