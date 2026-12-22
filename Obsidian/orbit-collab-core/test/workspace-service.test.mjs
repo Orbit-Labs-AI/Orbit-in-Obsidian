@@ -801,6 +801,19 @@ test("a loop of subtasks within one note does not lock the note", async t => {
   assert.deepEqual([f.place(f.own).slice(0, 2), f.place(f.child).slice(0, 2)], [[0, [f.child]], [1, []]]);
 });
 
+test("a page that is a task hangs below its parent again when the note with the parent returns, and its own to-dos below it", async t => {
+  const f = await parentAndChild(t), whole = f.files.get(f.A), page = core.newId(), path = "Notes/Launch text.md";
+  const front = { orbit_kind: "document-task", orbit_document_id: page, orbit_author: "alice", orbit_assignees: ["alice"], orbit_parent_id: f.parent };
+  await f.look(() => f.put(path, frontmatterNote(front, "# The text\n\n- [ ] Read it aloud\n")));
+  const todo = f.service.list().find(r => r.source.path === path && r.nativeKind === "todo").id, places = () => [f.parent, page, todo].map(id => f.place(id).slice(0, 3));
+  const hung = [[0, [f.child, page], 2], [1, [todo], 1], [2, [], 0]];
+  assert.deepEqual(places(), hung);
+  await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
+  assert.deepEqual([f.place(page)[0], f.place(page)[3]], [0, f.parent], "it stands at the top and keeps its stored parent");
+  await f.look(() => f.put(f.A, whole));
+  assert.deepEqual(places(), hung);
+});
+
 test("patchProperties writes into an empty front matter block and keeps a ... terminator", () => {
   const { patchProperties } = workspaceFixture();
   const empty = patchProperties("---\n---\nBody\n", { orbit_status: "done" });

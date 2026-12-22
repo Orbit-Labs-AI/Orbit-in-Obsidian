@@ -1179,8 +1179,8 @@ class WorkspaceService {
     const key = keyOf(), since = new Date().toISOString();
     const prevRecs = this.records, prevDocs = this.documents, derivedBefore = new Map();
     for (const r of next.values()) if (prevRecs.get(r.id) === r) derivedBefore.set(r, derivedKey(r));
-    const { parentsOf, depthIn } = taskTreeMod(), tasks = [...next.values()].filter(r => r.source.managed), parents = parentsOf(tasks, id => next.get(id) || this.journal.get("task", id));
-    for (const r of tasks) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
+    const { parentsOf, depthIn } = taskTreeMod(), parents = parentsOf([...next.values()], id => this.journal.get("task", id));
+    for (const r of next.values()) { r.depth = depthIn(parents, r.id); r.parentId = r.values.parentId || ""; }
     linkChildren([...next.values()]);
     const hasQTask = [...failed.keys()].some(p => personalMod().isPersonalTaskPath(p) || within(p, place("tasks")));
     const preserved = !failed.size || !Array.isArray(this.persisted?.items) ? null

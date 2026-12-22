@@ -377,10 +377,9 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     let p = n.parent;
     while (p && !p.record) p = p.parent;
     n.record.parentId = n.record.values.parentId = p?.record.id || "";
-    n.record.depth = p ? p.record.depth + 1 : 0;
   }
   const { parentsOf, depthIn } = require("../tasks/task-tree"), parents = parentsOf(records);
-  for (const r of records) if (r.source.personal || r.source.documentTask) r.depth = depthIn(parents, r.id);
+  for (const r of records) r.depth = depthIn(parents, r.id);
   return linkChildren(records);
 }
 
