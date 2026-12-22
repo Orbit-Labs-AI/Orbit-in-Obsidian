@@ -17,7 +17,7 @@ const BUTTON_BAND_PX = 24, FOLDED_QUOTE_CHARS = 4000, FULL_QUOTE_CHARS = 200000,
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [contenteditable='true'], .copy-code-button, .callout-fold, .orbit-ui-agent-tags";
 const FOLLOW_REASONS = Object.freeze({
   E1: "Its text was removed.", E2: "Its structure was broken.", E3: "Its note was deleted.",
-  replaced: "It was replaced together with the text around it.",
+  replaced: "It was replaced together with the text around it.", ambiguous: "This passage appears more than once in the document.",
 });
 const resizeHubs = new WeakMap();
 let quoteSerial = 0;
@@ -302,7 +302,7 @@ function quoteRenderer(app, owner, box, { sourcePath = "", markdown = "", full =
 function followStatus(follow) {
   if (!follow) return null;
   if (follow.state === "ended") {
-    const version = String(follow.endedAt || "").slice(0, 8) || "?", key = follow.rule === "E1" && follow.reason === "replaced" ? "replaced" : follow.rule;
+    const version = String(follow.endedAt || "").slice(0, 8) || "?", key = follow.rule === "E1" && Object.hasOwn(FOLLOW_REASONS, follow.reason) ? follow.reason : follow.rule;
     return { tone: "orange", label: "Following ended", detail: t("Following ended at version {version}. {reason}", { version, reason: t(FOLLOW_REASONS[key] || FOLLOW_REASONS.E1) }) };
   }
   if (follow.state === "followed" && follow.changed) {
