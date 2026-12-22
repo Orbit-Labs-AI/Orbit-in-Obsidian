@@ -37,10 +37,9 @@ function parsed(text) {
 }
 
 function policyFields(lines) {
-  const raw = lines.join("\n").trim(), entries = [], fm = {};
+  const said = lines.filter(line => !/^[ \t]*(?:#|$)/.test(line)), raw = said.join("\n").trim(), entries = [], fm = {};
   if (raw.startsWith("{")) { try { return JSON.parse(raw); } catch { return null; } }
-  for (const line of lines) {
-    if (/^[ \t]*(?:#|$)/.test(line)) continue;
+  for (const line of said) {
     if (/^(?:[ \t]|-(?:[ \t]|$))/.test(line)) { if (!entries.length) return null; entries.at(-1).more.push(line); continue; }
     const colon = line.search(/:(?:[ \t]|$)/);
     if (colon < 1 || /^[?&*!|>,[\]{}]/.test(line)) return null;
