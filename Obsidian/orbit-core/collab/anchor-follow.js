@@ -228,11 +228,9 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
 
   return {
     mark(id) {
-      const point = points.get(id), walked = walks.get(id) || 0;
-      if (!point) return walked ? ":" + walked : "";
-      if (!point.unreadable) return (point.version || "") + ":" + walked;
-      const source = historySource(app);
-      return "!" + (source ? revisionOf(source) : "") + ":" + walked;
+      const source = historySource(app), point = points.get(id);
+      if (!source) return "";
+      return point?.unreadable ? "!" + revisionOf(source) : "+" + (point?.version || "");
     },
     async follow(root, { path, raw, hash = "", chosen = null }) {
       const basis = basisOf(root, chosen);
@@ -251,7 +249,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         if (point.revision === revision) return remember(results, [root.id, key, "!", revision].join("\n"), summary({ state: "not-followed", rule: "E4" }));
         enqueue(root.id, job); return PENDING;
       }
-      const current = normalized(raw), currentSig = hash || digest(current), resultKey = [root.id, key, point.version, revision, path, currentSig].join("\n"), known = results.get(resultKey);
+      const current = normalized(raw), currentSig = hash || digest(current), resultKey = [root.id, key, point.version, walks.get(root.id) || 0, revision, path, currentSig].join("\n"), known = results.get(resultKey);
       if (known) return known;
       const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at }, { base: point.base, after: point.version, limit: 0 });
       if (!history || !history.start || (history.start.text !== null && typeof history.start.text !== "string")) return retry();
@@ -266,6 +264,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       const live = new Set(ids);
       let dropped = false;
       for (const id of [...points.keys()]) if (!live.has(id)) { points.delete(id); dropped = true; }
+      for (const map of [walks, tries]) for (const id of map.keys()) if (!live.has(id)) map.delete(id);
       if (dropped) saveSoon();
     },
     async idle() { while (running) await running; },

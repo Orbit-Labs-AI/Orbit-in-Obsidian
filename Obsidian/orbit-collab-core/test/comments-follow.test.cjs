@@ -1,7 +1,7 @@
 "use strict";
 const { afterEach, test } = require("node:test");
 const assert = require("node:assert/strict");
-const { sharedVault, device, disposeDevices, documentThread } = require("./comment-service-fixture.cjs");
+const { sharedVault, device, disposeDevices, documentThread, CommentsService } = require("./comment-service-fixture.cjs");
 const { registerHistorySource } = require("../../orbit-core/collab/history-source");
 const { createAnchorFollower, standsIn } = require("../../orbit-core/collab/anchor-follow");
 const { createGitHistorySource, parseFileLog } = require("../history-source-git");
@@ -55,17 +55,54 @@ test("the matcher's answer shows until the walk has caught up, and the walk runs
 test("checkpoints stay on the device across a restart, and the walk continues from them instead of from the base", async () => {
   const calls = [], { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }], calls));
   const mark = node.comments.follower.mark(id);
-  assert.match(mark, /^c2:\d+$/);
+  assert.ok(mark.includes("c2"));
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
   assert.equal(stored.v, 3); assert.deepEqual(Object.keys(stored.items), [id]);
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
-  assert.equal(again.mark(id), "c2:0");
+  assert.equal(again.mark(id), mark);
   calls.length = 0;
   const follow = await again.follow(root, { path: "Notes/a.md", raw: AFTER, hash: "" });
   assert.equal(follow.state, "followed"); assert.deepEqual(calls, ["c2"]);
   again.retain([]); again.dispose();
   assert.deepEqual(Object.keys(node.app.loadLocalStorage("orbit-comments-anchor-follow").items), []);
+});
+
+test("a followed place survives a restart before or after the history provider loads, without reading an unchanged note", async () => {
+  for (const early of [true, false]) {
+    const vault = sharedVault({ "Notes/a.md": BEFORE }), node = device(vault), calls = [], source = listSource(BEFORE, [{ id: "c2", at: 2, text: AFTER }], calls);
+    const release = registerHistorySource(node.app, source);
+    node.comments.start();
+    const { id } = await documentThread(node, vault, spanOf(BEFORE, "The commented paragraph says one thing."));
+    await edited(node, vault, AFTER);
+    assert.equal(node.comments.location(id).follow.state, "followed");
+    await node.comments.locationCacheHandle.flush();
+    node.comments.dispose();
+    release();
+    node.comments = node.plugin.commentsService = new CommentsService(node.plugin);
+    if (early) registerHistorySource(node.app, source);
+    node.comments.start();
+    calls.length = 0; vault.reads.length = 0;
+    await node.comments.refresh();
+    assert.equal(node.comments.location(id).follow?.state, "followed");
+    if (!early) registerHistorySource(node.app, source);
+    await settle(node);
+    assert.equal(node.comments.location(id).follow?.state, "followed");
+    assert.equal(vault.reads.filter(path => path === "Notes/a.md").length, 0);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("registering a history provider schedules a fresh placement even if the provider has no revision yet", async () => {
+  const { node, id } = await rewritten(null);
+  node.comments.start();
+  await node.comments.refresh();
+  assert.equal(node.comments.location(id).status, "detached");
+  const epoch = node.comments.queryEpoch;
+  registerHistorySource(node.app, listSource(BEFORE, [{ id: "c2", at: 2, text: AFTER }]));
+  assert.ok(node.comments.queryEpoch > epoch);
+  await node.comments.refresh(); await settle(node);
+  assert.equal(node.comments.location(id).follow?.state, "followed");
 });
 
 test("a history that fails for a moment (a rename not yet committed) is asked again instead of ending as E4", async () => {
