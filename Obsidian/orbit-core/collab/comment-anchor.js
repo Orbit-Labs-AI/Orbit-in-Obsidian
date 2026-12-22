@@ -239,13 +239,18 @@ function approximate(text, basis, quote, edge, forward) {
   return best && best.dice >= SIMILAR ? (forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice }) : null;
 }
 
-function ownShare(quote, located) {
-  const countOf = s => { const m = new Map(); for (const x of String(s || "").matchAll(OWN_UNIT)) { const u = x[0].toLowerCase(); m.set(u, (m.get(u) || 0) + 1); } return m; };
-  const want = countOf(quote), have = countOf(located);
-  let total = 0, shared = 0;
-  for (const [u, c] of want) { total += c; shared += Math.min(c, have.get(u) || 0); }
-  return total ? shared / total : 0;
+function unitsOf(text) {
+  const counts = new Map();
+  let total = 0;
+  for (const x of String(text || "").matchAll(OWN_UNIT)) { const u = x[0].toLowerCase(); counts.set(u, (counts.get(u) || 0) + 1); total++; }
+  return { counts, total };
 }
+function sharedUnits(a, b) {
+  let shared = 0;
+  for (const [u, c] of a.counts) shared += Math.min(c, b.counts.get(u) || 0);
+  return { own: a.total ? shared / a.total : 0, like: a.total + b.total ? 2 * shared / (a.total + b.total) : 0 };
+}
+const ownShare = (quote, located) => sharedUnits(unitsOf(quote), unitsOf(located)).own;
 function evidenced(text, item, quote) {
   if (!quote || !quote.trim()) return true;
   const located = text.slice(item.from, item.to);
@@ -391,6 +396,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
 module.exports = {
-  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitsOf, sharedUnits, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
   commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
 };
