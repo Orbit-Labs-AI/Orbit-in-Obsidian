@@ -179,13 +179,9 @@ function fakeServices(state, { RealJournal }) {
     dispose() {}
     accountStore() { return state.accountStore || null; }
   }
-  class PathMoves {
-    constructor() { state.moves = this; }
+  class PathMoves extends require("../../../orbit-collab-core/path-moves").PathMoves {
+    constructor(options) { super({ ...options, index: null }); state.moves = this; }
     async start() { state.calls.push("moves.start"); }
-    resolve(value) { return value; }
-    history() { return []; }
-    list() { return []; }
-    dispose() {}
   }
   class DocumentLifecycle {
     async start() { state.calls.push("lifecycle.start"); }
