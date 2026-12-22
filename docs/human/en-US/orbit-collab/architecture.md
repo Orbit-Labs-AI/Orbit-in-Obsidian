@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -53,6 +53,8 @@ flowchart TB
 ```
 
 Each layer depends only downward, ensuring shared UI or storage improvements benefit every plugin without creating circular dependencies.
+
+The folders inside **Orbit Core** follow the same idea. Words and styles come first, then what runs everything (start, timing, language), then files, Git and the task graph, the text of a note, the controls on screen, and the statistics and the team's records. Comments, projects and the file explorer stand on top of these and never use each other. Tests refuse new code that breaks this order: a part that reaches upward, a circle of parts that need each other, or a plugin that reads another plugin's private data.
 
 ### 1. Orbit Core (Shared Foundation)
 

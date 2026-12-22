@@ -16,7 +16,8 @@ Orbit in Obsidian Team (`0.1.0-dev.20`) uses a three-layer architecture inside `
 `Obsidian/orbit-core/` holds runtime primitives, UI widgets, CSS layers, storage helpers, Markdown parsers, statistics math, Node bridge transport, and the zero-dependency bundler.
 
 - `orbit-core` is shared across both `orbit-collab` and `orbit-personal`.
-- Modules in `orbit-core` (outside `orbit-core/collab/` and `orbit-core/locales/collab/`) MUST NOT import from `Obsidian/orbit-collab-core/` or any plugin directory.
+- No module in `orbit-core`, `orbit-core/collab/` included, may import from `Obsidian/orbit-collab-core/` or any plugin directory: both editions ship the whole folder.
+- Inside `orbit-core`, a module MUST import only from its own folder and from the folders before it, in this order: `locales`, `styles`; `runtime`; `storage`, `node`, `tasks`; `markdown`; `ui`; `stats`, `collab`; `comments`, `projects`, `split-explorer`. Folders of one step MUST NOT import each other. `build/` holds tools and is imported by no other folder of `orbit-core`.
 - `orbit-core` MUST NOT declare runtime npm dependencies. It uses only Node built-ins (`node:*`) and Obsidian host packages (`obsidian`, `electron`, `@codemirror/*`, `@lezer/*`).
 - Subpackages in `orbit-core` cover distinct domains:
 	- `build/`: CommonJS module bundler (`bundler.mjs`, which strips comments and turns required `.css` files into string modules), the comment policy tool (`comments.mjs`), the list of generated outputs (`outputs.mjs`) and the build label reader (`readBuildLabel`).
@@ -40,7 +41,7 @@ Orbit in Obsidian Team (`0.1.0-dev.20`) uses a three-layer architecture inside `
 
 - `orbit-collab-core` is NOT an Obsidian plugin and has no `manifest.json`.
 - `suite.json` is the single source of truth for the suite version and the 10 member plugin IDs. Every plugin `manifest.json` on the `orbit-collab` branch MUST match `suite.json.version`.
-- Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-widgets.js` and `windowed-list.js`; `ui-charts.js` and the folder `locales/` are gone, and bundles require `orbit-core` directly; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
+- Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-widgets.js` and `windowed-list.js`; `ui-charts.js` is gone, the folder `locales/` holds only re-exports that no bundle loads, and bundles require the catalogs of `orbit-core` directly; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
 - `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. `orbit-core/tasks/task-graph.js` exports no default instance (from 0.1.0-dev.12), and `createTaskGraph` requires `inlineReason`, so no caller can get Orbit in Obsidian Personal's semantics by accident.
 - The task graph's cache sees every in-place change of `id`, `nativeKind`, `values`, `parentId`, `blockedBy`, `related` and `relatedIds` and any replaced element (0.1.0-dev.12); `prepare(records)` gives `refusal`, `edges`, `cycleKeys` and `layered` over one graph.
 
@@ -65,7 +66,15 @@ Product-line isolation rules:
 
 - Orbit Board and Orbit Notify's team activity board MUST open their main-area views through `openInSharedTab(app, type)` of `orbit-core/collab/shared-tab.js`, so the two share one tab, and MUST draw the switch (`sharedTabSwitch`) only when the other view type is registered; neither plugin imports the other.
 - Plugins MUST NOT import source files directly from another plugin's `src/` folder. Cross-plugin communication MUST go through `app.orbit`, `app.plugins.getPlugin(id)?.api`, the change bus (`orbit-core/runtime/change-bus.js`), or Obsidian workspace events (`orbit-collab:changed`, `orbit-workspace:changed`, `orbit-identity:changed`, `orbit-sync:pulling`, `orbit-sync:pulled`, `orbit-projects:changed` and the others that CONTRACT.md lists).
+- A plugin MUST read only the `api` of another Orbit plugin, never another field of it (`manifest`, `onExternalSettingsChange` and `hasUnsavedWork` are open to all). `orbit-core` MUST NOT name a plugin ID: the plugin or the edition hands in the `api`, or registers a capability.
 - `Orbit in Obsidian Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
+
+### 1.4 Structure Checks
+
+Tests in `Obsidian/orbit-collab-core/test/` check the structure of every module: `rule-core-boundaries`, `rule-import-cycles`, `rule-foreign-methods`, `rule-plugin-interfaces`, `rule-registry-keys`, `rule-event-senders`, `rule-module-reach`, `rule-module-size` and `rule-unbound-names`. [Structure of the code](../../../Obsidian/orbit-collab-core/docs/development.md#structure-of-the-code) says for each what fails and what to do instead.
+
+1. Code that predates a check is listed in `test/allowlists/<package>.json`. These lists MUST only shrink: new code MUST NOT add a line, and a change that removes a site MUST remove its line.
+2. A site that moves to another file with its code takes its line along in the same change.
 
 ## 2. Capability Registry and Plugin Lifecycle
 
