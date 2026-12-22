@@ -346,7 +346,11 @@ function extraDocRows(app, api, record, since = "") {
 
 async function activityEntries(plugin, app, id) {
   const api = plugin.provider(), rec = api?.get?.("task", id);
-  const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
+  let audit = [];
+  if (typeof api?.workspace?.history === "function") {
+    try { audit = await api.workspace.history(id, 200); }
+    catch (cause) { throw require("../../orbit-core/runtime/error-text").memberError(t("History could not be read."), cause); }
+  }
   const intents = new Map(audit.map(e => [e.id, e])), obs = [];
   for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
     const ch = observedChange(e, id);
