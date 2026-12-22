@@ -322,9 +322,7 @@ async function initLayout(app) {
 async function followLayout(plugin, onSwitch = null) {
   setLayout(layoutOf(plugin.app));
   syncShared(plugin.app);
-  const ready = watchLayout(plugin, onSwitch)();
-  plugin.layoutReady = () => ready;
-  STATE.ready = ready;
+  STATE.ready = watchLayout(plugin, onSwitch)();
   return STATE.active;
 }
 

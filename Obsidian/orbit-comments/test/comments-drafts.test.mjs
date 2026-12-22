@@ -75,6 +75,17 @@ test("a reply that reached the journal before Obsidian closed is not offered aga
   assert.equal(scene.stored(), null);
 });
 
+test("a reply that reached the journal and was deleted there since is not offered again", async () => {
+  const scene = threadScene(), before = scene.device();
+  before.replies.set(THREAD_KEY, { text: "", open: true, parentId: "", pendingPosts: [failedPost("p1", "Said, then taken back")] });
+  before.saveWhenDue();
+  scene.api.hidden = (_kind, id) => (id === "p1" ? { receipt: "gone", actor: "alice", at: new Date(0).toISOString() } : null);
+  const after = scene.device(), thread = scene.open(after.replies);
+  assert.equal(failedRows(thread).length, 0);
+  after.saveWhenDue();
+  assert.equal(scene.stored(), null);
+});
+
 test("an older reply with the same words does not settle a reply that Obsidian closed on", async () => {
   const scene = threadScene({ records: [commentRecord("t1", { owner: "bob" }), commentRecord("c1", { text: "+1", parentId: "t1" })] }), before = scene.device();
   before.replies.set(THREAD_KEY, { text: "", open: true, parentId: "", pendingPosts: [{ token: "p1", state: "pending", text: "+1", parentId: "", actor: "alice", at: new Date().toISOString(), message: "" }] });
