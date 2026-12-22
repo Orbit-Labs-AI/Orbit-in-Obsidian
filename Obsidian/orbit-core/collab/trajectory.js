@@ -302,6 +302,7 @@ function changeText(ch, api) {
 async function openDecisionTarget(app, id) {
   const decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api, board = app?.plugins?.plugins?.["orbit-board"];
   if (decisions?.version === 1 && typeof decisions.openDecision === "function") return void await decisions.openDecision(id);
+  if (typeof board?.api?.openDecision === "function") return void await board.api.openDecision(id);
   if (typeof board?.openDecision === "function") return void await board.openDecision(id);
   throw new Error("Enable Orbit Decisions to open this decision.");
 }
