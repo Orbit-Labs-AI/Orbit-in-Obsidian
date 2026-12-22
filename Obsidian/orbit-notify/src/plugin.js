@@ -841,27 +841,32 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     clearTimeout(timer);
     for (const j of jobs) j.quiet = false;
   }
-  async commentTarget(row, method, needMsg) {
-    const api = this.commentsPluginApi();
+  async withCommentTarget(row, method, needMsg, act) {
+    const identity = this.provider(), actor = identity?.getActor(), api = this.commentsPluginApi();
     if (typeof api?.[method] !== "function") throw new Error(needMsg);
     const thread = await api.thread(row.topicId);
     if (!thread || thread.deleted) throw new Error("This comment is no longer available.");
-    const rev = safely(() => this.provider()?.comments?.revision?.("document", thread.id) || null);
+    const rev = safely(() => identity?.comments?.revision?.("document", thread.id) || null);
     const meta = {
       expectedTopicHeads: [...(rev?.expectedTopicHeads || thread.heads || [])],
       ...(typeof rev?.expectedSourceHash === "string" ? { expectedSourceHash: rev.expectedSourceHash } : {}),
     };
-    return { api, thread, meta };
+    if (!actor || !this.current(actor, identity) || api !== this.commentsPluginApi()) throw new Error("Identity or Comments changed; nothing was sent or changed, and your draft is safe.");
+    return act(api, thread, meta, () => this.markThreadRead(actor, identity, row));
   }
-  async replyToComment(row, text) {
-    const { api, thread, meta } = await this.commentTarget(row, "add", "Enable Orbit Comments to reply.");
-    const comment = thread.comments?.find(i => i.id === row.commentId);
-    if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
-    let res;
-    try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
-    catch (e) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(e?.message || "")) }).trim()); }
-    this.markActivity(rowIds(row), true);
-    return res;
+  markThreadRead(actor, api, row) {
+    if (this.sameIdentity(actor, api)) this.markActivity(rowIds(row), true, actor);
+  }
+  replyToComment(row, text) {
+    return this.withCommentTarget(row, "add", "Enable Orbit Comments to reply.", async (api, thread, meta, mark) => {
+      const comment = thread.comments?.find(i => i.id === row.commentId);
+      if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
+      let res;
+      try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
+      catch (e) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(e?.message || "")) }).trim()); }
+      mark();
+      return res;
+    });
   }
   async openCommentThread(actor, row, api, event = null) {
     const c = this.commentsPluginApi();
@@ -869,13 +874,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const res = typeof c.openThread === "function"
       ? await c.openThread({ topicId: row.topicId, path: row.path || "", commentId: row.commentId || "" })
       : (safely(() => this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar")), await c.open({ topicId: row.topicId, commentId: row.commentId }));
-    this.markActivity(rowIds(row), true);
+    this.markThreadRead(actor, api, row);
     return res;
   }
-  async resolveCommentThread(row, resolved) {
-    const { api, thread, meta } = await this.commentTarget(row, "resolve", "Enable Orbit Comments to resolve.");
-    await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], ...meta });
-    if (resolved) this.markActivity(rowIds(row), true);
+  resolveCommentThread(row, resolved) {
+    return this.withCommentTarget(row, "resolve", "Enable Orbit Comments to resolve.", async (api, thread, meta, mark) => {
+      await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], ...meta });
+      if (resolved) mark();
+    });
   }
   async openReviewRequest(id) {
     const { api, actor, rows } = await this.snapshot();
