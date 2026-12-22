@@ -39,7 +39,6 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/ui-widgets"),
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/discussion"),
-  () => require("../../orbit-core/locales/shared/comments-ui"),
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
@@ -1093,7 +1092,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   replies(namespace) {
-    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/drafts");
+    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/draft-store");
     this.keptReplies ||= discussionDrafts(this.app, () => this.provider()?.getActor(), kept => {
       if (!kept && this.active) new Notice(t(NOT_KEPT), 10000);
     });

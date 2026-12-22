@@ -17,7 +17,6 @@ const { provider, manages, requireIdentity, errorMessage, need, must } = P;
 registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
-  () => require("../../orbit-core/locales/shared/comments-ui"),
   () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/decisions"),
   () => require("../../orbit-core/locales/collab/decision-refusals"),
@@ -477,7 +476,7 @@ class OrbitDecisionsPlugin extends Plugin {
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
 
   get commentDrafts() {
-    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/drafts");
+    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/draft-store");
     this.keptReplies ||= discussionDrafts(this.app, () => provider(this.app)?.getActor(), kept => {
       if (!kept && this.active) new Notice(t(NOT_KEPT), 10000);
     });
