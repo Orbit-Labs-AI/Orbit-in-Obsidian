@@ -1,5 +1,5 @@
 import { inside } from "./nodes.mjs";
-import { SelectorError, matchesSelector, parseSelector } from "./selectors.mjs";
+import { SelectorError, isLive, matchesSelector, mayMatchSelector, parseSelector } from "./selectors.mjs";
 import { acceptedValue, expandedDeclaration, kebab, parseDeclarations } from "./style.mjs";
 
 export const TEXT_SIZE = Object.freeze({ width: 8, height: 20 });
@@ -19,7 +19,9 @@ const ZERO = /^(?:margin|padding|border)-(?:top|right|bottom|left)(?:-width)?$/;
 const COLORS = { black: [0, 0, 0], white: [255, 255, 255], red: [255, 0, 0], green: [0, 128, 0], blue: [0, 0, 255], yellow: [255, 255, 0], gray: [128, 128, 128], grey: [128, 128, 128], orange: [255, 165, 0], purple: [128, 0, 128] };
 const NOTHING = Object.freeze({ width: 0, height: 0, clientWidth: 0, clientHeight: 0, clientLeft: 0, clientTop: 0, scrollWidth: 0, scrollHeight: 0 });
 const SCROLLS = new Set(["auto", "scroll", "hidden"]);
+const MOST_LINEAGES = 20_000;
 const parsedSheets = new Map();
+const parsedLengths = new Map();
 
 const rect = (x, y, width, height) => ({ x, y, width, height, top: y, left: x, right: x + width, bottom: y + height, toJSON() { return { x, y, width, height, top: y, left: x, right: x + width, bottom: y + height }; } });
 
@@ -60,22 +62,32 @@ const keyOf = selector => {
 
 function ruleOf(selector, declarations, media) {
   try {
-    return { key: keyOf(selector), groups: parseSelector(selector), weight: specificityOf(selector), declarations, media };
+    const groups = parseSelector(selector);
+    return { key: keyOf(selector), groups, live: media.length > 0 || isLive(groups), weight: specificityOf(selector), declarations, media };
   } catch (error) {
     if (error instanceof SelectorError || /pseudo-element/.test(error.message)) return null;
     throw error;
   }
 }
 
+const nestedIn = (parents, selectors) => (parents ? parents.flatMap(parent => selectors.map(selector => (selector.includes("&") ? selector.replace(/^&/, () => parent).replace(/&/g, () => ":is(" + parent + ")") : parent + " " + selector))) : selectors);
+
 export function parseSheet(text) {
   const known = parsedSheets.get(text);
   if (known) return known;
   const rules = [];
   const source = text.replace(/\/\*[\s\S]*?\*\//g, "");
-  const read = (from, to, media) => {
+  const read = (from, to, media, parents = null) => {
     let start = from;
+    let own = "";
+    const addOwn = () => {
+      const declarations = parents ? parseDeclarations(own) : [];
+      own = "";
+      if (declarations.length) rules.push(...parents.map(selector => ruleOf(selector, declarations, media)).filter(Boolean));
+    };
     for (let index = from; index < to; index += 1) {
       if (source[index] === ";") {
+        own += source.slice(start, index + 1);
         start = index + 1;
         continue;
       }
@@ -84,28 +96,58 @@ export function parseSheet(text) {
       let end = index + 1;
       for (; end < to && depth; end += 1) depth += source[end] === "{" ? 1 : source[end] === "}" ? -1 : 0;
       const head = source.slice(start, index).trim();
-      if (/^@media\b/i.test(head)) read(index + 1, end - 1, [...media, head.slice(6).trim()]);
-      else if (/^@(?:layer|supports|scope)\b/i.test(head)) read(index + 1, end - 1, media);
-      else if (!head.startsWith("@")) {
-        const declarations = parseDeclarations(source.slice(index + 1, end - 1));
-        if (declarations.length) rules.push(...splitSelectors(head).map(selector => ruleOf(selector, declarations, media)).filter(Boolean));
-      }
+      addOwn();
+      if (/^@media\b/i.test(head)) read(index + 1, end - 1, [...media, head.slice(6).trim()], parents);
+      else if (/^@(?:layer|supports|scope)\b/i.test(head)) read(index + 1, end - 1, media, parents);
+      else if (!head.startsWith("@")) read(index + 1, end - 1, media, nestedIn(parents, splitSelectors(head)));
       index = end - 1;
       start = end;
     }
+    own += source.slice(start, to);
+    addOwn();
   };
   read(0, source.length, []);
   parsedSheets.set(text, rules);
   return rules;
 }
 
+const LENGTH = /^(-?[\d.]+)(px|%|em|rem|vh|vw)?$/;
+const TERM = /([+-]?)\s*(-?[\d.]+(?:px|%|em|rem|vh|vw))(?:\s*\*\s*(-?[\d.]+))?/g;
+
+function lengthOf(value) {
+  const plain = LENGTH.exec(value);
+  if (plain) return { number: Number(plain[1]), unit: plain[2] };
+  const inner = /^calc\((.*)\)$/s.exec(value)?.[1];
+  const terms = inner ? [...inner.matchAll(TERM)] : [];
+  if (!terms.length || inner.replace(TERM, "").trim() !== "") return null;
+  return { terms: terms.map(([, sign, part, times]) => ({ value: part, times: (sign === "-" ? -1 : 1) * Number(times ?? 1) })) };
+}
+
+function signatureOf(own) {
+  if (own.signature === undefined) {
+    own.signature = own.namespace + "\n" + own.name;
+    for (const [name, value] of own.attributes) if (name !== "style") own.signature += "\n" + name + "=" + value.length + ":" + value;
+  }
+  return own.signature;
+}
+
+function declaredBy(rules) {
+  const values = new Map();
+  const sorted = rules.toSorted((left, right) => left.weight - right.weight || left.order - right.order);
+  for (const important of [false, true]) {
+    for (const rule of sorted) for (const declaration of rule.declarations) if (declaration.important === important) values.set(declaration.name, declaration);
+  }
+  return values;
+}
+
 export function createLayout(realm) {
   const added = [];
   const pinned = new WeakMap();
   const scrolls = new WeakMap();
+  const families = new Map();
+  let lineages = 0;
   let sheet = { version: -1, buckets: new Map() };
-  let styles = new WeakMap();
-  let boxes = new WeakMap();
+  let moment = {};
   let version = -1;
   const sizeText = { ...TEXT_SIZE };
 
@@ -125,22 +167,45 @@ export function createLayout(realm) {
     sheet = { version: key, buckets };
   };
 
-  const authored = element => {
+  const familyOf = parent => {
+    if (parent?.nodeType === ELEMENT) return known(parent).lineage.below;
+    const kind = parent?.nodeType ?? 0;
+    if (!families.has(kind)) families.set(kind, new Map());
+    return families.get(kind);
+  };
+
+  function known(element) {
+    const own = inside(element);
+    if (own.moment === moment) return own;
+    const family = familyOf(own.parent);
+    const signature = signatureOf(own);
+    let lineage = family.get(signature);
+    if (!lineage) {
+      family.set(signature, lineage = { below: new Map(), sheet: null });
+      lineages += 1;
+    }
+    return Object.assign(own, { moment, lineage, declared: undefined, computed: new Map(), box: null });
+  }
+
+  const declaredFor = element => {
     refreshSheet();
     if (!sheet.buckets.size) return null;
-    const candidates = ["*", element.localName, "#" + element.id, ...[...element.classList].map(name => "." + name)].flatMap(key => sheet.buckets.get(key) ?? []);
-    const found = candidates.filter(rule => rule.media.every(query => realm.matchesMedia(query)) && matchesSelector(element, rule.groups)).sort((left, right) => left.weight - right.weight || left.order - right.order);
-    const values = new Map();
-    for (const important of [false, true]) {
-      for (const rule of found) for (const declaration of rule.declarations) if (declaration.important === important) values.set(declaration.name, declaration);
+    const { lineage } = known(element);
+    if (lineage.sheet !== sheet) {
+      const candidates = ["*", element.localName, "#" + element.id, ...[...element.classList].map(name => "." + name)].flatMap(key => sheet.buckets.get(key) ?? []);
+      Object.assign(lineage, { sheet, steady: candidates.filter(rule => !rule.live && matchesSelector(element, rule.groups)), live: candidates.filter(rule => rule.live && mayMatchSelector(element, rule.groups)), declared: new Map() });
     }
-    return values;
+    const now = lineage.live.filter(rule => rule.media.every(query => realm.matchesMedia(query)) && matchesSelector(element, rule.groups));
+    const key = now.map(rule => rule.order).join(" ");
+    if (!lineage.declared.has(key)) lineage.declared.set(key, declaredBy([...lineage.steady, ...now]));
+    return lineage.declared.get(key);
   };
 
   const ownStyle = element => {
     freshen();
-    if (!styles.has(element)) styles.set(element, authored(element));
-    return styles.get(element);
+    const own = known(element);
+    if (own.declared === undefined) own.declared = declaredFor(element);
+    return own.declared;
   };
 
   function rawStyle(element, name) {
@@ -151,8 +216,15 @@ export function createLayout(realm) {
     return written || own?.value || "";
   }
 
-  function styleOf(element, wanted) {
-    const name = kebab(wanted);
+  function styleOf(element, name) {
+    freshen();
+    const { computed } = known(element);
+    let value = computed.get(name);
+    if (value === undefined) computed.set(name, value = resolved(element, name));
+    return value;
+  }
+
+  function resolved(element, name) {
     if (Object.hasOwn(PAIRS, name)) return [...new Set(PAIRS[name].map(part => styleOf(element, part)))].join(" ");
     let value = rawStyle(element, name);
     if (value.includes("var(")) value = substituted(element, value);
@@ -188,17 +260,17 @@ export function createLayout(realm) {
 
   function pixels(value, whole = 0) {
     if (typeof value !== "string" || !value) return null;
-    const plain = /^(-?[\d.]+)(px|%|em|rem|vh|vw)?$/.exec(value);
-    if (plain) {
-      const number = Number(plain[1]);
-      return { "%": whole * number / 100, em: number * 16, rem: number * 16, vh: realm.viewport.height * number / 100, vw: realm.viewport.width * number / 100 }[plain[2]] ?? number;
+    let length = parsedLengths.get(value);
+    if (length === undefined) parsedLengths.set(value, length = lengthOf(value));
+    if (length === null) return null;
+    if (length.terms) return length.terms.reduce((sum, term) => sum + pixels(term.value, whole) * term.times, 0);
+    switch (length.unit) {
+      case "%": return whole * length.number / 100;
+      case "em": case "rem": return length.number * 16;
+      case "vh": return realm.viewport.height * length.number / 100;
+      case "vw": return realm.viewport.width * length.number / 100;
+      default: return length.number;
     }
-    const inner = /^calc\((.*)\)$/s.exec(value)?.[1];
-    if (inner) {
-      const terms = [...inner.matchAll(/([+-]?)\s*(-?[\d.]+(?:px|%|em|rem|vh|vw))(?:\s*\*\s*(-?[\d.]+))?/g)];
-      if (terms.length && inner.replace(/([+-]?)\s*(-?[\d.]+(?:px|%|em|rem|vh|vw))(?:\s*\*\s*(-?[\d.]+))?/g, "").trim() === "") return terms.reduce((sum, [, sign, part, times]) => sum + (sign === "-" ? -1 : 1) * pixels(part, whole) * Number(times ?? 1), 0);
-    }
-    return null;
   }
 
   const side = (element, name, whole) => pixels(styleOf(element, name), whole) ?? 0;
@@ -221,7 +293,7 @@ export function createLayout(realm) {
     const tall = pin.height ?? pixels(styleOf(element, "height"), box.parentHeight ?? realm.viewport.height);
     box.height = clampSize(tall ?? natural, element, "height", realm.viewport.height);
     box.content = { width: inner.width + edge.left + edge.right, height: natural };
-    boxes.set(element, box);
+    known(element).box = box;
     return box;
   }
 
@@ -348,17 +420,19 @@ export function createLayout(realm) {
   function freshen() {
     if (version === realm.version()) return;
     version = realm.version();
-    styles = new WeakMap();
-    boxes = new WeakMap();
+    moment = {};
+    if (lineages <= MOST_LINEAGES) return;
+    families.clear();
+    lineages = 0;
   }
   const boxOf = element => {
     freshen();
     if (!isShown(element)) return null;
-    if (!boxes.has(element)) {
+    if (!known(element).box) {
       realm.counts.layouts += 1;
       place(element.ownerDocument.documentElement, 0, 0, realm.viewport.width);
     }
-    return boxes.get(element) ?? null;
+    return known(element).box;
   };
   const scrollableBy = (element, box) => ({
     left: SCROLLS.has(styleOf(element, "overflow-x")) ? Math.max(0, box.content.width - box.width) : 0,
@@ -399,7 +473,7 @@ export function createLayout(realm) {
   }
 
   return {
-    styleOf,
+    styleOf: (element, wanted) => styleOf(element, kebab(wanted)),
     computedOf,
     isShown,
     quietRect,
