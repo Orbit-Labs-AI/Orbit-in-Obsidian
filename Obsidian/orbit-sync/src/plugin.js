@@ -854,7 +854,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessAudit: cfg("accessAudit", null),
         onAccessHeld: r => this.onAccessHeld(r),
         accessContext: () => this.accessContext(),
-        moves: async () => { const moves = this.identity()?.moves; try { await moves?.current?.(); } catch {} return moves; },
+        moves: () => this.identity()?.moves,
         pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
         verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
         pulling: d => this.announcePulling(d),

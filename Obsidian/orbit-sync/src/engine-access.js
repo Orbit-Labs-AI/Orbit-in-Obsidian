@@ -8,7 +8,7 @@ const { parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules } = require("../../orbit-core/storage/rule-file");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { HeldSince } = require("./held-since");
-const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
+const { CLOSED, PagePolicies, allowRecordMoves, foreignWriter, guardRecordMove } = require("./page-policies");
 const { mergeFile } = require("./merge");
 const { mergeOpen } = require("./note-merge");
 const { keptFolder, isProtected } = require("./protection");
@@ -126,8 +126,9 @@ class AccessPart {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const ctx = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
-      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { tracked, policies });
+      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { policies });
       if (refused.size) {
+        await allowRecordMoves(refused, tracked, this);
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
         for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies, index })) held.set(p, e);
         await this.pairMoves(held, stage, actionOf, staged);
@@ -157,21 +158,21 @@ class AccessPart {
     const pages = paths.filter(p => /\.md$/i.test(p) && !managedPath(p) && tracked.has(p));
     if (!pages.length) return new Map();
     this.policies ||= new PagePolicies({ headBlobs: list => this.headBlobs(list), readBlobs: (list, options) => this.catBlobs(list, options) });
-    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.() });
+    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.(), pages });
     const texts = await this.catBlobs(pages.map(p => `HEAD:${p}`));
     return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
   }
 
-  policiesOnDevice(paths, actionOf) {
-    return new Map(paths.filter(p => this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
+  policiesOnDevice(paths, actionOf, failure) {
+    return new Map(paths.filter(p => failure?.waitingForMoves?.has(p) || this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
   }
 
-  pathRefusals(stage, actionOf, guard, held = new Map(), { tracked = null, policies = new Map() } = {}) {
+  pathRefusals(stage, actionOf, guard, held = new Map(), { policies = new Map() } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
     const ctx = { rules: guard.rules, enforce: true, protection: null, admins }, refused = new Map();
     for (const p of stage) {
       if (held.has(p) && held.get(p).reason !== "typing") continue;
-      const action = actionOf(p), writer = foreignWriter(p, actor, tracked), doc = policies.get(p) || null;
+      const action = actionOf(p), writer = foreignWriter(p, actor), doc = policies.get(p) || null;
       if (writer) refused.set(p, { path: p, action, owners: [writer], reason: actor ? "rules" : "account" });
       if (writer || managedPath(p)) continue;
       if (actor) {
@@ -182,7 +183,7 @@ class AccessPart {
         refused.set(p, { path: p, action, owners: owners.length ? owners : doc?.owner ? [doc.owner] : [...admins], reason: "account" });
       }
     }
-    return refused;
+    return guardRecordMove(refused, stage, actionOf);
   }
 
   async refusalAt(p, action) {
