@@ -68,15 +68,13 @@ class Notices {
       return a && M.consistentAddresses(item.record, a.record) ? { ...item, addresses: a.record, addressesPath: a.path } : item;
     });
     const { unique, keys } = M.uniqueNotices(list);
-    const kept = unique
-      .sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at) || a.record.id.localeCompare(b.record.id))
-      .slice(0, 500);
+    unique.sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at) || a.record.id.localeCompare(b.record.id));
     const listed = new Set([...files, ...addrFiles]);
     for (const p of [...cache.keys()]) if (!listed.has(p)) cache.delete(p);
     const noticeIds = new Set(files.map(p => p.split("/").at(-1).slice(0, -5)));
     this.orphanAddresses = addressed.filter(i => i && !noticeIds.has(i.record.id));
-    span?.end?.({ files: files.length, notices: kept.length, addressed: addresses.size });
-    return remember(kept, keys);
+    span?.end?.({ files: files.length, notices: unique.length, addressed: addresses.size });
+    return remember(unique, keys);
   }
   noticeOf(row) { const id = typeof row === "string" ? row : noticeIdOf(row); return id ? this.noticesMemo?.index.get(id) || null : null; }
   noticeRecipientsOf(rec) { const i = this.noticesMemo?.index.get(rec?.id); return model().noticeRecipients(rec, i?.record === rec ? i.addresses || null : null); }

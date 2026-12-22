@@ -82,6 +82,27 @@ test("an agent's report to its operator is one agent row on every device of the 
   await assert.rejects(() => first.plugin.request({ operation: "notify.notice", body: "No agent named" }), /agent is required/);
 });
 
+test("newer notices for other people never hide an unread notice or prevent its sender from withdrawing it", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-04-01T12:00:00Z") });
+  const vault = memoryVault(), alice = device("alice", vault), bob = device("bob", vault), carol = device("carol", vault);
+  const request = { to: ["bob"], body: "Please sign.", key: "sign", days: 60 };
+  const sent = await alice.plugin.postNotice(request);
+  await bob.plugin.ingestNotices("bob", bob.api, { force: true });
+  t.mock.timers.tick(86400000);
+  const newer = await carol.plugin.postNotice({ to: ["alice"], body: "Report." });
+  for (let i = 1; i < 500; i++) {
+    const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    await vault.adapter.write(newer.path.replace(newer.notice.id, id), JSON.stringify({ ...newer.notice, id }));
+  }
+  await bob.plugin.ingestNotices("bob", bob.api, { force: true });
+  assert.deepEqual(bob.plugin.noticeBoard("bob").items.map(item => [item.id, item.read]), [[sent.notice.id, false]]);
+  assert.deepEqual(bob.plugin.activity("bob").map(row => row.path), [sent.path]);
+  assert.equal((await alice.plugin.postNotice(request)).duplicate, true);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 501);
+  await alice.plugin.withdrawNotice(sent.notice.id);
+  assert.ok(!vault.files.has(sent.path));
+});
+
 test("a withdrawn notice leaves the recipients' Activity and the message board; only its sender may withdraw it", async () => {
   const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
   const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
