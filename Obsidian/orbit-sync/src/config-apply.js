@@ -1,6 +1,7 @@
 "use strict";
 
 const { compareVersions } = require("./config-policy");
+const { syncDevice: fileStore } = require("../../orbit-collab-core/sync-device");
 
 const APP_CONFIG_RELOAD_WAIT_MS = 800, PLUGIN_SETTLE_WAIT_MS = 60000;
 const LEAF_RETRY_MS = [300, 1000, 3000, 10000], GIT_PLUGIN = "obsidian-git";
@@ -43,14 +44,6 @@ async function readJson(adapter, p, onErr = undefined) {
   } catch { return onErr; }
 }
 
-function fileStore(app) {
-  const p = pluginPath(app, "orbit-sync", "device.json");
-  return {
-    read: async () => (await readJson(app.vault.adapter, p, null)) || {},
-    write: async v => app.vault.adapter.write(p, `${JSON.stringify(v, null, 2)}\n`),
-  };
-}
-
 async function applyValues(app, values) {
   const plugin = app.plugins?.plugins?.[GIT_PLUGIN];
   if (plugin?.settings && typeof plugin.saveSettings === "function") {
@@ -71,23 +64,21 @@ async function applyValues(app, values) {
 }
 
 async function takeOver(app, store = fileStore(app)) {
-  const local = await store.read();
-  if (local.letObsidianGit) return false;
+  const local = await store.read() || {};
+  if (local.letObsidianGit || local.enabled === false) return false;
   const cur = app.plugins?.plugins?.[GIT_PLUGIN]?.settings || await readJson(app.vault.adapter, pluginPath(app, GIT_PLUGIN, "data.json"), null);
   if (!cur || Object.entries(TAKEOVER).every(([k, v]) => cur[k] === undefined || cur[k] === v)) return false;
   if (!local.obsidianGit) {
-    local.obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(k => cur[k] !== undefined).map(k => [k, cur[k]]));
-    await store.write(local);
+    const obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(k => cur[k] !== undefined).map(k => [k, cur[k]]));
+    await store.write({ obsidianGit });
   }
   return applyValues(app, TAKEOVER);
 }
 
 async function restoreObsidianGit(app, store = fileStore(app)) {
   const local = await store.read();
-  if (!local.obsidianGit) return false;
-  await applyValues(app, local.obsidianGit);
-  local.obsidianGit = null;
-  await store.write(local);
+  if (!local?.obsidianGit || !await applyValues(app, local.obsidianGit)) return false;
+  await store.write({ obsidianGit: null });
   return true;
 }
 

@@ -521,7 +521,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   async onload() {
     Object.assign(this, {
-      active: true, lastError: "", unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
+      active: true, lastError: "", deviceError: "", unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
       probe: freshProbe(), lastInput: Date.now(), lastTyping: 0, lastTickAt: Date.now(),
       scheduler: startupScheduler(this.app), log: createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" }),
       storeReady: null, _store: null, _tracker: null, _presence: null, _notes: null, configSync: null,
@@ -592,9 +592,21 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.inputDocuments = require("./input-windows").watchInput(this, new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS]), e => this.noteInput(e));
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
-    const local = await this.readLocal();
-    if (!this.active) return;
-    this.local = { ...DEFAULTS, ...local };
+    this.device = require("../../orbit-collab-core/sync-device").syncDevice(this.app, this.manifest.dir);
+    try {
+      const local = await this.device.read();
+      if (!this.active) return;
+      this.local = { ...DEFAULTS, ...local, enabled: local === null || local.enabled === true };
+    } catch (err) {
+      if (!this.active) return;
+      this.local.enabled = false;
+      this.deviceError = t("Sync stays off to keep your notes local; check device.json and reload Orbit Sync.");
+      this.reportFailure("sync.device-unreadable", err);
+      this.render();
+      this.firstCycleSettled();
+      new Notice(this.deviceError, 0);
+      return;
+    }
     this.render();
     void this.scheduler.schedule(() => this.run(() => this.boot()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
   }
@@ -627,11 +639,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (saved) {
           void (async () => {
             const { restoreValues, fileStore } = require("./config-apply");
-            await restoreValues(app, saved);
-            if (await app.vault.adapter.exists(`${dir}/manifest.json`)) {
-              const store = fileStore(app), loc = await store.read();
-              loc.obsidianGit = null;
-              await store.write(loc);
+            if (await restoreValues(app, saved) && await app.vault.adapter.exists(`${dir}/manifest.json`)) {
+              await fileStore(app, dir).write({ obsidianGit: null }, plugin.local);
             }
           })().catch(e => console.error("Orbit Sync: restoring Obsidian Git", e));
         }
@@ -641,13 +650,21 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 
-  localPath() { return `${this.manifest.dir}/device.json`; }
-  async readLocal() { try { return JSON.parse(await this.app.vault.adapter.read(this.localPath())); } catch { return {}; } }
-  async writeLocal() { await this.app.vault.adapter.write(this.localPath(), `${JSON.stringify(this.local, null, 2)}\n`); }
+  async writeLocal(patch) {
+    if (this.deviceError) throw new Error(this.deviceError);
+    const previous = this.local, wanted = { ...previous, ...patch };
+    this.local = wanted;
+    try {
+      const saved = await this.device.write(patch, previous);
+      if (this.local === wanted) this.local = { ...DEFAULTS, ...saved, enabled: saved.enabled === true };
+    } catch (err) {
+      if (this.local === wanted) this.local = previous;
+      throw err;
+    }
+  }
   async updateLocal(patch) {
-    const before = { ...this.local };
-    Object.assign(this.local, patch);
-    await this.writeLocal();
+    const before = this.local;
+    await this.writeLocal(patch);
     if ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled)) {
       await this.stopEngine();
       await this.releaseObsidianGit();
@@ -1114,7 +1131,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     });
   }
 
-  localStore() { return { read: async () => this.local, write: async l => { this.local = l; await this.writeLocal(); } }; }
+  localStore() { return { read: async () => this.local, write: patch => this.writeLocal(patch) }; }
   async takeOverObsidianGit() { await require("./config-apply").takeOver(this.app, this.localStore()); }
   claim(status) {
     if (this.claimed || this.claiming || !this.active || !["synced", "offline"].includes(status?.state) || !this.local.enabled || this.local.letObsidianGit) return;
@@ -1122,9 +1139,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.claimDone = (async () => {
       try {
         if ((!this.local.branch && status.branch) || (!this.local.upstream && status.upstream)) {
-          this.local.branch ||= status.branch;
-          this.local.upstream ||= status.upstream;
-          await this.writeLocal();
+          await this.writeLocal({
+            ...(!this.local.branch && status.branch ? { branch: status.branch } : {}),
+            ...(!this.local.upstream && status.upstream ? { upstream: status.upstream } : {}),
+          });
           if (this.engine) { this.engine.settings.branch = this.local.branch; this.engine.settings.upstream = this.local.upstream; }
         }
         await this.takeOverObsidianGit();
@@ -1149,7 +1167,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     );
   }
   async retakeObsidianGit() { if (this.claiming) await this.claimDone; if (this.syncsDevice()) { await this.takeOverObsidianGit(); this.markActive(); } }
-  async rememberObsidianGit(v) { if (!this.local.obsidianGit && v && Object.keys(v).length) { this.local.obsidianGit = { ...v }; await this.writeLocal(); } }
+  async rememberObsidianGit(v) { if (!this.local.obsidianGit && v && Object.keys(v).length) await this.writeLocal({ obsidianGit: { ...v } }); }
   markActive() { globalThis.document?.body?.classList?.toggle?.("orbit-sync-active", this.syncsDevice()); }
 
   statusInfo() {
@@ -1168,7 +1186,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     try { access = this.configSync?.accessStatus?.() || access; } catch {}
     return {
       ...e, state, unpushed: e.ahead || 0, conflicts: this._store ? this._store.list().length : 0,
-      config, detail: e.detail || this.lastError || "",
+      config, detail: this.deviceError || e.detail || this.lastError || "",
       teamLayoutPending: Boolean(this.layoutSync?.pendingTeam),
       teamLayoutBlocked: this.layoutSync?.blocked || "",
       accountTabsPending: Boolean(this.layoutSync?.pendingTabs),
@@ -1244,7 +1262,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.conflictTimer = setTimeout(() => { void this.store.load().then(() => this.render()); }, delay);
   }
 
-  requireEngine() { if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer.")); }
+  requireEngine() {
+    if (this.deviceError) throw new Error(this.deviceError);
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+  }
   requireSyncing() {
     this.requireEngine();
     if (!this.local.enabled || this.local.letObsidianGit) throw new Error(t("Git sync is off on this device. Turn it on in Orbit Sync's settings."));
@@ -1328,9 +1349,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (entries.some(e => !e)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
     if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
     if (action === "ask") {
-      const a = [];
-      for (const i of wanted) a.push(await this.askToEdit(i));
-      return { ...list(), asked: many ? a : a[0] };
+      const asked = [];
+      for (const p of wanted) {
+        try { asked.push(await this.askToEdit(p)); }
+        catch (err) {
+          if (!many) throw err;
+          const failure = requestErrors().requestError(err);
+          throw requestErrors().requestRefusal(t("Edit requests stopped at {path}: {error}. Already sent: {sent}. Later paths were not tried.", {
+            path: p, error: failure.message, sent: JSON.stringify(wanted.slice(0, asked.length)),
+          }), failure.code, { asked, failed: p, detail: failure.detail });
+        }
+      }
+      return { ...list(), asked: many ? asked : asked[0] };
     }
     if (action === "restore" && entries.some(e => e.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
     return { ...list(), result: await this.discardHeld(many ? wanted : wanted[0]) };

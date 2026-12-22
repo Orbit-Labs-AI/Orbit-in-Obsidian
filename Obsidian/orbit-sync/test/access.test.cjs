@@ -290,6 +290,62 @@ const rulesOf = (rules, actor = "bob") => () => ({ rules: access.parseAccess(JSO
 const storeRecords = s => s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflicts\/[^/]+\.json$/i.test(line));
 const heldRecords = dir => { try { return fs.readdirSync(path.join(dir, ".git/orbit-sync/held-conflicts")).filter(name => name.endsWith(".json")); } catch { return []; } };
 
+test("a held edit keeps its age across a restart and only a newly held note triggers another notice", async t => {
+  const s = scratch(), notices = [], first = "产品/规则/说明.md", second = "产品/规则/丢弃页.md";
+  t.after(s.cleanup);
+  let now = Date.now();
+  const start = () => {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), onAccessHeld: report => notices.push(report.paths) });
+    bob.clock = { ...bob.clock, now: () => now };
+    return bob;
+  };
+  const before = start();
+  s.write(s.bob, first, "first draft\n");
+  await before.cycle("manual");
+  const since = before.status().heldAccess[0].since;
+  before.stop();
+  now += 86400000;
+  const after = start();
+  s.write(s.bob, second, "second draft\n");
+  await after.cycle("manual");
+  assert.deepEqual(after.status().heldAccess.map(i => [i.path, i.since]), [[first, since], [second, now]]);
+  assert.deepEqual(notices, [[first], [second]]);
+  assert.equal(s.read(s.bob, ".git/orbit-sync/held-merges.json"), null);
+  await after.discardHeld(first);
+  after.stop();
+  now += 86400000;
+  s.write(s.bob, first, "new draft\n");
+  const again = start();
+  await again.cycle("manual");
+  assert.equal(again.heldEntry(first).since, now);
+  assert.deepEqual(notices, [[first], [second], [first]]);
+  again.stop();
+});
+
+test("a different move source, a different action or a release starts a new hold, never a stale permission", async t => {
+  const s = scratch(), target = "产品/规则/新.md", notices = [];
+  t.after(s.cleanup);
+  const bob = engine(s.env, s.bob, { onAccessHeld: report => notices.push(report.paths) });
+  await bob.locate();
+  let now = 1000;
+  bob.clock = { ...bob.clock, now: () => now };
+  const hold = async (action, from, owner = "alice") => {
+    await bob.settleAccess(new Map([[target, { path: target, action, from, owners: [owner], reason: "rules" }]]));
+    return bob.heldEntry(target).since;
+  };
+  assert.equal(await hold("move", "公开/a.md"), 1000);
+  now = 2000;
+  assert.equal(await hold("move", "公开/a.md", "maint"), 1000);
+  assert.deepEqual(bob.heldEntry(target).owners, ["maint"]);
+  assert.equal(await hold("move", "公开/b.md"), 2000);
+  now = 3000;
+  assert.equal(await hold("create"), 3000);
+  await bob.settleAccess(new Map());
+  now = 4000;
+  assert.equal(await hold("create"), 4000);
+  assert.equal(notices.length, 4);
+});
+
 test("engine: a refused edit stays in place and unpublished; exempt writes, a grant and enforce off publish", async () => {
   const s = scratch();
   try {
@@ -332,6 +388,19 @@ test("engine: a refused edit stays in place and unpublished; exempt writes, a gr
     assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.reason]), [["产品/规则/丢弃页.md", "account"]]);
     assert.doesNotMatch(s.remoteText("产品/规则/丢弃页.md"), /账号未知/);
   } finally { s.cleanup(); }
+});
+
+test("engine: an edit to a shared note in a folder whose name ends in a dot goes out where the rules allow it", async t => {
+  const s = scratch(), note = "公开/Acme Inc./纪要.md";
+  t.after(s.cleanup);
+  s.write(s.maint, note, "第一行。\n");
+  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "note"); s.git(s.maint, "push", "-q");
+  s.git(s.bob, "pull", "-q");
+  const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+  s.write(s.bob, note, "第一行。\nbob 的补充。\n");
+  await bob.cycle("manual");
+  assert.deepEqual(bob.status().heldAccess, []);
+  assert.match(s.remoteText(note), /bob 的补充/);
 });
 
 test("engine: a pull merges into a held file without writing over it; its conflict records stay on the device until the change is published (review S10)", async () => {
