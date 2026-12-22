@@ -204,6 +204,7 @@ class OrbitIdentityPlugin extends Plugin {
     changesMod().registerChangesView(this);
     this.logger = require("../../orbit-collab-core/diagnostics").createLogger(app, { plugin: id, build: this.suiteBuild() });
     const loadSpan = this.logger.span("plugin.load");
+    this.register(require("../../orbit-collab-core/link-guard").installLinkGuard(app, { logger: this.logger }));
     Object.assign(this, {
       startup: require("../../orbit-core/runtime/startup").startupScheduler(app),
       bus: require("../../orbit-core/runtime/change-bus").changeBus(app),

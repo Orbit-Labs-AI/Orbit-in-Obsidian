@@ -136,6 +136,8 @@ module.exports = Object.assign({}, require("./common"), {
   "The destination already exists; no folder was renamed: {path}": "目标已存在，未重命名文件夹：{path}",
   "The managed folder is too large for a safe automatic rename. Review it manually.": "受管理的文件夹过大，无法安全自动重命名，请手动检查。",
   "Obsidian's link index is unavailable. Wait for indexing before renaming folders.": "Obsidian 的链接索引不可用。请等待索引完成后再重命名文件夹。",
+  "The file is in its new place, but the links to it in {count} note(s) could not be updated: {paths}": "已移到新位置，但有 {count} 篇笔记里指向它的链接没能更新：{paths}",
+  "{count} note(s) changed while a file was being renamed, so their links to it still point to the old place: {paths}": "重命名期间有 {count} 篇笔记被改动，里面的链接仍指向原来的位置：{paths}",
   "A linking note is unavailable: {path}": "引用此位置的笔记不可用：{path}",
   "A member-folder operation is unfinished. Retry folder setup before changing the alias again.": "成员文件夹操作尚未完成。请先重试文件夹设置，再修改别名。",
   "Both old and new member folders exist. Preserve both and resolve ownership before retrying.": "新旧成员文件夹同时存在。请保留两者并确认归属后再重试。",
