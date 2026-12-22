@@ -10,8 +10,8 @@ const {
   reviewsByDecision, stateChip, REVIEW_STATES,
 } = require("../../orbit-collab-core/trajectory");
 const { MOVES, VERDICTS, waitsFor, HELD_VERDICT_TEXT } = require("../../orbit-collab-core/review-state");
-const { PRIORITIES, VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
-const { tallyDecision, decisionState: computedState, heldBallotsOf, HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
+const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
+const { tallyDecision, decisionState: computedState, voteWakeAt, voteWakeDelay, heldBallotsOf, HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const { decisionWaitsFor } = require("../../orbit-collab-core/relevance");
 const { flashElement } = require("../../orbit-core/collab/flash");
@@ -184,7 +184,16 @@ function shortDateTime(value) {
 }
 
 const readBallots = api => { try { return api?.list?.("ballot") || []; } catch { return []; } };
-const voteWake = st => st?.key === "open" && st.vote?.deadline ? Date.parse(st.vote.deadline) + (st.vote.counting ? VOTE_GRACE_MS : 0) : NaN;
+function watchVotes(previous, states, now, update) {
+  clearTimeout(previous);
+  let until = Infinity, next = null;
+  for (const state of states) {
+    const at = voteWakeAt(state?.vote);
+    if (at > now && at < until) { until = at; next = state.vote; }
+  }
+  const delay = voteWakeDelay(next, now);
+  return { until, timer: delay === null ? null : setTimeout(update, delay) };
+}
 function indexBallots(ballots) {
   const map = new Map();
   for (const i of Array.isArray(ballots) ? ballots : []) {
@@ -1053,7 +1062,7 @@ function decisionState(rec, ballots = [], { team = null, now = Date.now(), name 
   let vote = null;
   try { vote = Array.isArray(rec.values.options) ? computedState(rec, ballots, { team, now, heldBallots }) : null; } catch {}
   const phase = vote?.phase || (rec.values.status === "open" ? "voting" : rec.values.status);
-  const readyAt = vote?.counting && vote?.deadline ? shortTime(new Date(Date.parse(vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
+  const readyAt = vote?.counting && vote?.deadline ? shortTime(new Date(voteWakeAt(vote)).toISOString()) : "";
   const held = Boolean(vote && (vote.tally?.held > 0 || vote.result?.incomplete === true || vote.tally?.result?.incomplete === true));
   const note = !vote ? null
     : held ? { text: t(HELD_VOTE_TEXT), tone: "orange" }
@@ -1113,6 +1122,17 @@ function linkedDecisions(snap, task) {
   return found;
 }
 
+function linkedDecisionStates(plugin, snap, task, now) {
+  const linked = linkedDecisions(snap, task);
+  if (!linked.length) return linked;
+  const team = teamOf(plugin), heldBallots = heldBallotsFor(plugin.app).of;
+  for (const entry of linked) {
+    const ballots = snap.ballotsByDecision ? (snap.ballotsByDecision.get(entry.id) || []) : (snap.ballots || []);
+    if (entry.record) entry.state = decisionState(entry.record, ballots, { team, now, heldBallots });
+  }
+  return linked;
+}
+
 const decisionsPanel = {
   decisionContext(snap) {
     const now = Date.now(), team = teamOf(this.plugin), ballotKey = this.plugin.journalKindKey?.("ballot") ?? null;
@@ -1124,11 +1144,15 @@ const decisionsPanel = {
     const ballotsByDecision = snap.ballotsByDecision instanceof Map ? snap.ballotsByDecision : indexBallots(ballots);
     const name = l => this.memberLabel?.(l) || `@${l}`;
     const states = new Map(snap.decisions.map(r => [r.id, decisionState(r, ballotsByDecision.get(r.id) || [], { team, now, name, heldBallots: held.of })]));
-    const wakes = [...states.values()].map(voteWake).filter(tm => tm > now);
+    const wake = watchVotes(this.decisionTimer, states.values(), now, () => {
+      this.decisionCache = null;
+      this.refreshSafely();
+    });
+    this.decisionTimer = wake.timer;
     this.decisionEpoch = (this.decisionEpoch || 0) + 1;
     return this.decisionCache = {
       snapshot: snap, dataKey, decisionsRef: snap.decisions, membersRef: snap.members, ballots, ballotsByDecision,
-      team, now, validUntil: wakes.length ? Math.min(...wakes) : Infinity, states, members: snap.members || [], epoch: this.decisionEpoch,
+      team, validUntil: wake.until, states, members: snap.members || [], epoch: this.decisionEpoch,
     };
   },
 
@@ -1150,9 +1174,6 @@ const decisionsPanel = {
     const narrowed = Boolean(this.state.filters.assignee || (this.filtersOf("decisions").priority || []).length || query);
     this.decisionStates = ctx.states;
     const done = r => this.decisionStates.get(r.id)?.key === "closed";
-    clearTimeout(this.decisionTimer);
-    const next = Math.min(...[...this.decisionStates.values()].map(voteWake).filter(ts => ts > ctx.now));
-    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.refreshSafely?.(true); }, Math.min(next - ctx.now + 50, 2147483647));
     const waitingKeys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("decisions", snap) || null : null;
     const waits = r => Boolean(waitingKeys?.has(`decision:${r.id}`));
     const joined = waitingKeys ? splitWaiting(this, "decisions", snap, records.filter(waits), r => [`decision:${r.id}`]) : { items: [], entries: [] };
@@ -1348,10 +1369,9 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
     state?.key, state?.label, state?.note?.text, state?.vote?.deadline, state?.vote?.counting, decReady, snap.available,
     host.error, cold && [cold.loading, cold.error],
   ]);
+  host.voteTimer = watchVotes(host.voteTimer, [state], now, () => { if (!host.disposed) host.update(); }).timer;
   if (sig === host.signature) return;
   host.signature = sig;
-  clearTimeout(host.voteTimer);
-  host.voteTimer = null;
   for (const el of [host.chips, host.body, host.footerStart, host.footerEnd]) el.replaceChildren();
   if (host.markdownOwner) host.renderOwner.removeChild(host.markdownOwner);
   host.markdownOwner = new Component();
@@ -1364,9 +1384,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
     } else host.setStatus(host.banner, snap.available ? "The linked decision is not available in this journal." : snap.reason);
     return;
   }
-  const wake = voteWake(state);
-  if (Number.isFinite(wake) && wake > now) host.voteTimer = setTimeout(() => { if (!host.disposed) host.update(); }, Math.min(wake - now + 50, 2147483647));
-  const readyAt = state?.vote?.counting && state.vote.deadline ? shortTime(new Date(Date.parse(state.vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
+  const readyAt = state?.vote?.counting && state.vote.deadline ? shortTime(new Date(voteWakeAt(state.vote)).toISOString()) : "";
   const statusMsg = host.error
     || (state?.vote?.counting ? (readyAt ? t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: readyAt }) : t("Counting votes"))
       : !decReady ? "Enable Orbit Decisions to vote or manage this decision." : "");
@@ -1954,7 +1972,7 @@ module.exports = {
   mentionsPanel, reviewsPanel, postsPanel, decisionsPanel, noticesPanel,
   MENTION_KINDS, mentionText, breadcrumb, fileName,
   waitingFor, refusal, INVOLVED, REVIEW_FLASH_MS, plainLine,
-  DecisionSummaryModal, mountDecisionSummary, linkMention, linkedDecisions, decisionState, heldBallotsFor, decisionRelated, decisionWaits,
+  DecisionSummaryModal, mountDecisionSummary, linkMention, linkedDecisions, linkedDecisionStates, watchVotes, decisionState, heldBallotsFor, decisionRelated, decisionWaits,
   indexBallots, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow,
   notifyApi, followPath: followNoticePath,
   addressingOptions, dayKey, dayTitle, placeNotices, settleVisit,

@@ -31,7 +31,7 @@ const {
   BoardModal, kitButton, kitField, sortableList,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 } = require("./modals");
-const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisions, decisionState } = require("./panels");
+const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisionStates, watchVotes } = require("./panels");
 
 const docState = () => require("../../orbit-core/collab/document-state");
 const ACTIVITY_DEADLINE_MS = 15000, MAX_LINKS = 20;
@@ -1101,6 +1101,8 @@ class TaskDetailPane {
   dispose() {
     this.disposed = true;
     this.releasePickers();
+    clearTimeout(this.voteTimer);
+    this.voteTimer = null;
     clearTimeout(this.copyLinkTimer);
     clearTimeout(this.focusCommentTimer);
     this.copyLinkTimer = this.focusCommentTimer = null;
@@ -1161,10 +1163,15 @@ class TaskDetailPane {
     this.host.setStatus(this.banner, msg, this.error ? "error" : "warning");
     const decId = rec?.values.decisionId, cold = decId && !decisionOf(snap, rel, decId) ? coldRecord(this.plugin, "decision", decId) : null;
     const inputs = [snap, rec, cold?.loading, cold?.error, conversionPending(this.plugin, this.id), language()];
-    if (this.inputs && inputs.every((v, i) => v === this.inputs[i])) return;
+    const now = Date.now();
+    if (this.inputs && now < this.voteUntil && inputs.every((v, i) => v === this.inputs[i])) return;
+    const linked = rec ? linkedDecisionStates(this.plugin, snap, rec, now) : [];
+    const wake = watchVotes(this.voteTimer, linked.map(e => e.state), now, () => { this.inputs = null; this.update(); });
+    this.voteTimer = wake.timer;
+    this.voteUntil = wake.until;
     this.inputs = inputs;
     this.discussion?.refresh?.();
-    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold });
+    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold, linked });
   }
 
   sectionOwner(name) {
@@ -1209,7 +1216,7 @@ class TaskDetailPane {
     if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(n => n.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
   }
 
-  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold }) {
+  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold, linked }) {
     const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind);
     const writable = snap.canWrite && !conflicted(rec) && !quarantined && canWriteTask(rec, snap.actor, false, api, this.app);
     const base = JSON.stringify([
@@ -1225,7 +1232,7 @@ class TaskDetailPane {
     const gone = p => Boolean(p && deletedDocument(this.app, p)), states = docState().documentStates(this.app);
     const prog = subtaskProgress(rec, snap.tasks, rel.index), children = rel.children.get(rec.id) || [], blocking = rel.blocking.get(rec.id) || [];
     const related = relatedTasks(snap, rec, rel.index), labels = memberLabelMap(snap);
-    const decisions = linkedDecisions(snap, rec).map(e => [e.id, e.own, e.record?.heads, e.record?.values?.status, e.record?.values?.title, Boolean(e.record?.archived)]);
+    const decisions = linked.map(e => [e.id, e.own, e.record?.heads, e.state?.label, e.record?.values?.title, Boolean(e.record?.archived)]);
     const args = [rec, snap, writable, native, rel];
     return [
       ["hero", sig([prog, v.note !== rec.source?.path && gone(v.note), localDay(), language()]), () => {
@@ -1254,7 +1261,7 @@ class TaskDetailPane {
       ]), () => {
         this.releasePickers();
         this.side.replaceChildren();
-        this.renderProperties(...args);
+        this.renderProperties(...args, linked);
       }],
       ["footer", sig([rel.converted.get(rec.id)?.id || "", rel.holders.get(rec.id)?.id || "", conversionPending(this.plugin, rec.id), gone(v.note)]), () => {
         this.footerStart.replaceChildren();
@@ -1471,7 +1478,7 @@ class TaskDetailPane {
     });
   }
 
-  renderProperties(rec, snap, writable, native, rel) {
+  renderProperties(rec, snap, writable, native, rel, linked) {
     const v = rec.values, inline = isInlineTask(rec), editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
     const row = (field, label, fill) => {
@@ -1551,11 +1558,8 @@ class TaskDetailPane {
         }), { icon: v.parentId ? "" : "list-tree", mods: ["quiet", "small", ...(v.parentId ? [] : ["flush"])], focus: "prop-parent" });
       });
     }
-    const linked = linkedDecisions(snap, rec);
     row("decisionId", linked.length > 1 ? "Linked decisions" : "Linked decision", cell => {
       const box = linked.length > 1 ? element(cell, "div", "orbit-board-prop-stack") : cell;
-      let team = null;
-      try { team = this.plugin.provider?.()?.team?.() || null; } catch {}
       for (const entry of linked) {
         const line = linked.length > 1 ? element(box, "div", "orbit-board-prop-line") : box;
         const cold = entry.own && !entry.record ? coldRecord(this.plugin, "decision", entry.id) : null;
@@ -1567,10 +1571,7 @@ class TaskDetailPane {
           const link = kit.button(line, { label: fieldValue("decisionId", entry.id, snap), variant: "quiet", onClick: this.act("Open decision", () => this.openDecision(entry.id)) });
           link.classList.add("orbit-board-relation");
           link.dataset.focusKey = `prop-decision-${entry.id}`;
-          if (entry.record) {
-            const st = decisionState(entry.record, snap.ballotsByDecision ? (snap.ballotsByDecision.get(entry.id) || []) : (snap.ballots || []), { team });
-            chip(link, st.label, st.tone);
-          }
+          if (entry.state) chip(link, entry.state.label, entry.state.tone);
         }
         if (entry.own && editable) remBtn(line, t("Linked decision"), () => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", "", null, rec); }, "prop-decision-remove");
       }

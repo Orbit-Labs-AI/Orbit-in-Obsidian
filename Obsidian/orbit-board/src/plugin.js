@@ -472,6 +472,7 @@ class OrbitBoardView extends ItemView {
   onClose() {
     clearTimeout(this.statusTimer);
     clearTimeout(this.decisionTimer);
+    this.decisionTimer = this.decisionCache = null;
     clearTimeout(this.postFocusTimer);
     this.cancelIdleRefresh?.();
     this.cancelIdleRefresh = null;
@@ -838,8 +839,9 @@ class OrbitBoardView extends ItemView {
     force ||= !revisions;
     const whiteboard = this.mode === "tasks" && this.layout === "whiteboard";
     const bodySources = (TAB_DATA[this.mode] || []).filter(n => n !== "boardLayout");
-    const headerKey = JSON.stringify([view, revisions ? { ...revisions, boardLayout: undefined } : null]);
-    const bodyKey = JSON.stringify([view, bodySources.map(n => revisions?.[n])]);
+    const votes = snapshot.available && !snapshot.loading ? this.decisionContext(snapshot).epoch : null;
+    const headerKey = JSON.stringify([view, revisions ? { ...revisions, boardLayout: undefined } : null, votes]);
+    const bodyKey = JSON.stringify([view, bodySources.map(n => revisions?.[n]), this.mode === "decisions" ? votes : null]);
     const layoutKey = whiteboard ? JSON.stringify([view, revisions?.boardLayout]) : "";
     const header = force || headerKey !== this.headerKey;
     const body = force || bodyKey !== this.bodyKey;
