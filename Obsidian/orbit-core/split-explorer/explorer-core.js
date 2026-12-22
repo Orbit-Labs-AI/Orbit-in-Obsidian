@@ -232,9 +232,10 @@ class SplitExplorerCorePlugin extends Plugin {
     this.registerView(AGENT_VIEW, (l) => this.createPaneView(l, AGENT));
     this.registerView(MIDDLE_VIEW, (l) => this.createPaneView(l, 'middle'));
     this.registerCommands();
-    const [{ data: saved, state }, vaultText, store] = await Promise.all([require('../runtime/plugin-data').readPluginData(this), this.readVaultRules(), this.findStore()]);
+    const { readPluginData, hasUnreadableData } = require('../runtime/plugin-data');
+    const [{ data: saved, state }, vaultText, store] = await Promise.all([readPluginData(this), this.readVaultRules(), this.findStore()]);
+    this.settingsUnreadable = state === 'unreadable' || (state === 'missing' && await hasUnreadableData(this));
     if (this.unloading || this.lifetime.signal.aborted) return;
-    this.settingsUnreadable = state === 'unreadable';
     this.setUpAwaitsTeamSettings = Boolean(this.firstRun) && saved == null;
     this.settings = this.sanitize(saved);
     this.savedSettings = this.sanitize(this.settings);
@@ -1384,7 +1385,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   async _reloadSettings() {
     const { data, state } = await require('../runtime/plugin-data').readPluginData(this);
-    if (state === 'unreadable' || this.unloading) return;
+    if (state === 'unreadable' || (this.settingsUnreadable && state === 'missing') || this.unloading) return;
     this.settingsUnreadable = false;
     const next = this.sanitize(data);
     const fin = async () => {
@@ -3345,7 +3346,7 @@ class SplitExplorerCorePlugin extends Plugin {
     return true;
   }
 
-  saveRuleChanges(ch, { vault = false, device = false, allowMerge = true, notes } = {}, items = null) {
+  saveRuleChanges(ch, { vault = false, device = false, allowMerge = true, notes, replacing } = {}, items = null) {
     if ((vault || device) && !this.mayWriteRules()) {
       this.vaultText = ch.vault;
       this.settings.rules = [...ch.device];
@@ -3362,7 +3363,7 @@ class SplitExplorerCorePlugin extends Plugin {
       changed = true;
     }
     if (device && !sameLines(ch.device, this.settings.rules)) {
-      ch.rules.push({ change: { kind: 'device', before: ch.device, after: [...this.settings.rules] }, saved: this.persistSettings(dest, notes) });
+      ch.rules.push({ change: { kind: 'device', before: ch.device, after: [...this.settings.rules] }, saved: this.persistSettings({ prereq: dest, notes, replacing }) });
       changed = true;
     }
     if (!changed) return;
@@ -3371,7 +3372,7 @@ class SplitExplorerCorePlugin extends Plugin {
     else this.refresh();
   }
 
-  persistSettings(prereq = Promise.resolve(true), notes) {
+  persistSettings({ prereq = Promise.resolve(true), notes, replacing } = {}) {
     const saved = this.sanitize(this.settings);
     const dep = this.settingsPending === true;
     this.settingsPending = true;
@@ -3379,13 +3380,17 @@ class SplitExplorerCorePlugin extends Plugin {
       try {
         if (dep && !prev) throw new Error('An earlier settings save failed. Retry the change.');
         if (!(await prereq)) throw new Error('The destination rules were not saved.');
-        if (!sameLines(saved.rules, this.savedSettings?.rules)) this._checkRuleWrite(notes);
-        if (!sameLines(saved.hidden, this.savedSettings?.hidden)) requireChange(this.suite?.mayWriteSetting?.('hidden') === false && 'protected');
-        if (this.settingsUnreadable) throw new Error('The settings have not been read yet.');
-        if (await require('../runtime/plugin-data').savePluginData(this, saved) === 'changed') {
+        if (this.settingsUnreadable && !replacing) throw new Error('The settings have not been read yet.');
+        const check = () => {
+          if (replacing) requireChange((this.suite?.settingsRecovery?.() ?? 'local') !== 'local' && 'loading');
+          if (!sameLines(saved.rules, this.savedSettings?.rules)) this._checkRuleWrite(notes);
+          if (!sameLines(saved.hidden, this.savedSettings?.hidden)) requireChange(this.suite?.mayWriteSetting?.('hidden') === false && 'protected');
+        };
+        if (await require('../runtime/plugin-data').savePluginData(this, saved, { replacing, check }) === 'changed') {
           await this._reloadSettings();
           return this._stale();
         }
+        this.settingsUnreadable = false;
         this.savedSettings = saved;
         return true;
       } catch (err) {
@@ -3405,11 +3410,42 @@ class SplitExplorerCorePlugin extends Plugin {
     return (this.settingsWrite = write);
   }
 
+  async _settingsForEdit() {
+    const { readPluginData, setAsideUnreadableData } = require('../runtime/plugin-data');
+    const read = await readPluginData(this);
+    const { state, copy } = read;
+    if (this.unloading) return false;
+    if (state === 'ok' || !this.settingsUnreadable) {
+      await this._reloadSettings();
+      return this._stale();
+    }
+    const mode = this.suite?.settingsRecovery?.();
+    if (mode === 'wait') {
+      this.noticeRefusal('loading');
+      return false;
+    }
+    if (state === 'unreadable' && !copy) return false;
+    if (mode !== 'sync') return read;
+    try {
+      if (copy && await setAsideUnreadableData(this, copy) === 'changed') {
+        await this._reloadSettings();
+        return this._stale();
+      }
+      new Notice(translate('The damaged file is safe. Try again after Sync restores the team settings.'), 10e3);
+    } catch (err) {
+      this.fail('settings.recovery', 'could not set aside damaged settings', err);
+      new Notice(getT().settingsWriteFailed);
+    }
+    return false;
+  }
+
   async updateSettings(patch) {
+    const replacing = this.settingsUnreadable ? await this._settingsForEdit() : null;
+    if (replacing === false) return false;
     const prev = this.settings;
     this.settings = this.sanitize({ ...prev, ...patch });
     this.applySettingsReset();
-    const saved = await this.persistSettings();
+    const saved = await this.persistSettings({ replacing });
     await this._applySettingsChange(prev);
     return saved;
   }
@@ -3426,6 +3462,8 @@ class SplitExplorerCorePlugin extends Plugin {
   async saveHiddenEdit(v, exp) { return sameLines(this.settings.hidden, exp) ? this.updateSettings({ hidden: cleanLines(v.split('\n')) }) : this._stale(); }
 
   async saveRulesEdit(scope, val, exp) {
+    const replacing = scope === 'device' && this.settingsUnreadable ? await this._settingsForEdit() : null;
+    if (replacing === false) return false;
     if (!sameValue(this.rulesOf(scope), exp)) return this._stale();
     const ch = this.beginChange();
     if (scope === 'vault') {
@@ -3435,7 +3473,7 @@ class SplitExplorerCorePlugin extends Plugin {
     } else {
       this.settings.rules = cleanLines(val.split('\n'));
     }
-    this.saveRuleChanges(ch, { [scope]: true, allowMerge: false });
+    this.saveRuleChanges(ch, { [scope]: true, allowMerge: false, replacing });
     await this.endChange(ch, { type: 'rules' });
     return !ch.failed;
   }

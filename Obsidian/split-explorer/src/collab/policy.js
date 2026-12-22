@@ -353,6 +353,12 @@ class PolicyController {
     return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && (!team.editable || role !== 'maintainer')), maintainers, role };
   }
 
+  settingsRecovery() {
+    const { role, team } = this._standing();
+    if (role === 'loading' || role === 'unknown') return 'wait';
+    return team && role === 'maintainer' ? 'sync' : 'local';
+  }
+
   markSetting(s, pol, ...keys) {
     if (!pol?.team || !keys.some((k) => pol.shared.has(k))) return s;
     const t = getT();
