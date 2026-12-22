@@ -93,12 +93,16 @@ test("clean-up checks the generated text again after removing an index snapshot"
 
 test("the last old file is not proof of a silent device when its other records cannot be listed", async t => {
   const id = "33333333-3333-4333-8333-333333333333";
-  const devices = "Collaboration/state/devices", anchors = "Collaboration/state/anchors";
-  const old = devices + "/bob--" + id + ".json", recent = anchors + "/comment--bob--" + id + ".json";
-  const { disk, clean } = await setup(t, { [old]: "{}", [recent]: "{}" });
-  disk.outside.write(old, "{}", { mtimeMs: disk.clock.now() - 200 * 86400000 });
-  disk.faults.fail("readdir", { path: anchors });
+  const devices = "Collaboration/state/devices", accounts = "Collaboration/state/accounts";
+  const old = devices + "/bob--" + id + ".json", recent = accounts + "/bob/notify--" + id + ".json";
+  const { disk, clean, host } = await setup(t);
+  const mtimeMs = disk.clock.now() - 200 * 86400000;
+  const record = { schema: 1, device: id, login: "bob", build: "0.0.9+2026.12.01", decisionFormat: 2, at: new Date(mtimeMs).toISOString() };
+  host.plugin.devices.set(old, { record });
+  disk.outside.write(old, JSON.stringify(record), { mtimeMs });
+  disk.outside.write(recent, JSON.stringify({ schema: 1, device: id, login: "bob", namespace: "notify", entries: {} }));
+  disk.faults.fail("readdir", { path: accounts });
   const result = await clean(false);
-  assert.equal(disk.text(old), "{}");
+  assert.equal(disk.text(old), JSON.stringify(record));
   assert.equal(result.removed.length, 0);
 });

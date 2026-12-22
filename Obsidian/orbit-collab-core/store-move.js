@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const nodePath = require("node:path");
 const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = require("./store-layout");
 const { generatedPage, prose } = require("./store-pages");
-const { assertPhysicalPath } = require("./markdown");
+const { assertPhysicalPath, statMtimeMs } = require("../orbit-core/storage/vault-paths");
 
 const PDEV = new Set(["accounts", "devices", "anchors"]);
 const DER = new Set(["index", "members", "memberFolders"]);
@@ -58,8 +58,19 @@ async function same(ad, a, b) {
       const [x, y] = await Promise.all([ad.readBinary(a), ad.readBinary(b)]);
       return Buffer.from(x).equals(Buffer.from(y));
     }
-    return await ad.read(a) === await ad.read(b);
-  } catch { return false; }
+    const [x, y] = await Promise.all([ad.read(a), ad.read(b)]);
+    return typeof x === "string" && typeof y === "string" ? x === y : null;
+  } catch { return null; }
+}
+
+async function tidyConflict(ad, path, { key, rest, target }) {
+  if (!path.endsWith(".json")) return "keep";
+  if (DER.has(key) && !rest.includes("/")) return "remove";
+  if (!PDEV.has(key) || !base(path).includes("--")) return "keep";
+  const [legacy, current] = await Promise.all([path, target].map(async p => statMtimeMs(await ad.stat(p)))).catch(() => []);
+  if (legacy > current) return "replace";
+  if (current > legacy) return "remove";
+  return "keep";
 }
 
 async function vaultOp(app, fr, to = "") {
@@ -175,16 +186,13 @@ async function migrate(app, { tidy = false, actor, at = new Date().toISOString()
       }
       let bak = "";
       if (await ad.exists(fd.target)) {
-        let out = await same(ad, p, fd.target) ? "remove" : "keep";
-        if (out === "keep" && pg) {
+        const equal = await same(ad, p, fd.target);
+        let out = equal ? "remove" : "keep";
+        if (equal === false && pg) {
           const [s, o] = await Promise.all([rTxt(ad, p), rTxt(ad, fd.target)]);
-          const eq = typeof o === "string" && prose(k === "tasksBase" ? retgt(s) : s) === prose(o);
+          const eq = typeof s === "string" && typeof o === "string" && prose(k === "tasksBase" ? retgt(s) : s) === prose(o);
           out = typeof s !== "string" ? "keep" : isGen(p, fd.target, s) || eq ? "remove" : isGen(p, fd.target, o) ? "replace" : "keep";
-        } else if (tidy && out === "keep" && (DER.has(k) || PDEV.has(k))) {
-          let nw = false;
-          if (PDEV.has(k)) try { const [x, y] = await Promise.all([ad.stat(p), ad.stat(fd.target)]); nw = Number(x?.mtime) > Number(y?.mtime); } catch {}
-          out = DER.has(k) || !nw ? "remove" : "replace";
-        }
+        } else if (tidy && equal === false) out = await tidyConflict(ad, p, fd);
         if (out === "remove") { await drop(p); continue; }
         if (out === "keep") { res.kept.push({ path: p, target: fd.target, reason: "clash" }); continue; }
         bak = fd.target + ".orbit-bak";
