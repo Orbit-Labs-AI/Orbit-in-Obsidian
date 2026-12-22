@@ -536,6 +536,24 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(button.listeners.filter(entry => entry.capture).length, 0);
   });
 
+  it("a write that outlasts the deadline is not given up: onSlow runs once, the control stays busy, the signal stays open and the promise settles with the write", async () => {
+    const { clock, doc, loading, kit } = environment();
+    const button = kit.button(doc.body, { label: "Save" });
+    for (const [answer, settle] of [["written", (resolve, reject) => resolve("written")], ["refused", (resolve, reject) => reject(new Error("refused"))]]) {
+      let signal = null, finish = null, slow = 0, outcome = "pending";
+      const running = loading.runBusy(button, context => { signal = context.signal; return new Promise((resolve, reject) => { finish = () => settle(resolve, reject); }); }, { deadlineMs: 2000, onSlow: () => { slow += 1; } });
+      void running.then(value => { outcome = value; }, error => { outcome = error.message; });
+      await clock.advance(1999);
+      assert.equal(slow, 0);
+      await clock.advance(60000);
+      assert.deepEqual([slow, outcome, signal.aborted, button.getAttribute("aria-disabled")], [1, "pending", false, "true"]);
+      finish();
+      await clock.advance(0);
+      assert.deepEqual([outcome, button.getAttribute("aria-disabled")], [answer, null]);
+    }
+    assert.equal(clock.pending, 0);
+  });
+
   it("a task that never settles ends at the deadline: the control is restored, the promise rejects with ORBIT_LOAD_TIMEOUT and the task's signal aborts", async () => {
     const { clock, doc, loading, kit, loadState } = environment();
     const button = kit.button(doc.body, { label: "Publish" });

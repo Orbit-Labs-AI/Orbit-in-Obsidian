@@ -30,7 +30,7 @@ const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc,
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
 const msgOf = err => (typeof err?.message === "string" ? err.message.trim() : "");
 const loadErrText = err => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : msgOf(err) ? t(msgOf(err)) : t("Could not load."));
-const saveErrText = err => { const m = err?.code === LOAD_TIMEOUT_CODE ? "" : msgOf(err); return m ? t(m) : t("Not saved."); };
+const saveErrText = err => { const m = msgOf(err); return m ? t(m) : t("Not saved."); };
 
 function timersOf(node) {
   const v = node?.ownerDocument?.defaultView;
@@ -192,7 +192,7 @@ function leadingIcon(control) {
   return null;
 }
 
-function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
+function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS, onSlow = null } = {}) {
   if (typeof task !== "function") throw new TypeError("runBusy needs a task function.");
   const target = isEl(control) ? control : null;
   if (target && busyControls.has(target)) return busyControls.get(target);
@@ -219,6 +219,10 @@ function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
   const outcome = new Promise((resolve, reject) => {
     deadlineTimer = timers.start(() => {
       deadlineTimer = null;
+      if (typeof onSlow === "function") {
+        try { onSlow(); } catch (err) { reportUncaught(target?.ownerDocument?.defaultView, err); }
+        return;
+      }
       const err = loadTimeoutError(limitMs);
       controller.abort(err);
       reject(err);
@@ -243,10 +247,10 @@ function runBusy(control, task, { deadlineMs = LOAD_DEADLINE_MS } = {}) {
   return finished;
 }
 
-function retryButton(parent, retry, onFailure) {
+function retryButton(parent, retry, onFailure, limits = {}) {
   const btn = require("./ui-kit").button(parent, { label: t("Retry"), icon: "rotate-cw", variant: "quiet", size: "small" });
   btn.dataset.action = "retry";
-  btn.addEventListener("click", () => { runBusy(btn, () => retry()).catch(err => onFailure?.(err)); });
+  btn.addEventListener("click", () => { runBusy(btn, () => retry(), limits).catch(err => onFailure?.(err)); });
   return btn;
 }
 
@@ -299,7 +303,7 @@ function markFailed(node, { retry, message } = {}) {
   if (typeof retry === "function") {
     retryButton(mark, retry, err => {
       if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: saveErrText(err) });
-    });
+    }, { onSlow: () => {} });
   }
 }
 

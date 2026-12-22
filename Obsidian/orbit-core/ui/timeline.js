@@ -276,6 +276,18 @@ function draftStore(app, draftKey, win) {
   };
 }
 
+const sends = new WeakMap();
+
+function sendFor(app, draftKey) {
+  const fresh = { text: null, slow: false, watchers: new Set() };
+  if (!app || typeof app !== "object" || typeof draftKey !== "string" || !draftKey) return { outgoing: fresh, forget() {} };
+  let byKey = sends.get(app);
+  if (!byKey) sends.set(app, (byKey = new Map()));
+  const outgoing = byKey.get(draftKey) || fresh;
+  byKey.set(draftKey, outgoing);
+  return { outgoing, forget() { if (outgoing.text === null && !outgoing.watchers.size && byKey.get(draftKey) === outgoing) byKey.delete(draftKey); } };
+}
+
 function composer(parent, options = {}) {
   const doc = parent.ownerDocument, win = doc.defaultView;
   prepare(doc);
@@ -284,7 +296,7 @@ function composer(parent, options = {}) {
     submit = {}, more = [], moreLabel = "", lead, note, draftKey = "",
     timeline: thread = null, pendingEntry = null, confirm = null, onSubmit, onCancel, deadlineMs,
   } = options;
-  const drafts = draftStore(app || win?.app, draftKey, win);
+  const drafts = draftStore(app || win?.app, draftKey, win), { outgoing, forget } = sendFor(app || win?.app, draftKey);
   const stored = drafts ? drafts.read() : "";
   const primary = { label: submit.label || t("Send"), action: submit.action || "submit", needsText: submit.needsText !== false };
   const extras = (Array.isArray(more) ? more : []).filter(x => x?.action && x.action !== primary.action);
@@ -311,6 +323,8 @@ function composer(parent, options = {}) {
     moreBtn.dataset.action = "more"; moreBtn.setAttribute("aria-haspopup", "menu"); moreBtn.setAttribute("aria-expanded", "false");
   }
   const textOf = () => String(editor.getValue() ?? "");
+  const sending = () => outgoing.text !== null;
+  const say = (text, tone = "info") => { (status ||= require("./loading").statusLine(root)).set(text, { tone }); };
   const needsText = s => s.needsText !== false;
   function saveDraftNow() {
     cancelSave?.(); cancelSave = null;
@@ -322,8 +336,8 @@ function composer(parent, options = {}) {
   function refresh() {
     if (disposed) return;
     const empty = !textOf().trim();
-    cancel.hidden = empty;
-    if (!inFlight) send.setAttribute("aria-disabled", String(needsText(primary) && empty));
+    cancel.hidden = empty || sending();
+    if (!inFlight) send.setAttribute("aria-disabled", String(sending() || (needsText(primary) && empty)));
     if (drafts && !cancelSave) cancelSave = whenIdle(win, () => { cancelSave = null; if (!disposed) saveDraftNow(); }, COMPOSER_DRAFT_SAVE_MS);
   }
   const focus = () => { if (!disposed) editor.focus(); };
@@ -350,8 +364,43 @@ function composer(parent, options = {}) {
     }, { kind: "menu", label: moreLabel || t("More actions"), placement: "bottom-end", app, onClose: () => { if (menu === opened) menu = null; } });
     menu = opened?.el?.isConnected ? opened : null;
   }
+  const watcher = {
+    changed() {
+      editor.disabled = sending() && !outgoing.slow;
+      if (sending() && outgoing.slow) say(t("Still sending. Your text stays here until the answer arrives."));
+      refresh();
+    },
+    answered({ sent, text, message }) {
+      const left = textOf();
+      editor.disabled = false;
+      status?.clear();
+      if (message) say(message, "error");
+      else if (sent && left === text) setText("");
+      else if (sent && left.trim()) say(t("Sent. What you changed since then stays here."));
+      if (sent) saveDraftNow();
+      refresh();
+    },
+  };
+  const tellAll = (what, answer) => { for (const each of [...outgoing.watchers]) each[what](answer); };
+  async function sendText(action, text, ctrl) {
+    Object.assign(outgoing, { text, slow: false });
+    saveDraftNow();
+    status?.clear();
+    tellAll("changed");
+    const answer = { sent: false, text, message: "" };
+    try {
+      const limits = { ...(Number.isFinite(deadlineMs) ? { deadlineMs } : {}), onSlow: () => { outgoing.slow = true; tellAll("changed"); } };
+      answer.sent = (await require("./loading").runBusy(ctrl, ({ signal }) => Promise.resolve().then(() => onSubmit?.(action, text, { signal })), limits)) !== false;
+    } catch (err) { answer.message = failureMessage(err); }
+    Object.assign(outgoing, { text: null, slow: false });
+    if (answer.sent && drafts?.read() === text) drafts.write("");
+    tellAll("answered", answer);
+    forget();
+    return answer.sent;
+  }
   async function submitAction(action, { retryOf = null, text: given } = {}) {
     if ((disposed && !retryOf) || inFlight) return false;
+    if (!retryOf && sending()) { watcher.changed(); return false; }
     const spec = action === primary.action ? primary : extras.find(x => x.action === action);
     if (!spec) return false;
     const text = given ?? textOf();
@@ -361,19 +410,19 @@ function composer(parent, options = {}) {
     inFlight = true;
     try {
       if (typeof confirm === "function" && !(await Promise.resolve().then(() => confirm(action, text, ctrl)).catch(() => false))) return false;
+      if (given === undefined && !disposed && textOf() !== text) { say(t("The text changed while you were confirming, so it was not sent. Check it and send it again."), "warning"); return false; }
+      if (!retryOf && !(thread && typeof pendingEntry === "function")) return await sendText(action, text, ctrl);
       let pending = retryOf;
       if (pending) { pending._attempt = myAttempt; pending.setState("pending"); }
-      else if (thread && typeof pendingEntry === "function") { pending = thread.add({ ...pendingEntry(action, text), state: "pending" }); pending._attempt = myAttempt; setText(""); focus(); }
-      else editor.disabled = true;
+      else { pending = thread.add({ ...pendingEntry(action, text), state: "pending" }); pending._attempt = myAttempt; setText(""); focus(); }
       status?.clear();
       let write = null;
       try {
         const res = await require("./loading").runBusy(ctrl, ({ signal }) => (write = Promise.resolve().then(() => onSubmit?.(action, text, { signal }))), Number.isFinite(deadlineMs) ? { deadlineMs } : {});
-        if (pending) { if (pending._attempt === myAttempt) thread?.settle(pending, res && typeof res === "object" ? res : undefined); }
-        else if (!disposed) { editor.disabled = false; setText(""); }
+        if (pending._attempt === myAttempt) thread?.settle(pending, res && typeof res === "object" ? res : undefined);
         return true;
       } catch (err) {
-        if (pending && !pending.removed && pending._attempt === myAttempt) {
+        if (!pending.removed && pending._attempt === myAttempt) {
           pending.setState("failed", {
             message: failureMessage(err),
             retry: h => submitAction(action, { retryOf: h, text }),
@@ -382,9 +431,6 @@ function composer(parent, options = {}) {
           if (timedOut(err) && write) {
             write.then(late => { if (pending._attempt === myAttempt && pending.state === "failed" && !pending.removed) thread?.settle(pending, late && typeof late === "object" ? late : undefined); }, () => {});
           }
-        } else if (!pending && !disposed) {
-          editor.disabled = false;
-          (status ||= require("./loading").statusLine(root)).set(failureMessage(err), { tone: "error" });
         }
         return false;
       }
@@ -393,10 +439,12 @@ function composer(parent, options = {}) {
   function dispose() {
     if (disposed) return;
     saveDraftNow(); disposed = true; closeMenu("quiet"); status?.clear();
+    outgoing.watchers.delete(watcher); forget();
     try { editor.destroy(); } finally { owner.release(); }
     root.remove();
   }
-  refresh();
+  outgoing.watchers.add(watcher);
+  if (sending()) { outgoing.slow = true; watcher.changed(); } else refresh();
   return { el: root, editor, get value() { return textOf(); }, set: setText, clear: () => setText(""), focus, submit: a => submitAction(a ?? primary.action), dispose };
 }
 
