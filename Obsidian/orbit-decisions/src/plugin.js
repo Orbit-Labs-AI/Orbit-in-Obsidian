@@ -277,14 +277,22 @@ class OrbitDecisionsPlugin extends Plugin {
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
-      const { effective, voteState, newestBallot, teamOf, endPlan, tieBreakerOf } = views(), now = Date.now(), state = voteState(api, d, now);
-      const plan = endPlan(effective(this.app, d), state, {
-        actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
-        stopTie: teamOf(api).decisionFormat >= 2, admin: d.values.owner !== me, now,
+      const { effective, voteState, teamOf, endPlan, tieBreakerOf } = views();
+      const planned = () => {
+        must(this.active && requireIdentity(this.app, me) === api, "Orbit Identity reloaded during this action. Review and try again.");
+        const now = Date.now(), cur = api.get("decision", id), plan = endPlan(effective(this.app, cur), voteState(api, cur, now), {
+          actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
+          stopTie: teamOf(api).decisionFormat >= 2, admin: manages(api, cur, me), now,
+        });
+        if (!plan.ok) throw P.endRefusal(plan, api);
+        need(!choice || plan.choice, "stale", P.VOTES_CHANGED);
+        return plan;
+      };
+      const { patch } = planned();
+      return api.mutate("decision", id, patch, {
+        expectedHeads: d.heads,
+        beforeWrite: () => { const now = planned().patch; need(now.status === patch.status && now.outcome === patch.outcome, "stale", P.VOTES_CHANGED); },
       });
-      if (!plan.ok) throw P.endRefusal(plan, api);
-      need(!choice || plan.choice, "stale", "The votes changed while you chose. Review them and end the vote again.");
-      return api.mutate("decision", id, plan.patch, { expectedHeads: d.heads, notBefore: newestBallot(state) });
     });
   }
 
