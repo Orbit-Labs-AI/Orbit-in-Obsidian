@@ -1,0 +1,94 @@
+"use strict";
+
+const { t, registerCatalogs } = require("./i18n");
+const { errorFields } = require("./error-fields");
+const { reportRecord } = require("./report");
+
+registerCatalogs?.([() => require("../locales/shared/plugin-data")]);
+
+const UNREADABLE_RETRY_MS = 200;
+const SETTINGS_NOT_SAVED = "ORBIT_SETTINGS_NOT_SAVED";
+const saving = new WeakMap(), mentioned = new WeakMap();
+
+const pause = () => new Promise(resolve => setTimeout(resolve, UNREADABLE_RETRY_MS));
+const folderOf = plugin => plugin.manifest?.dir || `${plugin.app.vault.configDir}/plugins/${plugin.manifest?.id}`;
+const fileOf = plugin => `${folderOf(plugin)}/data.json`;
+const canonical = text => { try { return JSON.stringify(JSON.parse(text)); } catch { return null; } };
+const report = (plugin, event, data, error) => reportRecord(plugin.app, { plugin: plugin.manifest?.id || "orbit", level: "error", event, data }, error);
+
+async function textOnDisk(plugin) {
+  try { return await plugin.app.vault.adapter.read(fileOf(plugin)); }
+  catch (error) { if (error?.code === "ENOENT") return null; throw error; }
+}
+
+const fingerprint = bytes => require("crypto").createHash("sha256").update(new Uint8Array(bytes)).digest("hex").slice(0, 12);
+
+async function keepUnreadable(plugin) {
+  const { adapter } = plugin.app.vault;
+  let copy = "", key = "unopened", failure = null;
+  try {
+    const bytes = await adapter.readBinary(fileOf(plugin));
+    key = fingerprint(bytes);
+    const target = `${folderOf(plugin)}/data.unreadable-${key}.json`;
+    if (!(await adapter.exists(target))) await adapter.writeBinary(target, bytes);
+    copy = target;
+  } catch (error) { failure = error; }
+  let known = mentioned.get(plugin.app);
+  if (!known) mentioned.set(plugin.app, (known = new Set()));
+  const mention = `${plugin.manifest?.id}:${key}:${Boolean(copy)}`;
+  if (known.has(mention)) return copy;
+  known.add(mention);
+  report(plugin, "settings.unreadable", { copy, ...(failure ? { error: errorFields(failure) } : {}) }, failure);
+  const name = plugin.manifest?.name || plugin.manifest?.id || "Orbit";
+  new (require("obsidian").Notice)(copy
+    ? t("{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.", { plugin: name, path: copy })
+    : t("{plugin}: the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.", { plugin: name }), 0);
+  return copy;
+}
+
+async function readPluginData(plugin) {
+  const load = async () => { try { return await plugin.loadData(); } catch { return undefined; } };
+  let data = await load();
+  if (data === undefined) { await pause(); data = await load(); }
+  if (data === undefined) return { state: "unreadable", data: null, copy: await keepUnreadable(plugin) };
+  return data === null ? { state: "missing", data: null } : { state: "ok", data };
+}
+
+function notSaved(plugin, message, data, cause) {
+  report(plugin, "settings.not-saved", { ...data, ...(cause ? { error: errorFields(cause) } : {}) }, cause);
+  return Object.assign(new Error(message), { code: SETTINGS_NOT_SAVED });
+}
+
+async function formerText(plugin) {
+  const read = async () => { try { return { text: await textOnDisk(plugin) }; } catch (error) { return { error }; } };
+  const broken = found => Boolean(found.error) || (found.text !== null && canonical(found.text) === null);
+  let found = await read();
+  if (broken(found)) { await pause(); found = await read(); }
+  if (broken(found) && !(await keepUnreadable(plugin))) {
+    throw notSaved(plugin, "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.", {}, found.error);
+  }
+  return found.text ?? null;
+}
+
+async function save(plugin, data, text) {
+  const refused = (state, cause) => notSaved(plugin, "The settings were not saved: the settings file could not be written.", { state }, cause);
+  const former = await formerText(plugin), wanted = canonical(text);
+  await plugin.saveData(data);
+  let now;
+  try { now = await textOnDisk(plugin); } catch (error) { throw refused("unread", error); }
+  if (now !== null && canonical(now) === wanted) return "saved";
+  if (now === null || now === former) throw refused("unchanged");
+  if (canonical(now) !== null) return "changed";
+  if (former !== null && text.startsWith(now)) { try { await plugin.app.vault.adapter.write(fileOf(plugin), former); } catch {} }
+  throw refused("partial");
+}
+
+async function savePluginData(plugin, data) {
+  const text = JSON.stringify(data, undefined, 2);
+  if (text === undefined) throw new TypeError("savePluginData needs settings that JSON can hold.");
+  const run = (saving.get(plugin) || Promise.resolve()).then(() => save(plugin, data, text));
+  saving.set(plugin, run.catch(() => {}));
+  return run;
+}
+
+module.exports = { UNREADABLE_RETRY_MS, SETTINGS_NOT_SAVED, readPluginData, savePluginData };
