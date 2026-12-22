@@ -102,3 +102,79 @@ test("marks that another plugin or an agent asks for are refused when the accoun
   await Promise.all([plugin.markReadIds(ids, true, "bob"), plugin.archiveIds(ids, "bob"), plugin.restoreIds(ids, "bob")].map(done => assert.rejects(done, /Identity changed/)));
   assert.equal(s.marks("carol"), before);
 }));
+
+async function onBoard(run) {
+  let task = TASK, wait = null;
+  const writes = [];
+  await scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
+    for (const [login, { api }] of Object.entries(s.people)) {
+      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), access: { can: () => ({ ok: true, owners: [] }) } });
+      api.workspace.version = 1;
+      api.mutate = async (kind, id, patch, { expectedHeads, beforeWrite }) => {
+        await wait;
+        beforeWrite?.();
+        if (JSON.stringify(expectedHeads) !== JSON.stringify(task.heads)) throw new Error("Task changed after display; review before saving.");
+        writes.push({ by: login, ...patch });
+        task = { ...task, heads: ["saved"], values: { ...task.values, ...patch } };
+      };
+    }
+    const Board = env.sandbox.source("orbit-board/src/plugin.js"), board = new Board(env.host.app, { id: "orbit-board" });
+    board.active = true;
+    s.plugin.boardApi = () => board.publicApi();
+    s.plugin.changed();
+    await env.advance(1000);
+    const pull = (heads, values) => { task = { ...task, heads: [heads], values: { ...task.values, ...values } }; };
+    await run({ ...s, writes, pull, hold: promise => { wait = promise; }, stored: () => task.values, redraw: async () => { s.plugin.epoch++; s.plugin.changed(); await env.advance(1000); } }, env);
+  });
+}
+
+test("Set due date never replaces a date that came in after the card was drawn, and says so", () => onBoard(async (s, env) => {
+  const enter = s.typeDate("2026-12-01");
+  s.pull("pulled", { due: "2026-11-25" });
+  enter();
+  await env.drain();
+  assert.equal(s.stored().due, "2026-11-25");
+  assert.deepEqual(s.writes, []);
+  assert.match(s.line().textContent, /任务在打开后有了变化/);
+  assert.notEqual(s.people.bob.store.get("t:" + taskRow.id), 1);
+}));
+
+for (const [action, field, value, wanted] of [["complete", "status", "canceled", "done"], ["submit", "status", "done", "in-review"]]) {
+  test(action + " never replaces a state that came in after the card was drawn, and works on the card that shows it", () => onBoard(async (s, env) => {
+    s.pull("pulled", { [field]: value });
+    s.button(action).click();
+    await env.drain();
+    assert.equal(s.stored()[field], value);
+    assert.match(s.line().textContent, /任务在打开后有了变化/);
+    assert.equal(s.people.bob.store.entries("a:").size, 0);
+    await s.redraw();
+    s.button(action).click();
+    await env.drain();
+    assert.deepEqual(s.writes, [{ by: "bob", [field]: wanted }]);
+  }));
+}
+
+test("a change of the task that the action does not touch never stands in its way", () => onBoard(async (s, env) => {
+  const enter = s.typeDate("2026-12-01");
+  s.pull("pulled", { description: "Ask Carol first" });
+  enter();
+  await env.drain();
+  assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
+  assert.equal(s.stored().description, "Ask Carol first");
+}));
+
+test("a change that waits for the store is refused when the account or the shown value changes meanwhile", async () => {
+  for (const [meanwhile, reason] of [[s => s.signIn("carol"), /账户/], [s => s.pull("saved-elsewhere", { status: "canceled" }), /任务在(打开|显示)后/]]) {
+    await onBoard(async (s, env) => {
+      const gate = Promise.withResolvers();
+      s.hold(gate.promise);
+      s.button("complete").click();
+      await env.drain();
+      meanwhile(s);
+      gate.resolve();
+      await env.drain();
+      assert.deepEqual(s.writes, []);
+      assert.match(s.line().textContent, reason);
+    });
+  }
+});

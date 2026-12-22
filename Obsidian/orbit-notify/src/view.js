@@ -1407,15 +1407,15 @@ class ReminderView extends ItemView {
       if (cat === "page-revise" || (!steps.length && path)) openRem("open", "Open document", { button: true, primary: !steps.length });
     } else if (cat === "document-review") openRem("open", "Open document");
     else if (cat === "assignment" || cat === "deadline") {
-      const tk = record(api, "task", row.targetId), src = row.sourcePath || tk?.source?.path || "";
+      const tk = facts.task, src = row.sourcePath || tk?.source?.path || "", shown = { status: tk?.values?.status ?? "", due: row.due || "" };
       if (typeof p.boardApi()?.updateTask === "function") {
-        add("complete", "Complete", () => p.completeTask(actor, api, row.targetId), { primary: true, archive: true });
-        if (tk?.values?.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId), { button: true });
+        add("complete", "Complete", () => p.completeTask(actor, api, row.targetId, shown), { primary: true, archive: true });
+        if (shown.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId, shown), { button: true });
         if (!row.due) {
           menu.push(["Set due date", "calendar", () => {
             try {
               p.pickDue(qs(bar, '[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
-                await p.setDue(actor, api, row.targetId, due);
+                await p.setDue(actor, api, row.targetId, due, shown);
                 p.settleTodo(actor, row.id);
               })({}));
             } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); }

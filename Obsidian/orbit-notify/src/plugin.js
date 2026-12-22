@@ -1223,6 +1223,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return facts;
     }
     const actor = api?.getActor?.(), tk = row.kind === "task" ? record(api, "task", row.targetId) : null, dec = row.kind === "decision" ? record(api, "decision", row.targetId) : null;
+    facts.task = tk;
     facts.item = CANDIDATES.has(row.category) && tk?.source?.path ? this.trail(tk) : row.title;
     if (row.kind === "page") {
       const rev = facts.review = this.review(api, row.targetId), round = row.round || rev?.round || 1;
@@ -1408,16 +1409,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return hinted >= 0 && hasMention(lines[hinted]) ? hinted : -1;
   }
   async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
-  async updateTask(actor, api, id, patch) {
+  async updateTask(actor, api, id, patch, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const board = this.boardApi(), tk = record(api, "task", id);
     if (typeof board?.updateTask !== "function") throw new Error("Enable Orbit Board to change this task.");
     if (!tk) throw new Error("This task is no longer available.");
-    await board.updateTask(id, patch, { expectedHeads: tk.heads });
+    await board.updateTask(id, patch, { actor, shown, expectedHeads: tk.heads });
   }
-  completeTask(a, api, id) { return this.updateTask(a, api, id, { status: "done" }); }
-  submitTask(a, api, id) { return this.updateTask(a, api, id, { status: "in-review" }); }
-  setDue(a, api, id, due) { return this.updateTask(a, api, id, { due }); }
+  completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
+  submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
+  setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
   pickDue(anchor, row, onPick) { require("../../orbit-core/ui/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
   async castVote(actor, api, id, choices) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
