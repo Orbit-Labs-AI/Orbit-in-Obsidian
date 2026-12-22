@@ -83,14 +83,14 @@ const wordsIn = value => JSON.stringify(["compose", "replies", "posts", "edits"]
 function draftKeeper(app, { compose, replies, prefix, report = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
   if (!filled(prefix)) throw new TypeError("A draft storage prefix is required.");
   const TEXTS_PREFIX = `${prefix}drafts:`, UNSENT_PREFIX = `${prefix}unsent:`;
-  const since = Date.now(), written = new Map();
-  let login = "", timer = null, disposed = false, kept = true, unsent = { posts: {}, edits: {}, places: {} };
-  const load = prefix => {
-    const value = safe(() => app.loadLocalStorage(`${prefix}${login}`)), stored = typeof value === "string" ? safe(() => JSON.parse(value)) : value;
+  const since = Date.now(), written = new Map(), deskOf = login => ({ login, kept: true, unsent: { posts: {}, edits: {}, places: {} } });
+  let desk = deskOf(""), away = [], timer = null, disposed = false, kept = true;
+  const load = key => {
+    const value = safe(() => app.loadLocalStorage(key)), stored = typeof value === "string" ? safe(() => JSON.parse(value)) : value;
     return plain(stored).version === VERSION ? stored : {};
   };
-  const put = (prefix, value) => {
-    const key = `${prefix}${login}`, next = hasEntries(value) ? value : null, json = JSON.stringify(next);
+  const put = (key, value) => {
+    const next = hasEntries(value) ? value : null, json = JSON.stringify(next);
     if (written.get(key) === json) return true;
     safe(() => app.saveLocalStorage(key, next));
     const held = safe(() => app.loadLocalStorage(key));
@@ -98,45 +98,52 @@ function draftKeeper(app, { compose, replies, prefix, report = () => {}, setTime
     written.set(key, json);
     return true;
   };
+  const save = (owner, drafts) => {
+    const { login, unsent } = owner, next = snapshotOf(compose, drafts, since, login), both = { ...next.unsent };
+    for (const part of ["posts", "edits", "places"]) both[part] = { ...unsent[part], ...next.unsent[part] };
+    const stored = login ? put(UNSENT_PREFIX + login, both) && put(TEXTS_PREFIX + login, next.texts) && put(UNSENT_PREFIX + login, next.unsent) : next.empty;
+    if (login && stored) owner.unsent = next.unsent;
+    return (owner.kept = stored && next.complete);
+  };
   const write = () => {
     if (timer !== null) { clearTimer(timer); timer = null; }
-    const next = snapshotOf(compose, replies, since, login), both = { ...next.unsent };
-    for (const part of ["posts", "edits", "places"]) both[part] = { ...unsent[part], ...next.unsent[part] };
-    const stored = login ? put(UNSENT_PREFIX, both) && put(TEXTS_PREFIX, next.texts) && put(UNSENT_PREFIX, next.unsent) : next.empty;
-    if (login && stored) unsent = next.unsent;
-    const ok = stored && next.complete;
+    away = away.filter(owner => !save(owner, owner.replies));
+    const ok = save(desk, replies) && !away.length;
     if (ok !== kept) { kept = ok; report(ok); }
     return ok;
   };
   const read = () => {
-    const texts = load(TEXTS_PREFIX), stored = load(UNSENT_PREFIX);
-    unsent = { posts: plain(stored.posts), edits: plain(stored.edits), places: plain(stored.places) };
+    const { login } = desk, texts = load(TEXTS_PREFIX + login), stored = load(UNSENT_PREFIX + login);
+    const unsent = desk.unsent = { posts: plain(stored.posts), edits: plain(stored.edits), places: plain(stored.places) };
     for (const [key, text] of Object.entries(plain(texts.compose))) if (filled(text)) compose?.restore(key, text, plain(unsent.places[key]), login);
     for (const [topic, d] of Object.entries(plain(texts.replies))) if (filled(d?.text)) replies.restore(topic, d);
     for (const [topic, work] of unsentByTopic(unsent)) replies.restore(topic, work);
   };
   return {
-    get account() { return login; },
+    get account() { return desk.login; },
     useAccount(next) {
-      if (disposed || !filled(next) || next === login) return false;
-      if (login) {
-        if (!write()) return false;
+      if (disposed || !filled(next) || next === desk.login) return false;
+      if (desk.login) {
+        write();
+        if (!desk.kept) away.push({ ...desk, replies: new Map(replies) });
         replies.forget();
       }
-      const early = !snapshotOf(compose, replies, since, next).empty;
+      const early = !snapshotOf(compose, replies, since, next).empty, back = away.find(owner => owner.login === next);
       written.clear();
-      login = next;
-      read();
+      away = away.filter(owner => owner !== back);
+      desk = back || deskOf(next);
+      if (back) for (const [topic, draft] of back.replies) replies.set(topic, draft);
+      else read();
       if (early) this.changed();
       return true;
     },
     changed(now = false) {
-      if (disposed || !login) return;
+      if (disposed || !desk.login) return;
       if (now) write();
       else if (timer === null) timer = setTimer(() => { timer = null; write(); }, SAVE_MS);
     },
     flush: () => disposed || write(),
-    dispose() { if (!disposed) { if (login) write(); disposed = true; } },
+    dispose() { if (!disposed) { if (desk.login) write(); disposed = true; } },
   };
 }
 
