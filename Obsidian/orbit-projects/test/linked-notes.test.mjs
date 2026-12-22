@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createGate } from "../../orbit-testkit/gate.mjs";
+import { issue } from "./helpers/fake-github.mjs";
+import { createMockApp } from "./helpers/mock-env.mjs";
+import { createViewEnv } from "./helpers/view-env.mjs";
+import { cardUrl, projectModules, repo } from "./helpers/project-session.mjs";
+
+const { createLinkIndex } = projectModules()("orbit-core/projects/smart-bind");
+const path = "Docs/A.md";
+
+function holdFirstRead(app) {
+  const index = createLinkIndex({ app });
+  const gate = createGate(), hold = gate.faults.hold("read");
+  app.vault.cachedRead = file => {
+    const raw = app._files.get(file.path);
+    return gate.perform({ op: "read" }, { whole: () => raw });
+  };
+  return { index, gate, hold };
+}
+
+test("a scan invalidated during a read cannot restore an old backlink or erase a newer one", async () => {
+  const app = createMockApp({ files: { [path]: cardUrl } });
+  const { index, hold } = holdFirstRead(app);
+  const first = index.notesFor("Docs", repo, 1);
+  await hold.reached;
+  app._files.set(path, cardUrl.replace(/1$/, "2"));
+  index.forget(path);
+  const current = await index.notesFor("Docs", repo, 2);
+  hold.release();
+  await first;
+  assert.equal(current.length, 1);
+  assert.equal((await index.notesFor("Docs", repo, 2)).length, 1);
+  assert.equal((await index.notesFor("Docs", repo, 1)).length, 0);
+});
+
+test("concurrent item panels share a scan and a changing file stamp prevents its result being cached", async () => {
+  const stat = { mtime: 1, size: 12 };
+  const app = createMockApp({ files: { [path]: cardUrl }, fileStats: new Map([[path, stat]]) });
+  const { index, gate, hold } = holdFirstRead(app);
+  const first = index.notesFor("Docs", repo, 1);
+  await hold.reached;
+  const second = index.notesFor("Docs", repo, 1);
+  stat.mtime++;
+  app._files.set(path, cardUrl.replace(/1$/, "2"));
+  hold.release();
+  const results = await Promise.all([first, second]);
+  assert.equal(gate.log.length, 1);
+  assert.ok(results.every(rows => !rows.length));
+  assert.equal((await index.notesFor("Docs", repo, 2)).length, 1);
+});
+
+test("an earlier panel lookup finishing late cannot replace the new linked notes", async t => {
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  t.after(() => h.close());
+  const gate = createGate(), hold = gate.faults.hold("notes");
+  let path = "Old.md";
+  h.plugin.notesFor = () => {
+    const note = { path, title: path };
+    return gate.perform({ op: "notes" }, { whole: () => [note] });
+  };
+  h.view.openItem(1);
+  await h.settle();
+  await hold.reached;
+  path = "New.md";
+  h.view.onChanged({ reason: "links", keys: [repo] });
+  await h.settle();
+  const shown = () => h.view.item.side.querySelector("[data-path]")?.dataset.path;
+  assert.equal(shown(), "New.md");
+  hold.release();
+  await h.settle();
+  assert.equal(shown(), "New.md");
+});
