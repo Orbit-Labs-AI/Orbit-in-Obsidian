@@ -77,22 +77,27 @@ function createMember(clock, login, { format, tieBreaker, admins, members }, vau
   };
 }
 
-async function openScreen(clock, member, teardown, { language = "en", identity = true, renderer, prepare, another }) {
+async function openScreen(clock, member, teardown, { language = "en", identity = true, idle = true, renderer, prepare, another }) {
   const dom = createDom({ clock }), before = dom.snapshot(), renders = [], places = [], suggests = [];
   const MarkdownRenderer = { render: renderer ?? (async (_app, markdown, element) => { renders.push(markdown); element.createEl("p", { text: markdown }); }) };
   const host = createObsidian({ clock, dom, vault: member.vault, obsidian: { MarkdownRenderer } });
   const { app, obsidian } = host, { source, loaded } = host.sandbox(), { document: doc } = dom;
   const settings = { language }, { registerEditorSuggest } = obsidian.Plugin.prototype;
   obsidian.Plugin.prototype.registerEditorSuggest = function register(suggest) { suggests.push(suggest); return registerEditorSuggest.call(this, suggest); };
+  const startup = () => source("orbit-core/runtime/startup.js").startupScheduler(app), JOURNAL_READ = "identity:journal";
+  let reading = identity === "starting", loads = 0;
   class Identity extends obsidian.Plugin {
     onload() {
-      Object.assign(this, { api: member.api, settings });
-      source("orbit-core/runtime/startup.js").startupScheduler(app).signal("identity:journal");
+      loads += 1;
+      Object.assign(this, { api: loads > 1 ? { ...member.api } : member.api, settings });
+      if (!reading) startup().signal(JOURNAL_READ);
     }
+    onunload() { startup().reset(JOURNAL_READ); }
   }
+  const identityPlugin = { id: "orbit-identity", Plugin: Identity }, decisionsPlugin = from => ({ ...from("orbit-decisions/manifest.json"), Plugin: from("orbit-decisions/src/plugin.js") });
   const screen = printsAs({
     kit: host, app, dom, doc, clock, source, loaded, obsidian, renders, suggests, settings, device: member, api: member.api, counts: member.counts, disk: member.disk, vault: member.vault,
-    another, settle: () => clock.advance(0), frame: () => clock.frame(), advance: ms => clock.advance(ms),
+    another, startup, settle: () => clock.advance(0), frame: () => clock.frame(), advance: ms => clock.advance(ms),
     request: message => screen.plugin.api.request(message),
     notices: () => host.notices.map(notice => notice.messageEl.textContent),
     toast: () => doc.querySelector(".orbit-ui-toast:not(.is-leaving)"),
@@ -127,6 +132,15 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
     },
     changed(name = "orbit-collab:changed", ...detail) { app.workspace.trigger(name, ...detail); return clock.frame(); },
     accountIs(login) { member.as(login); return screen.changed("orbit-identity:changed"); },
+    async update() {
+      await host.unload("orbit-decisions");
+      screen.source = host.sandbox().source;
+      screen.plugin = await host.load(decisionsPlugin(screen.source));
+      return screen.plugin;
+    },
+    journalIsRead() { reading = false; startup().signal(JOURNAL_READ); return clock.frame(2); },
+    async reloadIdentity() { reading = true; await host.unload(identityPlugin.id); await host.load(identityPlugin); await screen.changed("orbit-identity:lifecycle"); },
+    recordsChanged(keys, places = ["events"]) { source("orbit-core/runtime/change-bus.js").changeBus(app).publish("store.records", { keys, places }); return clock.frame(2); },
     speak(next) { settings.language = next; return screen.changed("orbit-language:changed"); },
     async decision(values = {}, id = DECISION_ID) { await member.journal.mutate("decision", id, decisionValues(values)); return id; },
     async ballot(id, choices, { as = member.login, otherText = "" } = {}) {
@@ -145,9 +159,10 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
       places.push(() => mounted.destroy());
       return mounted;
     },
-    card(id = DECISION_ID, path = "") {
-      const { DecisionCardChild } = source("orbit-decisions/src/card.js"), card = new DecisionCardChild(screen.place(), screen.plugin, id, path);
-      card.load();
+    card(id = DECISION_ID, sourcePath = "Notes/Plan.md") {
+      let card = null;
+      const context = { sourcePath, addChild(child) { card = child; child.load(); } };
+      host.codeBlockProcessors.get("orbit-decision")(JSON.stringify({ id }), screen.place(), context);
       places.push(() => card.unload());
       return card;
     },
@@ -161,9 +176,9 @@ async function openScreen(clock, member, teardown, { language = "en", identity =
     assert.deepEqual(left, [], "what the plugin left behind");
   });
   await prepare?.(screen);
-  await clock.until(host.start([...(identity ? [{ id: "orbit-identity", Plugin: Identity }] : []), { ...source("orbit-decisions/manifest.json"), Plugin: source("orbit-decisions/src/plugin.js") }]));
+  await clock.until(host.start([...(identity ? [identityPlugin] : []), decisionsPlugin(source)]));
   screen.plugin = app.plugins.plugins["orbit-decisions"];
-  await clock.advance(START_WORK_MS);
+  if (idle) await clock.advance(START_WORK_MS);
   return screen;
 }
 
