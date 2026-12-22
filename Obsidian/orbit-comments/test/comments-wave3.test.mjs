@@ -203,7 +203,7 @@ test("Note changes read Git through one pooled reader, at most two at a time, on
   }
 
   const fakeChangesModule = {
-    async listChanges(_app, notePath, options) {
+    async readHistory(_app, notePath, options) {
       activeCalls++;
       if (activeCalls > maxConcurrent) maxConcurrent = activeCalls;
       listCalls.push({ path: notePath, git: options?.git || null });
@@ -211,13 +211,14 @@ test("Note changes read Git through one pooled reader, at most two at a time, on
         pendingResolvers.push(() => {
           activeCalls--;
           if (shouldFail.has(notePath)) reject(new Error(`git failure for ${notePath}`));
-          else resolve([{ path: notePath, head: "a".repeat(40), editor: "bob", base: "b".repeat(40), at: "2026-11-14T00:00:00Z" }]);
+          else resolve({ look: options.look, head: "a".repeat(40), changes: [{ path: notePath, head: "a".repeat(40), editor: "bob", base: "b".repeat(40), at: "2026-11-14T00:00:00Z" }] });
         });
       });
     },
     async movedPaths() { return { head: "a".repeat(40), paths: null }; },
     async openChanges() {},
-    lastSeen() { return 0; },
+    lastLook(_app, actor) { return { actor, at: 0 }; },
+    afterLook() { return true; },
     markSeen() {},
     registerChangesView() {},
   };
@@ -343,6 +344,7 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   workspace.onLayoutReady = () => {};
   workspace.getActiveViewOfType = () => null;
   const instance = new Plugin();
+  instance.manifest = require("../manifest.json");
   let configuredLang = "en-US";
   instance.app = {
     document: f,

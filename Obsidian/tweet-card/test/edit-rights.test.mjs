@@ -190,3 +190,36 @@ test("a rule change while a card edit waits for vault.process leaves the note al
   await assert.rejects(plugin.api.request(request), { code: "refused" });
   assert.equal(app.vault.notes.get(path), note);
 });
+
+test("a click on a card checks the rights again inside the write", async (t) => {
+  const restore = installGlobals();
+  const access = { editRefusal: () => null };
+  const app = makeApp({ notes: { [path]: note }, plugins: { "orbit-identity": { api: { access } } } });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const process = app.vault.process;
+  app.vault.process = async (...args) => {
+    access.editRefusal = () => ({ pending: false, reason: "document", owners: ["alice"] });
+    return process(...args);
+  };
+  const host = { isConnected: true, orbitCard: { ref: resolve(note, false), where: { sourcePath: path } } };
+  assert.equal(await plugin.switchCard(host, false), false);
+  assert.equal(app.vault.notes.get(path), note);
+});
+
+test("an agent's edit never lands in a page that moved into a protected folder while it waited", async (t) => {
+  const restore = installGlobals();
+  const moved = "Policies/Note.md";
+  const access = { editRefusal: name => name === moved ? { pending: false, reason: "folder", owners: ["alice"] } : null };
+  const app = makeApp({ notes: { [path]: note }, plugins: { "orbit-identity": { api: { access } } } });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const process = app.vault.process;
+  app.vault.process = async (file, edit) => {
+    app.vault.notes.set(moved, note);
+    file.path = moved;
+    return process(file, edit);
+  };
+  await assert.rejects(plugin.api.request(request), { code: "refused" });
+  assert.equal(app.vault.notes.get(moved), note);
+});

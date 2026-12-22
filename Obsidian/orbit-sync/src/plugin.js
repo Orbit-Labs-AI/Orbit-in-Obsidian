@@ -337,7 +337,7 @@ class SyncPanel extends Modal {
     }
     const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
     list.classList.add("orbit-sync-held");
-    const ask = typeof p.plugin("orbit-identity")?.access?.askToEdit === "function";
+    const ask = typeof p.editRequestAccess()?.askToEdit === "function";
     for (const i of held) {
       const r = kit.row(list), label = i.from ? `${i.from} → ${i.path}` : i.path, title = kit.cell(r, "mod-title", label);
       title.setAttribute("title", label);
@@ -547,6 +547,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.api = Object.freeze({
       version: 1,
       status: () => this.statusInfo(),
+      gitBinary: () => this.local?.gitBinary || "",
+      hasPendingReloads: () => Boolean(this.configSync?.reloads?.size),
       syncNow: () => this.syncNow(),
       pause: ms => this.pause(ms),
       resume: () => this.resume(),
@@ -575,8 +577,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerDomEvent(window, "focus", () => this.syncOnReturn());
     this.registerDomEvent(window, "online", () => this.syncFor("online"));
     this.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") { this.syncOnReturn(); this.renderPresence(); } });
-    const onInput = e => this.noteInput(e);
-    for (const n of new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS])) this.registerDomEvent(document, n, onInput, { capture: true, passive: true });
+    this.inputDocuments = require("./input-windows").watchInput(this, new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS]), e => this.noteInput(e));
     this.registerInterval(window.setInterval(() => this.tick(), 20000));
     this.render();
     const local = await this.readLocal();
@@ -804,7 +805,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         keepsLocal: cfg("keepsLocal", false),
         settleConfig: cfg("settleConfig", null),
         members: () => this.membersList(),
-        devices: () => [this.identity()?.deviceId?.(), this.plugin("orbit-split-explorer")?.deviceId].filter(i => typeof i === "string" && i),
+        devices: () => {
+          const split = this.plugin("orbit-split-explorer");
+          const device = typeof split?.api?.deviceId === "function" ? split.api.deviceId() : split?.deviceId;
+          return [this.identity()?.deviceId?.(), device].filter(i => typeof i === "string" && i);
+        },
         onConflicts: () => this.queueConflicts(0),
         onEditorKept: ({ path, folder }) => {
           const note = path.split("/").pop().replace(/\.md$/i, "");
@@ -1246,10 +1251,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
   async discardHeld(p) { this.requireSyncing(); const r = await this.engine.discardHeld(p); this.render(); return r; }
+  editRequestAccess() {
+    const identity = this.plugin("orbit-identity"), access = identity?.api?.access;
+    return typeof access?.askToEdit === "function" ? access : identity?.access;
+  }
   async askToEdit(p) {
     const e = this.engine?.heldEntry?.(p);
     if (!e) throw new Error(t("This change is no longer held."));
-    const host = this.plugin("orbit-identity")?.access;
+    const host = this.editRequestAccess();
     if (typeof host?.askToEdit !== "function") throw new Error(t("Orbit Identity is needed to ask for edit access."));
     const owner = e.owners[0] || "";
     await host.askToEdit(e.ruled || e.path, owner);

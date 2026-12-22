@@ -18,6 +18,7 @@ function unreadable(device) {
   device.git.text = async (args, opts) => { if (state.on && args[0] === "log") throw timedOut("log"); return text(args, opts); };
   return state;
 }
+const filesOf = device => fs.readdirSync(path.join(device.dir, ".obsidian/plugins/tasks")).sort();
 const skipped = device => device.engine.status().skipped.map(item => item.path).sort();
 
 for (const order of eachOrder) {
@@ -107,11 +108,11 @@ test("a HEAD that Git could not list changes neither a kept file nor the record"
   const second = await team.device("second", { login: "maint", enabled: ["tasks"] }).start();
   team.push("the update, before its entry in the plugin list", V2);
   await second.cycle();
-  const run = second.git.run, text = second.git.text, listing = args => args[0] === "ls-tree" && args[1] === "-z", record = second.record();
-  second.git.text = async (args, opts) => { if (!listing(args)) return text(args, opts); if (opts?.ok?.includes(128)) return ""; throw Object.assign(new Error("fatal: not a tree object"), { code: 128 }); };
+  const run = second.git.run, record = second.record();
+  second.git.run = async (args, opts) => (args[0] === "ls-tree" && args[1] === "-z" ? { code: 128, stdout: Buffer.alloc(0), stderr: "fatal: not a tree object" } : run(args, opts));
   second.config.headBlobMemo = null;
   await second.config.settleConfig();
-  Object.assign(second.git, { run, text });
+  second.git.run = run;
   assert.deepEqual([second.read(MAIN), second.record()], [V1[MAIN], record]);
 }));
 
@@ -172,6 +173,23 @@ test("an install that also changes sync.json leaves the next install of the same
   assert.deepEqual([MAIN, STYLES, file("board"), file("board", "styles.css")].map(p => /v3/.test(team.remote(p))), [true, true, true, true]);
 }));
 
+test("however often a pull stops after a kept file made way for it, the refused version never stays on the disk", () => withTeam(base, async team => {
+  const carol = await team.device("carol", { enabled: ["tasks"] }).start(), { engine } = carol, checkPause = engine.checkPause.bind(engine);
+  team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
+  await carol.cycle();
+  team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
+  let stopped = 0, stops = true;
+  engine.checkPause = async () => { if (stops && engine.lent.size) { stopped += 1; throw new Error("paused in between"); } return checkPause(); };
+  for (let pull = 1; pull <= 4; pull++) {
+    await carol.cycle();
+    assert.deepEqual([stopped, carol.read(MAIN)], [pull, V1[MAIN]]);
+  }
+  stops = false;
+  await carol.cycle();
+  assert.deepEqual([engine.status().state, carol.read(MAIN)], ["synced", V1[MAIN]]);
+  assert.deepEqual(filesOf(carol), ["main.js", "manifest.json", "styles.css"], "no conflict copy");
+}));
+
 for (const fault of ["index lock", "disk error"]) test(`however often a pull fails after a kept file made way for it, the refused version never stays on the disk (${fault})`, () => withTeam(base, async team => {
   const carol = await team.device("carol", { enabled: ["tasks"] }).start();
   team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
@@ -197,10 +215,25 @@ for (const fault of ["index lock", "disk error"]) test(`however often a pull fai
   }
   broken = false;
   await carol.cycle();
-  assert.equal(carol.engine.status().state, "synced");
-  assert.equal(carol.read(MAIN), V1[MAIN]);
-  assert.deepEqual(fs.readdirSync(path.join(carol.dir, ".obsidian/plugins/tasks")).sort(), ["main.js", "manifest.json", "styles.css"], "no conflict copy");
+  assert.deepEqual([carol.engine.status().state, carol.read(MAIN)], ["synced", V1[MAIN]]);
+  assert.deepEqual(filesOf(carol), ["main.js", "manifest.json", "styles.css"], "no conflict copy");
 }));
+
+for (const [how, failure] of [["fails", { code: 128, stderr: "error: disk I/O failed" }], ["runs into its time limit", { code: "TIMEOUT", stderr: "" }]]) {
+  test(`a pull whose fast-forward ${how} is finished with the kept version in place`, () => withTeam(base, async team => {
+    const carol = await team.device("carol", { enabled: ["tasks"] }).start(), run = carol.git.run;
+    team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
+    await carol.cycle();
+    team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
+    let merges = 0;
+    carol.git.run = async (args, opts) => { if (args[0] === "merge" && ++merges === 2) throw Object.assign(new Error("git merge failed"), { ...failure, args }); return run(args, opts); };
+    await carol.cycle();
+    assert.equal(carol.read(MAIN), V1[MAIN]);
+    await carol.cycle();
+    assert.deepEqual([carol.engine.status().state, carol.read(MAIN), team.s.git(carol.dir, "show", `HEAD:${MAIN}`)], ["synced", V1[MAIN], "EVIL 2\n"]);
+    assert.deepEqual(filesOf(carol), ["main.js", "manifest.json", "styles.css"], "no conflict copy");
+  }));
+}
 
 for (const inThisWindow of [true, false]) {
   test(`what a build without this record kept back on a maintainer's device is held on, after ${inThisWindow ? "a reload in the same window" : "a new start"}`, () => withTeam(base, async team => {
@@ -296,4 +329,51 @@ test("a kept build is told once per plugin, without naming the maintainer as a s
   await bob.restart();
   assert.deepEqual(notices.filter(text => /tasks/.test(text)), [], "a restart does not say it again");
   assert.ok(bob.config.problems.has(`untrusted-${MAIN}`), "the panel still does");
+}));
+
+test("a local-only team file stops being a problem when it no longer needs holding", () => withTeam(base, async team => {
+  const bob = await team.device("bob").start(), p = "Tools/obsidian/plugins/local.json";
+  bob.write(p, "{}");
+  await bob.cycle();
+  assert.ok(bob.config.problems.has(`held-${p}`));
+  await bob.adapter.remove(p);
+  await bob.cycle();
+  assert.equal(bob.config.problems.has(`held-${p}`), false);
+}));
+
+const noStyles = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks"]), [MAIN]: V1[MAIN], [file("tasks", "manifest.json")]: V1[file("tasks", "manifest.json")] };
+
+test("a refused new stylesheet stays outside the plugin across restarts until a maintainer supplies it", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  team.push("a member adds a stylesheet", { [STYLES]: ".refused{}\n" }, "carol");
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), null);
+  const kept = ".git/orbit-sync/kept";
+  const folders = fs.readdirSync(path.join(bob.dir, kept));
+  assert.equal(folders.length, 1);
+  assert.equal(bob.read(`${kept}/${folders[0]}/${STYLES}`), ".refused{}\n");
+  assert.match(bob.config.problems.get(`untrusted-${STYLES}`), /orbit-sync\/kept/);
+  await bob.restart();
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), null);
+  assert.equal(team.remote(STYLES), ".refused{}\n");
+  team.push("the maintainer approves a stylesheet", { [STYLES]: ".approved{}\n" });
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), ".approved{}\n");
+  assert.equal(bob.config.problems.has(`untrusted-${STYLES}`), false);
+}));
+
+test("a refused plugin file that could not be moved stays blocked and the next cycle retries", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  team.push("a member adds a stylesheet", { [STYLES]: ".new{}\n" }, "carol");
+  const kept = ".git/orbit-sync/kept";
+  bob.write(kept, "not a directory");
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), ".new{}\n");
+  assert.equal((await bob.config.verifyPluginBuild("tasks")).ok, false);
+  assert.ok(bob.config.problems.has(`restore-${STYLES}`));
+  fs.unlinkSync(path.join(bob.dir, kept));
+  await bob.cycle();
+  assert.equal(bob.read(STYLES), null);
+  assert.equal(bob.config.problems.has(`restore-${STYLES}`), false);
 }));

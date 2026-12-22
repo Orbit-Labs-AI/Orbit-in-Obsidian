@@ -2,6 +2,7 @@
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const { todayIso } = require("../orbit-core/runtime/dates");
+const { KIND, T, O, A } = require("./lifecycle-records");
 
 const F = Object.freeze;
 const S = s => s.split(" ");
@@ -11,12 +12,8 @@ const RSTATES = S("active archived hidden");
 const CHOICES = S("keep archive delete");
 const FOLLOWS = S("rename archive restore delete");
 const WR = ["person", "derived"];
-const KIND = /^[a-z][a-z-]{0,31}$/;
 const ISO0 = /^\d{4}-\d{2}-\d{2}T/;
 
-const T = v => (typeof v === "string" ? v : "");
-const O = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const A = v => (Array.isArray(v) ? v : []);
 const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
 const low = v => String(v).toLowerCase();
 const norm = p => nfc(String(p)).toLowerCase();
@@ -301,11 +298,9 @@ function builtInProviders() {
     def("task", "tasks", "person", c => {
       const all = nat(c), recs = all.filter(r => r.nativeKind === "task" || (!r.nativeKind && r.kind === "task"));
       const seen = new Set(recs.map(r => r.id));
-      const dbs = A(c.tasksDb).filter(r => r && typeof r.id === "string" && !seen.has(r.id));
-      dbs.forEach(r => seen.add(r.id));
       const jt = J(c, "task").filter(r => r && !seen.has(r.id)), kids = new Map();
-      for (const r of [...all, ...dbs, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
-      return [...recs, ...dbs, ...jt].map(r => {
+      for (const r of [...all, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
+      return [...recs, ...jt].map(r => {
         const v = r.values || {}, src = T(r.source?.path), isN = Boolean(src), nt = isN && c.taskNotePath?.(src) === true;
         return {
           id: r.id, title: v.title, owner: v.owner, people: A(r.assignees).length ? r.assignees : v.assignee ? [v.assignee] : [],

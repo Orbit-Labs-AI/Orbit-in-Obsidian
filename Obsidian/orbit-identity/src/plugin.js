@@ -16,7 +16,7 @@ const gitHistoryMod = () => require("../../orbit-collab-core/git-history");
 const peopleMod = () => require("../../orbit-collab-core/people");
 const teamAdminMod = () => require("./team-admin");
 const storeOpsMod = () => require("./store-ops");
-const gitIdentityMod = () => require("./git-identity");
+const gitIdentityMod = () => require("../../orbit-core/node/git-config-stamp");
 const routerReqMod = () => require("./request-router");
 const mdMod = () => require("../../orbit-collab-core/markdown");
 const textWidthMod = () => require("../../orbit-collab-core/text-width");
@@ -66,7 +66,6 @@ const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
 const DEVICE_KEY = "orbit-identity-device", DEVICE_RETRY_MS = 300000;
 const IDENTITY_RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]), IDENTITY_TURNS = 3;
-const WORK_LIMIT_MS = 600000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const JOURNAL_PLACES = Object.freeze(["events", "packs", "purged", "flags", "admin"]);
 const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal", "identity:workspace", "identity:reminders"]);
@@ -162,6 +161,8 @@ function extractDecisionIds(text, wanted) {
   return found;
 }
 
+const workOf = plugin => (plugin._openWork ||= new (require("../../orbit-core/runtime/open-work").OpenWork)());
+
 class OrbitIdentityPlugin extends Plugin {
   emit(...args) {
     if (!this.disposed) this.app.workspace.trigger(...args);
@@ -217,7 +218,7 @@ class OrbitIdentityPlugin extends Plugin {
       lastChecked: null, refreshPromise: null, identityRequested: false, journalRequested: false, journalPaths: null,
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
       pendingStorePaths: null, membersSettled: false, adminList: null, syncFileAdmins: null, device: null,
-      settingsTrusted: false, storeMoving: false, storeClaimed: false, work: new Set(), storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
+      settingsTrusted: false, storeMoving: false, storeClaimed: false, storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
       commentsService: null, closeDocuments: null, _sharedRegistered: false,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
     });
@@ -348,6 +349,8 @@ class OrbitIdentityPlugin extends Plugin {
       held: active((kind, id) => (kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id))),
       heldFiles: active(() => this.heldWithAuthors()),
       readiness: active(() => this.readiness()),
+      storeReadiness: active(() => this.storeReadiness()),
+      memberRoot: () => this.settings?.memberRoot,
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
@@ -375,6 +378,7 @@ class OrbitIdentityPlugin extends Plugin {
         restore: dryRef("restore"),
         archive: dryApply("archive"),
         delete: dryApply("delete"),
+        intercept: refAsync((s, action, files) => s?.intercept(action, files) ?? "native"),
         operations: () => this.referencesService()?.operations() || [],
         register: provider => this.referencesService().registry.register(provider),
         declarations: () => this.referencesService()?.registry.declarations() || [],
@@ -383,7 +387,7 @@ class OrbitIdentityPlugin extends Plugin {
     const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
     const accessApi = Object.freeze({
       version: 1,
-      ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history"]),
+      ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
       can: (a, p, o = {}) => this.access.can(a, p, { actor: o?.actor, to: o?.to }),
       editRefusal: (p, o = {}) => this.access.editRefusal(p, { actor: o?.actor }),
     });
@@ -1017,15 +1021,13 @@ class OrbitIdentityPlugin extends Plugin {
 
   hasUnsavedWork() {
     if (this.disposed) return false;
-    const now = Date.now();
     return Boolean(this.storeClaimed || this.storeMoving || this.teamSaving || this.cleaning || this.references?.applying
-      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.())
-      || [...this.work].some(item => now - item.since < WORK_LIMIT_MS);
+      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.() || this._openWork?.busy);
   }
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
   teamChanged() { this.emit("orbit-team:changed"); this.emit("orbit-collab:changed"); }
-  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now); }
+  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now, { lasting: true }); }
   buildReadiness(reads, now = Date.now(), opts = {}) { return teamAdminMod().buildReadiness(this, reads, now, opts); }
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
   adminsKnown() { return !this.disposed && Array.isArray(this.adminList); }
@@ -1191,15 +1193,21 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.access) {
         await this.access.ready?.();
         this.assertActive();
-        if (existing) { if (existing.source?.path) this.access.assert("edit", existing.source.path); }
-        else await routerReqMod().assertTaskCreateAccess(this, patch);
       }
       return existing ? this.workspaceService.updateTask(id, patch, options) : this.workspaceService.createTask(patch, id);
     }
     const prev = this.journal.get(kind, id), taskId = patch.taskId || prev?.values.taskId;
-    const decComment = kind === "comment" && (patch.decisionId || prev?.values.decisionId);
+    if (kind === "comment") patch = { ...patch };
+    const decComment = kind === "comment" && (prev?.values.decisionId || patch.decisionId);
     if (["comment", "decision"].includes(kind) && !decComment && taskId && this.workspaceService?.get(taskId)) await this.workspaceService.pinTask(taskId);
     const guarded = { ...options, expectedHeads: options?.expectedHeads ?? prev?.heads ?? [] };
+    if (decComment) {
+      const { assertDecisionDiscussion } = require("../../orbit-core/collab/notification-links");
+      const check = () => assertDecisionDiscussion(this.app, this.journal.get("decision", decComment));
+      check();
+      const before = guarded.beforeWrite;
+      guarded.beforeWrite = async () => { await before?.(); check(); };
+    }
     return this.withWritableJournal(async () => {
       if (kind === "member") {
         const actor = this.getActor();
@@ -1578,15 +1586,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.changed();
     }
   }
-  memberTaskFile(login) {
-    if (!validLogin(login)) return null;
-    for (const f of this.app.vault.getMarkdownFiles?.() || []) {
-      if (f.name !== "任务与待办.md") continue;
-      const fm = this.app.metadataCache?.getFileCache?.(f)?.frontmatter;
-      if (Object.hasOwn(fm || {}, "orbit_member") ? (fm.orbit_kind === "personal-tasks" && fm.orbit_member === login) : f.parent?.name?.toLowerCase().endsWith(`(@${login})`)) return f;
-    }
-    return null;
-  }
+  memberTaskFile(login) { return this.extension.memberFolders.taskFile(login); }
   preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
   applySettings(next) {
     const old = this.settings;
@@ -1670,13 +1670,9 @@ for (const [name, mod, fn] of [
   OrbitIdentityPlugin.prototype[name] = function (...args) { return mod()[fn](this, ...args); };
 }
 
-for (const name of ["mutate", "request", "withWritableJournal", "compact", "savePreferences", "createAttributedNote"]) {
+for (const name of ["mutate", "request", "withWritableJournal", "withJournal", "compact", "savePreferences", "createAttributedNote"]) {
   const run = OrbitIdentityPlugin.prototype[name];
-  OrbitIdentityPlugin.prototype[name] = async function (...args) {
-    const item = { since: Date.now() }, work = (this.work ||= new Set());
-    work.add(item);
-    try { return await run.apply(this, args); } finally { work.delete(item); }
-  };
+  OrbitIdentityPlugin.prototype[name] = function (...args) { return workOf(this).track((async () => run.apply(this, args))()); };
 }
 
 for (const [name, modal, requireArg] of [

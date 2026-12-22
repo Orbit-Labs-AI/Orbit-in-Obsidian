@@ -161,6 +161,52 @@ test("Only a maintainer switches the remote-head probe, and only while the team 
   plugin.unloadAll();
 });
 
+test("the guide and Projects can query pending reloads and the current local Git program", async t => {
+  const plugin = await loadPlugin();
+  t.after(() => plugin.unloadAll());
+  assert.equal(plugin.api.hasPendingReloads(), false);
+  plugin.configSync = { reloads: new Map([["orbit-board", {}]]), stop() {} };
+  assert.equal(plugin.api.hasPendingReloads(), true);
+  plugin.configSync.reloads.clear();
+  assert.equal(plugin.api.hasPendingReloads(), false);
+  assert.equal(plugin.api.gitBinary(), "");
+  plugin.local.gitBinary = "/example/bin/git";
+  assert.equal(plugin.api.gitBinary(), "/example/bin/git");
+});
+
+test("the engine reads both device IDs after either build of Split View loads", async t => {
+  const split = { deviceId: "aaaaaa" };
+  const app = makeApp({ plugins: { "orbit-identity": { api: { version: 1, deviceId: () => "identity" } }, "orbit-split-explorer": split } });
+  const plugin = await loadPlugin({ app });
+  t.after(() => plugin.unloadAll());
+  const engine = plugin.createEngine("/synthetic/vault", "git");
+  assert.deepEqual(engine.hooks.devices(), ["identity", "aaaaaa"]);
+  split.api = { deviceId: () => "bbbbbb" };
+  assert.deepEqual(engine.hooks.devices(), ["identity", "bbbbbb"]);
+  split.api.deviceId = () => null;
+  assert.deepEqual(engine.hooks.devices(), ["identity"]);
+});
+
+test("the panel shows Ask to edit and uses Identity's API or the previous access host once", async t => {
+  const asked = [], access = kind => ({ askToEdit: (path, owner) => asked.push([kind, path, owner]) });
+  const identity = { api: { version: 1, access: access("api") } };
+  const app = makeApp({ plugins: { "orbit-identity": identity } });
+  const plugin = await loadPlugin({ app });
+  t.after(() => { plugin.unloadAll(); panelOf()?.remove(); });
+  const held = heldItem("Notes/a.md", { ruled: "Notes/" });
+  const engine = withEngine(plugin, makeEngine({ heldEntry: () => held }));
+  engine.set({ heldAccess: [held], heldTotal: 1 });
+  plugin.openPanel();
+  const ask = action(panelOf(), "ask");
+  assert.ok(ask);
+  identity.access = access("old");
+  ask.click();
+  await turns(2);
+  delete identity.api.access.askToEdit;
+  await plugin.askToEdit(held.path);
+  assert.deepEqual(asked, [["api", "Notes/", "owner"], ["old", "Notes/", "owner"]]);
+});
+
 test("sync.access takes several paths for every action that names held changes", async () => {
   const plugin = await loadPlugin();
   const held = new Map([["a.md", heldItem("a.md", { action: "delete" })], ["b.md", heldItem("b.md", { action: "delete" })], ["c.md", heldItem("c.md")]]);

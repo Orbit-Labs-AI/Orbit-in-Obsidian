@@ -500,7 +500,7 @@ describe("journal writes: pending records, atomic admin edits and settled writes
     const journal = journalOn(vault);
     const id = newId();
     const created = await journal.mutate("decision", id, decision());
-    vault.hooks.afterWrite = (file) => { if (file.includes("/log/flags/")) vault.put(`${EVENTS}/2026-11/${newId()}.json`, "<<<<<<< HEAD\n{"); };
+    vault.hooks.afterWrite = (file) => { if (file.includes("/log/staging/flag-")) vault.put(`${EVENTS}/2026-11/${newId()}.json`, "<<<<<<< HEAD\n{"); };
     const archived = await journal.archive("decision", id, { expectedHeads: created.heads });
     assert.equal(archived.archived.actor, "alice");
     vault.hooks.afterWrite = null;

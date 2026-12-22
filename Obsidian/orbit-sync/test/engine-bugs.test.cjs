@@ -104,10 +104,12 @@ test("the first rejected push fetches again at once; only later retries wait a r
   try {
     const delays = [];
     const clock = { now: () => Date.now(), monotonic: () => Date.now(), random: () => 0.5, setTimeout: (fn, ms) => { delays.push(ms); return setTimeout(fn, ms); }, clearTimeout: id => clearTimeout(id) };
-    const bob = engineFor(s, s.bob, { clock });
+    const calls = [], bob = engineFor(s, s.bob, { clock, calls });
+    await bob.cycle("startup");
     s.write(s.bob, "notes/bob.md", "bob\n");
     s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n" });
     await bob.cycle("manual");
+    assert.equal(calls.filter(c => c[0] === "push").length, 2, "one rejection, then a retry");
     assert.equal(s.remoteText("notes/bob.md"), "bob\n", "merged and pushed");
     assert.equal(s.head(s.bob), s.git(s.remote, "rev-parse", "collab").trim());
     assert.deepEqual(delays.filter(ms => ms >= 300 && ms <= 1500), []);

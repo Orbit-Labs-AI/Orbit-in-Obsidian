@@ -29,9 +29,7 @@ const joinedDraft = (restored, cur) => (cur.trim() ? `${restored}\n\n${cur}` : r
 const timedOut = err => Boolean(err) && err.code === require("./load-state").LOAD_TIMEOUT_CODE;
 function failureMessage(err, win) {
   if (timedOut(err)) return t("No answer yet. It may still arrive; check before you retry.");
-  const text = readableError(err);
-  if (!text && err) reportUncaught(win, err, COMPOSER_SEND_FAILED_EVENT);
-  return text || t("Could not be sent.");
+  return readableError(err, cause => reportUncaught(win, cause, COMPOSER_SEND_FAILED_EVENT)) || t("Could not be sent.");
 }
 
 function appendContent(target, val) {

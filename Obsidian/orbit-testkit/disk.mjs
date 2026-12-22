@@ -7,6 +7,7 @@ import nodePath from "node:path";
 import { createGate } from "./gate.mjs";
 import { createMemoryFiles } from "./memory-files.mjs";
 import { printsAs } from "./print.mjs";
+import { watchTimers } from "./watch-timers.mjs";
 import { systemError } from "./system-error.mjs";
 
 export const MEMORY_BASES = Object.freeze({ darwin: "/Users/member/Vault", linux: "/home/member/Vault", win32: "C:\\Users\\member\\Vault" });
@@ -188,22 +189,20 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
         sync: () => passed("sync", true, () => real?.sync()),
         datasync: () => passed("sync", true, () => real?.datasync()),
         close: async () => {
-          openHandles.delete(handle);
+          if (!openHandles.delete(handle)) return;
+          program.endings.delete(onEnd);
           if (real) await (clock ? clock.track(real.close()) : real.close());
         },
         [Symbol.asyncDispose]: () => handle.close(),
       };
+      const onEnd = () => { void handle.close().catch(() => {}); };
       openHandles.add(handle);
-      program.endings.add(() => { openHandles.delete(handle); void real?.close().catch(() => {}); });
+      program.endings.add(onEnd);
       return handle;
     };
 
     const promises = Object.fromEntries(DISK_OPERATIONS.map(op => [op, (...args) => perform(op, args)]));
-    promises.open = async (target, flags = "r", mode) => wrapHandle(target, await perform("open", [target, flags, mode], async () => {
-      const opened = await backend.call("open", [target, flags, mode]);
-      program.endings.add(() => { void opened.close?.().catch(() => {}); });
-      return opened;
-    }));
+    promises.open = async (target, flags = "r", mode) => wrapHandle(target, await perform("open", [target, flags, mode]));
     promises.constants = nodeFs.constants;
 
     const facade = { promises, constants: nodeFs.constants };
@@ -240,15 +239,17 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
         stop = () => real.close();
       } else {
         callSync("stat", [folder]);
-        const later = clock ? clock.setTimeout : (work, ms) => setTimeout(work, ms).unref();
-        stop = backend.watch((event, at) => {
+        const timers = watchTimers(gate.clock ?? globalThis);
+        const unsubscribe = backend.watch((event, at) => {
           const relative = path.relative(folder, at);
           if (relative.startsWith("..") || path.isAbsolute(relative) || (!recursive && relative.includes(path.sep))) return;
-          later(() => { if (openWatchers.has(watcher)) watcher.emit("change", event, relative); }, WATCH_DELAY_MS);
+          timers.after(WATCH_DELAY_MS, () => watcher.emit("change", event, relative));
         });
+        stop = () => { timers.cancel(); unsubscribe(); };
       }
       watcher.close = () => {
-        openWatchers.delete(watcher);
+        if (!openWatchers.delete(watcher)) return;
+        program.endings.delete(watcher.close);
         stop();
       };
       watcher.ref = watcher.unref = () => watcher;
@@ -312,6 +313,7 @@ function createDisk(backend, { clock = null, owner = "", names } = {}) {
     ignoresCase: backend.ignoresCase,
     path,
     gate,
+    get clock() { return gate.clock; },
     faults: gate.faults,
     log: gate.log,
     outside,
