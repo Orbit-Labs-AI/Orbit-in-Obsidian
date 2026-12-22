@@ -41,7 +41,10 @@ const UUID_COL = "UUID collision: no file was overwritten. Retry the action.";
 const CLOSED = "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.";
 const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.";
 const ADMIN_LOST = "You are no longer an admin of this team, so your change to someone else's item was not saved.";
-const NOT_READABLE = "A file of these items cannot be read at the moment, so nothing was restored. Try again shortly.";
+const NOT_READABLE = "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.";
+const READ_AGAIN = "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.";
+const READ_AGAIN_MS = Object.freeze([2000, 10000, 60000]), UNREAD_STOPS_MS = 120000;
+const DECIDING = new Set(["legacy", "events", "purged", "flags"]);
 const DISAGREE = "Event copies disagree; preserve both and review.";
 const BAD_FLAG = "Unexpected flag filename; keep it for review.";
 const BAD_PACK = "Unexpected history pack filename; keep it for review.";
@@ -58,6 +61,10 @@ const sameStat = (h, i) => { const m = mtimeOf(i); return Boolean(h && i) && h.s
 const statPair = i => { const m = mtimeOf(i); return { size: i?.size, mtime: Number.isFinite(m) ? m : undefined }; };
 const baseName = p => p.slice(p.lastIndexOf("/") + 1);
 const relName = (p, root) => (within(p, root) ? p.slice(root.length + 1) : "");
+const reading = async work => {
+  try { return await work(); }
+  catch (err) { throw Object.assign(new Error(err?.message || String(err)), { unread: true }); }
+};
 const jsonLine = v => `${JSON.stringify(v, null, 2)}\n`;
 const heldErr = (msg, kind, key = "", actor = "", creation = false) =>
   Object.assign(new Error(msg), { held: { kind, reason: msg, key, actor, creation } });
@@ -153,16 +160,16 @@ class Journal {
       _q: Promise.resolve(), _lq: Promise.resolve(), _cq: Promise.resolve(),
       _sEpoch: 0, _uEpoch: 0, _lEpoch: -1, _loads: 0, _cGen: 0, _unver: 0,
       _sig: "", _packList: "", _cLayout: "", _cFail: "",
-      _cListed: false, _disposed: false, _verifying: false,
+      _cListed: false, _disposed: false, _verifying: false, _againTries: 0,
       _held: { files: [], records: [], ignored: [] },
       _stats: { active: 0, hidden: 0, loose: 0, packs: 0 },
     });
     for (const k of [
       "records", "receipts", "adminReceipts", "coldTopicInfo", "loaded", "looseFiles",
       "_metaF", "_stale", "_warmB", "_warmF", "_hiddenBy", "_hidden", "_flagged", "_bodies", "_proj",
-      "_cGroups", "_packF", "_groups", "_loose", "_rootP", "_packed", "_packedT", "_packs", "_recT", "_heldK", "_failF",
+      "_cGroups", "_packF", "_groups", "_loose", "_rootP", "_packed", "_packedT", "_packs", "_recT", "_heldK", "_failF", "_unread",
     ]) this[k] = new Map();
-    for (const k of ["purged", "warm", "_lastIds", "_links", "_skipR", "_thawed", "_legacy", "_heldR", "_heldL"]) this[k] = new Set();
+    for (const k of ["purged", "warm", "_lastIds", "_links", "_skipR", "_thawed", "_legacy", "_heldR", "_heldL", "_askAgain"]) this[k] = new Set();
     for (const k of ["_ov", "_ver", "_copies", "_listW"]) this[k] = new WeakMap();
     this._adminCheck = l => this.isAdmin(l);
   }
@@ -289,7 +296,11 @@ class Journal {
         try {
           await this._thawNames([...names]);
         } catch (err) {
-          if (err?.code === "ORBIT_PACK") for (const k of b.keys) if (this._isColdKey(k)) this._warmF.set(k, this._packList);
+          if (err?.code === "ORBIT_PACK") for (const k of b.keys) if (this._isColdKey(k)) {
+            this._warmF.set(k, this._packList);
+            if (err.unread) this._askAgain.add(k);
+          }
+          this._planReading();
           throw err;
         }
       }).catch(e => this.logger?.warn?.("journal.warm-failed", { keys: b.keys.size, error: e?.message || "Error" }))
@@ -382,6 +393,7 @@ class Journal {
     try { return await this._loadInner(req); }
     finally {
       span?.end({ events: this._loose?.size ?? 0, ...this.counts, trigger: this._loadMode });
+      this._planReading();
       if (!this._cTimer && !this._disposed && this._cacheDir() && [...this._cGroups.values()].some(g => g.dirty)) {
         this._cTimer = setTimeout(() => {
           this._cTimer = null;
@@ -397,6 +409,39 @@ class Journal {
         this._vTimer.unref?.();
       }
     }
+  }
+  _planReading() {
+    if (this._unread.size || this._askAgain.size) {
+      if (this._againTimer || this._disposed) return;
+      const wait = READ_AGAIN_MS[Math.min(this._againTries++, READ_AGAIN_MS.length - 1)];
+      this._againTimer = setTimeout(() => { this._againTimer = null; void this._readAgain(); }, wait);
+      this._againTimer.unref?.();
+      return;
+    }
+    clearTimeout(this._againTimer);
+    this._againTimer = null;
+    this._againTries = 0;
+  }
+  async _readAgain() {
+    const asked = [...this._askAgain], paths = [...this._unread.keys()];
+    this._askAgain.clear();
+    for (const k of asked) this._warmF.delete(k);
+    for (const p of paths) if (!this._isListedRead(p)) this._unread.delete(p);
+    try { await (paths.length ? this.refresh({ paths }) : this.serialize(() => this._planReading())); } catch {}
+    if (asked.length && !this._disposed) this.onChange({ keys: asked, places: ["packs"] });
+  }
+  _isListedRead(p) { return this._storeFile(p)?.place !== "packs" || p.endsWith(".index.json"); }
+  _noteUnread(p) { if (!this._unread.has(p)) this._unread.set(p, Date.now()); }
+  _oweUnread(listing, epoch) {
+    const lists = [listing.legacy, listing.events, listing.purged, listing.flags, listing.packs, listing.admin || C.NONE];
+    for (const p of this._unread.keys()) {
+      if (lists.some(list => list.includes(p))) this._stale.set(p, epoch);
+      else this._unread.delete(p);
+    }
+  }
+  _isIncomplete() {
+    const now = Date.now();
+    return [...this._unread].some(([p, since]) => now - since < UNREAD_STOPS_MS && DECIDING.has(this._storeFile(p)?.place));
   }
   async _loadInner(req = null) {
     const errors = [], load = ++this._loads, notes = [], epoch = this._sEpoch;
@@ -415,6 +460,7 @@ class Journal {
           if (at !== undefined && at <= epoch) this._stale.delete(p);
         }
       }
+      if (mode !== "warm") this._oweUnread(listing, epoch);
     };
     try {
       if (req?.reassemble && this._inc() && this._listed && this._lastLoose?.generation === this.generations.loose) {
@@ -507,7 +553,7 @@ class Journal {
         _recT: next.cold.byRecord, warm: next.warm, _stats: next.stats,
       });
       this._adoptHeld(held);
-      this._snap = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature: sig, parts, notes: next.notes, readerHeld };
+      this._snap = next.whole ? { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature: sig, parts, notes: next.notes, readerHeld } : null;
       settle();
     } else if (errors.length) this._lEpoch = -1;
     if (sig !== this._sig) {
@@ -623,8 +669,8 @@ class Journal {
     return this.adapter.stat ? await this.adapter.stat(p) || undefined : undefined;
   }
   async _readFile(p, limit, tooLarge, info) {
-    if (info || this.adapter.stat) ensure((info || await this.adapter.stat(p))?.size <= limit, tooLarge);
-    const body = await this.adapter.read(p);
+    if (info || this.adapter.stat) ensure((info || await reading(() => this.adapter.stat(p)))?.size <= limit, tooLarge);
+    const body = await reading(() => this.adapter.read(p));
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
     this.counts.read++;
     return body;
@@ -814,7 +860,8 @@ class Journal {
     this._disposed = true;
     clearTimeout(this._vTimer);
     clearTimeout(this._cTimer);
-    this._vTimer = this._cTimer = null;
+    clearTimeout(this._againTimer);
+    this._vTimer = this._cTimer = this._againTimer = null;
     if (this._nextW) {
       this._nextW.cancel?.();
       this._endWarm(this._nextW);
@@ -829,7 +876,7 @@ class Journal {
       await this._cq;
       const dir = this._cacheDir();
       if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
-      for (const m of [this._cGroups, this.looseFiles, this._metaF, this._bodies, this._packF]) m.clear();
+      for (const m of [this._cGroups, this.looseFiles, this._metaF, this._bodies, this._packF, this._unread]) m.clear();
       this._lastLoose = this._snap = this._listed = this._lastList = null;
       this._unver = 0;
       this._lEpoch = -1;
@@ -841,6 +888,20 @@ class Journal {
   }
 
   async _cachedRead(path, load, opts) {
+    try {
+      const val = await this._readKnown(path, load, opts);
+      this._unread.delete(path);
+      return val;
+    } catch (err) {
+      if (!err?.unread) { this._unread.delete(path); throw err; }
+      this._noteUnread(path);
+      const hit = (opts.map || this._metaF).get(path);
+      if (!hit) throw err;
+      hit.load = load;
+      return hit[opts.key || "value"];
+    }
+  }
+  async _readKnown(path, load, opts) {
     const {
       map = this._metaF, key = "value", gen = "meta", limit, tooLarge, check,
       cacheable = true, failMap = null, info: given, onCheckErr = null, bumpContent = false, expectedFile = "",
@@ -852,7 +913,7 @@ class Journal {
     }
     const failed = failMap?.get(path);
     if (this._forced && !forced && failed) throw failed.error || new Error(failed.message);
-    const info = given ?? (await this._stat(path, forced));
+    const info = given ?? (await reading(() => this._stat(path, forced)));
     if (!forced && sameStat(hit, info)) {
       hit.load = load;
       return hit[key];
@@ -873,7 +934,7 @@ class Journal {
       if (!unver) {
         let text, raw;
         try { text = await this._readFile(path, limit, tooLarge, info); }
-        catch (err) { throw onCheckErr ? Object.assign(heldErr(err?.message || String(err), "invalid"), { transient: true }) : err; }
+        catch (err) { throw onCheckErr ? Object.assign(heldErr(err?.message || String(err), "invalid"), { unread: err?.unread === true }) : err; }
         try { raw = JSON.parse(text); } catch (err) { throw onCheckErr ? heldErr(err.message, "invalid") : err; }
         try { val = check(raw, text, expectedFile); } catch (err) {
           if (onCheckErr) onCheckErr(err, raw);
@@ -896,10 +957,10 @@ class Journal {
       if (failMap) {
         if (onCheckErr) {
           const prob = err?.held ? err : heldErr(err?.message || String(err), "invalid");
-          if (info && err?.held && !err.transient) failMap.set(path, { ...statPair(info), error: prob });
+          if (info && err?.held && !err.unread) failMap.set(path, { ...statPair(info), error: prob });
           throw prob;
         }
-        failMap.set(path, { ...statPair(info), message: err.message });
+        if (!err?.unread) failMap.set(path, { ...statPair(info), message: err.message });
       }
       throw err;
     }
@@ -928,7 +989,7 @@ class Journal {
     for (const p of list) {
       const e = read.get(p);
       if (e?.error) {
-        const msg = e.error.message || "Malformed deletion receipt; skipped.";
+        const msg = e.error.unread ? READ_AGAIN : e.error.message || "Malformed deletion receipt; skipped.";
         if (/conflict/i.test(msg)) (held ? held.files.push({ path: p, kind: "invalid", reason: msg, key: "" }) : errors.push({ path: p, message: msg }));
         else skip(p, msg);
         continue;
@@ -974,7 +1035,7 @@ class Journal {
           continue;
         }
         let val = null;
-        try { val = JSON.parse(await this.adapter.read(p)); } catch {}
+        if (!error.unread) try { val = JSON.parse(await this.adapter.read(p)); } catch {}
         const prob = fileProblem(error, val, true);
         if (prob.key) held.pending.push({ path: p, kind: prob.kind, reason: prob.reason, key: prob.key, actor: prob.actor, refs: [] });
         else held.files.push({ path: p, kind: prob.kind, reason: prob.reason, key: "" });
@@ -1309,7 +1370,7 @@ class Journal {
     }
     let active = 0, hiddenEv = 0;
     for (const ev of loose.events.values()) if (purged.has(keyOf(ev))) hiddenEv++; else active++;
-    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEv, loose: loose.files, packs: packs.size } };
+    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, whole: !failures.length, stats: { active, hidden: hiddenEv, loose: loose.files, packs: packs.size } };
   }
 
   async addedBy(list) {
@@ -1344,7 +1405,7 @@ class Journal {
         if (same && [...keys].every(k => hit.keys.has(k))) { out.set(id, hit); continue; }
         let text, body;
         try { assertPhysicalPath(base, p); text = await this._readFile(p, C.MAX_PACK_BYTES + 1, C.PACK_MISSING, info); body = JSON.parse(text); }
-        catch { throw new Error(C.PACK_MISSING); }
+        catch (err) { throw Object.assign(new Error(C.PACK_MISSING), { unread: err?.unread === true }); }
         const pack = packs.get(id);
         P.packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
         const keep = new Set(keys), events = new Map();
@@ -1352,7 +1413,11 @@ class Journal {
         for (const ev of body.events) { const k = keyOf(ev); if (keep.has(k) && !(same && hit.events.has(k))) pushMap(events, k, ev); }
         const entry = { ...statPair(info), keys: keep, events };
         this._bodies.set(id, entry); out.set(id, entry);
-      } catch (err) { failures.push({ id, path: p, message: err.message }); }
+        this._unread.delete(p);
+      } catch (err) {
+        if (err.unread) this._noteUnread(p); else this._unread.delete(p);
+        failures.push({ id, path: p, message: err.message, unread: err.unread === true });
+      }
     }
     for (const id of this._bodies.keys()) if (!packs.has(id)) this._bodies.delete(id);
     return { out, failures };
@@ -1360,7 +1425,7 @@ class Journal {
   async _thawNames(names) {
     const all = [...this._expand(this.coldTopicInfo, this._recT, names)].filter(n => !this._thawed.has(n));
     const { failures } = await this._packEvents(this._needs(all, this.coldTopicInfo), this._packs);
-    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
+    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK", unread: failures.some(f => f.unread) });
     for (const n of all) this._thawed.add(n);
     this.generations.thawed++;
     try { await this.load({ reassemble: true }); }
@@ -1374,6 +1439,7 @@ class Journal {
   }
   async prepare(keysFor) {
     await this.catchUp();
+    ensure(!this._isIncomplete(), NOT_READABLE);
     for (let r = 0; r < 3; r++) {
       const names = this._coldNames(keysFor());
       if (!names.size) return;
@@ -2022,6 +2088,7 @@ class Journal {
     return this.serialize(async () => {
       const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
       try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
+      if (this._isIncomplete()) return { ...summary, reason: "diagnostics" };
       const actor = this.actor(), base = this._base();
       if (!validLogin(actor)) return { ...summary, reason: "identity" };
       if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };

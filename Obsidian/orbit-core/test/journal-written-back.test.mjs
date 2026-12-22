@@ -134,7 +134,7 @@ describe("a packed topic that is written back", () => {
       const store = start(), [event] = packedEvents(store, ids.deletedAndPacked);
       store.disk.outside.write(event.path, event.text.slice(0, 60));
       const journal = await busy(store, event.path), before = store.files();
-      await assert.rejects(journal.restore(receiptOf(journal, ids.deletedAndPacked)), /cannot be read at the moment, so nothing was restored/);
+      await assert.rejects(journal.restore(receiptOf(journal, ids.deletedAndPacked)), /cannot be read at the moment, so nothing was changed/);
       assert.deepEqual([store.files(), store.staged()], [before, []]);
       store.faults.clear();
       await journal.restore(receiptOf(journal, ids.deletedAndPacked));
