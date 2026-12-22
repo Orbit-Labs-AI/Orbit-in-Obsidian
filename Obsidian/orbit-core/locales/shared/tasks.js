@@ -17,6 +17,8 @@ module.exports = {
   "Invalid personal task archived value.": "个人任务的归档值无效。",
   "Invalid personal task metadata delimiter.": "个人任务的元数据分隔标记无效。",
   "Close the code fence on this line before editing the task; no text was changed.": "请先补上这一行代码围栏的结尾，再编辑任务；没有改动任何文字。",
+  "The code example or formula in this item is still open. Close it in the note, then try again; no text was changed.": "这一条里的代码或公式还没有写结尾。请先在笔记里补上结尾，再试一次；没有改动任何文字。",
+  "Orbit cannot give this item an ID of its own where it stands, so nothing was changed. Edit the item in its note, then try again.": "这一条所在的位置放不下它自己的编号，所以没有做任何改动。请先在笔记里改一下这一条，再试一次。",
   "Invalid personal task region; no text was rewritten.": "个人任务区域无效；未改写任何文字。",
   "Personal task status headings are missing, duplicated or out of order.": "个人任务的状态标题缺失、重复或顺序错误。",
   "Personal task has multiple primary anchors or duplicate IDs.": "个人任务有多个主锚点或重复的 ID。",
