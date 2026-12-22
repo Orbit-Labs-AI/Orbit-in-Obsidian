@@ -333,12 +333,14 @@ class SyncPanel extends Modal {
     }
   }
   drawDeletions(box, held) {
-    const s = panelSection(box, t("Deletions waiting for you"), held.count);
-    meta(s, t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count: held.count }));
+    const s = panelSection(box, t("Deletions waiting for you"), held.count), { count, records } = held;
+    meta(s, records
+      ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them, unless a maintainer cleaned up the store on purpose.", { count, records })
+      : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count }));
     drawList(s, held.paths || [], (r, p) => kit.el(r, "span", "orbit-sync-list-path", p), { max: (held.paths || []).length, total: held.count });
     const a = kit.el(s, "div", "orbit-sync-panel-actions");
-    smallBtn(a, t("Restore the files"), this.act(() => this.plugin.deletions("restore")), "restore-deletions", "");
-    smallBtn(a, t("Confirm deletion"), this.act(() => this.plugin.deletions("confirm")), "confirm-deletions", "primary danger");
+    smallBtn(a, t("Restore the files"), this.act(() => this.plugin.deletions("restore")), "restore-deletions", records ? "primary" : "");
+    smallBtn(a, t("Confirm deletion"), this.act(() => this.plugin.deletions("confirm")), "confirm-deletions", records ? "danger" : "primary danger");
   }
   drawWaiting(box, waiting) {
     const s = panelSection(box, t("Waiting to merge"), waiting.length);
@@ -815,7 +817,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         saveEditors: () => this.saveEditors(),
         holdRenames: () => landing.holdRenames(),
         editors: list => this.editorSession(list),
-        onDeletionsHeld: r => new Notice(t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count: r.count }), 15000),
+        onDeletionsHeld: ({ count, records }) => new Notice(records
+          ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
+          : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
         access: cfg("access", null),
         accessFallback: cfg("accessFallback", null),
         accessAudit: cfg("accessAudit", null),
@@ -1241,7 +1245,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(),
+      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),

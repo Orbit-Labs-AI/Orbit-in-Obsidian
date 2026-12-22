@@ -374,12 +374,22 @@ function decode(buf) {
 }
 const pad = v => String(v).padStart(2, "0");
 
-function copyPath(path, login, now = new Date()) {
-  const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
+function aroundMark(path) {
+  const slash = path.lastIndexOf("/"), name = path.slice(slash + 1), ext = extension(path);
   const stem = (ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name) || name;
+  return [`${path.slice(0, slash + 1)}${stem} (conflict `, `)${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`];
+}
+
+function copyPath(path, login, now = new Date()) {
+  const [before, after] = aroundMark(path);
   const who = String(login || "unknown").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
-  return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
+  return `${before}${who} ${stamp}${after}`;
+}
+
+function isCopyOf(copy, path) {
+  const [before, after] = aroundMark(path);
+  return copy.startsWith(before) && copy.endsWith(after) && /^[^/]+ \d{4}-\d\d-\d\d \d{4}$/.test(copy.slice(before.length, copy.length - after.length));
 }
 
 function locate(text, from, to) {
@@ -429,4 +439,4 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
 
-module.exports = { mergeFile, mergeNote, mergeText, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

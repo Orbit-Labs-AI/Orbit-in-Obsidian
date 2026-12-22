@@ -664,13 +664,13 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
         quote: "mine",
         ours: "mine",
         theirs: "theirs",
-        copyPath: "doc (maint).md",
+        copyPath: "doc (conflict maint 2026-11-14 1000).md",
         oursLogin: "bob",
         theirsLogin: "maint",
         at: Date.parse("2026-11-14T10:00:00Z"),
       })],
       ["doc.md", "mine\n"],
-      ["doc (maint).md", "theirs\n"],
+      ["doc (conflict maint 2026-11-14 1000).md", "theirs\n"],
     ]);
     let resolveCalls = 0;
     const mockApp = {
@@ -697,7 +697,7 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
     assert.equal(settled[0].status, "fulfilled");
     assert.equal(settled[1].status, "rejected");
     assert.equal(settled[1].reason?.message || "", t("This conflict was already resolved."), "concurrent resolve serialized and second call sees record already resolved");
-    assert.equal(storeFiles.has("doc (maint).md"), false, "orphan copy cleaned up on keep for text conflict");
+    assert.equal(storeFiles.has("doc (conflict maint 2026-11-14 1000).md"), false, "orphan copy cleaned up on keep for text conflict");
     assert.equal(storeFiles.has("doc.md"), true);
     assert.equal(resolveCalls >= 2, true);
   } finally {

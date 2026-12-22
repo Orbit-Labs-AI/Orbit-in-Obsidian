@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mergeFile } = require("../src/merge");
+const { copyPath, isCopyOf, mergeFile } = require("../src/merge");
 
 const BOM = "\uFEFF";
 const bytes = text => (text === null ? null : Buffer.from(text, "utf8"));
@@ -156,4 +156,12 @@ test("A merge never writes conflict markers, keeps every line ours added, and ke
     for (const line of ours) if (!inBase.has(line)) assert.ok(inResult.has(line), `round ${round}: ours' line ${JSON.stringify(line)}`);
     for (const line of theirs) if (!inBase.has(line) && !ours.includes(line)) assert.ok(inResult.has(line) || quoted.includes(line), `round ${round}: theirs' line ${JSON.stringify(line)}`);
   }
+});
+
+test("the name of a conflict copy is known again for its own file, and no other name is", () => {
+  const when = new Date(2026, 10, 20, 10, 5), copies = ["notes/plan.md", "plan", "a.b/c.tar.gz", "d/x.excalidraw.md", ".gitignore", "notes/plan (conflict bob 2026-11-19 0900).md", "公司/周会 (终稿).docx"];
+  for (const path of copies) for (const login of ["bob", "Anna (Berlin)", ""]) assert.ok(isCopyOf(copyPath(path, login, when), path), `${path} by ${login}`);
+  const copy = "notes/plan (conflict bob 2026-11-20 1005).md";
+  for (const other of ["notes/plan.txt", "notes/plan 2.md", "plan.md", "other/plan.md", "notes/plan"]) assert.equal(isCopyOf(copy, other), false, other);
+  for (const name of ["", "notes/plan.md", "notes/plan (conflict bob).md", "notes/plan (conflict bob 2026-11-20 1005)/x.md", "notes/plan (conflict a/b 2026-11-20 1005).md"]) assert.equal(isCopyOf(name, "notes/plan.md"), false, name);
 });
