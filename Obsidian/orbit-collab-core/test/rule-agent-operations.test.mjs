@@ -4,22 +4,22 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { absolutePath, checkSites, javaScriptOf, rootOf, sourceFiles } from "./helpers/source-walk.mjs";
-import { INTERFACE_HEADING, documentedOperations, handledOperations } from "./helpers/agent-operations.mjs";
+import { documentedOperations, handledOperations } from "./helpers/agent-operations.mjs";
 
 const { pluginIdForOperation } = await import(pathToFileURL(absolutePath("orbit-core/node/agent.mjs")).href);
 
-const OPERATIONS_RULE = "Every request operation a plugin answers is documented in CONTRACT.md and routed to that plugin by the agent bridge, and every operation of the agent interface tables has a handler (development.md, Feature upgrades).";
-const CONTRACT = "orbit-collab-core/CONTRACT.md";
+const OPERATIONS_RULE = "Every request operation a plugin answers is described in the agent bridge reference and routed to that plugin by the agent bridge, and every operation of the reference has a handler.";
+const REFERENCE = "../docs/agent/orbit-collab/agent-bridge-reference.md";
 
 function operationSites(handled, documented, pluginIdOf) {
-  const sites = [];
+  const sites = [], described = new Set(documented.map(entry => entry.operation));
   for (const entry of handled) {
-    if (!documented.anywhere.has(entry.operation)) sites.push({ file: entry.file, line: entry.line, key: `${entry.operation} is not documented in CONTRACT.md` });
+    if (!described.has(entry.operation)) sites.push({ file: entry.file, line: entry.line, key: `${entry.operation} is not described in the bridge reference` });
     const routed = pluginIdForOperation(entry.operation);
     if (routed !== pluginIdOf(entry.file)) sites.push({ file: entry.file, line: entry.line, key: `${entry.operation} is routed to ${routed}` });
   }
   const answered = new Set(handled.map(entry => entry.operation));
-  for (const entry of documented.tables) if (!answered.has(entry.operation)) sites.push({ file: CONTRACT, line: entry.line, key: `${entry.operation} has no handler` });
+  for (const entry of documented) if (!answered.has(entry.operation)) sites.push({ file: REFERENCE, line: entry.line, key: `${entry.operation} has no handler` });
   return sites;
 }
 
@@ -37,21 +37,25 @@ describe("agent request operations", () => {
     const handled = handledOperations(model);
     assert.deepEqual(handled.map(entry => entry.operation), ["board.view.get", "planted.get", "board.view.set"]);
     const documented = documentedOperations([
-      "Board answers `board.view.get` and `board.view.set`.",
-      INTERFACE_HEADING,
-      "| Operation | Result |",
+      "Board answers `planted.get`.",
+      "",
+      "| Operation | Parameters | Answer |",
+      "| --- | --- | --- |",
+      "| `board.view.get` | none | the view |",
+      "| `board.view.set` | `id` | the view |",
+      "| `board.view.list` | none | the views |",
+      "",
+      "| Code | Meaning |",
       "| --- | --- |",
-      "| `board.view.get` | the view |",
-      "| `board.view.list` | the views |",
-      "## Next",
+      "| `planted.get` | not a request |",
     ].join("\n"));
     assert.deepEqual(operationSites(handled, documented, () => "orbit-identity").map(site => site.key), [
-      "planted.get is not documented in CONTRACT.md",
+      "planted.get is not described in the bridge reference",
       "board.view.list has no handler",
     ]);
     assert.deepEqual(operationSites(handled, documented, () => "orbit-board").map(site => site.key), [
       "board.view.get is routed to orbit-identity",
-      "planted.get is not documented in CONTRACT.md",
+      "planted.get is not described in the bridge reference",
       "planted.get is routed to orbit-identity",
       "board.view.set is routed to orbit-identity",
       "board.view.list has no handler",
@@ -60,9 +64,9 @@ describe("agent request operations", () => {
 
   it(OPERATIONS_RULE, t => {
     const handled = sourceFiles().flatMap(rel => handledOperations(javaScriptOf(rel)));
-    const documented = documentedOperations(readFileSync(absolutePath(CONTRACT), "utf8"));
-    assert.ok(documented.tables.length > 0, `${CONTRACT} has the agent interface tables`);
-    t.diagnostic(`${new Set(handled.map(entry => entry.operation)).size} operations answered, ${documented.tables.length} in the interface tables`);
+    const documented = documentedOperations(readFileSync(absolutePath(REFERENCE), "utf8"));
+    assert.ok(documented.length > 0, `${REFERENCE} has request tables`);
+    t.diagnostic(`${new Set(handled.map(entry => entry.operation)).size} operations answered, ${documented.length} in the reference`);
     const result = checkSites(t, { check: "agent-operations", rule: OPERATIONS_RULE, sites: operationSites(handled, documented, manifestIdOf) });
     assert.ok(result.ok, result.message);
   });
