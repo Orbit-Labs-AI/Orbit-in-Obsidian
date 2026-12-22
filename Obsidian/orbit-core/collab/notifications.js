@@ -77,7 +77,7 @@ const NOTICES = {
   "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
   "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
   "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
-  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
+  "git-failed": "Part of the history could not be read, so some activity may be missing here; your work is safe.",
 };
 const PAGE_NOTICES = {
   "git-failed": "Git could not read {item} after several tries, so changes to it may be missing here. The page itself is safe.",

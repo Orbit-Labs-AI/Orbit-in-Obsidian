@@ -27,6 +27,30 @@ function comment(at, patch) {
 }
 const reasons = device => device.rows().map(row => row.reason).sort();
 
+async function pendingReply(t, { failures = 2, onWarm, text = "The new one." } = {}) {
+  const [parent, task] = [randomUUID(), randomUUID()];
+  const known = { values: { owner: "bob", text: "Which index?", taskId: task, deleted: false }, history: [] };
+  let attempts = 0, warm = false;
+  const team = createTeam(t, { files });
+  const bob = await team.ready("bob", "bob", { api: {
+    get: (kind, id) => (id === parent && warm ? known : null),
+    isCold: (kind, id) => id === parent && !warm,
+    thaw: async ({ keys }) => {
+      if (!keys.includes("comment/" + parent)) return 0;
+      if (++attempts <= failures) throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" });
+      warm = true;
+      onWarm?.(bob);
+      return 1;
+    },
+  } });
+  const reply = comment(team.clock.now(), { text, parentId: parent, taskId: task });
+  team.commit("alice", reply.change);
+  await bob.pulled();
+  assert.deepEqual(bob.rows(), []);
+  assert.notEqual(bob.cursor(), bob.head());
+  return { team, bob, reply, attempts: () => attempts };
+}
+
 async function written(t, { sessions = [SESSION], options } = {}) {
   const team = createTeam(t, { files });
   const bob = await team.ready("bob", "bob", options);
@@ -100,22 +124,88 @@ describe("a Git command that fails while Notify reads the team's changes", () =>
   });
 
   it("is like a pack of older history that cannot be read at first: the reply to an older comment arrives with the next try", async t => {
-    const [parent, task] = [randomUUID(), randomUUID()];
-    let [broken, warm] = [2, false];
-    const known = { values: { owner: "bob", text: "Which index?", taskId: task, deleted: false }, history: [] };
-    const team = createTeam(t, { files });
-    const bob = await team.ready("bob", "bob", { api: {
-      get: (kind, id) => (id === parent && warm ? known : null),
-      isCold: (kind, id) => id === parent && !warm,
-      thaw: async () => { if (broken > 0) { broken -= 1; throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); } warm = true; return 1; },
-    } });
-    team.commit("alice", comment(team.clock.now(), { text: "The new one.", parentId: parent, taskId: task }).change);
-    await bob.pulled();
-    assert.deepEqual(bob.rows(), []);
+    const { team, bob } = await pendingReply(t);
     await team.clock.advance(MINUTE);
     assert.deepEqual(reasons(bob), ["replied-to-you"]);
     assert.equal(bob.banners.length, 1);
     assert.equal(bob.cursor(), bob.head());
+  });
+
+  it("keeps the reply until the retried read can be saved, even after a busy state file and a restart", async t => {
+    const { team, bob } = await pendingReply(t);
+    bob.disk.faults.fail("writeFile", { path: /state\.json\.tmp$/, code: "EBUSY" });
+    await team.clock.advance(3 * MINUTE);
+    bob.disk.faults.assertUsed();
+    assert.equal(bob.cursor(), bob.head());
+    await bob.restart();
+    await team.clock.advance(HOUR);
+    assert.deepEqual(reasons(bob), ["replied-to-you"]);
+    assert.equal(bob.banners.length, 1);
+  });
+
+  it("keeps the reply when Identity reports diagnostics during the retried read", async t => {
+    const { team, bob } = await pendingReply(t, { onWarm: device => {
+      device.api.workspace.diagnostics = [{ path: PLAN, message: "being read" }];
+    } });
+    await team.clock.advance(10 * SECOND);
+    assert.equal(bob.api.workspace.diagnostics.length, 1);
+    assert.notEqual(bob.cursor(), bob.head());
+    bob.api.workspace.diagnostics = [];
+    bob.app.workspace.trigger("orbit-identity:changed");
+    await team.clock.advance(5 * MINUTE);
+    assert.deepEqual(reasons(bob), ["replied-to-you"]);
+    assert.equal(bob.cursor(), bob.head());
+  });
+
+  it("reports the reply whose parent stays unreadable after the last retry", async t => {
+    const { team, bob, reply, attempts } = await pendingReply(t, { failures: Infinity });
+    await team.clock.advance(5 * MINUTE);
+    assert.equal(attempts(), 8);
+    assert.equal(bob.cursor(), bob.head());
+    assert.deepEqual(reasons(bob), ["git-failed"]);
+    const notice = bob.plugin.activity("bob")[0];
+    assert.equal(notice.commentId, reply.id);
+    assert.match(bob.plugin.noticeItemOf(notice).title, /history|历史/);
+    assert.equal(bob.banners.length, 0);
+  });
+
+  it("delivers a direct mention without a second notice when the reply itself is readable on the last try", async t => {
+    const { team, bob } = await pendingReply(t, { failures: Infinity, text: "@小鲍 the new one." });
+    await team.clock.advance(5 * MINUTE);
+    assert.deepEqual(reasons(bob), ["comment-mention"]);
+    assert.equal(bob.cursor(), bob.head());
+    assert.equal(bob.banners.length, 1);
+  });
+
+  it("keeps the last retry until the notice for the unreadable reply is saved", async t => {
+    const { team, bob, reply } = await pendingReply(t, { failures: Infinity });
+    await team.clock.advance(MINUTE);
+    bob.disk.faults.fail("writeFile", { path: /state\.json\.tmp$/, code: "EBUSY" });
+    await team.clock.advance(5 * MINUTE);
+    bob.disk.faults.assertUsed();
+    assert.equal(bob.cursor(), bob.head());
+    await bob.restart();
+    assert.deepEqual(reasons(bob), ["git-failed"]);
+    assert.equal(bob.plugin.activity("bob")[0].commentId, reply.id);
+  });
+
+  it("reports a comment at once when Git cannot read its authors within the output limit", async t => {
+    const text = page(["# Bob's page", "Bob wrote this line."]);
+    const team = createTeam(t, { files });
+    team.commit("bob", { "Notes/bob.md": text });
+    const bob = await team.ready("bob");
+    const failure = bob.commands.fail("blame", {
+      about: "Notes/bob.md", times: 99, failure: () => Object.assign(new Error("stdout maxBuffer length exceeded"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
+    });
+    const from = text.indexOf("Bob wrote");
+    const event = comment(team.clock.now(), { text: "Why?", anchor: captureAnchor("Notes/bob.md", text, { from, to: from + 20 }) });
+    team.commit("alice", event.change);
+    await bob.pulled();
+    assert.deepEqual(reasons(bob), ["git-failed"]);
+    assert.equal(bob.plugin.activity("bob")[0].commentId, event.id);
+    assert.equal(bob.cursor(), bob.head());
+    await team.clock.advance(5 * MINUTE);
+    assert.equal(failure.met, 1);
   });
 
   it("is tried again after 5 seconds, 30 seconds and 2 minutes; the pages it does not concern arrive at once", async t => {
