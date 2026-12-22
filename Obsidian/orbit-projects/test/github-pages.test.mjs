@@ -35,6 +35,22 @@ for (const [name, change] of [
   for (const numbers of during) assert.deepEqual(numbers, [...new Set(numbers)].sort((a, b) => b - a), "what is shown meanwhile has every row once and in order");
 });
 
+test("a list and a conversation that have become a page shorter are read, although their first page is unchanged", async t => {
+  const rows = Array.from({ length: 201 }, (_, i) => pullRequest(repo, 300 - i));
+  const comments = Array.from({ length: 201 }, (_, i) => ({ id: i + 1, body_html: "Comment " + i }));
+  const h = await createViewEnv({ repos: { [repo]: { pulls: rows, issues: [issue(repo, 1)], comments: { 1: comments } } }, open: false });
+  t.after(() => h.close());
+  const data = h.plugin.data;
+  await data.loadList({ repo });
+  await data.loadDetail(item);
+  rows.splice(150, 1);
+  comments.splice(150, 1);
+  assert.deepEqual((await data.loadList({ repo })).items.map(r => r.number), rows.map(r => r.number));
+  const shown = await data.loadDetail(item);
+  assert.equal(shown.sections.comments, "ready");
+  assert.equal(shown.timeline.length, 200);
+});
+
 test("a list that moves at every reading keeps the rows of its last complete one", async t => {
   let moving = false;
   const h = await projectSession(t, ({ url }) => pageNumber(url) === 1

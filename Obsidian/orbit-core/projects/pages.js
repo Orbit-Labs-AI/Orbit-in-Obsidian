@@ -44,7 +44,7 @@ async function readOnce(read, start, {
   field, slim = r => r, key = r => r.id, include, onChunk, fresh = false, ...options
 }) {
   const pages = [], seen = new Set();
-  let next = start, last = 0, changed = false, count = 0;
+  let next = start, last = 0, told = 0, changed = false, count = 0;
 
   const load = async (url, old, anew) => {
     const fullEnd = old && !old.links?.next && old.size === Number(new URL(url).searchParams.get("per_page"));
@@ -70,18 +70,19 @@ async function readOnce(read, start, {
       const url = i ? target.href : next;
       const old = previous(url);
       const page = await load(url, old, fresh);
-      if (page !== old) changed = true;
-      return page;
+      return { page, stored: page === old };
     }));
-    for (const page of answers) {
-      if (!next) throw moved();
+    for (const { page, stored } of answers) {
+      if (!next) break;
       const index = pages.length + 1;
       next = page.links.next || "";
+      if (!stored) changed = true;
       const end = page.links.last ? pageOf(page.links.last) : null;
-      if (end !== null && (end < index || (next && end === index))) throw incomplete();
+      if (end !== null && page.size && (end < index || (next && end === index))) throw incomplete();
       last = end ?? last;
+      if (!stored) told = end ?? told;
       if (next && (!page.size || !follows(start, next, index))) throw incomplete();
-      if (!next && last > index) throw moved();
+      if (!next && told > index) throw moved();
       for (const row of page.rows) {
         const id = key(row);
         if (seen.has(id)) throw moved();
