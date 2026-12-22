@@ -1,11 +1,12 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const {
   VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
-const { decisionState, heldBallotsOf, latestWith, tallyDecision } = require("../../orbit-core/collab/decisions-tally");
+const { decisionState, heldBallotsOf, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { boundDecision, documentArchived, reviewPagePath } = require("../../orbit-core/collab/notification-links");
 const { documentStates } = require("../../orbit-core/collab/document-state");
@@ -19,7 +20,6 @@ const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 const PERMISSION_LABELS = { team: "Team", participants: "Participants and editors", owner: "Owner only" };
-const FROM_VOTES = ["status", "outcome", "closesAt"];
 const MAX_TIMER_MS = 2147483647;
 const linksCache = new WeakMap();
 
@@ -86,9 +86,10 @@ function checkTask(api, id) {
   must(x && !hasConflicts(x), "Choose an existing, conflict-free task, or remove the task link.");
 }
 
+const voterCount = (api, eligible) => (Array.isArray(eligible) && eligible.length ? new Set(eligible).size : safely(() => (api?.getMembers?.() || []).length, 0));
+
 function checkQuorum(api, quorum, eligible) {
-  let count = Array.isArray(eligible) && eligible.length ? new Set(eligible).size : 0;
-  if (!count) { try { count = (api?.getMembers?.() || []).length; } catch {} }
+  const count = voterCount(api, eligible);
   need(!count || Number(quorum) <= count, "invalid", "The quorum ({quorum}) is more than the {count} people who can vote.", { quorum, count });
 }
 
@@ -119,8 +120,7 @@ function dateLabel(value, withTime = true) {
 
 const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
 const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
-
-const newestBallot = s => (s?.tally?.ballots || []).reduce((m, b) => (b.at > m ? b.at : m), "") || undefined;
+const voteAfter = (api, d, patch) => voteState(api, afterWrite(d, patch, decisionRecords(api, "ballot", d.id)));
 
 function stateLabel(s, { stale = false } = {}) {
   if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -219,11 +219,11 @@ function showConflicts(box, r, api = null) {
   if (!hasConflicts(r)) return;
   const det = el(box, "details", "od-cfl od-box");
   el(det, "summary", "", t("Conflicting values · excluded from the tally"));
-  for (const [k, list] of Object.entries(r.conflicts)) {
+  for (const k of Object.keys(r.conflicts)) {
     el(det, "h5", "", t(CONFLICT_LABELS[k] || k));
-    for (const v of list) {
+    for (const v of savedVersions(r, k)) {
       const row = el(det, "div");
-      el(row, "span", "orbit-ui-field-help", `@${personName(api, v.by || v.actor)} · ${v.at}`);
+      el(row, "span", "orbit-ui-field-help", `${t("version {number}", { number: v.number })} · @${personName(api, v.by || v.actor)} · ${v.at}`);
       el(row, "pre", "", k === "decisionId" || k === "taskId" ? t("Reference differs; review the original record.") : typeof v.value === "string" ? v.value : JSON.stringify(v.value));
     }
   }
@@ -255,7 +255,7 @@ function nextDeadlineDelay(vote, now = Date.now()) {
 function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
   const v = d?.values || {}, no = (code, extra = {}) => ({ ok: false, code, ...extra });
   if (!d || !state || state.conflicted || hasConflicts(d)) return no("conflict");
-  if (d.archived) return no("archived");
+  if (d.archived) return no("archived", { pageDeleted: d.archived.derived === "document-deleted" });
   if (review || reviewShape(v)) return no("review");
   if (!actor || (v.owner !== actor && admin !== true)) return no("not-owner");
   const result = state.result, tied = result?.tied || [], decider = tieBreaker || v.owner;
@@ -288,45 +288,8 @@ const repairable = d => hasConflicts(d) && !d.archived && !(reviewShape(d.values
 const savedVersions = (d, f) => {
   const seen = new Map();
   for (const e of [...(d.conflicts[f] || [])].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.event < b.event ? -1 : 1))) { const k = stable(e.value); seen.delete(k); seen.set(k, e); }
-  return [...seen.values()];
+  return [...seen.values()].map((e, i) => ({ ...e, number: i + 1 }));
 };
-const newestVersions = d => Object.fromEntries(Object.keys(d?.conflicts || {}).filter(f => !FROM_VOTES.includes(f)).map(f => [f, savedVersions(d, f).at(-1).value]));
-
-function repairDeadline(d) {
-  const list = d?.conflicts?.closesAt ? d.conflicts.closesAt.map(e => e.value) : [d?.values?.closesAt || ""];
-  return list.some(v => typeof v !== "string" || !v) ? "" : list.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
-}
-
-const repairView = (d, picks = newestVersions(d)) => ({ ...d, conflicts: {}, values: { ...d.values, ...picks, status: "open", outcome: "", closesAt: repairDeadline(d) } });
-
-function repairPlan(d, state, picks = newestVersions(d)) {
-  if (!repairable(d)) return null;
-  const v = { ...d.values, ...picks }, conflicts = d.conflicts, target = { status: v.status, outcome: v.outcome, closesAt: repairDeadline(d) };
-  const lost = v.status === "closed" && v.mode !== "multiple" && !!v.outcome && !optionIds(v).includes(v.outcome);
-  let code = "deadline";
-  if (has(conflicts, "status") || has(conflicts, "outcome") || lost) {
-    const latest = latestWith(d.history, "status");
-    Object.assign(target, { status: "open", outcome: "" });
-    code = latest?.parents?.length && latest.patch.status === "open" ? "reopened" : "open";
-    if (latest?.patch.status === "closed" && state) {
-      const r = state.result || {};
-      const decided = state.phase === "ended"
-        ? (state.decidedBy === "votes" || state.decidedBy === "tiebreak")
-        : !r.empty && !r.belowQuorum && (r.kind === "multiple" || !!r.winner);
-      if (decided) {
-        Object.assign(target, { status: "closed", outcome: state.phase === "ended" ? state.outcome || "" : r.kind === "multiple" ? "" : r.winner });
-        code = "closed";
-      }
-    }
-  }
-  return { target, patch: repairPatch(d, picks, target), code, fromVotes: lost || FROM_VOTES.some(f => has(conflicts, f)) };
-}
-
-function repairPatch(d, picks, kept) {
-  const patch = { ...picks };
-  for (const f of FROM_VOTES) if (has(d.conflicts, f) || (has(d.values, f) && d.values[f] !== kept[f])) patch[f] = kept[f];
-  return patch;
-}
 
 function outcomeRationale(d) {
   const v = d?.values || {};
@@ -335,22 +298,28 @@ function outcomeRationale(d) {
   return !!latest?.parents?.length && (has(latest.patch, "outcome") || latest.patch.status === "closed");
 }
 
+const usedOptionIds = d => new Set([...(d?.values?.options || []), ...(d?.history || []).flatMap(e => (Array.isArray(e?.patch?.options) ? e.patch.options : []))].map(o => o?.id).filter(Boolean));
+
+function newOptionId(label, taken) {
+  const name = `option-${createHash("sha256").update(String(label).normalize("NFC").replace(/\s+/g, " ").trim()).digest("hex").slice(0, 8)}`;
+  let id = name;
+  for (let n = 2; taken.has(id); n++) id = `${name}-${n}`;
+  taken.add(id);
+  return id;
+}
+
+function withNewOptionIds(d, options, renew) {
+  const taken = usedOptionIds(d);
+  return options.map(({ id, label }) => ({ id: renew(id) ? newOptionId(label, taken) : id, label }));
+}
+
 function assignOptionIds(d, rows) {
-  const current = new Set((d?.values?.options || []).map(o => o.id)), used = new Set(current);
-  for (const e of d?.history || []) for (const o of Array.isArray(e?.patch?.options) ? e.patch.options : []) if (o?.id) used.add(o.id);
-  for (const v of d?.conflicts?.options || []) for (const o of Array.isArray(v?.value) ? v.value : []) if (o?.id) used.add(o.id);
-  const taken = new Set([...used, ...rows.map(r => r.id).filter(Boolean)]);
+  const current = new Set((d?.values?.options || []).map(o => o.id)), used = usedOptionIds(d), given = rows.map(r => r.id).filter(Boolean);
+  must(given.every(id => current.has(id) || !used.has(id)), "A new option needs a new ID: the IDs of removed options cannot be used again.");
+  const taken = new Set([...used, ...given]);
   let n = 1;
-  return rows.map(row => {
-    if (row.id) {
-      must(current.has(row.id) || !used.has(row.id), "A new option needs a new ID: the IDs of removed options cannot be used again.");
-      return { id: row.id, label: row.label };
-    }
-    while (taken.has(`option-${n}`)) n++;
-    const id = `option-${n++}`;
-    taken.add(id);
-    return { id, label: row.label };
-  });
+  const numbered = () => { while (taken.has(`option-${n}`)) n++; taken.add(`option-${n}`); return `option-${n}`; };
+  return rows.map(({ id, label }) => ({ id: id || (d ? newOptionId(label, taken) : numbered()), label }));
 }
 
 function definitionChanges(v, draft) {
@@ -486,14 +455,14 @@ function linksTo(decisions, id) {
 
 module.exports = {
   GRACE_MS, PRIORITIES, PRIORITY_ORDER, PRIORITY_RANK, PRIORITY_LABELS, PRIORITY_TONES,
-  PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, FROM_VOTES, CONFLICT_LABELS,
+  PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  checkTask, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, newestBallot, stateLabel,
+  checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
   stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
-  tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, newestVersions, repairView, repairPlan, repairPatch, outcomeRationale,
-  assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
+  tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, outcomeRationale,
+  withNewOptionIds, assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

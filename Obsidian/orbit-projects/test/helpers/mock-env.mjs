@@ -468,7 +468,7 @@ export function createMockApp({
     _secrets: secrets,
     _localStorage: localStore,
     loadLocalStorage: key => (localStore.has(key) ? localStore.get(key) : null),
-    saveLocalStorage: (key, val) => { if (val === undefined || val === null) localStore.delete(key); else localStore.set(key, String(val)); },
+    saveLocalStorage: (key, val) => { if (val === undefined || val === null) localStore.delete(key); else localStore.set(key, structuredClone(val)); },
     _configFiles: configFiles,
     secretStorage: obsidianSecretStorage(secrets),
     plugins: {
