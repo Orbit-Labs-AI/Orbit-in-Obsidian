@@ -270,6 +270,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Recording the publication…": "正在记录这次发布…",
   "The publication could not be recorded: the page, the repository path, the pull request or the member is not valid.": "无法记录这次发布：页面、仓库路径、拉取请求或成员无效。",
   "Loading your open pull requests…": "正在加载你尚未关闭的拉取请求…",
+  "Orbit cannot tell whether this page was published before under another name. Check the path and the pull request.": "Orbit 无法确定这一页以前是否用别的名字发布过，请核对仓库中的路径和拉取请求。",
   "Your open pull requests could not be loaded.": "无法加载你尚未关闭的拉取请求。",
   "Remove the binding of {name}?": "解除 {name} 的仓库绑定？",
   "Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay.": "成员将不再在 Orbit 项目中看到这个项目的拉取请求和议题。文件夹和其中的笔记保留不变。",
