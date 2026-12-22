@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/
 
 Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive live editor patching, team settings distribution, and safety guardrails for **Orbit in Obsidian Team** (`0.1.0-dev.20`). Works standalone on any Git-backed Obsidian vault and adds team guards when paired with Orbit Identity.
 
+Orbit Sync uses the vault’s Git repository, including reftable clones. It can push the first commit to an empty remote. If you clone another repository inside the vault, look for its folder under **Not synced** and sync it separately.
+
 ## Key capabilities
 
 - **Automated background Git cycles**: Replaces Obsidian Git polling with quiet commit, pull, merge, and push cycles plus a status-bar chip and popover (**Sync now**, **Pause/Resume**, recent activity).
