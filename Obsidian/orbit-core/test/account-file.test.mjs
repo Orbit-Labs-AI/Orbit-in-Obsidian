@@ -136,6 +136,22 @@ describe("the marks saved by this device", () => {
     disk.faults.assertUsed();
   });
 
+  it("move with the store when its folder switches while they are being saved, and the old file stays as it is", async t => {
+    const { store, disk, clock, now, folder, entries } = deviceState(t);
+    await store.load();
+    const moved = `moved/notify--${device}.json`;
+    disk.outside.write(moved, saved(now, { there: [1, now] }));
+    disk.faults.after("writeFile", { path: /\.tmp$/ }, () => { folder.name = "moved"; });
+    store.set("new", true);
+    await assert.rejects(store.flush());
+    assert.equal(disk.text(path), saved(now));
+    await clock.advance(5000);
+    assert.deepEqual(Object.keys(entries(moved)), ["new", "read", "snooze", "there"]);
+    assert.equal(disk.text(path), saved(now));
+    assert.deepEqual([...disk.paths("state"), ...disk.paths("moved")], [path, moved]);
+    disk.faults.assertUsed();
+  });
+
   it("can replace invalid text but leaves an oversized file read-only, even before load", async t => {
     const { store, disk, entries } = deviceState(t);
     disk.outside.write(path, "{");
