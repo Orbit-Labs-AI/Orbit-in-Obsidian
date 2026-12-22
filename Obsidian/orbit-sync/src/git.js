@@ -198,19 +198,19 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   return out;
 }
 
-async function listTree(git, tree, flags, paths) {
+async function listTree(git, tree, flags, paths, { ok = [0, 128] } = {}) {
   const out = [];
   for (const batch of chunksOf(paths)) {
-    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok: [0, 128] });
+    const r = await git.run(["ls-tree", ...flags, "-z", tree, "--", ...batch], { ok });
     if (r.code !== 0 && !NO_COMMIT_YET.test(r.stderr)) throw new GitError(r.stderr.trim() || "git ls-tree failed", { code: r.code, stderr: r.stderr, args: ["ls-tree"] });
     for (const entry of r.stdout.toString("utf8").split("\0")) if (entry) out.push(entry);
   }
   return out;
 }
 
-async function lsTreeBlobs(git, tree, paths) {
+async function lsTreeBlobs(git, tree, paths, options) {
   const out = new Map();
-  for (const entry of await listTree(git, tree, [], paths)) {
+  for (const entry of await listTree(git, tree, [], paths, options)) {
     const m = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
     if (m) out.set(m[3], { mode: m[1], sha: m[2] });
   }
