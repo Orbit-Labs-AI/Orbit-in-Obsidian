@@ -2,6 +2,9 @@
 
 const { Notice, Plugin, PluginSettingTab, Setting, debounce, loadMermaid, moment, requireApiVersion, setIcon, setTooltip } = require('obsidian');
 
+const { configureI18n, t: translate } = require('../../orbit-core/runtime/i18n');
+const { readPluginData, savePluginData, SETTINGS_NOT_SAVED } = require('../../orbit-core/runtime/plugin-data');
+
 const LIVE = Symbol.for('orbit-diagrams.live');
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ID_TOKEN = '\0oid\0';
@@ -428,15 +431,24 @@ class DiagramsSettingTab extends PluginSettingTab {
       }
       return setting;
     };
-    const save = async (next) => {
-      const prev = { ...plugin.settings };
-      plugin.settings = next;
-      await plugin.saveData(next);
+    const save = async (change) => {
+      if (plugin.unloaded) return;
+      if (plugin.settingsUnreadable) return this.display();
+      const prev = plugin.settings;
+      const next = plugin.settings = { ...prev, ...change };
       plugin.settingsChanged(prev);
-      this.display();
+      try {
+        const result = await savePluginData(plugin, next);
+        if (result === 'changed' && plugin.settings === next) await plugin.onExternalSettingsChange();
+      } catch (error) {
+        if (plugin.unloaded) return;
+        new Notice(error?.code === SETTINGS_NOT_SAVED ? translate(error.message) : translate('The settings were not saved: the settings file could not be written.'));
+        if (plugin.settings === next) await plugin.onExternalSettingsChange();
+      }
+      if (!plugin.unloaded && plugin.settings === next) this.display();
     };
     const toggle = (k, name, desc) => mark(
-      add(name, desc).addToggle((c) => c.setValue(s[k]).onChange((v) => save({ ...s, [k]: v }))),
+      add(name, desc).addToggle((c) => c.setValue(s[k]).onChange((v) => save({ [k]: v }))),
       k,
     );
 
@@ -451,12 +463,12 @@ class DiagramsSettingTab extends PluginSettingTab {
     const suite = plugin.identityLanguage();
     const names = { auto: t.languageAuto, en: 'English', zh: '简体中文' };
     const lang = add(t.language, suite ? t.languageSuite.replace('%', names[suite]) : t.languageDesc)
-      .addDropdown((d) => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => save({ ...s, language: v })));
+      .addDropdown((d) => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => save({ language: v })));
     if (!suite) mark(lang, 'language');
     mark(
       add(t.reset, t.resetDesc).addButton((btn) => {
         btn.buttonEl.classList.add('orbit-diagrams-btn');
-        btn.setButtonText(t.resetButton).onClick(() => save({ ...DEFAULTS }));
+        btn.setButtonText(t.resetButton).onClick(() => save(DEFAULTS));
       }),
       ...Object.keys(DEFAULTS),
     );
@@ -466,8 +478,11 @@ class DiagramsSettingTab extends PluginSettingTab {
 
 class DiagramsPlugin extends Plugin {
   async onload() {
-    this.settings = sanitizeSettings(await this.loadData());
+    configureI18n(() => this.t() === STRINGS.zh ? 'zh' : 'en');
+    const { state, data } = await readPluginData(this);
     if (this.unloaded) return;
+    this.settings = sanitizeSettings(data);
+    this.settingsUnreadable = state === 'unreadable';
     for (const k of ['sources', 'heatmapTargets', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
     for (const k of ['mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
     const svgLru = createByteLru();
@@ -658,7 +673,7 @@ class DiagramsPlugin extends Plugin {
   }
 
   t() {
-    const ch = this.settings.language;
+    const ch = this.settings?.language ?? DEFAULTS.language;
     return STRINGS[this.identityLanguage() ?? (ch === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : ch)] || STRINGS.en;
   }
 
@@ -704,8 +719,10 @@ class DiagramsPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (this.unloaded || !this.settings) return;
-    let data;
-    try { data = await this.loadData(); } catch { return; }
+    const { state, data } = await readPluginData(this);
+    if (this.unloaded) return;
+    this.settingsUnreadable = state === 'unreadable';
+    if (this.settingsUnreadable) return;
     const next = sanitizeSettings(data);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     const prev = this.settings;
