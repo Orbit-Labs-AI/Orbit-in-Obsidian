@@ -21,6 +21,8 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16, PROPERTIES = /^---\n[\s\S]*?\n---(?=\n|$)/;
 const CHANGED_SINCE = "This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.";
 const NOT_KNOWN_YET = "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.";
+const TASK_FIELDS = Object.freeze({ title: "Title", status: "Status", priority: "Priority", due: "Due date", project: "", cycle: "" });
+const taskNotes = () => require("../../orbit-core/collab/task-note-merge");
 const leadBom = s => (s.charCodeAt(0) === 0xfeff ? 1 : 0);
 const str = v => (typeof v === "string" ? v : "");
 const fileName = p => String(p || "").split("/").pop();
@@ -60,6 +62,13 @@ function locatePassage(raw, rec) {
   if (rec.quote) { const at = unique(rec.quote); return at >= 0 && atItsPlace(text, at, rec) ? { from: at, to: at + rec.quote.length } : null; }
   if (rec.prefix || rec.suffix) { const at = unique(rec.prefix + rec.suffix); return at >= 0 ? { from: at + rec.prefix.length, to: at + rec.prefix.length } : null; }
   return null;
+}
+
+function withPassage(text, at, theirs, choice) {
+  if (!at) return null;
+  if (choice === "theirs") return text.slice(0, at.from) + theirs + text.slice(at.to);
+  const kept = text.slice(at.from, at.to), after = text.slice(at.to), gap = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
+  return text.slice(0, at.to) + gap + theirs + (theirs.endsWith("\n") || after.startsWith("\n") ? "" : "\n") + after;
 }
 
 function stepKey(parent, step, requireOwn = true) {
@@ -267,20 +276,21 @@ class ConflictStore {
     } else {
       if (!rec.theirs && !rec.copyPath && choice === "both") fail("The other version is empty.");
       if (!rec.theirs && rec.copyPath) fail("The other version is too long to insert here. Compare it with the copy {path}.", { path: rec.copyPath });
+      const field = taskNotes().taskFieldOf(rec);
+      if (field && choice === "both") fail("Only one version of a setting can stay.");
       await this.saveTyping(file);
-      await this.rewrite(file, rec, (text, at) => {
-        if (choice === "theirs") return { from: at.from, to: at.to, insert: rec.theirs };
-        const kept = text.slice(at.from, at.to), gap = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
-        return { from: at.to, to: at.to, insert: gap + rec.theirs + (rec.theirs.endsWith("\n") || text.slice(at.to).startsWith("\n") ? "" : "\n") };
-      });
+      await this.rewrite(file, (text, raw) => (field ? this.withField(text, rec.path, field) : withPassage(text, locatePassage(raw, rec), rec.theirs, choice)));
     }
     await this.remove(rec);
   }
-  rewrite(file, rec, change) {
+  withField(text, path, { id, key, ours, theirs }) {
+    const by = this.plugin.selfLogin?.(), stamp = by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {};
+    try { return taskNotes().chooseTaskField(text, id, key, { from: ours, to: theirs }, { path, stamp }); } catch { return null; }
+  }
+  rewrite(file, change) {
     return this.app.vault.process(file, raw => {
-      const text = normalized(raw), at = locatePassage(raw, rec);
-      if (!at) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
-      const { from, to, insert } = change(text, at), next = text.slice(0, from) + insert + text.slice(to);
+      const next = change(normalized(raw), raw);
+      if (next === null) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
       return (leadBom(raw) ? "\uFEFF" : "") + (/\r\n/.test(raw) ? next.replace(/\n/g, "\r\n") : next);
     });
   }
@@ -453,11 +463,14 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", refu
   } else {
     metaText.textContent = words.meta;
     let kept = rec.quote, other = rec.theirs, note = "";
-    if (rec.kind === "json") {
-      kept = plainValue(rec.ours || rec.quote);
-      other = plainValue(rec.theirs);
-      if (kept === null || other === null) { kept = other = null; note = t("A structured value differs; open the file to compare."); }
-    }
+    const field = taskNotes().taskFieldOf(rec);
+    if (field) {
+      const label = TASK_FIELDS[field.key];
+      el(card, "div", "orbit-ui-meta orbit-sync-card-field", [t("Task"), field.title, label && t(label)].filter(Boolean).join(" · "));
+      [kept, other] = [field.ours, field.theirs].map(value => (label === undefined ? null : ["status", "priority"].includes(field.key) ? t(String(value ?? "")) : String(value ?? "")));
+    } else if (rec.kind === "json") [kept, other] = [rec.ours || rec.quote, rec.theirs].map(plainValue);
+    else if (rec.kind === "frontmatter" && /<!-- orbit-/.test(kept + other)) kept = null;
+    if (kept === null || other === null) note = t("A structured value differs; open the file to compare.");
     if (note) el(card, "p", "orbit-sync-card-note", note);
     else {
       const [a, b] = diffSegments(kept || "", other || ""), compare = el(card, "div", "orbit-sync-card-compare");

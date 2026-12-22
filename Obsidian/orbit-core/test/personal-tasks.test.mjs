@@ -78,6 +78,23 @@ describe("member task documents", () => {
     assert.equal(scannedByIndexOf(() => tasks.parsePersonalTasks(notes.at(-1))), 0, "the newest note is still cached");
   });
 
+  it("two copies of a task are the same only while their data and every word people wrote are equal; what Orbit derives and line endings do not count", () => {
+    const comment = text => [{ id: id(90), conflicts: {}, values: { taskId: id(1), owner: OWNER, text }, history: [{ id: id(91), at: "2026-08-01T00:00:00.000Z", parents: [] }] }];
+    const copy = (change = raw => raw, extra = {}) => tasks.parsePersonalTasks(change(tasks.appendTask("", task(1, { due: "2026-08-14", ...extra }), "Numbers of the first week."))).tasks[0];
+    const plain = copy();
+    const same = {
+      "no meta line": raw => raw.replace(/^.*<!-- orbit-meta -->\n/m, ""), "another meta line": raw => raw.replace("截止：2026-08-14", "负责：@bob"),
+      "projected comments": raw => tasks.syncComments(raw, id(1), comment("Well done")), "CRLF": raw => raw.replace(/\n/g, "\r\n"),
+    };
+    for (const [name, change] of Object.entries(same)) assert.equal(tasks.sameTaskBlock(plain, copy(change)), true, name);
+    const different = {
+      "a longer description": raw => raw.replace("first week.", "first week.\n\nResult: 412 sign-ups."), "text beside the description": raw => raw.replace("<!-- orbit-content:begin -->", "Ask Bob first.\n<!-- orbit-content:begin -->"),
+      "a ticked box": raw => raw.replace("- [ ]", "- [x]"), "words written among the comments": raw => tasks.syncComments(raw, id(1), comment("Well done")).replace("Well done", "Well done, and see the export"),
+    };
+    for (const [name, change] of Object.entries(different)) assert.equal(tasks.sameTaskBlock(plain, copy(change)), false, name);
+    assert.equal(tasks.sameTaskBlock(plain, copy(undefined, { due: "2026-08-15" })), false, "other data");
+  });
+
   it("appending a task to a large member file parses it once", () => {
     const raw = `${documentWith(3)}${"filler line outside the region\n".repeat(9000)}`;
     assert.ok(raw.length > 262144);
