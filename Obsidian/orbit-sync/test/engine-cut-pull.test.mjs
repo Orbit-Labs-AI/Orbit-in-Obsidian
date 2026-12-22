@@ -277,6 +277,24 @@ describe("a change that waits for its owner while a pull lands", () => {
     });
   }
 
+  it("resumes a pull into a held move and leaves a different held page the team deleted on this device", async t => {
+    const { team, bob } = await setup(t);
+    const moved = "team/mine.md", change = { "team/b.md": page("team/b.md", 1) };
+    bob.rename("mine.md", moved);
+    await bob.sync("change");
+    assert.ok(bob.status().heldAccess.some(item => item.path === moved && item.from === "mine.md"));
+    team.lab.push("maint", { ...change, "mine.md": "mine\nteam addition\n", [RULED]: null });
+    await CUTS["Obsidian ends"].pull(bob, change, 0, undefined, team);
+    await bob.sync("startup");
+    assert.equal(bob.text("team/b.md"), change["team/b.md"]);
+    assert.equal(bob.text("mine.md"), null);
+    assert.equal(bob.text(moved), teamsText(team, "mine.md"));
+    assert.equal(bob.text(RULED), `${OWN}${page(RULED, 0)}`);
+    assert.ok(bob.status().heldAccess.some(item => item.path === RULED && item.orphan));
+    assert.ok(bob.status().heldAccess.some(item => item.path === moved && item.from === "mine.md"));
+    assert.deepEqual(commitsBy(team, "bob"), []);
+  });
+
   it("takes in the team's version, like a note that is open, whichever read of Git fails after the files have arrived", async t => {
     const OPEN = "open.md";
     let editor = null, typed = "", version = 1, failed = true;
@@ -373,6 +391,7 @@ describe("a file that another program keeps open during a pull", () => {
     team.lab.push("maint", { "office/list.md": "one by the team\ntwo\nthree\n", "office/old.docx": null });
     lock();
     await bob.sync("timer");
+    assert.equal(bob.head(), team.lab.tip(), "the pull finishes before the other program saves");
     bob.edit("office/list.md", text => text.replace("three", "three by bob"));
     bob.edit("office/old.docx", () => "bob goes on with it\n");
     await bob.sync("manual");
@@ -392,6 +411,7 @@ describe("a file that another program keeps open during a pull", () => {
     team.lab.push("maint", { [BUILD]: "build 2\n" });
     lock(".obsidian/plugins/demo");
     await bob.sync("timer");
+    assert.equal(bob.head(), team.lab.tip(), "the branch takes the new build while its file still waits");
     assert.equal(bob.text(BUILD), "build 1\n");
     unlock();
     checked.length = 0;
