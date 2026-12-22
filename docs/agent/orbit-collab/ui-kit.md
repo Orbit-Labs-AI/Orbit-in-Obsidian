@@ -6,9 +6,9 @@ added: 2026-12-23
 
 English | [简体中文](ui-kit.zh-CN.md)
 
-The plugins draw their interface with one set of functions and styles. This page says which part to use for what, and what the caller has to do. The gallery of the end-to-end scenario `kit`, `Obsidian/orbit-collab-core/e2e/scenarios/30-kit.mjs`, shows how they look, except pickers, date fields and keyed lists. Orbit Cards and Diagrams draw without the kit; their stylesheets read its tokens, each with a fallback.
+The plugins draw their interface with one set of functions and styles. This page says which part is for what, and what the caller has to do. The gallery of the end-to-end scenario `kit`, `Obsidian/orbit-collab-core/e2e/scenarios/30-kit.mjs`, shows how they look, except pickers, date fields and keyed lists. Orbit Cards and Diagrams draw without the kit; their stylesheets read its tokens, each with a fallback.
 
-Source: `Obsidian/orbit-core/ui/`, `Obsidian/orbit-core/styles/`, and the files of `Obsidian/orbit-core/collab/`, `markdown/` and `runtime/` that the tables name
+Source: in `Obsidian/orbit-core/` the folders `ui/` and `styles/`, and the files of `collab/`, `markdown/` and `runtime/` that the tables name
 
 ## Rules for every part
 
@@ -82,7 +82,7 @@ From `controls.js`, except `avatarStack` and `avatarFilter`:
 | `optimisticLayer({ app })`, `optimistic(layer, { key, patch, write })` | `optimistic.js` | An edit that shows before it is saved and goes back if that fails | Draws `layer.apply(key, record)`, again on `layer.onChange(listener)`; tells why a write failed; `dispose()` |
 | `timeline(parent, { label })` | `timeline.js` | A conversation or history, such as a pull request's comments | `set(items)`, `dispose()` |
 
-The kit has no list whose rows can be dragged; Orbit Board has `sortableList` in `orbit-board/src/modals.js`.
+The kit has no list whose rows can be dragged; Orbit Board has one, `sortableList`.
 
 ## Dialogs and overlays
 
@@ -95,10 +95,10 @@ The kit has no list whose rows can be dragged; Orbit Board has `sortableList` in
 | `dialog(app, { title, size, primary, cancel })` | `structures.js` | A window with one main action. It closes when the action is done, unless that fails or gives `false` | Calls `open()`; returns the promise of the work from `primary.run(handle)`. `load(run, { render })` fills the body |
 | `props(parent, rows)`, `disclosure(parent, { title, note, build })`, `meta(parent, items)` | `structures.js` | Names with values; details that fold; a line of facts | `set(rows)`; `dispose()`; `update(items)` |
 | `confirm(anchor, { title, text, confirmLabel })` | `overlay.js` | A question before an action | Waits for `true` or `false` |
-| `toast(target, { text, action })` | `overlay.js` | News that goes by itself, with at most one action such as **Undo** | |
+| `toast(target, { text, action })` | `overlay.js` | News that goes by itself, or stays with `timeoutMs: 0`; at most one action, such as **Undo** | |
 | `floating(anchor, build, { kind, placement, dismiss })` | `floating.js` | Every other overlay; popovers, menus and `confirm` are built on it | |
 
-1. A new overlay closes the others in its window, except those that hold its anchor or ignore clicks outside.
+1. A new overlay closes the others in its window, except those that hold its anchor or do not close on every click outside. A tooltip closes only tooltips.
 2. Escape and a click outside close the topmost one; Escape puts the focus back on the anchor. An overlay also closes when its anchor leaves the page.
 3. A plain list of actions is Obsidian's own `Menu`.
 
@@ -111,19 +111,19 @@ From `loading.js`; `createLoadState` is in `load-state.js`.
 | `createLoadState({ onChange })` | What one load is doing. A newer `request(run)` replaces the older; after 15 s without news a load has failed | Reports progress in a long `run({ signal, progress })`; `destroy()` |
 | `loadSurface(surface, { skeleton, render, retry })` | The area that shows it: a skeleton, the content, nothing, or an error with **Retry**. Content stays while it is loaded again | `update(snapshot)` in `onChange`; `destroy()` |
 | `skeleton(parent, { shape })`, `progressLine(host)`, `statusLine(parent)`, `reveal(nodes)` | The pieces of such an area alone | `remove()`; `done()`; `set(text, { tone })`; `cancel()` |
-| `runBusy(control, task, { onSlow })` | Every button whose work takes time: a second press does nothing, a spinner comes only when it takes long | Passes `onSlow` if the task writes; without it the task counts as failed after 15 s |
+| `runBusy(control, task, { onSlow })` | Every button whose work takes time: a second press does nothing, a spinner comes when it takes long | Passes `onSlow` if the task writes; without it the task counts as failed after 15 s |
 | `markPending(node)`, `markFailed(node, { retry })`, `clearMark(node)` | A row that is being saved, or was not | |
 
 ## Pickers and fields
 
-From `pickers.js`, unless the row names another file. A field returns its element, with `value`, `disabled` and `focus()`.
+From `pickers.js`, unless the row names another file. A field returns its element, with `value`, `disabled` and `focus()`. Before a `comboField` or `tokenField` is drawn again, take its `editDraft()`; `restoreDraft(draft)` of the new one brings back half-typed text and the focus.
 
 | Name | For | The caller |
 | --- | --- | --- |
 | `openListPicker(app, { title, items, multiple, onApply })` | A dialog to choose from a list with a search. It stays open when `onApply` fails | |
 | `pickTasks(app, { tasks, onApply })`, `pickNotes(app, { onApply })`, `pickDecision(app, { decisions, onApply })` | The same for tasks, notes and decisions; the last is in `collab/pickers.js` | |
 | `pickMember(app, choose)`, `pickMembers(app, initial, choose)` | People, from `collab/people.js` | |
-| `comboField(parent, { value, options, onChange, label })` | One value, known or new | Asks `acceptKnown()` before saving: `false` means that a new name is typed but not confirmed. `destroy()` |
+| `comboField(parent, { value, options, onChange, label })` | One value, known or new | Asks `acceptKnown()` before saving: `false` means a new name is typed but not confirmed. `destroy()` |
 | `tokenField(parent, { value, suggestions, onChange, label })` | Several free values, such as labels | `destroy()` |
 | `chipList(parent, { items, onRemove })` | What has been chosen | |
 | `frequencyField(parent, { value, onChange, label })`, `formatFrequency(text)` | How often something repeats; the same in words | |
@@ -144,14 +144,14 @@ Tiles and figures are in `ui-widgets.js`, drawings in `ui-charts.js`.
 | `calendarHeatmap(parent, { days, onPick })`, `punchCard(parent, { matrix })` | A value per day; a value per weekday and hour | |
 | `network(parent, { nodes, links, onPick })`, `wordCloud(parent, { words, onPick })` | How things are linked; the most frequent words | |
 
-Every chart has `update(changes)` and `destroy()`. It draws when its element has a size, or at once when the caller passes `size`. For a drawing of your own there are `legend`, `chartTip`, `formatNumber`, `formatPercent` and the colours `--orbit-ui-data-1` to `--orbit-ui-data-8`.
+Every chart has `update(changes)` and `destroy()`. It draws when its element has a size, or at once when the caller passes `size`. For your own drawings there are `legend`, `chartTip`, `formatNumber`, `formatPercent` and the colours `--orbit-ui-data-1` to `--orbit-ui-data-8`.
 
 ## Text
 
 | Name | Module | For | The caller |
 | --- | --- | --- | --- |
 | `createLiveEditor(app, parent, { component, value, onChange })` | `live-editor.js` | A Markdown field that looks like Live Preview | Gives the `component` with which it ends; `getValue()`, `setValue(text)` |
-| `composer(parent, { app, component, draftKey, onSubmit })` | `timeline.js` | A reply box whose draft stays on the device under `draftKey` | Returns the promise of the post from `onSubmit(action, text)`; `false` or an error keeps the text. `dispose()` |
+| `composer(parent, { app, component, draftKey, onSubmit })` | `timeline.js` | A reply box. Its draft stays on the device; boxes with the same `draftKey` share it | Returns the promise of the post from `onSubmit(action, text)`; `false` or an error keeps the text. `dispose()` |
 | `diffView(parent, { patch, path, mode })`, `parsePatch(text)` | `diff-view.js` | A Git patch, file by file | `dispose()` |
 | `lineDiff(before, after)`, `wordRanges(before, after)` | `diff.js` | What changed between 2 texts, by lines and by words | |
 | `excerptLines(text, start, end)`, `quoteMarkdown(text, from, to)` | `collab/excerpt.js` | A piece of a note that still renders: the whole blocks around lines, counted from 0; a selection | |
@@ -175,7 +175,7 @@ The scenarios and the pictures of the members' guide find controls by attributes
 | `data-action` | What a button does | The kit on its own buttons, such as `cancel`, `confirm`, `dismiss`, `retry` and `refresh`; the caller on all others, often as `action` in the options |
 | `data-field` | What an input holds | The caller, often as `field` in the options; `search` in pickers and menus |
 | `data-tab` | Which tab of a view | The caller, on the options of `segmented` |
-| `data-id`, `data-key` | Which option or choice; which row, entry or group | The kit, from `id` and `key` |
+| `data-id`, `data-key` | Which option; which row, entry or group | The kit, from `id` and `key` |
 
 A load area also carries `data-load-phase`, a tile `data-widget`. Before you rename a hook, search `e2e/scenarios/` and `e2e/guide/shots/` in `Obsidian/orbit-collab-core/`: the offline tests do not run these.
 

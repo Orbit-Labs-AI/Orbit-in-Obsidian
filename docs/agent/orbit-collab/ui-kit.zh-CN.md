@@ -8,7 +8,7 @@ added: 2026-12-23
 
 各插件用同一套函数和样式绘制界面。本页说明什么情况用哪个组件，以及调用方要做什么。组件的样子见端到端场景 `kit`（`Obsidian/orbit-collab-core/e2e/scenarios/30-kit.mjs`）里的组件展示页，但选择器、日期输入框和按键值更新的列表不在其中。Orbit Cards 和 Diagrams 不用组件库绘制界面；它们的样式表会读取组件库的样式变量，每处都写了备用值。
 
-源码：`Obsidian/orbit-core/ui/`、`Obsidian/orbit-core/styles/`，以及各表格提到的 `Obsidian/orbit-core/collab/`、`markdown/` 和 `runtime/` 里的文件
+源码：`Obsidian/orbit-core/` 里的 `ui/` 和 `styles/` 文件夹，以及各表格提到的 `collab/`、`markdown/` 和 `runtime/` 里的文件
 
 ## 通用规则
 
@@ -82,7 +82,7 @@ added: 2026-12-23
 | `optimisticLayer({ app })`、`optimistic(layer, { key, patch, write })` | `optimistic.js` | 还没保存就先显示的修改，保存失败时退回原样 | 绘制 `layer.apply(key, record)` 的结果，`layer.onChange(listener)` 通知时重新绘制；写入失败时说明原因；`dispose()` |
 | `timeline(parent, { label })` | `timeline.js` | 对话或历史，例如拉取请求的评论 | `set(items)`、`dispose()` |
 
-组件库没有能拖动各行的列表；Orbit Board 在 `orbit-board/src/modals.js` 里有 `sortableList`。
+组件库没有能拖动各行的列表；Orbit Board 有一个，即 `sortableList`。
 
 ## 对话框和浮层
 
@@ -95,10 +95,10 @@ added: 2026-12-23
 | `dialog(app, { title, size, primary, cancel })` | `structures.js` | 带一个主要操作的对话框。操作完成后关闭，除非操作失败或返回 `false` | 调用 `open()`；在 `primary.run(handle)` 里返回这项工作的 Promise。`load(run, { render })` 用来填充正文 |
 | `props(parent, rows)`、`disclosure(parent, { title, note, build })`、`meta(parent, items)` | `structures.js` | 名称和对应的值；可以折叠的详情；一行简要信息 | `set(rows)`；`dispose()`；`update(items)` |
 | `confirm(anchor, { title, text, confirmLabel })` | `overlay.js` | 执行操作前的询问 | 等待结果：`true` 或 `false` |
-| `toast(target, { text, action })` | `overlay.js` | 会自动消失的消息，最多带一个操作，例如**撤销** | |
+| `toast(target, { text, action })` | `overlay.js` | 会自动消失的消息，设 `timeoutMs: 0` 时一直保留到被关闭；最多带一个操作，例如**撤销** | |
 | `floating(anchor, build, { kind, placement, dismiss })` | `floating.js` | 其他各种浮层；弹出层、菜单和 `confirm` 都以它为基础 | |
 
-1. 新的浮层会关闭同一窗口里的其他浮层，只有两种例外：自己的锚点元素所在的浮层，以及不理会外部点击的浮层。
+1. 新的浮层会关闭同一窗口里的其他浮层，只有两种例外：自己的锚点元素所在的浮层，以及点击外部时不一定关闭的浮层。悬停提示只关闭其他悬停提示。
 2. 按 Escape 或点击外部会关闭最上面的浮层；按 Escape 后，焦点回到锚点元素。锚点元素离开页面时，浮层也会关闭。
 3. 单纯的操作列表用 Obsidian 自己的 `Menu`。
 
@@ -116,7 +116,7 @@ added: 2026-12-23
 
 ## 选择器和表单项
 
-表中没有写明其他文件的，都来自 `pickers.js`。表单项返回自己的元素，元素带有 `value`、`disabled` 和 `focus()`。
+表中没有写明其他文件的，都来自 `pickers.js`。表单项返回自己的元素，元素带有 `value`、`disabled` 和 `focus()`。重新绘制 `comboField` 或 `tokenField` 时，先用旧的 `editDraft()` 取出没打完的文字和焦点，再交给新的 `restoreDraft(draft)` 恢复。
 
 | 名称 | 用途 | 调用方 |
 | --- | --- | --- |
@@ -151,7 +151,7 @@ added: 2026-12-23
 | 名称 | 模块 | 用途 | 调用方 |
 | --- | --- | --- | --- |
 | `createLiveEditor(app, parent, { component, value, onChange })` | `live-editor.js` | 看起来和实时预览一样的 Markdown 输入框 | 传入 `component`，输入框随它一起结束；`getValue()`、`setValue(text)` |
-| `composer(parent, { app, component, draftKey, onSubmit })` | `timeline.js` | 回复框，草稿以 `draftKey` 为键留在这台设备上 | 在 `onSubmit(action, text)` 里返回发送的 Promise；结果是 `false` 或出错时，文字会保留。`dispose()` |
+| `composer(parent, { app, component, draftKey, onSubmit })` | `timeline.js` | 回复框。草稿留在这台设备上，`draftKey` 相同的回复框共用一份 | 在 `onSubmit(action, text)` 里返回发送的 Promise；结果是 `false` 或出错时，文字会保留。`dispose()` |
 | `diffView(parent, { patch, path, mode })`、`parsePatch(text)` | `diff-view.js` | 逐个文件列出的 Git 补丁 | `dispose()` |
 | `lineDiff(before, after)`、`wordRanges(before, after)` | `diff.js` | 2 段文字之间改了什么，分别按行和按词比较 | |
 | `excerptLines(text, start, end)`、`quoteMarkdown(text, from, to)` | `collab/excerpt.js` | 从笔记里取出后仍能正常显示的一段：几行所在的完整块，行号从 0 数起；选中的内容 | |
@@ -162,7 +162,7 @@ added: 2026-12-23
 
 ## 样式
 
-1. 颜色、间距、大小和时长都用 `tokens.css` 里的样式变量。它们随主题变化；开启减少动态效果后，过渡时长为 0 毫秒。`motion.test.mjs` 列出了过渡可以改变哪些属性。
+1. 颜色、间距、大小和时长都用 `tokens.css` 里的样式变量。它们随主题变化；开启“减少动态效果”后，过渡时长为 0 毫秒。`motion.test.mjs` 列出了过渡可以改变哪些属性。
 2. 组件会带上自己的样式层。自己写组件库类名的代码要调用 `kit-styles-runtime.js` 的 `registerKitLayer(layer, readers)` 和 `ensureKitStyles(element, layer)`。`orbit-core/styles/` 里的每个文件属于 1 个样式层。
 3. 插件只能在自己的类之下修改组件库的类，选择器的优先级要高于组件库的选择器。测试 `rule-kit-overrides` 会比较两者。
 
