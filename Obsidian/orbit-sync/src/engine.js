@@ -617,15 +617,18 @@ class SyncEngine {
     await this.pauses.resume();
     return await this.lookAgain() && sync ? this.sync("resume") : this.status();
   }
-  async hold(reason, { operationId = "", keep = false } = {}) {
+  async hold(reason, { operationId = "" } = {}) {
     await this.locate();
-    const token = await this.pauses.hold({ reason, operationId, keep });
+    const token = await this.pauses.hold({ reason, operationId });
     let ending = null;
-    const release = () => (ending ||= this.pauses.release(token).then(() => this.carryOn()));
     try { await this.exclusive(() => {}, { waitMs: HOLD_WAIT_MS }); }
-    catch (err) { await release(); throw err; }
-    await this.lookAgain().catch(() => {});
-    return { release, leave: () => this.pauses.leave(token) };
+    catch (err) { await this.pauses.withdraw(token); await this.carryOn(); throw err; }
+    const show = () => this.lookAgain().catch(() => {});
+    await show();
+    return {
+      release: () => (ending ||= this.pauses.release(token).then(() => this.carryOn())),
+      leave: () => { this.pauses.leave(token); void show(); },
+    };
   }
   async releaseHold(operationId) {
     await this.locate();
@@ -801,7 +804,7 @@ class SyncEngine {
     }
   }
   pauseDelay() {
-    if (this.state.holds.some(h => !(h.keep && h.dead))) return HOLD_POLL_MS;
+    if (this.state.holds.some(h => !(h.operationId && h.dead))) return HOLD_POLL_MS;
     const u = Number(this.state.paused?.until) || 0;
     return u ? Math.max(1000, Math.min(PAUSE_POLL_MS, u - this.clock.now())) : PAUSE_POLL_MS;
   }

@@ -14,17 +14,20 @@ const FILES = {
 };
 const isNew = path => path.toLowerCase().startsWith("collaboration/");
 
-async function vaultInLayout1(t, files = FILES, { leftBehind = false } = {}) {
-  const calls = [], sync = { holds: leftBehind ? [{ operationId: "store-move", keep: true, dead: true }] : [] };
+async function vaultInLayout1(t, files = FILES, { leftBehind = false, list = null } = {}) {
+  const calls = [], sync = { holds: leftBehind ? [{ operationId: "store-move", dead: true }] : [], ready: true };
   sync.api = {
     status: () => ({ state: sync.holds.length ? "paused" : "synced", paused: null, holds: sync.holds }),
-    hold: async (reason, { operationId, keep }) => {
-      const hold = { reason, operationId, keep, dead: false };
+    hold: async (reason, { operationId }) => {
+      const hold = { reason, operationId, dead: false };
       calls.push("hold");
       sync.holds = [...sync.holds.filter(other => other.operationId !== operationId), hold];
       return { release: async () => { calls.push("release"); sync.holds = sync.holds.filter(other => other !== hold); }, leave: () => { calls.push("leave"); hold.dead = true; } };
     },
-    releaseHold: async id => { sync.holds = sync.holds.filter(hold => hold.operationId !== id || !hold.dead); },
+    releaseHold: async id => {
+      if (!sync.ready) throw new Error("Orbit Sync has not started yet.");
+      sync.holds = sync.holds.filter(hold => hold.operationId !== id || !hold.dead);
+    },
   };
   const host = await createIdentityHost({ login: "alice", files, plugins: { enabledPlugins: new Set(), plugins: { "orbit-sync": { api: sync.api } }, manifests: {} } });
   t.after(() => { if (!host.plugin.disposed) host.plugin.unload(); });
@@ -32,6 +35,7 @@ async function vaultInLayout1(t, files = FILES, { leftBehind = false } = {}) {
   adapter.rename = async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); };
   adapter.remove = async path => { disk.delete(path); };
   adapter.rmdir = async () => {};
+  if (list) adapter.list = list(adapter.list);
   await host.plugin.onload();
   await host.layout();
   host.plugin.getMembers = () => [{ id: "alice", label: "Alice" }];
@@ -98,7 +102,7 @@ test("a store move whose Identity is unloaded stops at the next file, names no n
   await first.promise;
   host.plugin.unload();
   go.resolve();
-  assert.match(await outcome, /was reloaded while it moved the store/);
+  assert.match(await outcome, /was reloaded while it moved the store.* Move the store again to finish it\. Sync stays paused until this is finished/);
   assert.equal(renamed, 1);
   assert.equal(moved().length, 1);
   assert.equal(marker(), false);
@@ -109,7 +113,7 @@ test("a store move whose Identity is unloaded stops at the next file, names no n
 test("a store move whose Identity is unloaded before the first file moved leaves nothing behind, no pause either", async t => {
   const { host, sync, calls, moved } = await vaultInLayout1(t), { plugin } = host, withJournal = plugin.withJournal.bind(plugin);
   plugin.withJournal = work => withJournal(() => { if (calls.includes("hold")) plugin.unload(); return work(); });
-  await assert.rejects(plugin.migrateStore(), /before it moved the store, so nothing moved/);
+  await assert.rejects(plugin.migrateStore(), /was reloaded while it moved the store.* Move the store again to finish it\.$/);
   assert.deepEqual(moved(), []);
   assert.deepEqual([calls, sync.holds], [["hold", "release"], []]);
 });
@@ -120,7 +124,7 @@ test("a store move that ends just before its marker names no new layout", async 
     if (path.toLowerCase() === "collaboration" && !host.plugin.disposed && !await exists(`${OLD}/team.json`)) host.plugin.unload();
     return exists(path);
   };
-  await assert.rejects(host.plugin.migrateStore(), /was reloaded while it moved the store/);
+  await assert.rejects(host.plugin.migrateStore(), /was reloaded while it moved the store.* Sync stays paused/);
   assert.equal(marker(), false);
   assert.equal(sync.holds.length, 1);
 });
@@ -129,7 +133,7 @@ test("files that cannot be moved leave the store as it was with sync running, or
   for (const stuck of [false, true]) {
     const { host, sync, adapter, moved } = await vaultInLayout1(t), rename = adapter.rename;
     adapter.rename = async (from, to) => { if (from.endsWith("team.json") || (stuck && isNew(from))) throw new Error("The file is locked"); await rename(from, to); };
-    await assert.rejects(host.plugin.migrateStore(), stuck ? /Orbit Sync stays paused/ : /the store stays as it was/);
+    await assert.rejects(host.plugin.migrateStore(), stuck ? /keeps its old layout: .*team\.json.*then move the store again\. Sync stays paused/ : /keeps its old layout: .*team\.json.*then move the store again\.$/);
     assert.equal(moved().length > 0, stuck);
     assert.equal(sync.holds.length, stuck ? 1 : 0);
     host.plugin.unload();
@@ -141,7 +145,7 @@ test("the notice that the store is moving goes away with the move, also when the
     const { host, sync, adapter, marker } = await vaultInLayout1(t), { write } = adapter;
     adapter.write = async (file, text) => { if (full && /store\.json$/.test(file)) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); await write(file, text); };
     const answer = await host.plugin.migrateStore().then(() => "", error => error.message);
-    assert.match(answer, full ? /no space left/ : /^$/);
+    assert.match(answer, full ? /no space left on device\. Sync stays paused until this is finished/ : /^$/);
     assert.deepEqual(host.state.lasting.map(notice => notice.hidden), [true]);
     assert.deepEqual([marker(), sync.holds.length], full ? [false, 1] : [true, 0]);
     host.plugin.unload();
@@ -155,9 +159,55 @@ test("a page that a member keeps in the new store folder is no interrupted move,
   assert.deepEqual(sync.holds, []);
 });
 
+const HALF = { ...FILES, "collaboration/log/events/2026-11/2be1c180-e617-4bbc-ae89-a89372c03e0f.json": EVENT("2be1c180-e617-4bbc-ae89-a89372c03e0f") };
+const locked = state => list => async path => {
+  if (state.locked && /^collaboration\/log$/i.test(path)) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+  return list(path);
+};
+
+test("a new store folder that cannot be read is no proof that nothing moved: sync keeps waiting, and Identity looks again every minute until it knows", async t => {
+  for (const [files, holds] of [[HALF, 1], [{ ...FILES, "collaboration/log/Notes.md": "mine" }, 0]]) {
+    const state = { locked: true }, { host, sync } = await vaultInLayout1(t, files, { leftBehind: true, list: locked(state) });
+    await host.clock.advance(10 * 60000);
+    assert.equal(sync.holds.length, 1);
+    state.locked = false;
+    await host.clock.advance(60000);
+    assert.equal(sync.holds.length, holds);
+    assert.equal(/store move stopped before it finished/.test(host.plugin.problems().join(" ")), holds === 1);
+    host.plugin.unload();
+  }
+});
+
+test("a store move that failed and cannot see what it left behind keeps sync waiting; once it sees that nothing moved, sync goes on", async t => {
+  const state = { locked: false }, { host, sync, adapter, moved } = await vaultInLayout1(t, { ...FILES, "collaboration/log/Notes.md": "mine" }, { list: locked(state) }), rename = adapter.rename;
+  adapter.rename = async (from, to) => { if (from.endsWith("team.json")) { state.locked = true; throw new Error("The file is locked"); } await rename(from, to); };
+  await assert.rejects(host.plugin.migrateStore(), /Sync stays paused until this is finished/);
+  assert.equal(moved().length, 1);
+  assert.equal(sync.holds.length, 1);
+  state.locked = false;
+  await host.clock.advance(60000);
+  assert.deepEqual(sync.holds, []);
+});
+
+test("a store move whose new folder cannot be read is refused before anything changes", async t => {
+  const state = { locked: false }, { host, calls, moved } = await vaultInLayout1(t, { ...FILES, "collaboration/log/Notes.md": "mine" }, { list: locked(state) });
+  state.locked = true;
+  await assert.rejects(host.plugin.migrateStore(), /EBUSY/);
+  assert.deepEqual([calls, moved().length], [[], 1]);
+});
+
+test("a hold that Orbit Sync cannot end yet, because it still starts, is ended a minute later", async t => {
+  const { host, sync } = await vaultInLayout1(t, FILES, { leftBehind: true });
+  sync.ready = false;
+  await host.clock.advance(90000);
+  assert.equal(sync.holds.length, 1);
+  sync.ready = true;
+  await host.clock.advance(60000);
+  assert.deepEqual(sync.holds, []);
+});
+
 test("after a restart Identity tells of a store move that was interrupted, and no longer once it has ended", async t => {
-  const half = { ...FILES, "collaboration/log/events/2026-11/2be1c180-e617-4bbc-ae89-a89372c03e0f.json": EVENT("2be1c180-e617-4bbc-ae89-a89372c03e0f") };
-  const { host } = await vaultInLayout1(t, half);
+  const { host } = await vaultInLayout1(t, HALF);
   await host.clock.advance(30000);
   assert.match(host.plugin.problems().join(" "), /store move stopped before it finished/);
   await host.plugin.migrateStore();

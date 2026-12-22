@@ -124,14 +124,23 @@ function parsed(text) {
   return { manual, holds };
 }
 
-const shown = (hold, dead) => ({
-  reason: String(hold.reason || ""), operationId: String(hold.operationId || ""), at: Number(hold.at) || 0, dead, keep: hold.keep === true,
-});
+const shown = (hold, dead) => ({ reason: String(hold.reason || ""), operationId: String(hold.operationId || ""), at: Number(hold.at) || 0, dead });
 const held = hold => shared().get(hold.token) === true;
+const isLeft = (hold, operationId) => Boolean(operationId) && hold.operationId === operationId && !held(hold);
+const without = (holds, ends) => holds.filter(h => !ends.some(({ token, operationId }) => h.token === token || isLeft(h, operationId)));
+
+function onePerOperation(holds) {
+  const found = new Map();
+  for (const hold of holds) {
+    const key = hold.operationId || Symbol(hold.reason), earlier = found.get(key);
+    if (!earlier || earlier.dead || !hold.dead) found.set(key, hold);
+  }
+  return [...found.values()];
+}
 
 class PauseFile {
   constructor({ fs, clock, file, log = () => {} }) {
-    Object.assign(this, { fs, clock, file, log, watch: new Watch(clock), kept: new Set(), stopBeat: null });
+    Object.assign(this, { fs, clock, file, log, watch: new Watch(clock), kept: new Map(), stopBeat: null });
     this.lock = new FileLock({ fs, clock, file: `${file}.lock`, silentMs: PAUSE_SILENT_MS });
   }
   async read() {
@@ -168,28 +177,24 @@ class PauseFile {
   passed(manual) { return Boolean(manual?.until) && manual.until <= this.clock.now(); }
   judge(hold, changedAt) {
     if (held(hold)) return { dead: false, ends: false };
-    const gone = hold.pid === process.pid || !runs(hold.pid);
-    const silent = this.watch.since(hold.token, gone ? "gone" : changedAt) >= HOLD_LIMIT_MS, dead = gone || silent;
-    return { dead, ends: shared().get(hold.token) === false || (dead && hold.keep !== true && (silent || !hold.operationId)) };
+    const dead = hold.pid === process.pid || !runs(hold.pid) || this.watch.since(hold.token, changedAt) >= HOLD_LIMIT_MS;
+    return { dead, ends: shared().has(hold.token) || (dead && !hold.operationId) };
   }
 
   async look() {
     const now = await this.read();
     if (!now.manual && !now.holds.length) return null;
-    const changedAt = now.holds.some(h => h.pid !== process.pid) ? await this.changedAt() : 0, ended = [], holds = [];
-    for (const hold of now.holds) {
-      const { dead, ends } = this.judge(hold, changedAt);
-      if (ends) ended.push(hold); else holds.push(shown(hold, dead));
-    }
+    const changedAt = now.holds.some(h => h.pid !== process.pid) ? await this.changedAt() : 0, judged = new Map(now.holds.map(h => [h, this.judge(h, changedAt)]));
+    const ended = now.holds.filter(h => judged.get(h).ends), ends = ended.map(h => shared().get(h.token) || { token: h.token });
+    const holds = onePerOperation(without(now.holds, ends).map(h => shown(h, judged.get(h).dead)));
     const paused = this.passed(now.manual) ? null : now.manual;
-    if (ended.length || paused !== now.manual) await this.clear(ended);
+    if (ended.length || paused !== now.manual) await this.clear(ended, ends);
     return paused || holds.length ? { paused, holds } : null;
   }
-  async clear(ended) {
-    const over = new Set(ended.map(h => h.token));
+  async clear(ended, ends) {
     try {
-      await this.change(now => ({ manual: this.passed(now.manual) ? null : now.manual, holds: now.holds.filter(h => !over.has(h.token)) }));
-      for (const hold of ended) if (!shared().delete(hold.token)) this.log("info", "sync.hold-ended", { reason: hold.reason, operation: Boolean(hold.operationId) }, { keep: true });
+      await this.change(now => ({ manual: this.passed(now.manual) ? null : now.manual, holds: without(now.holds, ends) }));
+      for (const hold of ended) if (!shared().delete(hold.token)) this.log("info", "sync.hold-ended", { reason: hold.reason }, { keep: true });
       this.stuck = false;
     } catch (err) {
       if (!this.stuck) this.log("warn", "sync.pause-file-stuck", { error: codeOf(err) });
@@ -200,15 +205,18 @@ class PauseFile {
   pause(manual) { return this.change(now => ({ ...now, manual })); }
   async resume() {
     const changedAt = await this.changedAt();
-    return this.change(now => ({ manual: null, holds: now.holds.filter(h => h.keep !== true || !this.judge(h, changedAt).dead) }));
+    return this.change(now => ({ manual: null, holds: now.holds.filter(h => !h.operationId || !this.judge(h, changedAt).dead) }));
   }
-  async hold({ reason, operationId = "", keep = false }) {
-    const token = randomUUID();
-    const hold = { token, reason, ...(operationId ? { operationId } : {}), ...(keep ? { keep: true } : {}), pid: process.pid, at: this.clock.now() };
+  async hold({ reason, operationId = "" }) {
+    const token = randomUUID(), hold = { token, reason, ...(operationId ? { operationId } : {}), pid: process.pid, at: this.clock.now() };
     shared().set(token, true);
-    try { await this.change(now => ({ ...now, holds: [...now.holds.filter(h => held(h) || !operationId || h.operationId !== operationId), hold] })); }
-    catch (err) { shared().delete(token); throw err; }
-    this.kept.add(token);
+    try {
+      await this.change(now => {
+        const older = now.holds.filter(h => isLeft(h, operationId)).slice(0, -1);
+        return { ...now, holds: [...now.holds.filter(h => !older.includes(h)), hold] };
+      });
+    } catch (err) { shared().delete(token); throw err; }
+    this.kept.set(token, operationId);
     this.stopBeat ||= keepFresh(this);
     return token;
   }
@@ -219,18 +227,19 @@ class PauseFile {
     this.stopBeat?.();
     this.stopBeat = null;
   }
-  async release(token) {
+  release(token) { return this.end({ token, operationId: this.kept.get(token) }); }
+  withdraw(token) { return this.end({ token }); }
+  async end(ends) {
+    const { token } = ends;
     if (shared().get(token) !== true) return;
     this.leave(token);
-    shared().set(token, false);
+    shared().set(token, ends);
     try {
-      await this.change(now => ({ ...now, holds: now.holds.filter(h => h.token !== token) }));
+      await this.change(now => ({ ...now, holds: without(now.holds, [ends]) }));
       shared().delete(token);
     } catch (err) { this.log("warn", "sync.hold-release-failed", { error: codeOf(err) }, { keep: true }); }
   }
-  releaseOperation(operationId) {
-    return this.change(now => ({ ...now, holds: now.holds.filter(h => held(h) || h.operationId !== operationId) }));
-  }
+  releaseOperation(operationId) { return this.change(now => ({ ...now, holds: without(now.holds, [{ operationId }]) })); }
 }
 
 module.exports = { FileLock, PauseFile, isTaken, takeTurn };

@@ -13,18 +13,22 @@ const files = { "README.md": "init\n", [NOTE]: "one\n", "notes/b.md": "other\n" 
 
 const syncOf = ({ engine }) => ({ hold: (...args) => engine.hold(...args), releaseHold: id => engine.releaseHold(id), status: () => engine.status() });
 
-function lifecycleOf({ disk, time, engine = null }, sync, { deletes = path => disk.outside.remove(path), moves = null } = {}) {
+function lifecycleOf({ disk, time, engine = null }, sync, { deletes = path => disk.outside.remove(path), moves = null, listeners = new Map() } = {}) {
   const sandbox = loader.createSandbox({ Notice: class {} }, { builtins: { fs: disk.fs }, globals: time.globals() });
   const layout = sandbox.source("orbit-core/collab/store-layout.js");
   layout.setStoreRoot("Collaboration");
   layout.setLayout(2);
   const { LifecycleService } = sandbox.source("orbit-collab-core/lifecycle-service.js");
   const adapter = createAdapter(disk, { clock: time }), listener = () => ({});
-  const fileAt = path => (disk.exists(path) ? { path, name: path.split("/").at(-1), extension: path.split(".").at(-1) } : null);
+  const indexed = new Map(), fileAt = path => {
+    if (!disk.exists(path)) indexed.delete(path);
+    else if (!indexed.has(path)) indexed.set(path, { path, name: path.split("/").at(-1), extension: path.split(".").at(-1) });
+    return indexed.get(path) || null;
+  };
   const app = printsAs({
     vault: { adapter, configDir: ".obsidian", createFolder: path => adapter.mkdir(path), getAbstractFileByPath: fileAt, getFiles: () => disk.paths().filter(path => !path.startsWith(".git/")).map(fileAt), cachedRead: file => adapter.read(file.path), rename: (file, to) => (moves || adapter.rename)(file.path, to), on: listener, offref() {} },
     metadataCache: { resolvedLinks: {}, getFileCache: () => ({ frontmatter: {} }) },
-    workspace: { on: listener, offref() {}, trigger() {} },
+    workspace: { on: (name, act) => { listeners.set(name, act); return {}; }, offref() {}, trigger() {} },
     fileManager: { trashFile: async file => { await deletes(file.path); engine?.touch(file.path); } },
     plugins: { plugins: { "orbit-sync": { api: sync } } },
   }, describeApp);
@@ -106,8 +110,160 @@ function pauseFileOf(program) {
   };
 }
 
+const TWO = [NOTE, "notes/b.md"], stateOf = text => (text ? JSON.parse(text).state : null);
+const teamSees = lab => TWO.map(path => lab.remoteText(path));
+function receivedInOneCommit(lab, record) {
+  assert.deepEqual([teamSees(lab), stateOf(lab.remoteText(record))], [[null, null], "applied"]);
+  const commits = path => lab.git(lab.remote, "log", "--format=%H", "collab", "--", path).trim().split("\n").length;
+  assert.deepEqual([commits(record), ...TWO.map(commits)], [1, 2, 2], "the team received the deletion in one commit");
+}
+
+for (const loss of ["an unload", "a locked record"]) test(`a deletion that ${loss} stops half way keeps sync waiting, says so, and reaches the team as one change once it is finished`, async t => {
+  const { lab, clock, bob, service, records } = await vault(t, { deletes: async path => {
+    bob.disk.outside.remove(path);
+    if (loss === "an unload") service.dispose();
+  } });
+  if (loss === "a locked record") bob.faults.fail("rename", { path: /log\/lifecycle\/.*\.json\.tmp$/, code: "EBUSY", nth: 2 });
+  bob.start();
+  await clock.until(service.start());
+  const error = await clock.until(service.apply({ action: "delete", paths: TWO }).then(() => null, failure => failure));
+  bob.faults.assertUsed();
+  assert.match(error.message, loss === "an unload" ? /goes on at its next start\. Sync stays paused until this is finished/ : /tries again by itself: EBUSY.* Sync stays paused until this is finished/);
+  const [record] = records();
+  assert.equal(stateOf(bob.text(record)), "planned");
+  await clock.advance(1000);
+  assert.deepEqual([bob.status().state, teamSees(lab), lab.remoteText(record)], ["paused", ["one\n", "other\n"], null]);
+  if (loss === "an unload") {
+    await clock.advance(10 * MINUTE);
+    assert.deepEqual([bob.status().state, teamSees(lab)], ["paused", ["one\n", "other\n"]]);
+    const again = lifecycleOf(bob, syncOf(bob));
+    t.after(() => again.dispose());
+    await clock.until(again.start());
+  }
+  await clock.advance(1.2 * MINUTE);
+  assert.equal(bob.status().state, "synced");
+  receivedInOneCommit(lab, record);
+  bob.stop();
+});
+
+test("a plan that cannot be finished yet is tried again every minute, not without a break, and sync waits for it all the time", async t => {
+  const { lab, clock, bob, service, records } = await vault(t), listeners = new Map();
+  service.dispose();
+  const again = lifecycleOf(bob, syncOf(bob), { listeners });
+  t.after(() => again.dispose());
+  bob.start();
+  await clock.until(again.start());
+  let tries = 0;
+  bob.faults.fail("rename", { path: /log\/lifecycle\/.*\.json\.tmp$/, code: "EPERM", nth: 2, times: Infinity });
+  const { current } = again;
+  again.current = async () => { tries += 1; return current.call(again); };
+  await clock.until(assert.rejects(again.apply({ action: "delete", paths: TWO }), /tries again by itself/));
+  tries = 0;
+  for (let second = 0; second < 600; second += 1) {
+    await clock.advance(1000);
+    listeners.get("orbit-sync:changed")?.({ holds: bob.status().holds });
+    if (second % 7 === 0) again.sched();
+  }
+  assert.ok(tries >= 8 && tries <= 12, `${tries} tries in ten minutes`);
+  assert.deepEqual([bob.status().state, teamSees(lab)], ["paused", ["one\n", "other\n"]]);
+  bob.disk.faults.clear?.();
+  bob.stop();
+  assert.equal(records().length, 1);
+});
+
+test("a record that cannot be read when Orbit starts is no proof that its deletion is over: sync waits until the record can be read, then the deletion goes on", async t => {
+  const { lab, clock, bob, service, records } = await vault(t, { deletes: async path => { bob.disk.outside.remove(path); service.dispose(); } });
+  bob.start();
+  await clock.until(assert.rejects(service.apply({ action: "delete", paths: TWO }), /Sync stays paused/));
+  const [record] = records(), again = lifecycleOf(bob, syncOf(bob)), month = record.slice(0, record.lastIndexOf("/"));
+  t.after(() => again.dispose());
+  bob.faults.fail(/^(?:readFile|readdir|stat|access)$/, { path: new RegExp(`^${month}`), code: "EBUSY", times: 12 });
+  await clock.until(again.start());
+  await clock.advance(1000);
+  assert.deepEqual([bob.status().state, teamSees(lab), lab.remoteText(record)], ["paused", ["one\n", "other\n"], null]);
+  await clock.advance(15 * MINUTE);
+  bob.faults.assertUsed();
+  assert.equal(bob.status().state, "synced");
+  receivedInOneCommit(lab, record);
+  bob.stop();
+});
+
+test("a hold whose deletion is over ends also when Orbit Sync notices it only after Orbit has started", async t => {
+  const { lab, clock, bob, service } = await vault(t, {}), release = bob.engine.pauses.end;
+  bob.engine.pauses.end = async () => {};
+  await clock.until(service.apply({ action: "delete", paths: TWO }));
+  bob.engine.pauses.end = release;
+  service.dispose();
+  bob.restart();
+  const listeners = new Map(), again = lifecycleOf(bob, syncOf(bob), { listeners });
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  bob.start();
+  await clock.advance(1000);
+  assert.equal(bob.status().state, "paused");
+  listeners.get("orbit-sync:changed")({ holds: bob.status().holds });
+  await clock.advance(5000);
+  assert.deepEqual([bob.status().state, teamSees(lab)], ["synced", [null, null]]);
+  bob.stop();
+});
+
+test("a restore that is cut off half way keeps sync waiting until every page that came back has its record", async t => {
+  let cut = false;
+  const moves = async (from, to) => { bob.disk.outside.rename(from, to); if (cut) service.dispose(); };
+  const { lab, clock, bob, service, records } = await vault(t, { moves: (from, to) => moves(from, to) });
+  const { operation } = await clock.until(service.apply({ action: "archive", paths: TWO }));
+  await bob.sync();
+  assert.deepEqual(teamSees(lab), [null, null]);
+  cut = true;
+  bob.start();
+  await clock.until(assert.rejects(service.restore({ operation: operation.id }), /Sync stays paused until this is finished/));
+  assert.deepEqual(TWO.map(path => bob.text(path)), ["one\n", null]);
+  await clock.advance(10 * MINUTE);
+  assert.deepEqual([bob.status().state, teamSees(lab)], ["paused", [null, null]]);
+  const again = lifecycleOf(bob, syncOf(bob));
+  t.after(() => again.dispose());
+  await clock.until(again.start());
+  await clock.advance(1.2 * MINUTE);
+  assert.equal(bob.status().state, "synced");
+  assert.deepEqual(teamSees(lab), ["one\n", null]);
+  const restores = records().map(path => JSON.parse(lab.remoteText(path))).filter(({ action }) => action === "restore");
+  assert.deepEqual(restores.map(({ documents }) => documents.map(({ path }) => path)), [[NOTE]]);
+  bob.stop();
+});
+
+const inside = ({ disk }) => ({ deletes: path => disk.fs.promises.unlink(disk.at(path)), moves: (from, to) => disk.fs.promises.rename(disk.at(from), disk.at(to)) });
+
+test("when Obsidian ends before, inside or after any write while it restores two pages, sync may never run on a page that came back without its record, and may run again within three minutes", async () => {
+  const { points } = await everyCrash({
+    files, stages: ["before", "inside", "after"],
+    async run(program) {
+      const service = lifecycleOf(program, pauseFileOf(program), inside(program)), { operation } = await service.apply({ action: "archive", paths: TWO });
+      await service.restore({ operation: operation.id });
+    },
+    check: async program => {
+      const { clock, disk } = program, sync = pauseFileOf(program);
+      const whole = () => {
+        const operations = disk.paths().filter(isRecord).map(path => JSON.parse(disk.text(path))), back = new Set(operations.filter(({ action }) => action === "restore").flatMap(({ documents }) => documents.map(({ path }) => path)));
+        const archive = operations.find(({ action }) => action === "archive");
+        assert.deepEqual(operations.filter(({ state }) => state !== "applied"), []);
+        for (const [path, text] of [[NOTE, "one\n"], ["notes/b.md", "other\n"]]) {
+          const isHere = !archive || back.has(path), copy = archive?.documents.find(document => document.path === path).to;
+          assert.deepEqual([disk.text(path), copy ? disk.text(copy) : null], isHere ? [text, null] : [null, text], path);
+        }
+      };
+      if (await sync.mayRun()) whole();
+      const service = lifecycleOf(program, sync, inside(program));
+      await service.start();
+      for (let waited = 0; waited < 3 * MINUTE && !await sync.mayRun(); waited += 2000) await clock.advance(2000);
+      assert.equal(disk.exists("orbit-sync.pause"), false);
+      whole();
+      service.dispose();
+    },
+  });
+  assert.ok(points > 60, `only ${points} points`);
+});
+
 for (const action of ["delete", "archive"]) test(`when Obsidian ends before, inside or after any write while it ${action}s a page, sync may never run on half of it, and may run again within three minutes`, async () => {
-  const inside = ({ disk }) => ({ deletes: path => disk.fs.promises.unlink(disk.at(path)), moves: (from, to) => disk.fs.promises.rename(disk.at(from), disk.at(to)) });
   const { points } = await everyCrash({
     files, stages: ["before", "inside", "after"],
     run: program => lifecycleOf(program, pauseFileOf(program), inside(program)).apply({ action, paths: [NOTE] }),

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { withSyncHold, whyNotSettled } = require("../sync-hold.js");
+const { withSyncHold, settleHold, whyNotSettled } = require("../sync-hold.js");
 
 function vault({ refuse = null, state = "synced", old = false, status = {}, syncNow = async () => {} } = {}) {
   const log = [];
@@ -18,6 +18,7 @@ function vault({ refuse = null, state = "synced", old = false, status = {}, sync
       if (refuse) throw new Error(refuse);
       return { async release() { log.push(["release"]); }, leave() { log.push(["leave"]); } };
     },
+    async releaseHold(id) { log.push(["releaseHold", id]); },
   };
   if (old) delete api.hold;
   return { app: { plugins: { plugins: { "orbit-sync": { api } } } }, log, stopped: () => stopped() };
@@ -26,9 +27,9 @@ const steps = log => log.map(([name]) => name);
 
 test("work starts only once Orbit Sync has stopped, and Orbit Sync goes on when the work ends", async () => {
   const { app, log, stopped } = vault();
-  const run = withSyncHold(app, { reason: "clean-up", operationId: "op-1" }, async () => { log.push(["work"]); return "done"; });
+  const run = withSyncHold(app, { reason: "clean-up" }, async () => { log.push(["work"]); return "done"; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(log, [["hold", "clean-up", { operationId: "op-1", keep: false }]]);
+  assert.deepEqual(log, [["hold", "clean-up", { operationId: "" }]]);
   stopped();
   assert.equal(await run, "done");
   assert.deepEqual(steps(log), ["hold", "work", "release"]);
@@ -38,8 +39,47 @@ test("work that fails lets Orbit Sync go on and keeps its own error", async () =
   const { app, log, stopped } = vault();
   stopped();
   const error = await withSyncHold(app, { reason: "clean-up" }, async () => { throw new Error("The disk is full"); }).catch(failure => failure);
-  assert.deepEqual([error.message, error.beforeWork], ["The disk is full", undefined]);
+  assert.deepEqual([error.message, error.beforeWork, error.syncWaits], ["The disk is full", undefined, undefined]);
   assert.deepEqual(steps(log), ["hold", "release"]);
+});
+
+test("the hold of an operation ends only when its own record says that it is over, whether the work ended or failed; a record that cannot be read leaves it", async () => {
+  const unreadable = async () => { throw Object.assign(new Error("locked"), { code: "EBUSY" }); };
+  for (const fails of [false, true]) for (const [isOver, end] of [[async () => true, "release"], [async () => false, "leave"], [unreadable, "leave"], [async () => undefined, "leave"]]) {
+    const { app, log, stopped } = vault(), asked = [];
+    stopped();
+    const operation = { id: "op-1", isOver: () => { asked.push(steps(log).join()); return isOver(); } };
+    const outcome = await withSyncHold(app, { reason: "archiving", operation }, async () => { log.push(["work"]); if (fails) throw new Error("The disk is full"); return "done"; }).catch(error => error);
+    assert.deepEqual(log, [["hold", "archiving", { operationId: "op-1" }], ["work"], [end]]);
+    assert.deepEqual(asked, ["hold,work"], "the record is asked once, when the work has ended");
+    if (!fails) assert.equal(outcome, "done");
+    else if (end === "release") assert.deepEqual([outcome.message, outcome.syncWaits], ["The disk is full", undefined]);
+    else assert.deepEqual([outcome.message, outcome.syncWaits], ["The disk is full. Sync stays paused until this is finished, so that the team does not receive half of it.", true]);
+  }
+});
+
+test("an operation that is refused before it began leaves the hold of an earlier attempt alone and never asks for its record", async () => {
+  const { app, log, stopped } = vault({ refuse: "Orbit Sync did not stop in time." });
+  stopped();
+  const error = await withSyncHold(app, { reason: "archiving", operation: { id: "op-1", isOver: () => assert.fail("nothing began") } }, () => assert.fail("nothing begins")).catch(failure => failure);
+  assert.deepEqual([error.message, error.beforeWork, error.syncWaits], ["Orbit Sync did not stop in time.", true, undefined]);
+  assert.deepEqual(steps(log), ["hold"]);
+});
+
+test("a hold that an interrupted operation left behind ends by the same rule", async () => {
+  for (const [isOver, ends] of [[async () => true, true], [async () => false, false], [async () => { throw new Error("locked"); }, false]]) {
+    const { app, log } = vault();
+    await settleHold(app, { id: "op-1", isOver });
+    assert.deepEqual(log, ends ? [["releaseHold", "op-1"]] : []);
+  }
+  await settleHold({ plugins: { plugins: {} } }, { id: "op-1", isOver: async () => true });
+});
+
+test("an operation has to name itself and its record, or it does not start", async () => {
+  const { app, log, stopped } = vault();
+  stopped();
+  for (const operation of [{ id: "op-1" }, { id: "", isOver: async () => true }, "op-1"]) await assert.rejects(withSyncHold(app, { reason: "archiving", operation }, () => assert.fail("it starts")), { name: "TypeError" });
+  assert.deepEqual(log, []);
 });
 
 test("work does not start when Orbit Sync does not stop, and the error says that nothing began", async () => {
@@ -52,18 +92,13 @@ test("work does not start when Orbit Sync does not stop, and the error says that
   assert.deepEqual(steps(log), ["hold"]);
 });
 
-test("work that stops half way can leave Orbit Sync waiting", async () => {
-  const { app, log, stopped } = vault();
-  stopped();
-  await assert.rejects(withSyncHold(app, { reason: "store move", keep: true }, async ({ leave }) => { leave(); throw new Error("Stopped half way"); }), /Stopped half way/);
-  assert.deepEqual(log, [["hold", "store move", { operationId: "", keep: true }], ["leave"]]);
-});
-
 test("without Orbit Sync the work runs, unless it has to reach the team as a whole", async () => {
   const none = { plugins: { plugins: {} } }, off = vault({ state: "off" });
   off.stopped();
   assert.equal(await withSyncHold(none, { reason: "clean-up" }, async () => "done"), "done");
   assert.equal(await withSyncHold(off.app, { reason: "clean-up" }, async () => "done"), "done");
+  const halfDone = { id: "op-1", isOver: async () => false }, stops = async () => { throw new Error("The disk is full"); };
+  for (const app of [none, off.app]) await assert.rejects(withSyncHold(app, { reason: "archiving", operation: halfDone }, stops), { message: "The disk is full" }, "nothing is said about a sync that does not run");
   let started = false;
   const work = async () => { started = true; };
   for (const app of [none, vault({ state: "off" }).app, vault({ state: "unsupported" }).app]) {

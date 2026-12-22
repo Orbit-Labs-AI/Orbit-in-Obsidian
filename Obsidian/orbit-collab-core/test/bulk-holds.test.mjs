@@ -16,9 +16,9 @@ function syncStandIn({ refuses = false, holds = [] } = {}) {
     status: () => ({ state: "synced", paused: null, holds }),
     pause: () => assert.fail("nothing but the member pauses sync"),
     resume: () => assert.fail("nothing but the member resumes sync"),
-    async hold(reason, { operationId = "", keep = false } = {}) {
+    async hold(reason, { operationId = "" } = {}) {
       if (refuses) throw new Error("Orbit Sync could not stop first");
-      log.push(`hold ${reason}${operationId ? ` as ${operationId}` : ""}${keep ? ", keep" : ""}`);
+      log.push(`hold ${reason}${operationId ? ` as ${operationId}` : ""}`);
       return { async release() { log.push("release"); }, leave() { log.push("leave"); } };
     },
   };
@@ -37,23 +37,31 @@ test("normalizing all documents holds sync, reads the notes only then, and chang
   }
 });
 
-function workspaceWith(sync, compact) {
+function workspaceWith(sync, compact, { prepares = false } = {}) {
   const workspace = Object.create(WorkspaceService.prototype);
   Object.defineProperty(workspace, "actor", { value: "alice" });
   Object.assign(workspace, {
     app: sync.app, historyStore: { locked: compact }, assertWrite() {}, assertActor() {}, quiet: async () => {}, ensureFolder: async () => {}, audit: async () => {}, warn() {},
   });
+  if (prepares) Object.assign(workspace.historyStore, {
+    locked: work => work(), refresh: async () => {}, packs: new Map(), loose: new Map([["a.json", {}]]), saveCacheSoon() {},
+    readLooseSized: async () => ({ bytes: 9, raw: "{}", record: { schema: 1, id: "a", action: "task-created", at: "2026-11-02T08:00:00.000Z", observedBy: "alice", taskId: "t" } }),
+    writePack: compact,
+  });
   return workspace;
 }
 
 test("a history compaction that stops half way keeps sync waiting and the next one finishes it; one that never began lets sync go on", async () => {
-  const hold = "hold compacting the task history as history-compaction, keep", broken = async () => { throw new Error("The disk is full"); };
+  const hold = "hold compacting the task history as history-compaction", broken = async () => { throw new Error("The disk is full"); };
+  const halfDone = /^Error: History compaction stopped before it finished: The disk is full\. Run the compaction again to finish it\. Sync stays paused until this is finished/;
   const untouched = syncStandIn();
   await assert.rejects(workspaceWith(untouched, broken).compactHistory(), /^Error: The disk is full$/);
   assert.deepEqual(untouched.log, [hold, "release"]);
-  const halfDone = syncStandIn({ holds: [{ operationId: "history-compaction", dead: true, keep: true }] });
-  await assert.rejects(workspaceWith(halfDone, broken).compactHistory(), /Orbit Sync stays paused/);
-  assert.deepEqual(halfDone.log, [hold, "leave"]);
+  for (const [holds, options] of [[[{ operationId: "history-compaction", dead: true }], {}], [[], { prepares: true }]]) {
+    const sync = syncStandIn({ holds });
+    await assert.rejects(workspaceWith(sync, broken, options).compactHistory(), halfDone);
+    assert.deepEqual(sync.log, [hold, "leave"]);
+  }
   const whole = syncStandIn();
   assert.equal((await workspaceWith(whole, async () => ({ packs: [], removed: 0 })).compactHistory()).sync, "paused");
   assert.deepEqual(whole.log, [hold, "release"]);

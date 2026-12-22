@@ -57,7 +57,7 @@ test("each owner releases only its own hold, and the member's pause outlasts the
 test("resuming by hand never ends the hold of work that is still running", async () => {
   const { clock, start } = computer(), { pause } = start();
   await pause.pause({ until: 0, by: "bob", at: clock.now() });
-  const token = await pause.hold({ reason: "moving the store", keep: true });
+  const token = await pause.hold({ reason: "moving the store", operationId: "store" });
   await pause.resume();
   assert.deepEqual(await asked(pause), ["moving the store"]);
   pause.leave(token);
@@ -127,29 +127,50 @@ test("a pause that is cut off while it is written is the old one or the new one,
   });
 });
 
-test("a hold of a program that has ended is over at the next start; with an operation it waits up to two minutes for its recovery", async () => {
+test("a hold of a program that has ended is over at the next start; the hold of an operation waits for days, until the operation is over or the member resumes", async () => {
   const { clock, start, watch, log } = computer(), before = start();
   await before.pause.hold({ reason: "cleaning up" });
   await before.pause.hold({ reason: "archiving", operationId: "op-1" });
+  await before.pause.hold({ reason: "moving the store", operationId: "store" });
   before.quit();
   const { pause } = start();
-  assert.deepEqual(await clock.until(asked(pause)), ["archiving (left)"]);
-  await watch(pause, 1.8 * MINUTE);
-  assert.deepEqual(await asked(pause), ["archiving (left)"]);
-  await watch(pause, 0.4 * MINUTE);
+  assert.deepEqual(await clock.until(asked(pause)), ["archiving (left)", "moving the store (left)"]);
+  await watch(pause, 5 * MINUTE);
+  clock.sleepComputer(3 * 24 * 60 * MINUTE);
+  await watch(pause, 5 * MINUTE);
+  assert.deepEqual(await asked(pause), ["archiving (left)", "moving the store (left)"]);
+  await pause.releaseOperation("op-1");
+  assert.deepEqual(await asked(pause), ["moving the store (left)"]);
+  await pause.resume();
   assert.equal(await pause.look(), null);
-  assert.deepEqual(log.map(([, event, data]) => [event, data.reason]), [["sync.hold-ended", "cleaning up"], ["sync.hold-ended", "archiving"]]);
+  assert.deepEqual(log.map(([, event, data]) => [event, data.reason]), [["sync.hold-ended", "cleaning up"]]);
 });
 
-test("the two minutes for a recovery do not pass while the computer sleeps", async () => {
-  const { clock, start, watch } = computer(), before = start();
-  await before.pause.hold({ reason: "archiving", operationId: "op-1" });
-  before.quit();
-  const { pause } = start();
-  await watch(pause, MINUTE);
-  clock.sleepComputer(8 * 60 * MINUTE);
-  await watch(pause, 0.5 * MINUTE);
+test("a refused retry takes back only its own hold: what an interrupted operation left behind still stops sync", async () => {
+  for (const full of [false, true]) {
+    const { clock, disk, start, text } = computer(), before = start();
+    await before.pause.hold({ reason: "archiving", operationId: "op-1" });
+    before.quit();
+    const { pause } = start(), token = await pause.hold({ reason: "archiving", operationId: "op-1" });
+    assert.deepEqual(await asked(pause), ["archiving"]);
+    if (full) disk.faults.fail("writes", { path: /orbit-sync\.pause/, times: 4, code: "ENOSPC" });
+    await clock.until(pause.withdraw(token));
+    for (let looks = 0; looks < 3; looks += 1) assert.deepEqual(await clock.until(asked(pause)), ["archiving (left)"]);
+    assert.equal(JSON.parse(text()).holds.length, 1);
+    disk.faults.assertUsed();
+  }
+});
+
+test("retries that stop half way again and again leave one hold behind and not one each, and the end of the operation ends them all", async () => {
+  const { start, text } = computer(), { pause } = start();
+  for (let tries = 0; tries < 5; tries += 1) pause.leave(await pause.hold({ reason: "archiving", operationId: "op-1" }));
   assert.deepEqual(await asked(pause), ["archiving (left)"]);
+  assert.ok(JSON.parse(text()).holds.length <= 2, text());
+  const [slow, last] = [await pause.hold({ reason: "archiving", operationId: "op-1" }), await pause.hold({ reason: "archiving", operationId: "op-1" })];
+  assert.deepEqual(await asked(pause), ["archiving"]);
+  pause.leave(slow);
+  await pause.release(last);
+  assert.equal(text(), null);
 });
 
 test("a recovery takes the hold of its operation over and ends it", async () => {
@@ -173,19 +194,6 @@ test("releasing by operation ends what was left behind and never what still runs
   await pause.release(token);
 });
 
-test("a hold that must be kept waits for days, until the work is done again or the member resumes", async () => {
-  const { start, watch, clock } = computer(), before = start();
-  await before.pause.hold({ reason: "moving the store", operationId: "store", keep: true });
-  before.quit();
-  const { pause } = start();
-  await watch(pause, 5 * MINUTE);
-  clock.sleepComputer(3 * 24 * 60 * MINUTE);
-  await watch(pause, 5 * MINUTE);
-  assert.deepEqual(await asked(pause), ["moving the store (left)"]);
-  await pause.resume();
-  assert.equal(await pause.look(), null);
-});
-
 test("a hold of another running Obsidian lasts as long as that one shows signs of life", async () => {
   const { start, watch, clock } = computer(), other = start(), here = start();
   const token = await other.pause.hold({ reason: "archiving" });
@@ -197,21 +205,27 @@ test("a hold of another running Obsidian lasts as long as that one shows signs o
   assert.equal(await here.pause.look(), null);
 });
 
-test("a hold whose process number now belongs to another program ends after two minutes", async () => {
-  const { start, watch, reuse } = computer(), before = start();
-  await before.pause.hold({ reason: "archiving" });
-  before.quit();
-  reuse(before.pid);
-  const { pause } = start();
-  await watch(pause, 1.5 * MINUTE);
-  assert.deepEqual(await asked(pause), ["archiving"]);
-  await watch(pause, MINUTE);
-  assert.equal(await pause.look(), null);
+test("a hold whose process number now belongs to another program counts as left behind after two minutes in which the computer is awake", async () => {
+  for (const [operationId, after] of [["", []], ["op-1", ["archiving (left)"]]]) {
+    const { clock, start, watch, reuse } = computer(), before = start();
+    await before.pause.hold({ reason: "archiving", operationId });
+    before.quit();
+    reuse(before.pid);
+    const { pause } = start();
+    await watch(pause, MINUTE);
+    clock.sleepComputer(8 * 60 * MINUTE);
+    await watch(pause, 0.5 * MINUTE);
+    assert.deepEqual(await asked(pause), ["archiving"]);
+    await watch(pause, MINUTE);
+    assert.deepEqual(await asked(pause), after);
+  }
 });
 
-test("a hold that could not be taken out of the file ends as soon as the file can be written again", async () => {
-  const { clock, disk, start, text } = computer(), { pause } = start();
-  const token = await pause.hold({ reason: "moving the store", operationId: "store", keep: true });
+test("a hold that could not be taken out of the file ends as soon as the file can be written again, with what the operation left behind before", async () => {
+  const { clock, disk, start, text } = computer(), before = start();
+  await before.pause.hold({ reason: "moving the store", operationId: "store" });
+  before.quit();
+  const { pause } = start(), token = await pause.hold({ reason: "moving the store", operationId: "store" });
   disk.faults.fail("writes", { path: /orbit-sync\.pause/, times: 4, code: "ENOSPC" });
   await clock.until(pause.release(token));
   assert.notEqual(text(), null);

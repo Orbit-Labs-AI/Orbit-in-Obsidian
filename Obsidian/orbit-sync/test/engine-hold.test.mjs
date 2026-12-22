@@ -55,7 +55,7 @@ test("a hold that cannot begin within half a minute is refused, and sync goes on
   team.lab.push("carol", { [NOTE]: "one\ntwo\nthree\n" });
   const merge = bob.faults.hold("git merge"), cycle = bob.sync();
   await clock.until(merge.reached);
-  await clock.until(assert.rejects(engine.hold("archiving", { operationId: "op", keep: true }), /has not finished its current step/));
+  await clock.until(assert.rejects(engine.hold("archiving", { operationId: "op" }), /has not finished its current step/));
   assert.equal(bob.disk.exists(PAUSE), false);
   merge.release();
   assert.equal((await cycle).state, "synced");
@@ -84,12 +84,12 @@ test("the pause of a member outlasts every hold, and a hold outlasts the member'
   const { bob, clock, engine, remote } = await device(t);
   await clock.until(engine.pause(0, "bob"));
   bob.write("notes/draft.md", "not yet\n");
-  const hold = await clock.until(engine.hold("moving the store", { keep: true }));
+  const hold = await clock.until(engine.hold("moving the store"));
   await clock.until(hold.release());
   assert.equal((await bob.sync()).state, "paused");
   assert.equal(bob.status().paused.by, "bob");
   assert.equal(remote("notes/draft.md"), null);
-  const next = await clock.until(engine.hold("moving the store", { keep: true }));
+  const next = await clock.until(engine.hold("moving the store"));
   await clock.until(engine.resume());
   assert.deepEqual([bob.status().state, bob.status().paused, bob.status().holds.length], ["paused", null, 1]);
   assert.equal(remote("notes/draft.md"), null);
@@ -131,14 +131,14 @@ test("a fetch or a push that hangs ends when something asks sync to stand still,
   }
 });
 
-test("after a crash sync waits for the recovery of an interrupted operation, and at most two minutes", async t => {
+test("after a crash sync waits for an interrupted operation for as long as it takes: until it is done again or the member resumes", async t => {
   for (const recovers of [true, false]) {
     const { bob, clock, remote } = await device(t);
     await clock.until(bob.engine.hold("archiving", { operationId: "op-1" }));
     bob.write("record.json", "planned\n");
     bob.restart();
     bob.start();
-    await clock.advance(MINUTE);
+    await clock.advance(30 * MINUTE);
     assert.equal(bob.status().state, "paused");
     assert.deepEqual(bob.status().holds.map(({ operationId, dead }) => [operationId, dead]), [["op-1", true]]);
     assert.equal(remote("record.json"), null);
@@ -148,27 +148,34 @@ test("after a crash sync waits for the recovery of an interrupted operation, and
       assert.equal(remote("record.json"), null);
       bob.write("record.json", "applied\n");
       await clock.until(hold.release());
-    }
-    await clock.advance(1.5 * MINUTE);
+      await clock.advance(MINUTE);
+    } else await clock.until(bob.engine.resume());
     assert.equal(bob.status().state, "synced");
     assert.equal(remote("record.json"), recovers ? "applied\n" : "planned\n");
     bob.stop();
   }
 });
 
-test("work that stopped half way keeps sync waiting until it is done again or the member resumes", async t => {
-  const { bob, clock, engine, remote } = await device(t);
-  const hold = await clock.until(engine.hold("moving the store", { operationId: "store", keep: true }));
+test("work that stopped half way shows at once that sync waits for it, and a retry that is refused changes nothing about that", async t => {
+  const { team, bob, clock, engine, remote } = await device(t), left = () => bob.status().holds.map(({ operationId, dead }) => [operationId, dead]);
+  const hold = await clock.until(engine.hold("moving the store", { operationId: "store" }));
   bob.write("half.md", "half\n");
   hold.leave();
-  bob.restart();
-  bob.start();
-  await clock.advance(30 * MINUTE);
-  assert.equal(bob.status().state, "paused");
-  assert.equal(remote("half.md"), null);
-  await clock.until(bob.engine.resume());
-  assert.equal(remote("half.md"), "half\n");
-  bob.stop();
+  await clock.settle();
+  assert.deepEqual(left(), [["store", true]]);
+  bob.faults.fail("writeFile", { path: ".git/orbit-sync.lock", code: "ENOSPC" });
+  await clock.until(assert.rejects(engine.hold("moving the store", { operationId: "store" }), /cannot write into the vault's Git folder/));
+  bob.faults.assertUsed();
+  assert.equal((await bob.sync()).state, "paused");
+  assert.deepEqual([left(), remote("half.md")], [[["store", true]], null]);
+  const again = await clock.until(engine.hold("moving the store", { operationId: "store" }));
+  assert.deepEqual(left(), [["store", false]]);
+  bob.write("half.md", "whole\n");
+  await clock.until(again.release());
+  assert.equal((await bob.sync()).state, "synced");
+  assert.equal(remote("half.md"), "whole\n");
+  assert.equal(bob.disk.exists(PAUSE), false);
+  team.noLocks();
 });
 
 test("while something holds sync, restoring, discarding and merging files is refused and Git maintenance is put off", async t => {

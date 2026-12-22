@@ -37,7 +37,7 @@ test("a plugin that holds sync while Orbit Sync still starts gets the hold as so
   const hold = await held;
   await hold.release();
   await plugin.api.releaseHold("op-1");
-  assert.deepEqual(engine.calls, [["archiving", { operationId: "op-1", keep: false }], ["release"], ["releaseHold", "op-1"]]);
+  assert.deepEqual(engine.calls, [["archiving", { operationId: "op-1" }], ["release"], ["releaseHold", "op-1"]]);
   plugin.unloadAll();
 });
 
@@ -84,14 +84,14 @@ test("a device on which sync is off still records the hold, so that turning sync
 test("the status names the work that sync waits for; work that stopped half way is explained in the panel, with Resume", async () => {
   const plugin = await loadPlugin(), engine = withEngine(plugin, holdingEngine());
   const at = Date.UTC(2026, 11, 22, 8, 0), work = "archiving, deleting or restoring documents";
-  engine.set({ state: "paused", paused: null, holds: [{ reason: work, operationId: "op-1", at, dead: false, keep: false }] });
+  engine.set({ state: "paused", paused: null, holds: [{ reason: work, operationId: "op-1", at, dead: false }] });
   assert.match(plugin.statusEl.getAttribute("aria-label"), /waits while Orbit is busy: archiving, deleting or restoring documents/);
   plugin.openPanel();
   const panel = panelOf(), hook = name => panel.querySelector(`[data-action="${name}"]`);
   assert.equal(panel.querySelector("[data-part=hold-stopped]"), null);
   assert.equal(hook("resume"), null);
-  engine.set({ holds: [{ reason: "moving its shared records", operationId: "store", at, dead: true, keep: true }] });
-  assert.match(panel.querySelector(".orbit-sync-panel-title").textContent, /did not finish moving its shared records/);
+  engine.set({ holds: [{ reason: work, operationId: "op-1", at, dead: true }] });
+  assert.match(panel.querySelector(".orbit-sync-panel-title").textContent, /did not finish archiving, deleting or restoring documents/);
   assert.match(panel.querySelector("[data-part=hold-stopped]").textContent, /so that the team does not receive half of it/);
   let resumed = 0;
   plugin.resume = async () => { resumed += 1; };

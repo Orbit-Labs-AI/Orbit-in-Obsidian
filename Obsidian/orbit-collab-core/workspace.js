@@ -1678,21 +1678,18 @@ class WorkspaceService {
     this.assertWrite();
     const actor = this.actor;
     await this.idle(actor);
-    const installed = this.app.plugins?.plugins?.["orbit-sync"], operationId = "history-compaction";
-    let halfDone = Boolean(installed?.api?.status?.()?.holds?.some(h => h.operationId === operationId));
+    const installed = this.app.plugins?.plugins?.["orbit-sync"], id = "history-compaction";
+    let isWhole = !installed?.api?.status?.()?.holds?.some(h => h.operationId === id);
     const run = () => compactMod().compactHistory(this.historyStore, {
-      dryRun, check: async () => this.assertActor(actor), prepare: () => { halfDone = true; return this.ensureFolder(place("historyPacks")); },
+      dryRun, check: async () => this.assertActor(actor), prepare: () => { isWhole = false; return this.ensureFolder(place("historyPacks")); },
     });
     if (dryRun) return run();
-    return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operationId, keep: true }, async ({ leave }) => {
+    return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operation: { id, isOver: () => isWhole } }, async () => {
       let res;
-      try { res = await run(); }
+      try { res = await run(); isWhole = true; }
       catch (e) {
         this.warn("history.compact-failed", { error: errName(e) });
-        if (halfDone) leave();
-        fail(installed && halfDone
-          ? t("History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again to finish it.", { error: errMsg(e) })
-          : errMsg(e));
+        fail(isWhole ? errMsg(e) : t("History compaction stopped before it finished: {error}. Run the compaction again to finish it.", { error: errMsg(e).replace(/[.。]$/, "") }));
       }
       if (res.removed || res.packs.length) {
         try { await this.audit({ action: "history-compacted", actor, packs: res.packs, records: res.records, bytes: res.bytes }); }

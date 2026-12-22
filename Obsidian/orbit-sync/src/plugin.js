@@ -57,7 +57,7 @@ const githubRepoOf = url => { const m = GITHUB_REMOTE.exec(String(url || "").tri
 const pathList = v => (Array.isArray(v) ? v.filter(i => typeof i === "string" && i) : null);
 const listsOf = d => ({ added: pathList(d?.added), modified: pathList(d?.modified), deleted: pathList(d?.deleted) });
 const freshProbe = () => ({ last: new Map(), ignored: 0, refused: false });
-const stoppedHold = info => (info.holds || []).find(h => h.dead && h.keep) || null;
+const stoppedHold = info => (info.holds || []).find(h => h.dead && h.operationId) || null;
 const bytesText = b => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
 const clock = at => {
   try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); }
@@ -204,7 +204,7 @@ class SyncPanel extends Modal {
     const stopped = stoppedHold(info);
     if (stopped) {
       add("hold-stopped", [stopped.reason], b => drawNotice(b, t(
-        "Orbit did not finish {work}. Sync stays paused, so that the team does not receive half of it. Do it again to finish it, or resume to share what is there now.",
+        "Orbit did not finish {work}. Sync stays paused, so that the team does not receive half of it. If this does not end by itself within a few minutes, do it again, or resume to share what is there now.",
         { work: t(stopped.reason) },
       ), "mod-warning"));
     }
@@ -1299,11 +1299,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     catch (e) { if (e?.code === "ENOENT" || Number.isInteger(e?.code)) return null; throw e; }
     return engine;
   }
-  async hold(reason, { operationId = "", keep = false } = {}) {
-    if (typeof reason !== "string" || !reason.trim() || typeof operationId !== "string") refuse("hold takes a reason, and optionally an operationId and keep.");
+  async hold(reason, { operationId = "" } = {}) {
+    if (typeof reason !== "string" || !reason.trim() || typeof operationId !== "string") refuse("hold takes a reason, and optionally an operationId.");
     try {
       const engine = await this.engineToHold();
-      return engine ? await engine.hold(reason, { operationId, keep: keep === true }) : { release: async () => {}, leave() {} };
+      return engine ? await engine.hold(reason, { operationId }) : { release: async () => {}, leave() {} };
     } catch (e) {
       if (e?.code === "NOT_READY") throw e;
       this.reportFailure("sync.hold-refused", e, { reason });

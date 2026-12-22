@@ -16,7 +16,8 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
 const { isContentId, folderId, isFolderEntry, idIn, isNamed, identify } = require("./document-identity");
 const { identifyFile, filesBelow, surveyOf, addFiles, filesAt, changedFiles, changedSince, markOf, stampOf, markAt } = require("./document-survey");
-const { withSyncHold } = require("./sync-hold");
+const { withSyncHold, settleHold } = require("./sync-hold");
+const { stateOnDisk } = require("./operation-state");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 
@@ -25,6 +26,7 @@ const F = Object.freeze, S = s => s.split(" ");
 const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5, RESUME_RETRY_MS = 6e4;
 const SEEN = "seen", MAX_DOCUMENTS = 5000, MAX_PAGE_CHARS = 3e6, CLOCK_SLACK_MS = 6e4;
 const HOLD_REASON = "archiving, deleting or restoring documents";
+const leftBehind = holds => A(holds).filter(h => h.dead && h.operationId && h.reason === HOLD_REASON);
 const DEF_EX = ["Archive", "私有", "系统/私有"], MEMBER_MARKER = "orbit-member-folder.json";
 const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
 const ACT_FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/, REG_ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -870,7 +872,7 @@ class LifecycleService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
-      rev: 0, tick: 0, lC: new Map(), known: new Map(), strange: new Map(), emptied: new Set(), refs: [], monitorValue: null,
+      rev: 0, tick: 0, lC: new Map(), known: new Map(), strange: new Map(), emptied: new Set(), triedAt: new Map(), refs: [], monitorValue: null,
     });
   }
   monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
@@ -928,6 +930,7 @@ class LifecycleService {
     }
     if (typeof this.app?.workspace?.on === "function") {
       this.lRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.lC.clear(); this.tIdx = null; this.announce(); this.sched(); });
+      this.sRef = this.app.workspace.on("orbit-sync:changed", info => { if (!this.tm && leftBehind(info?.holds).length) this.sched(); });
     }
     await this.ensureLoaded();
     await this.reconcile();
@@ -937,7 +940,7 @@ class LifecycleService {
   sched(d = 2000) {
     if (this.disposed) return;
     clearTimeout(this.tm);
-    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).catch(() => {}); }, d);
+    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).then(() => this.settleHolds()).catch(() => {}); }, d);
   }
   announce() {
     if (this.disposed || this.aTm) return;
@@ -1075,15 +1078,20 @@ class LifecycleService {
     this.applying = p;
     try { return await p; } finally { if (this.applying === p) this.applying = null; }
   }
-  async withSync(work, { operationId = "" } = {}) {
-    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operationId }, work); }
-    catch (e) { if (e?.beforeWork && !this.tm) this.sched(RESUME_RETRY_MS); throw e; }
-  }
-  async settleHolds() {
-    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api, pending = new Set(pendingOn(this.operations(), this.device()).map(o => o.id));
-    for (const h of A(safe(() => sync?.status?.()?.holds, []))) {
-      if (h.dead && h.operationId && h.reason === HOLD_REASON && !pending.has(h.operationId)) try { await sync.releaseHold(h.operationId); } catch {}
+  async isOver(id) { return await stateOnDisk(this.app.vault.adapter, id) !== "planned"; }
+  async withSync(work, { operationId, isOver = () => this.isOver(operationId) }) {
+    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operation: { id: operationId, isOver } }, work); }
+    catch (e) {
+      if (!this.tm) this.sched(RESUME_RETRY_MS);
+      if (e?.syncWaits && !(e instanceof Halted)) e.message = t("Orbit could not finish this yet and tries again by itself: {error}", { error: e.message });
+      throw e;
     }
+  }
+  leftHolds() { return leftBehind(safe(() => this.app.plugins.plugins["orbit-sync"].api.status().holds, [])); }
+  async settleHolds() {
+    if (this.disposed) return;
+    if (!this.applying && this.actor()) for (const { operationId: id } of this.leftHolds()) await settleHold(this.app, { id, isOver: () => this.isOver(id) }).catch(() => {});
+    if (!this.tm && this.leftHolds().length) this.sched(RESUME_RETRY_MS);
   }
 
   async retry(id) {
@@ -1516,6 +1524,8 @@ class LifecycleService {
     if (!a) return;
     for (const op of pendingOn(this.operations(), dev)) {
       if (this.disposed || this.applying) return;
+      if (Math.abs(Date.now() - (this.triedAt.get(op.id) || 0)) < RESUME_RETRY_MS) continue;
+      this.triedAt.set(op.id, Date.now());
       try {
         const d = await this.withLock(() => this.run(op));
         await this.monitor()?.record({
@@ -1716,6 +1726,7 @@ class LifecycleService {
       }
       return { dryRun: true, operations: want.map(({ op }) => op.id), moves, missing: miss.map(x => x.to), items, attachments };
     }
+    let isHalfBack = false;
     const actor = this.actor(), operations = await this.withLock(() => this.withSync(async () => {
       this.assertGoing(actor);
       await this.current();
@@ -1734,6 +1745,7 @@ class LifecycleService {
         for (const p of plans) out.push(await this.undo(p.op, p));
       } catch (e) {
         if (!out.length && !(e instanceof Halted)) for (const x of moved.reverse()) try { await this.actFile(x.to, x.from); } catch {}
+        isHalfBack = out.length > 0 || moves.some(x => x.from && !this.exists(x.from));
         throw e;
       }
       for (const d of emptied) await this.dropEmpty(d);
@@ -1742,7 +1754,7 @@ class LifecycleService {
         await this.reviveMore(back, new Set(want.map(({ op }) => op.id)), await this.graph());
       } catch {}
       return out;
-    }, { operationId: newId() }));
+    }, { operationId: newId(), isOver: () => !isHalfBack }));
     await this.reconcile().catch(() => {});
     return { dryRun: false, operations };
   }
@@ -1960,7 +1972,7 @@ class LifecycleService {
     clearTimeout(this.aTm);
     this.monitorValue?.dispose();
     this.refs.splice(0).forEach(r => this.app?.workspace?.offref?.(r));
-    if (this.lRef) this.app?.workspace?.offref?.(this.lRef);
+    for (const r of [this.lRef, this.sRef]) if (r) this.app?.workspace?.offref?.(r);
     for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.known, this.strange, this.emptied]) m.clear();
   }
 }

@@ -88,8 +88,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Finishing the current step before pausing": "完成当前步骤后暂停",
   "Sync waits while Orbit is busy: {work}": "Orbit 正在{work}，完成后自动继续同步",
   "Sync paused: Orbit did not finish {work}": "同步已暂停：{work}没有完成",
-  "Orbit did not finish {work}. Sync stays paused, so that the team does not receive half of it. Do it again to finish it, or resume to share what is there now.":
-    "{work}中途停下，没有完成。同步保持暂停，免得团队收到一半的结果。请重新执行一次来完成它；点「恢复」会把现在的状态直接同步给团队。",
+  "Orbit did not finish {work}. Sync stays paused, so that the team does not receive half of it. If this does not end by itself within a few minutes, do it again, or resume to share what is there now.":
+    "{work}中途停下，没有完成。同步保持暂停，免得团队收到一半的结果。如果几分钟后还没有自动完成，请重新执行一次；点「恢复」会把现在的状态直接同步给团队。",
   "archiving, deleting or restoring documents": "归档、删除或恢复文档",
   "moving its shared records": "迁移共享记录",
   "cleaning up shared files": "清理共享文件",
