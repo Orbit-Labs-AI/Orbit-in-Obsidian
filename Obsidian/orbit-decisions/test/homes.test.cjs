@@ -183,8 +183,48 @@ describe("the block index of decision placements (homes.js)", () => {
     assert.equal(world.gitCalls.filter(call => call.startsWith("fileLog")).length, 45, "checked paths are never read again");
   });
 
-  it("a Git read that fails is reported to diagnostics with counts only, and the path is not read again", async () => {
-    const world = createWorld({ decisions: [ID_A], deleted: ["Notes/secret plan.md"], gitTexts: { "Notes/secret plan.md": "x" } });
+  it("deleting a restored page keeps its placements, but restoring it without the block clears them", async () => {
+    const path = "Notes/vote.md", note = { text: fence(ID_A), sections: [{ type: "code" }] };
+    const world = createWorld({ decisions: [ID_A], deleted: [path] });
+    const homes = new world.homes.DecisionHomes(world.plugin);
+    for (let i = 0; i < 2; i++) {
+      const file = world.addFile(path, note);
+      await homes.index(file);
+      assert.ok(!homes.bound(ID_A));
+      world.files.delete(path);
+      assert.ok(homes.remove(file));
+      assert.equal(homes.stamps.has(path), false);
+      await homes.fromGit();
+      assert.equal(homes.bound(ID_A)?.path, path);
+    }
+    assert.equal(world.gitInstances, 0);
+    homes.dispose();
+    const restarted = new world.homes.DecisionHomes(world.plugin);
+    assert.equal(restarted.bound(ID_A)?.path, path);
+    world.addFile(path, { ...note, text: fence(ID_B) });
+    await restarted.scan();
+    assert.ok(!restarted.ids().has(ID_A));
+    assert.deepEqual(restarted.ids().get(ID_B), [path]);
+  });
+
+  it("a successful Git lookup covers one deletion, not an earlier build's failed lookup or a later deletion of the same path", async () => {
+    const path = "Notes/old.md", gitTexts = { [path]: "No block" };
+    const world = createWorld({ decisions: [ID_A], deleted: [path], gitTexts, stored: { schema: 1, checked: [path] } });
+    const homes = new world.homes.DecisionHomes(world.plugin);
+    await homes.fromGit();
+    assert.equal(world.gitInstances, 1);
+    homes.dispose();
+    const restarted = new world.homes.DecisionHomes(world.plugin);
+    await restarted.fromGit();
+    assert.equal(world.gitInstances, 1);
+    gitTexts[path] = fence(ID_A);
+    world.api.documentLifecycle.status = () => ({ state: "deleted", at: 7, commit: "a".repeat(40) });
+    assert.ok(await restarted.fromGit());
+    assert.equal(restarted.bound(ID_A)?.at, 7);
+  });
+
+  it("a failed Git read reports counts only and retries at the next start, not in the same session", async () => {
+    const world = createWorld({ decisions: [ID_A], deleted: ["Notes/secret plan.md"], gitTexts: { "Notes/secret plan.md": fence(ID_A) } });
     const homes = new world.homes.DecisionHomes(world.plugin);
     homes.lastText = async () => { throw new Error("fatal: bad object"); };
     assert.equal(await homes.fromGit(), false);
@@ -192,7 +232,11 @@ describe("the block index of decision placements (homes.js)", () => {
     assert.deepEqual(reported, [["warn", "decisions.homes-git-reads-failed", { paths: 1, failures: 1 }]]);
     assert.equal(JSON.stringify(world.logged).includes("secret plan"), false, "no note path or text reaches diagnostics");
     assert.equal(await homes.fromGit(), false);
-    assert.equal(homes.checked.has("Notes/secret plan.md"), true);
+    assert.equal(world.gitInstances, 1);
+    homes.dispose();
+    const next = new world.homes.DecisionHomes(world.plugin);
+    assert.ok(await next.fromGit());
+    assert.equal(next.bound(ID_A)?.path, "Notes/secret plan.md");
   });
 
   it("a missing Git is probed once per session", async () => {

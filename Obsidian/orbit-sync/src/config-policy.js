@@ -6,7 +6,10 @@ const { isObj, UNSAFE } = require("./git");
 
 const SCHEMA = 1, SHARED_ROOT = `${AGENT_FOLDERS.tools[0].toLowerCase()}/${TEAM_CONFIG}`;
 const SYNC_FILE = `${SHARED_ROOT}/sync.json`, SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
-const MANAGED_FILES = Object.freeze({ sync: "sync.json", layout: "layout.json", protection: "protection.json", access: "access.json" });
+const MANAGED_FILES = Object.freeze({
+  sync: "sync.json", layout: "layout.json", protection: "protection.json", access: "access.json",
+  projects: "projects.json", registries: "registries.json",
+});
 const DEFAULT_MAINTAINERS = Object.freeze([]);
 const CONFIG_FILES = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
 const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]), THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);

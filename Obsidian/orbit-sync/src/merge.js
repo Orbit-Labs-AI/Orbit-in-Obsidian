@@ -392,13 +392,17 @@ function isCopyOf(copy, path) {
   return copy.startsWith(before) && copy.endsWith(after) && /^[^/]+ \d{4}-\d\d-\d\d \d{4}$/.test(copy.slice(before.length, copy.length - after.length));
 }
 
+function passageAt(text, from, to) {
+  return {
+    from, to, quote: text.slice(from, to),
+    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT),
+  };
+}
+
 function locate(text, from, to) {
   from = Math.min(from, text.length);
   to = Math.min(Math.max(from, to), text.length);
-  return {
-    line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
-    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT),
-  };
+  return { line: text.slice(0, from).split("\n").length - 1, ...passageAt(text, from, to) };
 }
 const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", ...extra });
 
@@ -439,4 +443,4 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
 
-module.exports = { mergeFile, mergeNote, mergeText, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, passageAt, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

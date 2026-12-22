@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { VERSIONS, createConflicts, notices } = require("./conflict-vault.cjs");
+const { FOLDER, VERSIONS, createConflicts, notices } = require("./conflict-vault.cjs");
 const { t: say } = require("../../orbit-core/runtime/i18n");
 
 const PASSAGE = "notes/passage.md", PROPERTY = "notes/property.md", DELETED = "notes/deleted.md", SETTING = "data/plan.json", PICTURE = "img/plan.png";
@@ -63,6 +63,19 @@ for (const [name, rewrite] of [
     assert.ok(c.closed(DELETED), "keeping the file closes the conflict");
   });
 }
+
+test("a record that moved with the store's layout still knows what its conflict left", async t => {
+  const c = await createConflicts(t), moved = "Collaboration/state/conflicts", name = `${c.record(DELETED).id}.json`;
+  c.plugin.conflictFolders = () => [FOLDER, moved];
+  c.put(DELETED, "# Spec\n\nMine, and more.\n");
+  c.put(`${moved}/${name}`, c.text(`${FOLDER}/${name}`));
+  await c.app.vault.adapter.remove(`${FOLDER}/${name}`);
+  await c.engine.git.run(["add", "-A"]);
+  await c.engine.git.run(["commit", "-q", "-m", "the new layout"]);
+  await c.store.load();
+  await assert.rejects(c.choose(DELETED, "theirs"), CHANGED);
+  assert.match(c.text(DELETED), /and more/);
+});
 
 test("a file that is still there after its deletion was asked for leaves the conflict open", async t => {
   const c = await createConflicts(t);

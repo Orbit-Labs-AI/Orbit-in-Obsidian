@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-08
+updated: 2026-12-23
 origin: agent
 status: review
 ---
@@ -100,11 +100,17 @@ A click never ends the selection: it ends only with Escape, the ×, a new select
 3. A long quote is folded: click it, or choose **Show the whole passage**, to read all of it in place; click again to fold it.
 4. On a card, choose **Reply**, **Resolve** or **Show in the note**, also by keyboard.
 
-While the sidebar is open, the margin beside the note steps aside, and the page's **Comments** button brings the sidebar to this note; the margin comes back as soon as the right sidebar shows something else, such as Orbit Notify. A thread whose note no longer exists still opens, with the passage it was written on and a line that says the note is gone. A comment follows its passage through the note's history: when the passage is rewritten, the comment stays with what replaced it, its card says **Changed since the comment** (and no longer **Passage moved**), and **Show changes** shows the passage then and now with a link to the Edit history since then. When you commented on a few words and their sentence is rewritten, the comment moves to the whole paragraph (or list item, heading or table) and says so. Following ends only when the passage's block is removed, its structure is broken (for example a table loses its header separator) or the note is deleted; the card then says **Following ended**, with the version and the reason, and keeps the last followed text. If the text comes back, following resumes. Where no history can be read, a comment whose passage is gone shows as detached; Orbit never moves it onto other text that only looks similar.
+While the sidebar is open, the margin beside the note steps aside, and the page's **Comments** button brings the sidebar to this note; the margin comes back as soon as the right sidebar shows something else, such as Orbit Notify. A thread whose note no longer exists still opens, with the passage it was written on and a line that says the note is gone. A comment follows its passage through the note's history: when the passage is rewritten, the comment stays with what replaced it, its card says **Changed since the comment** (and no longer **Passage moved**), and **Show changes** shows the passage then and now with a link to the Edit history since then. When you comment on just a few words, Orbit looks for those words first. If a rewrite removes them but leaves a clear replacement for the enclosing paragraph, list item, heading or table, the comment expands to that block and says so. If two passages fit equally well, Orbit keeps the last text it could identify and tells you the location is uncertain. You can use **Change range** to select the right one. Removing the passage, breaking its structure or deleting the note also stops tracking. The card shows **Following ended**, the version and the reason. A section needs its own heading back; the title of the note does not take its place. Tracking resumes when Orbit can identify the passage again. If history is unavailable, Orbit checks the text and context instead.
+
+**Change range** also works on resolved discussions. If you choose another passage, the discussion stays there when someone reopens it. After a rename, the discussion waits for Orbit to identify the new location rather than attaching to a new note with the old name.
 
 **Copy a comment.** Select text in a comment and press Cmd+C on macOS or Ctrl+C on Windows or Linux to copy a passage. To copy a whole comment or reply, choose **Copy comment** on the margin card, in the thread, or in the notification. It copies the original Markdown, including links, line breaks and text beyond the preview.
 
 **See the version a comment was written on.** **Edit history** opens the note's changes in a tab beside the note: one node per change with its author and time, the diff of the selected changes, and a button that highlights the change in the note. Every comment and reply remembers the version and the passage it was written on, so the history marks that version and lists the comments written on it, also for text that was not committed yet.
+
+**Since last look** includes edits that arrived after you viewed the note, even if a teammate wrote them offline hours earlier. **Last 7 days** uses the date of the edit.
+
+If the page for a vote or review is deleted, its discussion leaves **Posts** and becomes read-only, including for agents. Restore the page to continue the discussion.
 
 **Agents.** Agents read and write comments through the agent bridge with their operator's rights. Their comments carry three tags: @Harness/Model, @Agent and @operator.
 
@@ -147,6 +153,7 @@ Team vaults generate plenty of background Git commits, yet only a handful requir
 
 - **To-do queue**: Surfaces work waiting specifically on *you*—task assignments, missing or upcoming deadlines, agent-page and document reviews, open votes awaiting your ballot, sync conflicts, and suite release updates—with inline actions that complete them. Page reviews show the full note title, wrapping it to fit the sidebar.
 - **Deduplicated activity feed**: Lists `@login` and `@all` mentions once as news (never clogging your To-do list) and condenses finished Git editing sessions, comment replies, and decision outcomes into readable cards while filtering out sleep-wake hiccups. Activity you read stays read: a row older than 30 days counts as read, so what you read last month does not come back as new.
+- **Send this page's mentions again**: If you have permission, choose **Send mentions again** from the note’s file menu. Orbit adds one page comment mentioning the recipients without editing the note. If the note changes before you send, review it and try again.
 - **Pull requests from Orbit Projects**: With **Orbit Projects** connected to GitHub, pull requests that ask you for a review appear under **Reviews** in To-do with a **Review requested** chip and an **Open item** button, and news of your own pull requests appears in Activity as **Pull request**. These rows stay on this device.
 
 At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds. Each section opens with 30 rows and loads older ones when you scroll to its end.

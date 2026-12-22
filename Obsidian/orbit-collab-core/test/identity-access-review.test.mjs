@@ -313,6 +313,13 @@ function makeOverrides() {
   };
 }
 
+async function documentsReady(plugin) {
+  plugin.layoutConfirmed = true;
+  await plugin.refreshAdmins();
+  const { taskStoreOf } = require(path.join(coreCollabDir, "document-store.js"));
+  await taskStoreOf(plugin.app).reload();
+}
+
 function loadIdentityPlugin(app, obsidian, opts = {}) {
   const source = fs.readFileSync(path.join(identitySrcDir, "plugin.js"), "utf8");
   const mod = { exports: {} };
@@ -897,6 +904,7 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       await p2.restore("rcpt-1");
       assert.deepEqual(createdDocs.map(d => d.docPath), ["Agent/collaboration/decisions/dec-orphan.md"]);
 
+      await documentsReady(p2);
       p2.badgeEl = makeElement("button");
       app2.workspace.getActiveFile = () => app2.vault.getAbstractFileByPath("Notes/high-owner.md");
       p2.renderDocumentBadge();
@@ -1585,6 +1593,7 @@ test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creatin
   await plugin.refresh({ identity: true });
   await plugin.access.load();
   await plugin.access.ready();
+  await documentsReady(plugin);
 
   const workspaceCalls = [];
   const origWs = plugin.workspaceService;

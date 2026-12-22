@@ -4,7 +4,7 @@ const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText, plainTitle, reviewPage, documentLifecycle } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath } = require("../../orbit-core/collab/personal-tasks");
+const { isPersonalTaskPath } = require("../../orbit-core/collab/task-note-format");
 const { boardKindOf } = require("../../orbit-core/collab/properties");
 const { sameText } = require("../../orbit-core/collab/activity");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
@@ -578,12 +578,15 @@ class BulletinView extends ItemView {
   }
   drawRow(parent, row, { sub = false } = {}) {
     const unitsNow = this.folderUnits || 22;
-    const cacheKey = !sub && row.key ? [
-      language(), row.key,
-      `${row.type}:${row.at}:${row.count || 0}:${row.added || 0}:${row.removed || 0}:${row.sentence || ""}:${row.removedSentence || ""}:${row.members?.length || 0}`,
-      row.path ? feed.pageTitle(row.path, this.repeated || new Set()) : "",
-      row.login ? displayName(row.login, this.data?.roster || []) : "",
-    ].join("\0") : "";
+    const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
+    const actor = row.login ? displayName(row.login, roster) : t("Someone");
+    const isAgent = !sub && row.type !== "files" && row.type !== "attachment" && row.path && safely(() => {
+      const f = fileOf(this.app, row.path);
+      return Boolean(f && require("../../orbit-core/collab/document-metadata").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
+    }, false);
+    const cacheKey = !sub && row.key ? JSON.stringify([
+      language(), row.key, row.type, row.at, row.login, row.id, row.path, actor, isAgent, said,
+    ]) : "";
     if (cacheKey) {
       const cached = this.rowNodes.get(cacheKey);
       if (cached && !cached.isConnected) {
@@ -599,7 +602,6 @@ class BulletinView extends ItemView {
         return cached;
       }
     }
-    const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
     let el;
     const liveRow = () => this.rowData.get(el) || row;
     const opens = said.open === true ? e => this.activate(liveRow(), e) : said.open === "toggle" ? () => this.toggle(liveRow(), el) : null;
@@ -624,15 +626,11 @@ class BulletinView extends ItemView {
     const sentence = kit.cell(el, "mod-title orbit-notify-feed-title"), span = (cls, txt) => kit.el(sentence, "span", cls, txt);
     if (sub) span("orbit-notify-feed-item", feed.pageTitle(row.path, this.repeated));
     else {
-      span("orbit-notify-feed-actor", row.login ? displayName(row.login, roster) : t("Someone"));
+      span("orbit-notify-feed-actor", actor);
       const [before, after = ""] = t(said.verb, { ...said.values, item: "\0" }).split("\0");
       if (before.trim()) span("orbit-notify-feed-verb", before.trim());
       if (said.item) span(`orbit-notify-feed-item${[...said.item].length > 3 ? " is-long" : ""}`, said.item);
       if (after.trim()) span("orbit-notify-feed-verb", after.trim());
-      const isAgent = row.type !== "files" && row.type !== "attachment" && row.path && safely(() => {
-        const f = fileOf(this.app, row.path);
-        return Boolean(f && require("../../orbit-core/collab/document-metadata").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
-      }, false);
       if (isAgent) {
         const mark = span("orbit-notify-feed-agent");
         sa(mark, "aria-label", t("Written by an agent"));
@@ -777,7 +775,13 @@ class BulletinView extends ItemView {
 class Bulletin {
   bulletinState() { return this.device?.bulletin || bulletinState(null); }
   saveBulletin(patch) { this.saveDevice({ bulletin: bulletinState({ ...this.bulletinState(), ...patch }) }, { quiet: true }); }
-  bulletinChecks() { return (this.bulletinCheckCache ||= new BoundedMap(4000)); }
+  bulletinChecks() {
+    const cache = this.bulletinCheckCache ||= new BoundedMap(4000), skipped = new Set();
+    return {
+      has: key => skipped.has(key) || cache.has(key), get: key => cache.get(key),
+      set: (key, value) => cache.set(key, value), skip: key => skipped.add(key),
+    };
+  }
   requireActor() {
     const api = this.provider(), actor = api?.getActor?.() || "";
     if (api && (!actor || !this.sameIdentity(actor, api))) throw new Error(ERR.identity);
@@ -874,7 +878,14 @@ class Bulletin {
     if (!rows.length) return;
     const specs = new Set();
     for (const r of rows) { if (r.type === "edited") specs.add(`${r.base}:${r.start}`); specs.add(`${r.last}:${r.gitPath}`); }
-    const blobs = await this.readBlobs([...specs]).catch(() => null);
+    const blobs = await this.readBlobs([...specs]).catch(error => {
+      this.logger?.warn?.("notify.bulletin-versions", { error: error?.name || "Error" });
+      return null;
+    });
+    if (!blobs) {
+      for (const row of rows) checks.skip?.(editKey(row));
+      return;
+    }
     for (const r of rows) {
       const after = blobs?.get(`${r.last}:${r.gitPath}`)?.text;
       if (r.type === "created") { checks.set(editKey(r), typeof after === "string" ? { body: true, ...feed.whatChanged(null, after) } : { body: true }); continue; }
@@ -910,7 +921,9 @@ class Bulletin {
     if (api && !store) throw new Error(ERR.identity);
     if (!at) throw new Error(ERR.noGit);
     const now = head && Number.isSafeInteger(seenAt) && seenAt > 0 ? Math.min(seenAt, Date.now()) : Date.now();
-    if (store) store.setMany({ "visit:head": at, "visit:at": now });
+    const previous = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
+    if (Number.isSafeInteger(previous) && previous > now) return;
+    if (store) store.setMany({ "visit:head": at, "visit:at": now }, now);
     else this.saveDevice({ bulletinVisit: { head: at, at: now } }, { quiet: true });
   }
   async openBulletinItem(row, event = null) {

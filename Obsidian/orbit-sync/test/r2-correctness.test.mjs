@@ -36,15 +36,15 @@ test("SL-P0-1 & SL-P1-1: untrusted new .gitattributes is masked with empty file 
     assert.match(attrOut, /eol: unspecified/);
     fs.mkdirSync(path.join(s.maint, "assets"), { recursive: true });
     fs.writeFileSync(path.join(s.maint, "assets/pic.png"), PICTURE);
-    const eng = engineFor(s, s.maint, { hooks: { verifyObsidian: (ps, before) => cs.verifyPulledObsidian(ps, before) } });
-    eng.localRolledBack.set(".gitattributes", execFileSync("git", ["rev-parse", "HEAD:.gitattributes"], { cwd: s.maint, env: s.env, encoding: "utf8" }).trim());
+    const eng = engineFor(s, s.maint, { hooks: { settleConfig: input => cs.settleConfig(input) } });
     eng.touch("assets/pic.png");
     await eng.cycle("change");
     const stored = execFileSync("git", ["cat-file", "blob", "collab:assets/pic.png"], { cwd: s.remote, env: s.env });
     assert.deepEqual(stored, PICTURE);
 
     fs.writeFileSync(path.join(s.maint, ".gitattributes"), "* text\n");
-    const heldOk = await cs.restoreTrusted(".gitattributes", "bob");
+    await cs.held.drop([".gitattributes"]);
+    const heldOk = await cs.restoreTrusted(".gitattributes");
     assert.equal(heldOk, false);
     assert.ok(cs.problems.has("untrusted-.gitattributes"));
 
@@ -52,7 +52,8 @@ test("SL-P0-1 & SL-P1-1: untrusted new .gitattributes is masked with empty file 
     fs.writeFileSync(target, "keep-secret\n");
     fs.rmSync(path.join(s.maint, ".gitattributes"));
     fs.symlinkSync(target, path.join(s.maint, ".gitattributes"));
-    const symOk = await cs.maskCommittedGitattributes(".gitattributes");
+    await cs.held.drop([".gitattributes"]);
+    const symOk = await cs.restoreTrusted(".gitattributes");
     assert.equal(symOk, true);
     assert.equal(fs.lstatSync(path.join(s.maint, ".gitattributes")).isSymbolicLink(), false);
     assert.equal(fs.readFileSync(path.join(s.maint, ".gitattributes"), "utf8"), "");

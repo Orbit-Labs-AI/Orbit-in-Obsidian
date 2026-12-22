@@ -2,8 +2,8 @@
 
 const { trimTrailingSpace } = require("../ui/diff");
 const { digest } = require("../markdown/markdown");
-const { extentOf } = require("./structure");
-const { LINE_EVIDENCE, TEXT_EVIDENCE, letters, layoutOf, parsedOf, leavesOf, rowsWithin, mapVersions, placeOf, tracesOf, pieceOf, pairsOf, linksOf, isKnown, isPlaced, sourceOf, blockTexts } = require("./version-map");
+const { extentOf, isProse } = require("./structure");
+const { LINE_EVIDENCE, TEXT_EVIDENCE, letters, layoutOf, parsedOf, leavesOf, rowsWithin, mapVersions, placeOf, tracesOf, repeatedRow, inSplit, pieceOf, pairsOf, linksOf, isKnown, isPlaced, sourceOf, blockTexts } = require("./version-map");
 
 const TRACK_RULES = Object.freeze({
   C1: "Edits outside the passage shift it.",
@@ -21,7 +21,6 @@ const TRACK_RULES = Object.freeze({
   R2: "A broken structure is repaired around its watched lines.",
   R3: "A deleted note returns with its last followed text in one place.",
 });
-const PROSE = new Set(["paragraph", "item", "quote"]);
 const STRICT = new Set(["table", "code", "math", "callout", "embed", "list", "heading", "footnote", "html", "comment", "rule"]);
 const REACH = 64, CLEAR_LEAD = 3, PLACES_MAX = 200, TRAIL_MAX = 200, WORD = /[A-Za-z0-9_]/;
 
@@ -137,11 +136,10 @@ function replacement(map, span, kind) {
   const { gone, fresh } = pairsOf(map, x.gap), now = fresh.filter(y => y.weight);
   if (!now.length || gone.some(z => z.weight && !mine.has(z))) return null;
   const [from, to] = [now[0].from, now[now.length - 1].to], block = parsedOf(map.after).blocks.findLast(b => b.kind === kind && b.from <= from && to <= b.to);
-  return block && !PROSE.has(kind) ? { from, to, rule: "C2" } : null;
+  return block && !isProse(kind) ? { from, to, rule: "C2" } : null;
 }
 
-function lossOf(map, span, again) {
-  if (again?.tie) return { lost: "ambiguous" };
+function lossOf(map, span) {
   const x = pieceOf(map, rowsWithin(map.before, span.from, span.to)[0]);
   return { lost: x && pairsOf(map, x.gap).fresh.some(y => y.weight) ? "replaced" : "removed" };
 }
@@ -164,36 +162,32 @@ function isCopy(map, place, kind) {
   return Boolean(block) && blockTexts(map.before).has(map.after.text.slice(block.from, block.to));
 }
 
-function seekBlock(map, span, kind) {
-  const core = coreOf(map.before, span, kind), best = gathered(map, core);
+function seek(map, span, kind) {
+  const core = coreOf(map.before, span, kind), best = repeatedRow(map, core) || gathered(map, core);
   if (best?.tie) return { lost: "ambiguous" };
   if (best && best.share >= 1) return { from: best.from, to: best.to, rule: best.moved ? "C4" : best.same ? "C1" : "C2" };
   const again = standsAgain(map, core);
-  if (again?.from >= 0 && (again.weight >= TEXT_EVIDENCE || isWhole(map.after, again, kind))) return { from: again.from, to: again.to, rule: "C4" };
-  if (best && (best.share >= 0.5 || !isCopy(map, best, kind))) return { from: best.from, to: best.to, rule: best.moved ? "C4" : "C2" };
-  return (!again?.tie && replacement(map, core, kind)) || lossOf(map, core, again);
-}
-
-function seekText(map, span) {
-  const best = gathered(map, span);
-  if (best?.tie) return { lost: "ambiguous" };
-  if (best && best.share >= 1) return { from: best.from, to: best.to, rule: best.moved ? "C4" : best.same ? "C1" : "C2" };
-  const again = standsAgain(map, span);
-  if (again?.from >= 0) return { from: again.from, to: again.to, rule: "C4" };
+  if (again?.tie) return { lost: "ambiguous" };
+  if (again && (!kind || again.weight >= TEXT_EVIDENCE || isWhole(map.after, again, kind))) return { from: again.from, to: again.to, rule: "C4" };
+  if (kind) {
+    if (best && (best.share >= 0.5 || !isCopy(map, best, kind))) return { from: best.from, to: best.to, rule: best.moved ? "C4" : "C2" };
+    return replacement(map, core, kind) || lossOf(map, core);
+  }
+  const split = inSplit(map, span);
+  if (split) return split.tie ? { lost: "ambiguous" } : { ...split, rule: "C1" };
   if (best && (best.lines || (best.share >= 0.5 && best.to - best.from <= 3 * (span.to - span.from) + 20))) return { from: best.from, to: best.to, rule: best.moved ? "C4" : "C2" };
   const anew = rewritten(map, span);
   if (anew) return anew;
-  if (again) return { lost: "ambiguous" };
   const block = leavesOf(map.before)[rowsWithin(map.before, span.from, span.to)[0]];
-  if (!block) return lossOf(map, span, null);
-  const found = seekBlock(map, { from: block.from, to: block.to }, block.kind);
+  if (!block) return lossOf(map, span);
+  const found = seek(map, block, block.kind);
   return found.lost ? found : { ...found, rule: "C7", kind: block.kind };
 }
 
 function blockFor(layout, from, to, kind) {
   let best = null, size = Infinity, most = 0;
   for (const block of parsedOf(layout).blocks) {
-    if (block.kind !== kind && !(PROSE.has(kind) && PROSE.has(block.kind))) continue;
+    if (block.kind !== kind && !(isProse(kind) && isProse(block.kind))) continue;
     const shared = Math.min(to, block.to) - Math.max(from, block.from), length = block.to - block.from;
     if (shared > most || (shared === most && best && length < size)) { best = block; size = length; most = shared; }
   }
@@ -215,9 +209,17 @@ function grown(map, span, place, block) {
   return low === first && high === end ? null : { from: low === first ? block.from : rows[low].start, to: high === end ? block.to : rows[high - 1].to };
 }
 
-function headingAbove(layout, from) {
-  const [first] = rowsWithin(layout, from, from + 1), above = layout.rows[first - 1];
-  return above?.heading ? parsedOf(layout).blocks.find(b => b.kind === "heading" && b.from <= above.from && above.to <= b.to) || null : null;
+function restoredHeading(map, watch, from, to) {
+  const [first] = rowsWithin(map.after, from, from + 1);
+  for (const row of [first, first - 1]) {
+    const at = map.after.rows[row];
+    if (!at) continue;
+    const block = leavesOf(map.after)[row];
+    if (block?.kind !== "heading" || block.level !== watch.level || block.sectionTo < to) continue;
+    const old = sourceOf(map, row);
+    if (old < 0 || leavesOf(map.before)[old]?.kind !== "heading") return block;
+  }
+  return null;
 }
 
 function startState({ base, kind, mode }) {
@@ -238,6 +240,7 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
     if (s.ended && (s.ended.rule !== "E2" || rule === "E2")) return;
     if (!s.ended && text === null) s.last = { text: s.last?.text || "", version: s.version };
     else if (!s.ended) { const { before, after } = passageAt(text, s); s.last = { text: text.slice(s.from, s.to), version: s.version, before, after }; }
+    if (watch && s.kind === "heading") watch.level = blockFor(layoutOf(text), s.from, s.to, "heading")?.level;
     s.ended = { rule, version: id, reason }; s.state = "ended"; s.watch = watch; note(id, rule, { reason });
   };
   const extent = block => (block.kind === "heading" && s.widened ? { from: block.from, to: block.to } : extentOf(block));
@@ -252,17 +255,17 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
   };
   const step = (map, id) => {
     const watching = s.ended?.rule === "E2", span = watching ? s.watch : { from: s.from, to: s.to }, structure = s.mode === "structure";
-    const seen = watching ? gathered(map, span) : null, found = watching ? (seen?.from >= 0 ? seen : { lost: "removed" }) : structure ? seekBlock(map, span, s.kind) : seekText(map, span);
+    const seen = watching ? gathered(map, span) : null, found = watching ? (seen?.from >= 0 ? seen : { lost: "removed" }) : seek(map, span, structure ? s.kind : null);
     if (found.lost) {
-      const rest = structure && !watching && s.kind === "heading" && !s.widened ? gathered(map, span) : null;
+      const rest = found.lost !== "ambiguous" && structure && !watching && s.kind === "heading" && !s.widened ? gathered(map, span) : null;
       if (rest?.from >= 0) return end(id, "E2", "broken", { from: rest.from, to: rest.to });
       return end(id, "E1", found.lost);
     }
     let { from, to, rule } = found;
     if (rule === "C7") { note(id, "C7", { selection: text.slice(s.from, s.to).slice(0, 200) }); s.mode = "structure"; s.kind = found.kind; s.widened = true; }
     if (s.mode === "structure") {
-      const block = watching && s.kind === "heading" ? headingAbove(map.after, from) : blockFor(map.after, from, to, s.kind);
-      if (!block && STRICT.has(s.kind)) return watching ? void (s.watch = { from, to }) : end(id, "E2", "broken", { from, to });
+      const block = watching && s.kind === "heading" ? restoredHeading(map, span, from, to) : blockFor(map.after, from, to, s.kind);
+      if (!block && STRICT.has(s.kind)) return watching ? void (s.watch = { ...span, from, to }) : end(id, "E2", "broken", { from, to });
       if (block) {
         const whole = (["list", "table", "quote", "paragraph"].includes(block.kind) && grown(map, span, { from, to }, block)) || extent(block), core = coreOf(map.after, whole, block.kind);
         if (block.kind !== s.kind) { note(id, "C6"); s.kind = block.kind; }

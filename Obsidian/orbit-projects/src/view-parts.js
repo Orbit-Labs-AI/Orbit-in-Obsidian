@@ -4,7 +4,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const { createLoadState } = require("../../orbit-core/ui/load-state");
 const { httpsUrl } = require("../../orbit-core/projects/safe-gfm");
-const { FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS } = require("../../orbit-core/projects/entities");
+const { FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, reviewedBy } = require("../../orbit-core/projects/entities");
 const { isGitHubCom } = require("./github");
 
 const STALE_AFTER_MS = 300000;
@@ -82,12 +82,12 @@ const runKindOf = r => {
   return { icon, tone, label: RUN_LABELS[s]() };
 };
 
-function involves(e, viewer) {
+function involves(e, viewer, session) {
   const me = lower(viewer);
   if (!me || !e) return false;
   return lower(e.author) === me
     || [e.assignees, e.requested].some(list => (list || []).some(l => lower(l) === me))
-    || Boolean(e.review?.latest && Object.hasOwn(e.review.latest, me));
+    || (e.kind === "pull" && reviewedBy(e, me, session));
 }
 
 function searchTextOf(e) {
@@ -121,7 +121,7 @@ function rowSignature(e) {
     const rev = e.review ? `${e.review.decision || ""}:${Object.entries(e.review.latest || {}).map(([k, v]) => `${k}=${v}`).join(",")}` : "";
     const chk = e.checks ? `${e.checks.state || ""}:${e.checks.passed}/${e.checks.failed}/${e.checks.running}:${e.checks.stale ? 1 : 0}` : "";
     s = [
-      e.number, e.title, e.state, e.stateReason || "", e.draft ? 1 : 0, e.updatedAt, e.comments ?? "", e.author,
+      e.repo, e.kind, e.url, e.number, e.title, e.state, e.stateReason || "", e.draft ? 1 : 0, e.updatedAt, e.comments ?? "", e.author,
       e.additions ?? "", e.deletions ?? "", (e.assignees || []).join(","), (e.requested || []).join(","),
       (e.requestedTeams || []).join(","), (e.labels || []).map(l => `${l.name}#${l.color}`).join(","), rev, chk,
     ].join("\u0001");

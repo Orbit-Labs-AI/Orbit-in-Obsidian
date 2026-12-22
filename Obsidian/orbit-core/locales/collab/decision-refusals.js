@@ -15,6 +15,7 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "This tie is already broken.": "这次平票已经拍板。",
   "Voting has not ended yet, so there is no tie to break.": "投票尚未截止，还没有需要拍板的平票。",
   "Invalid tie-break.": "拍板记录无效。",
+  "The page with this decision was deleted. Your changes were not sent; restore the page first.": "决策所在的页面已删除，这次修改没有发出。请先恢复页面。",
   "This decision is already archived.": "该决策已经归档。",
   "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
   "You can archive only your own decisions.": "你只能归档自己发起的决策。",

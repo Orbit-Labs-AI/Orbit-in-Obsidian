@@ -2,103 +2,26 @@
 
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
-const { sanitizeRenderedDom, safeUrl } = require("../markdown/safe-markdown");
+const { sanitizeRenderedDom, safeUrl, escapeHtmlOutsideCode } = require("../markdown/safe-markdown");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
 const MEDIA_TAGS = new Set(["IMG", "SOURCE", "PICTURE", "VIDEO", "AUDIO", "TRACK"]);
 const URL_ATTRIBUTES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "data", "background", "srcset"]);
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-const REMOTE_MD_IMG = /!\[((?:\\.|[^\]\\])*)\]\(([^)\n]+)\)/g;
 
 const urlOutsideVault = value => {
   const url = String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
   return url.startsWith("//") || url.startsWith("\\\\") || (URL_SCHEME.test(url) && !/^mailto:/i.test(url));
 };
 
-function stripRemoteMdImages(segment) {
-  if (!segment.includes("![")) return segment;
-  return segment.replace(REMOTE_MD_IMG, (full, alt, dest) => {
-    const target = dest.trim().replace(/^<([^>]*)>.*$/, "$1").split(/\s+/)[0];
-    return urlOutsideVault(target) ? alt : full;
-  });
-}
+const commentText = {
+  tag: angle => SAFE_AUTOLINK.test(angle) ? angle : `&lt;${angle.slice(1, -1)}&gt;`,
+  math: text => text.replace(/<(?=[a-z/!?])/gi, "\\lt "),
+  blockImage: urlOutsideVault,
+};
 
-function escapeTagSegment(raw) {
-  const segment = stripRemoteMdImages(raw);
-  if (!segment.includes("<")) return segment;
-  let out = "", pos = 0, noEnd = false, noGt = false;
-  while (pos < segment.length) {
-    const lt = segment.indexOf("<", pos);
-    if (lt === -1) return out + segment.slice(pos);
-    out += segment.slice(pos, lt);
-    if (segment.startsWith("<!--", lt)) {
-      const end = noEnd ? -1 : segment.indexOf("-->", lt + 4);
-      if (end !== -1) { out += segment.slice(lt, end + 3).replace(/</g, "&lt;").replace(/>/g, "&gt;"); pos = end + 3; continue; }
-      noEnd = true; out += "&lt;"; pos = lt + 1; continue;
-    }
-    const gt = noGt ? -1 : segment.indexOf(">", lt + 1);
-    if (gt !== -1) {
-      const cand = segment.slice(lt, gt + 1);
-      if (cand.indexOf("<", 1) === -1) {
-        if (SAFE_AUTOLINK.test(cand)) { out += cand; pos = gt + 1; continue; }
-        if (/^<\/?[a-zA-Z!]|^<[^\s<>]+:[^\s<>]*>$/.test(cand)) { out += `&lt;${cand.slice(1, -1)}&gt;`; pos = gt + 1; continue; }
-      }
-    } else noGt = true;
-    out += "&lt;"; pos = lt + 1;
-  }
-  return out;
-}
-
-function escapeInlineHtml(markdown) {
-  const src = String(markdown ?? "");
-  if (!src.includes("<") && !src.includes("![")) return src;
-  const parts = [];
-  let i = 0, plain = 0;
-  const flush = end => { if (end > plain) parts.push(escapeTagSegment(src.slice(plain, end))); };
-  const keep = end => { flush(i); parts.push(src.slice(i, end)); i = plain = end; };
-  while (i < src.length) {
-    if (i === 0 || src[i - 1] === "\n") {
-      const m = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(src.slice(i));
-      if (m) {
-        const ch = m[1][0], len = m[1].length, nl0 = src.indexOf("\n", i);
-        if (ch !== "`" || !src.slice(i + m[0].length, nl0 === -1 ? src.length : nl0).includes("`")) {
-          let pos = nl0 === -1 ? src.length : nl0 + 1;
-          while (pos < src.length) {
-            const nl = src.indexOf("\n", pos), close = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(src.slice(pos, nl === -1 ? src.length : nl));
-            pos = nl === -1 ? src.length : nl + 1;
-            if (close && close[1][0] === ch && close[1].length >= len) break;
-          }
-          keep(pos); continue;
-        }
-      }
-    }
-    if (src[i] === "\\" && i + 1 < src.length) { i += 2; continue; }
-    if (src[i] === "`") {
-      let n = 1; while (src[i + n] === "`") n++;
-      let close = -1;
-      for (let j = i + n; j <= src.length - n; j++) if (src[j] === "`") {
-        let m = 0; while (src[j + m] === "`") m++;
-        if (m === n) { close = j + m; break; }
-        j += m - 1;
-      }
-      if (close !== -1) { keep(close); continue; }
-      i += n; continue;
-    }
-    if (src[i] === "$") {
-      let close = -1;
-      if (src[i + 1] === "$") {
-        for (let j = i + 2; j + 1 < src.length; j++) { if (src[j] === "\\") j++; else if (src[j] === "$" && src[j + 1] === "$") { close = j + 2; break; } }
-      } else if (i + 1 < src.length && !/\s/.test(src[i + 1])) {
-        for (let j = i + 1; j < src.length && src[j] !== "\n"; j++) { if (src[j] === "\\") j++; else if (src[j] === "$" && !/\s/.test(src[j - 1])) { close = j + 1; break; } }
-      }
-      if (close !== -1 && !/<\/?[a-zA-Z!]/.test(src.slice(i, close))) { keep(close); continue; }
-    }
-    i++;
-  }
-  flush(src.length);
-  return parts.join("");
-}
+const escapeInlineHtml = markdown => escapeHtmlOutsideCode(markdown, commentText);
 
 function collectElements(root) {
   const seen = new Set(), out = [], stack = Array.from(root.children || []).reverse();

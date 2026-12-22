@@ -15,6 +15,7 @@ const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS, reacti
 
 const agentIdentity = () => require("./agent-identity");
 const documentStates = () => require("../orbit-core/collab/document-state");
+const decisionLinks = () => require("../orbit-core/collab/notification-links");
 const origins = () => require("./comment-origin");
 const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
 const selectors = () => require("./comment-selector");
@@ -60,7 +61,7 @@ const locationViews = new WeakMap();
 function published(entry) {
   let view = locationViews.get(entry);
   if (!view) {
-    const { anchor: _a, key: _k, ...rest } = entry;
+    const { anchor: _a, key: _k, mark: _m, ...rest } = entry;
     locationViews.set(entry, (view = Object.freeze(rest)));
   }
   return view;
@@ -147,7 +148,7 @@ class CommentsService {
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    const events = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle"];
+    const events = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle", "orbit-history-source:changed"];
     this.refs = events.map(ev => this.app.workspace.on(ev, () => this.schedule()));
     const v = this.app.vault;
     if (typeof v?.on === "function") {
@@ -197,7 +198,7 @@ class CommentsService {
 
   writeLocationCache() {
     const c = this.locationCache();
-    if (c && !this.disposed) c.write({ entries: [...this.locations].map(([id, e]) => [id, { ...e }]) });
+    if (c && !this.disposed) c.write({ entries: [...this.locations].filter(([, e]) => e.mark !== null) });
   }
 
   visiblePaths() {
@@ -311,26 +312,36 @@ class CommentsService {
 
   locate(id, anchor, docLookup = null) {
     if (!this.healthy() || !anchor) return { status: "detached" };
-    const sig = anchorIdentity(anchor), binding = this.bindings.get(id);
-    const bind = d => (this.bindings.set(id, { signature: sig, file: d.file, path: d.source.path }), { status: "located", doc: d });
+    const sig = anchorIdentity(anchor), prior = this.bindings.get(id);
+    const binding = prior?.signature === sig ? prior : null, docs = this.workspace.documents;
+    const lookup = () => docLookup || this.buildDocLookup();
+    let doc;
     if (anchor.documentKey) {
-      const m = (docLookup || this.buildDocLookup()).byKey.get(anchor.documentKey) || [];
-      if (m.length > 1) return { status: "ambiguous" };
-      if (m.length === 1 && (!binding || binding.signature !== sig || binding.file === m[0].file) && this.validDocument(m[0])) return bind(m[0]);
-    } else if (binding?.signature === sig) {
-      const byPath = binding.path ? this.workspace.documents.get(binding.path) : null;
-      const doc = byPath?.file === binding.file ? byPath : (docLookup || this.buildDocLookup()).byFile.get(binding.file);
-      if (doc && this.validDocument(doc)) return { status: "located", doc };
-      const moved = binding.path ? this.movedPath(binding.path) : null;
-      const next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
-      if (next && this.validDocument(next)) return bind(next);
-      if (this.app.vault.getAbstractFileByPath(binding.file?.path) === binding.file) return { status: "detached" };
-      this.bindings.delete(id);
-      return this.locate(id, anchor, docLookup);
+      const matches = lookup().byKey.get(anchor.documentKey) || [];
+      if (matches.length > 1) return { status: "ambiguous" };
+      doc = matches[0];
+    } else if (binding) {
+      const here = docs.get(binding.path);
+      doc = here?.file === binding.file ? here : lookup().byFile.get(binding.file);
     } else {
-      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
-      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
-      if (doc && this.validDocument(doc)) return bind(doc);
+      doc = docs.get(anchor.path) || docs.get(this.movedPath(anchor.path));
+    }
+    if (binding && doc?.file !== binding.file) {
+      if (this.app.vault.getAbstractFileByPath(binding.file.path) === binding.file) return { status: "detached" };
+      const moved = this.movedPath(binding.path);
+      if (moved && moved !== binding.path) {
+        if (archivedNote(moved, this.app)) binding.archived = true;
+        if (!anchor.documentKey) doc = docs.get(moved);
+        if (doc?.source.path !== moved) return { status: "detached" };
+      } else {
+        if (this.workspace.movedToArchive?.(binding.path)) binding.archived = true;
+        if (!anchor.documentKey) doc = docs.get(binding.path);
+        if (!binding.archived || doc?.source.path !== binding.path || doc.source.documentHash !== binding.hash) return { status: "detached" };
+      }
+    }
+    if (doc && this.validDocument(doc)) {
+      this.bindings.set(id, { signature: sig, file: doc.file, path: doc.source.path, hash: doc.source.documentHash });
+      return { status: "located", doc };
     }
     return { status: "detached" };
   }
@@ -361,11 +372,16 @@ class CommentsService {
     return published(c);
   }
 
+  memberIds() {
+    const list = this.plugin.getMembers?.() || [];
+    return list.length ? new Set(list.map(m => m?.id)) : null;
+  }
+
   hintsFor(root, doc, memberSet = null) {
     const raw = this.hints.get(root.id);
     if (!raw.length) return raw;
     const key = root.values.anchor?.documentKey || "";
-    const allowed = memberSet || (() => { const l = this.plugin.getMembers?.() || []; return l.length ? new Set(l.map(m => m?.id)) : null; })();
+    const allowed = memberSet || this.memberIds();
     return raw.filter(h => (!key || !h.documentKey || h.documentKey === key) && (!allowed || allowed.has(h.writer)) && canEdit(doc, h.writer));
   }
 
@@ -395,8 +411,7 @@ class CommentsService {
         this.pending = false;
         if (!this.healthy() || !this.sourcesReady()) return;
         if (this.hints.failed) void this.hints.load();
-        const { roots } = this.index(), memberList = this.plugin.getMembers?.() || [];
-        const members = memberList.map(m => m?.id).join(","), memberSet = memberList.length ? new Set(memberList.map(m => m?.id)) : null;
+        const { roots } = this.index(), memberSet = this.memberIds(), members = memberSet ? [...memberSet].join(",") : "";
         const docLookup = this.buildDocLookup(), shown = this.visiblePaths(), started = Date.now(), onScreen = [], elsewhere = [];
         for (const root of roots) {
           if (this.disposed) return;
@@ -476,11 +491,12 @@ class CommentsService {
   async placeThread(root, doc, pass) {
     const path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
     const mark = this.followerOf()?.mark(root.id) || "", ext = this.extensionOf(root);
-    const base = `${this.hintsKey(root.id)}:${pass.members}${mark ? `:${mark}` : ""}`;
+    const base = `${this.hintsKey(root.id)}:${pass.members}`;
     const key = ext ? `${base}:${ext.key}` : base, anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
     const waiting = ext && !ext.range && ext.key.startsWith("?");
     const keyHit = cached?.key === key || (waiting && (cached?.key === base || cached?.key === `${base}:${ext.key.slice(1)}`));
-    if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && keyHit) {
+    const same = cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && keyHit;
+    if (same && (cached.mark === mark || (!mark && cached.mark && cached.follow))) {
       pass.next.set(root.id, cached);
       if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, pass.memberSet);
       return;
@@ -488,22 +504,25 @@ class CommentsService {
     const text = await this.noteText(doc, pass);
     if (!text || !this.healthy() || !this.validDocument(doc) || text.hash !== doc.source.documentHash) return this.keepPlace(root, path, pass);
     const hints = this.hintsFor(root, doc, pass.memberSet);
-    const res = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, ext), hints);
-    if (!this.healthy()) return this.keepPlace(root, path, pass);
+    const result = this.placeIn(root, text.raw, text.hash, hints, ext), final = await this.followed(root, doc, text, result, hints);
+    if (!this.healthy() || (!final && same && cached.follow)) return this.keepPlace(root, path, pass);
+    const res = final || result;
     if (res.status === "attached") this.lastLines.set(root.id, res.line);
     else res.lastLine = res.fallback ? res.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
-    this.confirm(root, res, doc, text.hash, pass.memberSet, hints);
-    pass.next.set(root.id, Object.freeze({ ...res, path, documentHash: text.hash, anchor: anchorId, key }));
+    if (final) this.confirm(root, res, doc, text.hash, pass.memberSet, hints);
+    else this.clearConfirmation(root.id);
+    pass.next.set(root.id, Object.freeze({ ...res, path, documentHash: text.hash, anchor: anchorId, key, mark: final ? mark : null }));
     pass.rebuilt = true;
   }
 
   async followed(root, doc, text, result, hints = []) {
-    if (result.status === "attached" && result.exact) return result;
-    const chosen = chosenHint(hints, anchorIdentity(root.values.anchor));
+    const anchor = root.values.anchor, chosen = chosenHint(hints, anchorIdentity(anchor));
+    if (anchor.kind !== "range" || (result.exact && (chosen || anchor).documentHash === text.hash)) return result;
     let follow = null;
     try { follow = await this.followerOf()?.follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash, chosen }); }
     catch (e) { this.log().error("comments.follow-failed", e, { path: doc.source.path }); return result; }
-    if (!follow || follow.state === "pending") return result;
+    if (!follow) return result;
+    if (follow.state === "pending") return null;
     const { from, to, ...summary } = follow;
     if (follow.state === "not-followed") return { ...result, follow: summary };
     if (follow.state === "ended") return { status: follow.reason === "ambiguous" ? "ambiguous" : "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
@@ -519,9 +538,11 @@ class CommentsService {
   }
 
   placeIn(root, raw, hash, hints, ext = this.extensionOf(root)) {
-    const a = root.values.anchor, res = resolveAnchor(a, raw, hints, { documentHash: hash });
-    return !ext?.range || chosenHint(hints, anchorIdentity(a))
-      ? res : origins().resolveRange(ext.range, raw, res, { key: hash });
+    const a = root.values.anchor, chosen = chosenHint(hints, anchorIdentity(a));
+    const lookup = list => resolveAnchor(a, raw, list, { documentHash: hash });
+    const direct = hints.some(h => h.source === "confirmed") ? lookup(chosen ? [chosen] : []) : null;
+    const res = direct && direct.status !== "detached" ? direct : lookup(hints);
+    return !ext?.range || chosen ? res : origins().resolveRange(ext.range, raw, res, { key: hash, anchor: a });
   }
 
   originAt(values, raw, doc, options) {
@@ -587,8 +608,8 @@ class CommentsService {
   async cleanHints() {
     const actor = this.actor(), device = this.deviceId();
     if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
-    const listing = this.index(), now = Date.now();
-    const cleanKey = `${this.hints.version}:${listing.commentsRevision}:${actor}:${device}:${this.formerDevice || ""}`;
+    const listing = this.index(), now = Date.now(), members = this.memberIds();
+    const cleanKey = `${this.hints.version}:${listing.commentsRevision}:${actor}:${device}:${this.formerDevice || ""}:${members ? [...members].join(",") : ""}`;
     if (cleanKey === this.cleanKey && now < this.cleanRecheckAt) return;
     this.cleaning = true;
     let removed = false, recheckAt = now + DAY;
@@ -600,19 +621,21 @@ class CommentsService {
         const cold = !root && safe(() => this.journal.isCold?.("comment", id) === true, false);
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
-        const chosen = hints.filter(h => h.source === "selected" && h.anchorHash === rev).map(h => h.at).sort().at(-1);
+        const doc = rev && members && !conflict(root) ? this.locate(id, root.values.anchor).doc : null;
+        const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
         if (undoable && Number.isFinite(hiddenAt)) recheckAt = Math.min(recheckAt, hiddenAt + UNDO_MS + 1);
         const revAt = root ? lastChangeOf(root, "anchor") : NaN;
         const resAt = root?.values.resolved ? lastChangeOf(root, "resolved") : NaN;
         for (const h of hints) {
+          if (h.source === "selected" && (cold || (h.anchorHash === rev && (!chosen || h.at >= chosen)))) continue;
           const own = h.writer === actor && h.device === device, at = Date.parse(h.at);
           const before = m => own || (Number.isFinite(m) && Number.isFinite(at) && at < m);
           const aged = Number.isFinite(at) && now - at > 30 * DAY;
           const obsolete = root ? !rev || (rev !== h.anchorHash && (before(revAt) || aged)) : hidden ? !undoable && (before(hiddenAt) || aged) : !cold && aged;
           const settled = (cold && (own || aged)) || (Boolean(root?.values.resolved) && before(resAt)) || (chosen !== undefined && h.anchorHash === rev && h.at < chosen);
           const retired = Boolean(known) && !known.has(`${h.writer}\0${h.device}`) && aged;
-          if ((obsolete || settled || retired) && !this.disposed && await this.hints.remove(id, h.writer, h.device, { notify: false })) removed = true;
+          if ((obsolete || settled || retired) && !this.disposed && await this.hints.remove(id, h.writer, h.device, { notify: false, expected: h })) removed = true;
         }
       }
       if (removed && !this.disposed) this.schedule();
@@ -640,8 +663,9 @@ class CommentsService {
       for (const h of [...files.values()]) {
         if (h.writer !== actor || h.device !== former || this.disposed) continue;
         try {
-          await this.hints.write({ ...h, device });
-          if (await this.hints.remove(h.topicId, actor, former, { notify: false })) moved = true;
+          const current = () => this.actor() === actor && !this.hints.get(h.topicId).some(v => v.writer === actor && v.device === device && v.at >= h.at);
+          if (!await this.hints.write({ ...h, device }, { current })) continue;
+          if (await this.hints.remove(h.topicId, actor, former, { notify: false, expected: h })) moved = true;
         } catch (e) {
           this.log().error("comments.hints-adopt-failed", e, { topicId: h.topicId });
           if (moved && !this.disposed) this.schedule();
@@ -693,31 +717,46 @@ class CommentsService {
     this.queueHint(id, { path, documentHash, from, to, source: "mapped" }, 2000);
   }
 
+  hintIntent(id) {
+    return { actor: this.actor(), anchor: anchorIdentity(this.comment(id)?.values.anchor), choice: this.chosen.get(id), hints: this.hints.revision(id) };
+  }
+
+  hintCurrent(id, intent, doc) {
+    if (!this.healthy() || this.actor() !== intent.actor || this.chosen.get(id) !== intent.choice) return false;
+    const root = this.comment(id);
+    if (!root || conflict(root) || anchorIdentity(root.values.anchor) !== intent.anchor) return false;
+    const live = this.locate(id, root.values.anchor).doc;
+    return live?.file === doc.file && live.source.path === doc.source.path && canEdit(live, intent.actor);
+  }
+
   queueHint(id, target, delay) {
+    if (this.chosen.get(id)?.pending) return;
     const existing = this.hintQueue.get(id);
     if (target.source === "confirmed" && existing?.target.source === "mapped") return;
     clearTimeout(existing?.timer);
-    target = { ...target, queuedAt: Date.now() };
+    target = { ...target, intent: this.hintIntent(id) };
     const wait = Math.max(delay, (this.hintWritten.get(id) || 0) + 10000 - Date.now(), this.removedHintWait(id));
     this.hintQueue.set(id, { target, timer: setTimeout(() => { this.hintQueue.delete(id); void this.persistHint(id, target).catch(() => {}); }, wait) });
   }
 
   async persistHint(id, target) {
-    const actor = this.actor();
+    const intent = target.intent || this.hintIntent(id), { actor } = intent;
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.comment(id);
     if (!root || conflict(root) || root.values.parentId || root.values.documentId !== id
-      || root.values.anchor?.kind !== "range" || root.values.resolved || Number(target.queuedAt) <= (this.chosen.get(id) || 0)) return false;
+      || root.values.anchor?.kind !== "range" || root.values.resolved || intent.choice?.pending) return false;
     const doc = this.locate(id, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
+    const current = () => this.hintCurrent(id, intent, doc) && !this.comment(id).values.resolved && this.hints.revision(id) === intent.hints;
+    if (!current()) return false;
     const raw = await this.app.vault.read(doc.file);
-    if (this.disposed || digest(raw) !== target.documentHash) return false;
+    if (!current() || digest(raw) !== target.documentHash) return false;
     const dev = this.deviceId(), rev = anchorHash(root.values.anchor);
     const own = this.hints.get(id).find(h => h.writer === actor && h.device === dev && h.anchorHash === rev);
     const others = this.hintsFor(root, doc).filter(h => h !== own);
     const cur = resolveAnchor(root.values.anchor, raw, others, { documentHash: target.documentHash });
     if (cur.from === target.from && cur.to === target.to && this.reproducible(root, doc, cur, others)) {
-      if (own) { await this.hints.remove(id, actor, dev); this.schedule(); }
+      if (own && own.source !== "selected" && await this.hints.remove(id, actor, dev, { current, expected: own })) this.schedule();
       return false;
     }
     const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
@@ -727,7 +766,7 @@ class CommentsService {
       if (own.from === hint.from && own.to === hint.to && own.textHash === hint.textHash) return false;
       hint = { ...hint, at: own.at };
     }
-    await this.hints.write(hint);
+    if (!await this.hints.write(hint, { current })) return false;
     this.hintWritten.set(id, Date.now());
     this.schedule();
     return true;
@@ -766,14 +805,15 @@ class CommentsService {
       this.workspace?.revision ?? "", this.locationsVersion, api.getActor() || "", this.memberSignature(api.getMembers()),
     ].join("\x1f"));
     const req = `${filters?.path ?? ""}\x1f${filters?.member ?? ""}\x1f${filters?.text ?? ""}`;
-    if (epoch !== null && this.queryCache?.epoch === epoch && this.queryCache.results.has(req)) return [...this.queryCache.results.get(req)];
+    const visible = topics => topics.filter(t => t.topicKind !== "decision" || !decisionLinks().decisionDiscussionHidden(this.app, t.record));
+    if (epoch !== null && this.queryCache?.epoch === epoch && this.queryCache.results.has(req)) return visible(this.queryCache.results.get(req));
     const result = this.listTopics(api, filters);
     if (epoch !== null) {
       if (this.queryCache?.epoch !== epoch) this.queryCache = { epoch, results: new Map() };
       if (this.queryCache.results.size >= 16) this.queryCache.results.delete(this.queryCache.results.keys().next().value);
       this.queryCache.results.set(req, result);
     }
-    return [...result];
+    return visible(result);
   }
 
   listTopics(api, filters) {
@@ -787,7 +827,7 @@ class CommentsService {
     const recs = k => [...topicIds[k]].map(id => safe(() => (api.isCold?.(k, id) === true ? null : api.get(k, id)))).filter(Boolean);
     return discussionTopics({
       tasks: recs("task"), decisions: recs("decision"), comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (k, id) => this.archived(k, id), hidden: (k, id) => this.topicHidden(k, id), admins: adminsOf(api),
+      location: id => this.location(id), archived: (k, id) => k !== "decision" && this.archived(k, id), hidden: (k, id) => this.topicHidden(k, id), admins: adminsOf(api),
     }, path === asked ? filters : { ...filters, path }).map(t => this.currentTopic(t));
   }
 
@@ -824,7 +864,10 @@ class CommentsService {
 
   archived(kind, id) {
     if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
-    if (kind === "decision") return !this.plugin.api?.get("decision", id) && Boolean(this.topicHidden("decision", id));
+    if (kind === "decision") {
+      const record = this.plugin.api?.get("decision", id);
+      return record ? decisionLinks().decisionFrozen(this.app, record) : Boolean(this.topicHidden(kind, id));
+    }
     if (kind !== "document") return false;
     const root = this.comment(id), a = root?.values.anchor;
     if (!root) return Boolean(this.topicHidden("document", id));
@@ -851,6 +894,7 @@ class CommentsService {
   canWrite(kind, id) {
     if (!this.healthy()) return false;
     const r = this.targetRec(kind, id), actor = this.actor();
+    if (kind === "decision" && decisionLinks().decisionFrozen(this.app, r)) return false;
     return kind === "document" ? Boolean(r && (!conflict(r) || this.ownerConflictOk(kind, r)) && canEdit(this.sourceFor(r.values, id), actor)) : canEdit(r, actor);
   }
 
@@ -897,6 +941,7 @@ class CommentsService {
   }
 
   async verifyTopic(cur, actor, expectedHash, checkHash, msg = "Source revision changed. Refresh before commenting.") {
+    if (cur.kind === "decision") decisionLinks().assertDecisionDiscussion(this.app, cur);
     assertCanEdit(cur, actor);
     if (!cur.source) return;
     if (checkHash && cur.source.documentHash !== expectedHash) throw new Error(msg);
@@ -1103,22 +1148,25 @@ class CommentsService {
     clearTimeout(this.hintQueue.get(id)?.timer);
     this.hintQueue.delete(id);
     this.clearConfirmation(id);
-    this.chosen.set(id, Date.now());
-    if (root.values.owner === actor || this.isAdmin(actor)) {
-      const record = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewed(options) });
-      this.chosen.set(id, Date.now());
-      return { id, mode: "anchor", record };
-    }
-    const raw = await this.app.vault.read(doc.file);
-    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
-    const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
-    const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
-    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
-    await this.hints.write(hint);
-    this.hintWritten.set(id, Date.now());
-    this.chosen.set(id, Date.now());
-    this.schedule();
-    return { id, mode: "hint" };
+    const choice = { pending: true };
+    this.chosen.set(id, choice);
+    try {
+      if (root.values.owner === actor || this.isAdmin(actor)) {
+        const record = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewed(options) });
+        return { id, mode: "anchor", record };
+      }
+      const intent = this.hintIntent(id), current = () => this.hintCurrent(id, intent, doc);
+      const raw = await this.app.vault.read(doc.file);
+      const changed = "Source revision changed. Refresh and review before commenting.";
+      if (!current() || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error(changed);
+      const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
+      const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
+      if (!hint) throw new Error("This passage is too long to keep as a comment range.");
+      if (!await this.hints.write(hint, { current })) throw new Error(changed);
+      this.hintWritten.set(id, Date.now());
+      this.schedule();
+      return { id, mode: "hint" };
+    } finally { choice.pending = false; }
   }
 
   canChangeRange(id) {
