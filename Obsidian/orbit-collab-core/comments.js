@@ -506,7 +506,7 @@ class CommentsService {
     if (!follow || follow.state === "pending") return result;
     const { from, to, ...summary } = follow;
     if (follow.state === "not-followed") return { ...result, follow: summary };
-    if (follow.state === "ended") return { status: "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
+    if (follow.state === "ended") return { status: follow.reason === "ambiguous" ? "ambiguous" : "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
     return {
       status: "attached", from, to, line: lineAt(text.norm, from),
       exact: follow.state === "unchanged" && result.exact === true, quote: text.norm.slice(from, to), strong: true, follow: summary,
@@ -1112,7 +1112,8 @@ class CommentsService {
     }
     const raw = await this.app.vault.read(doc.file);
     if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
-    const hint = this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
+    const cut = (options.range || this.capturedRange(anchor))?.length > anchor.quote.length;
+    const hint = cut ? null : this.buildHint(id, root, doc, raw, anchor.from, anchor.to, "selected", actor, this.deviceId());
     if (!hint) throw new Error("This passage is too long to keep as a comment range.");
     await this.hints.write(hint);
     this.hintWritten.set(id, Date.now());
