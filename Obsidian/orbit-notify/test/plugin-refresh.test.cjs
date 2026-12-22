@@ -1,6 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const { mock } = require("node:test");
+const { notifyHost } = require("./helpers/notify.cjs");
 const path = require("node:path"), fs = require("node:fs"), os = require("node:os");
 const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const { leadingEdge, cycleRunner, REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS } = require("../src/common");
@@ -470,4 +471,37 @@ test("the delivery lets a banner click through while Identity reports diagnostic
   assert.equal(plugin.delivery.current("bob", api), false);
   assert.equal(plugin.delivery.clickable("bob", api), true);
   assert.equal(plugin.delivery.clickable("alice", api), false);
+});
+
+test("Identity startup and reload defer a localized not-ready error without a failure warning", async t => {
+  const { app, source } = notifyHost(t);
+  const Notify = source("orbit-notify/src/plugin.js");
+  const plugin = new Notify(app, source("orbit-notify/manifest.json")), warnings = [], waits = [];
+  let reached = false;
+  Object.assign(plugin, {
+    active: true,
+    lifetime: new AbortController(),
+    logger: { warn: (event, data) => warnings.push([event, data?.error]), span: () => ({ end() {} }) },
+    schedule() {},
+    startup: { reached: () => reached, schedule: (task, options) => { const wait = new Promise(() => {}); waits.push({ task, options, wait }); return wait; } },
+  });
+  const notReady = message => Object.assign(new Error(message), { notReady: true });
+
+  await plugin.run(() => { throw notReady("本机提醒尚未就绪。"); }, false);
+  assert.equal(warnings.length, 0);
+  assert.equal(waits.length, 1);
+
+  reached = true; waits[0].task({ missed: [] });
+  reached = false;
+  await plugin.run(() => { throw notReady("本机提醒尚未就绪。"); }, false);
+  assert.equal(warnings.length, 0);
+  assert.equal(waits.length, 2);
+
+  waits[1].task({ missed: ["identity:reminders"] });
+  await plugin.run(() => { throw notReady("本机提醒尚未就绪。"); }, false);
+  assert.deepEqual(warnings, [["notify.failed", "本机提醒尚未就绪。"]]);
+
+  await plugin.run(() => { throw new TypeError("Unexpected fault."); }, false);
+  assert.equal(warnings.length, 2);
+  assert.deepEqual(warnings[1], ["notify.failed", "Unexpected fault."]);
 });

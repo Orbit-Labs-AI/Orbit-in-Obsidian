@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { viewsEnv, identityApi, memoryStore, inboxPlugin, openView, hex } = require("./views-env.cjs");
+const { viewsEnv, identityApi, accountStore, inboxPlugin, openView, hex } = require("./views-env.cjs");
 
 const VOTE = {
   id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
@@ -17,9 +17,9 @@ const TASK = {
 const voteRow = { id: hex(1), kind: "decision", category: "vote", targetId: "d1", title: "Launch", reason: "Your vote is requested" };
 const taskRow = { id: hex(2), kind: "task", category: "assignment", targetId: "t1", title: "Check report", due: "", reason: "Assigned" };
 
-async function scene({ row, records = {}, api = {}, archived = false, board = { updateTask: async () => {}, openDecision: async () => true } }, run) {
-  const env = await viewsEnv(), plugins = env.host.app.plugins.plugins;
-  const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: { ...identityApi({ actor: login, records }), ...api }, store: memoryStore({ "ui:tab": "todo" }) }]));
+async function scene(t, { row, records = {}, api = {}, archived = false, board = { updateTask: async () => {}, openDecision: async () => true } }, run) {
+  const env = await viewsEnv(t), plugins = env.host.app.plugins.plugins;
+  const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: { ...identityApi({ actor: login, records }), ...api }, store: accountStore(env, { "ui:tab": "todo" }, login) }]));
   const plugin = inboxPlugin(env, { api: people.bob.api });
   delete plugin.store;
   plugin.snapshot = async () => {
@@ -29,27 +29,25 @@ async function scene({ row, records = {}, api = {}, archived = false, board = { 
   const signIn = login => { plugins["orbit-identity"] = { api: people[login].api }; plugin.account = { login, store: people[login].store }; };
   signIn("bob");
   Object.assign(plugin, { boardApi: () => board, decisionsApi: () => ({ vote() {} }) });
-  if (archived) { people.bob.store.set("a:" + row.id, Date.now()); plugin.device.panes.todo.open.archived = true; }
+  if (archived) { people.bob.store.set("a:" + row.id, env.clock.now()); plugin.device.panes.todo.open.archived = true; }
   const view = openView(env, env.ReminderView, plugin);
   const card = () => view.contentEl.querySelector('.orbit-notify-row[data-id="' + row.id + '"]:not(.is-leaving)');
-  const marks = login => JSON.stringify([...people[login].store.values]);
+  const marks = login => JSON.stringify([...people[login].store.entries()]);
   const button = action => card().querySelector('[data-action="' + action + '"]');
   const choose = action => view.menus.get(row.id).find(item => item.action === action).run();
   const line = () => card().querySelector(".orbit-notify-row-error");
   const typeDate = value => {
     choose("due");
-    const input = env.host.document.querySelector(".orbit-ui-date-picker-input");
+    const input = env.dom.document.querySelector(".orbit-ui-date-picker-input");
     input.value = value;
     env.fire(input, "input");
     return () => env.fire(input, "keydown", { key: "Enter" });
   };
-  try {
-    await view.onOpen();
-    await env.advance(1000);
-    assert.ok(card(), "the to-do is on screen");
-    await run({ plugin, view, people, plugins, signIn, card, marks, button, choose, line, typeDate }, env);
-    await view.onClose();
-  } finally { env.done(); }
+  await view.onOpen();
+  await env.clock.advance(1000);
+  assert.ok(card(), "the to-do is on screen");
+  await run({ plugin, view, people, plugins, signIn, card, marks, button, choose, line, typeDate }, env);
+  await view.onClose();
 }
 
 const delayed = {
@@ -60,21 +58,21 @@ const delayed = {
   "Complete": { row: taskRow, records: { task: [TASK] }, start: s => s.button("complete").click() },
 };
 for (const [name, { start, ...shown }] of Object.entries(delayed)) {
-  test(name + " that ends after the account changed leaves the next member's to-dos as they were", async () => {
+  test(name + " that ends after the account changed leaves the next member's to-dos as they were", async t => {
     const gate = Promise.withResolvers(), answer = () => gate.promise;
-    await scene({ ...shown, board: { openDecision: answer, updateTask: answer } }, async (s, env) => {
+    await scene(t, { ...shown, board: { openDecision: answer, updateTask: answer } }, async (s, env) => {
       start(s, env);
-      await env.drain();
+      await env.clock.settle();
       s.signIn("carol");
       const before = s.marks("carol");
       gate.resolve(true);
-      await env.drain();
+      await env.clock.settle();
       assert.equal(s.marks("carol"), before);
     });
   });
-  test(name + " marks the to-do of the member who started it", () => scene(shown, async (s, env) => {
+  test(name + " marks the to-do of the member who started it", t => scene(t, shown, async (s, env) => {
     start(s, env);
-    await env.drain();
+    await env.clock.settle();
     assert.equal(s.people.bob.store.get("t:" + shown.row.id), 1);
   }));
 }
@@ -82,16 +80,16 @@ for (const [name, { start, ...shown }] of Object.entries(delayed)) {
 for (const [name, archived, press] of [
   ["Mark as read", false, s => s.choose("read")],
   ["Restore", true, s => s.button("restore").click()],
-]) test(name + " on a card that still shows the former member's to-do is refused and says why", () => scene({ row: voteRow, records: { decision: [VOTE] }, archived }, async (s, env) => {
+]) test(name + " on a card that still shows the former member's to-do is refused and says why", t => scene(t, { row: voteRow, records: { decision: [VOTE] }, archived }, async (s, env) => {
   s.signIn("carol");
   const before = [s.marks("bob"), s.marks("carol")];
   press(s);
-  await env.drain();
+  await env.clock.settle();
   assert.deepEqual([s.marks("bob"), s.marks("carol")], before);
   assert.match(s.line().textContent, /身份已改变/);
 }));
 
-test("marks that another plugin or an agent asks for are refused when the account changes before they are written", () => scene({ row: voteRow, records: { decision: [VOTE] } }, async s => {
+test("marks that another plugin or an agent asks for are refused when the account changes before they are written", t => scene(t, { row: voteRow, records: { decision: [VOTE] } }, async s => {
   const { plugin } = s, live = plugin.snapshot, ids = [voteRow.id], gate = Promise.withResolvers();
   plugin.snapshot = async () => { await gate.promise; return live(); };
   const asked = [plugin.markReadIds(ids, true), plugin.archiveIds(ids), plugin.restoreIds(ids), plugin.snooze(voteRow.id, 3600000)].map(done => assert.rejects(done, /Identity changed/));
@@ -103,10 +101,10 @@ test("marks that another plugin or an agent asks for are refused when the accoun
   assert.equal(s.marks("carol"), before);
 }));
 
-async function onBoard(run) {
+async function onBoard(t, run) {
   let task = TASK, wait = null;
   const writes = [];
-  await scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
+  await scene(t, { row: taskRow, records: { task: [TASK] } }, async (s, env) => {
     for (const [login, { api }] of Object.entries(s.people)) {
       Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), access: { can: () => ({ ok: true, owners: [] }) } });
       api.workspace.version = 1;
@@ -122,17 +120,17 @@ async function onBoard(run) {
     board.active = true;
     s.plugin.boardApi = () => board.publicApi();
     s.plugin.changed();
-    await env.advance(1000);
+    await env.clock.advance(1000);
     const pull = (heads, values) => { task = { ...task, heads: [heads], values: { ...task.values, ...values } }; };
-    await run({ ...s, writes, pull, hold: promise => { wait = promise; }, stored: () => task.values, redraw: async () => { s.plugin.epoch++; s.plugin.changed(); await env.advance(1000); } }, env);
+    await run({ ...s, writes, pull, hold: promise => { wait = promise; }, stored: () => task.values, redraw: async () => { s.plugin.epoch++; s.plugin.changed(); await env.clock.advance(1000); } }, env);
   });
 }
 
-test("Set due date never replaces a date that came in after the card was drawn, and says so", () => onBoard(async (s, env) => {
+test("Set due date never replaces a date that came in after the card was drawn, and says so", t => onBoard(t, async (s, env) => {
   const enter = s.typeDate("2026-12-01");
   s.pull("pulled", { due: "2026-11-25" });
   enter();
-  await env.drain();
+  await env.clock.settle();
   assert.equal(s.stored().due, "2026-11-25");
   assert.deepEqual(s.writes, []);
   assert.match(s.line().textContent, /任务在打开后有了变化/);
@@ -140,39 +138,39 @@ test("Set due date never replaces a date that came in after the card was drawn, 
 }));
 
 for (const [action, field, value, wanted] of [["complete", "status", "canceled", "done"], ["submit", "status", "done", "in-review"]]) {
-  test(action + " never replaces a state that came in after the card was drawn, and works on the card that shows it", () => onBoard(async (s, env) => {
+  test(action + " never replaces a state that came in after the card was drawn, and works on the card that shows it", t => onBoard(t, async (s, env) => {
     s.pull("pulled", { [field]: value });
     s.button(action).click();
-    await env.drain();
+    await env.clock.settle();
     assert.equal(s.stored()[field], value);
     assert.match(s.line().textContent, /任务在打开后有了变化/);
     assert.equal(s.people.bob.store.entries("a:").size, 0);
     await s.redraw();
     s.button(action).click();
-    await env.drain();
+    await env.clock.settle();
     assert.deepEqual(s.writes, [{ by: "bob", [field]: wanted }]);
   }));
 }
 
-test("a change of the task that the action does not touch never stands in its way", () => onBoard(async (s, env) => {
+test("a change of the task that the action does not touch never stands in its way", t => onBoard(t, async (s, env) => {
   const enter = s.typeDate("2026-12-01");
   s.pull("pulled", { description: "Ask Carol first" });
   enter();
-  await env.drain();
+  await env.clock.settle();
   assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
   assert.equal(s.stored().description, "Ask Carol first");
 }));
 
-test("a change that waits for the store is refused when the account or the shown value changes meanwhile", async () => {
+test("a change that waits for the store is refused when the account or the shown value changes meanwhile", async t => {
   for (const [meanwhile, reason] of [[s => s.signIn("carol"), /账户/], [s => s.pull("saved-elsewhere", { status: "canceled" }), /任务在(打开|显示)后/]]) {
-    await onBoard(async (s, env) => {
+    await onBoard(t, async (s, env) => {
       const gate = Promise.withResolvers();
       s.hold(gate.promise);
       s.button("complete").click();
-      await env.drain();
+      await env.clock.settle();
       meanwhile(s);
       gate.resolve();
-      await env.drain();
+      await env.clock.settle();
       assert.deepEqual(s.writes, []);
       assert.match(s.line().textContent, reason);
     });
@@ -184,37 +182,37 @@ const slowBoard = () => {
   return { started, updateTask: () => new Promise((resolve, reject) => started.push({ resolve, reject })), openTask: () => new Promise((resolve, reject) => started.push({ resolve, reject })) };
 };
 
-test("a change that takes longer than fifteen seconds says that it still runs, and its button starts no second one", async () => {
+test("a change that takes longer than fifteen seconds says that it still runs, and its button starts no second one", async t => {
   const board = slowBoard();
-  await scene({ row: taskRow, records: { task: [TASK] }, board }, async (s, env) => {
+  await scene(t, { row: taskRow, records: { task: [TASK] }, board }, async (s, env) => {
     s.button("complete").click();
-    await env.advance(14000);
+    await env.clock.advance(14000);
     assert.equal(s.line().textContent, "");
-    await env.advance(1500);
+    await env.clock.advance(1500);
     assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["仍在处理…", "info"]);
     assert.equal(s.button("complete").getAttribute("aria-disabled"), "true");
     s.button("complete").click();
     env.fire(s.button("complete"), "click");
-    await env.advance(60000);
+    await env.clock.advance(60000);
     assert.equal(board.started.length, 1);
     board.started[0].reject(new Error("This task is no longer available."));
-    await env.advance(500);
+    await env.clock.advance(500);
     assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["此任务已不可用。", "error"]);
     assert.equal(s.button("complete").getAttribute("aria-disabled"), null);
     s.button("complete").click();
-    await env.advance(16000);
+    await env.clock.advance(16000);
     assert.equal(board.started.length, 2);
     board.started[1].resolve();
-    await env.drain();
+    await env.clock.settle();
     assert.equal(s.people.bob.store.entries("a:").size, 1);
     assert.equal([...s.view.rowErrors.values()].length, 0);
   });
 });
 
-test("a card that is drawn again while its change runs stays busy, keeps saying so, and starts no second one", async () => {
+test("a card that is drawn again while its change runs stays busy, keeps saying so, and starts no second one", async t => {
   const board = slowBoard(), records = { task: [structuredClone(TASK)] };
-  await scene({ row: taskRow, records, board }, async (s, env) => {
-    const redraw = async priority => { records.task[0].values.priority = priority; s.plugin.epoch++; s.plugin.changed(); await env.advance(1000); };
+  await scene(t, { row: taskRow, records, board }, async (s, env) => {
+    const redraw = async priority => { records.task[0].values.priority = priority; s.plugin.epoch++; s.plugin.changed(); await env.clock.advance(1000); };
     s.button("complete").click();
     const pressed = s.button("complete");
     await redraw("high");
@@ -222,69 +220,69 @@ test("a card that is drawn again while its change runs stays busy, keeps saying 
     assert.equal(s.button("complete").getAttribute("aria-disabled"), "true");
     s.button("complete").click();
     s.choose("complete");
-    await env.advance(15000);
+    await env.clock.advance(15000);
     assert.equal(s.line().textContent, "仍在处理…");
     await redraw("low");
     assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["仍在处理…", "info"]);
     assert.equal(board.started.length, 1);
     board.started[0].resolve();
-    await env.drain();
+    await env.clock.settle();
     assert.equal(s.people.bob.store.entries("a:").size, 1);
     assert.equal(s.view.running.size, 0);
   });
 });
 
-test("an item that does not open within fifteen seconds says so in the reader's language and can be opened again", async () => {
+test("an item that does not open within fifteen seconds says so in the reader's language and can be opened again", async t => {
   const board = slowBoard();
-  await scene({ row: taskRow, records: { task: [TASK] }, board }, async (s, env) => {
+  await scene(t, { row: taskRow, records: { task: [TASK] }, board }, async (s, env) => {
     env.fire(s.card(), "click", { button: 0 });
-    await env.advance(5000);
+    await env.clock.advance(5000);
     env.fire(s.card(), "click", { button: 0 });
-    await env.advance(11000);
+    await env.clock.advance(11000);
     assert.deepEqual([s.line().textContent, s.line().dataset.tone], ["加载用时过长。", "error"]);
     assert.equal(board.started.length, 1);
     env.fire(s.card(), "click", { button: 0 });
-    await env.drain();
+    await env.clock.settle();
     assert.equal(board.started.length, 2);
     board.started[1].resolve(true);
-    await env.drain();
+    await env.clock.settle();
     assert.equal(s.line().textContent, "");
     assert.equal(s.people.bob.store.get("t:" + taskRow.id), 1);
   });
 });
 
-test("a button of the inbox's header that works for longer than fifteen seconds is not called failed", () => scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
+test("a button of the inbox's header that works for longer than fifteen seconds is not called failed", t => scene(t, { row: taskRow, records: { task: [TASK] } }, async (s, env) => {
   let started = 0, finish;
   s.plugin.refresh = () => { started++; return new Promise(resolve => { finish = resolve; }); };
   const refresh = s.view.contentEl.querySelector(".orbit-notify-refresh");
   refresh.click();
-  await env.advance(20000);
+  await env.clock.advance(20000);
   refresh.click();
   assert.equal(started, 1);
-  assert.equal(s.view.contentEl.querySelector('[data-banner="view-error"]'), null);
+  assert.ok(!s.view.contentEl.querySelector('[data-banner="view-error"]'));
   finish();
-  await env.advance(1000);
-  assert.equal(s.view.contentEl.querySelector('[data-banner="view-error"]'), null);
+  await env.clock.advance(1000);
+  assert.ok(!s.view.contentEl.querySelector('[data-banner="view-error"]'));
 }));
 
-test("a second date chosen while the first is still being saved is never dropped without a word", () => onBoard(async (s, env) => {
+test("a second date chosen while the first is still being saved is never dropped without a word", t => onBoard(t, async (s, env) => {
   const gate = Promise.withResolvers();
   s.hold(gate.promise);
   s.typeDate("2026-12-01")();
-  await env.drain();
+  await env.clock.settle();
   s.typeDate("2026-12-05")();
   gate.resolve();
-  await env.drain();
+  await env.clock.settle();
   assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
   assert.match(s.line().textContent, /任务在打开后有了变化/);
 }));
 
-test("a vote with a ballot that cannot be read here still shows its state, its count and its closing time", async () => {
+test("a vote with a ballot that cannot be read here still shows its state, its count and its closing time", async t => {
   const closesAt = "2026-11-25T10:00:00.000Z", held = () => ({ records: [{ kind: "ballot", id: "d1--carol", hold: "newer" }] });
   const cardOf = async values => {
     let text = "";
     const vote = { ...VOTE, values: { ...VOTE.values, closesAt, ...values } };
-    await scene({ row: { ...voteRow, due: closesAt }, records: { decision: [vote] }, api: { held } }, async s => { text = s.card().textContent; });
+    await scene(t, { row: { ...voteRow, due: closesAt }, records: { decision: [vote] }, api: { held } }, async s => { text = s.card().textContent; });
     return text;
   };
   const running = await cardOf({});
