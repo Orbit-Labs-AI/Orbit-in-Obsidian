@@ -6,6 +6,7 @@ const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
+const { teamFileReader } = require("../../orbit-collab-core/team-file");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
 const github = () => require("./github");
@@ -204,7 +205,7 @@ class OrbitProjectsPlugin extends Plugin {
     const ws = this.app.workspace;
     const win = this.mainWindow();
     for (const [ev, fn] of [
-      ["orbit-sync:team-settings", () => this.redrawSettings()],
+      ["orbit-sync:team-settings", () => { void this.loadBindings(); this.redrawSettings(); }],
       ["orbit-sync:changed", () => { void this.detectManagedVault(); }],
       ["orbit-identity:changed", () => this.onIdentityChanged()],
       ["orbit-notify:changed", () => { this.collab?.provide(); }],
@@ -349,14 +350,16 @@ class OrbitProjectsPlugin extends Plugin {
   canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
   async readBindingsText() {
+    const sync = teamFileReader(this.app);
+    if (sync) return sync.readTeamFile(bindings.FILE);
     const p = this.bindingsPath();
     const a = this.app.vault.adapter;
     return (await a.exists(p)) ? await a.read(p) : null;
   }
-  applyBindings(text, { announce = true, unreadable = false } = {}) {
+  applyBindings(text, { announce = true, unreadable = false, waiting = "" } = {}) {
     this.bindingRead = null;
-    const { projects, problem } = unreadable ? { projects: {}, problem: bindingsUnreadable() } : bindings.parse(text);
-    if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
+    const { projects, problem } = unreadable ? { projects: {}, problem: waiting || bindingsUnreadable() } : bindings.parse(text);
+    if (problem && !waiting && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
     const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
     this.projectsMap = projects;
     this.bindingsProblem = problem;
@@ -371,10 +374,10 @@ class OrbitProjectsPlugin extends Plugin {
   async loadBindings({ announce = true } = {}) {
     if (!this.active) return;
     const token = this.bindingRead = Symbol();
-    let text, unreadable = false;
+    let text, unreadable = false, waiting = "";
     try { text = await this.readBindingsText(); }
-    catch { unreadable = true; }
-    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, unreadable });
+    catch (e) { unreadable = true; if (e?.code === "NOT_READY") waiting = e.message; }
+    if (this.active && token === this.bindingRead) this.applyBindings(text, { announce, unreadable, waiting });
   }
   async checkBinding(page, plan) {
     let text;
@@ -427,9 +430,11 @@ class OrbitProjectsPlugin extends Plugin {
       if (!this.identity()) await this.detectManagedVault();
       check();
       if (this.bindingsProblem) throw new Error(this.bindingsProblem);
-      const v = this.app.vault;
+      const v = this.app.vault, sync = teamFileReader(this.app);
+      const verified = sync ? await sync.readTeamFile(bindings.FILE) : null;
       const transform = raw => {
         check();
+        if (sync && raw !== verified) throw bindingConflict();
         const { projects, problem } = bindings.parse(raw);
         if (problem) throw new Error(problem);
         const next = change(projects);

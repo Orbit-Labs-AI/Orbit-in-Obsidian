@@ -2,7 +2,7 @@
 
 const nodePath = require("node:path");
 const { randomUUID, randomBytes } = require("node:crypto");
-const { ensureWrite, rawChanges } = require("./git");
+const { ensureWrite, rawChanges, revParseHead } = require("./git");
 const { COMMIT_TOKEN_REL } = require("./protection");
 const { SyncStop, SyncWait } = require("./engine-access");
 
@@ -20,6 +20,16 @@ function commitTitle(d, count) {
   return `docs(sync): ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} `
     + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} `
     + `${s}${pad(Math.floor(a / 60))}:${pad(a % 60)} · ${count} files`;
+}
+
+function changedGroups(groups, parent, actual) {
+  const changed = new Set();
+  for (const { head, blobs } of groups) {
+    if (head !== parent || [...blobs].some(([p, oid]) => actual.get(p) !== oid)) {
+      for (const p of blobs.keys()) changed.add(p);
+    }
+  }
+  return changed;
 }
 
 class CommitPart {
@@ -41,11 +51,25 @@ class CommitPart {
     catch (err) { throw (await this.tips(repo)).head === from ? err : new SyncWait("Waiting for another Git process"); }
   }
 
-  async stagedTree(parent, checked) {
+  async recheckReverts(paths, parent, groups) {
+    const hashes = await this.hashFiles(groups.flatMap(g => [...g.blobs.keys()]));
+    const changed = changedGroups(groups, await revParseHead(this.git) === parent ? parent : "", hashes);
+    if (changed.size) this.dirty = true;
+    return paths.filter(p => !changed.has(p));
+  }
+
+  async stagedTree(parent, checked, groups) {
     const base = parent || await this.git.trimmed(["hash-object", "-t", "tree", "--stdin"]);
     const changes = async tree => ({ tree, ...rawChanges(await this.git.fields(["diff-tree", "-r", "-z", "-M", "--raw", base, tree])) });
     const staged = await changes(await this.git.trimmed(["write-tree"]));
-    const foreign = staged.entries.filter(e => checked.get(e.path) !== (e.now ? "kept" : "deleted"));
+    const actual = new Map();
+    if (groups?.length) {
+      for (const { path, now } of staged.entries) {
+        if (checked.get(path) === (now ? "kept" : "deleted") && (!now || /^100/.test(now.mode))) actual.set(path, now?.sha || "");
+      }
+    }
+    const changed = changedGroups(groups || [], parent, actual);
+    const foreign = staged.entries.filter(e => changed.has(e.path) || checked.get(e.path) !== (e.now ? "kept" : "deleted"));
     if (!foreign.length) return staged;
     this.dirty = true;
     this._log("info", "sync.staged-elsewhere", { count: foreign.length });
@@ -89,10 +113,10 @@ class CommitPart {
     return { title, commit: await this.git.trimmed(["commit-tree", tree, ...(parent ? ["-p", parent] : []), ...(sign ? ["-S"] : []), ...message]) };
   }
 
-  async commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned }) {
+  async commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned, groups }) {
     const hooks = await this.commitHooks();
     if (hooks.includes("pre-commit")) await this.runPreCommit();
-    let staged = await this.stagedTree(parent, checked), made;
+    let staged = await this.stagedTree(parent, checked, groups), made;
     if (!staged.named.length) return null;
     let signed = signing.sign || (signing.usable && staged.named.some(p => this.hooks.signersFile?.(p) === true));
     try { made = await this.commitTree(staged, parent, { hooks, sign: signed || (signing.wanted && !signing.ssh) }); }
@@ -103,7 +127,7 @@ class CommitPart {
       const unsigned = staged.named.filter(needsSigning);
       if (unsigned.length) { await this.git.chunked(["reset", "-q"], unsigned); holdUnsigned(unsigned, true); }
       for (const p of unsigned) checked.delete(p);
-      staged = await this.stagedTree(parent, checked);
+      staged = await this.stagedTree(parent, checked, groups);
       if (!staged.named.length) return null;
       made = await this.commitTree(staged, parent, { hooks, sign: false });
     }

@@ -64,7 +64,7 @@ class DocumentLifecycle {
       app, moves, tracked, docsOf: documents, canWrite, ensureFolder, onChange, onNotice,
       evs: [], last: new Map(), byP: new Map(), arr: new Map(), seq: 0, records: new Map(),
       files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(),
-      dels: [], fc: 0, trk: new Map(), sig: "",
+      dels: [], fc: 0, trk: new Map(), sig: "", added: new Map(),
     });
     this.unw = moves?.watch?.({ key: "lifecycle", ingest: (c, i) => this.ingest(c, i), snapshot: e => this.snap(e), restore: (p, d) => this.rest(p, d) }) || null;
   }
@@ -281,16 +281,34 @@ class DocumentLifecycle {
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
   }
-  async returned(p, since = 0) {
-    const own = this.byP.get(nfc(p)) || [], i = own.findLastIndex(e => e.event === "deleted" && e.at >= since), gone = own[i];
-    if (!gone || !this.git || !this.head) return false;
-    const next = own.slice(i + 1).find(e => e.event === "restored" || e.event === "created");
-    if (!next && (this.arr.get(nfc(p)) || []).some(e => e.seq > gone.seq)) return false;
-    if (next?.blob) return next.blob === gone.blob;
-    const spec = `${next ? next.commit : this.head}:${p}`;
+  async addedIn(path, since) {
+    if (!this.added.has(path)) {
+      const { stdout } = await this.git.run(["log", "--diff-filter=A", "--format=%H", `--since=${Math.floor(since / 1000)}`, "--", path]);
+      const sha = String(stdout).trim().split("\n").at(-1);
+      if (SHA.test(sha)) this.added.set(path, sha);
+    }
+    return this.added.get(path) || "";
+  }
+  wasDeleted(p, since) { return (this.byP.get(nfc(p)) || []).some(e => e.event === "deleted" && e.at >= since); }
+  async textOf(blob) { return (await this.git.blobs([blob])).get(blob)?.text ?? null; }
+  async returned(p, { since = 0, until = Infinity, isOwn = null } = {}) {
+    const key = nfc(p), own = this.byP.get(key) || [], all = own.filter(e => e.event === "deleted" && e.at >= since && e.at <= until);
+    if (!all.length || !this.git || !this.head) return false;
+    const blobAt = async commit => {
+      const spec = `${commit}:${p}`, found = (await this.git.blobs([spec], { check: true })).get(spec);
+      return found?.present ? found.id || spec : "";
+    };
     try {
-      const found = (await this.git.blobs([spec], { check: true })).get(spec);
-      return found?.present === true && (!next || found.id === gone.blob);
+      let first = isOwn ? null : all.at(-1);
+      if (isOwn) for (const e of all) if (await isOwn(e)) { first = e; break; }
+      if (!first || (this.arr.get(key) || []).some(e => e.seq > first.seq)) return false;
+      let { blob } = first, gone = true;
+      for (const e of own) if (e.seq > first.seq) {
+        gone = e.event === "deleted";
+        if (gone) blob = e.blob;
+        else if (!["created", "restored"].includes(e.event) || (e.blob || await blobAt(e.commit)) !== blob) return false;
+      }
+      return !gone || Boolean(await blobAt(this.head));
     } catch { return false; }
   }
   history(p) {

@@ -21,6 +21,49 @@ const pageOf = (device, id) => {
 };
 
 describe("what an agent may do with a decision in its owner's name", () => {
+  it("a deadline edit and an agent adding an option leave an unchanged label, its ID and its ballot intact", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    const options = [{ id: "a", label: "Plan  A" }, { id: "b", label: "Plan B" }];
+    const id = await alice.decide({ options }), bob = await team.device("bob");
+    team.pass(MINUTE);
+    await bob.vote(id, ["a"]);
+    await team.sync();
+    team.pass(MINUTE);
+    const { host, request } = await alice.screen(), modal = host.openDialog(id);
+    modal.child.startEdit();
+    modal.child.editing.deadline.value = "2027-01-01";
+    await modal.child.saveEdit();
+    modal.close();
+    assert.deepEqual(alice.get(id).values.options, options);
+    assert.ok(!alice.state(id).tally.ballots[0].preEdit);
+    const edit = options => request({ operation: "decision.edit", id, expectedHeads: alice.heads(id), patch: { options } });
+    const added = await edit(["Plan  A", "Plan B", "Plan C"]);
+    assert.deepEqual(added.voided, []);
+    assert.deepEqual(added.decision.options.slice(0, 2), options);
+    const unchanged = await edit(["Plan A", "Plan B", "Plan C"]);
+    assert.deepEqual(unchanged.changed, []);
+    assert.equal(unchanged.recheck, false);
+    assert.deepEqual(unchanged.decision.options.slice(0, 2), options);
+  });
+
+  it("wording matches exact spaces first and asks for an ID rather than guessing between similar options", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
+    const options = [{ id: "a", label: "Plan  A" }, { id: "b", label: "Plan A" }, { id: "c", label: "Plan C" }];
+    const id = await alice.decide({ options }), bob = await team.device("bob"), carol = await team.device("carol");
+    await bob.vote(id, ["a"]);
+    await carol.vote(id, ["b"]);
+    await team.sync();
+    const { request } = await alice.screen(), before = alice.heads(id);
+    const edit = options => request({ operation: "decision.edit", id, expectedHeads: before, patch: { options } });
+    await assert.rejects(edit(["Plan   A", "Plan C"]), { detail: "invalid", message: /ID/ });
+    const unchanged = await edit([{ id: "a", label: "Plan A" }, "Plan A", "Plan C"]);
+    assert.deepEqual(unchanged.changed, []);
+    const removed = await edit(["Plan  A", "Plan C"]);
+    assert.deepEqual(removed.decision.options, [options[0], options[2]]);
+    assert.deepEqual(removed.voided.map(b => b.actor), ["carol"]);
+    assert.deepEqual(alice.state(id).tally.ballots.map(b => b.actor), ["bob"]);
+  });
+
   it("a page review is decided on its page: its owner's agent can neither conclude it as approved nor reopen it, and the page keeps waiting for its reviewer", async t => {
     const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
     const id = await alice.decide(REVIEW);
@@ -66,6 +109,40 @@ describe("what an agent may do with a decision in its owner's name", () => {
     await alice.api.unarchive("decision", id);
     assert.equal(await refusalOf(() => request({ operation: "decision.delete", id, expectedHeads: alice.heads(id) })), "accepted");
     assert.equal(alice.get(id), null);
+  });
+
+  for (const format of [1, 2]) it(`a draft never starts past its deadline, even in the queue (format ${format})`, async t => {
+    const team = voteTeam(t, { format }), alice = await team.device("alice");
+    const id = await alice.decide({ status: "draft", closesAt: new Date(Date.now() + MINUTE).toISOString() });
+    const screen = await alice.screen(), { request, host } = screen, expectedHeads = alice.heads(id);
+    const release = await holdWrites(screen);
+    const open = { operation: "decision.open", id, expectedHeads };
+    const refused = refusalOf(() => request(open));
+    await host.settle();
+    team.pass(MINUTE);
+    release();
+    assert.equal(await refused, format === 1 ? "format" : "deadline");
+    assert.deepEqual(alice.heads(id), expectedHeads);
+    const modal = host.openDialog(id);
+    await host.settle();
+    host.click(modal.child.closeButton);
+    await host.settle();
+    assert.deepEqual(alice.heads(id), expectedHeads);
+    if (format === 1) assert.match(modal.child.ownerStatus.textContent, /new vote/i);
+    else {
+      assert.ok(modal.child.reopenDate);
+      host.click(modal.child.reopenEl.querySelector("[data-action=reopen]"));
+      await host.settle();
+      assert.equal(alice.state(id).phase, "voting");
+      assert.equal(alice.state(id).extensions, 0);
+      assert.ok(Date.parse(alice.get(id).values.closesAt) > Date.now());
+    }
+    modal.close();
+    const other = await alice.decide({ status: "draft", closesAt: new Date(Date.now()).toISOString() });
+    const closesAt = new Date(Date.now() + HOUR).toISOString();
+    const result = await refusalOf(() => request({ ...open, id: other, expectedHeads: alice.heads(other), closesAt }));
+    assert.equal(result, format === 1 ? "format" : "accepted");
+    assert.equal(alice.state(other).phase, format === 1 ? "draft" : "voting");
   });
 
   it("an owner's agent still opens a draft, concludes a vote and reopens it, and a stale or foreign request names its reason", async t => {
