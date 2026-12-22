@@ -55,7 +55,7 @@ async function device(t, { pages, commits, records = [], read = commits.length }
     getContent: async () => null, putContent: async () => ({}), createPull: async () => ({ number: 90, html_url: "" }), openPulls: async () => pulls,
   };
   const plugin = {
-    app, connected: () => true, connection: { state: () => ({ login: "alice", connected: true }) }, client: async () => client, editRefusal: () => null,
+    app, actor: () => "alice", connected: () => true, connection: { state: () => ({ login: "alice", connected: true }) }, client: async () => client, editRefusal: () => null,
     projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "org/repo", docs: "docs" }),
     frontmatterOf: file => app.metadataCache.getFileCache(file)?.frontmatter || {},
   };

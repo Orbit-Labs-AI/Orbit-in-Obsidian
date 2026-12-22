@@ -83,7 +83,6 @@ class NoticeModal extends BoardModal {
     form.addEventListener("submit", e => { e.preventDefault(); this.primary?.click(); });
     let known = [];
     try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch {}
-    this.draftActor = snap.actor;
     this.addressing = renderNoticeAddressing(form, { actor: snap.actor, members: snap.members || [], agents: known, onChange: () => this.check() });
     this.title = kitField(form, "Title (optional)", w => input(w, "text", ""), { field: "title" });
     this.title.maxLength = model.NOTICE_TITLE_MAX;
@@ -99,6 +98,7 @@ class NoticeModal extends BoardModal {
     this.primary.dataset.action = "send";
     this.check();
     this.body.focus();
+    this.showToAuthor();
   }
   recipients() { return this.addressing.recipients(); }
   check() {

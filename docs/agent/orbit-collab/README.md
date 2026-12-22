@@ -15,7 +15,7 @@ This folder defines the architecture boundaries, runtime contracts, local CLI br
 
 | Document | Type | Read When |
 | --- | --- | --- |
-| [architecture-and-contracts.md](architecture-and-contracts.md) | Contract | Modifying `Obsidian/orbit-core/`, `Obsidian/orbit-collab-core/`, any of the 10 suite plugins, CSS layer bundling, storage paths, security checks, or caching logic. |
+| [architecture.md](architecture.md) | Reference | Adding a module or a plugin, calling another plugin, scheduling work at the start, listening to changes, or changing the build or the kit's stylesheet. |
 | [agent-bridge-reference.md](agent-bridge-reference.md) | Reference | Calling `Obsidian/orbit-collab-core/agent.mjs`, adding or modifying an `api.request` / `agentRequest` operation, or diagnosing bridge transport errors. |
 | [platform-notes.md](platform-notes.md) | Reference | Relying on a behavior of Obsidian, Electron, Chromium, Git or GitHub that no offline test can hold (Pele loading, the layout read, ribbon ids, secret ids, the file index lag, timers during sleep, hidden windows, the macOS Git shim, transfer limits, GitHub's conditional requests). |
 | [documentation-maintenance.md](documentation-maintenance.md) | Procedure | Changing any feature, command, setting, UI surface, plugin API, or bridge operation (mandatory same-round update rule). |
