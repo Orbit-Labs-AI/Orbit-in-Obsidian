@@ -260,6 +260,56 @@ test("Published scans only notes owned by the selected binding and follows neste
   assert.equal(paths(), "Projects/Demo/Sub/Child.md");
 });
 
+async function publishedPair(t) {
+  const parent = "Projects/Demo/Guide.md", child = "Projects/Demo/Sub/Child.md";
+  const h = await createViewEnv({
+    tab: "published", bindings: nested, open: false, repos: { [repo]: {}, "o/s": {} },
+    files: { [parent]: publishedNote(), [child]: publishedNote("o/s") },
+  });
+  t.after(() => h.close());
+  h.view.view.project = "demo";
+  h.view.onOpen();
+  await h.settle();
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [parent]);
+  return { h, parent, child };
+}
+
+test("Published shows the selected project's rows and count on a quick switch back", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { h, parent, child } = await publishedPair(t);
+  h.view.pick({ project: "child" });
+  await h.settle();
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [child]);
+  now += 5000;
+  h.view.pick({ project: "demo" });
+  await h.settle();
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [parent]);
+  assert.equal(h.view.countFor("published", h.view.current()), 1);
+  assert.equal(h.view.panels.get("published").surface.content.hidden, false);
+});
+
+test("a late Published scan cannot displace the project reopened while it was reading", async t => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { h, parent, child } = await publishedPair(t);
+  const gate = Promise.withResolvers(), read = h.app.vault.cachedRead;
+  let reading = false;
+  h.app.vault.cachedRead = async file => {
+    if (file.path === child) { reading = true; await gate.promise; }
+    return read(file);
+  };
+  h.view.show({ project: "child" });
+  await h.settle();
+  assert.equal(reading, true);
+  h.view.show({ project: "demo" });
+  await h.settle();
+  gate.resolve();
+  await h.settle();
+  assert.equal(h.view.countFor("published", h.view.current()), 1);
+  assert.deepEqual(shownRows(h.view).map(row => row.dataset.path), [parent]);
+});
+
 test("identical issue rows keep copy, open and task actions in the displayed repository", async t => {
   const other = issue("o/s", 1);
   const h = await createViewEnv({
