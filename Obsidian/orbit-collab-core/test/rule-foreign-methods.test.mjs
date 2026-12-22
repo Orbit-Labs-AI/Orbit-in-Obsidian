@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { plantedTree, sourceTree } from "./helpers/import-graph.mjs";
-import { checkSites, isMemberName, isName, isPunct, literalText } from "./helpers/source-walk.mjs";
+import { checkSites, isMemberName, isName, isPunct } from "./helpers/source-walk.mjs";
 import { chainStart, itemsOf, trace } from "./helpers/value-trace.mjs";
 
 const FOREIGN_METHOD_RULE = "A class runs the methods of its own file and of the class it extends. Code of another file is an object with its own state that the class holds and calls: its methods are never copied onto the class, nor called with the class's `this`.";
@@ -17,13 +17,29 @@ function donorsOf(model, { start, end }) {
   return names.length ? names : given.map(leaf => leaf.path.filter(step => typeof step === "string").at(-1) ?? leaf.specifier);
 }
 
-function writtenValues(model, prototypeIndex) {
+function memberEnd({ tokens, partner }, index) {
+  for (;;) {
+    const next = index + (isPunct(tokens[index + 1], "?.") ? 2 : 1);
+    if (isPunct(tokens[next], "[")) index = partner[next];
+    else if (isPunct(tokens[next], ".") || (next === index + 2 && isName(tokens[next]))) index += 2;
+    else return index;
+  }
+}
+
+function typeCheck(model, start, end) {
+  const { tokens, partner } = model;
+  while (isPunct(tokens[start - 1], "(") && partner[start - 1] === end + 1) {
+    start -= 1;
+    end += 1;
+  }
+  return isName(tokens[start - 1], "typeof") && !["(", "?.", ".", "["].includes(tokens[end + 1]?.value);
+}
+
+function writtenValues(model, prototypeIndex, end) {
   const { tokens, partner, enclosing } = model;
   const open = enclosing[prototypeIndex];
   const writes = open >= 0 && isPunct(tokens[open], "(") && isName(tokens[open - 1]) && PROTOTYPE_WRITERS.has(tokens[open - 1].value) && isName(tokens[open - 3], "Object");
   if (writes) return itemsOf(model, open).slice(1).filter(Boolean);
-  let end = prototypeIndex;
-  while (isPunct(tokens[end + 1], "[") || isPunct(tokens[end + 1], ".")) end = isPunct(tokens[end + 1], "[") ? partner[end + 1] : end + 2;
   if (end === prototypeIndex || !isPunct(tokens[end + 1], "=")) return [];
   let last = end + 2;
   while (!isPunct(tokens[last + 1], ";") && last + 1 < tokens.length) last = Math.max(last + 1, partner[last + 1]);
@@ -43,14 +59,17 @@ export function foreignMethodSites(model) {
     for (const name of names) if (!sites.has(name)) sites.set(name, { file: model.rel, line: model.lineOf(index), key: `runs methods of ${name}` });
   };
   tokens.forEach((token, index) => {
-    if (!isMemberName(model, index)) return;
-    const object = { start: chainStart(model, index), end: index - 2 };
-    if (isName(token, "prototype")) {
+    if (!isName(token) || !isMemberName(model, index)) return;
+    if (token.value === "prototype") {
+      const object = { start: chainStart(model, index), end: index - 2 };
+      const end = memberEnd(model, index);
+      if (typeCheck(model, object.start, end)) return;
       const donors = donorsOf(model, object);
       add(index, donors);
-      const values = donors.length ? [] : writtenValues(model, index).flatMap(item => spreadsOf(model, item));
+      const values = donors.length ? [] : writtenValues(model, index, end).flatMap(item => spreadsOf(model, item));
       for (const value of values.filter(range => !throughPrototype(range))) add(value.start, donorsOf(model, value));
-    } else if (isName(token) && BORROWING_CALLS.has(token.value) && isPunct(tokens[index + 1], "(") && isName(tokens[index + 2], "this") && !isMemberName(model, index + 2)) {
+    } else if (BORROWING_CALLS.has(token.value) && isPunct(tokens[index + 1], "(") && isName(tokens[index + 2], "this") && !isMemberName(model, index + 2)) {
+      const object = { start: chainStart(model, index), end: index - 2 };
       if (!throughPrototype(object)) add(index, donorsOf(model, object));
     }
   });
@@ -108,6 +127,16 @@ describe("a class and the methods it runs", () => {
       "Object.assign(Plugin.prototype, { own() { return Object.prototype.hasOwnProperty.call(this, \"x\"); } });",
       "const wrap = original => function (...args) { return original.apply(this, args); };",
     ]), []);
+  });
+
+  it("typeof can inspect an inherited method but cannot hide a call with this", () => {
+    assert.deepEqual(keysOf([
+      "const { Actions, Other } = require('./actions');",
+      "class View extends Actions {}",
+      "const ok = typeof Actions.prototype.save === 'function';",
+      "const fallback = typeof (Actions.prototype?.['load']) !== 'function';",
+      "const result = typeof Other.prototype.save.call(this);",
+    ]), ["5 runs methods of Other"]);
   });
 
   it(FOREIGN_METHOD_RULE, t => {

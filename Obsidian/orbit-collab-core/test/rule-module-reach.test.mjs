@@ -20,6 +20,7 @@ function onlyHandsOn({ tokens }) {
   let index = literalText(tokens[0]) === "use strict" ? 2 : 0;
   while (index < tokens.length) {
     const token = tokens[index];
+    if (isPunct(token, "{") && isPunct(tokens[index + 1], "}") && !isPunct(tokens[index + 2], "=")) return false;
     const specifier = isName(token, "require") && isPunct(tokens[index + 1], "(") && isPunct(tokens[index + 3], ")") ? literalText(tokens[index + 2]) : null;
     const lists = isName(token) ? !OWN_CONTENT.has(token.value) : isPunct(token) && LISTING_PUNCTUATION.has(token.value);
     if (specifier === null && !lists && !(isPunct(token, "(") && isName(tokens[index - 1], "freeze"))) return false;
@@ -57,6 +58,15 @@ describe("modules and who loads them", () => {
       "orbit-collab-core/host.js": "module.exports = require(\"obsidian\");",
     });
     assert.deepEqual(reexportSites(tree).map(site => site.file), ["orbit-collab-core/whole.js", "orbit-collab-core/named.js", "orbit-collab-core/joined.js"]);
+  });
+
+  it("a module that creates its own cache does more than forward imports", () => {
+    const tree = plantedTree({
+      "orbit-collab-core/cache.js": "const { start } = require('./a'); const cache = {}; module.exports = { start, cache };",
+      "orbit-collab-core/nested.js": "const { start } = require('./a'); module.exports = { start, cache: {} };",
+      "orbit-collab-core/forward.js": "const { start, cache } = require('./a'); module.exports = { start, cache };",
+    });
+    assert.deepEqual(reexportSites(tree).map(site => site.file), ["orbit-collab-core/forward.js"]);
   });
 
   it(REACH_RULE, t => {
