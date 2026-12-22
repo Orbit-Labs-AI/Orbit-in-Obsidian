@@ -39,6 +39,21 @@ async function scene(t, { mode = "source", early = false, afterFastForward = nul
   };
 }
 
+test("the commit step never saves an old buffer over another writer, even when the member has typed", async () => {
+  const host = new NoteHost(""), plugin = host.plugin(SyncPlugin), writes = [];
+  host.vault.adapter.read = async () => OLD;
+  host.vault.adapter.write = async p => { writes.push(p); };
+  const stale = await host.show(PAGE, "source"), typed = await host.show(OTHER, "source");
+  stale.lastSavedData = NEW;
+  typed.type("第三段。\n");
+  await wait(30);
+  host.vault.adapter.read = async () => NEW;
+  await plugin.saveEditors();
+  assert.deepEqual(writes, []);
+  assert.equal(typed.getViewData(), OLD + "第三段。\n");
+  assert.equal(typed.dirty, true);
+});
+
 for (const [early, order] of ORDERS) {
   test(`an open note takes a pull in exactly as the team wrote it, without properties that went away, with list numbers that skip and with its own line ends; nothing goes back to the team and nothing can be undone (${order})`, async t => {
     const at = await scene(t, { early }), list = await at.host.show(LIST, "source"), pulled = "条款\n\n1. 甲\n3. 丙\n4. 丁\n", windows = "一，团队补充\r\n二\r\n";
@@ -56,22 +71,21 @@ for (const [early, order] of ORDERS) {
     assert.deepEqual(at.view.undoSteps, [NEW], "only the member's own typing can be undone");
   });
 
-  test(`a note in Reading view during a pull shows the pulled text after the switch to editing (${order})`, async t => {
-    const at = await scene(t, { early, mode: "preview" });
-    at.publish({ [PAGE]: NEW });
-    await at.pull();
-    await at.view.setMode("source"); await at.commit();
-    assert.equal(at.view.getViewData(), NEW);
-    assert.equal(at.team(), NEW);
-  });
-
-  test(`every pane of a note takes a pull in, whichever is in front (${order})`, async t => {
+  test(`Reading view takes in a pull before switching to editing, both alone and with another pane open (${order})`, async t => {
     const at = await scene(t, { early, mode: "preview" }), behind = await at.host.show(PAGE, "source");
-    at.publish({ [PAGE]: NEW });
-    await at.pull(); await at.commit();
+    const single = await at.host.show(OTHER, "preview"), other = "另一篇，团队已更新。\n";
+    at.plugin.app.workspace.activeLeaf = { view: at.view };
+    at.publish({ [PAGE]: NEW, [OTHER]: other });
+    await at.pull();
     assert.equal(behind.getViewData(), NEW);
     assert.equal(at.view.getViewData(), NEW);
+    assert.equal(single.getViewData(), other);
+    await at.view.setMode("source"); await single.setMode("source"); await at.commit();
+    assert.equal(at.view.getViewData(), NEW);
+    assert.equal(behind.getViewData(), NEW);
+    assert.equal(single.getViewData(), other);
     assert.equal(at.team(), NEW);
+    assert.equal(at.team(OTHER), other);
   });
 
   test(`a pull whose check of the settings fails leaves no open note on its earlier text (${order})`, async t => {
