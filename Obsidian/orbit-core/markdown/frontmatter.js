@@ -111,15 +111,16 @@ function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
     lineIdx++;
   }
   if (closeStart < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
-  let fmSlice = source.slice(firstNl + 1, closeStart);
+  const from = firstNl + 1, to = closeStart;
+  let fmSlice = source.slice(from, to);
   if (fmSlice.endsWith("\n")) fmSlice = fmSlice.slice(0, -1);
   if (fmSlice.endsWith("\r")) fmSlice = fmSlice.slice(0, -1);
   const fmText = fmSlice.includes("\r") ? fmSlice.replace(/\r\n/g, "\n") : fmSlice;
   const prefix = source.slice(0, prefixEnd), body = source.slice(prefixEnd), offset = lineIdx + 1;
-  if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset };
+  if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset, from, to };
   const properties = typeof parseYaml === "function" ? parseYaml(fmText) || {} : {};
   if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
-  return { properties, frontmatter: fmText, hasFrontmatter: true, body, prefix, offset };
+  return { properties, frontmatter: fmText, hasFrontmatter: true, body, prefix, offset, from, to };
 }
 function bodyEquivalent(a, b, parseYaml = null) {
   const norm = text => splitFrontmatter(text, parseYaml).body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");

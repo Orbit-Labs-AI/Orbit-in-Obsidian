@@ -3,7 +3,7 @@
 const { parseYaml, stringifyYaml } = require("obsidian");
 const { splitFrontmatter } = require("../markdown/frontmatter");
 const { canonicalAuthors, documentOwner } = require("./document-metadata");
-const { ORDER, AGENT_ID, pageProperties, plan, rank, serialize } = require("./properties");
+const { ORDER, AGENT_ID, lineEnd, pageProperties, plan, rank, serialize } = require("./properties");
 
 const fail = msg => { throw new Error(msg); };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -38,37 +38,33 @@ function yamlValueEnd(lines, start) {
   return end;
 }
 
-function frontmatterBlock(parsed) {
-  const open = /^(?:\uFEFF)?---\r?\n/.exec(parsed.prefix)[0], yaml = parsed.frontmatter || "";
-  const tail = parsed.prefix.slice(open.length + yaml.length);
-  return { open, yaml, tail, dotted: /^(?:\r?\n)?\.\.\./.test(tail) };
-}
+const inFlow = yaml => yaml.trimStart().startsWith("{");
 
 function patchProperties(raw, changes, options = {}) {
-  const parsed = splitFrontmatter(raw, parseYaml), eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  if (!parsed.prefix) {
-    try { return `${serialize(changes).replace(/\n/g, eol)}${raw}`; }
-    catch { return `---${eol}${stringifyYaml(changes).trimEnd().replace(/\r?\n/g, eol)}${eol}---${eol}${raw}`; }
+  const page = splitFrontmatter(raw, parseYaml), eol = lineEnd(raw);
+  if (!page.hasFrontmatter) {
+    try { return `${serialize(changes).replace(/\n/g, eol)}${page.body}`; }
+    catch { return `---${eol}${stringifyYaml(changes).trimEnd().replace(/\r?\n/g, eol)}${eol}---${eol}${page.body}`; }
   }
-  const block = frontmatterBlock(parsed);
-  if (!block.yaml.trim().startsWith("{") && !block.dotted) {
-    const planned = planProperties(raw, parsed, block, changes, eol, options);
+  if (!inFlow(page.frontmatter) && !raw.startsWith("...", page.to)) {
+    const planned = planProperties(raw, page, changes, eol, options);
     if (planned !== null) return planned;
   }
-  return editProperties(parsed, block, changes, eol);
+  return editProperties(raw, page, changes, eol);
 }
 
-function planProperties(raw, parsed, block, changes, eol, { path = "", section = null, location = null } = {}) {
+function planProperties(raw, page, changes, eol, { path = "", section = null, location = null } = {}) {
   try {
     const std = {}, other = {};
     for (const [k, v] of Object.entries(changes)) (ORDER.includes(k) ? std : other)[k] = v;
-    const text = Object.keys(other).length ? editProperties(parsed, block, other, eol) : raw;
+    const text = Object.keys(other).length ? editProperties(raw, page, other, eol) : raw;
     const res = plan(text, { path, section, location, patch: std });
     if (res.refused) return null;
-    const after = splitFrontmatter(res.text, parseYaml).properties;
+    const { properties: after, body } = splitFrontmatter(res.text, parseYaml);
+    if (body !== page.body) return null;
     const touched = new Set(res.changes.filter(c => c.key && !["format", "patch"].includes(c.what)).map(c => c.key));
-    for (const k of new Set([...Object.keys(parsed.properties), ...Object.keys(after), ...Object.keys(changes)])) {
-      const wanted = has(changes, k) ? changes[k] : parsed.properties[k];
+    for (const k of new Set([...Object.keys(page.properties), ...Object.keys(after), ...Object.keys(changes)])) {
+      const wanted = has(changes, k) ? changes[k] : page.properties[k];
       if (!sameJson(after[k], wanted) && (has(changes, k) || !touched.has(k))) return null;
     }
     return res.text;
@@ -112,37 +108,35 @@ function editFlowYaml(yaml, changes) {
   return yaml;
 }
 
-function editProperties(parsed, block, changes, eol) {
-  let yaml = block.yaml;
-  if (yaml.trim().startsWith("{")) {
-    yaml = editFlowYaml(yaml, changes);
-  } else {
-    for (const [k, v] of Object.entries(changes)) {
-      const lines = yaml ? yaml.split(/\r?\n/) : [];
-      const hits = lines.map((line, idx) => (matchTopYamlKey(line, k) ? idx : -1)).filter(idx => idx >= 0);
-      if (hits.length > 1) fail("Duplicate frontmatter key; preserve it for review.");
-      const replacement = propertyLines(k, v);
-      if (!hits.length) {
-        const after = lines.findIndex(line => {
-          const name = /^([^\s#-][^:]*):/.exec(line)?.[1]?.trim();
-          return name !== undefined && rank(name) > rank(k);
-        });
-        lines.splice(after === -1 ? lines.length : after, 0, ...replacement);
-      } else {
-        const start = hits[0], end = yamlValueEnd(lines, start);
-        const comment = /\s+#.*$/.exec(lines[start]);
-        const rhs = lines[start].slice(lines[start].indexOf(":") + 1).trim();
-        if (comment && replacement.length === 1 && !/^[|>][+-]?\d*/.test(rhs)) replacement[0] += comment[0];
-        lines.splice(start, end - start, ...replacement);
-      }
-      yaml = lines.join(eol);
+function editLines(yaml, changes, eol) {
+  const lines = yaml.match(/[^\n]*\n/g) || [];
+  for (const [k, v] of Object.entries(changes)) {
+    const hits = lines.map((line, idx) => (matchTopYamlKey(line, k) ? idx : -1)).filter(idx => idx >= 0);
+    if (hits.length > 1) fail("Duplicate frontmatter key; preserve it for review.");
+    const replacement = propertyLines(k, v);
+    let start = hits[0], end = start;
+    if (start === undefined) {
+      const after = lines.findIndex(line => {
+        const name = /^([^\s#-][^:]*):/.exec(line)?.[1]?.trim();
+        return name !== undefined && rank(name) > rank(k);
+      });
+      start = end = after === -1 ? lines.length : after;
+    } else {
+      const line = lines[start].replace(/\r?\n$/, ""), comment = /\s+#.*$/.exec(line), rhs = line.slice(line.indexOf(":") + 1).trim();
+      if (comment && replacement.length === 1 && !/^[|>][+-]?\d*/.test(rhs)) replacement[0] += comment[0];
+      end = yamlValueEnd(lines, start);
     }
+    lines.splice(start, end - start, ...replacement.map(line => line + eol));
   }
-  const wanted = { ...parsed.properties, ...changes }, checked = parseYaml(yaml);
-  for (const k of new Set([...Object.keys(wanted), ...Object.keys(checked || {})])) {
-    if (!sameJson(wanted[k], checked?.[k])) fail("Cannot safely patch this frontmatter; edit the source instead.");
-  }
-  return `${block.open}${yaml}${block.yaml || !yaml || /^\r?\n/.test(block.tail) ? "" : eol}${block.tail}${parsed.body}`;
+  return lines.join("");
+}
+
+function editProperties(raw, page, changes, eol) {
+  const yaml = raw.slice(page.from, page.to), edited = inFlow(yaml) ? editFlowYaml(yaml, changes) : editLines(yaml, changes, eol);
+  const next = raw.slice(0, page.from) + edited + raw.slice(page.to), after = splitFrontmatter(next, parseYaml), wanted = { ...page.properties, ...changes };
+  const keys = [...new Set([...Object.keys(wanted), ...Object.keys(after.properties)])];
+  if (after.body !== page.body || keys.some(k => !sameJson(wanted[k], after.properties[k]))) fail("Cannot safely patch this frontmatter; edit the source instead.");
+  return next;
 }
 
 function createdProperties(input, actor, authorship) {

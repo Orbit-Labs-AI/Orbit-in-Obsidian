@@ -7,7 +7,10 @@ import { forAll } from "../../orbit-testkit/random.mjs";
 const { source } = loader.createSandbox({ parseYaml, stringifyYaml });
 const { createdProperties, patchProperties } = source("orbit-core/collab/frontmatter-patch.js");
 const { splitFrontmatter } = source("orbit-core/markdown/frontmatter.js");
+const { plain, processNote } = source("orbit-core/storage/note-text.js");
 const propertiesOf = raw => splitFrontmatter(raw, parseYaml).properties;
+const savedIn = (raw, changes) => processNote({ process: (_, edit) => edit(raw) }, null, text => patchProperties(text, changes));
+const windows = text => text.replace(/\n/g, "\r\n");
 
 test("a change goes into an empty front matter block, and a ... terminator stays", () => {
   const empty = patchProperties("---\n---\nBody\n", { orbit_status: "done" });
@@ -21,6 +24,17 @@ test("a change goes into an empty front matter block, and a ... terminator stays
   assert.deepEqual(propertiesOf(dotted), { title: "x", orbit_status: "done" });
 });
 
+test("in a page with Windows line ends a change writes its own line and leaves every other one, also where Obsidian wrote the properties", () => {
+  const page = "---\r\norbit_kind: document-task\r\n# set by hand\r\nreviewed_with: Bob and Carol\r\n---\r\nText\r\n", line = "reviewed_with: Bob and Carol";
+  assert.equal(patchProperties(page, { orbit_rank: 5 }), page.replace(`${line}\r\n`, `${line}\r\norbit_rank: 5\r\n`));
+  const written = "---\r\norbit_kind: document-task\n# set by hand\nreviewed_with: Bob and Carol\n---\r\nText\n";
+  assert.equal(patchProperties(written, { orbit_rank: 5 }), written.replace(`${line}\n`, `${line}\norbit_rank: 5\r\n`));
+});
+
+test("a page whose first line ends in a blank is changed in its own block, and no second block comes above it", () => {
+  assert.equal(patchProperties("--- \nupdated: 2026-12-01\n---\nBody\n", { updated: "2026-12-23" }), "--- \nupdated: 2026-12-23\n---\nBody\n");
+});
+
 const OWN_LINES = [
   "mood: calm # since Monday",
   "quote: 'it''s fine'",
@@ -31,23 +45,31 @@ const OWN_LINES = [
   "进度: 三成",
   "# a remark on its own line",
 ];
+const FLOW_LINES = ["{\"mood\": \"calm\",", "  \"orbit_status\": \"todo\"}"];
 const TASK_LINES = ["orbit_kind: document-task", "orbit_status: todo # set by hand", "orbit_due: 2026-12-01", "orbit_rank: 3", "orbit_labels:\n  - old\n  - older"];
 const CHANGES = [["orbit_status", "in-review"], ["orbit_due", "2026-12-31"], ["orbit_rank", -7.5], ["orbit_labels", ["new", "with: colon"]], ["orbit_archived", true], ["orbit_related_note", "Notes/a b.md"], ["orbit_description", "two\nlines"], ["updated", "2026-12-23"]];
 
-test("a change of some properties keeps every other one, the text of the member's own lines and the body", async () => {
+test("a change of some properties keeps every other one, the text of the member's own lines and the body, and neither the line ends nor a byte order mark matter to it", async () => {
   await forAll({
     name: "front matter patch",
     trials: 400,
     gen: random => {
       const some = (list, chance) => random.shuffle(list.filter(() => random.bool(chance)));
-      const body = random.pick(["", "Body\n", "\n# Title\n\n---\nmood: not a property\n---\n"]), lines = random.shuffle([...some(OWN_LINES, 0.6), ...some(TASK_LINES, 0.5)]);
-      return { raw: random.pick(["", "\ufeff"]) + ["---", ...lines, random.pick(["---", "..."]), body].join("\n"), body, changes: Object.fromEntries(some(CHANGES, 0.4)) };
+      const flow = random.bool(0.15), lines = flow ? FLOW_LINES : random.shuffle([...some(OWN_LINES, 0.6), ...some(TASK_LINES, 0.5)]);
+      const body = random.pick(["", "Body", "Body\n", "\n# Title\n\n---\nmood: not a property\n---\n"]), head = [random.pick(["---", "---", "--- "]), ...lines, random.pick(["---", "---", "...", "--- "])].join("\n");
+      const text = head + (body ? `\n${body}` : random.pick(["", "\n"])), changes = Object.fromEntries(some(CHANGES, 0.4).filter(([, value]) => !flow || typeof value === "string"));
+      return { text, body, changes, mark: random.pick(["", "\ufeff"]), ends: text.split("\n").map(() => random.pick(["\n", "\r\n"])) };
     },
-    check: ({ raw, body, changes }) => {
-      const next = patchProperties(raw, changes), before = propertiesOf(raw);
-      assert.deepEqual(propertiesOf(next), { ...before, ...changes });
+    check: ({ text, body, changes, mark, ends }) => {
+      const next = patchProperties(text, changes);
+      assert.deepEqual(propertiesOf(next), { ...propertiesOf(text), ...changes });
       assert.ok(next.endsWith(body), "the body stays");
-      for (const line of OWN_LINES) if (raw.includes(line)) assert.ok(next.includes(line), line);
+      for (const line of OWN_LINES) if (text.includes(line)) assert.ok(next.includes(line), line);
+      assert.equal(savedIn(mark + windows(text), changes), mark + windows(next), "Windows line ends");
+      const mix = part => { let at = text.slice(0, text.length - part.length).split("\n").length - 1; return part.replace(/\n/g, () => ends[at++]); };
+      const mixed = savedIn(mark + mix(text), changes);
+      assert.equal(plain(mixed), next, "mixed line ends");
+      assert.ok(mixed.startsWith(mark) && mixed.endsWith(mix(body)), "the mark and the line ends of the body stay");
     },
   });
 });

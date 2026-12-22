@@ -324,6 +324,7 @@ function frontMatterScan(text) {
   return { block: null, overLimit: true };
 }
 const span = text => frontMatterScan(text).block;
+const lineEnd = (text, block = span(text)) => block?.eol || (text.includes("\r\n") ? "\r\n" : "\n");
 
 const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
 const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
@@ -538,7 +539,7 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
   if (block && block.lines.length !== read.entries.reduce((s, e) => s + e.lines.length, 0)) changes.push({ key: null, what: "blank" });
   Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
   if (!block && !lines.length) return result;
-  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineEnd(source, block);
   result.to = block ? block.to : Number(bom);
   result.insert = `---${eol}${lines.map(l => `${l}${eol}`).join("")}---${block ? "" : eol}`;
   result.text = result.insert + source.slice(result.to);
@@ -550,5 +551,5 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 module.exports = {
   ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES,
   rank, ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
-  normalizeValues, span, parse, readValue, serialize, plan, REFUSALS,
+  normalizeValues, span, lineEnd, parse, readValue, serialize, plan, REFUSALS,
 };
