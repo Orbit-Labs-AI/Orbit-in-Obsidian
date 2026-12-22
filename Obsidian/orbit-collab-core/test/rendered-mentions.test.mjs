@@ -93,7 +93,7 @@ test("a rendered mention on one open page keeps no other open page from getting 
 });
 
 test("open editors draw their mentions again when the member list changes, and only then", t => {
-  const { extension, members, pass } = setup(t);
+  const { extension, members, render, pass } = setup(t);
   let drawn = 0;
   extension.mentionViews.add({ dispatch() { drawn += 1; } });
   pass();
@@ -103,6 +103,7 @@ test("open editors draw their mentions again when the member list changes, and o
   members[1] = { id: "bob", label: "Robert" };
   extension.decorate();
   assert.equal(drawn, 2);
+  assert.deepEqual(pills(render("Please look, @bob")), ["@Robert"]);
 });
 
 test("a mention that cannot be drawn is reported under Identity's name and leaves the rest of the page to the other plugins", t => {

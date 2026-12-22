@@ -92,12 +92,15 @@ test("what a member writes into the records opens no page: a line of their own d
   assert.deepEqual([Boolean(s.remoteText(BOBS)), Boolean(s.remoteText(newDevice)), isPublished(s, PLAN)], [true, false, false]);
 });
 
-test("what everybody may put into a page they cannot edit is still published in a restricted one", async t => {
+test("a decision on a restricted page is published, but a later edit of the prose is not", async t => {
   const s = await team(t), block = ["```orbit-decision", JSON.stringify({ id: DECISION }), "```"].join("\n");
   const bob = device(t, s, { hooks: { accessContext: () => ({ memberRoot: "", members: [{ id: "bob", label: "Bob" }], key: "team", decisionOf: id => (id === DECISION ? { exists: true, deleted: false, owner: "bob" } : null) }) } });
   s.write(s.bob, PLAN, placeBlock(s.read(s.bob, PLAN), {}, { block }).text);
   await bob.sync();
   assert.deepEqual([bob.held(), isPublished(s, PLAN, /orbit-decision/)], [[], true]);
+  edit(s, PLAN);
+  await bob.sync();
+  assert.deepEqual([bob.held(), isPublished(s, PLAN)], [[[PLAN, "edit", ["alice"]]], false]);
 });
 
 test("a member's task page lets others in whatever the folder rules say, but not when its owner restricted the page itself", async t => {
@@ -115,12 +118,17 @@ test("a member's task page lets others in whatever the folder rules say, but not
   assert.deepEqual([bob.held(), isPublished(s, tasks, /again/)], [[[tasks, "edit", ["alice"]]], false]);
 });
 
-test("without rules in force nothing is held and the records are not read", async t => {
-  const s = await team(t), calls = [], bob = device(t, s, { calls, hooks: { access: () => null } });
+test("a page restriction starts holding edits only when the team enforces the rules", async t => {
+  let enforce = false;
+  const s = await team(t), calls = [], bob = device(t, s, { calls, hooks: { access: () => enforce ? bob.guard : null } });
   edit(s, PLAN);
   await bob.sync();
   assert.deepEqual([bob.held(), isPublished(s, PLAN)], [[], true]);
   assert.deepEqual(calls.filter(args => args.some(arg => String(arg).includes("tasks-db"))), []);
+  enforce = true;
+  s.write(s.bob, PLAN, s.read(s.bob, PLAN).replace("by bob", "by bob again"));
+  await bob.sync();
+  assert.deepEqual([bob.held(), isPublished(s, PLAN, /again/)], [[[PLAN, "edit", ["alice"]]], false]);
 });
 
 test("a cycle without a changed page asks Git nothing about pages, and unchanged records are read once", async t => {

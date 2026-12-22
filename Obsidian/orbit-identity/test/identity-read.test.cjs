@@ -111,7 +111,13 @@ test("a member whose Git configuration could not be looked at for a moment is si
   assert.equal(host.plugin.getActor(), "alice");
 });
 
-test("a repository that Git answered for once is asked again after a failure, also when its configuration has no stamp of its own", async t => {
+test("without a configuration stamp only a repository Git answered for once is asked again after a failure", async t => {
+  const absent = await signedIn(t, { stamp: "", signedOut: true, login: null }), before = absent.state.identityReads;
+  absent.state.identityFailure = NO_GIT;
+  await absent.plugin.refresh({ identity: true, journal: false }).catch(() => {});
+  await absent.clock.advance(3600000);
+  assert.equal(absent.state.identityReads - before, 1);
+
   const host = await signedIn(t, { stamp: "" });
   host.state.identityFailure = NO_GIT;
   await assert.rejects(host.plugin.refresh({ identity: true, journal: false }), /Git must be installed/);
@@ -147,17 +153,13 @@ test("a repository that cannot be looked at is never taken for a vault without o
   assert.equal(await identityStamp(vault, { env, files: failing("stat", ".gitconfig", "EACCES") }), known, "Git reads on without a user configuration it may not open");
 });
 
-test("an answer of Git without a GitHub address signs the member out, whatever was known before", async t => {
+test("a failed Git read keeps the account only until Git answers without a GitHub address", async t => {
   const host = await signedIn(t);
-  host.state.login = null;
-  await host.plugin.refresh({ identity: true, journal: false });
-  assert.equal(host.plugin.getActor(), null);
-});
-
-test("a vault that is no Git repository is not asked again and again", async t => {
-  const host = await signedIn(t, { stamp: "", signedOut: true, login: null }), before = host.state.identityReads;
   host.state.identityFailure = NO_GIT;
-  await host.plugin.refresh({ identity: true, journal: false }).catch(() => {});
-  await host.clock.advance(3600000);
-  assert.equal(host.state.identityReads - before, 1);
+  await host.plugin.refresh({ identity: true, journal: false });
+  assert.equal(host.plugin.getActor(), "alice");
+  Object.assign(host.state, { login: null, identityFailure: null });
+  await host.clock.advance(5000);
+  await host.settle();
+  assert.equal(host.plugin.getActor(), null);
 });
