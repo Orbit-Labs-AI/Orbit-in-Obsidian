@@ -88,6 +88,22 @@ test("a note that could not be saved is left out of the commit until it is whole
   } finally { s.cleanup(); }
 });
 
+test("a note that is half written while the commit step looks into what was deleted is not committed as it stood at that moment", async () => {
+  const s = scratchRepos();
+  try {
+    const NOTE = "notes/a.md", RECORD = "Agent/collaboration/conflicts/00000000-0000-4000-8000-000000000001.json", writing = new Set();
+    s.commitAs(s.maint, "a record", { [RECORD]: "{}\n" });
+    const notes = { paths: () => [], composing: () => [], expect() {}, settle: async () => [], isHalfWritten: p => writing.has(p) };
+    const engine = engineFor(s, s.bob, { hooks: { notes, access: () => { if (writing.delete(NOTE)) s.write(s.bob, NOTE, "a, written whole\n"); return null; } } });
+    await engine.cycle("manual");
+    fs.unlinkSync(path.join(s.bob, RECORD));
+    s.write(s.bob, NOTE, "a, writ");
+    writing.add(NOTE);
+    await engine.cycle("manual");
+    assert.deepEqual([s.remoteText(NOTE), s.remoteText(RECORD)], ["a, written whole\n", null]);
+  } finally { s.cleanup(); }
+});
+
 test("a self-write check costs no walk over the marks while none has expired", () => {
   const engine = new SyncEngine({ git: {}, fs: fs.promises, root: os.tmpdir(), clock: fakeClock() });
   let visited = 0;

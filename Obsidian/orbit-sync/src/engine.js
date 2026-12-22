@@ -340,7 +340,7 @@ class SyncEngine {
       },
       keepVersion: (folder, p, text) => ensureWrite(this.fs, nodePath.join(this._gitRel(folder), ...p.split("/")), text, { flush: true }),
       keptAside: (p, folder) => { this._log("info", "sync.editor-kept", { path: p, folder }, { keep: true }); this.announce("onEditorKept", { path: p, folder }); },
-      sortSoon: sort => { this.dirty = true; void this.exclusive(sort); },
+      sortSoon: sort => { this.dirty = true; void this.exclusive(sort).catch(() => {}); },
       changed: () => this.showHeld(),
     };
   }
@@ -1435,7 +1435,7 @@ class SyncEngine {
     }
     if (!doubtful(gone, tracked).length) this.deleteCheck = null;
     else {
-      const now = await index.take(stage.filter(p => !deletedOf(candidates.get(p)))), written = new Map([...now].flatMap(([p, e]) => (e ? [[p, e.sha]] : [])));
+      const now = await index.take(stage.filter(p => !deletedOf(candidates.get(p)) && !this.waitsForNote(p))), written = new Map([...now].flatMap(([p, e]) => (e ? [[p, e.sha]] : [])));
       const key = JSON.stringify([this.lastTips.head, gone, [...written]]);
       if (this.deleteCheck?.key !== key) this.deleteCheck = { key, lost: await lostFiles(this, { deleted: gone, written, tracked }) };
     }
