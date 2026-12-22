@@ -521,9 +521,9 @@ function visibleAnchor(anchor) {
   const more = end?.querySelector?.(".orbit-ui-toolbar-more");
   return more && !more.hidden ? more : anchor;
 }
-function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner } = {}) {
+function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner, onClose } = {}) {
   const entry = require("./floating").floating(anchor, (panel, close) => build?.(panel, () => close()), {
-    kind, label: label || nameOf(anchor), placement, width, owner,
+    kind, label: label || nameOf(anchor), placement, width, owner, onClose,
     className: "orbit-ui-popover", reference: () => visibleAnchor(anchor),
   });
   return { anchor, el: entry.el, close: ({ focus = true } = {}) => entry.close(focus ? "close" : "quiet") };
