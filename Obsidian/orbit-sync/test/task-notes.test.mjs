@@ -59,6 +59,8 @@ describe("Orbit Sync merges a member task note task by task", () => {
     const moved = merge(base, change(1, { status: "done" }, "bob", 1)(base), change(2, { status: "done" }, "alice", 2)(base), "Notes/copy.md");
     assert.deepEqual(states(String(moved.content)).map(([title, status]) => [title, status]), [["Task 1", "done"], ["Task 2", "done"], ["Task 3", "todo"]]);
     assert.equal(moved.conflicts.length, 0);
+    const retitled = merge(base, change(1, { title: "Print" }, "bob", 1)(base), base.replace("Task 1 ^", "Task 1 周五前 ^"), "Notes/copy.md");
+    assert.match(String(retitled.content), /^- \[ \] Print 周五前 \^orbit-/m);
     assert.equal(String(merge(base, change(1, { due: "2026-12-30" }, "bob", 1)(base), `${base}\nBelow.\n`, "Notes/copy.md").content), `${change(1, { due: "2026-12-30" }, "bob", 1)(base)}\nBelow.\n`);
   });
 });
@@ -89,9 +91,10 @@ describe("devices that change one task note at the same time", () => {
   });
 
   it("two new tasks and a change to the old task immediately below both insertions all survive", async t => {
-    const { text, records } = await race(t, add(11), raw => add(12)(change(4, { due: "2026-12-30" }, "bob", 2)(raw)));
+    const { text, records } = await race(t, raw => add(11)(raw.replace("Task 4 ^", "Task 4，找小林 ^")), raw => add(12)(change(4, { title: "Task 4 revised", due: "2026-12-30" }, "bob", 2)(raw)));
+    assert.match(text, /^- \[ \] Task 4 revised，找小林 \^orbit-/m);
     assert.equal(tasks.parsePersonalTasks(text).tasks.find(item => item.data.id === id(4)).data.due, "2026-12-30");
-    assert.deepEqual(states(text).map(([title]) => title), ["Task 1", "Task 11", "Task 12", "Task 2", "Task 3", "Task 4"]);
+    assert.deepEqual(states(text).map(([title]) => title), ["Task 1", "Task 11", "Task 12", "Task 2", "Task 3", "Task 4 revised"]);
     assert.equal(records, 0);
   });
 

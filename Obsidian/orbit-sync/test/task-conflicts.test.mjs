@@ -31,7 +31,7 @@ async function open(t, { base, ours, theirs, actor = "bob", admins = [], others 
   await store.load();
   const [record] = store.list(), text = () => host.disk.text(PATH);
   return {
-    record, text, whyNot: () => store.whyNot(record), choose: choice => store.resolve(record.id, choice), write: next => host.disk.outside.write(PATH, next),
+    record, text, switchTo: login => { actor = login; }, whyNot: () => store.whyNot(record), choose: choice => store.resolve(record.id, choice), write: next => host.disk.outside.write(PATH, next),
     task: index => tasks.parsePersonalTasks(text()).tasks.find(item => item.data.id === id(index)), closed: () => store.list().length === 0,
   };
 }
@@ -58,6 +58,9 @@ describe("a conflict card changes a task only as its member may change it on Boa
     for (const [actor, extra, admins] of [["alice", { permission: "owner" }, []], ["bob", { permission: "participants", editors: ["bob"] }, []], ["bob", { permission: "owner" }, ["bob"]], ["bob", {}, []]]) {
       const card = await open(t, { base: note(task(1, extra), task(2)), ...dates, actor, admins });
       assert.equal(await card.whyNot(), "");
+      card.switchTo("");
+      await assertRefused(card, ["keep", "theirs"], /GitHub/);
+      card.switchTo(actor);
       await card.choose("theirs");
       assert.deepEqual([card.task(1).data.due, card.task(1).data.updatedBy, card.closed()], ["2026-12-31", actor, true]);
     }

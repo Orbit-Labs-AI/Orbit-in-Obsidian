@@ -1242,7 +1242,7 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
 
 test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
   const alice = await taskDevice("alice"), bob = await taskDevice("bob");
-  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room，周五前");
   alice.put(BOBS, ticked);
   await bob.pull(ticked);
   await alice.service.scan();
@@ -1250,6 +1250,9 @@ test("two boxes ticked in a colleague's note are finished by the member who tick
   assert.equal(bob.note(), ticked);
   await bob.pull(alice.note());
   assert.equal(bob.note(), alice.note());
+  await bob.service.updateTask(ROOM, { title: "Book room 2" });
+  await alice.pull(bob.note());
+  assert.match(alice.note(), /^- \[x\] Book room 2，周五前 \^orbit-/m);
   alice.service.dispose();
   bob.service.dispose();
 });
