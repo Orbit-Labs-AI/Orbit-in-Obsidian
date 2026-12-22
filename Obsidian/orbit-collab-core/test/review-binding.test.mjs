@@ -87,3 +87,44 @@ test("a copied hook is resolved after thawing, before a request can reopen the o
   assert.notEqual(result.decisionId, decisionId);
   assert.equal(alice.review(), "approved, round 1");
 });
+
+for (const [reviewers, verdict] of [[["carol"], "changes-requested"], [["bob", "carol"], "approved"]]) {
+  test(`a newly named reviewer can give a verdict (${verdict}) without changing the earlier decision or losing the requester`, async t => {
+    const team = reviewTeam(t), alice = await team.device("alice");
+    const { decisionId } = await ask(alice);
+    alice.write(PAGE, pageText(reviewers, { line: alice.text().split("\n").find(line => line.startsWith("> [!")) }));
+    await team.sync();
+    const carol = await team.device("carol");
+    assert.equal(carol.row().waiting, true);
+    const next = await carol.step(verdict, { expected: "pending" });
+    assert.equal(next.state, verdict);
+    assert.notEqual(next.decisionId, decisionId);
+    assert.deepEqual([...carol.decision().values.eligible], reviewers);
+    assert.equal(carol.journal.get("decision", decisionId).values.status, "open");
+    await team.sync();
+    assert.equal(alice.row().requester, "alice");
+    assert.equal(alice.row().waiting, verdict === "changes-requested");
+    if (!reviewers.includes("bob")) {
+      const bob = await team.device("bob");
+      assert.equal(bob.row().canReview, false);
+    }
+  });
+}
+
+test("a new reviewer's vote is never stranded behind a failed page write; retry reuses the unbound decision", async t => {
+  const team = reviewTeam(t), alice = await team.device("alice");
+  await ask(alice);
+  alice.edit(raw => raw.replace("  - bob\n", "  - carol\n"));
+  await team.sync();
+  const carol = await team.device("carol"), before = carol.text();
+  carol.hooks.set("process", () => { throw new Error("disk full"); });
+  await assert.rejects(carol.step("changes-requested"), /disk full/);
+  assert.equal(carol.text(), before);
+  assert.equal(carol.journal.list("ballot").length, 0);
+  assert.equal(carol.journal.list("decision").length, 2);
+  carol.hooks.clear();
+  team.pass(120000);
+  await carol.step("changes-requested");
+  assert.equal(carol.journal.list("decision").length, 2);
+  assert.equal(carol.row().requester, "alice");
+});

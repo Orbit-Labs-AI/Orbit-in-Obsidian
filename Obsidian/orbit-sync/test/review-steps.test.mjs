@@ -63,3 +63,28 @@ test("a reviewer may replace a copy's hook with the copy's own decision, not wit
   await bob.step("approved", { file: copy });
   await judge(bob, before, copy);
 });
+
+test("a replacement review syncs only for a current reviewer missing from the previous voter list", async t => {
+  const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+  await bob.run(reviews => reviews.request(PAGE));
+  bob.edit(raw => raw.replace("  - bob\n", "  - alice\n"));
+  const before = bob.text(), old = bob.row().decisionId;
+  await team.sync();
+  const alice = await team.device("alice");
+  let bound;
+  const mutate = alice.plugin.api.mutate;
+  alice.plugin.api.mutate = (...args) => {
+    if (args[0] === "ballot") bound = alice.text();
+    return mutate(...args);
+  };
+  await alice.step("approved");
+  const testChange = await judge(alice, before);
+  assert.equal(testChange("alice", bound), true, "the hook syncs even before the verdict");
+  assert.equal(testChange("bob", alice.text()), false);
+  const get = alice.plugin.api.get;
+  alice.plugin.api.get = (kind, id) => {
+    const decision = get(kind, id);
+    return id === old ? { ...decision, values: { ...decision.values, eligible: ["alice"] } } : decision;
+  };
+  assert.equal(testChange("alice", alice.text()), false, "a live decision that already accepts Alice stays");
+});

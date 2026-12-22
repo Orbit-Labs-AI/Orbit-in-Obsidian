@@ -130,7 +130,9 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
   const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
   const copied = oldDec?.home && oldDec.home !== path && liveReview(oldDec);
-  if (copied) {
+  const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
+    && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
+  if (copied || replacement) {
     if (nextDec === info.decisionId) return "";
     Object.assign(info, { state: "pending", round: 1, decisionId: "" });
   }
@@ -147,7 +149,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   }
   const canAttach = info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDec)?.owner === actor);
   if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied);
+    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement);
     const planned = props.plan(before, { patch });
     const txt = planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text;
     if (same(txt)) return "request";

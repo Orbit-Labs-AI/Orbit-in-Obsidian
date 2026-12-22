@@ -11,7 +11,7 @@ const gitHist = () => (_gitHist ||= require("./git-history"));
 const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
-  reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, replay,
+  reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
   PENDING_CALLOUT, reviewAttachment, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
@@ -299,7 +299,8 @@ class ReviewService {
     await this.plugin.access?.ready?.();
     const actor = this.plugin.getActor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    const file = this.file(p), { raw, parsed } = await this.readFresh(file);
+    const file = this.file(p);
+    let { raw, parsed } = await this.readFresh(file);
     await this.settleEditors(file, raw);
     const info = this.describe(file, parsed.frontmatter);
     if (!info) throw new Error(t("This page is not under review."));
@@ -309,7 +310,12 @@ class ReviewService {
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
     const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
-    const decisionId = await this.verdict(info, to, actor, { propose: Boolean(request) });
+    const { id: decisionId } = await this.decisionFor(info, { propose: Boolean(request), vote: Boolean(CHOICES[to]) });
+    if (CHOICES[to] && this.callouts.get(p)?.decisionId !== decisionId) {
+      const restart = Boolean(this.callouts.get(p)?.decisionId);
+      raw = await this.rewrite(file, fm => reviewAttachment(fm, "pending", decisionId, restart), raw);
+    }
+    await this.verdict(decisionId, to, actor);
     const buildChange = fm => {
       const cur = this.describe(file, fm), leg = legacyReview(fm);
       if (cur && !MOVES[cur.state].includes(to) && cur.state !== to) throw new Error(t("This review changed. Review the page again before choosing."));
@@ -377,16 +383,23 @@ class ReviewService {
   }
 
   async thawDecision(id) { const api = this.plugin.api; if (id && api?.isCold?.("decision", id)) await api.thaw({ keys: [`decision/${id}`] }); }
-  async decisionFor(info, { propose = false } = {}) {
+  async decisionFor(info, { propose = false, vote = false } = {}) {
     await this.thawDecision(info.decisionId);
     const api = this.plugin.api, actor = this.plugin.getActor(), existing = info.decisionId ? api.get("decision", info.decisionId) : null;
-    if (existing && !existing.archived) return existing;
-    const id = newId(), link = info.path.replace(/\.md$/i, ""), suffix = propose && actor ? ` · @${actor}` : "";
+    const replace = vote && existing && !existing.archived && missingReviewer(existing.values?.eligible, info.reviewers, actor);
+    if (existing && !existing.archived && !replace) return existing;
+    if (replace) {
+      const next = this.decisionsByPage().get(info.path);
+      if (next && next.id !== existing.id && next.values.owner === actor && next.values.status === "open"
+        && next.values.eligible?.join(",") === info.reviewers.join(",") && !this.ballotsOf(next).length) return next;
+    }
+    const requester = replace ? info.requester : propose ? actor : "";
+    const id = newId(), link = info.path.replace(/\.md$/i, ""), suffix = requester ? ` · @${requester}` : "";
     return api.mutate("decision", id, {
       title: `审阅：${info.title}`.slice(0, 300), options: OPTIONS.map(o => ({ ...o })), mode: "single",
       allowOther: false, eligible: info.reviewers, quorum: 1, closesAt: "", status: "open", outcome: "",
       rationale: `审阅 [[${link}|${info.title}]]${suffix}`, taskId: "", priority: "none",
-    }, { expectedHeads: [] });
+    }, { expectedHeads: [], notBefore: replace ? this.latestAt(existing) : undefined });
   }
   latestAt(decision) {
     let last;
@@ -401,8 +414,8 @@ class ReviewService {
     const settled = Object.fromEntries(others.map(f => [f, newestValue(conflicts[f])]));
     return this.plugin.api.mutate("decision", decision.id, { ...settled, ...patch }, { expectedHeads: decision.heads, resolve: true, notBefore: this.latestAt(decision) });
   }
-  async verdict(info, to, actor, { propose = false } = {}) {
-    const api = this.plugin.api, choice = CHOICES[to], { id } = await this.decisionFor(info, { propose });
+  async verdict(id, to, actor) {
+    const api = this.plugin.api, choice = CHOICES[to];
     let decision = api.get("decision", id) || { id, values: { status: "open" } };
     const says = replay(decision, this.ballotsOf(decision)).state, clear = !Object.keys(decision.conflicts || {}).length, status = decision.values?.status;
     if (choice && clear && status === "closed" && says === to) return id;

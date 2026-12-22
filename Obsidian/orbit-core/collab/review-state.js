@@ -85,9 +85,14 @@ function reviewRequester(info, decision, ballot) {
   const owner = decision.values.owner;
   if (typeof owner !== "string" || !owner) return "";
   const tagged = /\s·\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
-  if ((tagged && tagged === owner) || !info.reviewers.includes(owner)) return owner;
+  if (tagged) return tagged;
+  if (!info.reviewers.includes(owner)) return owner;
   const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : tagged;
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+
+function missingReviewer(eligible, reviewers, actor) {
+  return reviewers.includes(actor) && Array.isArray(eligible) && eligible.length > 0 && !eligible.includes(actor);
 }
 
 const waitsFor = (info, actor, requester = "") => require("./review-waits").waitsFor(info, actor, requester);
@@ -140,6 +145,6 @@ function recolor(raw, state, decisionId) {
 
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
-  reviewRequester, waitsFor, canStepReview, reviewAttachment, bannerLine, withBanner, legacyPatch, recolor,
+  reviewRequester, missingReviewer, waitsFor, canStepReview, reviewAttachment, bannerLine, withBanner, legacyPatch, recolor,
   STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };
