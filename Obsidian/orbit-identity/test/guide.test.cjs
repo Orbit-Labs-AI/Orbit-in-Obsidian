@@ -132,6 +132,41 @@ test("the tour's progress is kept per device and account, and an unreadable reco
   assert.deepEqual(readProgress({ v: 1, path: "elsewhere", seen: ["a", 3], tour: "done", solo: "yes" }), { path: null, seen: ["a"], tour: "done", solo: false });
 });
 
+test("the tour finds Board and Notify through their APIs, falling back only for an older plugin", () => {
+  const { TOUR_STEPS } = loadLocal(path.resolve(__dirname, "../src/tour.js"), obsidian);
+  const { app } = fixture();
+  for (const id of ["board", "notify"]) {
+    const step = TOUR_STEPS.find(s => s.id === id);
+    const owner = { ribbon: { id: "old" } };
+    app.plugins.plugins["orbit-" + id] = owner;
+    assert.equal(step.anchor(app)?.id, "old");
+    owner.api = { ribbonElement: () => ({ id: "new" }) };
+    assert.equal(step.anchor(app)?.id, "new");
+    owner.api.ribbonElement = () => null;
+    assert.ok(step.anchor(app) === null);
+  }
+});
+
+test("the guide shows a pending update from Sync's API or its previous reload queue", async t => {
+  const { createListenerRegistry, createStubDocument } = await import("../../orbit-collab-core/test/helpers/stub-dom.mjs");
+  const doc = createStubDocument(createListenerRegistry());
+  const { plugin, app } = fixture(), guide = new GuideService(plugin);
+  t.after(() => guide.dispose());
+  const sync = { configSync: { reloads: new Map([["orbit-board", {}]]) } };
+  app.plugins.plugins["orbit-sync"] = sync;
+  guide.open();
+  const modal = guide.modal;
+  modal.contentEl = doc.createElement("div");
+  modal.modalEl = doc.createElement("div");
+  const waiting = () => { modal.render(); return Boolean(modal.contentEl.querySelector(".orbit-guide-update")); };
+  assert.equal(waiting(), true);
+  sync.api = { hasPendingReloads: () => false };
+  assert.equal(waiting(), false);
+  delete sync.configSync;
+  sync.api.hasPendingReloads = () => true;
+  assert.equal(waiting(), true);
+});
+
 test("the guide names the product in the interface language: the English name from suite.json, the Chinese one from the catalog", () => {
   const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
   const sandbox = createSandbox(obsidian);

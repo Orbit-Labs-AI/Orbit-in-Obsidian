@@ -15,6 +15,8 @@ Orbit Sync uses the vault’s Git repository, including reftable clones. It can 
 - **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
 - **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work.
 
+Orbit Projects can ask which Git program you set on this device. The getting started guide can check whether a plugin update is waiting.
+
 ## Build and install
 
 ```sh

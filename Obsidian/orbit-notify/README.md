@@ -16,6 +16,8 @@ Right-sidebar action inbox, native desktop notification banners, full-screen Tea
 - **Copying discussion notifications**: Use **Copy comment** on a discussion notification to copy that comment’s complete Markdown, including any text beyond the preview.
 - **One tab with Orbit Board**: Team activity shares its tab with Orbit Board; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
 
+The getting started tour points to the bell in the ribbon. To see why you cannot turn off task notifications yet, check the list of members still waiting for an update in **Settings**.
+
 ## Build and install
 
 ```sh

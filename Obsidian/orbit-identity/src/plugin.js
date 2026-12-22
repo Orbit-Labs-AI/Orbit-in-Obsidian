@@ -348,6 +348,8 @@ class OrbitIdentityPlugin extends Plugin {
       held: active((kind, id) => (kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id))),
       heldFiles: active(() => this.heldWithAuthors()),
       readiness: active(() => this.readiness()),
+      storeReadiness: active(() => this.storeReadiness()),
+      memberRoot: () => this.settings?.memberRoot,
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
@@ -383,7 +385,7 @@ class OrbitIdentityPlugin extends Plugin {
     const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
     const accessApi = Object.freeze({
       version: 1,
-      ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history"]),
+      ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
       can: (a, p, o = {}) => this.access.can(a, p, { actor: o?.actor, to: o?.to }),
       editRefusal: (p, o = {}) => this.access.editRefusal(p, { actor: o?.actor }),
     });

@@ -865,7 +865,8 @@ class IdentityExtension {
   sectionOf(p) {
     if (L.vp().agentFolderOf(p) !== null) return "agent";
     const plugins = this.app.plugins, split = plugins?.plugins?.["orbit-split-explorer"];
-    if (plugins?.enabledPlugins?.has?.("orbit-split-explorer") && (!split || split._loaded === false)) {
+    const loaded = split && (typeof split.api?.isLoaded === "function" ? split.api.isLoaded() : split._loaded !== false);
+    if (plugins?.enabledPlugins?.has?.("orbit-split-explorer") && !loaded) {
       if (!this.splitViewIssue && !this.disposed && this.startedAt && Date.now() - this.startedAt >= SPLIT_VIEW_LOAD_WAIT_MS) {
         this.splitViewIssue = true;
         this.quiet("split-view", new Error(t("Orbit Split View did not load, so new notes get no properties.")));
@@ -1007,8 +1008,12 @@ class IdentityExtension {
   }
   locationOf(p) {
     const split = this.app.plugins?.plugins?.["orbit-split-explorer"], file = this.vault.getAbstractFileByPath?.(p);
-    if (!file || (split?.settings?.property ?? "workspace") !== "workspace") return null;
-    try { const s = split?.classifier?.inheritedSection?.(file); return s === "human" || s === "agent" ? s : null; } catch { return null; }
+    if (!file) return null;
+    try {
+      const s = typeof split?.api?.inheritedWorkspace === "function" ? split.api.inheritedWorkspace(file)
+        : (split?.settings?.property ?? "workspace") === "workspace" ? split?.classifier?.inheritedSection?.(file) : null;
+      return s === "human" || s === "agent" ? s : null;
+    } catch { return null; }
   }
   async rewrite(file, change, { fill = false } = {}) {
     const p = file.path, section = this.sectionOf(p), location = this.locationOf(p), props = L.props();
