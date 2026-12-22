@@ -72,8 +72,20 @@ async function vaultOp(app, fr, to = "") {
   else await (isFile && typeof fm?.trashFile === "function" ? fm.trashFile(f) : ad.remove(fr));
 }
 
+async function removeEmptyFolder(ad, folder) {
+  const root = ad.getBasePath?.();
+  try {
+    if (root) await fs.promises.rmdir(nodePath.join(root, ...folder.split("/")));
+    else await ad.rmdir(folder, false);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTEMPTY" || error.code === "EEXIST") return false;
+    throw error;
+  }
+}
+
 async function rmEmpty(app, dirs) {
-  const ad = app.vault.adapter, b = ad.getBasePath?.(), top = dir(LEGACY_ROOT);
+  const ad = app.vault.adapter, top = dir(LEGACY_ROOT);
   let cur = [];
   try { cur = (await walk(ad, LEGACY_ROOT)).folders; } catch {}
   const list = [...new Set([...dirs, ...cur])].sort((a, x) => x.length - a.length);
@@ -83,8 +95,7 @@ async function rmEmpty(app, dirs) {
     const l = await ad.list(d);
     if (l.folders.some(p => base(p)[0] !== ".") || l.files.some(p => !IGN.has(base(p)))) continue;
     for (const p of l.files) await ad.remove(p);
-    if (b) await fs.promises.rmdir(nodePath.join(b, ...d.split("/")));
-    else await ad.rmdir(d, false);
+    await removeEmptyFolder(ad, d);
   } catch {}
 }
 
@@ -221,4 +232,4 @@ async function migrate(app, { tidy = false, actor, at = new Date().toISOString()
   return res;
 }
 
-module.exports = { moveStore: (app, o) => migrate(app, { ...o, tidy: false }), tidyLegacy: app => migrate(app, { tidy: true }), walk };
+module.exports = { moveStore: (app, o) => migrate(app, { ...o, tidy: false }), tidyLegacy: app => migrate(app, { tidy: true }), walk, removeEmptyFolder };
