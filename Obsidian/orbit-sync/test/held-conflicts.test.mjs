@@ -76,6 +76,18 @@ describe("a dispute between typing and another version of a note", () => {
     assert.deepEqual([at.aside, at.published, held.count(NOTE)], [others, [], 0]);
   });
 
+  it("with the team's version is recognised in a numbered list as in a bullet list when another item has moved the numbers", async () => {
+    for (const [kind, mark] of [["bullets", () => "- "], ["numbers", n => `${n + 1}. `]]) {
+      const list = (...items) => items.map((item, n) => `${mark(n)}${item}\n`).join(""), team = list("开场", "周一交付初稿给客户"), other = list("预订会议室", "开场", "周一交付初稿给客户");
+      const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(list("开场", "交付初稿给客户"), list("开场", "周五交付初稿给客户"), other)]);
+      await held.close(ids, new Set(ids));
+      held.beginStep();
+      await held.sort();
+      await held.release(new Set([NOTE]), new Set());
+      assert.deepEqual([at.published.length, at.aside], [1, []], kind);
+    }
+  });
+
   it("is tried again when Git, the kept copy or the store fails once", async () => {
     for (const [failing, team] of [["Git", TEAM], ["the kept copy", null], ["the store", TEAM]]) {
       const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);

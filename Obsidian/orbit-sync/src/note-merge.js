@@ -2,9 +2,11 @@
 
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { mergeFile } = require("./merge");
+const { withoutNumber } = require("./text-numbers");
 const { lf } = require("./git");
 
 const bytes = text => Buffer.from(text, "utf8");
+const wordsOnly = text => text.split("\n").map(withoutNumber);
 
 function joinNote(path, base, ours, theirs, at = Date.now()) {
   const res = mergeFile({ path, base: bytes(base), ours: bytes(ours), theirs: bytes(theirs), now: new Date(at) });
@@ -38,7 +40,7 @@ function joinTyping(path, raw, ...groups) {
 
 function lineChanges(from, to) {
   const count = new Map();
-  for (const [text, step] of [[to, 1], [from, -1]]) for (const line of text.split("\n")) if (line.trim()) count.set(line, (count.get(line) || 0) + step);
+  for (const [text, step] of [[to, 1], [from, -1]]) for (const line of wordsOnly(text)) if (line.trim()) count.set(line, (count.get(line) || 0) + step);
   return new Set([...count].filter(([, more]) => more).map(([line, more]) => `${Math.sign(more)}${line}`));
 }
 
@@ -47,6 +49,7 @@ function holdsNothingOf(text, from, to) {
   return text !== from && own.isDisjointFrom(lineChanges(from, to));
 }
 
-const isDispute = (a, b) => ["kind", "base", "ours", "theirs"].every(key => a[key] === b[key]) && JSON.stringify(a.pointer) === JSON.stringify(b.pointer);
+const disputeOf = ({ kind, pointer, base, ours, theirs }) => JSON.stringify([kind, pointer, ...[base, ours, theirs].map(wordsOnly)]);
+const isDispute = (a, b) => disputeOf(a) === disputeOf(b);
 
 module.exports = { joinNote, joinTyping, holdsNothingOf, isDispute };
