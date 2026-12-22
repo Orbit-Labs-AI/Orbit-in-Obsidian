@@ -333,6 +333,13 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("are told from the last page that left the name, also when an earlier page has come back to it since", async () => {
+    const moves = await indexed([commit(1, [add(A, 1)]), commit(2, [remove(A, 1)]), commit(3, [add(A, 2)]), commit(4, [rename(A, B, 2)]), commit(5, [add(A, 1)])]), { gone } = moves.leftFrom(A);
+    assert.equal(gone, sha(4), "the rename of the other page, not the deletion before it");
+    assert.deepEqual(moves.trail(A, { since: minute(6), gone }), [A]);
+    moves.dispose();
+  });
+
   it("are up to date once every commit has been read, and the index says so when Git does not answer", async () => {
     const git = fakeGit([commit(1, [add(A, 1)]), commit(2, [rename(A, B, 1)])]);
     git.moveHead(0);

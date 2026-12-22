@@ -4,7 +4,7 @@ const { GitHistory, gitBinary, watchHead } = require("./git-history");
 const { hiddenPath } = require("./markdown");
 const { changeBus } = require("../orbit-core/runtime/change-bus");
 const { storeRetry } = require("../orbit-core/storage/store-retry");
-const { PageStays, SHA, namesIn, nfc, stepOf } = require("./page-stays");
+const { PageStays, SHA, inOrder, namesIn, nfc, stepOf } = require("./page-stays");
 
 const MOVES_INDEX_SAVE_COMMITS = 500, LANDING_MS = 6e5;
 const UNREAD = Object.freeze({ names: null });
@@ -194,8 +194,8 @@ class PathMoves {
   }
   leftFrom(p) {
     if (!this.ready) return null;
-    const away = this.pages.departures(p);
-    return { gone: away.findLast(exit => exit.by.sha)?.by.sha || "", reused: away.length > 0 };
+    const steps = this.pages.departures(p).map(exit => exit.by);
+    return { gone: steps.filter(by => by.sha).sort(inOrder).at(-1)?.sha || "", reused: steps.length > 0 };
   }
   trail(p, record) { return this.ready ? this.pages.placesSince(p, record) : [p]; }
   dispose() {
