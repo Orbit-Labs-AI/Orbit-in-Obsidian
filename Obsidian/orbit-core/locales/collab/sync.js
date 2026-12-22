@@ -253,6 +253,9 @@ module.exports = Object.assign({}, require("./common"), {
   "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
   "Open full copy to compare": "打开完整副本进行对比",
   "untrusted configuration rolled back locally": "不受信任的配置已在本地回退",
+  "the team's plugin list names another build": "团队插件清单登记的是另一个版本",
+  "its author could not be checked yet": "尚未确认由谁写入",
+  "its update does not load on this device": "这次更新在本设备上无法加载",
   "{path} could not be checked ({error}); the team layout is captured again at the next change.": "无法检查 {path}（{error}）；下次布局变化时会重新保存团队布局。",
   "Ask GitHub before each check": "检查前先询问 GitHub",
   "Your other device has newer tabs open.": "你的另一台设备上打开了更新的标签页。",
@@ -292,6 +295,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Version {commit} by {author}, {date}. Trust it only if this is the fingerprint your maintainer announced.": "版本 {commit}，作者 {author}，{date}。只有当这是维护者公布的指纹时才信任它。",
   "Trust this key": "信任这个密钥",
   "Pin a fingerprint in advance": "预先固定指纹",
+  "Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.": "《{note}》中你正在输入的这一段刚被另一个程序改过。你的文字留在笔记里，另一个版本已保存到 {folder}。",
   "Enter the fingerprint your maintainer announced (SHA256:…); this device then trusts only the versions of the signers file that it proves.": "输入维护者公布的指纹（SHA256:…）；之后这台设备只信任由它证明的签名者文件版本。",
   "Pin": "固定",
 });

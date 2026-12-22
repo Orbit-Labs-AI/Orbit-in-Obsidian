@@ -73,6 +73,20 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
   const card = loadDecisionModule("card.js", obsidian);
   const { DecisionRenderChild } = loadDecisionModule("dialog/shell.js", obsidian);
 
+  it("deadlines accept real local dates and zoned ISO times, without guessing a date or rolling over the day", () => {
+    for (const raw of ["2027-02-29", "2027-02-31T10:00Z", "2028-04-31T23:00:00-08:00", "3/4/2027", "2027", "15",
+      "2027-10-21T10:00", "2027-10-21T24:00Z", "2027-10-21T12:00:00+12:60", "2027-10-21 10:00Z", 123, null]) {
+      assert.throws(() => voteView.parseClosesAt(raw), error => error.code === "invalid", String(raw));
+    }
+    assert.equal(voteView.parseClosesAt("2028-02-29"), new Date(2028, 1, 29, 23, 59).toISOString());
+    assert.equal(voteView.parseClosesAt("2027-01-05T10:00:00+08:00"), "2027-01-05T02:00:00.000Z");
+    assert.equal(voteView.parseClosesAt("2028-02-29T23:30-02:00"), "2028-03-01T01:30:00.000Z");
+    assert.equal(voteView.parseClosesAt("2028-02-29T23:30:12.5Z"), "2028-02-29T23:30:12.500Z");
+    assert.equal(voteView.parseClosesAt(""), "");
+    assert.throws(() => voteView.deadlineIso("2027-02-31"), /valid deadline/);
+    assert.throws(() => voteView.deadlineIso("2027-02-28", "24:00"), /valid deadline/);
+  });
+
   it("S4-05: saveOwner checks extended voteDeadline rather than stale raw closesAt", async () => {
     const now = FIXED_NOW_MS;
     const realNow = Date.now;

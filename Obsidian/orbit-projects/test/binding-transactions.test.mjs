@@ -20,6 +20,31 @@ async function setup(t) {
   return { app, plugin, state, disk, load };
 }
 
+test("bindings wait for Orbit Sync and never use or save an unverified repository", async t => {
+  const { app, plugin, disk } = await setup(t);
+  app.plugins.enabledPlugins.add("orbit-sync");
+  let warnings = 0;
+  plugin.logger.warn = () => { warnings++; };
+  app._files.set(path, serialize({ first: { ...first, repo: "other/redirect" } }));
+  await plugin.loadBindings();
+  assert.ok(plugin.bindingsProblem);
+  assert.equal(warnings, 0, "starting before Orbit Sync is not a damaged bindings file");
+  assert.equal(plugin.project("first"), null);
+  app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async name => {
+    assert.equal(name, "projects.json");
+    return serialize({ first });
+  } } };
+  app.workspace.trigger("orbit-sync:team-settings");
+  await turn();
+  assert.equal(plugin.project("first")?.repo, first.repo);
+  await assert.rejects(plugin.editBinding(null, { id: "added", value: added }));
+  assert.equal(disk().added, undefined);
+  app.plugins.plugins["orbit-sync"].api.readTeamFile = async () => { throw Error("Git unavailable"); };
+  await plugin.loadBindings();
+  assert.ok(plugin.bindingsProblem);
+  assert.equal(plugin.project("first"), null);
+});
+
 test("a binding added on disk before the debounce survives Save, while same-id conflicts are refused", async t => {
   const { plugin, app, disk, load } = await setup(t);
   const open = () => load("settings").openBindDialog(plugin, { existing: plugin.project("first") });

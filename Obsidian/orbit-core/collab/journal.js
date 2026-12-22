@@ -61,6 +61,31 @@ const safeKey = (e, id) => {
   catch { return ""; }
 };
 
+function deletionLinks(maps) {
+  const children = new Map();
+  for (const records of maps) for (const [key, { kind, id, values }] of records) {
+    if (kind !== "comment" && kind !== "reaction" && kind !== "ballot") continue;
+    for (const parent of P.references({ entity: kind, entityId: id, patch: values })) {
+      if (parent !== key) pushMap(children, parent, key);
+    }
+  }
+  return children;
+}
+
+function deletionCascade(children, roots) {
+  const covered = new Map();
+  for (const [root, receipt] of roots) {
+    const queue = [root];
+    for (let i = 0; i < queue.length; i++) {
+      const key = queue[i];
+      if (covered.has(key)) continue;
+      covered.set(key, receipt);
+      for (const child of children.get(key) || C.NONE) queue.push(child);
+    }
+  }
+  return covered;
+}
+
 function checkExtFlag(f) {
   ensure(plain(f) && Object.keys(f).sort().join(",") === "actor,at,deadline,entities,extensions,flag,id,reason,schema,since", "Invalid record flag.");
   ensure(f.schema === C.VERSION && isUuid(f.id) && validLogin(f.actor) && iso(f.at) && f.flag === "extension", "Invalid record flag.");
@@ -468,7 +493,7 @@ class Journal {
           return;
         }
       }
-      next = await this._assemble({ purged, flagged, packs, loose, team, held }, errors);
+      next = await this._assemble({ purged, hiddenBy, receipts, flagged, packs, loose, team, held }, errors);
     } catch (err) { errors.push({ path: C.ROOT_OF(), message: err.message }); }
     this._loadMode = mode;
     const ids = next?.events || new Map();
@@ -492,7 +517,7 @@ class Journal {
     this.notes = [...notes, ...(next?.notes || this._snap?.notes || [])];
     if (!errors.length && next) {
       Object.assign(this, {
-        records: next.records, purged, receipts, adminReceipts, _hiddenBy: hiddenBy, _hidden: next.hidden, _flagged: flagged,
+        records: next.records, purged: next.purged, receipts, adminReceipts, _hiddenBy: next.hiddenBy, _hidden: next.hidden, _flagged: flagged,
         _groups: next.groups, loaded: next.events, _loose: loose.events, _rootP: loose.rootPaths, _legacy: loose.legacy,
         _packed: next.packed, _packedT: next.packedTopics, _packs: packs, coldTopicInfo: next.cold.topics,
         _recT: next.cold.byRecord, warm: next.warm, _stats: next.stats,
@@ -1178,7 +1203,7 @@ class Journal {
     return needs;
   }
 
-  async _assemble({ purged, flagged, packs, loose, team = C.teamOf(null), held = null }, errors) {
+  async _assemble({ purged, hiddenBy, receipts, flagged, packs, loose, team = C.teamOf(null), held = null }, errors) {
     const cold = this._coldMaps(packs);
     let warm = new Set([...this._thawed].filter(n => cold.topics.has(n)));
     if (cold.byRecord.size) {
@@ -1279,6 +1304,15 @@ class Journal {
       }
     }
     if (this._proj.size > groups.size) for (const k of this._proj.keys()) if (!groups.has(k)) this._proj.delete(k);
+    if (hiddenBy.size) {
+      const roots = [...hiddenBy].sort(([, a], [, b]) => cmpTime(receipts.get(a).at, receipts.get(b).at) || a.localeCompare(b));
+      hiddenBy = deletionCascade(deletionLinks([records, hidden]), roots);
+      purged = new Set(hiddenBy.keys());
+      for (const key of purged) if (records.has(key)) {
+        hidden.set(key, records.get(key));
+        records.delete(key);
+      }
+    }
     let ballots = null;
     const ballotsOf = id => {
       if (!ballots) { ballots = new Map(); for (const [bk, b] of records) if (b.kind === "ballot") pushMap(ballots, bk.slice(7, 43), b); }
@@ -1300,7 +1334,7 @@ class Journal {
     }
     let active = 0, hiddenEv = 0;
     for (const ev of loose.events.values()) if (purged.has(keyOf(ev))) hiddenEv++; else active++;
-    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEv, loose: loose.files, packs: packs.size } };
+    return { records, hidden, purged, hiddenBy, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEv, loose: loose.files, packs: packs.size } };
   }
 
   async addedBy(list) {
@@ -1681,26 +1715,8 @@ class Journal {
   }
 
   purgeTargets(kind, id) {
-    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
-    const thread = rid => {
-      for (const q = [rid]; q.length;) {
-        const c = q.shift();
-        keys.add(`comment/${c}`);
-        for (const x of comments) if (x.values.parentId === c && !keys.has(`comment/${x.id}`)) q.push(x.id);
-      }
-    };
-    if (kind === "comment") {
-      if (this.get("comment", id)?.values.documentId === id) {
-        for (const c of comments) if (c.values.documentId === id) keys.add(`comment/${c.id}`);
-      }
-      thread(id);
-    }
-    if (kind === "decision") {
-      for (const b of this.list("ballot")) if (b.values.decisionId === id || b.id.startsWith(`${id}--`)) keys.add(`ballot/${b.id}`);
-      for (const c of comments) if (c.values.decisionId === id) thread(c.id);
-    }
-    for (const r of this.list("reaction")) if (keys.has(`comment/${r.values.commentId}`)) keys.add(`reaction/${r.id}`);
-    return [...keys];
+    if (this._purgeIndex?.src !== this.records) this._purgeIndex = { src: this.records, links: deletionLinks([this.records]) };
+    return [...deletionCascade(this._purgeIndex.links, [[`${kind}/${id}`, null]]).keys()];
   }
   async ensureFolder(root) {
     const parts = root.split("/");
@@ -1712,6 +1728,7 @@ class Journal {
   archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
   hidden(kind, id) { const r = this.receipts.get(this._hiddenBy.get(`${kind}/${id}`)); return r ? { receipt: r.id, actor: r.actor, at: r.at } : null; }
   hiddenRecord(kind, id) { return this._hidden.get(`${kind}/${id}`) || null; }
+  written(kind, id, name) { return this.receipts.get(name) || (this._flagged.get(`${kind}/${id}`) || []).find(f => f.id === name) || null; }
   receiptList() {
     return [...this.receipts.values()].sort((a, b) => cmpTime(b.at, a.at) || a.id.localeCompare(b.id)).map(r => {
       const entities = r.entities.map(([kind, id]) => {
@@ -1785,32 +1802,33 @@ class Journal {
       });
     });
   }
-  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
+  archive(kind, id, { expectedHeads, beforeWrite, flag = newId() } = {}) {
     return this._recOp(kind, id, {
       check: () => ensure(C.FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived."),
       ownerMsg: "You can archive only your own decisions.", heads: expectedHeads, headsMsg: "This item changed during your action. Review it before archiving.",
     }, async (actor, rec) => {
       ensure(!rec.archived, "This decision is already archived.");
-      const f = { schema: C.VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
+      const f = { schema: C.VERSION, id: flag, actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
       C.flagEnvelope(f);
       const p = await this._writeMeta(C.FLAGS_OF(), f.id, f, actor, beforeWrite, "Identity changed before archiving.");
       return this._settleWrite([p], () => this.get(kind, id), () => freeze({ ...rec, archived: { flag: f.id, actor: f.actor, at: f.at } }));
     });
   }
-  unarchive(kind, id, { beforeWrite } = {}) {
+  unarchive(kind, id, { beforeWrite, flag = "" } = {}) {
     return this._recOp(kind, id, { needRec: false }, async (actor, rec) => {
-      ensure(rec?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(rec.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
+      const named = flag ? this.written(kind, id, flag) : rec?.archived;
+      ensure(named, "This decision is not archived. Refresh to see the current list.");
+      ensure((flag && named.actor === actor) || rec?.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before restoring.");
       const removed = [];
-      for (const f of this._flagged.get(`${kind}/${id}`) || []) if (f.flag === "archived") {
+      for (const f of this._flagged.get(`${kind}/${id}`) || []) if (f.flag === "archived" && (!flag || f.id === flag)) {
         const p = `${C.FLAGS_OF()}/${f.id}.json`;
         assertPhysicalPath(this._base(), p);
         if (await this.adapter.exists(p)) await this.adapter.remove(p);
         removed.push(p);
       }
-      return this._settleWrite(removed, () => this.get(kind, id), () => freeze(Object.fromEntries(Object.entries(rec).filter(([k]) => k !== "archived"))));
+      return this._settleWrite(removed, () => this.get(kind, id), () => rec && freeze(Object.fromEntries(Object.entries(rec).filter(([k]) => k !== "archived"))));
     });
   }
   tiebreak(id, choice, { beforeWrite } = {}) {
@@ -1853,12 +1871,12 @@ class Journal {
       return this._settleWrite([p], out, out);
     });
   }
-  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
+  purge(kind, id, { expectedHeads, beforeWrite, receipt = newId() } = {}) {
     return this._recOp(kind, id, {
       check: () => ensure(C.PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted."),
       ownerMsg: "You can delete only your own comments and decisions.", heads: expectedHeads, headsMsg: "This item changed during your action. Review it before deleting.",
     }, async actor => {
-      const keys = this.purgeTargets(kind, id), r = { schema: C.VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map(splitKey) };
+      const keys = this.purgeTargets(kind, id), r = { schema: C.VERSION, id: receipt, actor, at: new Date().toISOString(), entities: keys.map(splitKey) };
       C.receiptEnvelope(r);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
@@ -1894,7 +1912,9 @@ class Journal {
     }
     for (const [k, r] of this.records) { const n = r.kind === "reaction" && topicOf.get(`comment/${r.values.commentId}`); if (n) add(n, k); }
     for (const k of this._hidden.keys()) {
-      const id = this._hiddenBy.get(k), n = `hidden:${id}`;
+      const id = this._listed?.hiddenBy.get(k);
+      if (!id) continue;
+      const n = `hidden:${id}`;
       if (!topics.has(n)) topics.set(n, { kind: "hidden", id, keys: [] });
       topics.get(n).keys.push(k);
     }

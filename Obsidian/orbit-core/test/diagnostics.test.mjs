@@ -2,6 +2,9 @@ import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createGate } from "../../orbit-testkit/gate.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
 
 import {
   DEFAULTS,
@@ -428,6 +431,77 @@ describe("orbit-core runtime/diagnostics", () => {
     assert.equal(records.some(record => record.event === "render.fast"), false);
     assert.equal(records.find(record => record.event === "perf.summary").data["render.fast"].n, 1);
     await log.dispose();
+  });
+
+  it("a transient failure retries urgent records once without another report, but never retries a full month", async t => {
+    for (const failure of ["once", "always", "full"]) {
+      const clock = createClock(), sandbox = loader.createSandbox({}, { globals: clock.globals() });
+      const sink = sandbox.source("orbit-core/runtime/diagnostics.js").createSink({ urgentMs: 20 });
+      t.after(() => sink.configure({}));
+      let attempts = 0;
+      sink.configure({ write: async () => {
+        attempts++;
+        if (attempts === 1 || failure !== "once") throw Object.assign(new Error("busy"), { code: failure === "full" ? DIAGNOSTICS_FULL_CODE : "EBUSY" });
+      } });
+      sink.push({ level: "error", event: "only" });
+      await clock.advance(20);
+      assert.equal(attempts, 1);
+      await clock.advance(20);
+      assert.equal(attempts, failure === "full" ? 1 : 2);
+      await clock.advance(1000);
+      assert.equal(attempts, failure === "full" ? 1 : 2);
+      assert.equal(sink.stats().written, failure === "once" ? 1 : 0);
+      assert.equal(sink.stats().pending, 0);
+    }
+  });
+
+  for (const detach of ["detach", "detachHost"]) it(`${detach} drains warnings queued during the last write`, async t => {
+    const sink = createSink(), owner = {}, gate = createGate(), hold = gate.faults.hold("write"), written = [];
+    sink.attach("observer");
+    t.after(() => sink.detach("observer"));
+    sink.configure({ host: owner, write: (month, text, rows) => gate.perform({ op: "write" }, { whole: () => {
+      written.push(...rows.map(r => r.event));
+    } }) });
+    sink.push({ level: "error", event: "first" });
+    const running = sink.flush();
+    await hold.reached;
+    const leaving = detach === "detach" ? sink.detach("observer") : sink.detachHost(owner);
+    sink.push({ level: "warn", event: "second" });
+    hold.release();
+    await Promise.all([running, leaving]);
+    assert.deepEqual(written, ["first", "second"]);
+    assert.equal(sink.stats().pending, 0);
+    assert.equal(sink.configured(), false);
+  });
+
+  it("an old host cannot flush or detach the writer a new host installed during unload", async t => {
+    const sink = createSink(), gate = createGate(), hold = gate.faults.hold("write"), old = {}, next = {}, events = [];
+    t.after(() => sink.configure({}));
+    sink.configure({ host: old, write: () => gate.perform({ op: "write" }, { whole: () => 1 }) });
+    sink.push({ level: "warn", event: "leaving" });
+    const leaving = sink.detachHost(old);
+    await hold.reached;
+    sink.configure({ host: next, write: async (month, text, rows) => { events.push(...rows.map(r => r.event)); } });
+    sink.push({ level: "warn", event: "new" });
+    hold.release();
+    await leaving;
+    await sink.detachHost(old);
+    assert.equal(sink.configured(), true);
+    assert.deepEqual(events, []);
+    await sink.detachHost(next);
+    assert.deepEqual(events, ["new"]);
+  });
+
+  it("a torn last line never swallows the next diagnostics record or changes earlier bytes", async () => {
+    const month = currentMonth(), target = `log/diagnostics/${month}/alice--mac1.jsonl`;
+    for (const tail of ['{"event":"cut', '{"event":"whole"}', '{"event":"whole"}\n']) {
+      const adapter = memoryAdapter(new Map([[target, tail]]));
+      adapter.read = async p => adapter.files.get(p);
+      const write = fileWriter({ adapter, folder: () => "log/diagnostics", login: "alice", device: "mac1" });
+      const row = { level: "warn", event: "after" };
+      await write(month, "", [row]);
+      assert.equal(adapter.files.get(target), `${tail.trimEnd()}\n${JSON.stringify(row)}\n`);
+    }
   });
 
   it("the file writer uses the records it is given and checks the month file once per session", async () => {

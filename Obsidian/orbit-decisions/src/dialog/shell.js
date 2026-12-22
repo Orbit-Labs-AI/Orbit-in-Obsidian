@@ -18,7 +18,7 @@ const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
-const { needLive, ownerGate, writeTiebreak } = require("../owner-gate");
+const { needLive, ownerGate, writeTiebreak, writeOwner } = require("../owner-gate");
 const { repairOf } = require("../conflict-repair");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
@@ -63,7 +63,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   mutate(api, d, patch, move = true) {
     const gate = ownerGate(this.plugin, api, this.id, this.actor, { reviewed: Object.keys(patch).every(f => REVIEW_FIELDS.has(f)), notOwner: P.OWNER_ONLY });
-    return queued(this.plugin, () => { gate(); return api.mutate("decision", this.id, move ? withMovedLinks(api, d.values, patch) : patch, { expectedHeads: d.heads, beforeWrite: gate }); });
+    return queued(this.plugin, () => writeOwner(api, d, move ? withMovedLinks(api, d.values, patch) : patch, gate));
   }
 
   async withBusy(fn, fin) {
@@ -250,7 +250,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.closeButton = kb(end, "Start voting", () => {
       const phase = this.vote?.phase, otherWaits = phase === "ended" && this.vote.waiting === "owner" && !!this.vote.result?.other;
       if (phase === "voting" || otherWaits) void this.act(this.closeButton, () => this.endVoting());
-      else if (phase === "draft") void this.act(this.closeButton, () => this.saveOwner("open"));
       else this.startReopen();
     }, "p", "", "owner-step");
     this.editActions = el(this.footerEl, "div", "od-fgrp od-flex", undefined, { hidden: true });
@@ -330,14 +329,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
     try {
       for (const c of this.lockedControls || []) c.disabled = false;
       this.lockedControls = null;
-      if (this.shellLanguage !== language()) {
+      if (this.shellLanguage !== language() && !this.busy) {
         const advOpen = this.advanced.open;
-        if (this.editing && !this.editingContext) this.releaseKeys();
+        this.suspendEdit();
         this.closeDiscussion();
         U.clearReports(this.root);
         clearMarkdown(this, this.root);
         this.root.remove();
-        Object.assign(this, { _m: {}, definitionKey: null, definitionConflictRevision: null, factCells: null, deleteButton: null, deleteLabel: null, editing: null });
+        Object.assign(this, { _m: {}, definitionKey: null, definitionConflictRevision: null, factCells: null, deleteButton: null, deleteLabel: null });
         this.buildShell();
         this.advanced.open = advOpen;
       }
@@ -373,11 +372,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   refreshState() {
     const api = this.api(), live = V.effective(this.app, api?.get("decision", this.id)), d = live || this.lastDecision, stale = !api || !live;
-    const diagnostics = api?.errors() || [], deleted = !!(api && !live && V.purgedDecision(this.app, this.id));
-    const cold = !!(api && !live && !deleted && V.coldDecision(api, this.id));
+    const diagnostics = api?.errors() || [], missing = !live ? V.missingDecision(this.plugin, api, this.id) : null;
+    const cold = missing?.state === "cold";
     const warmErr = cold ? this.plugin.warmErrors?.get?.(this.id) || this.coldDeadline() : "";
     if (cold) this.plugin.warmDecision?.(this.id); else this.endColdDeadline();
     this.actor = api ? api.getActor() || null : this.actor || null;
+    if (this.editing && this.actor && this.actor !== this.editing.actor) this.suspendEdit();
     Object.assign(this, { canEdit: false, canVote: false, canManage: false, canDelete: false, manages: false, asAdmin: false });
     const taskId = d?.values.taskId || "", canTask = P.canOpenTask(this.app, api, taskId);
     Object.assign(this.taskButton, {
@@ -385,14 +385,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
       title: t(P.boardProvider(this.app) ? "Open in Orbit Board" : canTask ? "Open task source note" : "Requires Orbit Board with API v1"),
     });
     this.content.hidden = this.sideEl.hidden = !d;
-    renderMarkdown(this, this.titleEl, d?.values.title || t(deleted ? "This decision was deleted." : cold && !warmErr ? "Loading decision" : "Decision unavailable"), this.app, this.sourcePath);
+    const loading = (cold && !warmErr) || missing?.state === "loading";
+    const title = missing?.state === "deleted" ? missing.message : loading ? "Loading decision" : "Decision unavailable";
+    renderMarkdown(this, this.titleEl, d?.values.title || t(title), this.app, this.sourcePath);
     this.mountDiscussion();
     const liveArchived = !!live?.archived;
     if (this.threadArchived !== undefined && this.threadArchived !== liveArchived) this.discussionCleanup?.refresh?.();
     this.threadArchived = liveArchived;
     const team = V.teamOf(api), vote = !stale ? this.shownVote(api, d) : null;
     Object.assign(this, { format2: team.decisionFormat >= 2, teamKnown: team.known, vote });
-    this.setBanner(api, live, d, diagnostics, deleted, cold, warmErr, vote);
+    this.setBanner(api, live, d, diagnostics, missing, warmErr, vote);
     if (!d) {
       this.root.dataset.priority = "none";
       this.root.dataset.state = this.statusEl.dataset.state = "unavailable";
@@ -458,21 +460,20 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const incoming = stale ? [] : V.linksTo(journalListing(api, "decision"), this.id);
     this.renderSuperseded(incoming);
     this.renderLinks(v, api, incoming, writable && !conflict);
-    this.renderEditMode(unavailable);
+    this.renderEditMode();
     this.renderAdminHint(v, api, writable);
     clearTimeout(this.deadlineTimer);
     const delay = V.nextDeadlineDelay(vote);
     if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 
-  setBanner(api, live, d, diagnostics, deleted, cold, warmErr, vote) {
+  setBanner(api, live, d, diagnostics, missing, warmErr, vote) {
     let text = "", tone = "warning";
     if (!api) text = t("Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.");
     else if (!live) {
-      if (cold && !warmErr) tone = "info";
-      text = deleted ? t("This decision was deleted.")
-        : warmErr ? t("This decision's older history could not be loaded: {message}", { message: warmErr })
-        : cold ? t("Loading this decision from older history…")
+      if (!warmErr && (missing.state === "cold" || missing.state === "loading")) tone = "info";
+      text = warmErr ? t("This decision's older history could not be loaded: {message}", { message: warmErr })
+        : missing.state !== "missing" ? t(missing.message)
         : t("Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.", {
           path: `${place("events")}/`,
         });
@@ -658,7 +659,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
       draft = {
         choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []), otherText: own?.values.otherText || "",
-        dirty: false, resolve: false, revision: this.ownRevision, seenRevision: this.ownRevision,
+        actor: this.actor, dirty: false, resolve: false, revision: this.ownRevision, seenRevision: this.ownRevision,
       };
       this.drafts.set(this.actor, draft);
     }
@@ -718,13 +719,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
       onEscape: () => this.closeDialog?.(),
     }), "Shared with your ballot.");
     this.ballotActions = el(this.otherField, "div", "od-flex");
-    this.saveButton = kb(this.ballotActions, "Save answer", () => this.act(this.saveButton, () => this.saveBallot(false), this.ballotStatus), "ps", "", "save-answer");
+    this.saveButton = kb(this.ballotActions, "Save answer", () => this.submitBallot(this.saveButton), "ps", "", "save-answer");
     this.dirtyLabel = el(this.ballotActions, "span", "od-sub", "", { role: "status" });
     const yours = el(this.ballotEl, "div", "od-flex od-note od-mt");
     this.ballotSaved = el(yours, "span", "");
     this.saveAgainButton = kb(yours, "Save again", () => this.saveDraft(), "ps", "", "save-again", { hidden: true });
-    this.confirmButton = kb(yours, "Keep my choice", () => this.act(this.confirmButton, () => this.recastBallot(), this.ballotStatus), "ps", "check", "keep-choice", { hidden: true });
-    this.withdrawButton = kb(yours, "Withdraw", () => this.act(this.withdrawButton, () => this.saveBallot(true), this.ballotStatus), "qs", "", "withdraw");
+    this.confirmButton = kb(yours, "Keep my choice", () => this.submitBallot(this.confirmButton, { recast: true }), "ps", "check", "keep-choice", { hidden: true });
+    this.withdrawButton = kb(yours, "Withdraw", () => this.submitBallot(this.withdrawButton, { withdrawn: true }), "qs", "", "withdraw");
     this.ballotStatus = feedbackLine(this.ballotEl);
     this.ownConflictEl = el(this.ballotDetails, "div");
     this.ownConflictRevision = undefined;
@@ -739,6 +740,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
+  ballotAtPress() {
+    if (this.draft && !this.busy) this.draft.revision = this.ownRevision;
+    return this.draft;
+  }
+
+  submitBallot(button, { withdrawn = false, recast = false } = {}) {
+    const draft = this.ballotAtPress();
+    return this.act(button, () => this.saveBallot(withdrawn, { draft, recast }), this.ballotStatus);
+  }
+
   choose(id, v) {
     if (this.review) return this.act(null, () => this.reviewVerdict(id), this.ballotStatus);
     if (isReviewDecision(v)) return this.g(() => { throw new Error("Answer a review on its page: approve it or request changes."); }, this.ballotStatus);
@@ -750,8 +761,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       choices.clear();
       choices.add(id);
     } else if (!choices.delete(id)) choices.add(id);
-    if (!this.busy) this.draft.revision = this.ownRevision;
-    Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
+    Object.assign(this.ballotAtPress(), { choices, dirty: true, version: (this.draft.version || 0) + 1 });
     if (choices.has("other") && !this.draft.otherText.trim()) {
       this.clearBallot(true);
       this.refresh();
@@ -779,8 +789,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (same && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
     if (hasConflicts(own) && !draft.resolve) { this.refresh(); this.say(P.CONFIRM_CONFLICTS, null, this.ballotStatus, "error"); return; }
     const version = draft.saving = draft.version || 0, retry = this.returnsToSaved(draft) ? "Your vote was not saved: {message} Choose the option again to retry." : "Your vote was not saved: {message}";
-    const expected = draft.revision;
-    return this.act(null, () => this.saveBallot(!choices.length, { expected }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
+    return this.act(null, () => this.saveBallot(!choices.length, { draft }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
       .finally(() => { if (draft.saving === version) { draft.saving = null; if (this.alive) this.refresh(); } });
   }
 
@@ -800,7 +809,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     P.must(reviews?.version === 1, "Update and enable Orbit Identity first.");
     await this.runMutation({ checkOwner: false, checkRevision: false }, async () => {
       await reviews.transition(review.path, to, { expected: review.state });
-      this.say("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
+      this.say("Now {state}.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
     });
   }
 
@@ -900,11 +909,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  async saveBallot(withdrawn, { recast = false, expected = this.ownRevision } = {}) {
-    if (!(this.canEdit || this.canVote) || !this.actor || (!recast && !this.draft) || this.busy) return;
+  async saveBallot(withdrawn, { recast = false, draft = this.ballotAtPress() } = {}) {
+    if (!(this.canEdit || this.canVote) || !this.actor || !draft || this.busy) return;
+    P.must(!draft.actor || draft.actor === this.actor, BALLOT_STALE);
     clearTimeout(this.ballotTimer);
     this.ballotTimer = null;
-    const draft = this.draft, version = draft?.version || 0, resolve = !recast && draft.resolve;
+    const expected = draft.revision, version = draft.version || 0, resolve = !recast && draft.resolve;
     const choices = recast || withdrawn ? [] : [...draft.choices];
     const patch = recast ? null : { decisionId: this.id, choices, otherText: !withdrawn && choices.includes("other") ? draft.otherText : "", withdrawn };
     if (!recast) {
@@ -948,15 +958,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
         P.must(V.sameHeads(latest?.heads, (written || result)?.heads), BALLOT_STALE);
         this.ownBallot = latest;
         this.ownRevision = V.revision(latest);
+        Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
       }
       if (recast || (draft.version || 0) === version) this.drafts.delete(actor);
-      else Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
       saved = true;
       this.say(!recast && withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your vote was saved.", null, this.ballotStatus);
     });
   }
-
-  recastBallot() { return this.saveBallot(false, { recast: true }); }
 
   renderVotes(v, d, tally, api) {
     const pre = (tally.ballots || []).filter(b => b.preEdit), voided = tally.void || [];
@@ -979,9 +987,40 @@ class DecisionRenderChild extends MarkdownRenderChild {
   startEdit() {
     if (!this.canEditDefinition || this.busy || this.editing || !this.lastDecision) return;
     if (this.editingContext) this.editContext(false);
+    this.openEdit();
+    this.refresh();
+    this.titleInput.focus?.();
+  }
+
+  editFields() {
+    const ed = this.editing;
+    return {
+      title: this.titleInput.value, options: ed.rows.map(e => ({ id: e.id, label: e.input.value })),
+      mode: ed.mode.value, allowOther: ed.other.checked, eligible: [...ed.voterState.eligible],
+      deadline: ed.deadline.value, time: ed.time.value, quorum: ed.quorum.value,
+    };
+  }
+
+  editDraft() {
+    const ed = this.editing;
+    if (!ed) return this.pendingEdit || null;
+    const fields = this.editFields();
+    if (ed.original === JSON.stringify(fields)) return null;
+    return { ...fields, id: this.id, actor: ed.actor, heads: [...ed.heads], revision: ed.revision };
+  }
+
+  suspendEdit() {
+    if (!this.editing) return;
+    this.pendingEdit = this.editDraft();
+    this.editing = null;
+    this.titleInput.value = "";
+    this.releaseKeys();
+  }
+
+  openEdit(draft = null) {
     this.choosing = false;
-    const d = this.lastDecision, v = d.values, form = this.editEl;
-    this.editing = { heads: [...d.heads], revision: this.decisionRevision };
+    const d = this.lastDecision, v = draft || d.values, form = this.editEl;
+    this.editing = { actor: this.actor, heads: [...(draft?.heads || d.heads)], revision: draft?.revision || this.decisionRevision };
     this.titleInput.value = v.title || "";
     form.replaceChildren();
     const onEff = () => this.renderEditEffects();
@@ -996,21 +1035,25 @@ class DecisionRenderChild extends MarkdownRenderChild {
       editor, rows: editor.rows, mode: rules.modeInput, deadline: rules.deadlineInput, time: rules.timeInput,
       quorum: rules.quorumInput, voterState: rules.state, other, effects, status: feedbackLine(form),
     });
+    if (draft) {
+      rules.deadlineInput.value = draft.deadline;
+      rules.timeInput.value = draft.time;
+      rules.timeInput.disabled = !draft.deadline;
+      rules.quorumInput.value = draft.quorum;
+    }
     editor.setRows(v.options || []);
     editor.sync(rules.modeInput.value === "multiple");
+    if (!draft) this.editing.original = JSON.stringify(this.editFields());
     this.holdKeys();
-    this.refresh();
-    this.titleInput.focus?.();
   }
 
   editValues(d = this.lastDecision) {
-    const ed = this.editing, orig = d.values.closesAt || "";
-    const rows = ed.rows.map(e => ({ id: e.id || undefined, label: e.input.value.replace(/\s+/g, " ").trim() })).filter(r => r.label);
-    let closesAt = V.deadlineIso(ed.deadline.value, ed.time.value);
+    const fields = this.editFields(), orig = d.values.closesAt || "";
+    const rows = fields.options.map(e => V.optionRow(d.values.options, e.id || undefined, e.label)).filter(r => r.label);
+    let closesAt = V.deadlineIso(fields.deadline, fields.time);
     if (orig && closesAt && Math.floor(Date.parse(orig) / 60000) === Math.floor(Date.parse(closesAt) / 60000)) closesAt = orig;
     const valid = V.validateDecisionInput({
-      title: this.titleInput.value, labels: rows.map(r => r.label), mode: ed.mode.value === "multiple" ? "multiple" : "single",
-      allowOther: ed.other.checked, eligible: ed.voterState.eligible, quorum: ed.quorum.value, closesAt,
+      ...fields, labels: rows.map(r => r.label), closesAt,
       api: this.api(), now: closesAt && closesAt !== orig ? Date.now() : null,
     });
     return { ...valid, options: V.assignOptionIds(d, rows) };
@@ -1020,10 +1063,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const ed = this.editing, d = this.lastDecision;
     if (!ed?.effects || !d) return;
     const api = this.api(), box = ed.effects;
+    if (!this.canEditDefinition || ed.actor !== this.actor) {
+      this.editSaveButton.disabled = true;
+      box.hidden = false;
+      box.textContent = t("This vote cannot be edited right now. Your changes are kept in this view.");
+      return;
+    }
     let patch = null;
     try { patch = V.definitionChanges(d.values, this.editValues(d)); } catch {}
-    const changed = !!patch && Object.keys(patch).length > 0, lines = [];
-    this.editSaveButton.disabled = !!patch && !changed;
+    const changed = !!patch && Object.keys(patch).length > 0, stale = ed.revision !== this.decisionRevision, lines = [];
+    this.editSaveButton.disabled = stale || (!!patch && !changed);
     if (changed) {
       const eff = V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: V.teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) });
       for (const reason of Object.keys(V.VOID_EFFECTS)) {
@@ -1035,7 +1084,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!lines.length) lines.push([t("Votes already cast stay as they are."), ""]);
     } else if (patch) lines.push([t("Nothing has changed yet."), "muted"]);
     box.replaceChildren();
-    const stale = ed.revision !== this.decisionRevision;
     box.hidden = !lines.length && !stale;
     if (lines.length) {
       el(box, "div", "orbit-ui-modal-section-title", t("When you save"));
@@ -1045,11 +1093,10 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (stale) el(box, "p", "od-sub is-warning", t(STALE_EDIT));
   }
 
-  renderEditMode(unavailable) {
-    if (this.editing && !this.busy && (!this.canEditDefinition || unavailable)) {
-      this.editing = null;
-      if (!this.editingContext) this.releaseKeys();
-      this.say("Editing stopped: this vote can no longer be edited.", null, this.ownerStatus, "error");
+  renderEditMode() {
+    if (!this.editing && this.pendingEdit && this.pendingEdit.actor === this.actor && this.lastDecision) {
+      this.openEdit(this.pendingEdit);
+      this.pendingEdit = null;
     }
     const editing = !!this.editing;
     this.root.classList.toggle("is-editing", editing);
@@ -1065,7 +1112,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   async saveEdit() {
     const ed = this.editing;
     if (!ed || this.busy) return;
-    P.must(this.canManage, P.OWNER_ONLY);
+    P.must(this.canEditDefinition && ed.actor === this.actor, P.OWNER_ONLY);
     this.editValues();
     let saved = null;
     await this.runMutation({ checkRevision: false, checkFormat2: true, onFinally: () => { if (saved && this.editing === ed) this.endEdit(); else this.refresh(); } }, async (api, d) => {
@@ -1215,7 +1262,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
       ? V.endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: V.tieBreakerOf(api), review: !!this.review, stopTie: !!this.format2, admin: !!this.asAdmin }) : null;
     if (this.choosing && plan?.code !== "choose") this.choosing = false;
-    if (this.reopening && phase !== "ended" && phase !== "closed") this.reopening = false;
+    if (this.reopening && phase !== "ended" && phase !== "closed" && phase !== "draft") this.reopening = false;
     const definable = owner && !!this.format2 && (status === "draft" || status === "open") && !frozen && !unavailable;
     this.canEditDefinition = definable && this.canManage;
     const eb = this.editButton, db = this.deleteButton, ab = this.archiveButton, cb = this.closeButton, ap = this.applyButton;
@@ -1308,22 +1355,23 @@ class DecisionRenderChild extends MarkdownRenderChild {
   startReopen() {
     const vote = this.vote, past = !!vote?.deadline && Date.parse(vote.deadline) <= Date.now();
     if (past && this.format2) { this.reopening = true; this.refresh(); this.reopenDate?.focus?.(); this.reopenEl?.scrollIntoView?.({ block: "nearest" }); }
-    else if (vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner("reopen"));
+    else if (vote?.phase === "draft" || vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner(vote.phase === "draft" ? "open" : "reopen"));
   }
 
   renderReopen(vote) {
-    const show = !!this.reopening && !!this.format2 && (vote?.phase === "ended" || vote?.phase === "closed") && this.canManage;
+    const draft = vote?.phase === "draft", label = draft ? "Start voting" : "Reopen voting";
+    const show = !!this.reopening && !!this.format2 && (draft || vote?.phase === "ended" || vote?.phase === "closed") && this.canManage;
     if (!show) this.reopenDate = null;
     memo(this, "reopen", this.reopenEl, show, show && [vote.phase, vote.deadline], box => {
-      heading(box, "Reopen voting");
-      help(box, "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.");
+      heading(box, label);
+      help(box, draft ? "Choose a deadline in the future." : "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.");
       const row = el(box, "div", "od-flex");
       this.reopenDate = dateField(row, { value: V.localDate(new Date(Date.now() + 3 * 86400000).toISOString()), label: t("Deadline") });
       this.reopenTime = el(row, "input", "", undefined, { type: "time", value: "23:59", "aria-label": t("Time") });
       const actions = el(box, "div", "od-flex");
       spacer(actions);
       kb(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.focusClose(); }, "qs");
-      const btn = kb(actions, "Reopen voting", () => this.act(btn, () => this.saveReopen()), "ps", "", "reopen");
+      const btn = kb(actions, label, () => this.act(btn, () => this.saveReopen()), "ps", "", "reopen");
     });
   }
 
@@ -1334,7 +1382,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     await this.editMutation(async (api, d) => {
       await this.mutate(api, d, { ...(d.values.status !== "open" ? { status: "open" } : {}), ...(d.values.outcome ? { outcome: "" } : {}), closesAt });
       this.reopening = false;
-      this.say("Voting reopened until {date}.", { date: dateLabel(closesAt) });
+      this.say(d.values.status === "draft" ? "Voting started." : "Voting reopened until {date}.", { date: dateLabel(closesAt) });
     });
   }
 
@@ -1396,10 +1444,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
+  endsTieAsOwner(v) { return this.manages && (this.actor === v.owner || !this.format2); }
+
   renderTieBreak(v, vote, api, writable) {
-    const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.review;
+    const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.isReview;
     const tied = waits ? vote.result?.tied || [] : [], decider = V.tieBreakerOf(api) || v.owner, mine = !!this.actor && this.actor === decider;
-    const records = this.actor === v.owner || (!!this.format2 && typeof api?.tiebreak === "function");
+    const records = this.endsTieAsOwner(v) || (!!this.format2 && typeof api?.tiebreak === "function");
     const ready = waits && V.tiebreakReady(vote), otherAnswers = waits && tied.includes("other") ? V.distinctOtherAnswers(vote.tally) : [];
     const deps = waits && [mine && records && writable && ready && tied.length > 0, mine, records, ready, tied, otherAnswers, decider, v.options];
     memo(this, "tieBreak", this.tieBreakEl, waits, deps, box => {
@@ -1415,7 +1465,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.tieBreakButtons = this.renderChoiceSection(box, {
         title: "Tied: break the tie",
         helpText: this.actor === v.owner ? TIE_OWNER_HELP : "These options have the most votes. As the team's tie-breaker you choose the result.",
-        otherAnswers, ids: tied, values: v, onPick: id => this.breakTie(id),
+        otherAnswers, ids: tied, values: v, disabled: !writable, onPick: id => this.breakTie(id),
       });
     }, true);
   }
@@ -1423,7 +1473,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   async breakTie(choice) {
     if (this.busy) return;
     const v = this.lastDecision?.values || {};
-    if (this.actor && this.actor === v.owner) return this.endVoting(choice);
+    if (this.endsTieAsOwner(v)) return this.endVoting(choice);
     await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async (api, d, actor) => {
       P.must(typeof api.tiebreak === "function", "Update Orbit Identity to break ties.");
       await writeTiebreak(this.plugin, api, d, actor, choice);
@@ -1547,10 +1597,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 }
 
-function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close = null, discussion = false, ballot = false, commentId = "", embedded = true } = {}) {
+function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close = null, discussion = false, ballot = false, commentId = "", embedded = true, editDraft = null } = {}) {
   containerEl.classList.add("orbit-decisions-dialog");
   if (embedded) containerEl.classList.add("orbit-decisions-modal", "is-embedded");
   const child = new DecisionRenderChild(containerEl, plugin, id, sourcePath, { close, embedded });
+  if (editDraft?.id === id) child.pendingEdit = editDraft;
   child.load();
   const cid = typeof commentId === "string" ? commentId : "";
   if (cid) child.focusComment?.(cid);
@@ -1558,6 +1609,7 @@ function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close =
   if (ballot && !cid) child.focusBallot?.();
   return {
     child,
+    editDraft: () => child.editDraft(),
     focusComment: target => child.focusComment?.(target),
     focusBallot: () => child.focusBallot?.(),
     runPrimary: () => child.runPrimary?.(),
