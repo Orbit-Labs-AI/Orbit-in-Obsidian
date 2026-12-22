@@ -919,6 +919,22 @@ test("a member task list whose task data line is damaged is set aside with that 
   assert.deepEqual(f.service.quarantined(), []);
 });
 
+test("the clean-up of a task that a merge left in two notes removes a copy only when no word people wrote would go with it", async () => {
+  const live = memberPath("alice"), page = live.replace("任务与待办.md", "已完成任务 2026 Q3.md"), id = "00000001-0000-4000-8000-000000000001", at = "2026-08-01T00:00:00.000Z";
+  const data = { version: 1, id, owner: "alice", title: "Collect the numbers", status: "done", assignees: ["alice"], editors: [], permission: "team", priority: "none", createdAt: at, updatedAt: at };
+  const note = description => frontmatterNote({ Owner: "alice", orbit_kind: "personal-tasks" }, personal.appendTask("", data, description));
+  for (const [inPage, kept] of [["Numbers of the first week.\n\nResult: 412 sign-ups.", true], ["Numbers of the first week.", false]]) {
+    const f = workspaceFixture({ [live]: note("Numbers of the first week."), [page]: note(inPage) });
+    await f.service.scan();
+    await f.service.tidyTaskFiles({ now: Date.parse("2026-12-22T00:00:00Z") });
+    assert.equal(f.files.get(page).includes(id), kept, inPage);
+    assert.equal(f.files.get(page).includes("412 sign-ups"), kept, inPage);
+    assert.ok(f.files.get(live).includes(id));
+    assert.deepEqual(f.service.setAside().map(entry => [entry.path, entry.stage]), kept ? [[page, "duplicate-id"]] : [], "a page that keeps its copy stays set aside and is named");
+    f.service.dispose();
+  }
+});
+
 test("a flush whose plan a later scan replaced does nothing", async () => {
   const f = workspaceFixture();
   const one = await f.service.createTask({ title: "Task one" });

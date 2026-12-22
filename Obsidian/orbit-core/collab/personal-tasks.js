@@ -407,6 +407,17 @@ function removeBlocks(raw, ids) {
   for (const t of [...tasks].reverse()) next = next.slice(0, t.start) + next.slice(lineEndAfter(raw, t.end));
   return { raw: next, blocks: tasks.map(t => ({ data: t.data, text: t.text })) };
 }
+function writtenText({ data, text }) {
+  const block = text.replace(/\r\n/g, "\n"), masked = maskCodeFences(block), from = block.indexOf("\n") + 1;
+  const region = masked.slice(from).search(/^<!-- orbit-(?:content|comments):begin\b/m), head = masked.slice(from, region < 0 ? masked.length : from + region);
+  const meta = /^[^\n]*<!-- orbit-meta -->\n/m.exec(head), derived = [{ start: 0, end: from }];
+  if (meta) derived.push({ start: from + meta.index, end: from + meta.index + meta[0].length });
+  let comments = null;
+  try { comments = commentRange(block, data.id, masked); } catch {}
+  if (comments) derived.push(comments);
+  return derived.reverse().reduce((rest, part) => rest.slice(0, part.start) + rest.slice(part.end), block).replace(/\n{2,}/g, "\n").trim();
+}
+const sameTaskBlock = (a, b) => stableJson(a.data) === stableJson(b.data) && writtenText(a) === writtenText(b);
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) throw new Error("Missing task region or invalid status.");
@@ -499,5 +510,5 @@ function syncComments(raw, id, comments) {
 module.exports = {
   STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath,
   isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks,
-  emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments,
+  emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, sameTaskBlock, syncComments, projectComments,
 };

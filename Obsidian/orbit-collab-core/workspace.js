@@ -2330,10 +2330,10 @@ class WorkspaceService {
     if (!(liveFile instanceof TFile) || !this.allowedSource(live)) return 0;
     const liveRec = [...this.records.values()].find(r => r.source.path === live);
     if (liveRec) this.assertSourceEditor(liveRec, liveFile, actor);
-    const { parsePersonalTasks, removeBlocks } = personalMod();
+    const { parsePersonalTasks, removeBlocks, sameTaskBlock } = personalMod();
     const rawLive = await this.vault.read(liveFile), liveParsed = parsePersonalTasks(rawLive);
     if (!liveParsed || this.documentSnapshot(live, rawLive).values.owner !== actor) return 0;
-    const liveData = new Map(liveParsed.tasks.map(task => [task.data.id, task.data]));
+    const liveTasks = new Map(liveParsed.tasks.map(task => [task.data.id, task]));
     let healed = 0;
     for (const page of pages) {
       const pageFile = this.fileAt(page);
@@ -2349,7 +2349,7 @@ class WorkspaceService {
         this.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
         const parsed = parsePersonalTasks(rawPage);
         if (!parsed) continue;
-        const dupIds = parsed.tasks.filter(t => liveData.has(t.data.id) && stable(liveData.get(t.data.id)) === stable(t.data)).map(t => t.data.id);
+        const dupIds = parsed.tasks.filter(t => liveTasks.has(t.data.id) && sameTaskBlock(liveTasks.get(t.data.id), t)).map(t => t.data.id);
         if (!dupIds.length) continue;
         const nextPage = removeBlocks(rawPage, dupIds).raw;
         if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
@@ -2583,7 +2583,7 @@ class WorkspaceService {
     this.assertActor(actor);
     await this.readyAccess();
     if (!ids.length) return;
-    const { isRolledTaskPath, parsePersonalTasks, removeBlocks, insertBlocks, updatePersonalTask } = personalMod();
+    const { isRolledTaskPath, parsePersonalTasks, removeBlocks, insertBlocks, sameTaskBlock, updatePersonalTask } = personalMod();
     const fromFile = this.fileAt(from), toFile = this.fileAt(to), first = this.records.get(ids[0]), members = this.members();
     if (!first || ids.some(id => this.records.get(id)?.source.path !== from)) fail("A task to move is no longer in its note.");
     this.assertSourceEditor(first, fromFile, actor);
@@ -2603,8 +2603,8 @@ class WorkspaceService {
       if (toFile) { this.assertSourceEditor(toDoc, toFile, actor); assertCanEdit(toDoc, actor); this.assertEditDoc(to, toDoc, actor); }
       else this.assertAccess("create", to, { actor });
       const base = rawTo ?? this.rolledDocument(fromDoc.values.owner || actor, to, rawFrom.includes("\r\n") ? "\r\n" : "\n");
-      const there = new Map((parsePersonalTasks(base)?.tasks || []).map(t => [t.data.id, t.data])), taken = removeBlocks(rawFrom, ids);
-      for (const b of taken.blocks) if (there.has(b.data.id) && stable(there.get(b.data.id)) !== stable(b.data)) {
+      const there = new Map((parsePersonalTasks(base)?.tasks || []).map(t => [t.data.id, t])), taken = removeBlocks(rawFrom, ids);
+      for (const b of taken.blocks) if (there.has(b.data.id) && !sameTaskBlock(there.get(b.data.id), b)) {
         fail("A task is in both member task notes with different data; both are kept for review.");
       }
       const fresh = taken.blocks.filter(b => !there.has(b.data.id)), moved = new Set(ids), title = id => this.records.get(id)?.values.title;
