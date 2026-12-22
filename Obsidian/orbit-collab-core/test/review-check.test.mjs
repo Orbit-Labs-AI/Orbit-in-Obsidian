@@ -46,3 +46,15 @@ test("a success line cannot stand in for a readable approval, and an unavailable
   bob.plugin.currentRefresh = async () => { throw new Error("offline"); };
   await assert.rejects(check(bob), { code: "NOT_READY" });
 });
+
+test("a request made at startup reads the existing decision instead of replacing it while the journal is still empty", async t => {
+  const team = reviewTeam(t);
+  const alice = await team.device("alice");
+  const { decisionId } = await alice.run(reviews => reviews.request(PAGE));
+  await team.sync();
+  const bob = await team.device("bob", { start: false }), before = bob.text();
+  const row = await bob.run(reviews => reviews.request(PAGE));
+  assert.equal(row.decisionId, decisionId);
+  assert.equal(bob.text(), before);
+  assert.equal(bob.journal.list("decision").length, 1);
+});

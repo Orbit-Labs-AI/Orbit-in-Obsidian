@@ -146,10 +146,15 @@ class ReviewService {
     }
     return base;
   }
+  async ready() {
+    await this.plugin.access?.ready?.();
+    await this.plugin.currentRefresh?.();
+    if (this.disposed || this.plugin.journalError || this.plugin.lastChecked === null) throw notReady();
+  }
   async readFresh(file) {
+    const p = file.path;
     if (!this.watching && typeof this.app.vault.cachedRead === "function" && typeof this.app.vault.getMarkdownFiles === "function") this.pageFiles();
     if (this.warming) await this.warming;
-    const p = file.path;
     for (let attempt = 0; attempt < 2; attempt++) {
       const raw = await this.app.vault.read(file), parsed = props.parse(raw);
       if (this.disposed || file.path !== p || this.file(p) !== file) break;
@@ -265,17 +270,17 @@ class ReviewService {
     const file = this.file(p), fm = this.frontmatterOf(file);
     if (isReviewCandidate(fm)) this.warm([file]);
     const row = this.describe(file, fm);
-    if (row && ((!legacyReview(fm) && !this.callouts.has(p)) || (row.decisionId && (this.plugin.api?.isCold?.("decision", row.decisionId) || !this.plugin.api?.get?.("decision", row.decisionId))))) row.loading = true;
+    if (!row) return null;
+    const id = row.decisionId, api = this.plugin.api;
+    if ((!legacyReview(fm) && !this.callouts.has(p)) || (id && (api?.isCold?.("decision", id) || !api?.get?.("decision", id)))) row.loading = true;
     return row;
   }
   check(p) { return this.enqueue(p, () => this.verify(p)); }
   async verify(p) {
     try {
-      await this.plugin.access?.ready?.();
-      await this.plugin.currentRefresh();
+      await this.ready();
       const file = this.file(p);
       const { parsed } = await this.readFresh(file);
-      if (this.disposed || this.plugin.journalError || this.plugin.lastChecked === null || this.file(p) !== file) throw new Error();
       return this.checked(file, parsed.frontmatter);
     } catch {
       throw notReady();
@@ -319,7 +324,7 @@ class ReviewService {
   }
 
   async step(p, to, expected, request = false) {
-    await this.plugin.access?.ready?.();
+    await this.ready();
     const actor = this.plugin.getActor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const file = this.file(p);
@@ -426,7 +431,7 @@ class ReviewService {
 
   ensureDecision(p, { propose = false } = {}) {
     return this.enqueue(p, async () => {
-      await this.plugin.access?.ready?.();
+      await this.ready();
       const actor = this.plugin.getActor();
       if (propose && !actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
       const file = this.file(p), { raw, parsed } = await this.readFresh(file);
