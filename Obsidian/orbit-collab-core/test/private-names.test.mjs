@@ -37,8 +37,11 @@ for (const [what, folder] of [["the folder 私有", "私有"], ["the private fol
     assert.deepEqual([await priority(REPORT, "high"), await comment(REPORT, "Alpha paragraph"), await vote("Before", REPORT), await task("Before", REPORT)], ["done", "done", "done", "done"]);
 
     await clock.until(vault.createFolder(folder));
-    await clock.until(vault.rename(vault.getAbstractFileByPath(REPORT), there));
+    vault.setConfig("alwaysUpdateLinks", true);
+    await clock.until(app.fileManager.renameFile(vault.getAbstractFileByPath(REPORT), there));
     await pass(20);
+    const board = identity.workspace.list().find(({ values }) => values.title === "Before").source.path;
+    assert.ok(text(board).includes("Report") && !text(board).includes(NAME), "Orbit takes back what Obsidian wrote into its line of the task");
     const first = identity.workspace.list().find(({ values }) => values.title === "Before");
     assert.equal(await send("task.update", { id: first.id, patch: { priority: "low" }, expectedHeads: first.heads }), "done", "a task of the page can still be changed");
     const answers = [await priority(there, "low"), await comment(there, "Beta paragraph"), await vote("After", there), await task("After", there), await send("review.request", { path: there }), await send("document.delete", { paths: [there], dryRun: false })];

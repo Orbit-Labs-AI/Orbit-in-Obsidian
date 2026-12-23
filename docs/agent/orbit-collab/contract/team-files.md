@@ -205,7 +205,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 5. Only `private-moves.jsonl` holds names; the status and the diagnostics hold numbers.
 6. No shared record names a page in one of these two folders or in a place that Git ignores. `own-places.js` alone says which places these are (`has`, `learn`), and every writer asks it: page settings, tasks, comments, votes, reviews, history and lifecycle. While the rules or Git give no answer, nothing is written; a rename waits and goes out later.
 7. For the team, a page that moves there is deleted: its settings get a `delete` line for the old path. On this device `orbit-kept-settings` in the local storage says which settings are its own. When the page comes back from there in Obsidian, a `move` line without `from` gives them back to it.
-8. A page there takes no settings, comments or reviews, and no task or vote can link to it; the member is told why. A task that was linked to it before keeps the last name that the team knows. Deleting it in Obsidian is not recorded.
+8. A page there takes no settings, comments or reviews, and no task or vote can link to it; the member is told why. A task that was linked to it before keeps the last name that the team knows; if Obsidian writes the new name into the line of links that Orbit made for the task, Orbit takes it back at once. Links that members wrote are Obsidian's. Deleting it in Obsidian is not recorded.
 
 ## Held changes
 
