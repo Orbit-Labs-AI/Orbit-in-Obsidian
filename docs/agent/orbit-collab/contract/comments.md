@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](comments.zh-CN.md)
 
-What a comment is, which page and passage it belongs to, how it follows its text, what happens to words that are not sent yet, and how the edit history of a page is read. The [guide](../../../human/en-US/orbit-collab/comments.md) explains what members see. How a change is stored stands on the page [journal](journal.md), who may do what on the page `rights`.
+What a comment is, which page and passage it belongs to, how it follows its text, what happens to words that are not sent yet, and how the edit history of a page is read. The [guide](../../../human/en-US/orbit-collab/comments.md) explains what members see. How a change is stored stands on the page [journal](journal.md), who may do what on the page [rights](rights.md).
 
 Source: `Obsidian/orbit-collab-core/comments.js`, `Obsidian/orbit-collab-core/comment-writes.js`, `Obsidian/orbit-collab-core/anchor-hints.js`, `Obsidian/orbit-core/collab/anchor-track.js`, `Obsidian/orbit-core/comments/draft-page.js`, `Obsidian/orbit-core/comments/edition.js`, `Obsidian/orbit-core/collab/changes.js`
 
@@ -126,7 +126,7 @@ A passage is followed through every committed version of its page, from the vers
 ## Drafts and sending
 
 1. A draft belongs to its author and to its page or thread from the moment it is begun. Only this decides later, never the page or the account on the screen.
-2. The page is known by its document ID, else by its path and the last departure from it that Git knew (`api.moves.leftFrom`). **Send** goes to the page wherever it is now, and says so if that is another place. If the page is nowhere for certain, nothing is sent and the words stay. A page with the old name offers them with a warning. A page that was deleted is nowhere, also when another page has one of its names now; a page that was renamed and renamed back is still the same page.
+2. The page is known by its document ID, else by its path and the last departure from it that Git knew (`api.moves.leftFrom`). **Send** goes to the page wherever it is now, and says so if that is another place. If the page is nowhere for certain, nothing is sent and the words stay. While a commit that touches the page has not been read, they go only to a page at the same path whose text is still what it was when the comment was begun. A page with the old name offers them with a warning. A page that was deleted is nowhere, also when another page has one of its names now; a page that was renamed and renamed back is still the same page.
 3. If the page changed while the member wrote, the comment goes to the same words when they stand at one certain place. Otherwise it is refused and the words stay.
 4. A comment has its ID before it is sent, so a second attempt never writes it twice.
 5. A refused comment is back in its card with the reason. A refused reply is back in the reply box if that is empty; else it stays in the thread with **Retry** and **Edit**, as does a reply that was on its way when Obsidian closed. If the card or the thread is not on the screen, a notice offers **Open**, for a task or a decision a copy.

@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](activity.zh-CN.md)
 
-What Orbit Notify reads out of the vault's Git history: the activity rows of its inbox, the page **Team activity**, and the statistics. What happens to a row afterwards, such as banners, folding and read marks, stands on the page `notifications`. The [guide for members](../../../human/en-US/orbit-collab/activity.md) explains what they see.
+What Orbit Notify reads out of the vault's Git history: the activity rows of its inbox, the page **Team activity**, and the statistics. What happens to a row afterwards, such as banners, folding and read marks, stands on the page [notifications](notifications.md). The [guide for members](../../../human/en-US/orbit-collab/activity.md) explains what they see.
 
 Source: `feed.js`, `team-feed.js`, `bulletin.js` and `stats-*.js` in `Obsidian/orbit-notify/src`; `Obsidian/orbit-core/collab/activity.js`, `Obsidian/orbit-core/stats/stats.js`
 
@@ -16,7 +16,7 @@ Source: `feed.js`, `team-feed.js`, `bulletin.js` and `stats-*.js` in `Obsidian/o
 | --- | --- | --- | --- |
 | Read position, and the last 300 finished changes | `cursors.json` and `state.json` in `delivery/<device>`, in the folder of Orbit Notify | The feed | Never by itself |
 | Start of the account's feed | Account state, `feed:readBefore` | The account's first device | Never |
-| Commits at which a row was read | Account state, `r:heads:<change>` | The device on which it was read | After 30 days |
+| Commits at which a row was read | Account state, `r:head:<change>:<commit>` | The device on which it was read | After 30 days |
 | Last visit | Account state, `visit:head` and `visit:at` | The device on which the member looked | Never |
 | Filters and the layout of the statistics | Local storage, `bulletin` in `orbit-notify-device` | The page | Never by itself |
 | Counted days | `stats-cache/days-v1.json`, in the folder of Orbit Notify | The statistics | After 400 days |
@@ -108,7 +108,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 ## The last visit
 
 1. `visit:head` and `visit:at` are the commit and the time of the reading that the member saw, not of the click.
-2. They are written with **Mark all as seen**, and when the tab is closed on **Since your last visit** after its list was in front for at least 5 seconds.
+2. They are written for the member whose list was on the screen: with **Mark all as seen**, and when the tab is closed on **Since your last visit** after its list was in front for at least 5 seconds.
 3. Nothing is written when the page only opened in the background, when the tab moves to another window, or when Orbit Notify is updated, reloaded or switched off.
 4. The visit never goes back: one that is older than the saved one is not written, on any device of the account. A visit from a clock that runs ahead therefore holds until the other clocks have passed it.
 
@@ -118,7 +118,7 @@ The read position stays before a change that waits, so a restart loses nothing. 
 2. Counted are commits that touch a Markdown page outside the store, without merge commits, in one series for each login. Commits without a login form the series `""`: they are part of the totals, but nobody's.
 3. Pages in hidden, private and archived folders and Obsidian's excluded files do not count, nor do member task pages, personal boards and Excalidraw drawings. For attachments the same folders are left out.
 4. A move counts nothing, also when it reached Git as a deletion and a new file with the same content within 7 days; a day counted in between keeps the deletion until the member refreshes. A copy counts as a created page without words. A page that the same person created and deleted unchanged within a day counts nothing.
-5. Comments, decisions, reviews and tasks are read from Identity's records for every result, as they stand now: what is deleted or archived later no longer counts. Settled records that the journal has packed (the page `journal`) are missing.
+5. Comments, decisions, reviews and tasks are read from Identity's records for every result, as they stand now: what is deleted or archived later no longer counts. Settled records that the journal has packed (the page [journal](journal.md)) are missing.
 
 ## Who wrote it
 

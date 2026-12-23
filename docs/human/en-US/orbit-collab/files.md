@@ -112,7 +112,7 @@ If a file changes after you have confirmed, it stays, and a message names it. If
 | --- | --- |
 | In the archive, such as `Archive/Work/Launch plan.md` | Undo the archive as described above, or drag the page out of the archive |
 | In an archive folder with a date | Choose **Restore with what went with it…** in its menu |
-| In the trash | Take it out of Obsidian's trash, the system's trash or Git. What went with it follows by itself |
+| In the trash | Put it back in its old place, from Obsidian's trash, the system's trash or Git. What went with it follows by itself; in any other place nothing follows |
 
 - The restore dialog shows where each page goes and what comes with it. If another file has the old place, the page comes back beside it, for example as `Launch plan 2.md`.
 - Orbit knows a page by its text, not by its name. If a page comes back with other words, Orbit tells you and waits. Choose **Restore with what went with it…** if it is the same page.

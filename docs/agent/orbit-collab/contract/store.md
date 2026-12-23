@@ -105,7 +105,7 @@ None of these files is committed. From the configuration folder Orbit Sync commi
 
 | Folder in `<config>/plugins/` | File | Holds |
 | --- | --- | --- |
-| Each plugin with settings | `data.json` | The settings; the page `team-files` says which of them the team shares |
+| Each plugin with settings | `data.json` | The settings; the page [team files](team-files.md) says which of them the team shares |
 | `orbit-identity` | `index/<login>.json` | The tasks as the history last recorded them |
 | `orbit-identity` | `index/sources.cache.json`, `history-entries.json`, `journal-cache/` | Caches of notes, history and journal, their text included |
 | `orbit-identity` | `snapshots/moves-index.<device>.json` | Where pages went, read from Git |
@@ -117,7 +117,7 @@ None of these files is committed. From the configuration folder Orbit Sync commi
 
 1. `.git/orbit-sync/` holds what Orbit Sync must remember, such as changes it holds back and versions it kept aside, and the slow operations of this device.
 2. Obsidian's local storage holds the device's ID (`orbit-identity-device`), drafts that were not sent, what Orbit removed from the store until that is committed (`orbit-store-removals`) and how views look, under keys that begin with `orbit-` or `split-explorer-`. Clearing it gives the device a new ID; to the team it is then a new device.
-3. A cache that is missing, damaged or of another version is built again.
+3. A cache that is missing, damaged or of another version is built again. Other small records are read with `readRecord` of `Obsidian/orbit-core/runtime/record-file.js`: a file that cannot be read at the moment is not an empty one and is not written over, and a damaged one is kept as `<file>.unreadable-<time>`.
 4. A view draws its last state at once from a snapshot (`viewSnapshot`, `fileSnapshot`). It counts only for the same version, account and device. One in the local storage holds at most 256 KiB, one in `snapshots/` 4 MiB unless its owner sets another limit; a larger one is not saved.
 
 ### Settings that cannot be read
@@ -180,7 +180,7 @@ Errors, warnings and slow operations of every plugin, one JSON object in each li
 1. Nothing is removed while the store moves, while Orbit Sync is synchronizing or while the journal has diagnostics.
 2. For this device it removes what an installer left more than 7 days ago, `*.tmp` files in the store older than 1 day, the history baselines of other accounts, and reminder receipts that have moved to the account state. Then it builds the caches again. It only counts what lies in `.trash`.
 3. The shared step is for maintainers. It removes the files in `index`, the README pages that Orbit generated below the store's own unless they are open, records of deleted pages that early builds left in `documents`, and the files of silent devices in `devices` and `accounts`. When a folder of the store cannot be listed, it removes nothing. Orbit Sync waits meanwhile, so the team receives one commit.
-4. A device is silent when its record, its newest account state and the times of these files all lie more than 180 days back. A device whose account state cannot be read is not silent.
+4. A device is silent when its record, its newest account state and the times of all files in the store whose names hold the first 8 characters of its ID lie more than 180 days back. If one of these cannot be read, the device is not silent. Its file in `accounts` also stays while it has an entry that still counts, such as one that lasts for good.
 5. The files in `index` and the README pages wait while a device used in the last 30 days runs a build that still needs them.
 
 ## Agent folders

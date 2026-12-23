@@ -105,7 +105,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 
 | `<config>/plugins/` 下的文件夹 | 文件 | 内容 |
 | --- | --- | --- |
-| 每个有设置的插件 | `data.json` | 设置；哪些由团队共享，见 `team-files` 页 |
+| 每个有设置的插件 | `data.json` | 设置；哪些由团队共享，见[团队文件](team-files.zh-CN.md)页 |
 | `orbit-identity` | `index/<login>.json` | 历史上次记录时的任务 |
 | `orbit-identity` | `index/sources.cache.json`、`history-entries.json`、`journal-cache/` | 笔记、历史和协作日志的缓存，包括其中的文字 |
 | `orbit-identity` | `snapshots/moves-index.<device>.json` | 从 Git 读出的页面去向 |
@@ -117,7 +117,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 
 1. `.git/orbit-sync/` 存放 Orbit Sync 必须记住的内容，例如暂留的修改和已另存的版本，还有这台设备上的慢操作。
 2. Obsidian 的本地存储里有设备 ID（`orbit-identity-device`）、没有发出的草稿、Orbit 从协作存储里删掉而还没提交的内容（`orbit-store-removals`）和视图的样子，键以 `orbit-` 或 `split-explorer-` 开头。清空它，设备就会得到新的 ID；对团队来说，它就是一台新设备。
-3. 缓存缺失、损坏或版本不同时，会重新生成。
+3. 缓存缺失、损坏或版本不同时，会重新生成。其他小记录用 `Obsidian/orbit-core/runtime/record-file.js` 的 `readRecord` 读取：暂时读不出来的文件不算空文件，也不会被覆盖；损坏的文件改名为 `<file>.unreadable-<time>` 保留。
 4. 视图先用快照（`viewSnapshot`、`fileSnapshot`）立即画出上次的样子。版本、账户和设备都相同，快照才有效。本地存储里的快照最多 256 KiB，`snapshots/` 里的最多 4 MiB，除非使用者另定上限；超出的不保存。
 
 ### 读不出来的设置
@@ -180,7 +180,7 @@ Board、Comments、Notify、Split View、Diagrams 和 Cards 通过 `plugin-data.
 1. 协作存储正在迁移、Orbit Sync 正在同步，或协作日志有诊断问题时，不删除任何内容。
 2. 在这台设备上，它删除安装程序 7 天前留下的内容、协作存储里超过 1 天的 `*.tmp` 文件、其他账户的历史基准，以及已移入账户状态的提醒回执，然后重新生成缓存。`.trash` 里的内容只计数。
 3. 共享部分只有维护者能做。它删除 `index` 里的文件、Orbit 在协作存储首页以下生成的 README 页面（正打开着的除外）、早期版本留在 `documents` 里的页面删除记录，以及 `devices` 和 `accounts` 里沉默设备的文件。协作存储里只要有一个文件夹无法列出内容，就什么都不删除。期间 Orbit Sync 等待，所以团队只收到一次提交。
-4. 设备的记录、最新的账户状态和这些文件的时间都在 180 天以前，才算沉默。账户状态读不出来的设备不算沉默。
+4. 设备的记录、最新的账户状态，以及协作存储里名称含有其 ID 前 8 个字符的所有文件，时间都在 180 天以前，才算沉默。其中有一样读不出来，就不算沉默。它在 `accounts` 里的文件只要还有一项有效，例如长期保留的项，也不会移除。
 5. 只要最近 30 天用过的设备里还有构建版本需要它们，`index` 里的文件和 README 页面就先保留。
 
 ## Agent 文件夹

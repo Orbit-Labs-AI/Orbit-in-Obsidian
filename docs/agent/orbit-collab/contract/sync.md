@@ -159,14 +159,14 @@ Source: `engine.js`, `engine-commit.js`, `engine-pull.js`, `git.js`, `deletions.
 | `special` | Both names of a file, or our link or submodule | It stays | | |
 
 2. A choice touches only what the conflict left: a passage between its recorded neighbours, a value that is still ours, a file that equals the version in the commit that brought the record. If it has changed since, or Git cannot tell, nothing happens and the card says why. `keep` then closes the conflict.
-3. Words that are typed in the open note are saved first. The choice goes into the file, never into an editor. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
-4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See `rights`.
+3. A choice for a passage or a property goes through `rewriteNote` (see [Open notes](#open-notes)), never into an editor, so words that are typed in the open note stay. For every other choice they are saved first. The record goes last; if that fails, the same choice again only finishes it. A deleted file and a copy go to the trash.
+4. Every choice, `keep` too, needs the right to edit the file, or the task; `theirs` for `deleted` needs the right to delete. While the rules or the account are not known, every choice is refused. See [rights](rights.md).
 5. Any member can write into the store. `copyPath` therefore counts only if it is the name that Orbit Sync gives a copy of this file.
 
 ## Open notes
 
 1. An open note and its file are brought together in one way, `meet()`: read the file, join it with what the panes hold, write it back, all in one `vault.process()`. The text that is compared is the text that is replaced.
-2. A plugin that changes a note calls `saveOpenNote(app, file)` first, then `vault.process()`, and works on the text that this call hands over. At `"changed"` it writes nothing. It never uses `view.save()` or `vault.modify()`, and never writes a text that it read earlier.
+2. A plugin changes a note only with `rewriteNote(app, file, edit)`, and its properties also with `rewriteProperties(app, file, change)`. `edit(text, saved)` gets the text with the words that are typed and not saved yet, and returns the whole new text or throws to refuse. The panes show it in the same step, without an undo step. If the typed words and the file do not fit together, nothing is written, and the error has the code `CONFLICT`; while Orbit Sync is on, they are merged instead. A plugin never uses `view.save()` or `vault.modify()` and never writes a text that it read earlier. Only the links that follow a rename are written with `vault.process()`.
 3. While Orbit Sync is on, it stands in for Obsidian's own save and reload, in panes and in canvas cards: what is typed and what the file holds are [merged](#merging). That adds no undo step and leaves cursor and scroll position alone.
 4. Where both changed the same words, the typed ones stay. First the other version is saved on this device. The team's version then leaves with the note as a conflict record; any other goes to `kept/`, or without Git to Obsidian's File recovery, with a notice.
 5. While an input method is composing, the pane follows later. A pull that changes this note waits for it, 10 seconds at most.

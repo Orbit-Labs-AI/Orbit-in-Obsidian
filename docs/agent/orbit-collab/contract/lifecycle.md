@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](lifecycle.zh-CN.md)
 
-What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the guide `files`, who may do what on the page `rights`, how Orbit Sync waits on the page `sync`.
+What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the [guide](../../../human/en-US/orbit-collab/files.md), who may do what on the page [rights](rights.md), how Orbit Sync waits on the page [sync](sync.md).
 
 Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
 
@@ -54,6 +54,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name. When the page is deleted, a decision, comment or task goes on with the first page that gets the name afterwards, unless the same text is put back there. A page that comes back with other text is a new page.
 5. A task in a member's task note does not say when a page was linked. If the name changed hands between the making of the task and its last edit, the task belongs to every page that may be meant, and goes with none of them alone.
 6. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
+7. As long as a commit that may concern a page has not been read, the answer is *not known yet*, for example while a pull arrives. That is not *gone*: whoever asks keeps what it has, writes and removes nothing, and asks again after `orbit-moves:changed`.
 
 | State of a path | When |
 | --- | --- |
@@ -141,7 +142,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 
 1. The elected device is a maintainer's: of those seen in the last 48 hours the one with the newest build, among equals the one with the first ID. If none was seen, all count.
 2. Checks and corrections wait until nobody has typed, clicked or scrolled for 5 seconds and no operation runs.
-3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files. Otherwise the device tries again, first in 15 seconds, later every 2 minutes.
+3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files and Orbit the commits. Otherwise the device tries again, first in 15 seconds, later every 2 minutes.
 4. The notice to the maintainers gives the types below in English, each with its number. The same numbers are not sent again for 7 days.
 
 | Type | Means | What helps |
@@ -199,6 +200,8 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.moves.resolve(path, { sure, since, event, at })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure`. With the time and the ID of a record's event, where the page is that this record meant; with `at`, `{ since, event }` of a later one, where that page stood then |
 | `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
 | `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |
+| `api.moves.leftFrom(path)` | `gone`, the last commit with which a page went away from this path, and `reused`, whether one ever did; `null` until the history has been read. Whoever stores a path stores `gone` with it, for `trail` |
+| `api.moves.current()`, `api.moves.ready(path)` | Reads what is new and says whether everything has been read; whether all is known about this path, or without one about every path |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()`. `status(path, { since, event })` says what became of the page that a record meant; once another page has the last name of a deleted one, `path` is empty |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |

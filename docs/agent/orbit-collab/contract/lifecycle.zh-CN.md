@@ -6,7 +6,7 @@ added: 2026-12-23
 
 [English](lifecycle.md) | 简体中文
 
-页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。成员看到什么见指南 `files`，谁能做什么见 `rights` 页，Orbit Sync 怎样等待见 `sync` 页。
+页面改名、归档、删除或恢复时会怎样：Orbit 怎样认出它，哪些内容随它一起处理、一起恢复，中途断掉会留下什么，设备又会自行修复什么。成员看到什么见[指南](../../../human/zh-CN/orbit-collab/files.md)，谁能做什么见[权限](rights.zh-CN.md)页，Orbit Sync 怎样等待见[同步](sync.zh-CN.md)页。
 
 源码：`Obsidian/orbit-collab-core/`（`lifecycle-service.js`、`lifecycle-steps.js`、`lifecycle-records.js`、`lifecycle-monitor.js`、`lifecycle-registries.js`、`reference-providers.js`、`document-lifecycle.js`、`path-moves.js`、`link-guard.js`）、`Obsidian/orbit-core/collab/document-state.js`
 
@@ -54,6 +54,7 @@ added: 2026-12-23
 4. 决策、评论、审阅、设置和任务，属于写下它的人当时用这个名称所指的页面。页面改名后，它们跟着页面走，不归后来用上这个名称的页面。页面删除后，决策、评论和任务归之后第一个用上这个名称的页面，除非同样的文字又放回了原处。文字变了再放回来的，算是新的页面。
 5. 成员任务笔记里的任务，没有写明页面是什么时候关联的。如果从创建任务到最后一次修改之间，这个名称换过页面，任务就属于每一个可能的页面，不会只随其中一个归档或删除。
 6. 已删除页面的 `orbit_document_id` 如果现在属于另一个页面，就说明它移到了那里。这次删除到达远端仓库后，Identity 会把这次移动记在 `documents` 这个位置。
+7. 可能涉及某个页面的提交还没读完时，例如正在拉取，回答是*还不知道*。这不等于*没有了*：提问的一方保留现有内容，什么都不写入，也不移除，等 `orbit-moves:changed` 之后再问。
 
 | 路径的状态 | 何时 |
 | --- | --- |
@@ -141,7 +142,7 @@ added: 2026-12-23
 
 1. 选出的设备属于维护者：在最近 48 小时出现过的设备里，选构建版本最新的一台；版本相同时，选 ID 排在最前的一台。如果一台都没有出现过，就在全部设备里选。
 2. 检查和更正会等到 5 秒内没有人打字、点击或滚动，也没有操作在进行。
-3. 只有 Orbit Sync 没有要拉取的内容，登记表本身没有冲突，Obsidian 也读完了相关文件，才写入登记表。否则这台设备先隔 15 秒重试，以后每 2 分钟一次。
+3. 只有 Orbit Sync 没有要拉取的内容，登记表本身没有冲突，Obsidian 读完了相关文件，Orbit 也读完了提交，才写入登记表。否则这台设备先隔 15 秒重试，以后每 2 分钟一次。
 4. 给维护者的通知用英文列出下面的类型，并附上各自的数量。数量没有变化时，7 天内不再发送。
 
 | 类型 | 含义 | 怎样处理 |
@@ -199,6 +200,8 @@ added: 2026-12-23
 | `api.moves.resolve(path, { sure, since, event, at })` | 页面现在在哪里：那里有文件时就是原路径，否则是新路径；页面已经不在，或者暂时还不知道时，是 `null`。要保存这个答案，先等待 `current()`，并传入 `sure`。传入记录中一个事件的时间和 ID，得到这条记录所指的页面现在的位置；再用 `at` 传入之后某个事件的 `{ since, event }`，得到那个页面当时的位置 |
 | `api.moves.trail(path, { since, gone, here })` | 供不能指到别的页面的记录使用：当时在这个路径上的页面，现在可能在哪些位置。带 `here: true` 时只列它确实所在的位置，页面已删除就一个也不列 |
 | `api.moves.livesOn(path, { since, gone, removed })` | 成员（`removed.by`）在 `removed.path` 删除了这个页面后，它是否还在别处。Git 误认作被删页面的新页面不算 |
+| `api.moves.leftFrom(path)` | `gone` 是页面最近一次离开这个路径的提交，`reused` 说明是否有页面离开过；还没读完历史时是 `null`。保存路径时把 `gone` 一起保存，供 `trail` 使用 |
+| `api.moves.current()`、`api.moves.ready(path)` | 读取新的提交，并回答是否已全部读完；这个路径的情况是否都已知道，不给路径时指所有路径 |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | 一次提交是否在写下记录之后；还没读完历史时是 `null` |
 | `api.documentLifecycle` | `status(path)`、`history(path)`、`deletionsAt(path, since)`、`deletedPaths()`。`status(path, { since, event })` 说明一条记录所指的那一页后来怎样了；那一页已经删除、最后的名称又被另一页使用时，`path` 为空 |
 | `orbit-moves:changed`、`orbit-identity:lifecycle`、`orbit-references:changed`、`orbit-lifecycle:health` | 页面移动了；状态变了；操作或文件有增减；一次检查结束了 |

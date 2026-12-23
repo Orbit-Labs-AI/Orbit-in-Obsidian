@@ -6,7 +6,7 @@ added: 2026-12-23
 
 English | [简体中文](decisions.zh-CN.md)
 
-A decision is a question with options that members vote on. This page says which votes count, when a vote ends and with what result, who breaks a tie, what its owner can change, and what becomes of it when its page is deleted. No device announces a result: every device computes it from the same records. The [journal](journal.md) says how these records are written, archived and deleted, the page on [reviews](reviews.md) what differs for a page review, the page `rights` who is an admin. The [guide for members](../../../human/en-US/orbit-collab/decisions.md) explains what they see.
+A decision is a question with options that members vote on. This page says which votes count, when a vote ends and with what result, who breaks a tie, what its owner can change, and what becomes of it when its page is deleted. No device announces a result: every device computes it from the same records. The [journal](journal.md) says how these records are written, archived and deleted, the page on [reviews](reviews.md) what differs for a page review, the page [rights](rights.md) who is an admin. The [guide for members](../../../human/en-US/orbit-collab/decisions.md) explains what they see.
 
 Source: `decisions-tally.js`, `core-constants.js`, `placement.js`, `vote-status.js` and `notification-links.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-decisions/src`; `Obsidian/orbit-identity/src/team-admin.js`
 
@@ -139,7 +139,7 @@ What somebody typed into a vote or a new decision and did not save belongs to th
 1. **Save** writes what stood there when it was pressed. What is typed after that waits for the next time.
 2. A field in which nobody typed follows changes from elsewhere. If both changed, the member sees both versions, and saving waits for a choice.
 3. The words survive another language, another window and a restart of Orbit Identity. Another account neither sees nor sends them.
-4. For 10 seconds after closing, **Undo** can bring them back, only for the account that wrote them.
+4. For 10 seconds after closing, **Undo** can bring them back, only for the account that wrote them. If another account is signed in by then, the offer stays until the author is back.
 5. As long as there are any, `hasUnsavedWork()` answers `true` and an update of the plugin waits.
 
 ## Changes on two devices
@@ -164,7 +164,7 @@ What somebody typed into a vote or a new decision and did not save belongs to th
 
 ## When its page is deleted
 
-1. A decision is then archived, and it comes back with the page. Nothing is written: each device finds out by itself from Git. A vote for which somebody chose **Keep** when the page was deleted stays open on every device.
+1. A decision is then archived, and it comes back with the page. Nothing is written: each device finds out by itself from Git. A vote for which somebody chose **Keep** when the page was deleted stays open on every device. After a start no vote counts as archived in this way until the device has read these choices.
 2. This holds when the decision has no reference note and none of the pages with its block is left. A moved or archived page is still there and counts with its present text. A deleted page counts with the text it had when it was deleted.
 3. A copy that was deleted before its first commit leaves no trace in Git. It stops counting once the device has read its pages after the start; until then the vote stays open.
 4. Each device remembers where the blocks stand, and reads the last text of a deleted page once from Git. If that fails, what the device remembers holds, and it tries again at the next start.

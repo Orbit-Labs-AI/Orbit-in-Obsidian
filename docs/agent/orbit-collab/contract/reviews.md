@@ -44,7 +44,7 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 | Asking for a review, **Reopen review** | The reviewers, the members in `Author`, everybody who may edit the page, and the member who asked before if `Author` names only an agent |
 
 1. On a protected page, and while the rules are still loading, no step is possible.
-2. A step applies to the state that the member saw. If that has changed, or an open pane holds text of the page that is not saved yet, nothing is written.
+2. A step applies to the state that the member saw. If that has changed, or an open pane holds text of the page that is not saved yet, nothing is written. A step belongs to the account that took it: if another one is signed in before it is finished, nothing more is written.
 3. For a verdict Orbit writes the ballot, closes the decision with it, and then changes the line.
 4. If the page cannot be written at that moment, the verdict counts all the same (`bannerPending`), and nobody has to vote again. Orbit corrects the line later on the device of the same member, but never replaces a line that somebody has changed.
 5. A new round begins with a reported revision, with a reopened review, and with an approval that follows a request for changes. A verdict counts only in its round.
@@ -94,6 +94,7 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 | `reviews.check(path)` | `state` (`none` without a review), `decisionId`, `round`, `incomplete` and `conflicted`. Whoever relies on an approval, such as Orbit Projects before it publishes, waits for this |
 | `reviews.get(path)`, `reviews.list()` | What is known at this moment, for views; `loading` while the page is being read |
 | `reviews.transition(path, to, { expected })`, `reviews.request(path)`, `reviews.ensureDecision(path)` | A step; a request; the decision for a review under way |
+| `reviews.endOf(id)` | The deletion of the page with which the review ended: `path`, `at`, `by` and `commit`; `null` while the review goes on |
 | `reviews.owns(path, id)`, `reviews.pageOf(id)` | Whether a decision belongs to a page, `null` for a guess; the page with its line |
 | `reviews.timeline(path)`, `openTrajectory(app, path)` | The history from Git, verdicts and comments; the dialog **Review trajectory** |
 | `review.list`, `review.request`, `review.revised`, `review.timeline` | The [requests](../agent-bridge-reference.md) of agents |
