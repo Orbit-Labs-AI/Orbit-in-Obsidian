@@ -1,15 +1,8 @@
-import { createEditor, lf } from "./editor.mjs";
+import { createEditor, difference, lf } from "./editor.mjs";
 import { describeView, printsAs } from "../print.mjs";
 
 export const SAVE_DELAY = 2000;
 export const QUICK_PREVIEW_DELAY = 10;
-
-function span(base, text) {
-  let start = 0, tail = 0;
-  while (start < base.length && base[start] === text[start]) start++;
-  while (tail < Math.min(base.length, text.length) - start && base.at(-1 - tail) === text.at(-1 - tail)) tail++;
-  return { start, end: base.length - tail, insert: text.slice(start, text.length - tail) };
-}
 
 function mergeDisjoint(base, draft, outside) {
   base = lf(base);
@@ -17,10 +10,17 @@ function mergeDisjoint(base, draft, outside) {
   outside = lf(outside);
   if (draft === base || draft === outside) return outside;
   if (outside === base) return draft;
-  const a = span(base, draft), b = span(base, outside);
-  if (a.start === b.start || (a.start < b.end && b.start < a.end)) throw new Error("Overlapping edits need a merge function in the test host");
-  const offset = a.start < b.start ? 0 : outside.length - base.length;
-  return outside.slice(0, a.start + offset) + a.insert + outside.slice(a.end + offset);
+  const a = difference(base, draft), b = difference(base, outside);
+  if (a.from === b.from || (a.from < b.to && b.from < a.to)) throw new Error("Overlapping edits need a merge function in the test host");
+  const offset = a.from < b.from ? 0 : outside.length - base.length;
+  return outside.slice(0, a.from + offset) + a.insert + outside.slice(a.to + offset);
+}
+
+function changedLines(before, after) {
+  const { from, to, insert } = difference(before, after);
+  if (!before.slice(from, to).includes("\n") && !insert.includes("\n")) return { from, to, insert };
+  const start = before.slice(0, from).lastIndexOf("\n") + 1, next = before.indexOf("\n", to), end = next < 0 ? before.length : next;
+  return { from: start, to: end, insert: after.slice(start, after.length - before.length + end) };
 }
 
 export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjoint } = {}) {
@@ -177,7 +177,11 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
         type: "source", editor: this.editor, cm, containerEl: source,
         sourceMode: mode === "source" || (mode !== "live" && !vault.getConfig("livePreview")),
         get: () => this.editor.getValue(),
-        set: (text, clear) => cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text }, userEvent: "set", ...(clear && { selection: { anchor: 0 } }) }),
+        set(text, clear) {
+          const before = cm.state.doc.toString(), after = text.replace(/\r\n?/g, "\n");
+          if (clear) cm.setState({ doc: after });
+          else if (before !== after) cm.dispatch({ changes: changedLines(before, after), userEvent: "set" });
+        },
       };
       let rendered = "";
       this.previewMode = {

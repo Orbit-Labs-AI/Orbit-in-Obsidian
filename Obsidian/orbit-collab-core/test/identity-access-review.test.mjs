@@ -587,10 +587,7 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   let processCalled = false;
   const origProcess = app.vault.process;
   app.vault.process = async (...a) => { processCalled = true; return origProcess(...a); };
-  await assert.rejects(
-    () => service.rewrite(app.vault.getAbstractFileByPath("Agent/p.md"), () => ({ patch: { status: "review" } })),
-    /unsaved or newer text|未保存或更新的文字/,
-  );
+  await assert.rejects(() => service.transition("Agent/p.md", "pending"), /unsaved or newer text|未保存或更新的文字/);
   assert.equal(processCalled, false);
 });
 

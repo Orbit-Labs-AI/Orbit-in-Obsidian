@@ -20,9 +20,9 @@ const { todayIso } = require("../orbit-core/runtime/dates");
 
 const armTimer = (...args) => require("../orbit-core/runtime/timers").armTimer(...args);
 const clearTimers = (...args) => require("../orbit-core/runtime/timers").clearTimers(...args);
-const processNote = (...args) => require("../orbit-core/storage/note-text").processNote(...args);
 const frontmatterMod = () => require("../orbit-core/collab/frontmatter-patch");
 const openEditorMod = () => require("../orbit-core/storage/open-editor");
+const rewriteNote = (app, file, edit) => openEditorMod().rewriteNote(app, file, require("../orbit-core/storage/note-text").withoutMark(edit));
 const storePagesMod = () => require("./store-pages");
 const canvasMod = () => require("./canvas");
 const personalMod = () => require("./personal-tasks");
@@ -1404,7 +1404,7 @@ class WorkspaceService {
       const prepare = cur => this.prepareWritten(p, personalMod().appendTask(cur, data, content, this.taskContext(p, data)), this.members(), "Member task note exceeds 1 MiB; no text was written.");
       await this.queueEdit(p, async () => {
         if (file) {
-          await processNote(this.vault, file, cur => {
+          await rewriteNote(this.app, file, cur => {
             this.assertSourceEditor(snapshot, file, actor);
             check();
             if (digest(cur) !== snapshot.source.documentHash) fail("Member task document changed; refresh before creating a task.");
@@ -1459,7 +1459,7 @@ class WorkspaceService {
   }
   async auditedProcess(file, { action, actor, writer = actor, taskId, patch, rec, expectedHash, changedMsg, beforeWrite, queued = false }, transform) {
     const intent = await this.audit({ action: `${action}-intent`, actor, taskId, ...(patch !== undefined ? { patch } : {}), path: file.path });
-    const run = () => processNote(this.vault, file, raw => {
+    const run = () => rewriteNote(this.app, file, raw => {
       this.assertSourceEditor(rec, file, writer);
       beforeWrite?.();
       const rawHash = digest(raw);
@@ -1837,7 +1837,7 @@ class WorkspaceService {
     let written, saved;
     if (Object.keys(changes).length) {
       if (needsRecord && taskStoreOf(this.app)?.state !== "ready") throw Object.assign(new Error(NOT_LOADED), { code: "NOT_READY" });
-      await processNote(this.vault, file, cur => {
+      await rewriteNote(this.app, file, cur => {
         check(cur, snapshot);
         const next = frontmatterMod().patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
         this.parseWritten(path, next, this.members());

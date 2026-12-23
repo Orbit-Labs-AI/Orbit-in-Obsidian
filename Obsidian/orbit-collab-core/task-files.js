@@ -13,11 +13,13 @@ const { digest } = require("../orbit-core/markdown/markdown");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { armTimer, clearTimers } = require("../orbit-core/runtime/timers");
-const { processNote } = require("../orbit-core/storage/note-text");
+const { withoutMark } = require("../orbit-core/storage/note-text");
+const openEditor = require("../orbit-core/storage/open-editor");
 const { atomicWriteFile } = require("../orbit-core/storage/vault-paths");
 const { stable } = require("./history-record");
 const { whyNotSettled, withSyncHold } = require("./sync-hold");
 
+const rewriteNote = (app, file, edit) => openEditor.rewriteNote(app, file, withoutMark(edit));
 const fail = msg => { throw new Error(msg); };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const errName = e => e?.name || "Error";
@@ -87,7 +89,7 @@ class TaskFiles {
           const file = this.workspace.fileAt(p);
           this.workspace.assertSourceEditor(rec, file, actor);
           this.workspace.assertEditDoc(p, this.workspace.documents.get(p), actor);
-          await this.workspace.queueEdit(p, () => processNote(this.workspace.vault, file, raw => {
+          await this.workspace.queueEdit(p, () => rewriteNote(this.workspace.app, file, raw => {
             this.workspace.assertSourceEditor(rec, file, actor);
             if (digest(raw) !== rec.source.documentHash) fail("Member task note changed; the next run repairs it.");
             const liveDoc = this.workspace.documentSnapshot(p, raw);
@@ -145,7 +147,7 @@ class TaskFiles {
         const nextPage = removeBlocks(rawPage, dupIds).raw;
         if (Buffer.byteLength(nextPage, "utf8") > this.workspace.scope.maxFileBytes) continue;
         scanMarkdown(page, nextPage, parseYaml, this.workspace.members());
-        await this.workspace.queueEdit(page, () => processNote(this.workspace.vault, pageFile, cur => {
+        await this.workspace.queueEdit(page, () => rewriteNote(this.workspace.app, pageFile, cur => {
           this.workspace.assertActor(actor);
           this.workspace.assertEditDoc(page, this.workspace.documentSnapshot(page, cur), actor);
           if (digest(cur) !== digest(rawPage)) fail("Rolled task note changed during duplicate cleanup.");
@@ -394,13 +396,13 @@ class TaskFiles {
       check();
       let created = null;
       if (toFile) {
-        await processNote(this.workspace.vault, toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
+        await rewriteNote(this.workspace.app, toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
       } else {
         if (this.workspace.fileAt(to)) fail("Member task note appeared; retry without replacing it.");
         created = await this.workspace.vault.create(to, nextTo);
       }
       try {
-        await processNote(this.workspace.vault, fromFile, cur => {
+        await rewriteNote(this.workspace.app, fromFile, cur => {
           this.workspace.assertSourceEditor(first, fromFile, actor);
           check();
           if (digest(cur) !== digest(rawFrom)) fail("A member task note changed; the next run moves the tasks.");
@@ -411,7 +413,7 @@ class TaskFiles {
           const f = created || toFile;
           if (digest(await this.workspace.vault.read(f)) === digest(nextTo)) {
             if (created) { if (typeof this.workspace.vault.delete === "function") await this.workspace.vault.delete(f); else await this.workspace.adapter.remove(to); }
-            else await processNote(this.workspace.vault, f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
+            else await rewriteNote(this.workspace.app, f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
           }
         } catch (undo) { this.workspace.warn("tasks.rollover-undo-failed", { path: to, error: errName(undo) }); }
         throw err;

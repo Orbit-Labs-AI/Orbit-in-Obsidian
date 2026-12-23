@@ -4,8 +4,10 @@ const { TFile } = require("obsidian");
 const { assertCanEdit, canEdit } = require("../orbit-core/collab/permissions");
 const { syncComments } = require("../orbit-core/collab/personal-tasks");
 const { digest } = require("../orbit-core/markdown/markdown");
-const { processNote } = require("../orbit-core/storage/note-text");
+const { withoutMark } = require("../orbit-core/storage/note-text");
+const openEditor = require("../orbit-core/storage/open-editor");
 
+const rewriteNote = (app, file, edit) => openEditor.rewriteNote(app, file, withoutMark(edit));
 const fail = msg => { throw new Error(msg); };
 const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
 
@@ -61,7 +63,7 @@ class DiscussionProjection {
           const raw = await this.workspace.vault.read(file);
           if (digest(raw) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
           if (syncComments(raw, taskId, this.workspace.journal.list("comment")) === raw) return false;
-          await processNote(this.workspace.vault, file, cur => {
+          await rewriteNote(this.workspace.app, file, cur => {
             this.workspace.assertSourceEditor(rec, file, actor);
             if (digest(cur) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
             const liveDoc = this.workspace.documentSnapshot(file.path, cur), members = this.workspace.members();
