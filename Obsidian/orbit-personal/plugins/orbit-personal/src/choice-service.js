@@ -5,6 +5,7 @@ const { readRecord } = require("../../../../orbit-core/runtime/record-file");
 const { parseDay } = require("../../../../orbit-core/ui/dates");
 const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
+const { CHOICE_STATES } = require("../../../core/choice-state");
 const { validDueDate } = require("../../../core/personal-tasks");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -289,7 +290,7 @@ class ChoiceService {
         return;
       }
       const head = card.createDiv({ cls: "orbit-choice-card-head" });
-      head.createSpan({ cls: "orbit-ui-chip", text: t(record.status === "settled" ? "Settled" : record.status === "archived" ? "Archived" : "Open") });
+      head.createSpan({ cls: "orbit-ui-chip", text: t(CHOICE_STATES[record.status] || CHOICE_STATES.open) });
       head.createSpan({ cls: "orbit-choice-card-title", text: record.title });
       const chosen = record.options.find(o => o.id === record.chosenId);
       const meta = [

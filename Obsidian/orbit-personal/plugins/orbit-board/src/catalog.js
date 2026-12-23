@@ -5,7 +5,7 @@ module.exports = Object.freeze({
   "New choice": "新建选择",
   "Search choices…": "搜索选择记录…",
   "Search comments…": "搜索评论…",
-  "Open": "待定",
+  "Still open": "待定",
   "Settled": "已选定",
   "Context": "背景说明",
   "Options": "备选方案",

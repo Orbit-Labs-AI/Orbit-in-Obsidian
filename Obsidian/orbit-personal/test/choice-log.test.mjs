@@ -8,6 +8,7 @@ const require = requireWithObsidian(import.meta.url);
 const { ChoiceService, parseListSelection } = require("../plugins/orbit-personal/src/choice-service.js");
 const { collectReminders } = require("../plugins/orbit-personal/src/reminders.js");
 const catalog = require("../plugins/orbit-personal/src/catalog.js");
+const { CHOICE_STATES } = require("../core/choice-state.js");
 
 describe("Personal Choice Log (zero banned wording)", () => {
   it("supports full CRUD, conclude, revisit reminders, archive, delete/restore and note rename tracking", async () => {
@@ -323,5 +324,39 @@ describe("Notes and cards of a choice", () => {
     host.children[0].listeners.click();
     await new Promise(resolve => setImmediate(resolve));
     assert.match(obsidianStub.notices.join(), /Orbit Board/);
+  });
+});
+
+describe("The words of the Choice Log in Chinese", () => {
+  const i18n = require("../../orbit-core/runtime/i18n.js");
+  const onlyFrom = id => {
+    const entry = require.resolve(`../plugins/${id}/src/plugin.js`);
+    delete require.cache[entry];
+    i18n.resetCatalogs();
+    require(entry);
+    i18n.configureI18n({ language: "zh-CN" });
+  };
+  const inChinese = check => { try { check(); } finally { i18n.resetCatalogs(); } };
+
+  it("call the state of an open choice 待定 in Board and on a card, and keep 打开 for the action", async () => {
+    const { svc, choice } = await service(), host = cardNode();
+    inChinese(() => {
+      for (const id of ["orbit-personal", "orbit-board"]) {
+        onlyFrom(id);
+        assert.deepEqual([...Object.values(CHOICE_STATES), "Open"].map(word => i18n.t(word)), ["待定", "已选定", "已归档", "打开"], id);
+      }
+      onlyFrom("orbit-personal");
+      svc.renderCodeBlock(JSON.stringify({ id: choice.id }), host, null);
+      assert.match(host.allText(), /^待定 /);
+    });
+  });
+
+  it("are the ones that a plugin's own catalog gives, never hidden by a catalog registered before it", () => {
+    inChinese(() => {
+      for (const id of ["orbit-personal", "orbit-board"]) {
+        onlyFrom(id);
+        for (const [key, text] of Object.entries(require(`../plugins/${id}/src/catalog.js`))) assert.equal(i18n.t(key), text, `${id}: ${key}`);
+      }
+    });
   });
 });

@@ -10,6 +10,7 @@ const { reviewsApi, reviewSteps, stateChip, REVIEW_STATES } = require("../../../
 const { composingKey } = require("../../../../orbit-core/ui/composition");
 const { offerDraft } = require("../../../../orbit-core/collab/closed-draft");
 const { STATUSES, newId } = require("../../../core/constants");
+const { CHOICE_STATES } = require("../../../core/choice-state");
 const { PaneForm } = require("./pane-form");
 const u = require("./ui");
 
@@ -387,7 +388,7 @@ const detailPane = {
       this.simpleRow(list, {
         onOpen: () => this.openChoicePane(c.id), cls: this.detail?.kind === "choice" && this.detail.id === c.id ? "is-selected" : "",
         ic: c.status === "settled" ? "circle-check" : c.status === "archived" ? "archive" : "scale", tone: tn, title: u.fr(c.title) || t("Untitled choice"),
-        chips: [[u.tCase(c.status || "open"), CTONE[c.status] || "gray"], ...(PRIORITY_TONES[c.priority] ? [[u.tCase(c.priority), PRIORITY_TONES[c.priority]]] : [])],
+        chips: [[CHOICE_STATES[c.status] || CHOICE_STATES.open, CTONE[c.status] || "gray"], ...(PRIORITY_TONES[c.priority] ? [[u.tCase(c.priority), PRIORITY_TONES[c.priority]]] : [])],
         meta: c.revisitAt ? t("Revisit {date}", { date: u.dueLabel(c.revisitAt) }) : "", at: c.updatedAt || c.createdAt,
       }).dataset.choiceId = c.id;
     }

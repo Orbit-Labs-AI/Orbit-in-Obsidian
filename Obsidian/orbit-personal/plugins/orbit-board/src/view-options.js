@@ -3,6 +3,7 @@
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { STATUSES } = require("../../../core/constants");
+const { CHOICE_STATES } = require("../../../core/choice-state");
 const u = require("./ui");
 
 const TABS = [["tasks", "Tasks"], ["choices", "Choices"], ["reviews", "Reviews"], ["comments", "Comments"]];
@@ -27,8 +28,7 @@ const DEFS = {
           sort: "updated", density: "comfortable"
         } };
 const SCOPES = {
-  reviews: ["waiting", [[true, "Waiting for review"], [false, "All"]], true], choices: ["choiceScope", [["open", "Open"], ["settled", "Settled"],
-    ["archived", "Archived"], ["all", "All"]], "open"] };
+  reviews: ["waiting", [[true, "Waiting for review"], [false, "All"]], true], choices: ["choiceScope", [...Object.entries(CHOICE_STATES), ["all", "All"]], "open"] };
 const DEV = "orbit-board-view";
 
 const viewOptions = {
