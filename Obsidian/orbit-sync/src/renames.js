@@ -2,7 +2,6 @@
 
 const { isObj, lsTreeNames } = require("./git");
 const { isPage } = require("./known-moves");
-const { isGone } = require("./replace-file");
 
 const FILE = "orbit-sync/renames.json", MAX = 5000, NEVER = "never";
 const pagesOf = reports => [...chainsOf(reports)].map(([name, { first }]) => [name, first]);
@@ -52,7 +51,7 @@ class Renames {
       const rows = this.list.filter(report => known.has(report)).map(({ from, to, at }) => [from, to, at]), text = JSON.stringify(rows);
       if (text === this.saved) return;
       if (rows.length) await host.writeJson(FILE, { schema: 1, renames: rows });
-      else await host.fs.unlink(host._gitRel(FILE)).catch(err => { if (!isGone(err)) throw err; });
+      else await host.removeJson(FILE);
       this.saved = text;
     };
     return (this.saving = this.saving.then(write, write));

@@ -126,7 +126,7 @@ test("while a copy of a page waits, the page itself may be back at its place: th
 test("what is not committed yet is known after a restart, in its order, for every page that the team still has under its old name", async () => {
   let saved = null;
   const inHead = new Set([PLAN, DRAFT]), host = {
-    openJson: async (rel, parse) => ({ value: saved && parse(JSON.parse(saved)) }), writeJson: async (rel, value) => { saved = JSON.stringify(value); }, _gitRel: rel => rel, fs: { unlink: async () => { saved = null; } },
+    openJson: async (rel, parse) => ({ value: saved && parse(JSON.parse(saved)) }), writeJson: async (rel, value) => { saved = JSON.stringify(value); }, removeJson: async () => { saved = null; },
     git: { run: async args => ({ code: 0, stderr: "", stdout: Buffer.from(args.slice(args.indexOf("--") + 1).filter(name => inHead.has(name)).map(name => `${name}\0`).join("")) }) },
   };
   const restarted = async () => { const renames = new Renames(); await renames.load(host); return renames; }, told = renames => Object.fromEntries([...renames.pages()].filter(([, page]) => page));
