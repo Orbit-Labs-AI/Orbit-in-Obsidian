@@ -373,8 +373,8 @@ class Lists {
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
-  restoreTodo(id, fallback = null, actor) {
-    const store = this.marksOf(actor), row = fallback || this.snapshotRow(id, store), sk = subjectKey(row), vals = {};
+  restoreTodo(id, row, actor) {
+    const store = this.marksOf(actor), sk = subjectKey(row), vals = {};
     const drop = k => { if (store.get(k) !== undefined) vals[k] = null; };
     drop(`a:${id}`);
     if (sk) drop(`as:${sk}`);
@@ -388,7 +388,7 @@ class Lists {
   priorPageIds(row, actor, api) {
     if (!row || row.kind !== "page" || !actor || typeof row.targetId !== "string" || !row.targetId) return [];
     const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
-    const round = row.round > 1 || tag !== "page" ? [row.round || 1] : [], asked = row.round > 1 ? sinceOf(row) : NaN, out = new Map();
+    const round = row.round > 1 || tag !== "page" ? [row.round || 1] : [], asked = row.round > 1 ? sinceOf({ since: row.asked || row.since }) : NaN, out = new Map();
     for (const { path, took, next } of namesOfPage(api?.moves, row.targetId, whenNamed(row)).slice(1)) {
       if (path !== row.targetId && !out.has(path)) out.set(path, { id: digest(JSON.stringify([actor, tag, path, ...round])), since: took && !(took.at <= asked) ? took.at : asked, until: next?.at });
     }

@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { viewsEnv, identityApi, accountStore, inboxPlugin, openView, hex } = require("./views-env.cjs");
+const { digest } = require("../../orbit-core/collab/markdown");
 
 const VOTE = {
   id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
@@ -119,6 +120,20 @@ for (const [name, archived, press] of [
   assert.ok(!s.card());
   assert.match(s.banner(), /身份已改变/);
 }));
+
+test("Restore on the card of a later round of a review brings it back when it was archived under an earlier name of its page", t => {
+  const named = path => digest(JSON.stringify(["bob", "page-revised", path, 2]));
+  const row = { id: named("Plan.md"), kind: "page", category: "page-rereview", targetId: "Plan.md", sourcePath: "Plan.md", title: "Plan", reason: "Revised page waits for your re-review", round: 2, review: "revised" };
+  const names = () => [{ path: "Plan.md", took: { sha: "a".repeat(40), at: 2 }, next: null }, { path: "Draft.md", took: null, next: null }];
+  return scene(t, { row, archived: true, api: { moves: { names, resolve: path => path, ready: () => true } } }, async (s, env) => {
+    const { store, api } = s.people.bob, listed = () => { const { open, archived } = s.plugin.todoList([row], api, "bob"); return [open.length, archived.length]; };
+    store.set("a:" + named("Draft.md"), env.clock.now());
+    assert.deepEqual(listed(), [0, 1]);
+    s.button("restore").click();
+    await env.clock.advance(1000);
+    assert.deepEqual(listed(), [1, 0]);
+  });
+});
 
 test("marks that another plugin or an agent asks for are refused when the account changes before they are written", t => scene(t, { row: voteRow, records: { decision: [VOTE] } }, async s => {
   const { plugin } = s, live = plugin.snapshot, ids = [voteRow.id], gate = Promise.withResolvers();
