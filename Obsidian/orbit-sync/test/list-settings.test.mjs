@@ -63,6 +63,19 @@ for (const role of ROLES) test(`a value that a colleague shares stays with the t
   assert.deepEqual(at.team(), role === "maintainer" ? { ...rest, exportFolder: "Mine" } : rest);
 });
 
+for (const role of ROLES) test(`with named keys, a ${role}'s device keeps its own paths under them, and the team keeps its values, through a change and a removal`, async t => {
+  const team = { print: { folder: "Print" }, folders: ["Notes"], group: { size: 1 } }, mine = { folder: MINE, margin: 2 }, other = OTHER;
+  const at = device(t, role, { team, local: { print: mine, folders: ["Notes", MINE], group: { size: 1, folder: MINE }, other } });
+  at.config.sync = policy.parseSync(syncFile(["maint"], { alpha: { policy: "keys", keys: ["print.folder", "folders", "group"] } }));
+  await at.look();
+  assert.deepEqual(at.team(), team);
+  const next = { print: { folder: "Out" }, folders: ["Work", "Notes"], group: { size: 2 } };
+  await at.pull(next);
+  assert.deepEqual([at.team(), at.data()], [next, { print: mine, folders: ["Work", "Notes", MINE], group: { size: 2, folder: MINE }, other }]);
+  await at.pull({ folders: [] });
+  assert.deepEqual([at.team(), at.data(), at.told()], [{ folders: [] }, { print: mine, folders: [MINE], group: { folder: MINE }, other }, []]);
+});
+
 test("a maintainer's own change of a list goes out without the paths of the device, and the device keeps them", async t => {
   const at = device(t, "maintainer", { team: { folders: ["Notes"] }, local: { folders: ["Notes"] } });
   await at.save({ folders: [MINE, "Notes", "Work"] });
