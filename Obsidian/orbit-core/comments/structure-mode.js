@@ -200,6 +200,11 @@ class StructureMode {
       this.mutations = new this.win.MutationObserver(() => this.guard("sections", () => this.schedule()));
       this.mutations.observe(this.scroller.querySelector(".markdown-preview-sizer") || this.scroller, { childList: true });
     }
+    if (this.reading) {
+      const looks = plugin.readingRefresh ||= new Set(), look = () => this.guard("text", () => this.schedule());
+      looks.add(look);
+      this.listeners.push(() => looks.delete(look));
+    }
     for (const n of ["layout-change", "file-open"]) {
       const ref = plugin.app.workspace.on(n, () => this.guard(n, () => this.check()));
       this.listeners.push(() => plugin.app.workspace.offref(ref));
@@ -242,11 +247,7 @@ class StructureMode {
     return stepBlock(this.parsed, null, 1);
   }
 
-  sections() {
-    return [...(this.plugin.readingSections?.get(this.path) || [])]
-      .filter(e => e.el?.isConnected && this.scroller.contains(e.el))
-      .sort((a, b) => a.info.lineStart - b.info.lineStart);
-  }
+  sections() { return this.plugin.renderedSections(this.path, this.scroller, this.snapshot); }
 
   check() {
     if (!this.alive) return;
