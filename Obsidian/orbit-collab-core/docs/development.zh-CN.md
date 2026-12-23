@@ -65,6 +65,7 @@ updated: 2026-12-23
 | `rule-core-boundaries` | 引用后面的层，或同一层的另一个文件夹 | 把两边都要用的部分移到更前面的层，或由调用方传入 |
 | `rule-import-cycles` | 引用绕一圈又回到自己，写在函数里的 `require` 也算 | 把两边都要用的部分放进第三个模块 |
 | `rule-foreign-methods` | 把别的文件的方法抄到一个类上，或用这个类的 `this` 去调用 | 写成自带状态的对象，需要什么就按名字传入，像 `orbit-sync/src/held-config.js` 的 `HeldConfig` 那样，再去调用它 |
+| `rule-repeated-methods` | 一个类里，或类和混入它的部分之间，有两个同名的方法：后一个会悄悄替换前一个 | 给其中一个换个名称；需要包装时，先读出类自己的方法，再调用它 |
 | `rule-plugin-interfaces` | 读取另一个 Orbit 插件的私有字段 | 在对方的 `api` 里加一个函数 |
 | `rule-plugin-interfaces` | 在 `orbit-core` 里写插件 ID | 由插件或版本传入 `api`，或用 `runtime/capabilities.js` 注册 |
 | `rule-registry-keys` | 第二个模块又写了一遍同一个 `Symbol.for(…)` 名称 | 向拥有它的模块要这个键，或直接要键下的内容 |

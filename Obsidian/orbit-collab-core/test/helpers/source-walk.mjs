@@ -45,6 +45,7 @@ export const RULE_CHECKS = Object.freeze([
   "plugin-private-read",
   "core-names-plugin",
   "foreign-method",
+  "repeated-method",
   "registry-key-owner",
   "event-without-sender",
   "module-unreached",
