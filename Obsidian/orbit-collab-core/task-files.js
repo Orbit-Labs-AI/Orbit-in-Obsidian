@@ -12,6 +12,7 @@ const { place } = require("../orbit-core/collab/store-layout");
 const { digest } = require("../orbit-core/markdown/markdown");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { validLogin } = require("../orbit-core/runtime/login");
+const { isIndexComplete, whenIndexComplete } = require("../orbit-core/runtime/metadata-index");
 const { armTimer, clearTimers } = require("../orbit-core/runtime/timers");
 const { withoutMark } = require("../orbit-core/storage/note-text");
 const openEditor = require("../orbit-core/storage/open-editor");
@@ -173,10 +174,14 @@ class TaskFiles {
         const back = this.returnPlan(actor, live), dupPages = this.quarantinedDuplicatePages(live);
         const due = !back.size ? await this.rollDue(actor, live, now) : false;
         if (!back.size && !due && !dupPages.length) { result.skipped = "nothing-due"; return result; }
-        if (!back.size && !dupPages.length && !(await this.rollPlan(actor, live, now)).size) {
-          await this.markRolled(actor, now);
-          result.skipped = "nothing-eligible";
-          return result;
+        if (!back.size && !dupPages.length) {
+          const p = await this.rollPlan(actor, live, now);
+          if (!p) { result.skipped = "links-unread"; return result; }
+          if (!p.size) {
+            await this.markRolled(actor, now);
+            result.skipped = "nothing-eligible";
+            return result;
+          }
         }
         const unsettled = await whyNotSettled(this.workspace.app);
         if (unsettled) { result.skipped = unsettled; this.tidyAfter = Date.now() + 600000; return result; }
@@ -193,6 +198,7 @@ class TaskFiles {
             for (const [page, ids] of this.returnPlan(actor, live)) if (await move(page, live, ids, "tasks-returned")) result.returned += ids.length;
             if (!await this.rollDue(actor, live, now)) return;
             const p = await this.rollPlan(actor, live, now);
+            if (!p) { result.skipped = "links-unread"; return; }
             await this.markRolled(actor, now);
             for (const [page, ids] of p) if (await move(live, page, ids, "tasks-rolled")) { result.rolled += ids.length; result.pages.push(page); }
           });
@@ -298,6 +304,7 @@ class TaskFiles {
         }
       }
     } catch { return null; }
+    if (!isIndexComplete(this.workspace.app)) { whenIndexComplete(this.workspace.app, () => this.scheduleRepair()); return null; }
     for (const [source, targets] of Object.entries(resolved)) {
       if (source === path || !/\.md$/i.test(source) || !targets || !has(targets, path)) continue;
       let refs = null;
@@ -312,7 +319,7 @@ class TaskFiles {
   }
   async rollPlan(actor, live, now) {
     const p = new Map(), linked = await this.linkedBlocks(live);
-    if (!linked) return p;
+    if (!linked) return null;
     const all = [...this.workspace.records.values()], own = all.filter(r => r.source.path === live && r.source.personal);
     const times = await this.changeTimes(own), children = buildChildMap(all), byId = new Map(all.map(r => [r.id, r]));
     const settled = r => r.source.path === live && r.source.personal === true && isClosed(r.values.status)

@@ -43,6 +43,18 @@ for (const [name, state] of [["Live Preview", LIVE], ["Source mode", SOURCE]]) {
   });
 }
 
+test("a plugin's change of a note in Reading view stays when the member goes back to editing and presses undo, which takes back what was typed", async t => {
+  const h = await open(t), { source, preview } = h.view.modes;
+  h.type("typed\n");
+  await h.clock.advance(2500);
+  await h.clock.until(h.view.setMode(preview));
+  await h.change(signed);
+  await h.clock.until(h.view.setMode(source));
+  h.view.editor.undo();
+  await h.clock.advance(3000);
+  assert.deepEqual([h.onDisk(), h.shown()], [signed(TEXT), [signed(TEXT)]]);
+});
+
 test("a change goes on top of words that are not saved yet, in one write that leaves nothing to save", async t => {
   const h = await open(t);
   let writes = 0;

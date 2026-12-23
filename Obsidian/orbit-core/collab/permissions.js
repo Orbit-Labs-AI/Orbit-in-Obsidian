@@ -3,6 +3,7 @@
 const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
 const NOT_LOADED = "Document permissions are still loading. Wait a moment and try again.";
+const WAITS_FOR_OWNER = "Assigned by an earlier owner, and may edit again once the owner confirms.";
 let adminResolver = null;
 function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
 function isAdmin(login) {
@@ -31,4 +32,4 @@ function assertCanEdit(record, actor, patch = {}) {
     throw require("../runtime/request-errors").requestRefusal("Only the owner can change permissions.", "FORBIDDEN");
   }
 }
-module.exports = { PERMISSIONS, PRIORITIES, NOT_LOADED, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
+module.exports = { PERMISSIONS, PRIORITIES, NOT_LOADED, WAITS_FOR_OWNER, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };

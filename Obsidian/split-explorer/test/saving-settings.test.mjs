@@ -94,10 +94,10 @@ test("pane folders and the split switch import old device keys once, prefer curr
   const { d } = await team(t, { storage: legacy });
   assert.equal(d.plugin.scopes.upper, "Work");
   assert.equal(d.plugin.splitOff, true);
-  assert.deepEqual(d.storage.get(scope), { upper: "Work" });
-  assert.equal(d.storage.get(off), "1");
-  d.storage.set(scope, { upper: "Other" });
-  d.storage.set(off, "0");
+  assert.deepEqual(d.app.loadLocalStorage(scope), { upper: "Work" });
+  assert.equal(d.app.loadLocalStorage(off), "1");
+  d.app.saveLocalStorage(scope, { upper: "Other" });
+  d.app.saveLocalStorage(off, "0");
   await d.restart();
   assert.equal(d.plugin.scopes.upper, "Other");
   assert.equal(d.plugin.splitOff, false);

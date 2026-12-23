@@ -196,7 +196,7 @@ test("when Orbit Sync does not load, a member goes on working and only a maintai
     assert.ok(!policy.isMaintainer());
     await move(d, "Other", "Work");
     assert.equal(d.text("Other/b.md"), "b", actor + " moves no top-level folder");
-    assert.match(d.lastNotice().message, actor === "bob" ? /contact maint/ : /not ready/, "nobody is told to ask himself");
+    assert.match(d.lastNotice(), actor === "bob" ? /contact maint/ : /not ready/, "nobody is told to ask himself");
   }
 });
 
@@ -227,7 +227,7 @@ test("while rules only remind, one action shows one reminder, however many files
   assert.equal(reminders(made), 1, "one new note");
   const slow = await open();
   const { fileManager } = slow.app;
-  const rename = fileManager.renameFile;
+  const rename = fileManager.renameFile.bind(fileManager);
   fileManager.renameFile = async (file, to) => { await new Promise(resolve => { slow.clock.setTimeout(resolve, 1000); }); return rename(file, to); };
   await slow.on(slow.plugin.moveToFolder([...slow.item("Work/Specs").children].slice(0, 12), slow.item("Other")));
   assert.equal(slow.text("Other/p1.md"), "text 1");

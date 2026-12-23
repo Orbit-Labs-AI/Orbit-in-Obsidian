@@ -15,7 +15,7 @@ test("the folder in a new note's name wins over the pane and fallback, without c
 test("a creation checks the final name and current rights after Obsidian resolves the folder", async t => {
   const { d, identity } = await team(t, { files: { "Work/old.md": "old" } });
   const fm = d.app.fileManager;
-  const get = fm.getOrCreateFolder;
+  const get = fm.getOrCreateFolder.bind(fm);
   identity.state.rules = { "Work/old 1.md": { owners: ["ann"], editors: [] } };
   await assert.rejects(d.on(fm.createNewFile(null, "Work/old", "md", "denied")));
   assert.equal(d.text("Work/old 1.md"), null);
@@ -37,22 +37,28 @@ test("an explicit leaf is checked under its real extension, not as a same-named 
 
 test("Obsidian's own Move file to…, which can create the folder, and its duplicate item serve a maintainer, and close when the account changes", async t => {
   const { d, identity } = await team(t);
-  for (const [icon, path] of [["lucide-folder-tree", "Guides/g.md"], ["lucide-files", "Guides/g.md"], ["lucide-folder-tree", "Work/a.md"]]) {
-    let clicks = 0;
-    const item = {
-      section: "action", iconEl: { querySelector: () => ({ classList: [icon] }) },
-      callback: () => { clicks++; }, setDisabled() {},
-      onClick(fn) { this.callback = fn; return this; },
-    };
+  const click = async (icon, path, actor = "maint") => {
     identity.state.actor = "maint";
-    d.plugin.suite.guardMenu({ items: [item] }, d.items(path));
-    item.callback();
-    assert.equal(clicks, 1, icon + " for a maintainer");
-    identity.state.actor = "bob";
-    item.callback();
-    assert.equal(clicks, 1, icon + " after the account changed");
+    d.dom.rightClick(await d.reveal(path));
+    const item = d.menuItem(icon);
+    identity.state.actor = actor;
+    d.dom.click(item);
+    await d.settle();
+  };
+  const folders = () => d.dialog.getItems().map(folder => folder.path);
+  for (const path of ["Guides/g.md", "Work/a.md"]) {
+    await click("folder-tree", path);
+    assert.ok(folders().includes("/") && folders().includes("Guides"), "Obsidian's own picker for a maintainer: " + path);
+    d.dialog.close();
   }
-  assert.ok(d.picker.getItems().every(folder => folder.path !== "/" && !folder.path.startsWith("Guides")), "Split View's own picker takes over, without the root and the protected folders");
+  await click("files", "Guides/g.md");
+  assert.equal(d.text("Guides/g 1.md"), "g");
+  await click("files", "Guides/g.md", "bob");
+  assert.equal(d.text("Guides/g 2.md"), null, "no copy after the account changed");
+  await click("folder-tree", "Guides/g.md", "bob");
+  assert.equal(d.dialog, null, "no picker after the account changed");
+  await click("folder-tree", "Work/a.md", "bob");
+  assert.ok(folders().length > 0 && folders().every(path => path !== "/" && !path.startsWith("Guides")), "Split View's own picker takes over, without the root and the protected folders");
 });
 
 test("a new note waits while Orbit Identity still reads the account or the rules after the start, from a link and from a pane", async t => {
@@ -60,12 +66,11 @@ test("a new note waits while Orbit Identity still reads the account or the rules
     for (const pane of [false, true]) {
       const identity = identityWith({ actor: "bob", enforce: true, ...wait });
       const { d } = await team(t, { identity, sync: syncWith() });
-      const view = paneView(d);
       d.clock.setTimeout(() => {
         Object.assign(identity.state, ready);
         for (const event of ["orbit-identity:changed", "orbit-access:changed"]) d.app.workspace.trigger(event);
       }, 400);
-      if (pane) await d.on(view.createAbstractFile("file", d.item("Work")));
+      if (pane) await d.on(d.view("upper").createAbstractFile("file", d.item("Work")));
       else await d.on(d.app.fileManager.createNewFile(d.item("Work"), "quick", "md", "text"));
       assert.ok(d.item(pane ? "Work/Untitled.md" : "Work/quick.md"), JSON.stringify(wait));
       assert.deepEqual(d.notices(), []);
@@ -88,7 +93,7 @@ test("a new note waits a few seconds at most, and not at all for an account that
 test("a new note asks for the rights again at its real place when its folder was typed in another case", async t => {
   const { d, identity } = await team(t);
   const fm = d.app.fileManager;
-  const get = fm.getOrCreateFolder;
+  const get = fm.getOrCreateFolder.bind(fm);
   fm.getOrCreateFolder = async path => {
     const folder = await get(path);
     identity.state.rules = { "Work/": { owners: ["ann"], editors: [] } };
@@ -98,42 +103,53 @@ test("a new note asks for the rights again at its real place when its folder was
   assert.equal(d.text("Work/new.md"), null);
 });
 
-const EXPLORER = ["getSortedFolderItems", "onFileOpen", "revealActiveFile", "revealInFolder", "afterCreate"];
-
-function paneView(d) {
-  const proto = Object.fromEntries(EXPLORER.map(name => [name, () => {}]));
-  proto.createAbstractFile = async (kind, folder) => (kind === "file" ? d.app.fileManager.createNewFile(folder, undefined, "md") : d.app.fileManager.createNewFolder(folder));
-  d.plugin.patchExplorer(proto);
-  return Object.create(proto);
+function countNative(calls) {
+  return ({ host }) => {
+    const { prototype } = host.explorer.View;
+    const { handlePaste } = prototype;
+    prototype.handlePaste = function (event) { calls.native += 1; return handlePaste.call(this, event); };
+  };
 }
 
-function clipboard(d) {
-  let native = 0;
-  const proto = { handlePaste() { native++; } };
-  for (const name of EXPLORER) proto[name] = () => {};
-  const view = Object.assign(Object.create(proto), {
-    tree: { focusedItem: null }, itemsBeingCut: [], workQueue: { queue: run => run() }, fileItems: {},
-  });
-  d.plugin.patchExplorer(proto);
-  const paste = (operation, paths, target) => {
-    view.tree.focusedItem = target ? { file: d.item(target) } : null;
-    return d.on(view.handlePaste({ preventDefault() {}, clipboardData: { getData: () => JSON.stringify({ operation, paths }) } }));
+function pasteInto(d) {
+  const view = d.view("upper");
+  const board = () => ({ preventDefault() {}, stopPropagation() {}, clipboardData: new d.dom.DataTransfer() });
+  return {
+    view,
+    async cut(path) {
+      const event = board();
+      await d.reveal(path);
+      view.tree.selectItem(view.fileItems[path]);
+      view.handleCut(event);
+      return event;
+    },
+    async paste(operation, paths, target, event = board()) {
+      if (target) await d.reveal(target);
+      view.tree.setFocusedItem(target ? view.fileItems[target] : null);
+      if (paths) event.clipboardData.setData("obsidian/files", JSON.stringify({ operation, paths }));
+      return d.on(view.handlePaste(event));
+    },
   };
-  return { paste, view, native: () => native };
+}
+
+async function clipboard(t, options) {
+  const calls = { native: 0 };
+  const made = await team(t, { onProgram: countNative(calls), ...options });
+  return { ...made, ...pasteInto(made.d), native: () => calls.native };
 }
 
 test("cut and copy cannot use native paste to cross root or protected paths; cuts follow the pane and remain undoable", async t => {
-  const { d } = await team(t);
-  const { paste, native } = clipboard(d);
+  const { d, view, paste, native } = await clipboard(t);
   await paste("cut", ["Work"], "Other");
   await paste("cut", ["Guides/g.md"], "Work");
   await paste("copy", ["Work/a.md"], "Guides");
   await paste("copy", ["Guides/g.md"], "Work");
+  d.plugin.setScope(view, "");
   await paste("cut", ["Work/a.md"], null);
   assert.equal(native(), 0);
   assert.equal(d.text("Work/a.md"), "a");
   assert.equal(d.text("Work/g.md"), null, "nothing is copied out of a protected folder");
-  d.plugin.targetFolder = () => d.item("Other");
+  d.plugin.setScope(view, "Other");
   await paste("cut", ["Work/a.md"], null);
   assert.equal(d.text("Other/a.md"), "a");
   const [drop] = await d.history();
@@ -144,33 +160,29 @@ test("cut and copy cannot use native paste to cross root or protected paths; cut
 });
 
 test("a cut from this view cannot move a different file that replaced the selected one", async t => {
-  const { d } = await team(t);
-  const { paste, view, native } = clipboard(d);
-  const selected = d.item("Work/a.md");
-  view.itemsBeingCut = [{ file: selected }];
-  await d.on(d.app.vault.delete(selected));
+  const { d, cut, paste, native } = await clipboard(t);
+  const event = await cut("Work/a.md");
+  await d.on(d.app.vault.delete(d.item("Work/a.md")));
   await d.on(d.app.vault.create("Work/a.md", "replacement"));
-  await paste("cut", ["Work/a.md"], "Other");
+  await paste("cut", null, "Other", event);
   assert.equal(native(), 0);
   assert.deepEqual([d.text("Work/a.md"), d.text("Other/a.md")], ["replacement", null]);
 });
 
 test("a paste of several copies writes none of them when one is not allowed", async t => {
-  const { d, identity } = await team(t, { files: { "Work/z.md": "z" } });
+  const { d, identity, paste, native } = await clipboard(t, { files: { "Work/z.md": "z" } });
   identity.state.rules = { "Other/z.md": { owners: ["ann"], editors: [] } };
-  const { paste, native } = clipboard(d);
   await paste("copy", ["Work/a.md", "Work/z.md"], "Other");
   assert.equal(native(), 0);
   assert.deepEqual([d.text("Other/a.md"), d.text("Other/z.md")], [null, null]);
 });
 
 test("a copy checks the available name and every descendant before writing", async t => {
-  const { d, identity } = await team(t, { files: { "Work/Tree/inner.md": "untouched", "Other/a.md": "existing" } });
+  const { d, identity, paste, native } = await clipboard(t, { files: { "Work/Tree/inner.md": "untouched", "Other/a.md": "existing" } });
   identity.state.rules = {
     "Other/a 1.md": { owners: ["ann"], editors: [] },
     "Other/Tree/inner.md": { owners: ["ann"], editors: [] },
   };
-  const { paste, native } = clipboard(d);
   await paste("copy", ["Work/a.md"], "Other");
   await paste("copy", ["Work/Tree"], "Other");
   assert.equal(native(), 0);
@@ -180,8 +192,7 @@ test("a copy checks the available name and every descendant before writing", asy
 });
 
 test("a queued copy rechecks the destination when it runs and never falls through to the host", async t => {
-  const { d, identity } = await team(t);
-  const { paste, view, native } = clipboard(d);
+  const { d, identity, view, paste, native } = await clipboard(t);
   view.workQueue.queue = fn => {
     identity.state.rules = { "Other/": { owners: ["ann"], editors: [] } };
     return fn();
@@ -191,70 +202,60 @@ test("a queued copy rechecks the destination when it runs and never falls throug
   assert.equal(d.text("Other/a.md"), null);
 });
 
+const pictures = (name, data = async () => Buffer.from("body")) => [{ name, type: "image/png", arrayBuffer: data }];
+
 test("a system import waits for the data but checks rights again at the actual destination before creating it", async t => {
-  const { d, identity } = await team(t, {
-    onProgram(device) {
-      const { app } = device;
-      app.vault.createBinary = app.vault.create;
-      app.importAttachments = async (entries, folder) => {
-        for (const entry of entries) {
-          const data = await entry.data;
-          const path = app.vault.getAvailablePath(folder.getParentPrefix() + entry.name, entry.extension);
-          await app.vault.createBinary(path, data);
-        }
-      };
-    },
-  });
-  const folder = d.item("Work");
-  d.plugin._dropPlace = () => ({ folder, area: false });
-  const drop = name => {
-    const result = d.plugin._dropDecision({}, null, { type: "drop", dataTransfer: { types: ["Files"], files: [{ name: name + ".png" }] } });
-    assert.ok(!result);
-    return d.app.importAttachments([{ name, extension: "png", data: Promise.resolve("body") }], folder);
-  };
-  await d.on(drop("before"));
+  const { d, identity } = await team(t);
+  const folder = await d.reveal("Work");
+  assert.ok(d.dom.dropFiles(folder, pictures("before.png")));
+  await d.settle();
   assert.equal(d.text("Work/before.png"), "body");
-  const after = drop("after");
+  const data = Promise.withResolvers();
+  assert.ok(d.dom.dropFiles(folder, pictures("after.png", () => data.promise)));
   identity.state.rules = { "Work/after.png": { owners: ["ann"], editors: [] } };
-  await d.on(after);
+  data.resolve(Buffer.from("body"));
+  await d.settle();
   assert.equal(d.text("Work/after.png"), null);
   assert.ok(d.notices().some(message => message.includes("ann")));
 });
 
 test("a file dragged from the system checks the actual row and carries the refusal to the drop handler", async t => {
   const { d, identity } = await team(t);
-  const decision = path => {
-    d.plugin._dropPlace = () => ({ folder: d.item(path), area: false });
-    return d.plugin._dropDecision({}, null, { type: "drop", dataTransfer: { types: ["Files"], files: [{ name: "new.md" }] } });
+  const drop = async (target, name = "new.md") => {
+    d.forgetNotices();
+    d.dom.dropFiles(target, pictures(name));
+    await d.settle();
+    return d.notices().join(" ");
   };
-  assert.equal(decision("Guides")?.reason?.kind, "protected");
-  assert.equal(decision("/")?.reason?.kind, "top");
-  assert.ok(!decision("Work"));
+  assert.match(await drop(await d.reveal("Guides/g.md")), /maint/, "the row of a note stands for its folder");
+  assert.equal(d.text("Guides/new.md"), null);
+  const folder = await d.reveal("Work");
   identity.state.protection = { paths: ["Work/new.md"], allow: [] };
-  assert.equal(decision("Work")?.reason?.kind, "protected");
-  d.plugin._dropPlace = () => ({ folder: d.item("Work"), area: true });
-  assert.ok(d.plugin._dropDecision({}, null, { type: "drop", dataTransfer: { types: ["Files"] } })?.refuse);
+  assert.match(await drop(folder), /maint/);
+  assert.equal(d.text("Work/new.md"), null);
+  assert.equal(await drop(folder, "free.md"), "");
+  assert.equal(d.text("Work/free.md"), "body");
+  assert.match(await drop(d.view("upper").navFileContainerEl, "loose.md"), /folder/, "the empty area names no folder");
+  assert.deepEqual(d.paths().filter(path => path.includes("loose")), []);
 });
 
 test("without a team's rules, as in Orbit in Obsidian Personal, a pasted cut can be undone and nothing is refused or asked", async t => {
+  const calls = { native: 0 };
   const d = await createDevice({
-    coreOnly: true, settings: { history: true, archive: "Archive" }, files: { "Work/a.md": "a", "Work/Sub/s.md": "s", "Other/b.md": "b" },
-    onProgram({ app }) {
-      app.vault.createBinary = app.vault.create;
-      app.importAttachments = async ([{ name }], folder) => [await app.vault.createBinary(app.vault.getAvailablePath(folder.getParentPrefix() + name, "png"), "png")];
-    },
+    coreOnly: true, settings: { history: true, archive: "Archive" }, files: { "Work/a.md": "a", "Work/Sub/s.md": "s", "Other/b.md": "b" }, onProgram: countNative(calls),
   });
   t.after(() => d.dispose());
-  const { paste, native } = clipboard(d);
+  const { paste } = pasteInto(d);
   await paste("cut", ["Work/a.md"], "Other");
   await paste("copy", ["Work/Sub/s.md"], "Other");
-  assert.deepEqual([native(), d.text("Other/a.md"), d.text("Other/s.md")], [0, "a", "s"]);
+  assert.deepEqual([calls.native, d.text("Other/a.md"), d.text("Other/s.md")], [0, "a", "s"]);
   await d.settle();
   await d.on(d.plugin.undoLast());
   assert.equal(d.text("Work/a.md"), "a");
+  d.app.workspace.setActiveLeaf(d.app.workspace.getLeaf("tab"));
   await d.on(d.app.fileManager.createNewFile(null, "New/Deep/note", "md", "text"));
   await d.on(d.app.fileManager.createNewFolder(null));
-  await d.on(d.app.importAttachments([{ name: "photo" }], d.item("/")));
+  await d.on(d.app.importAttachments([{ name: "photo", extension: "png", data: Buffer.from("png") }], d.item("/")));
   await d.on(d.plugin.archiveItems(d.items("Work/Sub")));
   assert.ok(["New/Deep/note.md", "Untitled", "photo.png", "Archive/Work/Sub/s.md"].every(path => d.item(path)), d.paths().join(", "));
   assert.deepEqual(d.notices().filter(text => /permission|maintainers/i.test(text)), []);

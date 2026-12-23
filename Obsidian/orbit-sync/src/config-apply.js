@@ -2,6 +2,7 @@
 
 const { compareVersions } = require("./config-policy");
 const { syncDevice: fileStore } = require("../../orbit-collab-core/sync-device");
+const { atomicWriteFile } = require("../../orbit-core/storage/vault-paths");
 
 const APP_CONFIG_RELOAD_WAIT_MS = 800, PLUGIN_SETTLE_WAIT_MS = 60000;
 const LEAF_RETRY_MS = [300, 1000, 3000, 10000], GIT_PLUGIN = "obsidian-git";
@@ -60,7 +61,7 @@ async function applyValues(app, values) {
   const gp = pluginPath(app, GIT_PLUGIN, "data.json");
   const data = await readJson(app.vault.adapter, gp, null);
   if (!data) return false;
-  await app.vault.adapter.write(gp, JSON.stringify({ ...data, ...values }, null, 2));
+  await atomicWriteFile(app.vault.adapter, gp, JSON.stringify({ ...data, ...values }, null, 2), { allowHiddenRoots: [app.vault.configDir], flush: true });
   return true;
 }
 

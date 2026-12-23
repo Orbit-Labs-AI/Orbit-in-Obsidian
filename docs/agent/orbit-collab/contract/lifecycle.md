@@ -8,7 +8,7 @@ English | [简体中文](lifecycle.zh-CN.md)
 
 What happens when a page is renamed, archived, deleted or restored: how Orbit recognizes it, what goes and comes back with it, what an interruption leaves behind, and what devices repair by themselves. What members see is in the guide `files`, who may do what on the page `rights`, how Orbit Sync waits on the page `sync`.
 
-Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
+Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.js`, `lifecycle-regained.js`, `lifecycle-records.js`, `lifecycle-monitor.js`, `lifecycle-registries.js`, `reference-providers.js`, `document-lifecycle.js`, `path-moves.js`, `link-guard.js`), `Obsidian/orbit-core/collab/document-state.js`
 
 ## Records
 
@@ -54,6 +54,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 4. A decision, comment, review, setting or task belongs to the page that its writer knew by that name. It goes with this page when it is renamed, and not with the next page of the name. When the page is deleted, a decision, comment or task goes on with the first page that gets the name afterwards, unless the same text is put back there. A page that comes back with other text is a new page.
 5. A task in a member's task note does not say when a page was linked. If the name changed hands between the making of the task and its last edit, the task belongs to every page that may be meant, and goes with none of them alone.
 6. When another page now carries the `orbit_document_id` of a deleted page, the page has moved there. Identity records this in the place `documents` once the deletion is on the remote.
+7. An answer counts once Orbit has read every commit whose files can be in the vault. Until then the pages that such a commit may touch are `unknown`, and nothing about them is stored: before the first read, while a pull lands, and while Git does not answer. A pull that failed may have written its files, so its pages stay `unknown` until a pull ends well, at most 10 minutes. A read of Git that fails, also the first one after a start, is repeated after 2 seconds, after 10 seconds and then every minute.
 
 | State of a path | When |
 | --- | --- |
@@ -61,7 +62,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 | `moved` | Its page stands at another path |
 | `archived` | Its page went into an archive |
 | `deleted` | Git shows that its page was deleted, and it stands nowhere else |
-| `unknown` | The file is missing and no commit that Orbit has read says why, it is not clear which of two pages of this name is meant, or Orbit does not read this folder |
+| `unknown` | The file is missing and no commit that Orbit has read says why, it is not clear which of two pages of this name is meant, or Orbit does not read this folder. With `awaited: true`, Git still has the page and only this device lacks its file, as in the middle of a pull |
 
 ## What belongs to a page
 
@@ -104,7 +105,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 | Anything else, or no file at all | The file and what belongs to it stay as they are. The record ends `partial`, and the member reads which file it is |
 
 1. If Obsidian ends in the middle, or one of Orbit's own records cannot be written, Orbit Sync waits on this device until the operation is over or the member presses **Resume**. So the team receives it as one change.
-2. The same device goes on, at its next start or every minute while it runs. Under another account it does not: the record ends `partial` or `rolled-back`, and a notice says so.
+2. The same device goes on, at its next start or every minute while it runs, but only with what it began itself: it notes each operation in Obsidian's local storage before the first record. A `planned` record that merely names the device is left alone. Under another account it does not: the record ends `partial` or `rolled-back`, and a notice says so.
 3. The member who ran the operation, or a maintainer, can finish it with **Try again ({count})** in **Rebuild caches and clean up**. This confirms the same files, never new content: an unchanged file goes, a changed one leaves the operation. In a deletion a missing file counts as deleted, unless it was renamed. Once the pages are back, there is nothing to try again. A second try that is cut off is finished like the first, by the same device.
 4. If the first record of an operation cannot be written, the operation is refused and stays undone.
 
@@ -114,9 +115,10 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 2. It does not matter how it came back: by hand, from the trash or with Git. An archived page is recognized wherever it goes from the archive. A deleted one has to come to its old path first, and may be renamed right after. Anywhere else nothing happens, and nobody is told.
 3. A folder is back when all its pages are; one without pages, when it holds exactly the recorded files. Until then each page counts for itself.
 4. Orbit then takes back what this operation did: it removes its flags, its deletion receipts and `archived` in tasks, and returns attachments and the permission and priority of a deleted page. What somebody else archived or deleted stays.
-5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`.
+5. A device of the member who ran the operation does this at once, a maintainer's after 1 day. It writes a `restore`. An attachment goes back only from the archive, and only if both the account on this device and the member who ran the operation may move it; otherwise it stays, the record is `partial` and says why, and a maintainer can finish it with **Try again ({count})**.
 6. A page with other words brings back nothing by itself. The member who ran the operation is told once and can choose **Restore with what went with it…** in its menu. Until then a deleted page has the permission of a new one.
 7. One page takes back one removal or, if two members removed it at once, both. If pages with the same words went from one place one after another, nothing comes back by itself; the menu brings back what went with the last.
+8. An item of several pages needs only one of them. If all had gone and another operation archived it with the last one, it comes back with the first that returns, even if that page went without a record. The `restore` names this page and that operation, whose own pages stay where they are. An item that a member chose to delete comes back only with a page of the operation that deleted it.
 
 ## Restoring
 
@@ -141,7 +143,7 @@ After its next start, Orbit judges an unfinished operation by the files alone:
 
 1. The elected device is a maintainer's: of those seen in the last 48 hours the one with the newest build, among equals the one with the first ID. If none was seen, all count.
 2. Checks and corrections wait until nobody has typed, clicked or scrolled for 5 seconds and no operation runs.
-3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files. Otherwise the device tries again, first in 15 seconds, later every 2 minutes.
+3. A registry is written only while Orbit Sync has nothing to pull and no conflict on it, and once Obsidian has read the files. Otherwise the device tries again, first in 15 seconds, later every 2 minutes. It does the same when it cannot check at all yet, for example while Orbit Sync still runs its older build during an update, and asks nobody to do anything. Any other check that fails shows as **Orbit · Needs attention** in the status bar.
 4. The notice to the maintainers gives the types below in English, each with its number. The same numbers are not sent again for 7 days.
 
 | Type | Means | What helps |
@@ -185,6 +187,7 @@ Each line of the action log is one `action`: `registry.update`, `operation.resum
 | The member reads | When | The files |
 | --- | --- | --- |
 | **You may not {action} {files}. Ask the people in charge; nothing was changed.** | Archiving and deleting, rule 2 | Unchanged |
+| **@{actor} may not {action} {files}, so Orbit left it where it is. A maintainer can finish this with Try again in Rebuild caches and clean up.** | When a page comes back, rule 5; in the record | Still in the archive |
 | **{files} changed in the meantime, so nothing was done. Look at it again, then repeat.** | The same, rules 5 and 7 | Unchanged |
 | **Orbit was stopped or reloaded before this was finished. It goes on at its next start.** | Interruption, rule 1 | Partly gone; Orbit Sync waits |
 
@@ -198,9 +201,10 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
 | `api.moves.resolve(path, { sure, since, event, at })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure`. With the time and the ID of a record's event, where the page is that this record meant; with `at`, `{ since, event }` of a later one, where that page stood then |
 | `api.moves.trail(path, { since, gone, here })` | For a record that must not land on another page: the places where the page may be that had this path then. With `here: true` only places where it is, none once it was deleted |
+| `api.moves.isCommitted(path)` | Whether a commit that has been read brought the page that is at this path. `false` for a page that was only just written or put back there: until its commit is read, nothing tells whether it is the page that was there before |
 | `api.moves.livesOn(path, { since, gone, removed })` | Whether that page is still somewhere although a member (`removed.by`) deleted it at `removed.path`. A new page that Git takes for the deleted one does not count |
 | `api.moves.isLater({ sha, at }, { since, event, gone })` | Whether a commit came after a record was written; `null` until the history has been read |
-| `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()`. `status(path, { since, event })` says what became of the page that a record meant; once another page has the last name of a deleted one, `path` is empty |
+| `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()`. `status(path, { since, event })` says what became of the page that a record meant; once another page has the last name of a deleted one, `path` is empty. `status`, `resolve` and `trail` also take `{ since, commit }`: the page is the one that had the path in that commit, and the time counts only where Git has no such commit |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |
 
 The requests `document.archive`, `document.delete`, `document.restore` and `lifecycle.…` are described in the [bridge reference](../agent-bridge-reference.md). Except for `lifecycle.retry`, those that write only show what they would do unless `dryRun` is `false`.

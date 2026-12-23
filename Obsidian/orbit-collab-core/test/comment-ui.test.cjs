@@ -169,7 +169,7 @@ test("host CM extension handles selectionSet, Shift+arrows, exact offsets and di
 });
 
 test("Reading pointer/keyboard selection shows exact action or safe refusal and removes excluded overlays/listeners", async () => {
-  const f = fixture(), { trackReadingSelection } = load("../../orbit-core/comments/reading-selection.js"), textNode = f.doc.createElement("text");
+  const f = fixture(), { trackReadingSelection } = load("../../orbit-core/comments/reading-selection.js"), textNode = Object.assign(f.doc.createElement("text"), { nodeType: 3 });
   textNode.textContent = "plain passage"; textNode.parentElement = f.card; f.card.appendChild(textNode);
   f.doc.createTreeWalker = () => { let next = true; return { nextNode: () => { if (!next) return null; next = false; return textNode; } }; };
   f.doc.createRange = () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left: 100, right: 160, width: 60, top: 100, bottom: 120 }] });
@@ -181,7 +181,7 @@ test("Reading pointer/keyboard selection shows exact action or safe refusal and 
   f.records.splice(0, 1, { id: "root", values: { documentId: "root", owner: "alice" }, conflicts: {} }, { id: "reply", values: { documentId: "root", parentId: "root", owner: "bob" }, conflicts: {} });
   const capture = [], errors = [], toolbar = new SelectionToolbar(f.doc, f.owner), snapshot = { text: "plain passage", hash: "hash", file: { path: "a.md" } };
   const plugin = { app: f.app, provider: () => f.api, sourceSnapshots: new Map([["a.md", snapshot]]), toolbar: () => toolbar, captureReading: (...args) => capture.push(args), run: action => Promise.resolve().then(action).catch(error => errors.push(error.message)) };
-  const info = { text: snapshot.text, lineStart: 0, lineEnd: 0 }; trackReadingSelection(f.card, plugin, "a.md", info, f.owner);
+  const info = { text: snapshot.text, lineStart: 0, lineEnd: 0 }; trackReadingSelection({ el: f.card, path: "a.md", info }, plugin, f.owner);
   f.doc.emit("pointerup"); assert.equal(toolbar.control.hidden, false); assert.equal(f.doc.activeElement, f.doc.body); toolbar.activate(); await tick();
   assert.deepEqual(capture[0].slice(0, 4), ["a.md", snapshot, 1, 4]);
   await new Promise(resolve => setTimeout(resolve, 5));

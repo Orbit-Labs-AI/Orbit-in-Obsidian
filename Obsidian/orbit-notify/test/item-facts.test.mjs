@@ -102,12 +102,13 @@ describe("the text of a row", () => {
   });
 
   it("an excerpt is drawn again once its page has changed, and the text before the edit is found under the page's earlier name", async t => {
-    const { app, facts, api, old, file } = await factsOf(t, { api: { moves: { history: () => [{ from: "Notes/Draft.md" }] } } });
+    const { app, facts, api, old, file } = await factsOf(t, { api: { moves: { history: path => (path === PLAN ? [{ from: "Notes/Draft.md" }] : []) } } });
     old.texts.set(COMMIT + ":Notes/Draft.md", plan("Ship on Friday."));
     assert.equal((await facts.excerptOf(edit, api)).text, "Ship on ==Monday==.");
     await app.vault.modify(file, plan("Ship on Tuesday."));
     assert.equal((await facts.excerptOf(edit, api)).text, "Ship on ==Tuesday==.");
     assert.deepEqual(old.asked, [COMMIT + ":" + PLAN, COMMIT + ":Notes/Draft.md"]);
+    assert.equal((await facts.excerptOf({ ...edit, id: "e3", origin: "Notes/Old.md" }, api)).text, "Ship on ==Tuesday==.", "another page has the name under which the edit was read");
   });
 
   it("a mention is found at the line where it stands now, its own line first when the page repeats it; one that has left the page has no text", async t => {

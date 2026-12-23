@@ -24,7 +24,7 @@ If Obsidian was closed when the version came out, the version arrives soon after
 - When you pause for 5 seconds, the plugins start again with the new version, one after the other. The panes of Orbit may go for a moment and come back. Your notes stay open, with everything you have written.
 - The plugins wait while a dialog is open or a comment is not sent. The plugin in front of you, such as the Board, waits until you go to another tab.
 - Orbit Sync comes last, so it waits for all others. If you archive, delete or restore a page before that, you may read **Nothing was changed: this needs the new Orbit Sync, and its update has not finished. Restart Obsidian to finish it, then try again.**
-- The inbox may show the to-do **Update to {item}**, and the status bar **Orbit · Needs attention**. Both are gone after the restart.
+- The inbox may show the to-do **Update to {item}**. It is gone after the restart.
 
 ## Whether it worked
 

@@ -56,6 +56,56 @@ test("an approved page that was written anew stays unapproved when the request f
   await waits(2);
 });
 
+async function writtenAnew(t) {
+  const team = reviewTeam(t), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team);
+  await git.commit(["A", PAGE]);
+  await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  await bob.step("approved");
+  await git.commit(["M", PAGE]);
+  alice.write(PAGE, pageText(["bob"], { body: "Nobody has read this" }));
+  await git.commit(["M", PAGE]);
+  return { team, bob, git };
+}
+
+const BREAKS = {
+  "the journal cannot be written": bob => { bob.plugin.api.mutate = () => { throw new Error("disk full"); }; },
+  "the vote cannot be saved": bob => { const { mutate } = bob.plugin.api; bob.plugin.api.mutate = (kind, ...rest) => { if (kind === "ballot") throw new Error("disk full"); return mutate(kind, ...rest); }; },
+  "the page is locked": bob => { bob.app.vault.process = () => { throw new Error("the page is locked"); }; },
+  "the account changes once the line is written": bob => { const { process } = bob.app.vault; bob.app.vault.process = async (...values) => { const text = await process(...values); bob.as("carol"); return text; }; },
+};
+for (const verdict of ["changes-requested", "approved"]) for (const [how, breakOff] of Object.entries(BREAKS)) test(`an approved page that was written anew stays unapproved when the verdict "${verdict}" on it breaks off because ${how}`, async t => {
+  const { team, bob, git } = await writtenAnew(t), { mutate } = bob.plugin.api, { process } = bob.app.vault;
+  const states = async () => { for (const device of team.devices) assert.deepEqual([device.review().split(",")[0], (await device.run(reviews => reviews.check(PAGE))).state], ["pending", "pending"], device.name); };
+  breakOff(bob);
+  assert.notEqual(await bob.refused(reviews => reviews.transition(PAGE, verdict, { expected: "pending" })), "accepted");
+  Object.assign(bob.plugin.api, { mutate });
+  bob.app.vault.process = process;
+  bob.as("bob");
+  await git.commit(["M", PAGE]);
+  await states();
+  await bob.step(verdict);
+  await git.commit(["M", PAGE]);
+  for (const device of team.devices) assert.deepEqual([device.review(), (await device.run(reviews => reviews.check(PAGE))).state], [`${verdict}, round 2`, verdict], device.name);
+});
+
+test("the approval of a page that was written anew is a vote of its own, with its own time", async t => {
+  const { team, bob, git } = await writtenAnew(t), votes = () => bob.plugin.api.list("ballot").flatMap(ballot => ballot.history.map(({ at }) => at)), [first] = votes();
+  await team.pass(3600000);
+  await bob.step("approved");
+  await git.commit(["M", PAGE]);
+  const [, second, ...more] = votes();
+  assert.deepEqual([Date.parse(second) - Date.parse(first) >= 3600000, more], [true, []]);
+  for (const device of team.devices) assert.equal(device.review(), "approved, round 2", device.name);
+});
+
+test("an approved page that was written anew stays unapproved when an agent's request ties it to its decision", async t => {
+  const { team, bob, git } = await writtenAnew(t);
+  assert.equal((await bob.run(reviews => reviews.ensureDecision(PAGE))).state, "pending");
+  await git.commit(["M", PAGE]);
+  for (const device of team.devices) assert.deepEqual([device.review(), (await device.run(reviews => reviews.check(PAGE))).state], ["pending, round 2", "pending"], device.name);
+});
+
 test("a step that still waits when the account changes is not recorded for anybody, and the member reads why", async t => {
   const steps = { "pending": reviews => reviews.transition(PAGE, "approved", { expected: "pending" }), "approved": reviews => reviews.request(PAGE) };
   for (const [state, press] of Object.entries(steps)) for (const waitsFor of ["the review service", "the step before it", "the journal"]) {

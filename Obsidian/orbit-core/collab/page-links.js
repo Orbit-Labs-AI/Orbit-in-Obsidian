@@ -42,4 +42,6 @@ function storedLinks(shown, moved) {
   return [...new Set(shown.flatMap(path => (Object.hasOwn(moved || {}, path) && !moved[path].some(stored => isAlsoShown(path, stored)) ? moved[path] : [path])))];
 }
 
-module.exports = { storedLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };
+const chosenLinks = (shown, moved) => shown.filter(path => !Object.hasOwn(moved || {}, path) && Object.values(moved || {}).some(stored => stored.includes(path)));
+
+module.exports = { storedLinks, chosenLinks, linkedPages, whenLinked, whenTaskLinked, whenWritten };

@@ -35,6 +35,20 @@ test("a page whose first line ends in a blank is changed in its own block, and n
   assert.equal(patchProperties("--- \nupdated: 2026-12-01\n---\nBody\n", { updated: "2026-12-23" }), "--- \nupdated: 2026-12-23\n---\nBody\n");
 });
 
+test("a new value leaves nothing of the old one behind, whatever stood in its quotes, and a remark beside it stays", () => {
+  const changed = (line, changes) => patchProperties(`---\norbit_kind: document-task\n${line}\n---\nText\n`, changes).split("\n").slice(2, -3).join("\n");
+  const described = [
+    ['"See issue #12"', "Done"],
+    ["'it''s #1 of 3'  # by Ann", "Done  # by Ann"],
+    ['"a \\" #1" # "b" #2', 'Done # "b" #2'],
+    ["it's #1 of 3", "Done #1 of 3"],
+    ['"two #1\n  lines"', "Done"],
+    ["# nothing yet", "Done # nothing yet"],
+  ];
+  for (const [old, now] of described) assert.equal(changed(`orbit_description: ${old}`, { orbit_description: "Done" }), `orbit_description: ${now}`, old);
+  assert.equal(changed('orbit_labels: ["bug #12", sync] # mine', { orbit_labels: [] }), "orbit_labels: [] # mine");
+});
+
 const OWN_LINES = [
   "mood: calm # since Monday",
   "quote: 'it''s fine'",
@@ -78,4 +92,12 @@ test("a page an agent creates names the agent as author and the member as owner 
   assert.deepEqual(createdProperties({}, "alice", "agent"), { Author: ["agent"], Owner: "alice", Agent: [], Reviewer: ["alice"], Types: [] });
   assert.deepEqual(createdProperties({ Types: ["Plan"] }, "alice", "operator"), { Types: ["Plan"], Author: ["alice"], Owner: "alice", Agent: [], Reviewer: ["alice"] });
   assert.deepEqual(createdProperties({ Author: ["bob"], orbit_owner: "carol", origin: "agent" }, "alice", "agent"), { Author: ["bob"], origin: "agent", Owner: "carol" });
+});
+
+test("a page created with the old orbit_author alone has that member as author and owner, and a name that is no login is refused, not dropped", () => {
+  assert.deepEqual(createdProperties({ orbit_author: "@Bob" }, "alice", "agent"), { Author: ["bob"], Owner: "bob", Agent: [], Reviewer: ["bob"], Types: [] });
+  assert.deepEqual(createdProperties({ orbit_author: "bob", origin: "agent" }, "alice", "agent"), { origin: "agent", Author: ["bob"], Owner: "bob" });
+  assert.deepEqual(createdProperties({ orbit_author: "bob", Author: [] }, "alice", "agent").Author, [], "an explicit empty list stands");
+  assert.deepEqual(createdProperties({ orbit_author: null }, "alice", "agent"), { Author: [], Owner: "alice", Agent: [], Reviewer: ["alice"], Types: [] }, "an empty field names nobody");
+  assert.throws(() => createdProperties({ orbit_author: "Bob Smith" }, "alice", "agent"), /GitHub logins/);
 });

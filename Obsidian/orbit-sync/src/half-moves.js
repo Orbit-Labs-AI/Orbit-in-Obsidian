@@ -2,9 +2,7 @@
 
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { blobOid, catCheck, isObj, lfBytes } = require("./git");
-const { cameFrom } = require("./known-moves");
 const { holdsMostOf, shareOf } = require("./page-lines");
-const { isGone } = require("./replace-file");
 
 const FILE = "orbit-sync/half-moves.json", TRASH = /^\.trash\//i, TEXT_BYTES = 4 * 1048576, NOTE_BYTES = 131072, COMPARISONS = 500;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
@@ -26,7 +24,7 @@ async function placesOf(host, { leaving, fresh, sent }) {
     const isLike = known.has(size) || (size <= TEXT_BYTES && size >= least && size <= 2 * most);
     if (!isLike && !(twins.length && size && size <= TEXT_BYTES)) continue;
     const data = await host.fs.readFile(file).catch(() => null);
-    if (!data) { for (const from of twins) found.set(from, p); continue; }
+    if (!data) { for (const from of twins.length ? twins : left.map(([page]) => page)) if (!found.has(from)) found.set(from, p); continue; }
     const length = left[0][1].length;
     for (const bytes of data.includes(13) ? [data, lfBytes(data)] : [data]) for (const from of equal.get(blobOid(bytes, length)) || []) found.set(from, p);
     if (size > TEXT_BYTES) continue;
@@ -47,21 +45,28 @@ class HalfMoves {
   async keep(host, places) {
     if (JSON.stringify([...places]) === JSON.stringify([...this.places])) return;
     if (places.size) await host.writeJson(FILE, { schema: 1, moves: Object.fromEntries(places) });
-    else await host.fs.unlink(host._gitRel(FILE)).catch(err => { if (!isGone(err)) throw err; });
+    else await host.removeJson(FILE);
     this.places = places;
   }
 
   isFresh(p) { return this.seen ? !this.seen.has(p) : !p.startsWith("."); }
 
-  async find(host, { gone, waiting, sent, told }) {
-    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !inStore(p))), places = new Map();
-    for (const [from, to] of this.places) if (at.has(to) && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, to);
-    if (leaving.size) for (const p of here) places.set(cameFrom(told, p, leaving), p);
-    places.delete("");
-    const went = new Set([...sent.keys()].map(p => cameFrom(told, p, leaving))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), fresh = here.filter(p => this.isFresh(p));
+  async pair(host, { gone, waiting, sent = new Map(), told }) {
+    const here = waiting.filter(p => !host.privatePath(p) && !TRASH.test(p)), at = new Set(here), leaving = new Set(gone.filter(p => !inStore(p))), places = new Map(), next = new Map(here.map(p => [told.get(p), p]));
+    for (const [from, to] of this.places) {
+      const place = at.has(to) ? to : next.get(to);
+      if (place && !await host.fs.lstat(host.workFile(from)).then(Boolean, () => false)) places.set(from, place);
+    }
+    for (const p of here) if (leaving.has(told.get(p))) places.set(told.get(p), p);
+    const went = new Set([...sent.keys()].map(p => told.get(p))), rest = [...leaving].filter(p => !places.has(p) && !went.has(p)), fresh = here.filter(p => this.isFresh(p));
     if (rest.length && fresh.length) for (const [from, to] of await placesOf(host, { leaving: rest, fresh, sent: new Set(sent.values()) })) places.set(from, to);
+    return places;
+  }
+
+  async find(host, moves) {
+    const places = await this.pair(host, moves);
     await this.keep(host, places);
-    return new Set([...leaving].filter(p => places.has(p)));
+    return new Set(moves.gone.filter(p => places.has(p)));
   }
 
   async end(host, waiting) {

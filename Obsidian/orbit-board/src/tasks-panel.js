@@ -8,7 +8,7 @@ const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const { isInlineTask, parentsOf } = require("../../orbit-core/tasks/task-tree");
 const {
-  DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
+  DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, waitingOf, hasOnlyUnregisteredAssignees,
   isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
   MENTION_KINDS, descendantsOf, documentLinks, noteName, friendly, taskIndexOf, localDay, memberIndex, commentsApi,
 } = require("./ui");
@@ -650,7 +650,7 @@ const tasksPanel = {
       created: show("created") ? time(Date.parse(v.createdAt || "")) : null,
       updated: show("updated") ? time(this.updatedAt(rec)) : null,
       due: show("due") ? [v.due || "", v.due ? dueText(v.due, ctx.days) : "", isOverdue(v)] : null,
-      people: show("assignees") ? assigneesOf(rec).map(l => [l, this.memberLabel(l), ctx.members.has(l)]) : [],
+      people: show("assignees") ? assigneesOf(rec).map(l => [l, this.memberLabel(l), ctx.members.has(l)]) : [], unconfirmed: show("assignees") ? waitingOf(rec) : [],
       columns: cols, layout: ctx.layout,
     };
   },
@@ -757,7 +757,7 @@ const tasksPanel = {
         cellLabel(target, due ? t("Due {date}", { date: due }) : t("Set due date"), refused);
       } else if (id === "assignees") {
         const people = m.people.map(([l]) => l);
-        if (people.length) this.renderPeople(target, people, ctx.snapshot, { max: table ? 2 : 3 });
+        if (people.length || m.unconfirmed.length) this.renderPeople(target, people, ctx.snapshot, { max: table ? 2 : 3, waiting: m.unconfirmed });
         else if (ctrl && !refused) setIcon(kit.el(target, "span", "orbit-board-cell-empty"), "user-plus");
         if (table && people.length === 1) kit.el(target, "span", "orbit-board-cell-text", m.people[0][1]);
         cellLabel(
@@ -1193,7 +1193,7 @@ const tasksPanel = {
       due: fields.includes("due") && v.due ? [v.due, dueText(v.due, ctx.days), isOverdue(v)] : null,
       labels: fields.includes("labels") ? (v.labels || []).slice(0, 1).map(friendly) : [],
       project: fields.includes("project") && field !== "project" && v.project ? friendly(v.project) : "",
-      people: fields.includes("assignees") ? assigneesOf(task).map(l => [l, this.memberLabel(l), ctx.members.has(l)]) : [],
+      people: fields.includes("assignees") ? assigneesOf(task).map(l => [l, this.memberLabel(l), ctx.members.has(l)]) : [], unconfirmed: fields.includes("assignees") ? waitingOf(task) : [],
     };
   },
 
@@ -1241,7 +1241,7 @@ const tasksPanel = {
       if (m.project) kit.el(card.meta, "span", "orbit-board-card-project", m.project).title = m.project;
       const end = kit.el(card.meta, "span", "orbit-board-card-end");
       this.threadMark(card, () => card.orbitItem?.record || task, `board:${item.groupKey}`, kit.el(end, "span", "orbit-board-marks"), m.thread);
-      if (m.people.length) this.renderPeople(end, m.people.map(([l]) => l), ctx.snapshot, { max: 3 });
+      if (m.people.length || m.unconfirmed.length) this.renderPeople(end, m.people.map(([l]) => l), ctx.snapshot, { max: 3, waiting: m.unconfirmed });
     });
   },
 

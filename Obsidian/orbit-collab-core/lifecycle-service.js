@@ -21,11 +21,12 @@ const { syncRuns, withSyncHold, settleHold } = require("./sync-hold");
 const { stateOnDisk } = require("./operation-state");
 const { documentIdIn, evidenceOf, filesBelow, takeInOneTurn } = require("./file-evidence");
 const { _p: { at } } = require("./path-moves");
-const { pathKey, plan, scan, evaluate, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
+const { pathKey, plan, scan, evaluate, isLocked, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 const { directories, loadRecords, statK } = require("./lifecycle-load");
 const { promotedKey, resolveFacts, stampFor, unfinished } = require("./lifecycle-facts");
 const { STEP_DO, STEP_UNDO, ownRecord, readForUndo, requireReadable } = require("./lifecycle-items");
 const { plannedReturn, isStillConfirmed, isMovedBack, withoutEffect, leftForOthers } = require("./lifecycle-returns");
+const { regained } = require("./lifecycle-regained");
 const { AWAY_MS, LifecycleMonitor, buildRank, compareRank, digestOf, electDevice, lastStamp, lsG, lsS } = require("./lifecycle-monitor");
 const { Retries } = require("./lifecycle-retries");
 const {
@@ -105,16 +106,18 @@ class LifecycleService {
     } catch { return { reason: "unknown", owners: [] }; }
   }
   can(a, p, o) { return !this.refusal(a, p, o); }
-  assertMay(action, paths, dest = null) {
+  assertMay(action, paths, dest = null, actor = this.actor()) {
     const no = [];
     for (const p of paths) {
-      const r = this.refusal(action === "delete" ? "delete" : "move", p, dest ? { to: dest(p) } : undefined);
+      const r = this.refusal(action === "delete" ? "delete" : "move", p, { actor, ...(dest ? { to: dest(p) } : {}) });
       if (!r) continue;
       if (r.reason === "unknown") throw refused(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."), "NOT_READY");
       if (r.reason === "loading") throw refused(t("Access rules are still loading. Wait a moment and try again."), "NOT_READY");
       if (no.push(A(r.owners).length ? `${p} (${r.owners.map(l => "@" + l).join(", ")})` : p) > 2) break;
     }
-    chk(!no.length, t("You may not {action} {files}. Ask the people in charge; nothing was changed.", { action: t(action), files: no.join(", ") }), "FORBIDDEN");
+    const named = { action: t(action), files: no.join(", ") };
+    chk(!no.length, actor === this.actor() ? t("You may not {action} {files}. Ask the people in charge; nothing was changed.", named)
+      : t("@{actor} may not {action} {files}, so Orbit left it where it is. A maintainer can finish this with Try again in Rebuild caches and clean up.", { actor, ...named }), "FORBIDDEN");
   }
   held(k, id) { return safe(() => this.plugin.journal?.heldRecord?.(k, id), null); }
   heldK(k) { const i = typeof k === "string" ? k.indexOf(":") : -1; return i > 0 && Boolean(this.held(k.slice(0, i), k.slice(i + 1))); }
@@ -177,7 +180,10 @@ class LifecycleService {
     this.hasSynced ||= !syncRuns(this.app) || this.syncStatus().state === "synced";
     if (!this.tm && (!this.hasSynced || this.leftHolds().length || this.underWay().length)) this.sched(RESUME_RETRY_MS);
   }
-  underWay() { const ops = this.operations(); return [...pendingOn(ops, this.device()), ...this.retries.among(ops)]; }
+  underWay() {
+    const ops = this.operations(), begun = this.retries.among(ops);
+    return [...begun, ...pendingOn(ops, this.device()).filter(op => !begun.includes(op) && this.isHeld(op.id))];
+  }
   settleSoon(d = 2000) { if (!this.tm || this.lookAt - Date.now() > d) this.sched(d); }
   announce() {
     if (this.disposed || this.aTm) return;
@@ -242,8 +248,10 @@ class LifecycleService {
     return op;
   }
   async writeFirst(op) {
+    this.retries.begin(op.id, op.actor);
     try { return await this.writeOp(op); }
     catch (error) {
+      this.retries.end(op.id);
       this.refusedOps.add(op.id);
       await Promise.resolve(this.app.vault.adapter.remove?.(recordAt("lifecycle", op.id, op.at) + ".tmp")).catch(() => {});
       throw error;
@@ -427,6 +435,11 @@ class LifecycleService {
     } finally { if (this.applying === p) this.applying = null; }
   }
   async isOver(id) { const state = await stateOnDisk(this.app.vault.adapter, id); return state !== "planned" && !(state === "partial" && this.retries.actorOf(id)); }
+  async toItsEnd(id, work) {
+    const done = await work();
+    this.retries.end(id);
+    return done;
+  }
   isHeld(id) { return A(this.syncStatus().holds).some(h => h.operationId === id); }
   async withSync(work, { operationId = "" } = {}) {
     const isShared = this.underWay().some(({ id }) => id === operationId) && !this.isHeld(operationId), operation = operationId && !isShared ? { id: operationId, isOver: () => this.isOver(operationId) } : null;
@@ -496,9 +509,28 @@ class LifecycleService {
     requireReadable(gone.length - records.length + open.filter(i => this.held(i.kind, i.id)).length);
     return this.graph(records);
   }
+  recordsNow(extra = []) {
+    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts(), homes = new Map();
+    for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
+    return {
+      onProviderError: (kind, error) => warn(pl, "provider-failed", error, { kind }),
+      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), native: safe(() => ws?.list?.(), []),
+      journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
+      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
+      reviews: safe(() => pl.reviewService?.list?.(), []),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), moves: pl.moves, resolve: (p, written) => this.follow(p, written), places: (p, written) => this.placesOf(p, written),
+      status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
+      canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
+      taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
+    };
+  }
+  itemGraph(keys) {
+    const now = this.recordsNow(), named = (kind, records) => A(records).filter(({ id }) => keys.has(kind + ":" + id));
+    return graphOf({ ...now, native: named("task", now.native), journal: { task: named("task", now.journal.task), decision: named("decision", now.journal.decision) } }, this.registry);
+  }
   async graph(extra = []) {
-    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
-    const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
+    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal;
+    const files = [], links = [], anchors = [], isAtt = p => !/\.(md|canvas)$/i.test(p);
     const priv = safe(() => T(pl.access?.context?.()?.protection?.privateFolder), ""), skip = p => hiddenPath(p) || within(p, priv);
     const canvasChange = this.canvases.lastChange, unchecked = [];
     let boards = [];
@@ -522,21 +554,35 @@ class LifecycleService {
         if (m) anchors.push({ topic: m[1], file: base(p), path: p });
       }
     } catch {}
-    for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
     try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
     if (canvasChange !== this.canvases.lastChange) unchecked.push(this.canvases.lastChange.path);
     if (unchecked.length) warn(pl, "canvas-unchecked", null, { count: unchecked.length, paths: unchecked.slice(0, 5) });
-    return graphOf({
-      onProviderError: (kind, error) => warn(pl, "provider-failed", error, { kind }),
-      canvasChange, unchecked, actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []),
-      journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
-      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
-      reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
-      exists: p => this.exists(p), archived: p => archivedPath(p, app), moves: pl.moves, resolve: (p, written) => this.follow(p, written), places: (p, written) => this.placesOf(p, written),
-      status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
-      canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
-      taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],
-    }, this.registry);
+    return graphOf({ ...this.recordsNow(extra), canvasChange, unchecked, files, links, boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []) }, this.registry);
+  }
+  isReturned(p) {
+    const at0 = nfc(p), { tracked, recorded, returns } = this.facts(), { moves } = this.plugin;
+    if (!this.docLive(p) || moves?.isRead?.(p) === false) return false;
+    const isAway = ({ op, entry }) => nfc(entry.path) === at0 && !recorded.get(op.id)?.has(at0) && !this.docBack(entry, op);
+    return !(tracked.get(at0) || []).some(isAway) && (returns.has(at0) || Boolean(parentIn(returns, p)) || moves?.cameBack?.(p) === true);
+  }
+  regained(isBack) { return regained(this.operations(), this.facts(), keys => this.itemGraph(keys), isBack); }
+  regainedNow() {
+    const facts = this.facts(), revision = this.plugin.journal?.revision?.();
+    if (this.regainedAt?.facts !== facts || this.regainedAt.revision !== revision) this.regainedAt = { facts, revision, parts: this.regained(p => this.isReturned(p)) };
+    return this.regainedAt.parts;
+  }
+  async thawArchived() {
+    const { reverted, revived } = this.facts(), inForce = this.operations().filter(o => o.action !== "restore" && live(o) && !reverted.has(o.id));
+    await readForUndo(this.plugin.api, inForce.flatMap(o => o.items.filter(i => i.choice === "archive" && !revived.get(o.id)?.has(ik(i))))).catch(error => warn(this.plugin, "thaw-failed", error));
+  }
+  giveBackItems(id, part) { return this.undo(this.records.get(id), { ...part, attachments: [], isWhole: false }); }
+  async giveBackShared(restores) {
+    const pages = new Set(restores.flatMap(o => o.documents.map(d => nfc(d.to || d.path)))), given = [];
+    try {
+      await this.thawArchived();
+      for (const [id, part] of this.regained(p => this.docLive(p) && (pages.has(nfc(p)) || Boolean(parentIn(pages, p))))) given.push(await this.withSync(() => this.giveBackItems(id, part), { operationId: id }));
+    } catch (error) { warn(this.plugin, "shared-items-failed", error, { operations: restores.map(o => o.id) }); }
+    return given;
   }
 
   chMap(ch) {
@@ -715,14 +761,14 @@ class LifecycleService {
     for (let w = 0; !failure && sent !== false && this.exists(p) && w < 5000; w += 100) await new Promise(r => setTimeout(r, 100));
     if (this.exists(p) || await this.onDisk(p) || (to && !this.exists(to))) throw failure || new Error(t("{path} is still there.", { path: p }));
   }
-  async take({ path, to }, isRight, { action, actor }) {
+  async take({ path, to }, isRight, { action, actor, author = actor }) {
     const { vault } = this.app, dest = to ? p => to + nfc(p).slice(nfc(path).length) : null;
     if (to) await mkdir(this.app, dir(to), true);
     return takeInOneTurn(this.app, { path, to }, isRight, {
       mayGo: found => {
         this.assertGoing(actor);
         chk(this.exists(path), t("Obsidian is still reading {path}. Wait a moment and try again; nothing was changed.", { path }));
-        try { this.assertMay(action, [...new Set([path, ...found.files.keys()])], dest); } catch (e) { throw new Changed(err(e)); }
+        try { for (const who of new Set([actor, author])) this.assertMay(action, [...new Set([path, ...found.files.keys()])], dest, who); } catch (e) { throw new Changed(err(e)); }
       },
       go: () => this.send(path, to),
       putBack: async texts => {
@@ -737,7 +783,7 @@ class LifecycleService {
     let fresh = null, last = first;
     const after = op => (fresh ||= (async () => {
       const g = await this.graph(), f = resolveFacts([...this.records.values()].filter(o => o.id !== op.id), this.view());
-      return { g, live: evaluate(g, { pins: f.kept, archived: f.archived }).live };
+      return { g, ...evaluate(g, { pins: f.kept, archived: f.archived }) };
     })());
     return {
       ...this.finder(), explain,
@@ -749,7 +795,12 @@ class LifecycleService {
         if (i.step === "promote") sure();
         return STEP_DO[i.step](plugin.api, i, { own, sure, isWritten: Boolean(plugin.journal?.written?.(i.kind, i.id, own)), workspace: plugin.workspaceService });
       },
-      isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
+      isLost: async (op, i) => {
+        const { g, live: stays, dead } = await after(op), key = ik(i), n = g.nodes.get(key);
+        if (stays.has(key) || !n || !isLocked(n, dead.get(key))) return !stays.has(key);
+        if (n.home && this.refusal("edit", n.home.path)?.reason === "loading") throw new Halted(t("Access rules are still loading. Wait a moment and try again."));
+        return false;
+      },
       isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
       forget: async (op, pages) => {
         const store = taskStoreOf(this.app), recorded = this.facts().recorded.get(op.id);
@@ -793,7 +844,7 @@ class LifecycleService {
       this.assertGoing(actor);
       const op = draft(planned, id);
       await this.writeFirst(op);
-      return perform(begin(op), this.stepHost(actor, operationText(op)));
+      return this.toItsEnd(id, () => perform(begin(op), this.stepHost(actor, operationText(op))));
     }, { operationId: id })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
     if (operation.state === "partial") warn(this.plugin, "apply-partial", null, { operation: operation.id, failed: problems.length, paths: problems.slice(0, 5).map(p => p.target) });
     if (operation.state === "rolled-back") throw new Changed(this.refusalIn(problems) || t("{files} changed in the meantime, so nothing was done. Look at it again, then repeat.", { files: this.namesOf(problems) }));
@@ -820,10 +871,10 @@ class LifecycleService {
   }
 
   async resume(planned) {
-    const op = this.unsaved.get(planned.id) || planned, retriedBy = this.retries.actorOf(op.id), actor = retriedBy || op.actor, { operation, problems } = await this.withSync(async () => {
+    const op = this.unsaved.get(planned.id) || planned, actor = this.retries.actorOf(op.id) || op.actor, { operation, problems } = await this.withSync(async () => {
       await this.current();
-      const host = this.stepHost(actor, operationText(op)), start = await (retriedBy ? byRetry : byFacts)(op, host), isMine = actor === this.actor(), { rows } = shapeOf(op);
-      if (isMine && rows.size) return this.carryThrough(start, host);
+      const host = this.stepHost(actor, operationText(op)), start = await (planned.state === "partial" ? byRetry : byFacts)(op, host), isMine = actor === this.actor(), { rows } = shapeOf(op);
+      if (isMine && rows.size) return this.toItsEnd(op.id, () => perform(start, host));
       const why = isMine ? unrecorded(op) : t("Another account is signed in on this device now.");
       const end = abandoned(start.operation, shapeOf(op).roots.filter(({ path }) => !rows.size || !isTaken(start.operation, path)).map(({ path }) => ({ target: path, error: why })));
       await this.writeOp(end);
@@ -845,15 +896,10 @@ class LifecycleService {
       this.assertGoing(actor);
       const host = this.stepHost(actor, operationText(op)), start = await byPerson(op, host);
       this.retries.begin(op.id, actor);
-      return this.carryThrough(start, host);
+      return this.toItsEnd(op.id, () => perform(start, host));
     }, { operationId: op.id });
     if (operation.state === "rolled-back") this.tell(this.notDone(op, problems)); else this.tellLeft(operation, problems);
     return operation;
-  }
-  async carryThrough(start, host) {
-    const done = await perform(start, host);
-    this.retries.end(done.operation.id);
-    return done;
   }
   namesOf(problems) { return problems.flatMap(({ target, files }) => (files?.length ? files : [target])).slice(0, 3).join(", "); }
   notDone(op, problems) {
@@ -871,6 +917,7 @@ class LifecycleService {
     if (this.disposed || this.applying) return;
     const a = this.actor(), dev = this.device();
     if (!a) return;
+    this.retries.adopt(this.operations(), dev);
     this.retries.forget(this.operations());
     for (const op of this.underWay()) {
       if (this.disposed || this.applying) return;
@@ -897,12 +944,12 @@ class LifecycleService {
     let dirty = false, next = Infinity;
     for (const op of this.operations()) {
       if (op.action === "restore" || !live(op) || this.disposed) continue;
-      const { documents, pending } = this.undoWork(op);
-      if (!documents.length && !pending.length) { this.waits.delete(op.id); if (seen[op.id]) { delete seen[op.id]; dirty = true; } continue; }
+      const { documents, pending, regained: more } = this.undoWork(op);
+      if (!documents.length && !pending.length && !more) { this.waits.delete(op.id); if (seen[op.id]) { delete seen[op.id]; dirty = true; } continue; }
       const v = undoDue(op, { actor: a, admin: adm, now, firstSeen: seen[op.id] || 0 });
       if (v.firstSeen && seen[op.id] !== v.firstSeen && op.actor !== a) { seen[op.id] = v.firstSeen; dirty = true; }
       if (!v.due) { if (adm) next = Math.min(next, v.firstSeen + UNDO_TAKEOVER_MS - now); continue; }
-      const what = JSON.stringify([documents.map(d => d.path), pending, this.plugin.journal?.revision?.()]), wait = this.waits.get(op.id);
+      const what = JSON.stringify([documents.map(d => d.path), pending, more, this.plugin.journal?.revision?.()]), wait = this.waits.get(op.id);
       if (this.applying || (wait?.what === what && now < wait.at)) { next = Math.min(next, wait ? wait.at - now : FIRST_RETRY_MS); continue; }
       const isDone = await this.finishUndo(op.id, a);
       if (isDone) this.waits.delete(op.id);
@@ -938,6 +985,9 @@ class LifecycleService {
           const open = await this.stillOpen(id, restore);
           if (open) await this.recordUndo(op, await this.finishRestore(id, open));
         }
+        if (back.length) await this.thawArchived();
+        const more = this.undoWork(op).regained;
+        if (more) await this.recordUndo(op, await this.giveBackItems(id, more));
       }, { operationId: id }));
       return !this.facts().pending.has(id);
     } catch (e) {
@@ -947,7 +997,7 @@ class LifecycleService {
   }
   undoWork(op) {
     const f = this.facts(), recorded = f.recorded.get(op.id), back = new Set((f.reverted.has(op.id) ? op.documents.map(d => d.path) : f.returned.get(op.id) || []).map(nfc));
-    return { documents: op.documents.filter(d => !recorded?.has(nfc(d.path)) && back.has(nfc(d.path))), pending: [...(f.pending.get(op.id)?.keys() || [])] };
+    return { documents: op.documents.filter(d => !recorded?.has(nfc(d.path)) && back.has(nfc(d.path))), pending: [...(f.pending.get(op.id)?.keys() || [])], regained: this.regainedNow().get(op.id) || null };
   }
   async recordUndo(op, restore) {
     const ps = restore.documents.map(d => d.path);
@@ -979,8 +1029,8 @@ class LifecycleService {
   async returnAttachment(op, a, { actor, isConfirmed }) {
     const was = evidenceFor(op, a.path), now = await evidenceOf(this.app, a.to);
     if (!now) return { ...a, done: true };
-    chk(was.words ? was.words === now.words : isConfirmed, t("{archive} is not the file that was archived there, so {path} did not come back.", { archive: a.to, path: a.path }));
-    const to = await this.freePlace(a.path), { went } = await this.take({ path: a.to, to }, later => later.bytes === now.bytes, { action: "restore", actor });
+    chk(archivedPath(a.to, this.app) && (was.words ? was.words === now.words : isConfirmed), t("{archive} is not the file that was archived there, so {path} did not come back.", { archive: a.to, path: a.path }));
+    const to = await this.freePlace(a.path), { went } = await this.take({ path: a.to, to }, later => later.bytes === now.bytes, { action: "restore", actor, author: isConfirmed ? actor : op.actor });
     chk(went, REASONS.changed());
     return { ...a, path: to, done: true };
   }
@@ -1126,6 +1176,9 @@ class LifecycleService {
       if (op.action === "delete") settings.push(...this.documentsAt(op, taken).filter(d => evidenceFor(op, d.path).doc).map(d => d.path));
       for (const { entry, from, home, now, why } of taken) if (from && !moves.has(from)) moves.set(from, { from, to: await this.freePlace(home), op: op.id, path: entry.path, pages: now.holds ? [...now.files.keys()].filter(isPage).length : 1, ...(why ? { why } : {}) });
     }
+    const going = new Set(rows.filter(isAllowed).flatMap(({ entry, from, home, path }) => [entry.path, from, home, path]).filter(Boolean).map(nfc));
+    await this.thawArchived();
+    for (const part of this.regained(p => going.has(nfc(p)) || Boolean(parentIn(going, p))).values()) for (const i of part.items) items.set(ik(i), i);
     const unsure = rows.filter(row => row.why).map(row => ({ path: row.from || row.path, why: row.why, reason: this.whyNot(row, row.op) }));
     const here = [...new Set(rows.filter(row => !row.from && isAllowed(row)).flatMap(({ path, now }) => (now.holds ? [...now.files.keys()].filter(isPage) : [path])))];
     return { dryRun: true, operations: parts.map(({ op }) => op.id), moves: [...moves.values()], here, missing, unsure, settings: [...new Set(settings)], items: [...items.values()], attachments };
@@ -1148,12 +1201,12 @@ class LifecycleService {
       const parts = await this.restorePlan({ path, operation }), operations = [];
       this.plugin.workspaceService.assertWrite();
       for (const part of parts) {
-        const id = newId(), undone = await this.withSync(() => this.bringBack(part, run, { id }), { operationId: id });
+        const id = newId(), undone = await this.withSync(() => this.toItsEnd(id, () => this.bringBack(part, run, { id })), { operationId: id });
         if (undone) operations.push(undone);
       }
       const left = run.left.filter(row => !run.places.has(row.path));
       if (!operations.length) throw refused(left[0]?.reason || t("No archive or deletion of {path} can be restored.", { path: operation || path }), "CONFLICT");
-      return { operations, left };
+      return { operations: [...operations, ...await this.giveBackShared(operations)], left };
     })).catch(e => { if (e?.isHalt && !this.disposed) this.sched(); throw e; });
     await this.reconcile().catch(error => warn(this.plugin, "reconcile-failed", error));
     return { dryRun: false, ...result };
@@ -1193,7 +1246,7 @@ class LifecycleService {
   }
   async resumeRestore(planned) {
     const run = { isAllowed: row => !row.why || isStillConfirmed(planned, row), actor: planned.actor, places: new Map(), left: [] }, isMine = planned.actor === this.actor(), other = t("Another account is signed in on this device now.");
-    const end = await this.withSync(async () => {
+    const end = await this.withSync(() => this.toItsEnd(planned.id, async () => {
       await this.current();
       const op = this.records.get(planned.restores[0]), recorded = this.facts().recorded.get(op?.id), open = op ? planned.documents.filter(d => !recorded?.has(nfc(d.path))) : [];
       for (const d of open) {
@@ -1207,7 +1260,7 @@ class LifecycleService {
       }
       const picked = open.flatMap(d => this.picked(op, d.path)).filter(d => !recorded?.has(nfc(d.path)) && isTaken(op, d.path)), part = picked.length ? await this.stepsBack(op, picked) : null;
       return (part && await this.bringBack(part, run, planned)) || this.writeOp(withoutEffect(planned));
-    }, { operationId: planned.id });
+    }), { operationId: planned.id });
     if (!isMine) this.tell(t("An interrupted {action} by @{actor} was not finished, because another account is signed in on this device now.", { action: t(planned.action), actor: planned.actor }));
     else if (run.left.length) this.tell(t("Orbit went on with an interrupted restore, but not everything came back: {errors}", { errors: [...new Set(run.left.map(row => row.reason))].slice(0, 3).join("; ") }));
     return end;
@@ -1260,7 +1313,7 @@ class LifecycleService {
       }
       if (!docs.length) continue;
       docs.forEach(p => gone.add(p));
-      const locked = !n.may.archive, choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
+      const locked = isLocked(n, f.reason), choice = locked || (exp.get(f.key) === "keep" && n.may.keep) ? "keep" : "archive";
       const cat = f.reason === "chain" ? "chain" : n.category;
       counts[cat] ||= { items: 0, keep: 0, archive: 0, delete: 0 };
       counts[cat].items++;

@@ -44,13 +44,14 @@ In the index an item is a `task`, `todo`, `document-task`, `mention` or `request
 5. Inside such an item other blocks with names are no items of their own; their people join it. Checkboxes, requests and blocks with an Orbit ID stay items.
 6. `#decision`, `#decision-needed`, `#决策` or `#待决策` makes a block a request.
 7. `ownMentions` holds the people that the item's own lines name, and `broadcast` says that these name everybody. `assignees` also holds the people of the blocks around it: a checkbox below a heading with `@alice` is hers.
-8. A page is an item as a whole when its first line holds only names, or when the page has assignees.
+8. A page is an item as a whole when its first line holds only names, or when the page has assignees or somebody in `waiting`.
+9. `waiting` holds those whom only an earlier owner had assigned to the page ([the shared record](people-and-pages.md#the-shared-record-of-a-page)). They stand beside `assignees`, never in it, and may not edit the item.
 
 ## IDs
 
 1. An item without a lasting ID is known by its path and text, and gets another ID when one of them changes. Nobody should store such an ID.
 2. Orbit writes a lasting one before it changes an item, turns it into a task or links it to one, or attaches a comment or a decision to it. If the page cannot take the ID, **Convert to task** and **Link to task** go on without it and say why; such a link ends when the text or the path changes.
-3. It stands behind the item's own text as `^orbit-<uuid>`. If the block has an ID already, that one stays, and `<!-- orbit-id:<uuid> -->` stands in front of it. A quote or callout gets `<!-- orbit-container-id:<uuid> -->`. A whole page gets it in its shared record (the page `people-and-pages`) and does not change.
+3. It stands behind the item's own text as `^orbit-<uuid>`. If the block has an ID already, that one stays, and `<!-- orbit-id:<uuid> -->` stands in front of it. A table has one already when an ID stands below it or at the end of one of its cells; the comment then stands below the table. A quote or callout gets `<!-- orbit-container-id:<uuid> -->`. A whole page gets it in its shared record (the page `people-and-pages`) and does not change.
 4. An ID names one item only. Obsidian opens a quote, or a list item with all in it, by one ID; an item inside therefore gets the comment when there is one. `source.blockId` is the item's own ID, `source.linkId` the one that opens it in Obsidian: links use the second.
 5. Where the ID could not be read back as the item's own, for example in an open code example, nothing is changed and the member is told.
 
@@ -208,13 +209,13 @@ A dialog of Board with fields belongs to the account that opened it (`showToAuth
 2. The saved path follows with the next change of the task, or by itself on a device of the page's owner, about 2.5 seconds after the move is known.
 3. For a page that Git has never seen, a link in the readable line that Obsidian has changed counts, as long as the file name is the same and no other page has left that place.
 4. Otherwise the path stays, also when the page is gone, and while the commits of a pull are being read. Orbit never guesses.
-5. A change sends the whole list `links`. What it sends back as shown keeps the page that was meant.
+5. A change sends the whole list `links`. What it sends back as shown keeps the page that was meant. A path that is not shown but stands in `movedLinks` is a new choice: it links the page that has this name now. A caller that has already turned the shown links into saved paths passes `movedLinks: {}` and names the new choices in `chosenLinks`.
 
 ## Period pages
 
 1. A device of the page's owner moves finished tasks into `已完成任务 <YYYY> Q<n>.md` beside the task page. The quarter is that of the last change in UTC+08:00.
 2. It looks at most once a day, and only when the task page has more than 256 KiB or a task that has been closed and unchanged for 90 days.
-3. A task moves when it is done or canceled and has not changed for 30 days, and all its subtasks too. It stays when a task that stays waits for it or for one below it, when another note or an exported canvas links to its block, and when the owner may not edit it.
+3. A task moves when it is done or canceled and has not changed for 30 days, and all its subtasks too. It stays when a task that stays waits for it or for one below it, when another note or an exported canvas links to its block, and when the owner may not edit it. As long as Obsidian has not read the links of every note, or an exported canvas cannot be read, nothing moves and the day does not count; once Obsidian's index is complete, the device looks again.
 4. A period page is a task page like any other: its tasks keep their IDs and can be changed. A task that is opened again comes back, with the whole tree it stands in.
 5. The two files are written while Orbit Sync waits, so that they reach the others in one commit. If the second write fails, the first is taken back.
 6. If a merge leaves a task in both pages, the copy in the period page goes only if no word in it differs. Otherwise that page is set aside.
@@ -227,6 +228,7 @@ One rule (`relatedTo`) for Board, for `workspace.query` with a `member` and for 
 2. A to-do concerns its assignees.
 3. A mention concerns the people that its own lines name, until a task has taken it up. One that names everybody counts only when asked for (`broadcast`), and not for a member to whom the page is assigned.
 4. The line of names above a vote belongs to the vote and is nobody's mention.
+5. Somebody in `waiting` counts like an assignee here, so the item stays on their lists.
 
 ## Whiteboard and canvas
 

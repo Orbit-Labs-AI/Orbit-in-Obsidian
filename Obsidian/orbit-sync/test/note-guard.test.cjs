@@ -507,6 +507,43 @@ test("a note that a pull renames while Obsidian saves it takes the typing along,
   assert.deepEqual([fs.readFileSync(path.join(at.host.root, moved), "utf8"), fs.existsSync(path.join(at.host.root, PAGE))], [TEXT + TYPED, false]);
 });
 
+test("a tab on its way to the new page takes along what is typed until it is there, also when the next pull begins meanwhile", async t => {
+  const at = await note(t), moved = "notes/moved.md", later = "又一句。\n", last = "最后一句。\n", { notes } = at.plugin, { process } = at.host.vault;
+  let saved = null, asked = 0;
+  at.host.vault.process = async (file, change) => {
+    if (saved && file === at.file && ++asked === 1) { notes.expect(new Map()); file.deleted = true; at.view.type(last); }
+    if (asked > 50) throw new Error("the tab asks for its old page for ever");
+    const text = await process(file, change);
+    if (file.path === moved && !saved) { at.view.type(later); saved = at.view.save(); }
+    return text;
+  };
+  notes.expect(new Map([[PAGE, moved]]));
+  fs.renameSync(path.join(at.host.root, PAGE), path.join(at.host.root, moved));
+  at.view.type(TYPED);
+  await notes.settle();
+  for (let i = 0; i < 200 && at.view.file.path !== moved; i++) await wait(5);
+  await at.plugin.saveEditors();
+  const whole = TEXT + TYPED + later + last;
+  assert.deepEqual([at.view.file.path, at.view.getViewData(), fs.readFileSync(path.join(at.host.root, moved), "utf8")], [moved, whole, whole]);
+  assert.ok(asked <= 2, `the old page was asked for ${asked} times`);
+});
+
+test("a tab goes on to the next note when its note is deleted while Obsidian's save of it still waits", async t => {
+  const at = await note(t), next = "notes/next.md", { process } = at.host.vault, { leaf } = at.view;
+  let reads = 0;
+  fs.writeFileSync(path.join(at.host.root, next), "下一篇。\n");
+  at.host.vault.process = (...args) => { if (++reads > 100) leaf.working = false; return process(...args); };
+  at.view.type(TYPED);
+  const free = at.host.hold(), saved = at.view.save();
+  fs.unlinkSync(path.join(at.host.root, PAGE));
+  at.file.deleted = true;
+  const opened = leaf.openFile(at.host.file(next));
+  await free();
+  await Promise.all([saved, opened]);
+  assert.ok(reads < 5, `the deleted note was read ${reads} times, until the test let the tab go`);
+  assert.deepEqual([at.view.file.path, at.view.getViewData(), fs.existsSync(path.join(at.host.root, PAGE))], [next, "下一篇。\n", false]);
+});
+
 test("typing that is saved at once stays when the pane switches to Reading view before Obsidian has taken it over", async t => {
   for (const save of [at => at.plugin.saveEditors(), at => saveOpenNote(at.plugin.app, at.file)]) {
     const at = await note(t);
@@ -517,6 +554,41 @@ test("typing that is saved at once stays when the pane switches to Reading view 
     await at.view.save(); await at.plugin.saveEditors();
     assert.equal(at.disk(), TEXT + TYPED);
   }
+});
+
+test("what arrives while a member looks at Reading view cannot be undone in the editor afterwards, only what the member typed", async t => {
+  const at = await note(t);
+  at.view.type(TYPED);
+  await at.view.leaf.toggleMode();
+  await at.outside(approve);
+  await at.view.leaf.toggleMode();
+  assert.deepEqual([at.disk(), at.view.getViewData(), at.view.undoSteps], [BOTH, BOTH, [TEXT]]);
+});
+
+test("a property that a member changes in Reading view is an undo step of its own in the editor, whether another change arrives before it or after it", async t => {
+  const front = "---\nstatus: draft\n---\n", settle = text => text.replace("draft", "final");
+  for (const isEarly of [true, false]) {
+    const at = await note(t, { text: front + TEXT });
+    at.view.type(TYPED);
+    await at.view.leaf.toggleMode();
+    if (isEarly) await at.outside(approve);
+    const shown = at.view.getViewData();
+    await at.view.saveFrontmatter(settle(shown));
+    if (!isEarly) await at.outside(approve);
+    await at.view.leaf.toggleMode();
+    assert.deepEqual([at.disk(), at.view.getViewData()], Array(2).fill(settle(front) + BOTH));
+    assert.deepEqual(at.view.undoSteps, [front + TEXT, front + BOTH]);
+  }
+});
+
+test("what arrived in Reading view while Orbit Sync was off cannot be undone in the editor once Orbit Sync has met the note", async t => {
+  const at = await note(t);
+  await at.view.leaf.toggleMode();
+  at.host.release();
+  await at.outside(approve);
+  await at.host.plugin(SyncPlugin).saveEditors();
+  await at.view.leaf.toggleMode();
+  assert.deepEqual([at.view.getViewData(), at.view.undoSteps], [approve(TEXT), []]);
 });
 
 test("an undo right after Obsidian's save stays undone when another program writes", async t => {

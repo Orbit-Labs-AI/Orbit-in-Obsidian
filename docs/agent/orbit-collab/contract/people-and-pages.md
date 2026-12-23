@@ -135,6 +135,7 @@ The page on the [store](store.md) gives the path of each place.
 | `editors` | At most 100 logins | Nobody |
 | `priority` | `none`, `low`, `medium`, `high` or `urgent` | `none` |
 | `assignees` | At most 100 logins | Nobody |
+| `waiting` | Those whom only an earlier owner had assigned; they may not edit a restricted page | Nobody |
 | `decisionId` | A decision that belongs to the page | None |
 | `documentId` | The ID of the page as a whole, written when something first refers to it | None |
 
@@ -172,7 +173,7 @@ Every change is a line. A device appends only to its own file, and each device w
 
 1. `saveDocument(path, patch, { revision })` reads the records again, checks, and answers when the line is on the disk.
 2. It refuses when the account has changed, when the page is no longer at `path`, when `revision` is no longer the current one, without the right to the change, and with a field or value that is not valid.
-3. A choice of `participants` or of its editors also records the assignees that were shown. An assignment that nobody in charge has seen gives no right.
+3. A choice of `participants` or of its editors also records the assignees that were shown. An assignment that nobody in charge has seen gives no right. Every line with `assignees` also says who still waits.
 4. A rename or a deletion counts on this device at once. If the disk refuses its line, it is tried again after 2 seconds, then after 10, then every 60, and once more when Identity is unloaded.
 
 ### Whose lines count
@@ -183,11 +184,13 @@ A line counts only in a file with the login of its `actor`. Nothing that somebod
 | --- | --- |
 | `permission`, `editors` | The page's owner and the admins; an earlier owner, for the time before they handed the page on |
 | `owner` | Whoever hands the page on, or an admin |
-| `assignees`, `move`, `delete` | Whoever could edit the page at that point |
+| `assignees`, `waiting`, `move`, `delete` | Whoever could edit the page at that point |
 | `priority`, `decisionId`, `documentId`, `restore` | Everybody |
 
 1. An earlier owner can only narrow. Every way in which the page may have come to its present owner is worked out by itself, and the strictest result counts. So nobody opens a page by claiming that it was once theirs.
 2. A restriction therefore stays when the page changes hands. An editor whom an earlier owner took out stays out, and one whom only the earlier owner let in waits until the new owner names them. A hand-over by an admin changes nobody's right.
+   - An assignee whom only the earlier owner had chosen moves to `waiting`. No function that decides about rights reads this list. The page and its to-dos stay on that member's lists, marked on the Board and in the page's permission dialog.
+   - They are an assignee again when the owner or an admin confirms them there or makes them an editor, when somebody who may edit the page assigns it to them, or when the page is opened to the team.
 3. The next change of `permission` or `editors` records both as the page showed them, and that settles it. An admin who limits somebody else's page to its participants always records the editors shown, so these stay when the page changes hands.
 4. An owner who was entered by hand starts anew: what the earlier one had set no longer counts.
 5. With more than 200 possible ways the page counts as `owner` until its owner or an admin chooses again.
