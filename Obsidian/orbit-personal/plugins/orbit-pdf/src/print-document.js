@@ -56,6 +56,9 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (v, d) => { const n = typeof v === "number" ? v : parseFloat(v); return Number.isFinite(n) ? n : d; };
 const mm = v => `${Math.round(v * 1e3) / 1e3}mm`;
 const qStr = s => `"${`${s}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, "\\a ")}"`;
+const FONT_KEYWORD = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|BlinkMacSystemFont)$/i;
+const fontList = s => `${s || ""}`.replace(/[;{}<>]/g, "").split(",").map(x => x.trim()).filter(Boolean)
+  .map(x => (/^(["']).*\1$/.test(x) || FONT_KEYWORD.test(x) ? x : qStr(x.replace(/["']/g, "").trim()))).join(", ");
 const normH = s => `${s || ""}`.replace(/[#|^:%[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 const settingsKey = ({ openAfterExport, multiMode, lastDir, replaceBuiltin, ...r }) => JSON.stringify(r);
 const dirOf = u => { const c = `${u || ""}`.split(/[?#]/)[0]; return c.slice(0, c.lastIndexOf("/") + 1); };
@@ -125,7 +128,7 @@ function fitZoom(room, widthAt) {
 }
 
 function cjkFallbackFonts(custom) {
-  const v = `${custom || ""}`.replace(/[;{}<>]/g, "").trim();
+  const v = fontList(custom);
   if (v) return v;
   if (!Platform?.isMacOS) return "";
   let f = MAC_CJK[0];
@@ -517,7 +520,7 @@ class PrintDocument {
       this.copyStyles(Boolean(s.usePrintStyles)); this.sk = sk;
     }
     this.userS.textContent = s.customCss || "";
-    const fam = `${s.fontFamily || ""}`.replace(/[;{}<>]/g, "").trim(), fsz = num(s.fontSize, 0);
+    const fam = fontList(s.fontFamily), fsz = num(s.fontSize, 0);
     this.optS.textContent = (fam ? `body.pb{--font-text:${fam},${this.baseFont}!important}` : "") + (fsz > 0 ? `body.pb{--font-text-size:${clamp(fsz, 6, 72)}px!important}` : "");
     for (const p of this.patches) p.v ? sp(p.n, "font-family", p.v) : rp(p.n, "font-family");
     this.patches = [];
@@ -647,5 +650,5 @@ class PrintDocument {
 }
 
 module.exports = {
-  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, fitZoom, cjkFallbackFonts, fontChoices,
+  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, fitZoom, fontList, cjkFallbackFonts, fontChoices,
     PrintDocument, sheetCss, rewriteCssText };

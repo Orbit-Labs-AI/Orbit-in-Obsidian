@@ -51,6 +51,17 @@ describe("what is wider than the page", () => {
   });
 });
 
+describe("a font typed by name", () => {
+  it("is used whatever signs its name holds, alone or in a list", async () => {
+    const { host, plugin } = await printedNote(), { cjkFallbackFonts, fontList } = plugin.internals;
+    assert.equal(cjkFallbackFonts("M+ 1p"), '"M+ 1p"');
+    assert.equal(fontList(`Lato 2.0, 'Songti SC', "PingFang SC", serif`), `"Lato 2.0", 'Songti SC', "PingFang SC", serif`);
+    assert.equal(fontList('"Half typed; }'), '"Half typed"');
+    assert.equal(fontList(" , "), "");
+    await host.dispose();
+  });
+});
+
 describe("links in the PDF", () => {
   it("lead from an embedded note to its own headings on the page and its own neighbours", async () => {
     const { host, job, page } = await printedNote(`<h2 data-heading="Part">Part</h2>
