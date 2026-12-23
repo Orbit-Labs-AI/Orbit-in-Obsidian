@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { createRandom } from "../../orbit-testkit/random.mjs";
 import { createRequire } from "node:module";
 
 import { createTeam, page, DAY, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
@@ -19,16 +20,17 @@ const kinds = device => device.rows().map(row => row.kind + " " + (row.sender ||
 const MENTION = "mention alice " + PLAN;
 const EDIT = "edit alice " + PLAN;
 
-function comment(at, patch) {
-  const entityId = randomUUID();
+function comment(uuid, at, patch) {
+  const entityId = uuid();
   const place = patch.anchor ? { taskId: "", documentId: entityId } : {};
-  const event = { schema: 1, id: randomUUID(), entity: "comment", entityId, actor: "alice", at: new Date(at).toISOString(), parents: [], patch: { owner: "alice", deleted: false, ...place, ...patch } };
+  const event = { schema: 1, id: uuid(), entity: "comment", entityId, actor: "alice", at: new Date(at).toISOString(), parents: [], patch: { owner: "alice", deleted: false, ...place, ...patch } };
   return { id: event.entityId, change: { ["Agent/collaboration/events/" + event.id + ".json"]: JSON.stringify(event) } };
 }
 const reasons = device => device.rows().map(row => row.reason).sort();
 
 async function pendingReply(t, { failures = 2, onWarm, text = "The new one." } = {}) {
-  const [parent, task] = [randomUUID(), randomUUID()];
+  const { uuid } = createRandom();
+  const [parent, task] = [uuid(), uuid()];
   const known = { values: { owner: "bob", text: "Which index?", taskId: task, deleted: false }, history: [] };
   let attempts = 0, warm = false;
   const team = createTeam(t, { files });
@@ -43,7 +45,7 @@ async function pendingReply(t, { failures = 2, onWarm, text = "The new one." } =
       return 1;
     },
   } });
-  const reply = comment(team.clock.now(), { text, parentId: parent, taskId: task });
+  const reply = comment(uuid, team.clock.now(), { text, parentId: parent, taskId: task });
   team.commit("alice", reply.change);
   await bob.pulled();
   assert.deepEqual(bob.rows(), []);
@@ -107,8 +109,9 @@ describe("a Git command that fails while Notify reads the team's changes", () =>
     const bob = await team.ready("bob");
     const failure = bob.commands.fail("blame", { about: "Notes/bob.md" });
     const from = text.indexOf("Bob wrote");
-    const anchored = comment(team.clock.now(), { text: "Why?", anchor: captureAnchor("Notes/bob.md", text, { from, to: from + 20 }) });
-    const plain = comment(team.clock.now(), { text: "@小鲍 please look.", taskId: randomUUID() });
+    const { uuid } = createRandom();
+    const anchored = comment(uuid, team.clock.now(), { text: "Why?", anchor: captureAnchor("Notes/bob.md", text, { from, to: from + 20 }) });
+    const plain = comment(uuid, team.clock.now(), { text: "@小鲍 please look.", taskId: uuid() });
     team.commit("alice", { ...anchored.change, ...plain.change });
     await bob.pulled();
     assert.equal(failure.met, 1);
@@ -198,7 +201,7 @@ describe("a Git command that fails while Notify reads the team's changes", () =>
       about: "Notes/bob.md", times: 99, failure: () => Object.assign(new Error("stdout maxBuffer length exceeded"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
     });
     const from = text.indexOf("Bob wrote");
-    const event = comment(team.clock.now(), { text: "Why?", anchor: captureAnchor("Notes/bob.md", text, { from, to: from + 20 }) });
+    const event = comment(createRandom().uuid, team.clock.now(), { text: "Why?", anchor: captureAnchor("Notes/bob.md", text, { from, to: from + 20 }) });
     team.commit("alice", event.change);
     await bob.pulled();
     assert.deepEqual(reasons(bob), ["git-failed"]);

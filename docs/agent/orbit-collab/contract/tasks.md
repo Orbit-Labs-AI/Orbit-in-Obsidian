@@ -49,7 +49,7 @@ In the index an item is a `task`, `todo`, `document-task`, `mention` or `request
 ## IDs
 
 1. An item without a lasting ID is known by its path and text, and gets another ID when one of them changes. Nobody should store such an ID.
-2. Orbit writes a lasting one before it changes an item, turns it into a task, or attaches a comment or a decision to it. **Link to task** writes none, so such a link ends when the text or the path changes.
+2. Orbit writes a lasting one before it changes an item, turns it into a task or links it to one, or attaches a comment or a decision to it. If the page cannot take the ID, **Convert to task** and **Link to task** go on without it and say why; such a link ends when the text or the path changes.
 3. It stands behind the item's own text as `^orbit-<uuid>`. If the block has an ID already, that one stays, and `<!-- orbit-id:<uuid> -->` stands in front of it. A quote or callout gets `<!-- orbit-container-id:<uuid> -->`. A whole page gets it in its shared record (the page `people-and-pages`) and does not change.
 4. An ID names one item only. Obsidian opens a quote, or a list item with all in it, by one ID; an item inside therefore gets the comment when there is one. `source.blockId` is the item's own ID, `source.linkId` the one that opens it in Obsidian: links use the second.
 5. Where the ID could not be read back as the item's own, for example in an open code example, nothing is changed and the member is told.
@@ -192,6 +192,8 @@ All changes that Board makes, also for other plugins, go through `writeTask`:
 5. The changes of a device are made in the order in which they were asked for. When one concerns several tasks, all are checked before the first is written; if a later one fails, the message says that a part was saved.
 6. A control is locked for the same reason, and with the same words, as the change would be refused.
 
+A dialog of Board with fields belongs to the account that opened it (`showToAuthor` in `orbit-core/collab/open-draft.js`). Another account sees one sentence instead of the fields, and they are there again when the author is back. An account that cannot be read changes nothing. Task details keep the words that are still being typed for each account. If another account closes the dialog, **Undo** stays until the author uses it or somebody dismisses it.
+
 ## Relations
 
 1. A task has one parent (`parentId`), prerequisites (`blockedBy`) and related tasks (`related`). Only what a change adds is checked; taking away is never refused.
@@ -272,7 +274,7 @@ Of Orbit Identity, in `api.workspace`:
 | `snapshot()` | All items as they are now, with `get`, `has` and `changes(since)` |
 | `createTask(values, id, options)` | A task. `children` makes subtasks: at most 100 of `{ id }` or `{ title }`, each with its own result |
 | `updateTask(id, patch, options)`, `toggleTask(id, expectedHeads)` | The changed task. `expectedHeads` refuses when the task has changed since |
-| `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link)` | The task of a mention |
+| `promote(id, values, { notes })`, `linkMention(id, taskId, expectedHeads, link, { notes })` | The task of a mention. `notes` gets the reason when the page could not take the ID |
 | `updateDocument(path, patch, expectedHash, { policyRevision })` | A change of a page's fields |
 | `setAside()`, `recheck(paths)` | The pages that are set aside, with stage, line and reason; reads them again |
 | `boardLayout()`, `setBoardLayout({ nodes })`, `exportCanvas(ids, { title })` | Positions, their change, a canvas |

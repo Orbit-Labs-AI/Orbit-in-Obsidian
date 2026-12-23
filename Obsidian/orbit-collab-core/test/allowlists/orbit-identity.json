@@ -28,21 +28,6 @@
       ".orbit-member-row-name"
     ]
   },
-  "stand-in-printing": {
-    "orbit-identity/test/aliases.test.cjs": [
-      "document doc",
-      "document this.ownerDocument",
-      "element Element"
-    ],
-    "orbit-identity/test/plugin.test.cjs": [
-      "app plugin.app",
-      "document this.ownerDocument",
-      "element Element"
-    ],
-    "orbit-identity/test/startup.test.cjs": [
-      "app app"
-    ]
-  },
   "store-file-removal": {
     "orbit-identity/src/maintenance.js": [
       "adapter.remove(…)"

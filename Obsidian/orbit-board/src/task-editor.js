@@ -11,13 +11,13 @@ const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy, short,
   taskTitle, friendly, fileName, sourceMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
-  changedFields, changedElsewhere, renderConflicts, canShowStatus, errorText, localDay, options, kitControls,
+  changedFields, changedElsewhere, renderConflicts, canShowStatus, errorText, unpinnedText, localDay, options, kitControls,
   adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath,
   noteAccessRefusal, taskCreateTargetPath,
 } = require("./ui");
 const { shownOf, asStored } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
-const { writeTask, createTask } = require("./task-write");
+const { writeTask, eachTask, createTask } = require("./task-write");
 const {
   BoardModal, kitButton, kitField, sortableList, draftTasks, relatedLinkState, removeRelation, relatedTasks,
 } = require("./modals");
@@ -72,10 +72,10 @@ class TaskEditorModal extends BoardModal {
   }
 
   onOpen() {
-    this.draftActor = this.plugin.provider()?.getActor();
     this.showError = () => this.updateLive();
     this.render();
     this.watch(() => this.updateLive());
+    this.showToAuthor();
   }
 
   supports(field) {
@@ -545,6 +545,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   showCreated(reason) {
+    this.authorOnly.end();
     for (const n of [...this.contentEl.children]) if (n !== this.hero) n.remove();
     const done = kitControls().banner(this.contentEl, {
       tone: "success",
@@ -552,10 +553,7 @@ class TaskEditorModal extends BoardModal {
       text: t("Created task “{title}”", { title: plainTitleOf(this.created) }),
     }).el;
     done.classList.add("orbit-board-dialog-status");
-    element(this.contentEl, "p", "orbit-board-convert-note").textContent = t(
-      "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.",
-      { reason: errorText(new Error(reason)).replace(/[。.]+$/u, "") },
-    );
+    element(this.contentEl, "p", "orbit-board-convert-note").textContent = unpinnedText(reason);
     const { end } = this.footer(), id = this.created.id;
     kitButton(end, "Open details", () => { this.close(); void this.plugin.run("Open details", () => this.plugin.openTask(id)); }, { mods: ["quiet"] });
     this.primary = kitButton(end, "Close", () => this.close(), { mods: ["primary"] });
@@ -584,7 +582,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   takeDraft(draft) {
-    if (this.saving || this.unsaved()) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
+    if (this.saving || this.unsaved() || this.authorOnly.away) throw new Error("This mention is open in another dialog. Finish or close that dialog, then choose Undo again.");
     this.restore(draft);
   }
 
@@ -725,11 +723,11 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
-      const kept = [];
-      for (const id of this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o))) {
-        await removeRelation(this.plugin, "related", this.id, id).catch(err => { kept.push(errorText(err)); });
-      }
-      if (kept.length) announce(this.plugin, kept.join(" "), "error");
+      const kept = [], unlinked = this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o));
+      const left = await eachTask(this.plugin, unlinked, (id, actor) => removeRelation(this.plugin, "related", this.id, id, actor), {
+        actor: this.draftActor, failed: err => { kept.push(errorText(err)); },
+      });
+      if (left || kept.length) announce(this.plugin, [...kept, left].filter(Boolean).join(" "), "error");
       this.saved = true;
       this.close();
     } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }

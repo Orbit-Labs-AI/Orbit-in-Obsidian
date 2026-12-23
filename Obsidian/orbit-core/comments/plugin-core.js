@@ -742,8 +742,15 @@ class CommentsCorePlugin extends Plugin {
 
   async captureActive(sel = true) {
     const v = this.activeMarkdown();
-    return v?.editor && v.getMode?.() !== "preview" ? this.captureEditor(v.editor, v, sel) : this.captureDocument(v);
+    return sel ? this.captureFrom(v) : this.captureView(v, false);
   }
+
+  async captureFrom(view) {
+    const tb = this.toolbars.get(view?.contentEl?.ownerDocument), snap = tb?.snapshot;
+    return snap && (snap.path === view.file?.path || view.contentEl.contains(snap.element)) ? tb.activate() : this.captureView(view, true);
+  }
+
+  async captureView(v, sel) { return v?.editor && v.getMode?.() !== "preview" ? this.captureEditor(v.editor, v, sel) : this.captureDocument(v); }
 
   async captureDocument(view) {
     if (!view?.file) throw new Error("Open a Markdown document first.");

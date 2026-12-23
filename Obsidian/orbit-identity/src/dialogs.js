@@ -206,6 +206,7 @@ class MemberCardModal extends IdentityModal {
     this.watch(() => this.render());
     inp.focus?.();
     inp.select?.();
+    this.showToAuthor();
   }
   render() {
     const actor = this.plugin.getActor();
@@ -333,6 +334,7 @@ class NewNoteModal extends IdentityModal {
     this.watch(() => this.render());
     this.titleInput.focus?.();
     this.titleInput.select?.();
+    this.showToAuthor();
   }
   folders() {
     if (!this.folderList) {
@@ -382,7 +384,7 @@ class NewNoteModal extends IdentityModal {
   }
   async create() {
     await this.plugin.access?.ready?.();
-    const actor = this.plugin.getActor();
+    const actor = this.authorOnly.author;
     const p = this.path;
     const problem = actor ? this.pathProblem() : "";
     if (problem) { this.errorEl.setText(problem); return null; }
@@ -510,6 +512,7 @@ class DocumentPolicyModal extends IdentityModal {
     this.saveButton.disabled = true;
     this.refs.push(this.app.workspace.on(DOCUMENTS_CHANGED, () => { if (!this.base && !this.closed) void this.load(); }));
     this.refs.push(this.app.workspace.on("orbit-access:changed", () => this.updateHint()));
+    this.showToAuthor();
     void this.load();
   }
   async read() {
@@ -541,7 +544,7 @@ class DocumentPolicyModal extends IdentityModal {
   }
   render() {
     if (!this.base || this.closed) return;
-    const actor = this.plugin.getActor();
+    const actor = this.authorOnly.author;
     const members = this.plugin.getMembers();
     const owner = this.base.owner;
     const verdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: this.base });
@@ -652,7 +655,8 @@ class DocumentPolicyModal extends IdentityModal {
   }
   async save(patch) {
     await this.plugin.access?.ready?.();
-    const { frontmatter, doc } = await this.read(), actor = this.plugin.getActor(), shown = JSON.stringify(this.base);
+    const { frontmatter, doc } = await this.read(), { author: actor } = this.authorOnly, shown = JSON.stringify(this.base);
+    if (this.plugin.getActor() !== actor) fail("Your Git identity changed. Review it and try again.");
     this.refreshDraft(doc);
     this.plugin.access?.assert?.("edit", this.file.path, { actor, doc });
     assertCanEdit(doc, actor, patch);

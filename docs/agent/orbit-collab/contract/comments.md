@@ -126,7 +126,7 @@ A passage is followed through every committed version of its page, from the vers
 ## Drafts and sending
 
 1. A draft belongs to its author and to its page or thread from the moment it is begun. Only this decides later, never the page or the account on the screen.
-2. The page is known by its document ID, else by its path and the last departure from it that Git knew (`api.moves.leftFrom`). **Send** goes to the page wherever it is now, and says so if that is another place. If the page is nowhere for certain, nothing is sent and the words stay. A page with the old name offers them with a warning. A page that was moved and then deleted still counts as standing at its last name, also when another page has that name now.
+2. The page is known by its document ID, else by its path and the last departure from it that Git knew (`api.moves.leftFrom`). **Send** goes to the page wherever it is now, and says so if that is another place. If the page is nowhere for certain, nothing is sent and the words stay. A page with the old name offers them with a warning. A page that was deleted is nowhere, also when another page has one of its names now; a page that was renamed and renamed back is still the same page.
 3. If the page changed while the member wrote, the comment goes to the same words when they stand at one certain place. Otherwise it is refused and the words stay.
 4. A comment has its ID before it is sent, so a second attempt never writes it twice.
 5. A refused comment is back in its card with the reason. A refused reply is back in the reply box if that is empty; else it stays in the thread with **Retry** and **Edit**, as does a reply that was on its way when Obsidian closed. If the card or the thread is not on the screen, a notice offers **Open**, for a task or a decision a copy.
@@ -187,7 +187,9 @@ The same rules hold in comments and in notes.
 | **This comment changed while you were editing it. Compare your text with the latest version, then save again.** | Drafts, rule 8 |
 | **What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.** | Drafts, rule 9 |
 
-The diagnostics name the cause: `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`. When an agent's selector is refused, `detail` is `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` or `ORBIT_COMMENT_SELECTOR_NOT_FOUND`.
+The diagnostics name the cause: `comments.read-failed`, `comments.place-failed`, `comments.follow-failed`, `comments.hints-write-failed`, `comments.thread-failed`, `changes.read-failed`.
+
+When a comment request of an agent is refused, nothing was written, and the code says why: `CONFLICT` when the comment, its thread, its page or the own reaction changed after it was read, or the thread is resolved; `FORBIDDEN` when the operator may not do it; `NOT_FOUND` when the comment or the quoted passage does not exist (`detail`: `ORBIT_COMMENT_SELECTOR_NOT_FOUND`); `INVALID_ARGUMENT` when the request itself is wrong, such as a quote that stands at several places (`detail`: `ORBIT_COMMENT_SELECTOR_AMBIGUOUS`).
 
 ## Interface
 

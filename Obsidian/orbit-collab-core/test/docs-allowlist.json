@@ -1,35 +1,5 @@
 {
   "names": {
-    "Obsidian/orbit-core/README.md": {
-      "unknown file: projects.css": 1
-    },
-    "Obsidian/orbit-core/README.zh-CN.md": {
-      "unknown file: projects.css": 1
-    },
-    "Obsidian/orbit-decisions/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-decisions/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-identity/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-identity/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-notify/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-notify/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-sync/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-sync/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
     "README.md": {
       "build outside Older builds: 0.1.0-dev.18": 1
     },
@@ -61,33 +31,16 @@
       "build outside Older builds: 0.1.0-dev.6": 2,
       "build outside Older builds: 0.1.0-dev.7": 1
     },
-    "docs/agent/orbit-collab/architecture-and-contracts.md": {
-      "build outside Older builds: 0.1.0": 2,
-      "build outside Older builds: 0.1.0-dev.10": 1,
-      "build outside Older builds: 0.1.0-dev.12": 2,
-      "build outside Older builds: 0.1.0-dev.20": 3,
-      "unknown file: projects.css": 1
-    },
     "docs/agent/orbit-collab/documentation-maintenance.md": {
       "unknown identifier: MAY": 1,
       "unknown identifier: MUST": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: core_runtime": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1,
       "unknown identifier: sync_engine": 1
     },
-    "docs/agent/orbit-collab/platform-notes.md": {
-      "unknown file: diagrams/src/pele.js": 1,
-      "unknown key: obsidian.asar": 1
-    },
     "docs/human/en-US/README.md": {
       "build outside Older builds: 0.1.0-dev.20": 2
-    },
-    "docs/human/en-US/orbit-collab/architecture.md": {
-      "build outside Older builds: 0.1.0-dev.10": 1,
-      "build outside Older builds: 0.1.0-dev.11": 1,
-      "build outside Older builds: 0.1.0-dev.20": 1
     },
     "docs/human/en-US/orbit-collab/collaboration-workflows.md": {
       "build outside Older builds: 0.1.0": 1,
@@ -115,7 +68,6 @@
     "docs/human/en-US/orbit-collab/navigation-and-content.md": {
       "build outside Older builds: 0.1.0-dev.19": 1,
       "build outside Older builds: 0.1.0-dev.20": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1
     },
@@ -124,11 +76,6 @@
     },
     "docs/human/zh-CN/README.md": {
       "build outside Older builds: 0.1.0-dev.20": 2
-    },
-    "docs/human/zh-CN/orbit-collab/architecture.md": {
-      "build outside Older builds: 0.1.0-dev.10": 1,
-      "build outside Older builds: 0.1.0-dev.11": 1,
-      "build outside Older builds: 0.1.0-dev.20": 1
     },
     "docs/human/zh-CN/orbit-collab/collaboration-workflows.md": {
       "build outside Older builds: 0.1.0": 1,
@@ -156,7 +103,6 @@
     "docs/human/zh-CN/orbit-collab/navigation-and-content.md": {
       "build outside Older builds: 0.1.0-dev.19": 1,
       "build outside Older builds: 0.1.0-dev.20": 1,
-      "unknown identifier: classDiagram": 1,
       "unknown identifier: erDiagram": 1,
       "unknown identifier: sequenceDiagram": 1
     },
@@ -208,18 +154,10 @@
       "code: [] / [\".docx\"]": 1,
       "numbers: [0.1.0 20 2026] / [0.1.0 10 20 2026]": 1
     },
-    "Obsidian/orbit-core/README.md": {
-      "code: [\"--check\",\"--fix\",\".css\",\"<suite version>+<BUILD>\",\"BUILD\",\"BUILD\",\"ascii.mjs\",\"build/\",\"bundler.mjs\",\"comments.mjs\",\"install-lib.mjs\",\"outputs.mjs\",\"readBuildLabel\",\"styles.css\"] / [\"--check\",\"--fix\",\".css\",\"<套件版本>+<BUILD>\",\"BUILD\",\"BUILD\",\"ascii.mjs\",\"build/\",\"bundler.mjs\",\"comments.mjs\",\"install-lib.mjs\",\"outputs.mjs\",\"readBuildLabel\",\"styles.css\"]": 1,
-      "code: [\"doc-ast.js\",\"fences.js\",\"frontmatter.js\",\"markdown.js\",\"markdown/\",\"safe-markdown.js\"] / [\"%%\",\"doc-ast.js\",\"fences.js\",\"frontmatter.js\",\"markdown.js\",\"markdown/\",\"safe-markdown.js\"]": 1,
-      "numbers: [24] / []": 1
-    },
     "Obsidian/orbit-decisions/CHANGELOG-0.0.md": {
       "code: [] / [\".docx\"]": 1,
       "numbers: [2] / []": 1,
       "numbers: [3] / []": 1
-    },
-    "Obsidian/orbit-decisions/README.md": {
-      "numbers: [2] / []": 1
     },
     "Obsidian/orbit-identity/CHANGELOG-0.0.md": {
       "code: [\"@\",\"@\",\"@al\",\"@all\",\"@all\",\"@所有人\"] / [\"@\",\"@\",\"@al\",\"@all\",\"@all\"]": 1,
@@ -227,33 +165,11 @@
       "numbers: [2 2] / [2]": 1,
       "numbers: [3] / []": 1
     },
-    "Obsidian/orbit-identity/README.md": {
-      "code: [\"Archive this document with what belongs to it\",\"Restore this archived document with what went with it\"] / [\"连同关联内容一起归档当前文档\",\"连同关联内容一起恢复此归档文档\"]": 1,
-      "code: [\"Create attributed Markdown note\"] / [\"创建带署名的 Markdown 笔记\"]": 1,
-      "code: [\"Edit my alias\"] / [\"编辑我的别名\"]": 1,
-      "code: [\"Make text narrower\",\"Make text wider\",\"Reset text width\"] / [\"加宽正文\",\"缩窄正文\",\"重置正文宽度\"]": 1,
-      "code: [\"Normalize all document properties\",\"Normalize document properties\"] / [\"规范化全部文档属性\",\"规范化当前文档属性\"]": 1,
-      "code: [\"Open identity and collaboration status\"] / [\"打开身份与协作状态\"]": 1,
-      "code: [\"Open the getting started guide\",\"Show me around: a tour of the interface\"] / [\"带我逛逛：界面导览\",\"打开新手指南\"]": 1,
-      "code: [\"Owners and permissions of this note\"] / [\"当前笔记的负责人与权限\"]": 1,
-      "code: [\"Rebuild caches and clean up\"] / [\"重建缓存与清理\"]": 1,
-      "code: [\"Set document priority and permission\"] / [\"设置文档优先级与权限\"]": 1,
-      "numbers: [12] / []": 1
-    },
     "Obsidian/orbit-notify/CHANGELOG-0.0.md": {
       "code: [\"Agent/collaboration/accounts/<login>/notify--<device>.json\"] / [\"Agent/collaboration/accounts/<login>/notify--<设备>.json\"]": 1,
       "numbers: [1] / [1 1]": 1,
       "numbers: [24] / [1 24]": 1,
       "numbers: [] / [1 4]": 1
-    },
-    "Obsidian/orbit-notify/README.md": {
-      "code: [\"stats-cache/days-v1.json\"] / [\".gitignore\",\"stats-cache/days-v1.json\"]": 1,
-      "numbers: [0.1.0 20 6] / [0.1.0 20]": 1,
-      "numbers: [1 12 6] / [1]": 1
-    },
-    "Obsidian/orbit-sync/README.md": {
-      "code: [\"*.tmp\",\".gitignore\",\"OC-33 A\",\"私有/\"] / [\"*.tmp\",\"OC-33 A\",\"私有/\"]": 1,
-      "numbers: [3] / []": 1
     },
     "Obsidian/split-explorer/CHANGELOG-0.0.md": {
       "code: [\"(archived YYYY-MM-DD)\",\"(归档 YYYY-MM-DD)\",\"Archive\",\"Archive/<their path>\"] / [\"(archived YYYY-MM-DD)\",\"(归档 YYYY-MM-DD)\",\"Archive\",\"Archive/<原路径>\"]": 1,
@@ -274,28 +190,11 @@
     "docs/agent/orbit-collab/agent-bridge-reference.md": {
       "missing docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md": 1
     },
-    "docs/agent/orbit-collab/architecture-and-contracts.md": {
-      "missing docs/agent/orbit-collab/architecture-and-contracts.zh-CN.md": 1
-    },
     "docs/agent/orbit-collab/documentation-maintenance.md": {
       "missing docs/agent/orbit-collab/documentation-maintenance.zh-CN.md": 1
     },
-    "docs/agent/orbit-collab/platform-notes.md": {
-      "missing docs/agent/orbit-collab/platform-notes.zh-CN.md": 1
-    },
     "docs/human/en-US/README.md": {
       "numbers: [10] / []": 1
-    },
-    "docs/human/en-US/orbit-collab/architecture.md": {
-      "code: [\".obsidian/plugins/\"] / []": 1,
-      "code: [\"Collaboration/state/accounts/<login>/\",\"identity--<device>.json\",\"notify--<device>.json\",\"workspace--<device>.json\"] / [\"Collaboration/state/accounts/<登录名>/\"]": 1,
-      "code: [\"\\\"auto\\\"\",\"Collaboration/\",\"Tools/obsidian/\"] / [\"Collaboration/\",\"Tools/obsidian/\"]": 1,
-      "code: [\"innerHTML\"] / []": 1,
-      "code: fence mermaid 52d68dc2bc33 / fence mermaid 4a80fabb68fa": 1,
-      "code: fence mermaid d9aaefdf6476 / fence mermaid 70cb6ea876ad": 1,
-      "code: fence mermaid f468190466e2 / fence mermaid 983540641fcd": 1,
-      "numbers: [1 1 2 2 3 3] / [1 2 3]": 1,
-      "numbers: [2] / []": 1
     },
     "docs/human/en-US/orbit-collab/collaboration-workflows.md": {
       "code: [\"@all\",\"@login\"] / [\"@all\",\"@登录名\"]": 1,
@@ -921,6 +820,7 @@
       "bold: The dialog.": 1,
       "bold: The item (0.1.0-dev.12).": 1,
       "bold: The kit sweep": 1,
+      "bold: The list is never empty, and nobody is on it whom no maintainer named (0.1.0-dev.23).": 1,
       "bold: The maintainer chain (0.1.0-dev.12).": 1,
       "bold: The maintainers' shared step.": 1,
       "bold: The migration.": 1,
@@ -1086,15 +986,12 @@
       "bold: `remindersEnabled: true`": 1,
       "bold: `renderDiscussion(parent, options)`": 1,
       "bold: `renderTrajectory(parent, timeline, {app, close})`": 1,
-      "bold: `resolve(path, {since, sure})`": 1,
       "bold: `reveal.js`": 1,
       "bold: `stats.js`": 1,
       "bold: `status().holds`": 1,
-      "bold: `status(path)`": 1,
       "bold: `status: review`": 1,
       "bold: `task-graph.js`": 1,
       "bold: `task.create` with `children` (0.1.0-dev.5).": 1,
-      "bold: `trail(path, {since, gone, slack})`": 1,
       "bold: `ui-charts.js`": 1,
       "bold: `ui-kit.js`": 1,
       "bold: `ui-widgets.js`": 1,
@@ -1152,121 +1049,6 @@
       "bold: 自上次查看": 1,
       "bold: 自上次查看以来": 1
     },
-    "Obsidian/orbit-core/README.md": {
-      "bold: One-way dependency direction.": 1,
-      "bold: Orbit in Obsidian Personal": 1,
-      "bold: Shared across product lines.": 1,
-      "bold: Zero runtime npm packages.": 1,
-      "bold: [Orbit in Obsidian Documentation Library](../../docs/README.md)": 1,
-      "bold: [Orbit in Obsidian Team](../orbit-collab-core/README.md)": 1,
-      "bold: not": 1
-    },
-    "Obsidian/orbit-core/README.zh-CN.md": {
-      "bold: Orbit in Obsidian 个人效率版": 1,
-      "bold: [Orbit in Obsidian 团队协作版](../orbit-collab-core/README.zh-CN.md)": 1,
-      "bold: [Orbit in Obsidian 文档库](../../docs/README.md)": 1,
-      "bold: 不是": 1,
-      "bold: 单向依赖原则。": 1,
-      "bold: 跨产品线复用。": 1,
-      "bold: 零第三方运行时依赖。": 1
-    },
-    "Obsidian/orbit-decisions/README.md": {
-      "bold: Auditability & archiving": 1,
-      "bold: Deterministic Format 2 tallying": 1,
-      "bold: Embedded detail pane (`OC-39`)": 1,
-      "bold: Fast inline creation": 1,
-      "bold: Page links": 1,
-      "bold: Proposals from Board": 1,
-      "bold: Unsaved words": 1,
-      "bold: Voting after an edit": 1
-    },
-    "Obsidian/orbit-decisions/README.zh-CN.md": {
-      "bold: 从看板提出决策": 1,
-      "bold: 决策溯源与归档": 1,
-      "bold: 将列表转为投票": 1,
-      "bold: 投票内容有变时": 1,
-      "bold: 看板内嵌详情视图（`OC-39`）": 1,
-      "bold: 确定性格式二计票规则": 1,
-      "bold: 行内零摩擦发起投票": 1,
-      "bold: 还没保存的文字": 1
-    },
-    "Obsidian/orbit-identity/README.md": {
-      "bold: Canonical seven properties (`OC-36 B`)": 1,
-      "bold: Document lifecycle & attachment manifest": 1,
-      "bold: Folder owners & edit permissions": 1,
-      "bold: GitHub identity & aliases": 1,
-      "bold: Page reviews": 1,
-      "bold: Text width, onboarding & shared host": 1
-    },
-    "Obsidian/orbit-identity/README.zh-CN.md": {
-      "bold: GitHub 成员识别与别名": 1,
-      "bold: 严格七属性与自动署名（`OC-36 B`）": 1,
-      "bold: 文档生命周期与附件清单": 1,
-      "bold: 正文行宽、新手导览与宿主底座": 1,
-      "bold: 目录负责人与编辑护栏": 1,
-      "bold: 页面审阅": 1
-    },
-    "Obsidian/orbit-notify/README.md": {
-      "bold: Board-aligned inbox sections (`OC-37 B`, `OC-38 B`)": 1,
-      "bold: Bulletin & 6-dimension Statistics Dashboard": 1,
-      "bold: ChangesView": 1,
-      "bold: Conflicts & Escalations": 1,
-      "bold: Copying discussion notifications": 1,
-      "bold: Direct routing & cross-device state (`OC-39`)": 1,
-      "bold: Escape": 1,
-      "bold: Full page review titles": 1,
-      "bold: Locked device files": 1,
-      "bold: Native OS banners & team notices": 1,
-      "bold: One tab with Orbit Board": 1,
-      "bold: Replies in the inbox": 1,
-      "bold: Review reports": 1,
-      "bold: Settings": 1,
-      "bold: Voting in the inbox": 1
-    },
-    "Obsidian/orbit-notify/README.zh-CN.md": {
-      "bold: ChangesView": 1,
-      "bold: Esc": 1,
-      "bold: 与 Orbit 看板共用一个标签页": 1,
-      "bold: 与看板 1:1 对齐的分区收件箱（`OC-37 B`、`OC-38 B`）": 1,
-      "bold: 可控系统横幅与团队公告": 1,
-      "bold: 团队动态与六维统计仪表盘": 1,
-      "bold: 在收件箱里回复": 1,
-      "bold: 在收件箱里投票": 1,
-      "bold: 复制讨论通知": 1,
-      "bold: 完整的页面审阅标题": 1,
-      "bold: 审阅报告": 1,
-      "bold: 本机文件被占用": 1,
-      "bold: 直达详情路由与跨设备状态（`OC-39`）": 1,
-      "bold: 设置": 1
-    },
-    "Obsidian/orbit-sync/README.md": {
-      "bold: Applying updates": 1,
-      "bold: Automated background Git cycles": 1,
-      "bold: Conflict cards & undo-safe live patching": 1,
-      "bold: Format-aware 3-way merging": 1,
-      "bold: Page permissions": 1,
-      "bold: Pause/Resume": 1,
-      "bold: Plugin updates": 1,
-      "bold: Review steps": 1,
-      "bold: Safety guardrails": 1,
-      "bold: Shared records": 1,
-      "bold: Shared settings": 1,
-      "bold: Team configuration & protected paths": 1
-    },
-    "Obsidian/orbit-sync/README.zh-CN.md": {
-      "bold: 共享记录保护": 1,
-      "bold: 共享设置": 1,
-      "bold: 可视化冲突卡片与保撤销热更新": 1,
-      "bold: 团队配置与维护者受控路径": 1,
-      "bold: 多重安全防线": 1,
-      "bold: 审阅操作": 1,
-      "bold: 应用更新": 1,
-      "bold: 按格式精准三路合并": 1,
-      "bold: 插件更新": 1,
-      "bold: 暂停/恢复同步": 1,
-      "bold: 静默自动同步循环": 1,
-      "bold: 页面权限": 1
-    },
     "README.md": {
       "bold: From the source.": 1,
       "bold: Obsidian plugins that turn a vault into a workspace, for a team or for one person.": 1,
@@ -1281,7 +1063,6 @@
       "bold: 把 Obsidian 笔记库变成工作空间的插件，团队和个人都能用。": 1
     },
     "docs/README.md": {
-      "bold: Architecture & Security / 架构设计与安全模型": 1,
       "bold: Complete Feature Catalog (Team & Personal) / 功能全景手册（双版本）": 1,
       "bold: Identity & Git Sync / 身份识别与同步引擎": 1,
       "bold: Library Index / 文档总目录": 1,
@@ -1310,58 +1091,6 @@
       "bold: before writing anything": 1,
       "bold: current `expectedHeads`": 2
     },
-    "docs/agent/orbit-collab/architecture-and-contracts.md": {
-      "bold: Board read model.": 1,
-      "bold: Change bus.": 1,
-      "bold: Commit & Bundle Integrity": 1,
-      "bold: Concurrent team file edits": 1,
-      "bold: DOM & Markdown Sanitization (`V3-01`, `V3-02`, `V3-13`)": 1,
-      "bold: Document discussions": 1,
-      "bold: End-to-end harness.": 1,
-      "bold: Frames.": 1,
-      "bold: Git-local & Ignored Plugin Caches": 1,
-      "bold: History after a pull.": 1,
-      "bold: Identity's startup stages catch and continue.": 1,
-      "bold: Installer Integrity (0.1.0)": 1,
-      "bold: Journal loads.": 1,
-      "bold: Journal writes": 1,
-      "bold: Loading and overlays.": 1,
-      "bold: Managed Board pages": 1,
-      "bold: Moving tabs.": 1,
-      "bold: Notify runs the feed first, then delivery,": 1,
-      "bold: OS Secret Storage (`app.secretStorage`)": 1,
-      "bold: Orbit Sync.": 1,
-      "bold: Page permissions": 1,
-      "bold: Page reviews": 1,
-      "bold: Per-Actor GitHub Isolation (`V3-19`)": 1,
-      "bold: Plugin setting conflicts": 1,
-      "bold: Protected and Hidden Paths": 1,
-      "bold: Read-only copying": 1,
-      "bold: Read/UI Degradation": 1,
-      "bold: Shared plugin config (`data.json`)": 1,
-      "bold: Split View": 1,
-      "bold: Split View sections": 1,
-      "bold: Startup.": 1,
-      "bold: Strict Seven-Property Page Invariant (OC-36 B)": 1,
-      "bold: Sync repository and outgoing checks": 1,
-      "bold: Team settings updates": 1,
-      "bold: Team-file verification": 1,
-      "bold: Text.": 1,
-      "bold: The reminder listing's key": 1,
-      "bold: The review overlay": 1,
-      "bold: The workspace.": 1,
-      "bold: Trust continuity": 1,
-      "bold: Unsent comments": 1,
-      "bold: Vault-scoped Local Storage (`app.saveLocalStorage`)": 1,
-      "bold: Windowed lists drawn in slices.": 1,
-      "bold: Workspace deltas.": 1,
-      "bold: Write Enforcement (`V2-COMP-06`)": 1,
-      "bold: `orbit-board`, `orbit-comments`, `orbit-decisions`, `orbit-diagrams`, `orbit-tweet-card`": 1,
-      "bold: `orbit-identity`": 1,
-      "bold: `orbit-notify`": 1,
-      "bold: `orbit-projects`": 1,
-      "bold: `orbit-split-explorer`": 1
-    },
     "docs/agent/orbit-collab/documentation-maintenance.md": {
       "bold: Agent specs": 1,
       "bold: Bilingual parity check": 1,
@@ -1379,73 +1108,8 @@
       "bold: Zero internal vault links": 1,
       "bold: `agent.mjs` operation, input field, or error code": 1
     },
-    "docs/agent/orbit-collab/platform-notes.md": {
-      "bold: A 304 has no `Link`.": 1,
-      "bold: A 304 names the tag without `W/`.": 1,
-      "bold: A plugin that fails to start stays registered.": 1,
-      "bold: A reload while a note has unsaved words can drop them.": 1,
-      "bold: A rename writes links at remembered positions.": 1,
-      "bold: A ribbon item's id contains its title.": 1,
-      "bold: A save marks the text as saved before it is written.": 1,
-      "bold: Attached images have signed addresses.": 1,
-      "bold: Check runs come 30 to a page.": 1,
-      "bold: Conditional requests can be ignored.": 1,
-      "bold: GraphQL lives at two places.": 1,
-      "bold: Hidden windows lose frames and timer precision.": 1,
-      "bold: Issue lists are paged by cursor.": 1,
-      "bold: Kept connections die during sleep.": 1,
-      "bold: Local storage is per vault and device.": 1,
-      "bold: Merges in the object database need Git 2.38.": 1,
-      "bold: Mobile has no Node modules.": 1,
-      "bold: Obsidian runs its file operations in one queue, and Git is not in it.": 1,
-      "bold: Obsidian's own folder menu items have no stable ids.": 1,
-      "bold: Occluded windows skip frames.": 1,
-      "bold: Output buffers.": 1,
-      "bold: Panes of one note copy whole texts to each other.": 1,
-      "bold: Path history.": 1,
-      "bold: Pele is a classic script loaded on demand (Obsidian 1.15).": 1,
-      "bold: Pele's class names are not a public interface.": 1,
-      "bold: Proactive authentication.": 1,
-      "bold: Quit is not plugin unload.": 1,
-      "bold: Renames.": 1,
-      "bold: Search answers carry no ETag.": 1,
-      "bold: Secret storage ids follow Obsidian's id rule.": 1,
-      "bold: Separate rate limits.": 1,
-      "bold: The CLI splits its socket input.": 1,
-      "bold: The file index can lag behind the disk.": 1,
-      "bold: The layout is read once, through `readWorkspaceFile`.": 1,
-      "bold: The low-speed limit.": 1,
-      "bold: Timers stop while macOS sleeps.": 1,
-      "bold: Token permissions.": 1,
-      "bold: `Component.unload` closes a plugin's views before `onunload`.": 1,
-      "bold: `exists()` answers no when the disk does not answer.": 1,
-      "bold: `onExternalSettingsChange` can run twice.": 1,
-      "bold: `performance.now()` runs on during sleep on Windows.": 1,
-      "bold: `requestUrl` uses Chromium's network stack; Node's `https` does not.": 1,
-      "bold: macOS's `/usr/bin/git` is a shim.": 1
-    },
     "docs/human/en-US/README.md": {
       "bold: Orbit in Obsidian": 1
-    },
-    "docs/human/en-US/orbit-collab/architecture.md": {
-      "bold: Automatic private isolation": 1,
-      "bold: Explicit provider ownership": 1,
-      "bold: Fail-closed write guards": 1,
-      "bold: Git-local & ignored caches": 1,
-      "bold: Honest absence instead of fake stubs": 1,
-      "bold: Hot-reload hash verification": 1,
-      "bold: Instant startup": 1,
-      "bold: Keep what ran": 1,
-      "bold: Maintainers in force at each commit": 1,
-      "bold: OS keychain & vault-local storage": 1,
-      "bold: Orbit Collab Core": 1,
-      "bold: Orbit Core": 4,
-      "bold: Orbit in Obsidian Personal": 1,
-      "bold: Per-actor GitHub isolation & DOM sanitization": 1,
-      "bold: Shared vault files": 1,
-      "bold: fail-closed": 1,
-      "bold: instant local plain-text ownership": 1,
-      "bold: structured, tamper-evident team coordination": 1
     },
     "docs/human/en-US/orbit-collab/collaboration-workflows.md": {
       "bold: @Agent": 1,
@@ -1786,8 +1450,7 @@
       "bold: Settings → Community plugins": 1,
       "bold: Status bar & right sidebar": 1,
       "bold: Structured team workflows without database lock-in": 1,
-      "bold: Track tasks on boards, comment in page margins, run a team vote, or read activity stats": 1,
-      "bold: Understand how the pieces fit together and how your data stays safe": 1
+      "bold: Track tasks on boards, comment in page margins, run a team vote, or read activity stats": 1
     },
     "docs/human/en-US/orbit-collab/navigation-and-content.md": {
       "bold: Activity and metric heatmaps (`heatmap`)": 1,
@@ -1843,27 +1506,6 @@
     },
     "docs/human/zh-CN/README.md": {
       "bold: Orbit in Obsidian": 1
-    },
-    "docs/human/zh-CN/orbit-collab/architecture.md": {
-      "bold: Git 本机目录与忽略缓存": 1,
-      "bold: Identity": 1,
-      "bold: Orbit Collab Core": 1,
-      "bold: Orbit Core": 4,
-      "bold: Orbit in Obsidian 个人效率版": 1,
-      "bold: 保留已运行的版本": 1,
-      "bold: 按成员隔离凭据与外部内容清洗": 1,
-      "bold: 按每个提交当时的维护者判断": 1,
-      "bold: 明确的提供方所有权": 1,
-      "bold: 毫秒级响应的本地纯文本所有权": 1,
-      "bold: 热重载哈希校验": 1,
-      "bold: 知识库共享文件": 1,
-      "bold: 私有目录自动隔离": 1,
-      "bold: 系统钥匙串与知识库本机存储": 1,
-      "bold: 结构化、可防篡改的多人协同治理": 1,
-      "bold: 诚实暴露缺失态而非伪造空桩": 1,
-      "bold: 越权写入默认拦截": 1,
-      "bold: 零阻塞启动": 1,
-      "bold: 默认拒绝（Fail-Closed）": 1
     },
     "docs/human/zh-CN/orbit-collab/collaboration-workflows.md": {
       "bold: @Agent": 1,
@@ -2212,7 +1854,6 @@
       "bold: Install-Orbit.command": 1,
       "bold: Obsidian 桌面端": 1,
       "bold: 一站式查阅双版本全部功能、入口与设置": 1,
-      "bold: 了解套件分层结构、离线收敛机制与安全边界": 1,
       "bold: 人类文稿与 Agent 空间清晰分区": 1,
       "bold: 右侧栏与左侧功能区": 1,
       "bold: 在多视图看板管理任务、发起页边审阅、组织投票或查看统计": 1,

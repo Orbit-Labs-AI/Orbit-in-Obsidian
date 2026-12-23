@@ -223,6 +223,7 @@ class SyncPanel extends Modal {
         for (const r of conflicts) p.renderConflictInto(list, r, { compact: true, onOpen: async () => { this.close(); await p.openConflict(r.id); } });
       });
     }
+    if (info.heldEmptied) add("emptied", info.heldEmptied, b => this.drawEmptied(b, info.heldEmptied));
     if (info.heldDeletes?.count) add("deletions", info.heldDeletes, b => this.drawDeletions(b, info.heldDeletes));
     if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) {
       const m = p.membersList().map(x => [x.id, x.label]);
@@ -305,6 +306,19 @@ class SyncPanel extends Modal {
         ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) })
         : t("Resumed by hand"));
     }
+  }
+  drawEmptied(box, { count, files }) {
+    const p = this.plugin, s = panelSection(box, t("Emptied files waiting for you"), count);
+    meta(s, t("These files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text until you decide. Restoring first saves the file as it is now to .git/orbit-sync/kept/."));
+    drawList(s, files, (r, { path, here, team }) => {
+      const sizes = { here: bytesText(here || 0), team: bytesText(team) };
+      r.classList.add("orbit-sync-choice");
+      kit.el(r, "span", "orbit-sync-list-path", path);
+      kit.el(r, "span", "orbit-sync-list-reason", here === null ? t("deleted here · {team} in the team's version", sizes) : t("{here} here · {team} in the team's version", sizes));
+      smallBtn(r, t("Restore the file"), this.act(() => p.restoreEmptied([path])), "restore-emptied", "");
+      smallBtn(r, t("Publish as it is"), this.act(() => p.publishEmptied([path])), "publish-emptied", "quiet danger");
+    }, { max: files.length, total: count });
+    if (count > 1) smallBtn(kit.el(s, "div", "orbit-sync-panel-actions"), t("Restore all {count}", { count }), this.act(() => p.restoreEmptied()), "restore-all-emptied", "primary");
   }
   drawDeletions(box, held) {
     const s = panelSection(box, t("Deletions waiting for you"), held.count), { count, records } = held;
@@ -857,6 +871,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         turnsLost: () => landing.turnsLost(),
         notes: this.notes,
         removals: require("../../orbit-core/collab/store-removals").storeRemovals(this.app),
+        onEmptied: ({ count }) => new Notice(t("{count} files came back empty or filled with zeros, as after a power cut in the middle of a save. The team keeps their text; decide in the sync status whether to restore them.", { count }), 15000),
         onDeletionsHeld: ({ count, records }) => new Notice(records
           ? t("{count} file(s) are missing on this device, {records} of them shared records of Orbit (comments, decisions, tasks) that Orbit did not remove. Nothing was deleted for the team. Restore them in the sync status, or confirm there that they were deleted on purpose.", { count, records })
           : t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count }), 15000),
@@ -867,7 +882,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessContext: () => this.accessContext(),
         moves: () => this.identity()?.moves,
         pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
-        verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
+        verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before, i.here),
         pulling: d => this.announcePulling(d),
         pulled: d => this.announcePulled(d),
         afterIntegrate: i => this.afterIntegrate(i),
@@ -888,15 +903,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
           return [this.identity()?.deviceId?.(), device].filter(i => typeof i === "string" && i);
         },
         onConflicts: () => this.queueConflicts(0),
-        onEditorKept: ({ path, folder }) => {
-          const note = path.split("/").pop().replace(/\.md$/i, "");
-          new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder: `${folder}/` }), 15000);
-        },
+        onEditorKept: ({ path, folder }) => this.tellKept(path, `${folder}/`),
         commitTrailer: s => trailerBlock(this._tracker ? this._tracker.sessionsFor(s, Date.now()) : []),
         afterCommit: (s, d) => { this._tracker?.committed(s); this.announceCommit(s, d); void this.configSync?.afterCommit?.(s, d)?.catch?.(() => {}); },
         hot: () => (this._presence ? this._presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()) : false),
       },
     }));
+  }
+  tellKept(path, folder = t("File recovery")) {
+    const note = path.split("/").pop().replace(/\.md$/i, "");
+    new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder }), 15000);
   }
   openPaths() {
     const out = new Set(), add = p => { if (typeof p === "string" && p) out.add(p); };
@@ -1211,7 +1227,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   statusInfo() {
     const e = this.engine?.status() || {
       state: this.engine === undefined && this.active ? "idle" : "off",
-      message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null,
+      message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldEmptied: null,
       heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [],
       paused: null, holds: [], branch: "", upstream: "",
     };
@@ -1245,6 +1261,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }
     const held = info.heldAccess || [], total = info.heldTotal || held.length;
     for (const [on, msg] of [
+      [info.heldEmptied, () => t("{count} emptied files waiting", { count: info.heldEmptied.count })],
       [info.heldDeletes?.count, () => t("{count} deletions waiting", { count: info.heldDeletes.count })],
       [held.length, () => (held.every(i => i.reason === "account")
         ? t("{count} changes wait for this device's account", { count: total })
@@ -1265,11 +1282,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!this.statusEl) return;
     const info = this.statusInfo(), [icon, stLabel] = STATE[info.state] || STATE.idle, full = this.statusText(info);
     const attn = (info.conflicts || 0) + (info.skipped?.length || 0) + (info.heldTotal || info.heldAccess?.length || 0)
-      + (info.crossed?.length || 0) + (info.heldDeletes?.count || 0);
+      + (info.crossed?.length || 0) + (info.heldDeletes?.count || 0) + (info.heldEmptied?.count || 0);
     const short = info.state === "synced" ? clock(info.at) : t(stLabel, { time: info.at ? clock(info.at) : "" });
     const label = attn ? `${short} · ${attn}` : short;
     const warn = ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state)
-      || Boolean(info.conflicts || info.heldDeletes?.count || info.heldAccess?.length);
+      || Boolean(info.conflicts || info.heldDeletes?.count || info.heldEmptied || info.heldAccess?.length);
     const view = JSON.stringify([info.state, info.conflicts ? 1 : 0, label, full, warn]);
     if (view !== this.statusView) {
       this.statusView = view;
@@ -1282,7 +1299,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }
     const digest = JSON.stringify([
       info.state, info.message, info.detail, info.ahead, info.conflicts,
-      info.skipped?.length, info.setAside?.length, info.paused, info.holds, info.staleLock, info.heldDeletes?.count,
+      info.skipped?.length, info.setAside?.length, info.paused, info.holds, info.staleLock, info.heldDeletes?.count, info.heldEmptied,
       info.teamLayoutPending, info.teamLayoutBlocked, info.accountTabsPending, info.kept?.at,
       info.config?.state, info.config?.problems?.length, info.config?.pending?.length, info.config?.message,
       this.lastError, language(),
@@ -1369,6 +1386,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else refuse("action must be confirm or restore.");
     return this.statusInfo();
   }
+  async restoreEmptied(paths) { this.requireSyncing(); await this.engine.restoreEmptied(paths); return this.statusInfo(); }
+  async publishEmptied(paths) { this.requireSyncing(); await this.engine.publishEmptied(paths); return this.statusInfo(); }
   async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
   async discardHeld(p) { this.requireSyncing(); const r = await this.engine.discardHeld(p); this.render(); return r; }
   editRequestAccess() {
