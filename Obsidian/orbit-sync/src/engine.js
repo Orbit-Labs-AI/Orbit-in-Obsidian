@@ -1587,11 +1587,11 @@ class SyncEngine {
     try {
       const planned = await pullDelta(), changed = mayCommit ? await this.changedFiles(planned.entries) : [];
       if (changed.length) throw Object.assign(new Error("Files of this pull changed since the last commit."), { commitFirst: true, changed });
-      if (!resumed) here = await this.settingsBefore(planned.added, aside);
+      here = await (resumed ? this.hadHere() : this.settingsBefore(planned.added, aside));
       this.markSelfWrite(planned.paths, 3000, written);
       announced = { before, target: targetCommit, added: planned.added, modified: planned.modified, deleted: planned.deleted };
       this.announce("pulling", announced);
-      const landed = await this.landPull(repo, { before, target, files: incoming.entries, resumed }), own = await this.settleMine(landed.mine);
+      const landed = await this.landPull(repo, { before, target, files: incoming.entries, resumed, here }), own = await this.settleMine(landed.mine);
       waits = landed.waits;
       if (waits.length) this.dirty = true;
       if (own.length) held ||= { paths: [], base: new Map(), from: new Map(), added: [], orphans: [] };

@@ -1230,7 +1230,7 @@ class ConfigSync {
         for (const p of paths) if ((await this.heldFiles.diskState(p, heads.get(p))).atHead) clean.push(p);
       }
       if (this.currentHead() !== head) return;
-      if (clean.length) await this.heldFiles.checkPulled(clean, before);
+      if (clean.length) await this.heldFiles.checkPulled(clean, before, await this.plugin.engine.hadHere?.());
       this.noteChecked(head);
     } catch (e) {
       this.problems.set("team-check", t("Could not check who changed {path}: {error}", { path: this.configDir, error: this._scrubErr(e) }));

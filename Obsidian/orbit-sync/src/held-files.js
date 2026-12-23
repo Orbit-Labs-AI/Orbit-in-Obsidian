@@ -292,7 +292,7 @@ class HeldFiles {
         .catch(() => ({ path: p, entry: { head, disk: state.disk, reason: "unverified", found: true }, write: false }));
       if (!plan) { taken.push(p); continue; }
       plans.push(plan);
-      if (id && plan.write && plan.entry.disk && !ran.includes(plan.entry.disk) && this.runs(id)) switched.add(id);
+      if (id && plan.write && plan.entry.disk && (!this.heldSettled || !ran.includes(plan.entry.disk)) && this.runs(id)) switched.add(id);
       again ||= plan.entry.reason === "unverified" || (own === true && verdict.publish === true);
     }
     const applied = [...taken, ...plans.filter(i => i.entry.reason === "waiting").map(i => i.path)];
