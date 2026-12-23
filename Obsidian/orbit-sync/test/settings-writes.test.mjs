@@ -5,7 +5,7 @@ import { createAdapter } from "../../orbit-testkit/adapter.mjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
-import { printsAs } from "../../orbit-testkit/print.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createProgram } from "../../orbit-testkit/program.mjs";
 
 const LOOKS = ".obsidian/appearance.json", STATE = ".obsidian/plugins/orbit-sync/config-state.json", DATA = ".obsidian/plugins/alpha/data.json", OBSIDIAN_GIT = ".obsidian/plugins/obsidian-git/data.json", SHARED = "Tools/obsidian/plugins/alpha.json";
@@ -23,7 +23,7 @@ function device({ files = FILES, platform = "darwin" } = {}) {
     git: { cwd: disk.at(""), text: async () => "", run: async () => ({ stdout: Buffer.alloc(0) }) }, locate: async () => disk.at(".git"), markSelfWrite() {}, markDirty() {},
     inFileQueue: work => adapter.queue(work), replaceText: (...args) => vaultFiles.replace(...args), openJson: async () => ({ value: null }), readJson: async () => ({ missing: true }), writeJson: async () => {},
   };
-  const app = { vault: { configDir: ".obsidian", adapter, on: () => ({}), offref() {} }, workspace: { on: () => ({}), trigger() {} }, plugins: { plugins: {}, manifests: {}, enabledPlugins: new Set() } };
+  const app = printsAs({ vault: { configDir: ".obsidian", adapter, on: () => ({}), offref() {} }, workspace: { on: () => ({}), trigger() {} }, plugins: { plugins: {}, manifests: {}, enabledPlugins: new Set() } }, describeApp);
   const plugin = { app, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, engine, local: { enabled: true }, render() {}, log: { info() {}, warn() {}, error() {} } };
   const config = new ConfigSync(plugin);
   Object.assign(config, {
