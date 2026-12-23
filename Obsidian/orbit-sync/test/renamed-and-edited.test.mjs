@@ -99,6 +99,18 @@ test("a page that takes the name of a renamed one, or of a deleted one, moves af
   for (const page of ["the plan", "the draft", "week 2"]) assert.ok(all.includes(`Line 3, as Bob wrote it, of ${page}.`), page);
 });
 
+for (const order of [["alice", "bob"], ["bob", "alice"]]) {
+  test(`a page that gets its last change and its place in the archive while the next one is begun under its name takes another member's edit along, and the next one stays as it is (${order.join(", then ")})`, async t => {
+    const { alice, bob, text, pages, records, rename, meet } = await teamOf(t), next = lines(12, "the next plan");
+    rename(PLAN, MOVED);
+    alice.edit(MOVED, byAlice);
+    alice.write(PLAN, next);
+    bob.edit(PLAN, byBob);
+    await meet(...order);
+    assert.deepEqual([pages(), text(MOVED), text(PLAN), records()], [[MOVED, DRAFT, PLAN].sort(), byBob(byAlice(TEXT)), next, []]);
+  });
+}
+
 test("a rename still counts when Obsidian is closed before the page goes out, also after a second one, and is forgotten once the page has gone out", async t => {
   const { team, alice, bob, news, text, pages, records, rename, meet } = await teamOf(t);
   for (const [from, to] of [[PLAN, "notes/a.md"], ["notes/a.md", MOVED]]) {
