@@ -110,7 +110,7 @@ class ActivityView extends ItemView {
         onClick: () => { done(); this.changeFilters({ grouping: id }); } });
     }), { expand: true });
     this.refreshButton = ib("refresh-cw", "Refresh", () => void this.act(() => this.read(), this.refreshButton));
-    this.seen = qb("Mark all as seen", undefined, () => this.act(async () => { await this.plugin.markVisit(); this.range = "visit"; await this.read(); }, this.seen), "primary");
+    this.seen = qb("Mark all as seen", undefined, () => this.act(async () => { await this.plugin.markVisit(this.data?.seenTo); this.range = "visit"; await this.read(); }, this.seen), "primary");
     const sr = (this.statsRange = kit.segmented(bar.start, { options: STATS_RANGES.map(d => ({ id: String(d), label: d === 365
       ? t("1 year") : t("{count} days", { count: d }) })), value: String(this.state().stats.range), label: t("Range"),
       onChange: id => this.board?.setRange(Number(id)) })).el;
@@ -253,12 +253,13 @@ class Activity {
     await this.ensureStore();
     const at = Date.now();
     const sv = this.store().get("visit:at");
-    const v = range === "visit" ? (Number.isSafeInteger(sv) && sv > 0 ? sv : this.device?.visitAt) : 0;
-    const since = Number.isSafeInteger(v) && v > 0 ? v : range === "today" ? new Date(at).setHours(0, 0, 0, 0) : at - (range === "month" ? 30 : 7) * DAY;
+    const past = v => Number.isSafeInteger(v) && v > 0 && v <= at;
+    const v = range === "visit" ? [sv, this.device?.visitAt].find(past) : 0;
+    const since = v || (range === "today" ? new Date(at).setHours(0, 0, 0, 0) : at - (range === "month" ? 30 : 7) * DAY);
     const { entries, more } = await log.read({ since, limit: 2000 }), exists = p => Boolean(this.app.vault.getAbstractFileByPath(p)), shown = p => log.shown(p);
     const api = this.provider(), tasks = R.taskRows(entries).map(e => ({ ...e, title: api?.get?.("task", e.id)?.values?.title })).filter(e => typeof e.title === "string");
     const provided = (this.providedRows?.("activity") || []).filter(r => !since || !r.at || r.at >= since).map(r => ({ ...r, type: "provided", source: OUTSIDE, at: r.at || at }));
-    return { at, since, more, events: [...R.placeRows(R.pageRows(entries), { exists, shown }), ...R.attachmentRows(entries, { exists, shown }),
+    return { at, since, more, seenTo: Math.max(at, (entries.at(-1)?.at || 0) + 1), events: [...R.placeRows(R.pageRows(entries), { exists, shown }), ...R.attachmentRows(entries, { exists, shown }),
       ...tasks, ...R.reviewRows(entries).filter(e => exists(e.path) && shown(e.path)), ...provided] };
   }
   async markVisit(at = Date.now()) {

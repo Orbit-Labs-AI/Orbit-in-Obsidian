@@ -71,6 +71,43 @@ describe("The change log keeps what it saw", () => {
     await again.log.dispose();
   });
 
+  it("returns to the real time after the clock ran ahead for a while", async () => {
+    const run = await startedLog({ "Draft.md": "one" });
+    run.pass(2 * DAY);
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    await run.log.flush();
+    run.pass(-2 * DAY);
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    await run.log.flush();
+    assert.equal(dayOf(run.log.entries.at(-1).at), dayOf(NOON));
+    await run.log.dispose();
+  });
+
+  it("files a change under the time it happened, also when the computer slept before the batch was written", async () => {
+    const run = await startedLog({ "Draft.md": "one" }, { at: new Date(2026, 11, 10, 23, 50).getTime() });
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    await run.log.flush();
+    run.log.push(LOCAL, ["M", "Draft.md"]);
+    run.pass(9 * HOUR);
+    await run.log.flush();
+    assert.equal(dayOf(run.log.entries.at(-1).at), "2026-12-10");
+    await run.log.dispose();
+  });
+
+  it("keeps 120 days, and a clock far ahead removes nothing of the last three months", async () => {
+    const root = temporary(), folder = path.join(root, "log"), line = days => `${JSON.stringify({ id: `e${days}`, at: NOON - days * DAY, source: LOCAL, changes: [["M", `${days}.md`]] })}\n`;
+    mkdirSync(folder, { recursive: true });
+    const text = [200, 121, 119, 60, 0].map(line).join("");
+    writeFileSync(path.join(folder, "log.jsonl"), text);
+    const run = await startedLog({}, { root, folder });
+    await run.log.dispose();
+    assert.deepEqual(saved(folder).map(entry => entry.id), ["e119", "e60", "e0"]);
+    writeFileSync(path.join(folder, "log.jsonl"), text);
+    const ahead = await startedLog({}, { root, folder, at: NOON + 900 * DAY });
+    await ahead.log.dispose();
+    assert.deepEqual(saved(folder).map(entry => entry.id), ["e60", "e0"]);
+  });
+
   it("writes the open batch when Obsidian quits and lets the quit wait for it", async () => {
     const run = await startedLog({ "Draft.md": "one" }), waiting = [];
     run.log.push(LOCAL, ["M", "Draft.md"]);

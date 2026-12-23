@@ -16,6 +16,7 @@ const LOCAL = "local", OUTSIDE = "outside", SOURCES = Object.freeze([LOCAL, OUTS
 const STEP = { pending: "requested", revised: "requested", approved: "approved", "changes-requested": "changes" };
 const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const TYPED_MS = 30000, OPENED_MS = 5000, INPUT_MS = 3000, FOLLOW_MS = 2000, CLICK_MS = 1500;
+const DAY_MS = 86400000, KEEP_MS = 120 * DAY_MS, AWAY_MS = 31 * DAY_MS, SKEW_MS = 3600000;
 const isMd = p => /\.md$/i.test(String(p || "")), skey = s => `${s[0]}:${s[1]}`;
 const clk = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const inc = (o, k) => { o[k] = (o[k] || 0) + 1; };
@@ -157,6 +158,7 @@ class ChangeLog {
       const v = JSON.parse(line), src = SOURCES.includes(v.source) ? v.source : v.by === "me" ? LOCAL : OUTSIDE;
       if (v?.id && v.at > 0 && v.changes?.length) this.entries.push({ id: v.id, at: v.at, source: src, changes: v.changes });
     } catch {}
+    await this.forgetOld();
     this.loaded = this.entries.length;
     const fs = (await readJson(this.fp("snapshot.json")))?.files;
     if (!fs || typeof fs !== "object") return;
@@ -165,6 +167,15 @@ class ChangeLog {
       if (Number.isSafeInteger(s[2]) && s[2] >= 0) this.words.set(p, s[2]);
     }
     this.hadSnap = true;
+  }
+
+  async forgetOld() {
+    const last = this.entries.at(-1)?.at;
+    if (!last) return;
+    const oldest = Math.min(this.clock(), last + AWAY_MS) - KEEP_MS, kept = this.entries.filter(e => e.at >= oldest);
+    if (kept.length === this.entries.length) return;
+    this.entries = kept;
+    try { await writeDeviceFile(this.fp("log.jsonl"), kept.map(e => `${JSON.stringify(e)}\n`).join("")); this.cutOff = false; } catch {}
   }
 
   writeDisk(snap = false) {
@@ -284,8 +295,8 @@ class ChangeLog {
     const prev = this.entries.at(-1);
     const now = Math.floor(this.clock());
     const raw = Number.isFinite(at) ? Math.floor(at) : now;
-    const floor = prev ? Math.max((prev.at || 0) + 1, now) : 1;
-    const body = { at: Math.max(raw, floor), source, changes };
+    const after = prev && prev.at < now + SKEW_MS ? prev.at + 1 : 1;
+    const body = { at: Math.max(raw, after), source, changes };
     const entry = {
       id: digest(`${prev?.id || ""}\n${JSON.stringify(body)}`).slice(0, 40),
       ...body,

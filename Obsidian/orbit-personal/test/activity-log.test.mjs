@@ -218,11 +218,11 @@ describe("My activity's rows", () => {
     for (let i = 0; i < LARGE; i++) {
       log.pend.push([LOCAL, ["M", `Notes/n-${i}.md`], 6000 + i]);
     }
-    now = 6000 + LARGE;
+    now = 9000 + LARGE;
     await log.flush();
     const last = log.entries.at(-1);
     assert.equal(last.changes.length, LARGE);
-    assert.equal(last.at, 6000 + LARGE);
+    assert.equal(last.at, 6000 + LARGE - 1, "a batch has the time of its last change");
     await log.dispose();
   });
 
