@@ -1167,7 +1167,7 @@ class SyncEngine {
     this.lastFetch = { tracking: repo.tracking, url: repo.url, at: this.clock.now(), empty };
   }
 
-  commitLocal(repo, options) { return this.withCommitIndex(index => this.commitThrough(index, repo, options)); }
+  commitLocal(repo, options) { return this.withCommitIndex(index => this.commitThrough(index, repo, options)).finally(() => this.renames.endStep()); }
   async commitThrough(index, repo, { flush = false } = {}) {
     this.dirty = this.unsavedNotes.size > 0; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq; this.heldConflicts.beginStep();
     await this.readPrivateNames();

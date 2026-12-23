@@ -167,6 +167,17 @@ test("a new letter case that Obsidian reported just before it was closed goes ou
   assert.deepEqual(Object.keys(pages()).sort(), ["notes/.keep", "notes/Old Ones/Report.md", "notes/Plan.md", "notes/weekly.md"]);
 });
 
+test("a second new letter case goes out with the next start too, when Obsidian was closed right after it", async t => {
+  const { alice, rename, pages, meet } = await teamOf(t);
+  await rename(["Notes", "notes"]);
+  await meet("alice", "bob");
+  await rename(["notes", "NOTES"]);
+  await alice.engine.saveRenames();
+  alice.restart();
+  await meet("alice", "bob");
+  assert.deepEqual(pages(), IN("NOTES"));
+});
+
 test("the folders of the store and of the team's settings keep the spelling under which Orbit looks for them", async t => {
   const own = { "Collaboration/store.json": "{\"layout\":2}\n", "Collaboration/tasks/plan.md": "A task.\n", "Tools/obsidian/access.json": "{}\n", "Tools/script.md": "A script.\n" }, { team, rename, lab, listed } = await teamOf(t, { files: { ...FILES, ...own } });
   await rename(["Collaboration", "collaboration"], ["Tools", "tools"], ["tools/script.md", "tools/Script.md"], ["Notes", "notes"]);
