@@ -25,7 +25,7 @@ async function placesOf(host, { leaving, fresh, sent }) {
     const isLike = known.has(size) || (size <= TEXT_BYTES && size >= least && size <= 2 * most);
     if (!isLike && !(twins.length && size && size <= TEXT_BYTES)) continue;
     const data = await host.fs.readFile(file).catch(() => null);
-    if (!data) { for (const from of twins) found.set(from, p); continue; }
+    if (!data) { for (const from of twins.length ? twins : left.map(([page]) => page)) if (!found.has(from)) found.set(from, p); continue; }
     const length = left[0][1].length;
     for (const bytes of data.includes(13) ? [data, lfBytes(data)] : [data]) for (const from of equal.get(blobOid(bytes, length)) || []) found.set(from, p);
     if (size > TEXT_BYTES) continue;
